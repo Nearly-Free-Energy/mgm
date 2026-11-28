@@ -19,7 +19,8 @@
  * - payment_events: a direct insert by the person (their FOR ALL policy
  *   allows it) that names another client gets the token's own client, or
  *   NULL for the browser session; an update that names the column keeps the
- *   recorded value; the service role's value is kept as given; and
+ *   recorded value; claims of a role the trigger does not name are held to
+ *   their client_id too; the service role's value is kept as given; and
  *   fn_payment_reconcile, which MGM calls on the service role for a
  *   manager, records the client it is passed.
  *
@@ -36,6 +37,7 @@ import {
   cleanupTestData,
   createTestUser,
   mintServiceRoleJwt,
+  runAsDatabaseOwner,
   serviceClient,
   shouldSkip,
   testAnonKey,
@@ -317,6 +319,22 @@ describe.skipIf(skip)("actor_client_id on the audit tables (#272)", { timeout: 1
     const { data, error } = await svc.from("payment_events").insert(manualEvent(OTHER_CLIENT)).select("actor_client_id").single();
     expect(error).toBeNull();
     expect(data!.actor_client_id).toBe(OTHER_CLIENT);
+  });
+
+  it("holds a role it does not name to the claims too, so a role added later cannot record another client", () => {
+    // PostgREST can switch only to a role that exists, so the claims of a
+    // role added later are set by hand, as the owner, in one transaction.
+    const note = `audit client id future role ${randomUUID()}`;
+    const claims = JSON.stringify({ role: "a_role_added_later", client_id: clientId });
+    const write = runAsDatabaseOwner(`DO $do$ BEGIN
+      PERFORM set_config('request.jwt.claims', '${claims}', true);
+      INSERT INTO public.payment_events (line_item_id, from_status, to_status, source, actor_user_id, actor_kind, raw_payload, actor_client_id)
+      VALUES ('${F.bill}', 'unpaid', 'unpaid', 'manual', '${userId}', 'human', jsonb_build_object('note', '${note}'), '${OTHER_CLIENT}');
+    END $do$`);
+    expect(write.ok, write.output).toBe(true);
+    const read = runAsDatabaseOwner(`SELECT actor_client_id FROM public.payment_events WHERE raw_payload->>'note' = '${note}'`);
+    expect(read.ok, read.output).toBe(true);
+    expect(JSON.parse(read.stdout)).toEqual([{ actor_client_id: clientId }]);
   });
 
   it("records the client fn_payment_reconcile is passed, as MGM calls it on the service role for a manager", async () => {

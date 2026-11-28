@@ -206,11 +206,11 @@ name who acted, such as `billing_line_items.entered_by_user_id` or
   migration. It has no foreign key, so a client that is removed keeps its
   rows.
 - The database fills it. A trigger on each table reads the request's own
-  token claims. When the request runs on a token whose role is
-  `authenticated`, `anon` or `mgm_agent` (a person's token, the anonymous
-  key, or the assistant's role that #274 adds), it sets the column from
-  the token's `client_id` and ignores any value the statement gave, so nobody
-  can record another client. This holds inside `SECURITY DEFINER`
+  token claims. When the request runs on any token but the service role's
+  (a person's token, the anonymous key, the assistant's role `mgm_agent`, or
+  a role added later), it sets the column from the token's `client_id` and
+  ignores any value the statement gave, so nobody can record another
+  client. This holds inside `SECURITY DEFINER`
   functions too, since the claims belong to the request, not to the role
   the function runs as. An update that names the column keeps the recorded
   value.

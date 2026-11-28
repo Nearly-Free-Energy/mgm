@@ -22,18 +22,20 @@
 -- caller (fn_create_billing_period, fn_record_line_item_with_audit) or as
 -- its owner (fn_mgm_set_plugin_enabled).
 --
--- - Claims whose role is authenticated, anon or mgm_agent (a person's token,
---   the anonymous key, or #274's assistant role): the trigger sets
---   actor_client_id from the claims' client_id, overriding any value the
---   statement supplied, so a caller cannot record another client's id. A
---   browser session's token has no client_id, so its rows get NULL. An
---   UPDATE that names the column keeps the value recorded at insert.
--- - Any other role, or no claims at all (the service role, a direct
---   database session, a migration): the supplied value stays. The trigger
---   exempts the service role because it already bypasses RLS and can write
---   every column of these tables, so a restriction would add nothing. The
---   service role writes for a person only through a function that takes the
---   client's id (fn_payment_reconcile below).
+-- - Claims with any role but service_role (a person's token, the anonymous
+--   key, the assistant's role mgm_agent, or a role added later): the
+--   trigger sets actor_client_id from the claims' client_id, overriding any
+--   value the statement supplied, so a caller cannot record another
+--   client's id. A browser session's token has no client_id, so its rows
+--   get NULL. An UPDATE that names the column keeps the value recorded at
+--   insert. Naming the one role that keeps its value, rather than the roles
+--   that do not, means a role added later is held to the claims too.
+-- - Claims whose role is service_role, or no claims at all (a direct
+--   database session as the owner, a migration): the supplied value stays.
+--   The trigger exempts the service role because it already bypasses RLS
+--   and can write every column of these tables, so a restriction would add
+--   nothing. The service role writes for a person only through a function
+--   that takes the client's id (fn_payment_reconcile below).
 --
 -- If PostgREST stops setting request.jwt.claims per request, or Supabase
 -- Auth puts client_id into a browser session's token, revisit.
@@ -74,7 +76,7 @@ AS $$
 DECLARE
   _claims JSONB := NULLIF(current_setting('request.jwt.claims', true), '')::JSONB;
 BEGIN
-  IF _claims IS NULL OR COALESCE(_claims->>'role', '') NOT IN ('authenticated', 'anon', 'mgm_agent') THEN
+  IF _claims IS NULL OR _claims->>'role' = 'service_role' THEN
     RETURN NEW;
   END IF;
   IF TG_OP = 'UPDATE' THEN
