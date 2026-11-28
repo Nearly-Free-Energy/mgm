@@ -70,6 +70,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/auth_access_token_hook.test.ts",
             "src/lib/supabase/__tests__/auth_access_token_hook_clients.test.ts",
             "src/lib/supabase/__tests__/client_consent.test.ts",
+            "src/lib/supabase/__tests__/agent_role.test.ts",
             "src/lib/supabase/__tests__/client_sessions_end.test.ts",
             "src/lib/runtime/__tests__/bearer-session.db.test.ts",
             // Component tests of the interface kit and host run in the
@@ -148,6 +149,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/client_consent.test.ts",
             "src/lib/supabase/__tests__/client_sessions_end.test.ts",
             "src/app/api/auth/oauth/approvals/__tests__/sign-in.db.test.ts",
+            "src/lib/supabase/__tests__/agent_role.test.ts",
             "src/app/api/auth/logout/__tests__/logout.db.test.ts",
             "src/lib/runtime/__tests__/bearer-session.db.test.ts",
             "packages/mgm-cli/src/__tests__/cli.db.test.ts",
