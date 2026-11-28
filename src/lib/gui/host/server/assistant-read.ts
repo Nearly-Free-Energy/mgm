@@ -375,7 +375,9 @@ export async function readForAssistant(
     return request.type === "view" ? NOT_FOUND : fail(403, "gui_no_access", "Your account has no organization yet.");
   }
   // Lowercased, as the host reads `?org=`, so the checks below compare ids.
-  const org = organizationHint(request.org);
+  // A model-originated request may carry any JSON value here; only a string
+  // can name an organization, so anything else is the same 400.
+  const org = typeof request.org === "string" ? organizationHint(request.org) : null;
   if (org === null) return BAD_ORG;
   if (request.type === "signals") {
     // Bounded, though no answer can reach the bound today: the host gives at

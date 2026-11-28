@@ -806,10 +806,20 @@ and the shell's context, clock and remembered unit follow.
 
 ### Assistant reads
 
-An assistant reads an organization only through `readForAssistant`
-(`src/lib/gui/host/server/assistant-read.ts`, #133 A1-1, ADR-007 decisions 6
-to 8). It is an in-process function on a `HostContext`, not a route or a
-Cordis service, and it opens no scope and never uses the service role.
+`readForAssistant` (`src/lib/gui/host/server/assistant-read.ts`, #133 A1-1,
+ADR-007 decisions 6 to 8) is the in-process read interface for an assistant in
+the operator's own session. It is a function on a `HostContext`, not a route or
+a Cordis service, and it opens no scope and never uses the service role.
+
+It is not the only way a marked view reaches a model once agent clients exist
+(#328, #329): `GET /api/gui/view` serves an agent caller any view marked
+`agent: "read"` through `dispatchView`, after the assistant plugin's gate, with
+no `admit` check and without a list entry's `withhold` or `links`, which
+`readForAssistant` applies. While no assistant plugin is bundled that gate
+refuses every agent step, so nothing is reachable; the pull request that
+bundles it must apply the entries on that path too, or serve marked views only
+through this interface (`agent.test.ts` pins it). If an agent route is ever
+added to a view's loader without the gate, revisit this.
 
 - A view is read by its page href through `dispatchView`, only when it is
   marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`

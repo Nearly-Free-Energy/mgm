@@ -252,6 +252,7 @@ describe("readForAssistant, for a view", () => {
     it.each([
       ["no org", undefined, { ok: false, status: 400, code: "gui_bad_request" }],
       ["an org that is not an id", "beta", { ok: false, status: 400, code: "gui_bad_request" }],
+      ["an org that is not a string", 123, { ok: false, status: 400, code: "gui_bad_request" }],
       ["a different org", ORG_A, { ok: false, status: 404, code: "gui_not_found" }],
     ])("refuses a super admin's read of another organization's view with %s, before any gate or load", async (_name, org, expected) => {
       roles = [superAdmin()];
@@ -700,6 +701,7 @@ describe("readForAssistant, for signals", () => {
 
   it.each([
     ["no org", [managerOf(ORG_A)], undefined, { ok: false, status: 400, code: "gui_bad_request" }],
+    ["an org that is an object", [managerOf(ORG_A)], {}, { ok: false, status: 400, code: "gui_bad_request" }],
     ["a manager asking for an organization they cannot see", [managerOf(ORG_A)], ORG_B, { ok: false, status: 404, code: "gui_not_found" }],
     ["a super admin asking for one that does not exist", [superAdmin()], "e7100000-0000-4000-8001-0000000000ff", { ok: false, status: 404, code: "gui_not_found" }],
   ])("refuses %s, running no watcher", async (_name, given, org, expected) => {

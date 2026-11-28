@@ -322,6 +322,22 @@ describe("hrefRefusal", () => {
     expect(hrefRefusal(href, VIEWS)).toBe(why);
   });
 
+  // refusedPlugin refuses any plugin ASSISTANT_READING does not read as
+  // "per view", a missing name included: a plugin built before the table lists
+  // it must not have its pages linked to an assistant with their declared
+  // parameters. If refusedPlugin is written as `=== "refused"`, this fails.
+  it("refuses a plugin the reading table does not list, bare and with a declared parameter", () => {
+    const unlisted = registered("not-listed" as MgmPluginName, {
+      id: "unlisted.view",
+      path: "/microgrids/[id]/unlisted",
+      params: { id: "microgrid" },
+      query: ["x"],
+    });
+    const views = [...VIEWS, unlisted];
+    expect(hrefRefusal(`/microgrids/${MG}/unlisted`, views)).toBe("refused plugin");
+    expect(hrefRefusal(`/microgrids/${MG}/unlisted?x=1`, views)).toBe("refused plugin");
+  });
+
   it("refuses every refused plugin's and every tenant view in the real surface, bare and with each declared parameter", async () => {
     const { views } = (await getMgmRuntime()).mgmSurface.snapshot();
     const shut = views.filter((v) => ASSISTANT_READING[v.plugin] === "refused" || v.def.scope === "tenant");
