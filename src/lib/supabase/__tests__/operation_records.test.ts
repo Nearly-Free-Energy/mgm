@@ -568,7 +568,9 @@ desc("20261126170000_operation_records.sql", { timeout: 60_000 }, () => {
   // A new column on either table goes into the guard triggers' enumerations
   // (fn_operations_guard_update, fn_operation_evidence_guard_update) in a new
   // migration, and into the mgm_agent column-grant decision (#274); update
-  // these lists with them. This pin stands in for ems-guard-enumeration.test.ts.
+  // these lists with them. The second test below plays the part of
+  // ems-guard-enumeration.test.ts: it reads each guard's body. If a guard is
+  // rewritten to compare columns another way, revisit its expectation.
   it("pins both tables' columns", () => {
     const columns = (table: string) =>
       ownerRows<{ column_name: string }>(
@@ -578,6 +580,29 @@ desc("20261126170000_operation_records.sql", { timeout: 60_000 }, () => {
       ).map((r) => r.column_name);
     expect(columns("operations")).toEqual(OPERATION_COLUMNS);
     expect(columns("operation_evidence")).toEqual(EVIDENCE_COLUMNS);
+  });
+
+  it("each guard's body compares every pinned column", () => {
+    const body = (fn: string) =>
+      ownerRows<{ def: string }>(
+        `SELECT pg_get_functiondef('public.${fn}'::regproc) AS def`,
+      )[0].def;
+    // status is the one column the operations guard decides on separately:
+    // it is the change O4 allows, so it has no IS DISTINCT FROM against OLD
+    // in the immutable list.
+    const operations = body("fn_operations_guard_update");
+    for (const column of OPERATION_COLUMNS.filter((c) => c !== "status")) {
+      expect(operations, `fn_operations_guard_update misses ${column}`).toContain(
+        `NEW.${column} IS DISTINCT FROM OLD.${column}`,
+      );
+    }
+    expect(operations).toContain("NEW.status IS NOT DISTINCT FROM OLD.status");
+    const evidence = body("fn_operation_evidence_guard_update");
+    for (const column of EVIDENCE_COLUMNS) {
+      expect(evidence, `fn_operation_evidence_guard_update misses ${column}`).toContain(
+        `NEW.${column} IS DISTINCT FROM OLD.${column}`,
+      );
+    }
   });
 
   it("no caller supplies an actor, an organization or a time (O3, E2)", () => {

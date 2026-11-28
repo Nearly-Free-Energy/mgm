@@ -13,11 +13,17 @@
 --  2. Policy shape (ADR-007 decision 3; investigation-evidence.md § 10):
 --     FOR SELECT TO authenticated, through
 --     user_can_access_microgrid(microgrid_id); no INSERT, UPDATE or DELETE
---     policy. TO authenticated alone because mgm_agent does not exist yet
---     (#274): the pull request that first serves the investigation view to
---     an agent client adds that role to both policies, grants it SELECT by
---     column without created_by, ended_by and captured_by, and EXECUTE on
---     user_can_access_microgrid (ADR-008 decision 8). No helper body changes
+--     policy. TO authenticated alone because CLAUDE.md's rule for the
+--     assistant's role (mgm_agent, 20261126160000, #274) is that a grant to it
+--     comes with the pull request that needs it: the pull request that first
+--     serves the investigation view to an agent client adds a twin
+--     TO mgm_agent of each of these policies, grants it SELECT by column
+--     without created_by, ended_by and captured_by, and EXECUTE on
+--     user_can_access_microgrid (ADR-007 decision 3), and moves the lists in
+--     agent_role.test.ts in the same commit. If an operations view is marked
+--     agent: "read" and served to an agent client without that, the agent
+--     reads nothing here, which fails closed; revisit this if mgm_agent is
+--     ever granted these tables another way. No helper body changes
 --     (CLAUDE.md, "Do not change what user_can_access_org /
 --     user_can_access_microgrid mean"): the helper is called, not edited.
 --
@@ -134,9 +140,12 @@
 --     UPDATE or INSERT on these tables, so an exemption would exempt
 --     nothing, and the only writers left (the definer functions and the
 --     referential actions) run as postgres, whom the guards exist to hold.
---     The column pin in operation_records.test.ts stands in for
---     ems-guard-enumeration.test.ts. If an API role is ever granted UPDATE
---     on either table, revisit the exemption and this reasoning.
+--     operation_records.test.ts pins each table's columns and checks that
+--     each guard function's body compares every pinned column, so a column
+--     added to the table and the pin but not to a guard fails it (the role
+--     ems-guard-enumeration.test.ts plays for microgrids). If an API role is
+--     ever granted UPDATE on either table, revisit the exemption and this
+--     reasoning.
 --
 -- Idempotent: CREATE ... IF NOT EXISTS, DROP ... IF EXISTS and CREATE OR
 -- REPLACE throughout, so a re-run converges on the same state.
@@ -290,7 +299,7 @@ CREATE POLICY "Staff can read the evidence of microgrids they can access"
 
 -- O1, O3, O4 for every writer. The columns are enumerated literally; a new
 -- column on operations goes into this function in a new migration, and into
--- the column pin in operation_records.test.ts, which fails until it does.
+-- the column pin in operation_records.test.ts, which fails until both do.
 CREATE OR REPLACE FUNCTION public.fn_operations_guard_update()
 RETURNS TRIGGER
 LANGUAGE plpgsql
