@@ -18,6 +18,7 @@ import {
 import { isAgentRoute } from "@/lib/runtime/agent-routes";
 import { verifyBearer } from "@/lib/runtime/bearer";
 import { callerFromClaims } from "@/lib/runtime/caller";
+import { checkClientRequest } from "@/lib/runtime/client-limits";
 import {
   CREDENTIAL_HEADER,
   bearerCredential,
@@ -91,14 +92,20 @@ function apiRefusal(status: number, code: string, error: string): NextResponse {
  * 3. While MGM_CLIENT_TOKENS is off: 403 `client_tokens_off`. Without
  *    SUPABASE_SERVICE_ROLE_KEY, which keys the mark below: 503
  *    `client_tokens_unavailable`.
- * 4. A token Supabase Auth does not accept, or whose claims name no client
- *    MGM accepts (verifyBearer, callerFromClaims): 401 `unauthenticated`.
+ * 4. A token whose claims name no client MGM accepts, that no published
+ *    key of the project signed, that has expired, or that Supabase Auth
+ *    does not accept (verifyBearer, callerFromClaims): 401 `unauthenticated`.
  *    That includes a revoked client, at once, and a token with `client_id`
  *    and no kind. When Auth gives no answer about the token (unreachable,
- *    no answer within AUTH_TIMEOUT_MS, or an error of its own): 503
+ *    no answer within AUTH_TIMEOUT_MS, or an error of its own), or the
+ *    project's keys cannot be fetched: 503
  *    `auth_unavailable`, still refused, so a client can tell an outage
  *    from a dead token.
- * 5. An agent client outside AGENT_ROUTES, public paths included: 403
+ * 5. More than CLIENT_REQUESTS_PER_WINDOW requests in a minute from one
+ *    person and client (checkClientRequest in @/lib/runtime/client-limits),
+ *    counted once the token is accepted, refused ones included: 429
+ *    `rate_limited` with Retry-After. A cookie session is never counted.
+ * 6. An agent client outside AGENT_ROUTES, public paths included: 403
  *    `agent_route_refused`.
  *
  * Otherwise the request goes on with CREDENTIAL_HEADER set to the token's
@@ -133,6 +140,12 @@ async function bearerRequest(
     return apiRefusal(503, "auth_unavailable", "Sign-in could not be checked right now. Try again shortly.");
   }
   if (!check.ok) return apiRefusal(401, "unauthenticated", "Authentication required");
+  const counted = checkClientRequest({ userId: check.userId, clientId: check.caller.clientId });
+  if (!counted.ok) {
+    const refused = apiRefusal(429, "rate_limited", "Too many requests from this app. Try again shortly.");
+    refused.headers.set("Retry-After", String(counted.retryAfter ?? 1));
+    return refused;
+  }
   if (check.caller.kind === "agent" && !isAgentRoute(request.method, request.nextUrl.pathname)) {
     return apiRefusal(403, "agent_route_refused", "An assistant cannot use this route.");
   }
