@@ -30,7 +30,8 @@
  * check-then-delete.
  */
 import { randomBytes } from "node:crypto";
-import { link, lstat, open, readFile, rename, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { link, open, rename, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { CliError } from "./errors.ts";
 
@@ -71,14 +72,28 @@ function parseHolder(text: string): Holder | null {
 
 type Seen = { holder: Holder | null; ino: number; mtimeMs: number };
 
-/** The lock at `lockPath` as it is now: who holds it (null while half-written) and which file it is. */
+/**
+ * The lock at `lockPath` as it is now: who holds it (null while half-written)
+ * and which file it is. Both come from one open of the file, never following
+ * a symbolic link, so the holder and the inode always belong to the same
+ * file even if the lock is replaced meanwhile.
+ */
 async function inspect(lockPath: string): Promise<Seen | null> {
+  let handle;
   try {
-    const st = await lstat(lockPath);
-    const holder = parseHolder(await readFile(lockPath, "utf8"));
+    handle = await open(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    return null;
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) return null;
+    const holder = parseHolder(await handle.readFile("utf8"));
     return { holder, ino: st.ino, mtimeMs: st.mtimeMs };
   } catch {
     return null;
+  } finally {
+    await handle.close();
   }
 }
 
