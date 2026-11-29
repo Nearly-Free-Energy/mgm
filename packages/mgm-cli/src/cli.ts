@@ -7,6 +7,8 @@ import { parseArgs } from "node:util";
 import { type Deps, type LoggedOut, type SignedIn, login, logout, whoami } from "./commands.ts";
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { CLI_CONTRACT, kindLabel } from "./identity.ts";
+import { HostRefused, type ReadBase, actions, open, places, search, signals, view } from "./reads.ts";
+import { actionsText, jsonSafe, openedText, placesText, searchText, signalsText, terminalSafe, viewText } from "./reads-text.ts";
 
 export type Output = { out: (text: string) => void; err: (text: string) => void };
 
@@ -16,16 +18,26 @@ export type About = { version: () => string };
 export const USAGE = `Usage: mgm <command> [options]
 
 Commands:
-  login    Sign in to an MGM installation in your browser
-  whoami   Say which installation and person this terminal is signed in as
-  logout   End this terminal's session and delete its token file
+  login            Sign in to an MGM installation in your browser
+  whoami           Say which installation and person this terminal is signed in as
+  logout           End this terminal's session and delete its token file
+  places           List your organizations and one organization's communities and microgrids
+  view <link>      Show a view, such as / or a link another command printed
+  actions          List the actions in an organization, or on records, and whether each is available
+  signals          Show what needs attention in an organization, and which sources did not answer
+  search <query>   Search: @<text> for places and people, "#<text>" for records
+  open <link>      Print a link's full address and open it in your browser
 
 Options:
-  --url <address>   The address you open MGM at (login needs it the first time)
-  --json            Print the answer as JSON
-  --no-browser      Print the sign-in address without opening a browser (login)
-  --version         Print this mgm's version
-  -h, --help        Show this help
+  --url <address>        The address you open MGM at (login needs it the first time)
+  --org <id>             The organization to read (places, view, actions, signals, search);
+                         without it, MGM answers for your first organization
+  --entity <kind>:<id>   A record to list actions on, up to four of different kinds (actions)
+  --json                 Print the answer as JSON
+  --no-browser           Print the sign-in address without opening a browser (login)
+  --print                Print the address without opening a browser (open)
+  --version              Print this mgm's version
+  -h, --help             Show this help
 
 mgm speaks GUI contract ${CLI_CONTRACT}.`;
 
@@ -53,6 +65,32 @@ function loggedOutText(answer: LoggedOut): string[] {
   }
 }
 
+/** The options each command takes beyond --url, --json and --help, and how many arguments. */
+const COMMANDS: Record<string, { options: string[]; args: [min: number, max: number] }> = {
+  login: { options: ["no-browser"], args: [0, 0] },
+  whoami: { options: [], args: [0, 0] },
+  logout: { options: [], args: [0, 0] },
+  places: { options: ["org"], args: [0, 0] },
+  view: { options: ["org"], args: [1, 1] },
+  actions: { options: ["org", "entity"], args: [0, 0] },
+  signals: { options: ["org"], args: [0, 0] },
+  search: { options: ["org"], args: [1, Infinity] },
+  open: { options: ["print"], args: [1, 1] },
+};
+
+/** Refuses an option a command does not take, and a missing or extra argument, as a usage mistake. */
+function checkArguments(command: string, extra: string[], values: Record<string, unknown>): void {
+  const spec = COMMANDS[command];
+  if (!spec) return; // run() answers an unknown command.
+  for (const name of ["org", "entity", "no-browser", "print"]) {
+    const value = values[name];
+    const given = Array.isArray(value) ? value.length > 0 : value !== undefined && value !== false;
+    if (given && !spec.options.includes(name)) throw new CliError("usage", `mgm ${command} does not take --${name}.`, 2);
+  }
+  if (extra.length > spec.args[1]) throw new CliError("usage", `Unexpected argument: ${extra[spec.args[1]]}`, 2);
+  if (extra.length < spec.args[0]) throw new CliError("usage", `mgm ${command} needs ${command === "search" ? "a query" : "a link"}. Run mgm --help.`, 2);
+}
+
 /** Runs `mgm` with `argv` (the arguments after the command name) and answers the exit code. */
 export async function run(argv: string[], deps: Deps, output: Output, about: About = { version: () => "unknown" }): Promise<number> {
   let parsed;
@@ -63,8 +101,11 @@ export async function run(argv: string[], deps: Deps, output: Output, about: Abo
       strict: true,
       options: {
         url: { type: "string" },
+        org: { type: "string" },
+        entity: { type: "string", multiple: true },
         json: { type: "boolean", default: false },
         "no-browser": { type: "boolean", default: false },
+        print: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", default: false },
       },
@@ -89,40 +130,107 @@ export async function run(argv: string[], deps: Deps, output: Output, about: Abo
     return command === undefined && !values.help ? 2 : 0;
   }
   const json = values.json === true;
-  const print = (answer: object, lines: string[]) => output.out(json ? `${JSON.stringify(answer, null, 2)}\n` : `${lines.join("\n")}\n`);
+  /**
+   * Prints the answer as JSON, or as the lines `lines` builds, which runs
+   * only in text mode. Both carry names and links the installation sent, so
+   * text-mode lines go through terminalSafe and JSON through jsonSafe.
+   */
+  const print = (answer: object, lines: () => string[]) =>
+    output.out(json ? `${jsonSafe(JSON.stringify(answer, null, 2))}\n` : `${lines().map(terminalSafe).join("\n")}\n`);
+  /**
+   * A read command's answer, with the contract note on stderr when there
+   * is one (it is in the JSON already). reads.ts checks the fields it reads
+   * itself and refuses an answer without them as bad_answer. The text
+   * formatters read further fields as the contract types them, so an answer
+   * shaped otherwise (most likely from an installation on another contract
+   * version) fails there; that is refused as bad_answer with the contract
+   * note, and --json, which formats nothing, still prints it as it came.
+   */
+  const printRead = (answer: ReadBase, command: string, lines: () => string[]) => {
+    let text: string[] = [];
+    if (!json) {
+      try {
+        text = lines();
+      } catch (error) {
+        const note = answer.contract_note ? ` ${answer.contract_note}` : "";
+        throw new CliError(
+          "bad_answer",
+          `${answer.installation} answered mgm ${command} with something mgm cannot show as text (${messageOf(error)}).${note} mgm ${command} --json prints the answer as it came.`,
+        );
+      }
+    }
+    print(answer, () => text);
+    if (!json && answer.contract_note) output.err(`mgm: ${terminalSafe(answer.contract_note)}\n`);
+  };
 
   try {
-    if (extra.length > 0) throw new CliError("usage", `Unexpected argument: ${extra[0]}`, 2);
+    checkArguments(command, extra, values);
     const options = { url: values.url };
+    const org = values.org;
     switch (command) {
       case "login": {
         const loginDeps = values["no-browser"] ? { ...deps, openBrowser: async () => false } : deps;
         const answer = await login(loginDeps, options);
-        print(answer, signedInText(answer, "Signed in to"));
+        print(answer, () => signedInText(answer, "Signed in to"));
         return 0;
       }
       case "whoami": {
         const answer = await whoami(deps, options);
-        print(answer, signedInText(answer, "Signed in to"));
+        print(answer, () => signedInText(answer, "Signed in to"));
         return 0;
       }
       case "logout": {
         const answer = await logout(deps, options);
-        print(answer, loggedOutText(answer));
+        print(answer, () => loggedOutText(answer));
         return answer.session === "not_confirmed" ? 1 : 0;
+      }
+      case "places": {
+        const answer = await places(deps, { ...options, org });
+        printRead(answer, "places", () => placesText(answer));
+        return 0;
+      }
+      case "view": {
+        const answer = await view(deps, { ...options, org, href: extra[0] });
+        printRead(answer, "view", () => viewText(answer));
+        return 0;
+      }
+      case "actions": {
+        const answer = await actions(deps, { ...options, org, entity: values.entity });
+        printRead(answer, "actions", () => actionsText(answer));
+        return 0;
+      }
+      case "signals": {
+        const answer = await signals(deps, { ...options, org });
+        printRead(answer, "signals", () => signalsText(answer));
+        return 0;
+      }
+      case "search": {
+        const answer = await search(deps, { ...options, org, query: extra.join(" ") });
+        printRead(answer, "search", () => searchText(answer));
+        return 0;
+      }
+      case "open": {
+        const answer = await open(deps, { ...options, href: extra[0], print: values.print === true });
+        print(answer, () => openedText(answer));
+        if (!json && !values.print) deps.note(answer.opened ? "Your browser should be showing it now." : "No browser to open here: open the address above on any device where you can sign in to MGM.");
+        return 0;
       }
       default:
         throw new CliError("usage", `Unknown command: ${command}. Run mgm --help.`, 2);
     }
   } catch (error) {
     const failure =
-      error instanceof CliError
+      error instanceof HostRefused
+        ? { message: error.message, code: error.hostCode, status: error.status, exit: error.exitCode }
+        : error instanceof CliError
         ? { message: error.message, code: error.code, exit: error.exitCode }
         : error instanceof Unreachable
           ? { message: `${error.message}. Check the address and your connection, then try again.`, code: "unreachable", exit: 1 }
           : { message: `Something went wrong: ${messageOf(error)}`, code: "unexpected", exit: 1 };
-    if (json) output.out(`${JSON.stringify({ error: failure.message, code: failure.code }, null, 2)}\n`);
-    else output.err(`mgm: ${failure.message}\n`);
+    if (json) {
+      const body = { error: failure.message, code: failure.code, ...("status" in failure ? { status: failure.status } : {}) };
+      output.out(`${jsonSafe(JSON.stringify(body, null, 2))}\n`);
+    } else output.err(`mgm: ${terminalSafe(failure.message)}\n`);
     return failure.exit;
   }
 }

@@ -38,18 +38,25 @@ export function usableUrl(value: unknown): URL | null {
 /**
  * `fetch` with the CLI's timeout. A request that fails or times out, and an
  * answer of 500 or more, throw Unreachable; every other answer is returned.
+ * With `o.serverErrors: "return"`, a 5xx is returned too, for a caller that
+ * reads the installation's own refusal from it (reads.ts).
  * Redirects are never followed for the caller: a 3xx is returned as it is.
  * Only the discovery request, which carries no credential, follows them, by
  * hand and checking each address (discovery.ts).
  */
-export async function send(fetch: Fetch, url: string, init: RequestInit = {}): Promise<Response> {
+export async function send(
+  fetch: Fetch,
+  url: string,
+  init: RequestInit = {},
+  o: { serverErrors?: "throw" | "return" } = {},
+): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch (error) {
     throw new Unreachable(`${new URL(url).origin} did not answer (${messageOf(error)})`);
   }
-  if (res.status >= 500) {
+  if (res.status >= 500 && o.serverErrors !== "return") {
     const refusal = await readRefusal(res);
     throw new Unreachable(`${new URL(url).origin} answered ${res.status}${refusal.error ? `: ${refusal.error}` : ""}`);
   }
