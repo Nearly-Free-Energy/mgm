@@ -188,7 +188,10 @@ it is a pure function from the stored evidence records of one investigation to
 a `site-day-result/1` document (`src/lib/operations/site-day-result.ts`), with
 no clock, database, model or request in it, so whatever runs a step passes it
 the records `getInvestigation` returns and sends the result through
-`writeResult`. `cases.db.test.ts` does that for every case in
+`writeResult`. It parses each snapshot itself and throws
+`InvalidEvidenceError` for a record that is not a stored snapshot (one that
+`getInvestigation` returns as `snapshot: null`), so the step fails the
+investigation rather than send a result. `cases.db.test.ts` does that for every case in
 `docs/investigation-cases.md`. The result schema's closed lists are the
 database function's, and `site-day-result-sql.test.ts` reads them out of the
 migration to keep them so.
