@@ -6,28 +6,41 @@
  * adds a sentence to its message (#287). A real meter can exceed it, after
  * a long period or a new appliance, so it is a prompt to look, not a limit.
  *
- * Usage is far above usual when it is more than FAR_ABOVE_FACTOR times the
- * smaller of two marks, each used only when there is one and it is above
- * zero: where the tariff's top tier starts, and the tenant's largest earlier
- * bill. With neither, nothing is flagged.
+ * Usage is far above usual when it is more than FAR_ABOVE_FACTOR times a
+ * mark: the tenant's largest earlier bill when there is one above zero, and
+ * otherwise where the tariff's top tier starts. The tenant's own history
+ * comes first, so a tenant who always uses far more than the top tier's
+ * start (a shop on a household tariff) is not warned on every bill, which
+ * would teach people to skip the sentence (Hillary on #351). With no mark,
+ * nothing is flagged.
  */
-import type { TierConfig } from "@/lib/types/domain";
-
 export const FAR_ABOVE_FACTOR = 10;
 
 export const FAR_ABOVE_USUAL_COPY =
   "This is far above usual for this tenant or tariff: check the readings, and regenerate the bill if they are wrong.";
 
-/** Where the top tier starts: its min_kwh, or else the last finite max_kwh. Null when neither is above zero. */
-export function topTierStart(tiers: readonly Pick<TierConfig, "min_kwh" | "max_kwh">[]): number | null {
-  const last = tiers.at(-1);
-  if (last && Number.isFinite(last.min_kwh) && last.min_kwh > 0) return last.min_kwh;
-  const ceilings = tiers.map((t) => t.max_kwh).filter((m): m is number => typeof m === "number" && Number.isFinite(m) && m > 0);
-  return ceilings.length > 0 ? ceilings[ceilings.length - 1] : null;
+type TierBounds = { min_kwh: unknown; max_kwh: unknown };
+
+/** A tier bound as a number above zero, whether stored as a number or a numeric string; else null. */
+const positive = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/**
+ * Where the top tier starts: the largest min_kwh, or else the largest finite
+ * max_kwh, whatever order the tiers are stored in. Null when no bound is
+ * above zero.
+ */
+export function topTierStart(tiers: readonly TierBounds[]): number | null {
+  const starts = tiers.map((t) => positive(t.min_kwh)).filter((n): n is number => n !== null);
+  if (starts.length > 0) return Math.max(...starts);
+  const ceilings = tiers.map((t) => positive(t.max_kwh)).filter((n): n is number => n !== null);
+  return ceilings.length > 0 ? Math.max(...ceilings) : null;
 }
 
-export function farAboveUsual(usageKwh: number, tiers: readonly Pick<TierConfig, "min_kwh" | "max_kwh">[], largestEarlierKwh: number | null): boolean {
-  const marks = [topTierStart(tiers), largestEarlierKwh].filter((m): m is number => typeof m === "number" && Number.isFinite(m) && m > 0);
-  if (marks.length === 0 || !Number.isFinite(usageKwh)) return false;
-  return usageKwh > FAR_ABOVE_FACTOR * Math.min(...marks);
+export function farAboveUsual(usageKwh: number, tiers: readonly TierBounds[], largestEarlierKwh: number | null): boolean {
+  if (!Number.isFinite(usageKwh)) return false;
+  const mark = positive(largestEarlierKwh) ?? topTierStart(tiers);
+  return mark !== null && usageKwh > FAR_ABOVE_FACTOR * mark;
 }

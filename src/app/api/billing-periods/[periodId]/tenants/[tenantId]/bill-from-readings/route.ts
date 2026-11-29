@@ -6,7 +6,6 @@ import { createFmt } from "@/lib/gui/fmt";
 import { formatLocale } from "@/lib/locale";
 import { parseJsonBody } from "@/lib/validation/parse-body";
 import { FAR_ABOVE_USUAL_COPY, farAboveUsual } from "@/lib/billing/usage-check";
-import type { TierConfig } from "@/lib/types/domain";
 
 /**
  * POST /api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-readings (#201)
@@ -42,8 +41,8 @@ import type { TierConfig } from "@/lib/types/domain";
  *         bill written; message names the tenant, the usage and the total,
  *         in the microgrid's currency and the request's locale, within the
  *         300 characters the GUI host keeps (invoke.ts). When the usage is
- *         far above the tariff's top tier or the tenant's largest earlier
- *         bill (src/lib/billing/usage-check.ts), it ends with a sentence
+ *         far above the tenant's largest earlier bill, or without one the
+ *         tariff's top tier (src/lib/billing/usage-check.ts), it ends with a sentence
  *         asking to check the readings; the bill is written either way
  *   400 → { error, field?, code: "invalid_body" } (body, or readings that go
  *         backwards); { error, reason: "bad_request" } (an id)
@@ -90,28 +89,34 @@ async function looksFarAbove(
   usageKwh: number,
 ): Promise<boolean> {
   try {
-    const { data: period, error: periodError } = await supabase
-      .from("billing_periods")
-      .select("rate_schedule_id")
-      .eq("id", periodId)
-      .maybeSingle<{ rate_schedule_id: string | null }>();
-    if (periodError) return false;
-    let tiers: TierConfig[] = [];
-    if (period?.rate_schedule_id) {
-      const { data, error } = await supabase.from("rate_schedules").select("tiers").eq("id", period.rate_schedule_id).maybeSingle<{ tiers: unknown }>();
-      if (error) return false;
-      if (Array.isArray(data?.tiers)) tiers = data.tiers as TierConfig[];
-    }
-    const { data: earlier, error } = await supabase
-      .from("billing_line_items")
-      .select("usage_kwh")
-      .eq("tenant_id", tenantId)
-      .neq("id", billId)
-      .order("usage_kwh", { ascending: false, nullsFirst: false })
-      .limit(1)
-      .maybeSingle<{ usage_kwh: number | string | null }>();
-    if (error) return false;
-    const largest = earlier?.usage_kwh == null ? null : Number(earlier.usage_kwh);
+    // The tariff's tiers (through the period's pin) and the tenant's largest
+    // other bill, read together. Either read failing leaves the sentence out.
+    const readTiers = async (): Promise<{ min_kwh: unknown; max_kwh: unknown }[] | null> => {
+      const { data: period, error } = await supabase
+        .from("billing_periods")
+        .select("rate_schedule_id")
+        .eq("id", periodId)
+        .maybeSingle<{ rate_schedule_id: string | null }>();
+      if (error) return null;
+      if (!period?.rate_schedule_id) return [];
+      const { data, error: scheduleError } = await supabase.from("rate_schedules").select("tiers").eq("id", period.rate_schedule_id).maybeSingle<{ tiers: unknown }>();
+      if (scheduleError) return null;
+      return Array.isArray(data?.tiers) ? data.tiers.filter((t): t is { min_kwh: unknown; max_kwh: unknown } => t !== null && typeof t === "object") : [];
+    };
+    const readLargest = async (): Promise<number | null | undefined> => {
+      const { data, error } = await supabase
+        .from("billing_line_items")
+        .select("usage_kwh")
+        .eq("tenant_id", tenantId)
+        .neq("id", billId)
+        .order("usage_kwh", { ascending: false, nullsFirst: false })
+        .limit(1)
+        .maybeSingle<{ usage_kwh: number | string | null }>();
+      if (error) return undefined;
+      return data?.usage_kwh == null ? null : Number(data.usage_kwh);
+    };
+    const [tiers, largest] = await Promise.all([readTiers(), readLargest()]);
+    if (tiers === null || largest === undefined) return false;
     return farAboveUsual(usageKwh, tiers, largest);
   } catch {
     return false;
