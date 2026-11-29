@@ -11,6 +11,14 @@ import type { MerchantAccountPublic } from "@/lib/payments/repository";
  * refuses a DELETE without it (428), as the GUI host's typed step sends it
  * (payments.clear-community-account). The dialog enables Confirm only once
  * the input, trimmed, is the name the route answered, so `typed` is that name.
+ * The dialog is drawn destructive, as the GUI host draws this DELETE
+ * (actionTone in src/lib/gui/host/shared/merge-actions.ts gives danger to
+ * every DELETE); if that changes, revisit. A community with a blank name
+ * cannot be confirmed: the route answers 409, which the dialog shows.
+ *
+ * "Save and test changes" tests with Pesapal only when the send changes
+ * something (PaymentsCapability.saveMerchantAccount); a send that changes
+ * nothing answers with the message that it was not tested again.
  */
 export function MerchantSettings({ orgId, communityId }: { orgId: string; communityId?: string }) {
   const [accounts, setAccounts] = useState<(MerchantAccountPublic & { is_default: boolean })[]>([]);
@@ -83,10 +91,10 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
       <label className="block">Account to configure<select aria-label="Account to configure" className="ml-2 rounded border p-2" value={createOverride ? "new" : accountId} onChange={event => { const id = event.target.value; setCreateOverride(id === "new"); setAccountId(id === "new" ? "" : id); const account = accounts.find(a => a.id === id); setKey(account?.consumer_key ?? ""); setSandbox(account?.sandbox ?? true); setSecret(""); }}><option value="">Organization default</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.display_name}</option>)}<option value="new">Create optional override account</option></select></label>
       <label className="block">Consumer key<input required value={consumerKey} onChange={event => setKey(event.target.value)} className="block w-full rounded border p-2" /></label>
       <label className="block">Consumer secret<input type="password" autoComplete="new-password" value={consumerSecret} onChange={event => setSecret(event.target.value)} className="block w-full rounded border p-2" /></label>
-      <p>Leave the secret blank to preserve an existing account’s secret. Failed tests preserve its active configuration.</p>
+      <p>Leave the secret blank to preserve an existing account’s secret. Failed tests preserve its active configuration. A save that changes nothing is not tested again.</p>
       <label className="block"><input type="checkbox" checked={sandbox} onChange={event => setSandbox(event.target.checked)} /> Sandbox</label>
-      <button disabled={busy || !ready} className="rounded bg-primary px-4 py-2 text-primary-foreground">{busy ? "Testing…" : "Save and test connection"}</button>
+      <button disabled={busy || !ready} className="rounded bg-primary px-4 py-2 text-primary-foreground">{busy ? "Testing…" : "Save and test changes"}</button>
     </form>
-    {communityId && <ConfirmDialog open={confirmClear} onOpenChange={setConfirmClear} tone="neutral" title="Use the organization's default account?" description="Payments for this community go to the organization's default merchant account from then on. Type the community's name to confirm." confirmLabel="Use default" requireTypedConfirmation={{ label: "Type the community's name to confirm", expected: communityName }} onConfirm={clearOverride} />}
+    {communityId && <ConfirmDialog open={confirmClear} onOpenChange={setConfirmClear} tone="destructive" title="Use the organization's default account?" description="Payments for this community go to the organization's default merchant account from then on. Type the community's name to confirm." confirmLabel="Use default" requireTypedConfirmation={{ label: "Type the community's name to confirm", expected: communityName }} onConfirm={clearOverride} />}
   </section>;
 }

@@ -104,7 +104,8 @@ const NOTIFICATION_PATH = "/api/payments/ipn";
 /** saveMerchantAccount's answers, as the payment-accounts route gave them before the capability did the work. */
 export const MERCHANT_SETUP_COPY = {
   connected: "Connected. Pesapal authentication succeeded.",
-  unchanged: "No changes to save. The account keeps its tested configuration.",
+  unchanged: "Nothing changed, so the account was not tested again. It keeps its last successful test.",
+  lookupFailed: "Could not check this organization's payment accounts. Try again shortly.",
   keyRequired: "consumerKey must be a non-empty string.",
   sandboxRequired: "sandbox must be boolean",
   invalidAccount: "Invalid account id",
@@ -956,6 +957,12 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
    * same secret) asks no provider and saves nothing, so an identical second
    * send writes nothing. For a new account (createOverride), that is an
    * account already holding the same key, environment, name and secret.
+   * So a no-change save does not contact Pesapal: it neither tests the
+   * credentials again nor registers the notification URL again, and the
+   * account keeps its last test result. The page says so (MERCHANT_SETUP_COPY.unchanged).
+   * The changed:false answer tells a manager that a secret they typed equals
+   * the saved one (or another optional account's with the same key); the
+   * secrets are long and random, and a manager can already replace them.
    */
   async saveMerchantAccount(input: SaveMerchantAccountInput) {
     const inactive = this.ensureActive();
@@ -1006,16 +1013,21 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
     }
     const want = { consumerKey, sandbox, displayName, ipnUrl };
 
+    // The saved secret is decrypted only when the send keeps it (a blank
+    // secret), or when everything else already matches, so a send that
+    // changes the key, environment or name with a new secret decrypts none.
     let secret = submittedSecret;
     if (existing) {
-      const saved = await this.repo.readSetupSecret(existing.id);
       if (!secret) {
+        const saved = await this.repo.readSetupSecret(existing.id);
         if (!saved) {
           return { ok: false as const, status: 500 as const, code: "payments_secret_unavailable", message: MERCHANT_SETUP_COPY.secretUnreadable };
         }
         secret = saved;
-      }
-      if (saved === secret && setupUnchanged(existing, want)) {
+        if (setupUnchanged(existing, want)) {
+          return { ok: true as const, data: { accountId: existing.id, changed: false, message: MERCHANT_SETUP_COPY.unchanged } };
+        }
+      } else if (setupUnchanged(existing, want) && (await this.repo.readSetupSecret(existing.id)) === secret) {
         return { ok: true as const, data: { accountId: existing.id, changed: false, message: MERCHANT_SETUP_COPY.unchanged } };
       }
     }
@@ -1023,7 +1035,13 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
       return { ok: false as const, status: 400 as const, code: "payments_secret_required", message: MERCHANT_SETUP_COPY.secretRequired, field: "consumerSecret" };
     }
     if (createOverride && accountId === null) {
-      for (const same of await this.repo.findOverrideAccounts({ orgId, consumerKey, sandbox })) {
+      const found = await this.repo.findOverrideAccounts({ orgId, consumerKey, sandbox });
+      if (found.error) {
+        // Without the list, a repeated send could not tell it already made
+        // this account, so it would test again and make a second one.
+        return { ok: false as const, status: 503 as const, code: "payments_unavailable", message: MERCHANT_SETUP_COPY.lookupFailed };
+      }
+      for (const same of found.accounts) {
         if (setupUnchanged(same, want) && (await this.repo.readSetupSecret(same.id)) === secret) {
           return { ok: true as const, data: { accountId: same.id, changed: false, message: MERCHANT_SETUP_COPY.unchanged } };
         }

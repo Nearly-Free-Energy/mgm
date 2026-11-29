@@ -272,7 +272,10 @@ psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/scripts/rehearse-credential-
 After committing, run **Test connection** on one microgrid and one payment
 account, send a test email from one organization's email settings (leave the
 password blank to use the saved one), then verify an existing payment
-attempt's status. Resume credential
+attempt's status. On a payment account, **Save and test changes** with the
+secret blank does not contact Pesapal when nothing changed, but it still
+decrypts the saved secret: a key that cannot decrypt it answers "Could not
+retrieve the existing secret". Resume credential
 writes after these checks. Retain the old key backup until verification is
 complete; replacing Vault names does not make a key backup obsolete immediately.
 

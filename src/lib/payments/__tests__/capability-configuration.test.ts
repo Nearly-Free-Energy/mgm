@@ -93,6 +93,20 @@ describe("saveMerchantAccount refuses", () => {
     expect(provider.testConfiguration).not.toHaveBeenCalled();
   });
 
+  it("a new account when the accounts with its key cannot be read: 503, asking no provider and making no account", async () => {
+    const { cap, provider, saveMerchantAccount } = setup({
+      findOverrideAccounts: async () => ({ accounts: [], error: { message: "boom" } }),
+    });
+    expect(await cap.saveMerchantAccount({ consumerKey: "key", consumerSecret: "s", sandbox: true, createOverride: true })).toMatchObject({
+      ok: false,
+      status: 503,
+      code: "payments_unavailable",
+      message: MERCHANT_SETUP_COPY.lookupFailed,
+    });
+    expect(provider.testConfiguration).not.toHaveBeenCalled();
+    expect(saveMerchantAccount).not.toHaveBeenCalled();
+  });
+
   it("the first configuration without a secret: 400", async () => {
     const { cap, provider } = setup();
     expect(await cap.saveMerchantAccount({ consumerKey: "key", sandbox: true })).toMatchObject({
@@ -215,6 +229,16 @@ describe("saveMerchantAccount writes nothing for a send that changes nothing", (
     expect(saveMerchantAccount).toHaveBeenCalledTimes(1);
   });
 
+  it("decrypts the saved secret only when the send keeps it or matches in everything else", async () => {
+    const readSetupSecret = vi.fn<PaymentsRepository["readSetupSecret"]>(async () => "stored-secret");
+    const { cap } = setup({ ...holding(), readSetupSecret });
+    await cap.saveMerchantAccount({ consumerKey: "replacement", consumerSecret: "rotated", sandbox: true });
+    await cap.saveMerchantAccount({ consumerKey: "key", consumerSecret: "rotated", sandbox: false });
+    expect(readSetupSecret).not.toHaveBeenCalled();
+    await cap.saveMerchantAccount({ consumerKey: "key", consumerSecret: "rotated", sandbox: true });
+    expect(readSetupSecret).toHaveBeenCalledTimes(1);
+  });
+
   it("but tests again when the application URL is not configured, so the provider's test reports it", async () => {
     const { cap, provider } = setup(holding(), {}, () => {
       throw new Error("MGM_APP_URL missing");
@@ -225,7 +249,7 @@ describe("saveMerchantAccount writes nothing for a send that changes nothing", (
 
   it("a new account already made with the same key, environment, name and secret: its id, no second account", async () => {
     const existing = { ...SAVED, id: "88888888-8888-4888-8888-888888888888", is_default: false, display_name: "Optional Pesapal account" };
-    const findOverrideAccounts = vi.fn<PaymentsRepository["findOverrideAccounts"]>(async () => [existing]);
+    const findOverrideAccounts = vi.fn<PaymentsRepository["findOverrideAccounts"]>(async () => ({ accounts: [existing], error: null }));
     const { cap, provider, saveMerchantAccount } = setup({ findOverrideAccounts, readSetupSecret: async () => "same" });
     expect(await cap.saveMerchantAccount({ consumerKey: "key", consumerSecret: "same", sandbox: true, createOverride: true })).toMatchObject({
       ok: true,
@@ -238,7 +262,7 @@ describe("saveMerchantAccount writes nothing for a send that changes nothing", (
 
   it("but makes a new account when the one with that key holds another secret", async () => {
     const existing = { ...SAVED, id: "88888888-8888-4888-8888-888888888888", is_default: false, display_name: "Optional Pesapal account" };
-    const { cap, saveMerchantAccount } = setup({ findOverrideAccounts: async () => [existing], readSetupSecret: async () => "other" });
+    const { cap, saveMerchantAccount } = setup({ findOverrideAccounts: async () => ({ accounts: [existing], error: null }), readSetupSecret: async () => "other" });
     expect(await cap.saveMerchantAccount({ consumerKey: "key", consumerSecret: "same", sandbox: true, createOverride: true })).toMatchObject({
       ok: true,
       data: { changed: true },

@@ -623,8 +623,8 @@ export function createSupabasePaymentsRepository(
         .eq("consumer_key", consumerKey)
         .eq("sandbox", sandbox)
         .order("created_at", { ascending: true });
-      if (error) return [];
-      return ((data ?? []) as Record<string, unknown>[]).map(toSetup);
+      if (error) return { accounts: [], error: toError(error) };
+      return { accounts: ((data ?? []) as Record<string, unknown>[]).map(toSetup), error: null };
     },
 
     async readSetupSecret(accountId) {

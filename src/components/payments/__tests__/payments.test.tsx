@@ -26,8 +26,17 @@ it("shows a failed credential test without claiming the configuration was saved"
  render(<MerchantSettings orgId="org-1" />);
  await screen.findByText(/Pilot sandbox/, { selector: "li" });
  fireEvent.change(screen.getByLabelText("Consumer key"), { target: { value: "candidate" } });
- fireEvent.click(screen.getByText("Save and test connection"));
+ fireEvent.click(screen.getByText("Save and test changes"));
  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Payment configuration failedCandidate authentication failed");
  expect(screen.queryByRole("status")).toBeNull();
  expect(screen.getByText(/Pilot sandbox/, { selector: "li" })).toBeTruthy();
+});
+it("says a save with nothing changed was not tested again", async () => {
+ const unchanged = "Nothing changed, so the account was not tested again. It keeps its last successful test.";
+ fetchMock.mockImplementation(async (_url, options) => response(options ? { accountId: account.id, changed: false, message: unchanged } : { accounts: [account] }));
+ render(<MerchantSettings orgId="org-1" />);
+ await screen.findByText(/Pilot sandbox/, { selector: "li" });
+ fireEvent.change(screen.getByLabelText("Consumer key"), { target: { value: "public-key" } });
+ fireEvent.click(screen.getByText("Save and test changes"));
+ expect(await screen.findByRole("status")).toHaveProperty("textContent", unchanged);
 });

@@ -337,12 +337,12 @@ export interface PaymentsRepository {
   findSetupAccount(
     input: { orgId: string; accountId: string } | { orgId: string; isDefault: true }
   ): Promise<{ account: MerchantAccountSetup | null; error: RepositoryError | null }>;
-  /** The organization's accounts that are not its default, with this consumer key and environment. */
+  /** The organization's accounts that are not its default, with this consumer key and environment; `error` when they could not be read. */
   findOverrideAccounts(input: {
     orgId: string;
     consumerKey: string;
     sandbox: boolean;
-  }): Promise<MerchantAccountSetup[]>;
+  }): Promise<{ accounts: MerchantAccountSetup[]; error: RepositoryError | null }>;
   /** A saved account's secret, after the caller's own client has read the account; null when it cannot. */
   readSetupSecret(accountId: string): Promise<string | null>;
   /**

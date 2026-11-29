@@ -251,7 +251,9 @@ export const PAYMENTS_SURFACE: Contribution = {
     // there, and saves the account: "money", since it decides where
     // tenants' payments go. Not "external", which is contacting a person.
     // The same body again finds the account unchanged and asks Pesapal
-    // nothing (PaymentsCapability.saveMerchantAccount), so "safe".
+    // nothing (PaymentsCapability.saveMerchantAccount), so "safe". That
+    // also means a send with nothing changed does not test the credentials
+    // or register the notification URL again.
     {
       id: "payments.save-merchant-account",
       title: "Save and test merchant account",
