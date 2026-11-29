@@ -7,7 +7,9 @@
  * Payments is off the actions its routes take anyway stay available; a
  * closed period makes close-period unavailable with the route's own copy.
  * Another organization's period is a 404, a person whose rows are all
- * tenant rows gets no actions, and no tenant's name reaches the answer.
+ * tenant rows gets no actions, and no tenant's name reaches the answer. A
+ * super admin gets the installation's actions (#324), and their own person
+ * resolves there; a manager is refused both.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -53,8 +55,13 @@ const TENANT = "e8900000-0000-4000-8004-000000000001";
 const TENANT_NAME = "Nakato Catalog-Canary";
 const EMAIL = "gui-catalog-manager@test.local";
 const TENANT_EMAIL = "gui-catalog-tenant@test.local";
+const SUPER_EMAIL = "gui-catalog-super@test.local";
 
-/** Every action the bundled plugins contribute today. A new one fails this list until it is added here. */
+/**
+ * Every action the bundled plugins contribute today that an organization
+ * may hold, which an organization's catalog lists. A new one fails this
+ * list until it is added here or to INSTALLATION_ONLY_IDS.
+ */
 const ACTION_IDS = [
   "billing.bill-from-readings",
   "billing.cancel-payment-link",
@@ -103,11 +110,16 @@ const ACTION_IDS = [
   "payments.record-adjustment",
   "payments.refresh-attempt",
 ];
+/** The actions no organization holds (installation: "only"), listed only in the installation's catalog. */
+const INSTALLATION_ONLY_IDS = ["org.create-organization"];
+/** The actions on people, which the installation also holds (installation: "also"). */
+const PERSON_ACTION_IDS = ["org.change-role", "org.remove-user", "org.resend-invite", "org.update-profile"];
 /** Payments actions whose routes take them while Payments is off (whilePluginOff: "enabled"). */
 const KEPT_WHILE_PAYMENTS_OFF = ["payments.accept-receipts", "payments.record-adjustment", "payments.refresh-attempt"];
 
 let manager: TestUser;
 let tenantUser: TestUser;
+let superUser: TestUser;
 
 const catalog = (query = "") => GET(new NextRequest(`http://localhost/api/gui/catalog${query}`, { headers: { "accept-language": "en-GB" } }));
 async function answer(query = ""): Promise<{ body: ActionCatalog; text: string }> {
@@ -132,7 +144,7 @@ async function setPlugin(plugin: "billing" | "payments", enabled: boolean | null
 async function cleanup() {
   const svc = await serviceClient();
   await svc.from("mgm_plugins").delete().in("org_id", [ORG, OTHER_ORG]);
-  await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL, TENANT_EMAIL] });
+  await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL, TENANT_EMAIL, SUPER_EMAIL] });
 }
 
 const period = (id: string, microgridId: string, month: string, last: string, o: Record<string, unknown> = {}) => ({
@@ -209,6 +221,7 @@ beforeAll(async () => {
   }
   manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: ORG });
   tenantUser = await createTestUser({ email: TENANT_EMAIL, role: "tenant", scopeId: TENANT });
+  superUser = await createTestUser({ email: SUPER_EMAIL, role: "super_admin", scopeId: null });
 }, 120_000);
 
 afterAll(async () => {
@@ -358,6 +371,44 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
       expect(JSON.parse(text)).toMatchObject({ code: "gui_not_found" });
       expect(text).not.toContain(TENANT_EMAIL);
     }
+  });
+
+  it("gives a super admin the installation's actions, and an organization's without the one no organization holds", async () => {
+    caller = superUser;
+    const { body } = await answer("?scope=installation");
+    expect(body).toMatchObject({ type: "catalog", org: null, entities: [] });
+    expect(body.actions.map((a) => a.id).sort()).toEqual([...INSTALLATION_ONLY_IDS, ...PERSON_ACTION_IDS].sort());
+    expect(byId(body).get("org.create-organization")).toMatchObject({
+      method: "POST",
+      path: "/api/organizations",
+      repeat: "unsafe",
+      availability: { available: true, reasons: [], unchecked: ["configured", "authorized", "state"] },
+    });
+    const org = await answer(`?org=${ORG}`);
+    expect(org.body.actions.map((a) => a.id).sort()).toEqual(ACTION_IDS);
+  });
+
+  it("refuses the installation's actions to a manager with 403 and to a tenant-only person with 404", async () => {
+    caller = manager;
+    const refused = await catalog("?scope=installation");
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: "gui_no_access" });
+    caller = tenantUser;
+    expect((await catalog("?scope=installation")).status).toBe(404);
+  });
+
+  it("resolves a super admin (org.user) to the installation scope for a super admin, and to nothing for a manager", async () => {
+    caller = superUser;
+    const { body, text } = await answer(`?entity=org.user:${superUser.userId}`);
+    expect(body).toMatchObject({ org: null, entities: [{ kind: "org.user", id: superUser.userId }] });
+    expect([...byId(body).keys()].sort()).toEqual(PERSON_ACTION_IDS);
+    // Their own profile: available() answers for them in that scope.
+    expect(byId(body).get("org.update-profile")!.availability).toEqual({ available: true, reasons: [], unchecked: ["configured", "authorized"] });
+    expect(text).not.toContain(SUPER_EMAIL);
+    caller = manager;
+    const res = await catalog(`?entity=org.user:${superUser.userId}`);
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain(SUPER_EMAIL);
   });
 
   it("gives a person whose rows are all tenant rows no actions, and a 404 for their own unit", async () => {

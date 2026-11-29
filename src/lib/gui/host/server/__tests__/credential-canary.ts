@@ -139,6 +139,14 @@ export type CanaryIds = {
    */
   staffUserId: string;
   /**
+   * Another super admin, invited and not yet signed in: an `org.user` no
+   * organization holds, which the installation scope holds for a super
+   * admin caller (#324). The org manager is answered 404 for it, and the
+   * super admin's pass builds each user action's step for it in full. The
+   * test fills it in once it creates the account.
+   */
+  installationUserId: string;
+  /**
    * One tenant unit per seeded microgrid, in canaryMicrogrids order: tenant
    * views are dispatched as a tenant holding every one of them. Each unit
    * has that microgrid's house meter (TENANT_METER_COMPONENT, on its first
@@ -430,7 +438,7 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     edge: [ids.edgeId],
     device: [ids.deviceId],
     "community.tenant-access": [ids.tenantAccessId],
-    "org.user": [ids.staffUserId],
+    "org.user": [ids.staffUserId, ids.installationUserId],
   };
   /** Each seeded row's parent, by the parent's kind. */
   const parentOf: Record<string, { kind: EntityKind; id: string }> = {

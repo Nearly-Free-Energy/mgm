@@ -8,8 +8,9 @@
  * organization's own settings, invitations and profile, a super admin for
  * what only a super admin may do or, today, can do.
  *
- * org.resend-invite and org.change-role are "unsafe" (a second send emails
- * again, or replaces the role row again), so they have no case here.
+ * org.resend-invite, org.change-role and org.create-organization are
+ * "unsafe" (a second send emails again, replaces the role row again, or
+ * adds a second organization), so they have no case here.
  *
  * No mail leaves the test. Saving a mail sender sends its test email
  * through runtime.mailTransports, which seed() replaces with a transport
