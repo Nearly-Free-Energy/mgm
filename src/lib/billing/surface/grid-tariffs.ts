@@ -15,6 +15,7 @@ import "server-only";
 import type { Ceremony } from "@/lib/gui/contract";
 import type { InstallationRequest, Loaded, SurfaceRequest } from "@/lib/gui/surface";
 import { gridTariffLabel } from "../grid-tariff-label";
+import { isUuid } from "./period-history-model";
 
 /** A grid tariff version, by its id: the id DELETE /api/microgrids/[id]/grid-tariffs/[tariffId] names. */
 export const GRID_TARIFF_KIND = "billing.grid-tariff";
@@ -28,8 +29,15 @@ export const GRID_TARIFF_DELETE_REFUSALS = {
   unavailable: { ok: false, status: 503, message: "Could not load this grid tariff version right now. Try again shortly." },
 } as const satisfies Record<string, Refusal>;
 
-/** The organization of the version's microgrid, or null when the caller cannot see it. */
+/**
+ * The organization of the version's microgrid, or null when the caller
+ * cannot see it. An id that is not a UUID names nothing: the host leaves
+ * that check to the kind's resolver (resolveSegments in
+ * src/lib/gui/host/server/entities.ts), and Postgres would refuse it
+ * (22P02), which would read as unavailable rather than not found.
+ */
 export async function gridTariffOrganization(req: InstallationRequest, id: string): Promise<string | null> {
+  if (!isUuid(id)) return null;
   const { data: tariff, error } = await req.supabase
     .from("grid_tariffs")
     .select("id, microgrid_id")
@@ -56,11 +64,13 @@ export async function prepareDeleteGridTariff(
   req: SurfaceRequest,
   input: { params: Record<string, string>; body?: unknown },
 ): Promise<Loaded<Ceremony>> {
+  const { id, tariffId } = input.params;
+  if (!id || !tariffId || !isUuid(id) || !isUuid(tariffId)) return GRID_TARIFF_DELETE_REFUSALS.notFound;
   const { data: tariff, error } = await req.supabase
     .from("grid_tariffs")
     .select("id, effective_from")
-    .eq("id", input.params.tariffId)
-    .eq("microgrid_id", input.params.id)
+    .eq("id", tariffId)
+    .eq("microgrid_id", id)
     .maybeSingle<{ id: string; effective_from: string }>();
   if (error) return GRID_TARIFF_DELETE_REFUSALS.unavailable;
   if (!tariff) return GRID_TARIFF_DELETE_REFUSALS.notFound;
