@@ -53,13 +53,12 @@ export const ESCALATION_RULES: readonly Rule[] = [
   { id: "R4", role: "ems_vendor", applies: (f) => f.categories.has("unreadable_timestamps") },
   { id: "R5", role: "ems_vendor", applies: (f) => f.refusalReasons.includes("provider_invalid_data") },
   { id: "R1", role: "field_technician", applies: (f) => f.categories.has("meter_backwards") },
-  // R2: § 3 says "a `meter_no_reading` finding whose `meter_comms_loss`
-  // hypothesis is not contested". The finding and the hypothesis cover every
-  // missing meter, and a gap that explains one meter's silence says nothing
-  // of another's, so this reads "not contested" per missing meter side: R2
-  // applies when any side was searched and is uncovered. For one meter, or
-  // meters that are all covered or all uncovered, that is § 3's rule as
-  // written. If § 3 is amended to say which, follow it.
+  // R2 (§ 3, decided 30 November 2026): the test is per missing meter side.
+  // The finding and the hypothesis cover every missing meter, and a gap that
+  // explains one meter's silence says nothing of another's, so R2 applies
+  // when any side was searched and no gap covers it. A side where nothing
+  // was searched is neither, and never fires R2. If § 3 changes either
+  // reading, change this with it.
   {
     id: "R2",
     role: "field_technician",

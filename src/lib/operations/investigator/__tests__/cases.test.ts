@@ -30,7 +30,6 @@ import {
   RESULT_MAX_CITATIONS,
   RESULT_MAX_LIST,
   siteDayResultProblem,
-  type ResultHypothesisCode,
   type SiteDayResult,
 } from "../../site-day-result";
 import { InvalidEvidenceError, investigate, type EvidenceRecord } from "../index";
@@ -74,27 +73,8 @@ function reverseKeys<T>(value: T): T {
 
 const clone = <T>(value: T): T => structuredClone(value);
 
-/**
- * Where § 2's cell leaves out what §5 and §7 give: C23's cell names its two
- * findings and no hypothesis, but a `meter_backwards` finding has
- * `meter_counter_reset_or_replaced` (§7, and C17's cell and § 4 example 3 show
- * it), so the investigator writes it and this lists the omission rather than
- * bending the rule. Reported as an open question on the pull request. When
- * the cell names the hypothesis, the first test below fails until the entry
- * is removed.
- */
-const DOC_OMISSIONS: Partial<Record<string, { hypotheses: ResultHypothesisCode[] }>> = {
-  C23: { hypotheses: ["meter_counter_reset_or_replaced"] },
-};
-
 describe("the document's expected result of each case", () => {
   const expected = docExpectations();
-
-  it("leaves out only what DOC_OMISSIONS lists", () => {
-    for (const [id, omitted] of Object.entries(DOC_OMISSIONS)) {
-      expect(expected[id].hypotheses, id).not.toEqual(omitted!.hypotheses);
-    }
-  });
 
   it("covers all 24 cases", () => {
     expect(Object.keys(expected).sort()).toEqual(CASES.map((c) => c.id).sort());
@@ -102,7 +82,7 @@ describe("the document's expected result of each case", () => {
 
   it.each(CASES.map((c) => c.id))("%s: the outcome, role, findings and hypotheses it states", (id) => {
     const result = resultOf(id);
-    const want = { ...expected[id], ...DOC_OMISSIONS[id] };
+    const want = expected[id];
     expect({
       outcome: result.outcome,
       escalateTo: result.escalateTo,

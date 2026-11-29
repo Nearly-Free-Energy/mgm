@@ -121,7 +121,7 @@ export type CommsLoss = { hypothesis: HypothesisDraft; uncovered: boolean };
  *   found. It is cited in `against` by the meter's start reading and the
  *   `meter_window` item that show the empty search, which makes the
  *   hypothesis contested, so the result is `evidence_limited` and never an
- *   unsearched side's R2 (an open question for the document's owner).
+ *   unsearched side's R2 (docs/investigation-cases.md § 3, decided 30 November 2026).
  *
  * Supports. The other meters' readings of the same side (the site was
  * reporting, so the gateway was up and this meter was not). Where the
