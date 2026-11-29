@@ -33,7 +33,7 @@ import {
   type ResultHypothesisCode,
   type SiteDayResult,
 } from "../../site-day-result";
-import { investigate, type EvidenceRecord } from "../index";
+import { InvalidEvidenceError, investigate, type EvidenceRecord } from "../index";
 import { captureAllCases, evidenceIdOf, type CapturedCase } from "./case-evidence";
 import { docExamples, docExpectations } from "./doc-expectations";
 import { citationsOf, unresolved } from "./pointers";
@@ -488,8 +488,15 @@ describe("a meter's end window is searched from the bin after its own start read
 });
 
 describe("which evidence it reads", () => {
-  it("refuses to answer from no evidence", () => {
-    expect(() => investigate([])).toThrow(RangeError);
+  it("refuses to answer from no evidence, with the error a step catches for any unusable evidence", () => {
+    expect(() => investigate([])).toThrow(InvalidEvidenceError);
+    expect(() => investigate([])).not.toThrow(RangeError);
+    try {
+      investigate([]);
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toMatchObject({ name: "InvalidEvidenceError", evidenceId: null, path: "records" });
+    }
   });
 
   it("answers from the read and ignores refused records stored before it", () => {

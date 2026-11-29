@@ -18,8 +18,9 @@
  * `site-day-evidence/1` once it has been (evidence E7), and a record that
  * does not parse, or whose id is not a uuid, throws `InvalidEvidenceError`
  * naming the record and the first path that failed, never a `TypeError` from
- * deep in a rule. A result must cite what is stored, so there is no result
- * to write for evidence that is not a snapshot; a caller holding a
+ * deep in a rule; no records at all throws it too, naming no record. A result
+ * must cite what is stored, so there is no result to write for evidence that
+ * is not a snapshot; a caller holding a
  * `snapshot: null` (`getInvestigation`) fails the investigation instead. The
  * parse also holds each device key to the uuid shape before it becomes a
  * citation token. If the schema ever lets a snapshot through that a rule
@@ -51,13 +52,23 @@ import { analyseRefused } from "./refused-days";
 /** One stored evidence record: its id and its snapshot, parsed through `siteDayEvidenceSchema`. */
 export type EvidenceRecord = { id: string; snapshot: SiteDayEvidence };
 
-/** Thrown for a record that is not a stored `site-day-evidence/1` snapshot under a uuid id. */
+/**
+ * Thrown for evidence a result cannot rest on: a record that is not a stored
+ * `site-day-evidence/1` snapshot under a uuid id, or no records at all
+ * (`evidenceId` is null and `path` is `records`). One class for both, so a
+ * step that fails an investigation on it covers every way the evidence can
+ * be unusable.
+ */
 export class InvalidEvidenceError extends Error {
   constructor(
-    readonly evidenceId: string,
+    readonly evidenceId: string | null,
     readonly path: string
   ) {
-    super(`evidence record ${evidenceId} is not a site-day-evidence/1 snapshot, at ${path}`);
+    super(
+      evidenceId === null
+        ? `an investigation rests on evidence: no records, at ${path}`
+        : `evidence record ${evidenceId} is not a site-day-evidence/1 snapshot, at ${path}`
+    );
     this.name = "InvalidEvidenceError";
   }
 }
@@ -78,7 +89,7 @@ const isRefused = (record: EvidenceRecord): record is { id: string; snapshot: Si
   "read" in record.snapshot.items;
 
 export function investigate(records: readonly EvidenceRecord[]): SiteDayResult {
-  if (records.length === 0) throw new RangeError("an investigation rests on evidence");
+  if (records.length === 0) throw new InvalidEvidenceError(null, "records");
   const sorted = records.map(parsed).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const read = sorted.find((record) => !isRefused(record));
