@@ -3136,6 +3136,112 @@
         ]
       }
     },
+    "/api/gui/agent/places": {
+      "get": {
+        "operationId": "getGuiAgentPlaces",
+        "tags": [
+          "gui-host"
+        ],
+        "summary": "Where an assistant may read: the person's organizations where the assistant is on",
+        "description": "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.\n\nIt lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "responses": {
+          "200": {
+            "description": "The organizations and places.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPlaces"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "- `gui_bad_request`: The query or the body breaks the route's rules: a parameter it does not take, one given twice or of the wrong form, or a body that is not JSON or not the request's shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "gui_bad_request"
+            ]
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\n- `gui_unauthenticated`: No signed-in person: Supabase Auth does not accept the session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HostFailureBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "gui_unauthenticated"
+            ]
+          },
+          "403": {
+            "description": "- `gui_agent_only`: The route is only for an assistant (an agent client), and the caller is not one.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "gui_agent_only",
+              "gui_agent_refused"
+            ]
+          },
+          "404": {
+            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "gui_output_invalid"
+            ]
+          },
+          "503": {
+            "description": "- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "gui_unavailable"
+            ]
+          }
+        },
+        "x-mgm-released": false
+      }
+    },
     "/api/gui/catalog": {
       "get": {
         "operationId": "getGuiCatalog",
@@ -3143,7 +3249,7 @@
           "gui-host"
         ],
         "summary": "The actions the person may see, and whether each can be sent now",
-        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It gets one organization's catalog only: `entity=` is refused (`gui_agent_refused`), and no action's `available()` is asked.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
         "parameters": [
           {
             "name": "org",
@@ -3248,6 +3354,19 @@
               "gui_not_found"
             ]
           },
+          "409": {
+            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "assistant_disabled"
+            ]
+          },
           "500": {
             "description": "- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.",
             "content": {
@@ -3262,7 +3381,7 @@
             ]
           },
           "503": {
-            "description": "- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.",
+            "description": "- `assistant_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3271,6 +3390,7 @@
               }
             },
             "x-mgm-codes": [
+              "assistant_gate_unavailable",
               "gui_unavailable"
             ]
           }
@@ -3677,13 +3797,13 @@
           "gui-host"
         ],
         "summary": "What needs someone in one of the person's organizations",
-        "description": "What the contributed watchers report, each only while its plugin is enabled and within its own time budget. `checked` and `unchecked` say which watchers answered, so nothing reported can be told from nothing checked.",
+        "description": "What the contributed watchers report, each only while its plugin is enabled and within its own time budget. `checked` and `unchecked` say which watchers answered, so nothing reported can be told from nothing checked.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org` (one the person cannot see is a 404), and gets AssistantSignals: only the signals of watchers an assistant's client may read, with no proposal's action, and `off` naming those skipped because their plugin is off.",
         "parameters": [
           {
             "name": "org",
             "in": "query",
             "required": false,
-            "description": "The organization to report on; one the person cannot see is ignored, and their first is used.",
+            "description": "The organization to report on; one the person cannot see is ignored, and their first is used. An assistant's client must give it.",
             "schema": {
               "type": "string"
             }
@@ -3691,14 +3811,34 @@
         ],
         "responses": {
           "200": {
-            "description": "The signals.",
+            "description": "The signals: Signals, or AssistantSignals for an assistant's client.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Signals"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Signals"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AssistantSignals"
+                    }
+                  ]
                 }
               }
             }
+          },
+          "400": {
+            "description": "- `gui_bad_request`: The query or the body breaks the route's rules: a parameter it does not take, one given twice or of the wrong form, or a body that is not JSON or not the request's shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "gui_bad_request"
+            ]
           },
           "401": {
             "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\n- `gui_unauthenticated`: No signed-in person: Supabase Auth does not accept the session.",
@@ -3734,8 +3874,8 @@
               "gui_no_access"
             ]
           },
-          "500": {
-            "description": "- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.",
+          "404": {
+            "description": "- `gui_not_found`: Nothing the person can see answers the request: an unknown view or action, or a record they cannot see. It does not say whether such a record exists.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3744,11 +3884,38 @@
               }
             },
             "x-mgm-codes": [
+              "gui_not_found"
+            ]
+          },
+          "409": {
+            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "assistant_disabled"
+            ]
+          },
+          "500": {
+            "description": "- `assistant_output_too_large`: The answer is larger than MGM gives an assistant in one read.\n- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFailureBody"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "assistant_output_too_large",
               "gui_output_invalid"
             ]
           },
           "503": {
-            "description": "- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.",
+            "description": "- `assistant_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3757,6 +3924,7 @@
               }
             },
             "x-mgm-codes": [
+              "assistant_gate_unavailable",
               "gui_unavailable"
             ]
           }
@@ -3771,7 +3939,7 @@
           "gui-host"
         ],
         "summary": "One contributed view",
-        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.",
+        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (`assistant_not_listed` otherwise), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in `withheld`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (`assistant_reference_refused`).",
         "parameters": [
           {
             "name": "href",
@@ -3781,15 +3949,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "description": "For an assistant's client only, which must give it: the organization to read the view in. One the person cannot see is a 404. Any other caller's is not read.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "The view's model.",
+            "description": "The view's model: ViewModel, or AssistantView for an assistant's client.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ViewModel"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ViewModel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AssistantView"
+                    }
+                  ]
                 }
               }
             }
@@ -3829,7 +4014,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
+            "description": "- `assistant_not_listed`: The view is not one an assistant may read: it is not marked for an assistant, or not on MGM's code-owned list of views an assistant's client may read.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3838,6 +4023,7 @@
               }
             },
             "x-mgm-codes": [
+              "assistant_not_listed",
               "gui_agent_refused",
               "gui_no_access",
               "gui_view_refused"
@@ -3858,7 +4044,7 @@
             ]
           },
           "409": {
-            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3867,6 +4053,7 @@
               }
             },
             "x-mgm-codes": [
+              "assistant_disabled",
               "billing_disabled",
               "gui_view_refused",
               "metering_disabled"
@@ -3886,7 +4073,7 @@
             ]
           },
           "500": {
-            "description": "- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.\n- `gui_view_failed`: The view's loader threw, or the view could not be completed.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
+            "description": "- `assistant_output_too_large`: The answer is larger than MGM gives an assistant in one read.\n- `assistant_reference_refused`: What the view or watcher emitted names a record an assistant may never read, such as a tenant, a billing period or a payment, so none of it is sent.\n- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.\n- `gui_view_failed`: The view's loader threw, or the view could not be completed.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3895,13 +4082,15 @@
               }
             },
             "x-mgm-codes": [
+              "assistant_output_too_large",
+              "assistant_reference_refused",
               "gui_output_invalid",
               "gui_view_failed",
               "gui_view_refused"
             ]
           },
           "503": {
-            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
+            "description": "- `assistant_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3910,6 +4099,7 @@
               }
             },
             "x-mgm-codes": [
+              "assistant_gate_unavailable",
               "billing_gate_unavailable",
               "gui_unavailable",
               "gui_view_refused",
@@ -9477,6 +9667,1636 @@
         ],
         "additionalProperties": false
       },
+      "AgentPlaces": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "agent-places"
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string"
+                },
+                "communities": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "microgrids": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "edges": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "edges"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "microgrids"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "views": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "path"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "watchers": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "communities",
+                "views",
+                "watchers",
+                "truncated"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "type",
+          "organizations"
+        ],
+        "additionalProperties": false
+      },
+      "AssistantSignal": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Value"
+                }
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "href": {
+                "$ref": "#/components/schemas/Href"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "due": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                ]
+              },
+              "source": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "alarm"
+              }
+            },
+            "required": [
+              "id",
+              "severity",
+              "title",
+              "href",
+              "at",
+              "source",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Value"
+                }
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "href": {
+                "$ref": "#/components/schemas/Href"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "due": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                ]
+              },
+              "source": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "your-move"
+              }
+            },
+            "required": [
+              "id",
+              "severity",
+              "title",
+              "href",
+              "at",
+              "source",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Value"
+                }
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "href": {
+                "$ref": "#/components/schemas/Href"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "due": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                ]
+              },
+              "source": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "proposal"
+              }
+            },
+            "required": [
+              "id",
+              "severity",
+              "title",
+              "href",
+              "at",
+              "source",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Value"
+                }
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "href": {
+                "$ref": "#/components/schemas/Href"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "due": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                ]
+              },
+              "source": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "question"
+              }
+            },
+            "required": [
+              "id",
+              "severity",
+              "title",
+              "href",
+              "at",
+              "source",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Value"
+                }
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "href": {
+                "$ref": "#/components/schemas/Href"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "due": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                  },
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                ]
+              },
+              "source": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "info"
+              }
+            },
+            "required": [
+              "id",
+              "severity",
+              "title",
+              "href",
+              "at",
+              "source",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "AssistantSignals": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "assistant-signals"
+          },
+          "org": {
+            "type": "string",
+            "minLength": 1
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "attention": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "top": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantSignal"
+            }
+          },
+          "checked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          "unchecked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          "off": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "org",
+          "count",
+          "attention",
+          "top",
+          "checked",
+          "unchecked",
+          "off"
+        ],
+        "additionalProperties": false
+      },
+      "AssistantView": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "assistant-view"
+          },
+          "view": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "org": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cost": {
+            "type": "string",
+            "enum": [
+              "db",
+              "vendor"
+            ]
+          },
+          "ext": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[\\s\\S]{0,}\\.[\\s\\S]{0,}@-?\\d+(?:\\.\\d+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "$ref": "#/components/schemas/AssistantViewModel"
+          },
+          "attached": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "view": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "hint": {
+                  "type": "string",
+                  "enum": [
+                    "section",
+                    "tab",
+                    "tile"
+                  ]
+                },
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "value": {
+                          "$ref": "#/components/schemas/AssistantView"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "status": {
+                          "type": "integer",
+                          "minimum": 400,
+                          "maximum": 599
+                        },
+                        "code": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "retryAfter": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "status",
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "view",
+                "title",
+                "hint",
+                "outcome"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "withheld": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "type": "string",
+                      "const": "view"
+                    },
+                    "view": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "hint": {
+                      "type": "string",
+                      "enum": [
+                        "section",
+                        "tab",
+                        "tile"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "view",
+                    "title",
+                    "hint",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "type": "string",
+                      "const": "embed"
+                    },
+                    "entry": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "entry",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "what": {
+                      "type": "string",
+                      "const": "field"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "path",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "view",
+          "org",
+          "cost",
+          "ext",
+          "model",
+          "attached",
+          "withheld"
+        ],
+        "additionalProperties": false
+      },
+      "AssistantViewModel": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "view"
+              },
+              "view": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "collection"
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "empty",
+                            "number",
+                            "percent",
+                            "money",
+                            "energy",
+                            "power",
+                            "date",
+                            "datetime",
+                            "status",
+                            "ref"
+                          ]
+                        },
+                        "priority": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "const": 1
+                            },
+                            {
+                              "type": "number",
+                              "const": 2
+                            },
+                            {
+                              "type": "number",
+                              "const": 3
+                            }
+                          ]
+                        },
+                        "copy": {
+                          "type": "string",
+                          "const": "bare"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label",
+                        "type",
+                        "priority"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "rows": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "entity": {
+                          "$ref": "#/components/schemas/EntityRef"
+                        },
+                        "related": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EntityRef"
+                          }
+                        },
+                        "href": {
+                          "$ref": "#/components/schemas/Href"
+                        },
+                        "cells": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "$ref": "#/components/schemas/Value"
+                          }
+                        },
+                        "actions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ActionRef"
+                          }
+                        },
+                        "links": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/LinkRef"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "cells",
+                        "actions"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "totals": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Value"
+                    }
+                  },
+                  "filters": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "href": {
+                          "$ref": "#/components/schemas/Href"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "current": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "href",
+                        "current"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "next": {
+                    "$ref": "#/components/schemas/Href"
+                  },
+                  "empty": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "action": {
+                        "$ref": "#/components/schemas/ActionRef"
+                      }
+                    },
+                    "required": [
+                      "title"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows",
+                  "empty"
+                ],
+                "additionalProperties": false
+              },
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "org": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "trail": {
+                "$ref": "#/components/schemas/Trail"
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionRef"
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinkRef"
+                }
+              },
+              "notice": {
+                "type": "object",
+                "properties": {
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "neutral",
+                      "info",
+                      "success",
+                      "warning",
+                      "danger",
+                      "accent"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tone",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "ext": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}\\.[\\s\\S]{0,}@-?\\d+(?:\\.\\d+)?$"
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Json"
+                  }
+                },
+                "required": [
+                  "schema",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "view",
+              "kind",
+              "body",
+              "title",
+              "org",
+              "trail",
+              "actions",
+              "links"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "view"
+              },
+              "view": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "record"
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "fields": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "$ref": "#/components/schemas/Value"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "fields"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "sections"
+                ],
+                "additionalProperties": false
+              },
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "org": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "trail": {
+                "$ref": "#/components/schemas/Trail"
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionRef"
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinkRef"
+                }
+              },
+              "notice": {
+                "type": "object",
+                "properties": {
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "neutral",
+                      "info",
+                      "success",
+                      "warning",
+                      "danger",
+                      "accent"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tone",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "ext": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}\\.[\\s\\S]{0,}@-?\\d+(?:\\.\\d+)?$"
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Json"
+                  }
+                },
+                "required": [
+                  "schema",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "view",
+              "kind",
+              "body",
+              "title",
+              "org",
+              "trail",
+              "actions",
+              "links"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "view"
+              },
+              "view": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "metrics"
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "tiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "$ref": "#/components/schemas/Value"
+                        },
+                        "status": {
+                          "$ref": "#/components/schemas/Value"
+                        },
+                        "hint": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "series": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "unit": {
+                          "type": "string"
+                        },
+                        "points": {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          }
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label",
+                        "unit",
+                        "points"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "tiles"
+                ],
+                "additionalProperties": false
+              },
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "org": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "trail": {
+                "$ref": "#/components/schemas/Trail"
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionRef"
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinkRef"
+                }
+              },
+              "notice": {
+                "type": "object",
+                "properties": {
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "neutral",
+                      "info",
+                      "success",
+                      "warning",
+                      "danger",
+                      "accent"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tone",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "ext": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}\\.[\\s\\S]{0,}@-?\\d+(?:\\.\\d+)?$"
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Json"
+                  }
+                },
+                "required": [
+                  "schema",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "view",
+              "kind",
+              "body",
+              "title",
+              "org",
+              "trail",
+              "actions",
+              "links"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "view"
+              },
+              "view": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "feed"
+              },
+              "body": {
+                "$ref": "#/components/schemas/FeedBody"
+              },
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "org": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "trail": {
+                "$ref": "#/components/schemas/Trail"
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionRef"
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinkRef"
+                }
+              },
+              "notice": {
+                "type": "object",
+                "properties": {
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "neutral",
+                      "info",
+                      "success",
+                      "warning",
+                      "danger",
+                      "accent"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tone",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "ext": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}\\.[\\s\\S]{0,}@-?\\d+(?:\\.\\d+)?$"
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Json"
+                  }
+                },
+                "required": [
+                  "schema",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "view",
+              "kind",
+              "body",
+              "title",
+              "org",
+              "trail",
+              "actions",
+              "links"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "view"
+              },
+              "view": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "flow"
+              },
+              "body": {
+                "type": "object",
+                "properties": {
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "done",
+                            "current",
+                            "todo",
+                            "blocked"
+                          ]
+                        },
+                        "detail": {
+                          "type": "string"
+                        },
+                        "href": {
+                          "$ref": "#/components/schemas/Href"
+                        },
+                        "action": {
+                          "$ref": "#/components/schemas/ActionRef"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title",
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "steps"
+                ],
+                "additionalProperties": false
+              },
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "org": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entity": {
+                "$ref": "#/components/schemas/EntityRef"
+              },
+              "trail": {
+                "$ref": "#/components/schemas/Trail"
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionRef"
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinkRef"
+                }
+              },
+              "notice": {
+                "type": "object",
+                "properties": {
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "neutral",
+                      "info",
+                      "success",
+                      "warning",
+                      "danger",
+                      "accent"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tone",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "ext": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "type": "string",
+                    "pattern": "^[\\s\\S]{0,}\\.[\\s\\S]{0,}@-?\\d+(?:\\.\\d+)?$"
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/Json"
+                  }
+                },
+                "required": [
+                  "schema",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "view",
+              "kind",
+              "body",
+              "title",
+              "org",
+              "trail",
+              "actions",
+              "links"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "AvailabilityCheck": {
         "type": "string",
         "enum": [
@@ -9551,7 +11371,8 @@
               "payments",
               "pesapal",
               "tenant-app",
-              "operations"
+              "operations",
+              "assistant"
             ]
           },
           "target": {
@@ -10158,6 +11979,194 @@
         ],
         "additionalProperties": false
       },
+      "FeedBody": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "author": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "person",
+                        "assistant",
+                        "system"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                "text": {
+                  "$ref": "#/components/schemas/Rich"
+                },
+                "embed": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "view"
+                        },
+                        "href": {
+                          "$ref": "#/components/schemas/Href"
+                        },
+                        "model": {
+                          "$ref": "#/components/schemas/ViewModel"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "href",
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "action"
+                        },
+                        "ref": {
+                          "$ref": "#/components/schemas/ActionRef"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "ref"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "values"
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Value"
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "steps"
+                        },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "ms": {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              "ok": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "ms",
+                              "ok"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "steps"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "author",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "compose": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/ActionRef"
+              },
+              "textField": {
+                "type": "string",
+                "minLength": 1
+              },
+              "contextField": {
+                "type": "string",
+                "minLength": 1
+              },
+              "placeholder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "textField",
+              "placeholder"
+            ],
+            "additionalProperties": false
+          },
+          "stop": {
+            "$ref": "#/components/schemas/ActionRef"
+          },
+          "busy": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "additionalProperties": false
+      },
       "FeedModel": {
         "type": "object",
         "properties": {
@@ -10173,192 +12182,7 @@
             "const": "feed"
           },
           "body": {
-            "type": "object",
-            "properties": {
-              "entries": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "at": {
-                      "type": "string",
-                      "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                    },
-                    "author": {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "person",
-                            "assistant",
-                            "system"
-                          ]
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "name"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "text": {
-                      "$ref": "#/components/schemas/Rich"
-                    },
-                    "embed": {
-                      "oneOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "view"
-                            },
-                            "href": {
-                              "$ref": "#/components/schemas/Href"
-                            },
-                            "model": {
-                              "$ref": "#/components/schemas/ViewModel"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "href",
-                            "model"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "action"
-                            },
-                            "ref": {
-                              "$ref": "#/components/schemas/ActionRef"
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "ref"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "values"
-                            },
-                            "values": {
-                              "type": "array",
-                              "items": {
-                                "$ref": "#/components/schemas/Value"
-                              }
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "values"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "const": "steps"
-                            },
-                            "steps": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "label": {
-                                    "type": "string"
-                                  },
-                                  "ms": {
-                                    "type": "number",
-                                    "minimum": 0
-                                  },
-                                  "ok": {
-                                    "type": "boolean"
-                                  }
-                                },
-                                "required": [
-                                  "label",
-                                  "ms",
-                                  "ok"
-                                ],
-                                "additionalProperties": false
-                              }
-                            }
-                          },
-                          "required": [
-                            "type",
-                            "steps"
-                          ],
-                          "additionalProperties": false
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "at",
-                    "author",
-                    "text"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "compose": {
-                "type": "object",
-                "properties": {
-                  "action": {
-                    "$ref": "#/components/schemas/ActionRef"
-                  },
-                  "textField": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "contextField": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "placeholder": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "action",
-                  "textField",
-                  "placeholder"
-                ],
-                "additionalProperties": false
-              },
-              "stop": {
-                "$ref": "#/components/schemas/ActionRef"
-              },
-              "busy": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "entries"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/FeedBody"
           },
           "title": {
             "type": "string"
@@ -12730,6 +14554,47 @@
   },
   "x-mgm-error-codes": [
     {
+      "code": "assistant_disabled",
+      "status": [
+        409
+      ],
+      "reasons": [
+        "enabled"
+      ],
+      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
+    },
+    {
+      "code": "assistant_gate_unavailable",
+      "status": [
+        503
+      ],
+      "reasons": [
+        "healthy"
+      ],
+      "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "assistant_not_listed",
+      "status": [
+        403
+      ],
+      "meaning": "The view is not one an assistant may read: it is not marked for an assistant, or not on MGM's code-owned list of views an assistant's client may read."
+    },
+    {
+      "code": "assistant_output_too_large",
+      "status": [
+        500
+      ],
+      "meaning": "The answer is larger than MGM gives an assistant in one read."
+    },
+    {
+      "code": "assistant_reference_refused",
+      "status": [
+        500
+      ],
+      "meaning": "What the view or watcher emitted names a record an assistant may never read, such as a tenant, a billing period or a payment, so none of it is sent."
+    },
+    {
       "code": "billing_disabled",
       "status": [
         409
@@ -12795,6 +14660,13 @@
         "state"
       ],
       "meaning": "The action's own available() said no for this record; the message says why."
+    },
+    {
+      "code": "gui_agent_only",
+      "status": [
+        403
+      ],
+      "meaning": "The route is only for an assistant (an agent client), and the caller is not one."
     },
     {
       "code": "gui_agent_refused",

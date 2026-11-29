@@ -50,9 +50,25 @@ export type ViewDeclaration = {
   ext: { schema: string; paths: readonly string[] } | null;
 };
 
+/**
+ * Set on an entry only once its view or watcher may be served to an agent
+ * client, the person's own assistant reading MGM over HTTP through the
+ * assistant bridge (GET /api/gui/view and GET /api/gui/signals, through
+ * host/server/agent.ts). An agent client's token runs as the database role
+ * mgm_agent, which reads only what a migration grants it, so this is set in
+ * the pull request that makes the loader or watcher read under that role
+ * only what is granted, with the grants, policy twins and agent-token test
+ * ADR-008 decisions 7 and 8 name, or read the rest on the server after the
+ * getUser()-backed check. Without it the entry serves only the in-process
+ * read interface in the person's own session (A3), and an agent client is
+ * refused the view as not listed, never runs the watcher, and is not told of
+ * either by the agent listing (GET /api/gui/agent/places).
+ */
+type AgentClient = { agentClient?: true };
+
 export type AssistantRead =
-  | { kind: "watcher"; id: string }
-  | {
+  | ({ kind: "watcher"; id: string } & AgentClient)
+  | ({
       kind: "view";
       id: string;
       declares: ViewDeclaration;
@@ -71,7 +87,7 @@ export type AssistantRead =
        * named in the answer's `withheld` whether or not it held anything.
        */
       withhold?: { ext: readonly string[] };
-    };
+    } & AgentClient);
 
 export const ASSISTANT_READS: readonly AssistantRead[] = [
   /*
@@ -85,18 +101,15 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    *
    * The in-process read interface
    * (src/lib/gui/host/server/assistant-read.ts) applies this entry, and
-   * reads in the operator's own session as `authenticated`. The mark also
-   * makes the view servable to an agent client through GET /api/gui/view
-   * (dispatchView, #328), which applies none of the entry's `withhold` or
-   * `links` and loads the view as the agent role; it is closed only while
-   * assistantGate refuses every agent step because no assistant plugin is
-   * bundled (agent.test.ts pins that). ADR-008 decisions 7 and 8, as PR
-   * #315 words them, tie the agent role's conditions to serving the view to
-   * an agent client, not to the mark. So the pull request that bundles the
-   * assistant plugin, or otherwise first serves this view to an agent
-   * client, must also: apply `withhold.ext` and `links` on that path, or
-   * serve the view only through the read interface; have a definer
-   * function return the house-meter ids in force for the microgrid and day
+   * reads in the operator's own session as `authenticated`. GET
+   * /api/gui/view serves an agent client only through the same interface
+   * (agentView in src/lib/gui/host/server/agent.ts), so `withhold.ext` and
+   * `links` hold there too, and only for an entry with `agentClient`, which
+   * this one does not set. ADR-008 decisions 7 and 8, as PR #315 words them,
+   * tie the agent role's conditions to serving the view to an agent client,
+   * not to the mark. So the pull request that sets `agentClient` here, or
+   * otherwise first serves this view to an agent client, must also: have a
+   * definer function return the house-meter ids in force for the microgrid and day
    * (checking user_can_access_microgrid for the caller), or have the view
    * say by name that house figures are not available to an assistant;
    * stop reading `devices.name`
@@ -110,8 +123,6 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    * getEmsSecretForMicrogrid makes before it decrypts), for example by
    * reading them on the server after the getUser()-backed check; and add the
    * grants, policy twins and agent-token test ADR-008 decision 7 names.
-   * When #274 lands, or any agent client can reach this view, revisit this
-   * entry before it is served.
    */
   {
     kind: "view",
@@ -178,10 +189,14 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    *   the copy gains a value from one, revisit this entry before it is
    *   served.
    *
-   * The mark serves only the in-process read interface: the host gives an
-   * agent client views and the catalog, never signals (agent.ts), so no
-   * condition of ADR-008 decisions 7 and 8 is tied to this entry. If an
-   * agent route is added that runs watchers, apply this list there.
+   * The mark serves only the in-process read interface. GET
+   * /api/gui/signals runs for an agent client only the watchers whose entry
+   * sets `agentClient` (agentSignals in src/lib/gui/host/server/agent.ts),
+   * and this one does not: its loader reads columns of microgrids that
+   * mgm_agent is not granted (ems_type, ems_last_discover_status,
+   * ems_last_discover_at, timezone, created_at). The pull request that sets
+   * it decides those columns against ADR-007 decision 6, grants them, and
+   * runs the watcher with an agent token (ADR-008 decision 7).
    */
   { kind: "watcher", id: "metering.connection" },
 ];

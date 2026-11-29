@@ -451,14 +451,17 @@ export async function dispatchView(
   const { view } = match;
   const def = view.def;
   if (o.admit && !o.admit(def.id)) return NOT_LISTED;
-  // An agent client (RFC #259 § 2) reads only an organization's view marked
-  // agent: "read" (ADR-007 decision 4); every other view is a page that
-  // does not exist, before any read. A tenant view cannot carry the mark
-  // (TenantViewDef's agent?: never; tenant agent clients are #259 § 5's),
-  // and an installation view has no organization whose assistant gate
-  // could be asked.
+  // An agent client (RFC #259 § 2) reads a view only through the assistant
+  // read interface (./assistant-read.ts, which passes `admit`), and only an
+  // organization's view marked agent: "read" (ADR-007 decision 4); every
+  // other view is a page that does not exist, before any read. So no path
+  // serves it a view without the interface's withholding, links and
+  // reference checks (ADR-007 decision 7). A tenant view cannot carry the
+  // mark (TenantViewDef's agent?: never; tenant agent clients are #259
+  // D2's), and an installation view has no organization whose assistant
+  // gate could be asked.
   const agent = isAgentCaller(ctx);
-  if (agent && (def.agent !== "read" || def.scope === "installation")) return NOT_FOUND;
+  if (agent && (!o.admit || def.agent !== "read" || def.scope === "installation")) return NOT_FOUND;
   if (def.scope === "tenant") return dispatchTenantView(ctx, view, def, parsed.search, depth);
   // Every other view is staff's: about an organization, or the whole
   // installation. A person with only tenant rows (RFC mgm#197) gets the
@@ -486,9 +489,9 @@ export async function dispatchView(
   }
   if (o.within !== undefined && organizationId !== o.within) return NOT_FOUND;
   // Every assistant step asks the assistant plugin's gate first (ADR-007
-  // decision 5), before the view's own gate or loader. While it refuses
-  // every agent step (assistantGate), what a marked view gives an agent
-  // beyond its model (actions, attached and embedded views) is unsettled.
+  // decision 5), before the view's own gate or loader. The read interface's
+  // caller has asked it already (./agent-read.ts); it is asked again here,
+  // so a caller that skipped it is still refused.
   if (agent) {
     const refused = organizationId === null ? NOT_FOUND : await assistantGate(ctx, organizationId);
     if (refused) return refused;

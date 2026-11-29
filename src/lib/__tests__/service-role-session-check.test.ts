@@ -200,6 +200,16 @@ const MODULES: Record<string, Module> = {
     reason:
       "Reads the snapshot and runs contributed watchers from it. collectSignals and assistantSignals take a HostContext, which hostContext issues only from a getUser()-backed access read. collectStatus runs only the status entries its caller passes.",
   },
+  "src/lib/gui/host/server/agent-read.ts": {
+    privilegedExports: ["agentView", "agentSignals"],
+    reason:
+      "Reads through readForAssistant for an agent client. agentView and agentSignals take a HostContext, which hostContext issues only from a getUser()-backed access read, and ask the assistant plugin's gate first.",
+  },
+  "src/lib/gui/host/server/agent-places.ts": {
+    privilegedExports: ["agentPlaces"],
+    reason:
+      "Reads the snapshot and the places on the agent's own client. agentPlaces takes a HostContext, which hostContext issues only from a getUser()-backed access read.",
+  },
   "src/lib/gui/host/server/assistant-read.ts": {
     privilegedExports: ["readForAssistant"],
     reason:
@@ -438,6 +448,11 @@ const ENTRIES: Record<string, Entry> = {
     kind: "session",
     reason:
       "openHostRequest (getCurrentUserAccess, getUser) answers 401 or 403 before the query is read, the snapshot is read or any status loader runs.",
+  },
+  "src/app/api/gui/agent/places/route.ts": {
+    kind: "session",
+    reason:
+      "openHostRequest (getCurrentUserAccess, getUser) answers 401 or 403 before the snapshot is read or any place is read.",
   },
   "src/app/api/gui/catalog/route.ts": {
     kind: "session",

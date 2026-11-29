@@ -254,11 +254,14 @@ function entryOf({ registered, params, reasons, unchecked }: Draft): CatalogEntr
  * The entities asked about are echoed by kind and id, never by label, and
  * each reason is the host's or the action's own copy.
  *
- * An agent client (RFC #259 § 2) gets the organization's catalog only: any
- * `entity=` is refused (403 `gui_agent_refused`) before anything is read,
- * so it is never told about a tenant, a bill, a payment, a tenant's access
- * or a person (`org.user`) by id, which #133's A0 data boundary keeps from
- * any model, whatever plugin kinds are added later. Without entities no
+ * An agent client (RFC #259 § 2) gets the organization's catalog only, as
+ * decided on #259 for D1: any `entity=` is refused (403 `gui_agent_refused`)
+ * before anything is read, whatever its kind, so it is never told about a
+ * tenant, a bill, a payment, a tenant's access or a person (`org.user`) by
+ * id, which #133's A0 data boundary keeps from any model, whatever plugin
+ * kinds are added later. No list of allowed or refused kinds is kept: if an
+ * agent client is ever to ask about an entity, allow kinds by enumeration
+ * here, never tenant, billing period, line item or payment attempt. Without entities no
  * action's available() is asked (draftOf asks it only with every bound
  * field given), so none of their copy reaches it either. Once the
  * organization is resolved and checked, and before any action's gate or

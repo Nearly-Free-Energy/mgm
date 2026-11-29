@@ -1424,18 +1424,26 @@ describe("middleware for a bearer token (RFC #259 § 2)", () => {
     expect((await middleware(makeRequest("/api/communities"))).status).toBe(200);
   });
 
-  it("lets an agent client read a view", async () => {
+  it.each(["/api/gui/view?href=%2F", "/api/gui/signals?org=e7100000-0000-4000-8000-000000000001"])(
+    "lets an agent client read %s",
+    async (path) => {
+      const middleware = await loadMiddleware();
+      const res = await middleware(bearerRequest(path, AGENT));
+      expect(res.status).toBe(200);
+      expectMarked(res, AGENT);
+    },
+  );
+
+  it("answers the agent listing with the release's 404 until it is released, for an agent client too", async () => {
     const middleware = await loadMiddleware();
-    const res = await middleware(bearerRequest("/api/gui/view?href=%2F", AGENT));
-    expect(res.status).toBe(200);
-    expectMarked(res, AGENT);
+    expect((await middleware(bearerRequest("/api/gui/agent/places", AGENT))).status).toBe(404);
   });
 
   it.each([
     ["POST", "/api/gui/view"],
     ["POST", "/api/gui/prepare"],
     ["GET", "/api/gui/search"],
-    ["GET", "/api/gui/signals"],
+    ["POST", "/api/gui/signals"],
     ["GET", "/api/communities"],
     ["POST", "/api/communities"],
     ["PATCH", "/api/microgrids/grid-1"],

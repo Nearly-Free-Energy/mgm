@@ -28,11 +28,11 @@
  * fails; a token whose claims were changed after signing is refused at
  * middleware; a request with both a session cookie and the token is refused; an
  * agent client's token is refused that route and, let on to the view route,
- * builds a client the route reads as that agent client and is refused by
- * the route's own agent check (404 for a view not marked for an
- * assistant); the same token at the catalog route reads the person's
- * organizations as `mgm_agent` and reaches the assistant's gate (409
- * `assistant_disabled`); a browser session's token is refused as a bearer;
+ * builds a client the route reads as that agent client; the same token at the view route, naming the organization,
+ * and at the catalog route reads the person's organizations as `mgm_agent`
+ * and reaches the assistant's gate (409 `assistant_disabled`); the agent
+ * listing lists no organization while the assistant is off, and the
+ * organization with its places, read as `mgm_agent`, once it is on; a browser session's token is refused as a bearer;
  * a live token with a mark set by hand, as on a route middleware skipped, is
  * refused by the route's createClient.
  *
@@ -334,18 +334,63 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
     // The view route itself, on the same headers. openHostRequest checks the
     // session with getUser() on the agent's client and reads the person's
     // role rows on it, now as mgm_agent (#274), so the request reaches the
-    // route's own agent checks: no view is marked for an assistant yet
-    // (ASSISTANT_READS is empty), so the home view answers 404
-    // gui_not_found and no loader runs. The 409 assistant_disabled a marked
-    // view meets at the assistant gate is shown with a mark stood in
-    // (src/app/api/gui/__tests__/agent-client.test.ts); once a view is
-    // marked, this case can ask for it here too, with the grants for the
-    // rows its path names (a community's, a microgrid's or an edge's).
+    // route's own agent checks. An agent client names the organization; it
+    // gets 400 gui_bad_request without one. With it, the route reads the
+    // person's organizations as mgm_agent and asks the assistant's gate,
+    // which refuses: the assistant plugin is off for an organization without
+    // a row (20261129100000). No loader runs.
     const { GET } = await import("@/app/api/gui/view/route");
     const res2 = await GET(new NextRequest(viewUrl, { headers: headers! }));
-    expect(res2.status).toBe(404);
-    expect(await res2.json()).toMatchObject({ ok: false, code: "gui_not_found" });
-    expect(res2.headers.get("set-cookie")).toBeNull();
+    expect(res2.status).toBe(400);
+    expect(await res2.json()).toMatchObject({ ok: false, code: "gui_bad_request" });
+    const res3 = await GET(new NextRequest(`${viewUrl}&org=${F.org}`, { headers: headers! }));
+    expect(res3.status).toBe(409);
+    expect(await res3.json()).toMatchObject({ ok: false, code: "assistant_disabled" });
+    expect(res3.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("lists, for an agent client's token, only the organizations where the assistant is on, with their places read as mgm_agent", async () => {
+    const agentToken = (await signIn(staff, agentClientId)).access;
+    // Middleware answers 404 for the listing until it is released, so the
+    // route is called with the headers middleware passes on, as for the
+    // catalog below.
+    const headers = new Headers({ authorization: `Bearer ${agentToken}`, "x-mgm-credential": credentialMark(agentToken)! });
+    forwarded = headers;
+    const { GET } = await import("@/app/api/gui/agent/places/route");
+    const url = `${APP}/api/gui/agent/places`;
+
+    const off = await GET(new NextRequest(url, { headers }));
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ type: "agent-places", organizations: [] });
+
+    const { error } = await svc.from("mgm_plugins").insert({ org_id: F.org, plugin_name: "assistant", enabled: true, version: "0.1.0" });
+    expect(error).toBeNull();
+    try {
+      const on = await GET(new NextRequest(url, { headers }));
+      expect(on.status).toBe(200);
+      const body = await on.json();
+      expect(body).toEqual({
+        type: "agent-places",
+        organizations: [
+          {
+            id: F.org,
+            name: "Bearer session org",
+            communities: [
+              { id: F.community, name: "Bearer session community", microgrids: [{ id: F.microgrid, name: "Bearer session grid", edges: [] }] },
+            ],
+            // No ASSISTANT_READS entry sets agentClient yet.
+            views: [],
+            watchers: [],
+            truncated: false,
+          },
+        ],
+      });
+      const text = JSON.stringify(body);
+      expect(text).not.toContain(EMAIL.staff);
+      expect(text).not.toContain(staff.userId);
+    } finally {
+      await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", "assistant");
+    }
   });
 
   it("lets an agent client's token read the person's organizations at the catalog route, which the assistant's gate then refuses", async () => {

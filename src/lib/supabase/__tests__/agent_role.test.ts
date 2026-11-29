@@ -12,9 +12,11 @@
  *    pull request that grants the role anything moves them in the same
  *    commit (CLAUDE.md, "The assistant's role").
  * 2. As an agent token through the database API: the caller's own role
- *    rows, the ids and names of the caller's organizations, the plugin
- *    gate, and a refusal of every write, of every table and column not
- *    granted and of every definer function not listed.
+ *    rows, the ids and names of the caller's organizations, the ids, names
+ *    and parents of the communities, microgrids and edges they reach (the
+ *    agent listing, 20261129100000), the plugin gate, and a refusal of every
+ *    write, of every table and column not granted and of every definer
+ *    function not listed.
  *
  * The hook that gives an agent client's token this role is tested in
  * auth_access_token_hook_clients.test.ts, end to end included.
@@ -53,9 +55,22 @@ const TABLE_GRANTS = [{ relation: "public.user_roles", privilege: "SELECT" }];
  * Column privileges granted to mgm_agent itself, in any schema. The GUI
  * host reads the caller's organizations by id and name before it asks the
  * assistant's gate (visibleOrganizations); the address columns stay out
- * (ADR-007 decision 6).
+ * (ADR-007 decision 6). The agent listing (GET /api/gui/agent/places,
+ * 20261129100000) reads the ids and names of the communities, microgrids
+ * and edges, with the column linking each to its parent; a microgrid's
+ * address, coordinates and connection settings and an edge's OpenEMS id stay
+ * out.
  */
 const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] = [
+  { relation: "public.communities", column: "id", privilege: "SELECT" },
+  { relation: "public.communities", column: "name", privilege: "SELECT" },
+  { relation: "public.communities", column: "org_id", privilege: "SELECT" },
+  { relation: "public.edges", column: "id", privilege: "SELECT" },
+  { relation: "public.edges", column: "microgrid_id", privilege: "SELECT" },
+  { relation: "public.edges", column: "name", privilege: "SELECT" },
+  { relation: "public.microgrids", column: "community_id", privilege: "SELECT" },
+  { relation: "public.microgrids", column: "id", privilege: "SELECT" },
+  { relation: "public.microgrids", column: "name", privilege: "SELECT" },
   { relation: "public.organizations", column: "id", privilege: "SELECT" },
   { relation: "public.organizations", column: "name", privilege: "SELECT" },
 ];
@@ -63,12 +78,17 @@ const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] =
 /**
  * The definer functions in public that mgm_agent may run, through any grant.
  * is_super_admin: the super-admin policy on user_roles calls it as the
- * caller. user_can_access_org: the policy on organizations calls it as the
- * caller. mgm_plugin_enabled_for_org: the plugin gate and the composers.
+ * caller. user_can_access_org: the policies on organizations and
+ * communities call it as the caller. user_can_access_community and
+ * user_can_access_microgrid: the policies on microgrids and edges call them
+ * as the caller. mgm_plugin_enabled_for_org: the plugin gate and the
+ * composers.
  */
 const DEFINER_FUNCTIONS = [
   "public.is_super_admin()",
   "public.mgm_plugin_enabled_for_org(uuid, text)",
+  "public.user_can_access_community(uuid)",
+  "public.user_can_access_microgrid(uuid)",
   "public.user_can_access_org(uuid)",
 ];
 
@@ -195,6 +215,11 @@ const EMAILS = {
 };
 const ORG = randomUUID();
 const OTHER_ORG = randomUUID();
+/** One community, microgrid and edge in each organization. */
+const PLACES = {
+  [ORG]: { community: randomUUID(), microgrid: randomUUID(), edge: randomUUID() },
+  [OTHER_ORG]: { community: randomUUID(), microgrid: randomUUID(), edge: randomUUID() },
+};
 
 let superAdmin: TestUser;
 let manager: TestUser;
@@ -210,6 +235,19 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
     ]) {
       const { error } = await svc.from("organizations").insert({ id, name });
       expect(error).toBeNull();
+    }
+    for (const [org, place] of Object.entries(PLACES)) {
+      for (const [table, row] of [
+        ["communities", { id: place.community, org_id: org, name: `Community ${org.slice(0, 4)}` }],
+        [
+          "microgrids",
+          { id: place.microgrid, community_id: place.community, name: `Microgrid ${org.slice(0, 4)}`, currency: "UGX", address_city: "Kampala" },
+        ],
+        ["edges", { id: place.edge, microgrid_id: place.microgrid, name: `Edge ${org.slice(0, 4)}`, openems_edge_id: "edge0" }],
+      ] as const) {
+        const { error } = await svc.from(table).insert(row);
+        expect(error, table).toBeNull();
+      }
     }
     // Billing turned off for ORG; every other plugin answers its default.
     const { error: pluginError } = await svc
@@ -601,6 +639,48 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       }
     });
 
+    it("reads the ids, names and parents of the caller's communities, microgrids and edges, and no other column", async () => {
+      const cases: [string, TestUser, string[]][] = [
+        ["manager of both", manager, [ORG, OTHER_ORG]],
+        ["manager of one", otherManager, [OTHER_ORG]],
+        ["super admin", superAdmin, [ORG, OTHER_ORG]],
+      ];
+      const ids = (kind: "community" | "microgrid" | "edge", orgs: string[]) => orgs.map((o) => PLACES[o][kind]).sort();
+      const all = [ORG, OTHER_ORG];
+      for (const [who, user, expected] of cases) {
+        const agent = await agentOf(user);
+        // The reads the agent listing makes (src/lib/gui/host/server/agent-places.ts).
+        const communities = await agent.from("communities").select("id, name, org_id").in("id", ids("community", all));
+        expect(communities.error, who).toBeNull();
+        expect(communities.data!.map((r) => r.id).sort(), who).toEqual(ids("community", expected));
+        const microgrids = await agent
+          .from("microgrids")
+          .select("id, name, community_id, communities!inner(org_id)")
+          .in("id", ids("microgrid", all));
+        expect(microgrids.error, who).toBeNull();
+        expect(microgrids.data!.map((r) => r.id).sort(), who).toEqual(ids("microgrid", expected));
+        const edges = await agent.from("edges").select("id, name, microgrid_id").in("id", ids("edge", all));
+        expect(edges.error, who).toBeNull();
+        expect(edges.data!.map((r) => r.id).sort(), who).toEqual(ids("edge", expected));
+        // The same person's browser token reads the same rows.
+        const { data: browser } = await user.client.from("edges").select("id").in("id", ids("edge", all));
+        expect(browser!.map((r) => r.id).sort(), who).toEqual(ids("edge", expected));
+      }
+      const agent = await agentOf(superAdmin);
+      for (const [table, columns] of [
+        ["communities", "*"],
+        ["microgrids", "address_city"],
+        ["microgrids", "lat"],
+        ["microgrids", "ems_backend_url"],
+        ["microgrids", "*"],
+        ["edges", "openems_edge_id"],
+        ["edges", "*"],
+      ] as const) {
+        const { error } = await agent.from(table).select(columns).limit(1);
+        expect(error?.code, `${table} ${columns}`).toBe("42501");
+      }
+    });
+
     it("gets the plugin gate's answers, the same as the browser token", async () => {
       const agent = await agentOf(manager);
       const cases: [string, string, boolean][] = [
@@ -652,7 +732,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
 
     it("is refused, with 42501, a table it is not granted, where the browser token reads it", async () => {
       const agent = await agentOf(superAdmin);
-      for (const table of ["communities", "microgrids", "edges", "tenants", "devices", "mgm_plugins"]) {
+      for (const table of ["tenants", "tenant_devices", "devices", "mgm_plugins"]) {
         const { error } = await agent.from(table).select("id").limit(1);
         expect(error?.code, table).toBe("42501");
       }
@@ -665,8 +745,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       const agent = await agentOf(superAdmin);
       const calls: [string, Record<string, unknown>][] = [
         ["fn_list_visible_users", { _target_user_ids: null }],
-        ["user_can_access_microgrid", { _microgrid_id: randomUUID() }],
-        ["user_can_access_community", { _community_id: randomUUID() }],
+        ["user_can_access_tenant", { _tenant_id: randomUUID() }],
         ["fn_tenant_home", { _tenant_id: randomUUID() }],
         ["fn_tenant_access_list", { _tenant_id: randomUUID() }],
       ];
@@ -675,7 +754,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         expectRefused(error, fn);
       }
       // The same call with the browser token is answered.
-      const { error } = await superAdmin.client.rpc("user_can_access_microgrid", { _microgrid_id: randomUUID() });
+      const { error } = await superAdmin.client.rpc("user_can_access_tenant", { _tenant_id: randomUUID() });
       expect(error).toBeNull();
     });
   });

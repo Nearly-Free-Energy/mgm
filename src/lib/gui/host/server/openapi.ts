@@ -35,7 +35,19 @@ import { GUI_CONTRACT, type EntityKind, type Json } from "../../contract";
 import { OWN_ID_RE, byCatalogOrder } from "../shared/merge-actions";
 import { TENANT_UNIT_PARAM } from "../shared/tenant-units";
 import { MAX_CATALOG_ENTITIES, describeAction } from "./catalog";
-import { BODY_CODES, GATE_CODES, HOST_CODES, PREPARE_AGAIN, gateCode, listedCodes, type GateRefusal, type HostCode } from "./error-codes";
+import { agentPlacesSchema, assistantSignalSchema, assistantSignalsSchema, assistantViewModelSchema, assistantViewSchema } from "./agent-schema";
+import {
+  ASSISTANT_CODES,
+  BODY_CODES,
+  GATE_CODES,
+  HOST_CODES,
+  PREPARE_AGAIN,
+  gateCode,
+  listedCodes,
+  type AssistantCode,
+  type GateRefusal,
+  type HostCode,
+} from "./error-codes";
 import { describeBody } from "./input-spec";
 import * as model from "./model-schema";
 import { MAX_PREPARE_BYTES, prepareBodySchema, preparedActionSchema } from "./prepare";
@@ -63,6 +75,11 @@ export type DescribedSurface = Pick<SurfaceSnapshot, "actions" | "views">;
  */
 export const HOST_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ActionCatalog: model.actionCatalogSchema,
+  AgentPlaces: agentPlacesSchema,
+  AssistantSignal: assistantSignalSchema,
+  AssistantSignals: assistantSignalsSchema,
+  AssistantView: assistantViewSchema,
+  AssistantViewModel: assistantViewModelSchema,
   ActionRef: model.actionRefSchema,
   ActionSpec: model.actionSpecSchema,
   AvailabilityCheck: model.availabilityCheckSchema,
@@ -74,6 +91,9 @@ export const HOST_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   EntityHit: model.entityHitSchema,
   EntityKind: model.entityKindSchema,
   EntityRef: model.entityRefSchema,
+  // Named because a feed's body holds a view model (an embed) and is shared
+  // by FeedModel and AssistantViewModel, so it is a part of itself.
+  FeedBody: model.bodySchemas.feed,
   FeedModel: model.modelSchemas.feed,
   FlowModel: model.modelSchemas.flow,
   HostFailureBody: model.hostFailureBodySchema,
@@ -201,7 +221,8 @@ type GateList = (readonly [MgmPluginName, GateRefusal])[];
 /** One code an operation's route answers, with its statuses and meaning. */
 type Coded = { code: string; status: readonly number[]; meaning: string };
 
-const hostCode = (code: HostCode): Coded => ({ code, ...HOST_CODES[code] });
+const hostCode = (code: HostCode | AssistantCode): Coded =>
+  code in ASSISTANT_CODES ? { code, ...ASSISTANT_CODES[code as AssistantCode] } : { code, ...HOST_CODES[code as HostCode] };
 const gateCoded = (plugin: MgmPluginName, refusal: GateRefusal): Coded => ({
   code: gateCode(plugin, refusal),
   status: GATE_CODES[refusal].status,
@@ -315,11 +336,25 @@ type HostRoute = {
   body?: string;
   /** The answer's schema, and what it is. */
   answer: { schema: JsonObject; description: string };
-  /** The host's codes the route refuses with. */
-  codes: readonly HostCode[];
+  /** The host's codes the route refuses with, and the assistant read interface's. */
+  codes: readonly (HostCode | AssistantCode)[];
   /** The gate refusals the route passes on, by plugin. */
   gate?(surface: DescribedSurface): Iterable<readonly [MgmPluginName, GateRefusal]>;
 };
+
+/**
+ * The assistant plugin's gate, which each route an agent client calls asks
+ * before anything else about one organization (assistantGate in ./agent.ts).
+ * If a route stops asking it, revisit its entry.
+ */
+function* assistantGate(): Iterable<readonly [MgmPluginName, GateRefusal]> {
+  yield ["assistant", "disabled"] as const;
+  yield ["assistant", "unavailable"] as const;
+}
+
+/** What each route an agent client calls says of it. */
+const FOR_AN_ASSISTANT =
+  "An assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`).";
 
 const ORG_HINT =
   "The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.";
@@ -340,6 +375,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.",
       `Takes \`org\`, or up to ${MAX_CATALOG_ENTITIES} \`entity=<kind>:<id>\`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.`,
       ORG_HINT,
+      `${FOR_AN_ASSISTANT} It gets one organization's catalog only: \`entity=\` is refused (\`gui_agent_refused\`), and no action's \`available()\` is asked.`,
     ].join("\n\n"),
     query: [
       { name: "org", required: false, description: "The organization to answer for. One the person cannot see is a 404.", schema: { type: "string", format: "uuid" } },
@@ -354,6 +390,18 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     ],
     answer: { schema: schemaRef("ActionCatalog"), description: "The actions, each with its availability." },
     codes: ["gui_agent_refused", "gui_bad_request", "gui_no_access", "gui_not_found", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    gate: assistantGate,
+  },
+  {
+    method: "GET",
+    path: "/api/gui/agent/places",
+    summary: "Where an assistant may read: the person's organizations where the assistant is on",
+    description: [
+      "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.",
+      "It lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.",
+    ].join("\n\n"),
+    answer: { schema: schemaRef("AgentPlaces"), description: "The organizations and places." },
+    codes: ["gui_agent_only", "gui_agent_refused", "gui_bad_request", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
   },
   {
     method: "GET",
@@ -428,13 +476,24 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     method: "GET",
     path: "/api/gui/signals",
     summary: "What needs someone in one of the person's organizations",
-    description:
+    description: [
       "What the contributed watchers report, each only while its plugin is enabled and within its own time budget. `checked` and `unchecked` say which watchers answered, so nothing reported can be told from nothing checked.",
+      `${FOR_AN_ASSISTANT} It must name the organization with \`org\` (one the person cannot see is a 404), and gets AssistantSignals: only the signals of watchers an assistant's client may read, with no proposal's action, and \`off\` naming those skipped because their plugin is off.`,
+    ].join("\n\n"),
     query: [
-      { name: "org", required: false, description: "The organization to report on; one the person cannot see is ignored, and their first is used.", schema: { type: "string" } },
+      {
+        name: "org",
+        required: false,
+        description: "The organization to report on; one the person cannot see is ignored, and their first is used. An assistant's client must give it.",
+        schema: { type: "string" },
+      },
     ],
-    answer: { schema: schemaRef("Signals"), description: "The signals." },
-    codes: ["gui_agent_refused", "gui_no_access", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    answer: {
+      schema: { anyOf: [schemaRef("Signals"), schemaRef("AssistantSignals")] },
+      description: "The signals: Signals, or AssistantSignals for an assistant's client.",
+    },
+    codes: ["assistant_output_too_large", "gui_agent_refused", "gui_bad_request", "gui_no_access", "gui_not_found", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    gate: assistantGate,
   },
   {
     method: "GET",
@@ -443,12 +502,25 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     description: [
       `The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes \`${TENANT_UNIT_PARAM}=<tenant id>\` in that path's query when the person rents several units.`,
       ORG_HINT,
+      `${FOR_AN_ASSISTANT} It must name the organization with \`org\`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (\`assistant_not_listed\` otherwise), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in \`withheld\`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (\`assistant_reference_refused\`).`,
     ].join("\n\n"),
     query: [
       { name: "href", required: true, description: "The page's path on this site, with its own query.", schema: { type: "string" } },
+      {
+        name: "org",
+        required: false,
+        description: "For an assistant's client only, which must give it: the organization to read the view in. One the person cannot see is a 404. Any other caller's is not read.",
+        schema: { type: "string", format: "uuid" },
+      },
     ],
-    answer: { schema: schemaRef("ViewModel"), description: "The view's model." },
+    answer: {
+      schema: { anyOf: [schemaRef("ViewModel"), schemaRef("AssistantView")] },
+      description: "The view's model: ViewModel, or AssistantView for an assistant's client.",
+    },
     codes: [
+      "assistant_not_listed",
+      "assistant_output_too_large",
+      "assistant_reference_refused",
       "gui_agent_refused",
       "gui_bad_request",
       "gui_no_access",
@@ -468,6 +540,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     // view has no organization to ask it for. If dispatchView changes which
     // views the gate refuses, revisit these codes.
     *gate(surface) {
+      yield* assistantGate();
       for (const { plugin, def } of surface.views) {
         if (def.cost !== "vendor" || def.scope === "tenant" || def.scope === "installation" || !NON_CORE.has(plugin)) continue;
         yield [plugin, "disabled"] as const;
