@@ -234,8 +234,10 @@ export function fakeInstallation() {
   function manifest(requested: string | null): Json {
     const base = { type: "manifest", contract: state.contract, release: null, locale: "en", now: new Date().toISOString(), gui: "gridtop", user: { name: null, email: USER.email } };
     if (state.person === "tenant") {
-      const place = { kind: "tenant", id: UNIT.id, label: UNIT.label, href: "/home" };
-      return { ...base, org: { id: UNIT.id, name: UNIT.label, href: "/home", timezone: "Africa/Kampala", nav: [], status: [], places: [place] }, orgs: [] };
+      // One unit, so its home is TENANT_START_PAGE bare (unitHomeHref in
+      // src/lib/gui/host/shared/tenant-units.ts; if that page moves, follow it).
+      const place = { kind: "tenant", id: UNIT.id, label: UNIT.label, href: "/my" };
+      return { ...base, org: { id: UNIT.id, name: UNIT.label, href: "/my", timezone: "Africa/Kampala", nav: [], status: [], places: [place] }, orgs: [] };
     }
     const org = picked(requested);
     return {
@@ -249,7 +251,7 @@ export function fakeInstallation() {
     const link = new URL(href, ORIGIN);
     const base = { type: "view", trail: [], actions: [], links: [], attached: [] };
     if (state.person === "tenant") {
-      if (link.pathname !== "/home") return hostRefusal(404, "gui_not_found", "This page could not be found.");
+      if (link.pathname !== "/my") return hostRefusal(404, "gui_not_found", "This page could not be found.");
       return json({
         ...base,
         view: "tenant.home",

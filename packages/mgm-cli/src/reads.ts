@@ -106,7 +106,7 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
     return new HostRefused(
       404,
       null,
-      `${installation} does not answer ${route} (404${said ? `: ${said}` : ""}). Its MGM release does not include it yet; use the mgm from a release that ships the command line.`,
+      `${installation} does not answer ${route} (404${said ? `: ${said}` : ""}). Its MGM release may not include the command line yet; ask its operator to upgrade.`,
     );
   }
   return new HostRefused(res.status, null, `${installation} refused ${route} (${res.status}${said ? `: ${said}` : ""}).`);

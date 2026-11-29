@@ -116,12 +116,35 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
     return command === undefined && !values.help ? 2 : 0;
   }
   const json = values.json === true;
-  /** Text-mode lines go through terminalSafe: they carry names and links the installation sent. */
-  const print = (answer: object, lines: string[]) =>
-    output.out(json ? `${JSON.stringify(answer, null, 2)}\n` : `${lines.map(terminalSafe).join("\n")}\n`);
-  /** A read command's answer, with the contract note on stderr when the versions differ (it is in the JSON already). */
-  const printRead = (answer: ReadBase, lines: string[]) => {
-    print(answer, lines);
+  /**
+   * Prints the answer as JSON, or as the lines `lines` builds, which runs
+   * only in text mode. Text-mode lines go through terminalSafe: they carry
+   * names and links the installation sent.
+   */
+  const print = (answer: object, lines: () => string[]) =>
+    output.out(json ? `${JSON.stringify(answer, null, 2)}\n` : `${lines().map(terminalSafe).join("\n")}\n`);
+  /**
+   * A read command's answer, with the contract note on stderr when the
+   * versions differ (it is in the JSON already). The text formatters read
+   * the answer's fields as the contract types them, so an answer shaped
+   * otherwise (most likely from an installation on another contract
+   * version) fails there; that is refused as bad_answer with the contract
+   * note, and --json, which formats nothing, still prints it as it came.
+   */
+  const printRead = (answer: ReadBase, command: string, lines: () => string[]) => {
+    let text: string[] = [];
+    if (!json) {
+      try {
+        text = lines();
+      } catch (error) {
+        const note = answer.contract_note ? ` ${answer.contract_note}` : "";
+        throw new CliError(
+          "bad_answer",
+          `${answer.installation} answered mgm ${command} with something mgm cannot show as text (${messageOf(error)}).${note} mgm ${command} --json prints the answer as it came.`,
+        );
+      }
+    }
+    print(answer, () => text);
     if (!json && answer.contract_note) output.err(`mgm: ${terminalSafe(answer.contract_note)}\n`);
   };
 
@@ -133,47 +156,47 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
       case "login": {
         const loginDeps = values["no-browser"] ? { ...deps, openBrowser: async () => false } : deps;
         const answer = await login(loginDeps, options);
-        print(answer, signedInText(answer, "Signed in to"));
+        print(answer, () => signedInText(answer, "Signed in to"));
         return 0;
       }
       case "whoami": {
         const answer = await whoami(deps, options);
-        print(answer, signedInText(answer, "Signed in to"));
+        print(answer, () => signedInText(answer, "Signed in to"));
         return 0;
       }
       case "logout": {
         const answer = await logout(deps, options);
-        print(answer, loggedOutText(answer));
+        print(answer, () => loggedOutText(answer));
         return answer.session === "not_confirmed" ? 1 : 0;
       }
       case "places": {
         const answer = await places(deps, { ...options, org });
-        printRead(answer, placesText(answer));
+        printRead(answer, "places", () => placesText(answer));
         return 0;
       }
       case "view": {
         const answer = await view(deps, { ...options, org, href: extra[0] });
-        printRead(answer, viewText(answer));
+        printRead(answer, "view", () => viewText(answer));
         return 0;
       }
       case "actions": {
         const answer = await actions(deps, { ...options, org, entity: values.entity });
-        printRead(answer, actionsText(answer));
+        printRead(answer, "actions", () => actionsText(answer));
         return 0;
       }
       case "signals": {
         const answer = await signals(deps, { ...options, org });
-        printRead(answer, signalsText(answer));
+        printRead(answer, "signals", () => signalsText(answer));
         return 0;
       }
       case "search": {
         const answer = await search(deps, { ...options, org, query: extra.join(" ") });
-        printRead(answer, searchText(answer));
+        printRead(answer, "search", () => searchText(answer));
         return 0;
       }
       case "open": {
         const answer = await open(deps, { ...options, href: extra[0], print: values.print === true });
-        print(answer, openedText(answer));
+        print(answer, () => openedText(answer));
         if (!json && !values.print) deps.note(answer.opened ? "Your browser should be showing it now." : "No browser to open here: open the address above on any device where you can sign in to MGM.");
         return 0;
       }

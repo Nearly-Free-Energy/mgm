@@ -48,8 +48,8 @@ standard output. Prompts and progress always go to standard error.
 | `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
 
-Without `--url`, every command but `login` uses the installation `mgm login`
-last signed in to. With `--url`, every command finds the installation the same
+Without `--url`, every command uses the installation `mgm login` last signed
+in to (`login` needs `--url` the first time). With `--url`, every command finds the installation the same
 way: an address that redirects to the installation's own (see the token
 store below) leads to the same sign-in, whether or not `mgm login` was given
 that address. `open`, which sends no request, follows only the addresses
@@ -213,17 +213,19 @@ one JSON object with `installation`, `org` (`{ id, name }`, or null),
   view's, a search hit's or a signal's. It prints the installation's full
   address for it and opens it in your browser, as `login` does when there is
   a browser (not over SSH, and on Linux only with a display). `--print` only
-  prints. It sends no request at all: the address comes from `--url`, or
-  the address `mgm login` was given it for, or the current installation,
-  and the browser uses its own sign-in.
+  prints. It sends no request at all. The address is the installation
+  `--url` leads to, as `mgm login` recorded it, else `--url` as typed, or
+  without `--url` the current installation. The browser uses its own
+  sign-in.
 - Links printed for you to pass back to `mgm view` or `mgm open` are in
   single quotes when they hold a character a shell reads, such as the `?`
   of a query, so they paste as one argument.
 
 ### A person with access only to their own unit
 
-Tenants sign in the same way. `places` lists their own units, and `view`
-shows the views of their units (`/home`). `actions` shows an empty list,
+Tenants sign in the same way. `places` lists their own units with each
+unit's link, and `view` shows the views of their units (`/my`, with
+`?unit=<id>` when they have several). `actions` shows an empty list,
 since those views offer no actions. `signals` and `search` are about an
 organization, so MGM refuses them with "Your account has no organization
 yet.", and `mgm` shows that. `--org` does not apply to them, and every
@@ -236,10 +238,16 @@ GUI contract version with the installation's, as `whoami` does, and says
 so on standard error when they differ (in `contract_note` with `--json`).
 The version comes from the catalog's answer for `actions`, and from the
 manifest for the others.
+
 `view`, `actions` and `signals` read the manifest first, for the version and
 the organization's name. While the installation's release does not answer
 the manifest, they go on without them: the organization is shown by its id,
 and nothing is said about the version.
+
+An answer shaped otherwise than this `mgm` expects, as one from another
+contract version may be, cannot always be shown as text. `mgm` then refuses
+it with `code` `bad_answer`, adds the contract note when the versions differ,
+and says that `--json` prints the answer as it came.
 
 ## The token store
 

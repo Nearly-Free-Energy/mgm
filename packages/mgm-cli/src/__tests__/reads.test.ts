@@ -275,6 +275,7 @@ describe("mgm signals", () => {
     const result = await mgm(["signals", "--org", ORG_UNSEEN]);
     expect(result.code).toBe(1);
     expect(result.err).toContain(`but ${ORG_A.name} (${ORG_A.id}) answered, so its signals are not shown`);
+    expect((await mgmJson(["signals", "--org", ORG_UNSEEN])).body).toMatchObject({ code: "org_mismatch" });
   });
 
   it("goes on without the manifest when the release does not answer it", async () => {
@@ -313,6 +314,7 @@ describe("mgm search", () => {
     const result = await mgm(["search", "@sez", "--org", ORG_UNSEEN]);
     expect(result.code).toBe(1);
     expect(result.err).toContain(`so its search results are not shown`);
+    expect((await mgmJson(["search", "@sez", "--org", ORG_UNSEEN])).body).toMatchObject({ code: "org_mismatch" });
     expect(site.state.guiCalls.map((c) => c.path)).not.toContain("/api/gui/search");
   });
 
@@ -374,7 +376,9 @@ describe("refusals, for every read command", () => {
     site.state.unreleased.add(route);
     const result = await mgm(argv);
     expect(result.code).toBe(1);
-    expect(result.err).toContain(`${ORIGIN} does not answer ${route} (404: Not available in this MGM release).`);
+    expect(result.err).toContain(
+      `${ORIGIN} does not answer ${route} (404: Not available in this MGM release). Its MGM release may not include the command line yet; ask its operator to upgrade.`,
+    );
     expect(result.err).not.toMatch(/\n\s+at /);
     const { body } = await mgmJson(argv);
     expect(body).toMatchObject({ code: null, status: 404 });
@@ -386,6 +390,33 @@ describe("refusals, for every read command", () => {
     expect(result.code).toBe(1);
     expect(result.err).toBe("mgm: This could not be checked right now.\n");
     expect((await mgmJson(argv)).body).toEqual({ error: "This could not be checked right now.", code: "gui_unavailable", status: 503 });
+  });
+
+  it.each(COMMANDS)("$name refuses a 200 it cannot read as bad_answer", async ({ argv, route }) => {
+    const message = `${ORIGIN} answered ${route} with something mgm cannot read.`;
+    // Not JSON (hostGet), then JSON that is not the answer the command reads
+    // (typed(), or for search a body that is not an array).
+    for (const answer of [() => new Response("x", { status: 200 }), () => json({ type: "other" })]) {
+      site.state.refusals[route] = answer;
+      const result = await mgm(argv);
+      expect(result.code).toBe(1);
+      expect(result.out).toBe("");
+      expect(result.err).toBe(`mgm: ${message}\n`);
+      const { code, body } = await mgmJson(argv);
+      expect(code).toBe(1);
+      expect(body).toEqual({ error: message, code: "bad_answer" });
+    }
+  });
+
+  it("shows a 5xx whose JSON says nothing as the installation not answering", async () => {
+    site.state.refusals["/api/gui/signals"] = () => json({}, 500);
+    const result = await mgm(["signals"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toBe(`mgm: ${ORIGIN} answered 500. Check the address and your connection, then try again.\n`);
+    expect((await mgmJson(["signals"])).body).toEqual({
+      error: `${ORIGIN} answered 500. Check the address and your connection, then try again.`,
+      code: "unreachable",
+    });
   });
 
   it("shows any other 5xx as the installation not answering", async () => {
@@ -418,7 +449,7 @@ describe("a person whose rows are all tenant rows", () => {
   });
 
   it.each([
-    { name: "view", argv: ["view", "/home"] },
+    { name: "view", argv: ["view", "/my"] },
     { name: "actions", argv: ["actions"] },
     { name: "signals", argv: ["signals"] },
     { name: "search", argv: ["search", "@sez"] },
@@ -432,11 +463,13 @@ describe("a person whose rows are all tenant rows", () => {
   });
 
   it("view shows their own unit's views, about no organization", async () => {
-    const result = await mgm(["view", "/home"]);
+    const result = await mgm(["view", "/my"]);
     expect(result.code).toBe(0);
     expect(result.out).toContain("Your home");
     expect(result.out).toContain("Organization: none");
     expect(result.out).toMatch(/Used this month:\s+41\.5 kWh/);
+    const { body } = await mgmJson(["view", "/my"]);
+    expect(body).toMatchObject({ org: null, model: { org: null, view: "tenant.home" } });
     expect((await mgm(["view", "/"])).err).toBe("mgm: This page could not be found.\n");
   });
 
@@ -498,6 +531,23 @@ describe("the read commands' token and contract", () => {
     }
   });
 
+  it("refuse an answer they cannot show as text with the contract note, and print it as it came with --json", async () => {
+    site.state.contract = "0.3.0";
+    // A view from another contract version, without the trail and links this mgm reads.
+    const model = { type: "view", view: "x", kind: "record", title: "T", org: ORG_A.id, body: { sections: [] } };
+    site.state.refusals["/api/gui/view"] = () => json(model);
+    const result = await mgm(["view", "/"]);
+    expect(result.code).toBe(1);
+    expect(result.out).toBe("");
+    expect(result.err).toMatch(new RegExp(`^mgm: ${ORIGIN} answered mgm view with something mgm cannot show as text \\(.+\\)\\. `));
+    expect(result.err).toContain("This mgm speaks GUI contract 0.2.1, and the installation 0.3.0. Install the mgm from the installation's release.");
+    expect(result.err).toContain("mgm view --json prints the answer as it came.");
+    const { code, body } = await mgmJson(["view", "/"]);
+    expect(code).toBe(0);
+    expect(body).toMatchObject({ model, contract_note: expect.stringContaining("0.3.0") });
+    expect((await mgmJson(["view", "/", "--org", ORG_A.id])).body).toMatchObject({ org: { id: ORG_A.id } });
+  });
+
   it("say they are not signed in when there is no token file", async () => {
     const result = await mgm(["signals", "--url", "https://other.example.org"]);
     expect(result.code).toBe(1);
@@ -534,9 +584,9 @@ describe("mgm open", () => {
   it("sends no request, even for an address it has no sign-in or alias for", async () => {
     const requests: string[] = [];
     const deps = { ...depsFor(site, store), fetch: async (input: string) => (requests.push(input), new Response(null, { status: 500 })) };
-    const result = await mgm(["open", "/home", "--url", "https://other.example.org", "--print"], deps);
+    const result = await mgm(["open", "/my", "--url", "https://other.example.org", "--print"], deps);
     expect(result.code).toBe(0);
-    expect(result.out).toBe("https://other.example.org/home\n");
+    expect(result.out).toBe("https://other.example.org/my\n");
     expect(requests).toEqual([]);
   });
 
@@ -560,6 +610,15 @@ describe("the command line's arguments", () => {
     // whoami and logout took --no-browser silently before the read commands; they refuse it now.
     expect((await mgm(["whoami", "--no-browser"])).code).toBe(2);
     expect((await mgm(["logout", "--no-browser"])).code).toBe(2);
+  });
+
+  it("refuses an empty --org before sending anything", async () => {
+    for (const org of ["", " "]) {
+      const result = await mgm(["places", "--org", org]);
+      expect(result.code).toBe(2);
+      expect(result.err).toMatch(/--org needs an organization id/);
+    }
+    expect(site.state.guiCalls).toEqual([]);
   });
 
   it("lists the read commands in its help", async () => {
