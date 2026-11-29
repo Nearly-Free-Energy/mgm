@@ -118,6 +118,10 @@ read a stored credential, or to send data to another origin.
    - A1-5 on #133 moved the types that name React types to
      `contract-react.ts` (decision 1). No shape changed and interfaces are
      compiled in (decision 2), so `GUI_CONTRACT` stayed 0.2.1.
+   - #324 added the optional `installation` on an action and
+     `heldByInstallation` on a plugin's entity kind (decision 12). Both are
+     on the capability side; no shape an interface receives changed, so
+     `GUI_CONTRACT` stayed 0.2.1.
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.
@@ -344,6 +348,22 @@ read a stored credential, or to send data to another origin.
    - The field informs a client and changes nothing the host does: the kit
      never sends a write on its own (decision 10), and the routes decide
      what each send writes.
+12. **Actions no organization holds** (#324). An action is an
+   organization's, the one its bound entities resolve to, unless it
+   declares `installation`:
+   - `"only"`: no organization holds it, as when creating one. It binds
+     nothing, is `targeted: false` and is left out of every view and every
+     organization's catalog.
+   - `"also"`: its entities' organization holds it, and the installation
+     scope does when they resolve to no organization and their kind's
+     `heldByInstallation` says so. A super admin, who has no organization
+     row, is such a person (`org.user`).
+   - The host offers the installation scope to super admins only. It asks
+     no plugin gate there, so only a core plugin's action may declare
+     `installation`; registration checks that and the two rules above. The
+     action's `available()` and `prepare` get an `InstallationRequest` there.
+   - The catalog lists the installation's actions with
+     `?scope=installation`, to a super admin only.
 
 ## Consequences
 
