@@ -200,6 +200,7 @@ describe("mgm whoami", () => {
       token_file: tokenPath(),
       contract: { cli: "0.2.1", installation: "0.2.1" },
       contract_note: null,
+      token_files: { operator: tokenPath(), agent: null },
     });
   });
 

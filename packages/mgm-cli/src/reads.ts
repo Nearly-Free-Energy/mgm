@@ -29,8 +29,8 @@ import { type Deps, installationFor, knownInstallation } from "./commands.ts";
 import { CliError, Unreachable } from "./errors.ts";
 import { send } from "./http.ts";
 import { CLI_CONTRACT, contractNote } from "./identity.ts";
-import { freshTokenFile } from "./session.ts";
-import { type TokenFile, assertSupportedPlatform } from "./store.ts";
+import { freshTokenFile, loginCommand } from "./session.ts";
+import { type ClientKind, type TokenFile, assertSupportedPlatform } from "./store.ts";
 
 const MANIFEST = "/api/gui/manifest";
 const VIEW = "/api/gui/view";
@@ -75,7 +75,7 @@ export type ReadBase = {
   contract_note: string | null;
 };
 
-type Pair = [string, string];
+export type Pair = [string, string];
 
 function usage(message: string): CliError {
   return new CliError("usage", message, 2);
@@ -91,7 +91,7 @@ function usage(message: string): CliError {
  * src/lib/gui/host/server/error-codes.ts, apiRefusal in src/middleware.ts);
  * if one comes to answer without, it is shown as not answering.
  */
-async function refusalOf(res: Response, installation: string, route: string): Promise<HostRefused | Unreachable> {
+async function refusalOf(res: Response, installation: string, route: string, kind: ClientKind): Promise<HostRefused | Unreachable> {
   const text = await res.text().catch(() => "");
   let body: unknown = null;
   try {
@@ -110,7 +110,8 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
     }
     let message = said ?? `${installation} refused ${route} (${res.status}).`;
     if (res.status === 401) {
-      message = `${message.replace(/\.?$/, ".")} ${installation} did not accept this terminal's sign-in. If it has ended, run: mgm login --url ${installation}`;
+      const whose = kind === "agent" ? "the assistant bridge's" : "this terminal's";
+      message = `${message.replace(/\.?$/, ".")} ${installation} did not accept ${whose} sign-in. If it has ended, run: ${loginCommand(installation, kind)}`;
     }
     return new HostRefused(res.status, code, message);
   }
@@ -137,7 +138,7 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
 /** The longest answer mgm reads; the host's answers are far smaller. */
 const MAX_ANSWER_CHARS = 5_000_000;
 
-async function hostGet(deps: Deps, file: TokenFile, route: string, params: Pair[]): Promise<unknown> {
+export async function hostGet(deps: Deps, file: TokenFile, route: string, params: Pair[]): Promise<unknown> {
   const url = new URL(route, file.installation);
   for (const [key, value] of params) url.searchParams.append(key, value);
   if (url.origin !== file.installation) throw new CliError("bad_token_file", `mgm will not send this terminal's token to ${url.origin}.`);
@@ -147,7 +148,7 @@ async function hostGet(deps: Deps, file: TokenFile, route: string, params: Pair[
     { headers: { authorization: `Bearer ${file.access_token}`, accept: "application/json" } },
     { serverErrors: "return" },
   );
-  if (res.status !== 200) throw await refusalOf(res, file.installation, route);
+  if (res.status !== 200) throw await refusalOf(res, file.installation, route, file.kind);
   const text = await res.text();
   if (text.length > MAX_ANSWER_CHARS) {
     throw new CliError("bad_answer", `${file.installation} answered ${route} with more than mgm reads (${MAX_ANSWER_CHARS} characters).`);
@@ -212,17 +213,17 @@ function readManifest(body: unknown, installation: string): Manifest {
  * refuses it; it is checked again after a refresh, which reads the file
  * anew under the lock.
  */
-async function signedInFile(deps: Deps, url: string | undefined): Promise<TokenFile> {
+export async function signedInFile(deps: Deps, url: string | undefined, kind: ClientKind = "operator"): Promise<TokenFile> {
   assertSupportedPlatform(deps.platform);
-  const { installation, path } = await installationFor(deps, url);
+  const { installation, path } = await installationFor(deps, url, kind);
   const refuse = (other: string) =>
     new CliError(
       "bad_token_file",
-      `${path} holds a sign-in to ${other}, not ${installation}, so mgm will not send its token. Delete the file and run mgm login again.`,
+      `${path} holds a sign-in to ${other}, not ${installation}, so mgm will not send its token. Delete the file and run: ${loginCommand(installation, kind)}`,
     );
   const stored = await deps.store.readToken(path);
   if (stored && stored.installation !== installation) throw refuse(stored.installation);
-  const file = await freshTokenFile(deps, path, installation);
+  const file = await freshTokenFile(deps, path, installation, kind);
   if (file.installation !== installation) throw refuse(file.installation);
   return file;
 }

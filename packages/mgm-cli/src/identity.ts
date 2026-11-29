@@ -34,6 +34,10 @@ export type Identity = {
  * temporary exception (src/lib/runtime/bearer.ts). If it stops, switch this
  * to GET /oauth/userinfo with the resolver.
  *
+ * An agent token (the assistant bridge's) skips the manifest: it carries the
+ * person's email, so middleware refuses it to an agent client (AGENT_ROUTES
+ * in src/lib/runtime/agent-routes.ts). Its contract is then not known.
+ *
  * Throws Unreachable when neither answers, and returns null when Supabase
  * Auth refuses the token (the session has ended).
  */
@@ -42,19 +46,21 @@ export async function whoIs(fetch: Fetch, file: TokenFile): Promise<Identity | n
   const kind = typeof claims.mgm_client_kind === "string" ? claims.mgm_client_kind : file.kind;
   const bearer = { authorization: `Bearer ${file.access_token}`, accept: "application/json" };
 
-  try {
-    const res = await send(fetch, `${file.installation}/api/gui/manifest`, { headers: bearer });
-    if (res.status === 200) {
-      const body = await readJson(res);
-      const user = body?.user as { email?: unknown } | undefined;
-      if (body?.type === "manifest" && typeof body.contract === "string" && typeof user?.email === "string") {
-        return { userId: String(claims.sub ?? file.user.id), email: user.email, kind, contract: body.contract, source: "manifest" };
+  if (file.kind !== "agent") {
+    try {
+      const res = await send(fetch, `${file.installation}/api/gui/manifest`, { headers: bearer });
+      if (res.status === 200) {
+        const body = await readJson(res);
+        const user = body?.user as { email?: unknown } | undefined;
+        if (body?.type === "manifest" && typeof body.contract === "string" && typeof user?.email === "string") {
+          return { userId: String(claims.sub ?? file.user.id), email: user.email, kind, contract: body.contract, source: "manifest" };
+        }
+      } else {
+        await res.body?.cancel();
       }
-    } else {
-      await res.body?.cancel();
+    } catch (error) {
+      if (!(error instanceof Unreachable)) throw error;
     }
-  } catch (error) {
-    if (!(error instanceof Unreachable)) throw error;
   }
 
   const user = await authUser(fetch, file);
@@ -89,6 +95,11 @@ export async function authUser(fetch: Fetch, file: TokenFile): Promise<{ id: str
 export function contractNote(installation: string | null): string | null {
   if (installation === null || installation === CLI_CONTRACT) return null;
   return `This mgm speaks GUI contract ${CLI_CONTRACT}, and the installation ${installation}. Install the mgm from the installation's release.`;
+}
+
+/** What a client kind is called where the person revokes it (Connected apps in MGM). */
+export function appName(kind: string): string {
+  return kind === "agent" ? "the MGM assistant bridge" : "the MGM command line";
 }
 
 /** The label a client kind is shown with. */

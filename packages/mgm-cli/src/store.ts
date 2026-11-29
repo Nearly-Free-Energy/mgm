@@ -31,6 +31,8 @@ import type { ClientKind } from "../../../src/lib/auth/discovery-answer.ts";
 import { CliError } from "./errors.ts";
 import { type LockOptions, withFileLock } from "./lock.ts";
 
+export type { ClientKind };
+
 export type Env = Readonly<Record<string, string | undefined>>;
 
 /** Refuses a platform where the owner-only check cannot be made yet. */
@@ -205,6 +207,17 @@ export class Store {
   async withLock<T>(path: string, fn: () => Promise<T>, options?: LockOptions): Promise<T> {
     await this.privateDirectory(dirname(path));
     return withFileLock(path, fn, options);
+  }
+
+  /** True when something is at `path`, read without following a symbolic link; for naming a file, never for reading it. */
+  async exists(path: string): Promise<boolean> {
+    try {
+      await lstat(path);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
   }
 
   /** Deletes `path`; nothing when it is already gone. */

@@ -112,19 +112,32 @@ export async function fetchDiscovery(fetch: Fetch, origin: string): Promise<Disc
 }
 
 /**
- * The operator client the CLI signs in as: the last one listed. Discovery
- * lists clients oldest first, and an installation replacing its CLI client
- * lists the new one before it removes the old.
+ * The client a sign-in of `kind` uses: the last one of that kind listed.
+ * Discovery lists clients oldest first, and an installation replacing a
+ * client lists the new one before it removes the old. `mgm login` signs in
+ * as the operator client, `mgm login --agent` as the agent client, the
+ * assistant bridge's own (#301).
  */
-export function operatorClient(answer: DiscoveryAnswer, origin: string): string {
-  const operators = answer.clients.filter((client) => client.kind === "operator");
-  if (operators.length === 0) {
+export function clientFor(answer: DiscoveryAnswer, origin: string, kind: ClientKind): string {
+  const listed = answer.clients.filter((client) => client.kind === kind);
+  if (listed.length === 0) {
+    if (kind === "agent") {
+      throw new CliError(
+        "no_agent_client",
+        `${origin} lists no app for the assistant bridge, so mgm mcp cannot sign in there. An installation that offers no assistant lists none; ask its administrator (docs/setup.md, "Clients that are not a browser").`,
+      );
+    }
     throw new CliError(
       "no_operator_client",
       `${origin} lists no app for the command line. Ask its administrator to register one (docs/setup.md, "Clients that are not a browser").`,
     );
   }
-  return operators[operators.length - 1].client_id;
+  return listed[listed.length - 1].client_id;
+}
+
+/** The operator client the CLI signs in as (clientFor). */
+export function operatorClient(answer: DiscoveryAnswer, origin: string): string {
+  return clientFor(answer, origin, "operator");
 }
 
 /**
