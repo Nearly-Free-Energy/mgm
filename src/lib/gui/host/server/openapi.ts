@@ -401,7 +401,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       "It lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.",
     ].join("\n\n"),
     answer: { schema: schemaRef("AgentPlaces"), description: "The organizations and places." },
-    codes: ["gui_agent_only", "gui_bad_request", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    codes: ["gui_agent_only", "gui_bad_request", "gui_no_access", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
   },
   {
     method: "GET",
@@ -492,7 +492,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       schema: { anyOf: [schemaRef("Signals"), schemaRef("AssistantSignals")] },
       description: "The signals: Signals, or AssistantSignals for an assistant's client.",
     },
-    codes: ["assistant_output_too_large", "gui_agent_refused", "gui_bad_request", "gui_no_access", "gui_not_found", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    codes: ["assistant_output_too_large", "gui_bad_request", "gui_no_access", "gui_not_found", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
     gate: assistantGate,
   },
   {
@@ -521,7 +521,6 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       "assistant_not_listed",
       "assistant_output_too_large",
       "assistant_reference_refused",
-      "gui_agent_refused",
       "gui_bad_request",
       "gui_no_access",
       "gui_not_found",

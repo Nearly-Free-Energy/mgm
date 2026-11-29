@@ -71,6 +71,7 @@ const F = {
   org: "27200000-0000-4000-8000-000000000001",
   community: "27200000-0000-4000-8001-000000000001",
   microgrid: "27200000-0000-4000-8002-000000000001",
+  edge: "27200000-0000-4000-8003-000000000001",
   unit: "27200000-0000-4000-8005-000000000001",
 };
 const EMAIL = { staff: "bearer-session-staff@test.local", tenant: "bearer-session-tenant@test.local" };
@@ -211,6 +212,9 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       ["organizations", [{ id: F.org, name: "Bearer session org" }]],
       ["communities", [{ id: F.community, org_id: F.org, name: "Bearer session community" }]],
       ["microgrids", [{ id: F.microgrid, community_id: F.community, name: "Bearer session grid", currency: "UGX", timezone: "Africa/Kampala" }]],
+      // Listed by the agent listing, whose edges query embeds the edge's
+      // microgrid and community and filters on the community's org_id.
+      ["edges", [{ id: F.edge, microgrid_id: F.microgrid, name: "Bearer session edge", openems_edge_id: "bearer-session-edge0" }]],
       ["tenants", [{ id: F.unit, microgrid_id: F.microgrid, display_name: "Renter", unit_label: "A1", primary_phone: "+256700000272" }]],
       // Read back through row-level security, so the answer shows whose session read it.
       ["mgm_plugins", [{ org_id: F.org, plugin_name: "metering", enabled: false, version: "0.1.0" }]],
@@ -376,7 +380,7 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
             id: F.org,
             name: "Bearer session org",
             communities: [
-              { id: F.community, name: "Bearer session community", microgrids: [{ id: F.microgrid, name: "Bearer session grid", edges: [] }] },
+              { id: F.community, name: "Bearer session community", microgrids: [{ id: F.microgrid, name: "Bearer session grid", edges: [{ id: F.edge, name: "Bearer session edge" }] }] },
             ],
             // No ASSISTANT_READS entry sets agentClient yet.
             views: [],

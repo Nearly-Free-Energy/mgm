@@ -8,6 +8,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import type { MgmPluginName } from "@/lib/plugins/bundled";
 import type { GateDecision } from "@/lib/runtime/gate";
 import type { AssistantRead } from "../../../assistant-reads";
@@ -28,6 +29,7 @@ vi.mock("@/lib/gui/assistant-reads", () => ({ ASSISTANT_READS: reads }));
 
 import { agentSignals, agentView } from "../agent-read";
 import { WITHHELD_NOTE } from "../assistant-read";
+import { WITHHELD_EMBED } from "../view";
 import { AGENT_CALLER, ORG_A, ORG_B, contextFor, managerOf, tableClient, tenantOf } from "./host-fakes";
 
 const TENANT = "e7100000-0000-4000-8009-000000000001";
@@ -55,11 +57,12 @@ function view(id: string, path: string, o: { agent?: "read"; model?: Record<stri
   };
 }
 const loadOf = (v: RegisteredView) => v.def.load as unknown as ReturnType<typeof vi.fn>;
-const viewEntry = (id: string, o: { agentClient?: boolean; links?: string[] } = {}): AssistantRead => ({
+const viewEntry = (id: string, o: { agentClient?: boolean; links?: string[]; withhold?: string[] } = {}): AssistantRead => ({
   kind: "view",
   id,
   declares: { keys: [], ext: null },
   links: o.links ?? [],
+  ...(o.withhold ? { withhold: { ext: o.withhold } } : {}),
   ...(o.agentClient === false ? {} : { agentClient: true as const }),
 });
 const list = (...entries: AssistantRead[]) => reads.splice(0, reads.length, ...entries);
@@ -146,14 +149,62 @@ describe("agentView", () => {
     expect(loadOf(savings)).not.toHaveBeenCalled();
   });
 
-  it("refuses a model carrying a tenant reference whole", async () => {
+  it.each(["tenant", "billingPeriod", "paymentAttempt"])("refuses a model carrying a %s reference whole", async (kind) => {
     day = view("metering.day", "/organizations", {
       agent: "read",
-      model: { title: "The day", actions: [], body: { tiles: [] }, entity: { kind: "tenant", id: TENANT, label: CANARY } },
+      model: { title: "The day", actions: [], body: { tiles: [] }, entity: { kind, id: TENANT, label: CANARY } },
     });
     snapshot = snapshotOf([day]);
     const out = await read();
     expect(out).toMatchObject({ ok: false, status: 500, code: "assistant_reference_refused" });
+    expect(JSON.stringify(out)).not.toContain(CANARY);
+  });
+
+  it("withholds a feed's embed of an unlisted view with its note, without loading it", async () => {
+    const other = view("metering.other", "/communities");
+    const feed: RegisteredView = {
+      plugin: "metering" as MgmPluginName,
+      def: {
+        id: "metering.day",
+        path: "/organizations",
+        kind: "feed",
+        params: {},
+        cost: "db",
+        declares: { keys: [] },
+        examples: [{ title: "feed example" }],
+        agent: "read",
+        load: vi.fn(async () => ({
+          ok: true,
+          model: {
+            title: "Feed",
+            actions: [],
+            body: { entries: [{ id: "e1", at: AT, author: { kind: "system", name: "MGM" }, text: [{ p: ["x"] }], embed: { type: "view", href: "/communities" } }] },
+          },
+        })),
+      } as unknown as ViewDef,
+    };
+    snapshot = snapshotOf([feed, other]);
+    list(viewEntry("metering.day"));
+    const out = await read();
+    if (!out.ok || out.value.model.kind !== "feed") throw new Error("refused");
+    expect(out.value.model.body.entries[0].embed).toEqual(WITHHELD_EMBED);
+    expect(out.value.withheld).toEqual([{ what: "embed", entry: "e1", note: WITHHELD_NOTE }]);
+    expect(loadOf(other)).not.toHaveBeenCalled();
+  });
+
+  it("empties the ext paths the entry withholds and names them in withheld", async () => {
+    const Ext = z.strictObject({ shown: z.string(), secret: z.string().nullable() });
+    day = view("metering.day", "/organizations", {
+      agent: "read",
+      model: { title: "The day", actions: [], body: { tiles: [] }, ext: { schema: "metering.day@1", data: { shown: "yes", secret: CANARY } } },
+    });
+    (day.def as unknown as { ext: unknown }).ext = { schema: "metering.day@1", zod: Ext };
+    snapshot = snapshotOf([day]);
+    list(viewEntry("metering.day", { withhold: ["secret"] }));
+    const out = await read();
+    if (!out.ok) throw new Error("refused");
+    expect(out.value.model.ext?.data).toEqual({ shown: "yes", secret: null });
+    expect(out.value.withheld).toEqual([{ what: "field", path: "ext.data.secret", note: WITHHELD_NOTE }]);
     expect(JSON.stringify(out)).not.toContain(CANARY);
   });
 
@@ -220,6 +271,20 @@ describe("agentSignals", () => {
     });
     expect(served.load).toHaveBeenCalledOnce();
     for (const w of [operatorOnly, unlisted, unmarked]) expect(w.load).not.toHaveBeenCalled();
+  });
+
+  it("leaves out, as unchecked, a watcher whose signal names a tenant", async () => {
+    const leaky = {
+      plugin: "metering",
+      id: "metering.leaky",
+      agent: "read",
+      load: vi.fn(async () => [{ ...base, id: "t", kind: "alarm", entity: { kind: "tenant", id: TENANT, label: CANARY } }]),
+    } as unknown as RegisteredSignal;
+    snapshot = snapshotOf([], [leaky]);
+    list({ kind: "watcher", id: "metering.leaky", agentClient: true });
+    const out = await agentSignals(agent(), ORG_A);
+    expect(out).toMatchObject({ ok: true, value: { count: 0, top: [], checked: [], unchecked: ["metering.leaky"] } });
+    expect(JSON.stringify(out)).not.toContain(CANARY);
   });
 
   it("refuses a missing org, and answers a tenant-only person with no organization", async () => {

@@ -14,9 +14,11 @@ import "server-only";
  *    ./assistant-read.ts), tied to that organization, which serves only the
  *    views and watchers on ASSISTANT_READS whose entry sets `agentClient`,
  *    withholds attached and embedded views it may not read with a note,
- *    applies each entry's withheld ext paths and links, refuses a model or
- *    signal carrying a tenant, billing-period or payment reference, and
- *    bounds the answer;
+ *    applies each entry's withheld ext paths and links, refuses a model
+ *    carrying a tenant, billing-period or payment reference (or a link to a
+ *    tenant view or a refused plugin's page), leaves out, as unchecked, a
+ *    watcher any of whose signals carries one (assistantSignals in
+ *    ./signals.ts runs the same findRefusedReference), and bounds the answer;
  * 4. parses the answer with its strict schema (./agent-schema.ts) before it
  *    is sent.
  *

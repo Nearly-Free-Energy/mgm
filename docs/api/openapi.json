@@ -3189,7 +3189,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_only`: The route is only for an assistant (an agent client), and the caller is not one.",
+            "description": "- `gui_agent_only`: The route is only for an assistant (an agent client), and the caller is not one.\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3198,7 +3198,8 @@
               }
             },
             "x-mgm-codes": [
-              "gui_agent_only"
+              "gui_agent_only",
+              "gui_no_access"
             ]
           },
           "404": {
@@ -3860,7 +3861,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.",
+            "description": "- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3869,7 +3870,6 @@
               }
             },
             "x-mgm-codes": [
-              "gui_agent_refused",
               "gui_no_access"
             ]
           },
@@ -4013,7 +4013,7 @@
             ]
           },
           "403": {
-            "description": "- `assistant_not_listed`: The view is not one an assistant may read: it is not marked for an assistant, or not on MGM's code-owned list of views an assistant's client may read.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
+            "description": "- `assistant_not_listed`: The view is not one an assistant may read: it is not marked for an assistant, or not on MGM's code-owned list of views an assistant's client may read.\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4023,7 +4023,6 @@
             },
             "x-mgm-codes": [
               "assistant_not_listed",
-              "gui_agent_refused",
               "gui_no_access",
               "gui_view_refused"
             ]
