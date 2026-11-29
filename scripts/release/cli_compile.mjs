@@ -28,7 +28,9 @@
 // cli_archive.py decides what to do with them. "problems" lists a relative
 // import of a .node file, one that names no .ts file inside SOURCE, a module
 // reached through a symlink (its target, perhaps outside SOURCE, would ship as
-// a regular file), and any syntax error.
+// a regular file) or named in a case the file does not have, an import() whose
+// module is not a string literal (it would be neither followed nor checked),
+// and any syntax error.
 // Exit codes: 0 the JSON was printed (whatever it holds), 2 usage error or
 // TypeScript could not be loaded.
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -45,7 +47,9 @@ if (path.isAbsolute(entry) || path.posix.normalize(entry).startsWith("../") || !
   process.stderr.write("cli_compile.mjs: ENTRY must be a .ts file relative to SOURCE, inside it\n");
   process.exit(2);
 }
-const root = realpathSync(source);
+// The native realpath, because the JavaScript one keeps the case it is given
+// on a case-insensitive filesystem, so a wrong-case import would pass below.
+const root = realpathSync.native(source);
 let ts;
 try {
   ts = createRequire(path.join(root, "package.json"))("typescript");
@@ -70,6 +74,22 @@ const isFile = (file) => {
   }
 };
 
+// The offsets of every import() call whose argument is not a plain string:
+// preProcessFile finds only literal specifiers, so such a module would be
+// neither followed nor checked.
+const computedImports = (text) => {
+  const found = [];
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [argument] = node.arguments;
+      if (!argument || !ts.isStringLiteralLike(argument)) found.push(node.getStart());
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("out.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
+  return found;
+};
+
 const problems = [];
 const packages = [];
 const done = new Set();
@@ -79,11 +99,12 @@ while (queue.length > 0) {
   if (done.has(rel)) continue;
   done.add(rel);
   const full = path.join(root, rel);
-  // root is already a real path, so any symlink on the way to the file makes
-  // its real path differ from the joined one.
+  // root is already a real path, so any symlink on the way to the file, or a
+  // name in a case the file does not have, makes its real path differ from
+  // the joined one.
   let real;
   try {
-    real = realpathSync(full);
+    real = realpathSync.native(full);
   } catch (error) {
     problems.push(`${rel} could not be read: ${error.message}`);
     continue;
@@ -101,6 +122,9 @@ while (queue.length > 0) {
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(target, result.outputText);
 
+  for (const position of computedImports(result.outputText)) {
+    problems.push(`${rel} has an import() whose module is not a string literal (offset ${position}); the archive carries only modules named literally, which this build can follow`);
+  }
   for (const { fileName: specifier } of ts.preProcessFile(result.outputText, true, true).importedFiles) {
     if (specifier.startsWith("node:")) continue;
     if (!specifier.startsWith("./") && !specifier.startsWith("../")) {

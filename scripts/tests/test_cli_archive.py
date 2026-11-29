@@ -174,10 +174,17 @@ class BuilderTest(unittest.TestCase):
 
     @needs_builder_tools
     def test_refuses_a_declared_dependency(self):
-        for field in ("dependencies", "optionalDependencies", "peerDependencies"):
+        cases = [
+            ("dependencies", {"left-pad": "1.3.0"}),
+            ("optionalDependencies", {"left-pad": "1.3.0"}),
+            ("peerDependencies", {"left-pad": "1.3.0"}),
+            ("bundleDependencies", ["left-pad"]),
+            ("bundledDependencies", ["left-pad"]),
+        ]
+        for field, value in cases:
             with self.subTest(field):
                 shutil.rmtree(self.source, ignore_errors=True)
-                make_source(self.source, package={field: {"left-pad": "1.3.0"}})
+                make_source(self.source, package={field: value})
                 self.assert_refused(f"declares {field} (left-pad)")
 
     @needs_builder_tools
@@ -195,6 +202,35 @@ class BuilderTest(unittest.TestCase):
                 shutil.rmtree(self.source, ignore_errors=True)
                 make_source(self.source, package=package, mgm=mgm)
                 self.assert_refused(message)
+
+    @needs_builder_tools
+    def test_refuses_a_native_file_in_the_source_package_that_would_not_ship(self):
+        for rel in ("packages/mgm-cli/build/addon.node", "packages/mgm-cli/binding.gyp"):
+            with self.subTest(rel):
+                shutil.rmtree(self.source, ignore_errors=True)
+                make_source(self.source)
+                write(self.source / rel, "")
+                self.assert_refused(f"{rel} is a native module or builds one")
+
+    @needs_builder_tools
+    def test_refuses_an_import_whose_module_is_computed(self):
+        make_source(self.source, mgm='const name = "./version.ts";\nawait import(name);\n')
+        self.assert_refused("has an import() whose module is not a string literal")
+
+    @needs_builder_tools
+    def test_refuses_a_module_named_in_the_wrong_case(self):
+        make_source(self.source)
+        probe = self.source / "CASE-PROBE"
+        probe.write_text("")
+        insensitive = (self.source / "case-probe").exists()
+        if not insensitive:
+            # On a case-sensitive filesystem the wrong-case name finds no file.
+            message = "which is not a .ts file inside the tree being built"
+        else:
+            message = "named in a case the file does not have"
+        mgm = (self.source / "packages" / "mgm-cli" / "src" / "mgm.ts")
+        mgm.write_text(mgm.read_text().replace('"./version.ts"', '"./Version.ts"'))
+        self.assert_refused(message)
 
     def test_refuses_native_files_and_install_scripts_in_a_bundled_package(self):
         # The tree check, on a staged package with a node_modules directory as

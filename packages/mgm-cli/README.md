@@ -29,9 +29,11 @@ dependency. `npm run mgm -- --version` prints `0.0.0-dev` in a checkout.
 
 ### From a release
 
-Each MGM release carries `mgm-cli-<version>.tgz`, an npm package with the
-release's version, built and attested by the Release workflow. Verify it and
-install it as `docs/releasing.md` says ("Install the command line"):
+Each MGM release from the one that first ships the archive (#300) onward
+carries `mgm-cli-<version>.tgz`, an npm package with the release's version,
+built and attested by the Release workflow. Earlier releases carry none.
+Verify it and install it as `docs/releasing.md` says ("Install the command
+line"):
 
 ```bash
 npm install -g ./mgm-cli-v0.0.N.tgz

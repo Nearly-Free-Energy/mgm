@@ -8,7 +8,9 @@ it are the `mgm` command line built from the same commit, packed as
 notices for both, `mgm-third-party-notices-<version>.txt`, a SHA-256 file for
 each, and a build-provenance attestation that covers all three.
 The Release workflow (`.github/workflows/release.yml`) builds them and
-attaches them when a maintainer publishes a GitHub release.
+attaches them when a maintainer publishes a GitHub release. A release runs
+the workflow file of its tagged commit, so releases from before the archive
+was added (#300) carry no `mgm-cli` archive.
 
 **Publishing a release deploys nothing, and neither does a merge to `main`.**
 The workflow has no hosting credentials and reads no secret. An operator
@@ -87,13 +89,16 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   does in a checkout. A module imported only for its types is not shipped.
 - **No dependency.** The CLI uses only Node.js's built-in modules, so
   `npm install -g` fetches nothing else. The build refuses a `package.json`
-  that declares a dependency, and code that imports an npm package. It does
-  not bundle dependencies. Adding one means first making the build bundle it:
+  that declares a dependency, code that imports an npm package, and an
+  `import()` whose module is not a string literal, which it cannot follow.
+  It does not bundle dependencies. Adding one means first making the build bundle it:
   a lockfile for the package, its tree in the archive's `node_modules` with
   `bundleDependencies`, and its notices.
 - **No native module.** The build refuses a `.node` file, a `binding.gyp`, a
   `gypfile`, and an install script (`preinstall`, `install`, `postinstall`)
-  anywhere in the archive, so it installs on any platform with Node.js 24. A
+  anywhere in the archive, and a `.node` file or `binding.gyp` anywhere in
+  `packages/mgm-cli` outside `node_modules`, shipped or not. So the archive
+  installs on any platform with Node.js 24. A
   credential store added later must not add one either (RFC #259 § 4).
 - **Checked by installing it.** The build installs the archive globally into
   an empty prefix, with an empty npm cache, `--offline` and the registry set

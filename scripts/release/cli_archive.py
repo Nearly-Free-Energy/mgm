@@ -28,12 +28,15 @@ It refuses, with exit code 4, a package that:
     docs/releasing.md says;
   - loads a module that is neither its own nor a node: built-in (an npm
     package or a bare built-in name), which the archive does not carry, or
-    a .node file;
+    a .node file, or loads one through an import() whose module is not a
+    string literal, which this build cannot follow;
   - holds a native module: a .node file, a binding.gyp, a package.json with
     gypfile set, or an install script (preinstall, install, postinstall) in
     any package.json in the archive, since any of these builds or loads
-    platform code when installed;
-  - is built from a symlink: a module cli_compile.mjs reaches through one,
+    platform code when installed. A .node file or binding.gyp anywhere in
+    packages/mgm-cli outside node_modules is refused too, shipped or not;
+  - is built from a symlink: a module cli_compile.mjs reaches through one
+    or names in a case the file does not have,
     or a README.md, LICENSE or NOTICE that is one, since the file it points
     at, perhaps outside SOURCE, would ship as a regular file; or holds a
     symlink or anything other than regular files and directories;
@@ -146,6 +149,19 @@ def package_problems(data, where, own=True):
                                 "and runs nothing when installed")
     if data.get("gypfile"):
         problems.append(f"{where} sets gypfile; the archive holds no native module")
+    return problems
+
+
+def source_native_files(package_dir):
+    """.node files and binding.gyp files in the CLI's source package, outside node_modules."""
+    problems = []
+    for dirpath, dirnames, filenames in os.walk(package_dir):
+        dirnames[:] = sorted(name for name in dirnames if name != "node_modules")
+        for name in sorted(filenames):
+            if name.endswith(".node") or name == "binding.gyp":
+                rel = (Path(dirpath) / name).relative_to(package_dir.parent.parent).as_posix()
+                problems.append(f"{rel} is a native module or builds one; the CLI's package holds none, "
+                                "so the archive installs on any platform")
     return problems
 
 
@@ -307,6 +323,7 @@ def build(source, archive, version, mtime, work):
     package_version = version[1:]
     source_data = read_package(source / PACKAGE_DIR / "package.json")
     problems = package_problems(source_data, (PACKAGE_DIR / "package.json").as_posix())
+    problems.extend(source_native_files(source / PACKAGE_DIR))
     if source_data.get("name") != PACKAGE_NAME:
         problems.append(f"{PACKAGE_DIR}/package.json names {source_data.get('name')!r}, not {PACKAGE_NAME!r}")
     if source_data.get("type") != "module":
