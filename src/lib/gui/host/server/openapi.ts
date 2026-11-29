@@ -338,7 +338,8 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     summary: "The actions the person may see, and whether each can be sent now",
     description: [
       "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.",
-      `Takes \`org\`, or up to ${MAX_CATALOG_ENTITIES} \`entity=<kind>:<id>\`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.`,
+      `Takes \`org\`, \`scope=installation\`, or up to ${MAX_CATALOG_ENTITIES} \`entity=<kind>:<id>\`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.`,
+      "`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does.",
       ORG_HINT,
     ].join("\n\n"),
     query: [
@@ -346,10 +347,16 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       {
         name: "entity",
         required: false,
-        description: "A record to ask about, as `<kind>:<id>`. Not together with `org`.",
+        description: "A record to ask about, as `<kind>:<id>`. Not together with `org` or `scope`.",
         style: "form",
         explode: true,
         schema: { type: "array", items: { type: "string", pattern: "^[^:]+:.+$" }, maxItems: MAX_CATALOG_ENTITIES },
+      },
+      {
+        name: "scope",
+        required: false,
+        description: "`installation`: the installation's actions, for a super admin only. Not together with `org` or `entity`.",
+        schema: { type: "string", enum: ["installation"] },
       },
     ],
     answer: { schema: schemaRef("ActionCatalog"), description: "The actions, each with its availability." },

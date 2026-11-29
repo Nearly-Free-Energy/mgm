@@ -28,10 +28,16 @@ import "server-only";
  *   nothing usable fails healthy instead, as gui_availability_unchecked.
  * A check that is not decided is listed in `unchecked`, never as passed.
  *
+ * The installation's catalog (`scope=installation`, #324) lists the actions
+ * that declare `installation`, which no organization need hold, to a super
+ * admin only. No plugin gate is asked for it: only a core plugin's action
+ * declares `installation` (contribution-schema.ts). An organization's
+ * catalog leaves out the "only" ones, which no organization holds.
+ *
  * Reads only, on clients of the caller's own session, and never runs an
  * action's prepare or calls its route.
  */
-import { rolesIncludeStaff } from "@/lib/auth/access";
+import { rolesIncludeStaff, rolesIncludeSuperAdmin } from "@/lib/auth/access";
 import { CORE_ENTITY_KINDS } from "@/lib/plugins/bundled";
 import { UUID_RE } from "@/lib/plugins/state";
 import {
@@ -45,7 +51,7 @@ import {
 } from "../../contract";
 import { byCatalogOrder, fillPath, idFits } from "../shared/merge-actions";
 import { tenantUnitIds } from "../shared/tenant-units";
-import { requireIssued, surfaceRequest, type HostContext } from "./access";
+import { installationActionRequest, requireIssued, surfaceRequest, type HostContext } from "./access";
 import { AGENT_REFUSED, assistantGate, isAgentCaller } from "./agent";
 import { gateRefusal, releaseFailure } from "./availability";
 import { resolveSegments } from "./entities";
@@ -69,6 +75,8 @@ export type CatalogQuery = {
   preferred?: string | null;
   /** The entities to ask about, each of another kind. Not together with `org`. */
   entities?: readonly { kind: EntityKind; id: string }[];
+  /** "installation": the installation's catalog, for a super admin only. Not together with `org` or `entities`. */
+  scope?: "installation" | null;
 };
 
 type Reason = CatalogAvailability["reasons"][number];
@@ -77,11 +85,12 @@ const fail = (status: number, code: string, message: string): HostFailure => ({ 
 const BAD_REQUEST = fail(
   400,
   "gui_bad_request",
-  "The catalog takes org, or up to four entity=<kind>:<id>, each of another kind, and nothing else.",
+  "The catalog takes org, scope=installation, or up to four entity=<kind>:<id>, each of another kind, and nothing else.",
 );
 const NOT_FOUND = fail(404, "gui_not_found", "This could not be found.");
 const UNAVAILABLE = fail(503, "gui_unavailable", "The actions could not be listed right now.");
 const NO_ACCESS = fail(403, "gui_no_access", "Your account has no organization yet.");
+const NOT_SUPER_ADMIN = fail(403, "gui_no_access", "Only a super admin can list the installation's actions.");
 const OUTPUT_INVALID = fail(500, "gui_output_invalid", "The actions could not be listed.");
 
 /** Every check, in the order an entry lists the ones not decided. */
@@ -93,36 +102,43 @@ const isCore = (kind: EntityKind) => (CORE_ENTITY_KINDS as readonly string[]).in
 function checkedQuery(q: CatalogQuery): Required<CatalogQuery> | null {
   const org = q.org ?? null;
   const entities = q.entities ?? [];
+  const scope = q.scope ?? null;
   if (org !== null && !UUID_RE.test(org)) return null;
   if (org !== null && entities.length > 0) return null;
+  if (scope !== null && (scope !== "installation" || org !== null || entities.length > 0)) return null;
   if (entities.length > MAX_CATALOG_ENTITIES || new Set(entities.map((e) => e.kind)).size !== entities.length) return null;
   if (!entities.every((e) => entityKindSchema.safeParse(e.kind).success && idFits(e.kind, e.id))) return null;
   return {
     org: org?.toLowerCase() ?? null,
     preferred: q.preferred ?? null,
     entities: entities.map((e) => ({ kind: e.kind, id: isCore(e.kind) ? e.id.toLowerCase() : e.id })),
+    scope,
   };
 }
 
 /**
- * The catalog's query from a request's search parameters: `org` once, or
- * `entity=<kind>:<id>` up to MAX_CATALOG_ENTITIES times, each of another
- * kind. Any other key, a repeated `org`, or `org` with `entity` is a 400, so
- * a mistyped parameter fails rather than answering for something else.
+ * The catalog's query from a request's search parameters: `org` once,
+ * `scope=installation` once, or `entity=<kind>:<id>` up to
+ * MAX_CATALOG_ENTITIES times, each of another kind. Any other key or scope,
+ * a repeated `org` or `scope`, or two of the three together is a 400, so a
+ * mistyped parameter fails rather than answering for something else.
  */
 export function readCatalogQuery(search: URLSearchParams, preferred: string | null): HostOutcome<CatalogQuery> {
   const orgs = search.getAll("org");
+  const scopes = search.getAll("scope");
   const entities: { kind: EntityKind; id: string }[] = [];
   for (const [key, value] of search) {
-    if (key === "org") continue;
+    if (key === "org" || key === "scope") continue;
     if (key !== "entity") return BAD_REQUEST;
     const at = value.indexOf(":");
     const kind = entityKindSchema.safeParse(value.slice(0, at));
     if (at < 0 || !kind.success) return BAD_REQUEST;
     entities.push({ kind: kind.data, id: value.slice(at + 1) });
   }
-  if (orgs.length > 1) return BAD_REQUEST;
-  const query = checkedQuery({ org: orgs[0] ?? null, preferred, entities });
+  if (orgs.length > 1 || scopes.length > 1) return BAD_REQUEST;
+  if (scopes.length === 1 && scopes[0] !== "installation") return BAD_REQUEST;
+  const scope = scopes.length === 1 ? "installation" : null;
+  const query = checkedQuery({ org: orgs[0] ?? null, preferred, entities, scope });
   return query ? { ok: true, value: query } : BAD_REQUEST;
 }
 
@@ -155,7 +171,8 @@ type Draft = {
 async function draftOf(
   registered: RegisteredAction,
   byKind: ReadonlyMap<EntityKind, string>,
-  gate: ReturnType<typeof pluginGate>,
+  /** Null in the installation scope, which asks no gate. */
+  gate: ReturnType<typeof pluginGate> | null,
 ): Promise<Draft> {
   const { plugin, def } = registered;
   const binds = [...Object.entries(def.bind.path ?? {}), ...Object.entries(def.bind.body ?? {})];
@@ -170,7 +187,7 @@ async function draftOf(
   const path = (params && fillPath(def.path, params)) ?? def.path.replace(/\[[^\]]+\]/g, "0");
   const unreleased = releaseFailure(path);
   if (unreleased) reasons.push({ check: unreleased.check, code: unreleased.code, message: unreleased.message });
-  const refused = gateRefusal(await gate(plugin).catch(() => null), def, plugin);
+  const refused = gate && gateRefusal(await gate(plugin).catch(() => null), def, plugin);
   if (refused) {
     reasons.push({ check: refused.check, code: refused.code, message: refused.message });
     // A gate that could not be read did not say whether the plugin is on.
@@ -243,6 +260,13 @@ function entryOf({ registered, params, reasons, unchecked }: Draft): CatalogEntr
  * person sees (resolveSegments in ./entities.ts), or the answer is a 404
  * that does not tell whether a record exists.
  *
+ * With `scope: "installation"`, the installation's actions, with `org`
+ * null, to a super admin only: anyone else with a staff role gets a 403
+ * `gui_no_access`. Entities may resolve to the installation scope too, for
+ * a super admin only, as a super admin's own `org.user` does; the answer
+ * then lists the actions on their kinds that declare `installation`, with
+ * `org` null. No gate is asked in that scope.
+ *
  * Every action is a staff route: the host offers a tenant view none
  * (dispatchTenantView in ./view.ts). So a person whose rows are all tenant
  * rows, or one who reaches no organization but holds a unit, as the
@@ -255,7 +279,8 @@ function entryOf({ registered, params, reasons, unchecked }: Draft): CatalogEntr
  * each reason is the host's or the action's own copy.
  *
  * An agent client (RFC #259 § 2) gets the organization's catalog only: any
- * `entity=` is refused (403 `gui_agent_refused`) before anything is read,
+ * `entity=`, and the installation scope, is refused (403
+ * `gui_agent_refused`) before anything is read,
  * so it is never told about a tenant, a bill, a payment, a tenant's access
  * or a person (`org.user`) by id, which #133's A0 data boundary keeps from
  * any model, whatever plugin kinds are added later. Without entities no
@@ -272,18 +297,27 @@ export async function buildActionCatalog(ctx: HostContext, input: CatalogQuery):
   const query = checkedQuery(input);
   if (!query) return BAD_REQUEST;
   const { org, entities } = query;
+  const installationAsked = query.scope === "installation";
   const agent = isAgentCaller(ctx);
-  if (agent && entities.length > 0) return AGENT_REFUSED;
-  if (!rolesIncludeStaff(ctx.access.roles)) return org !== null || entities.length > 0 || agent ? NOT_FOUND : none();
+  if (agent && (entities.length > 0 || installationAsked)) return AGENT_REFUSED;
+  if (!rolesIncludeStaff(ctx.access.roles)) {
+    return org !== null || entities.length > 0 || installationAsked || agent ? NOT_FOUND : none();
+  }
+  if (installationAsked && !rolesIncludeSuperAdmin([...ctx.access.roles])) return NOT_SUPER_ADMIN;
 
   const snapshot = await surfaceSnapshot();
+  // Null with `installation` set is the installation scope.
   let organizationId: string | null;
-  if (entities.length > 0) {
+  let installation = installationAsked;
+  if (installationAsked) {
+    organizationId = null;
+  } else if (entities.length > 0) {
     const segments = entities.map((e) => ({ name: e.kind, kind: e.kind, id: e.id }));
-    const resolved = await resolveSegments(ctx, snapshot, segments);
+    const resolved = await resolveSegments(ctx, snapshot, segments, { installation: true });
     if (!resolved.ok) return resolved.status === 404 ? NOT_FOUND : UNAVAILABLE;
     organizationId = resolved.organizationId;
-    if (organizationId === null) return NOT_FOUND;
+    installation = resolved.installation === true;
+    if (organizationId === null && !installation) return NOT_FOUND;
   } else {
     try {
       organizationId = (await selectOrganization(ctx, { requested: org, preferred: query.preferred })).organizationId;
@@ -294,22 +328,25 @@ export async function buildActionCatalog(ctx: HostContext, input: CatalogQuery):
     if (organizationId === null) return tenantUnitIds(ctx.access.roles).length > 0 && !agent ? none() : NO_ACCESS;
   }
   const orgId = organizationId;
-  if (agent) {
+  if (agent && orgId !== null) {
     const refused = await assistantGate(ctx, orgId);
     if (refused) return refused;
   }
 
   const byKind = new Map(entities.map((e) => [e.kind, e.id]));
-  const gate = pluginGate(ctx, orgId);
+  const gate = orgId === null ? null : pluginGate(ctx, orgId);
+  // The installation scope lists the actions that declare `installation`; an
+  // organization's leaves out those no organization holds.
+  const held = ({ def }: RegisteredAction) => (installation ? def.installation !== undefined : def.installation !== "only");
   const listed = [...snapshot.actions.values()]
-    .filter(({ def }) => byKind.size === 0 || byKind.has(def.target))
+    .filter((a) => held(a) && (byKind.size === 0 || byKind.has(a.def.target)))
     .sort(byCatalogOrder);
   const drafts = await Promise.all(listed.map((registered) => draftOf(registered, byKind, gate)));
 
   const targets = new Map<Id, Set<string>>();
   for (const d of drafts) if (d.ask !== undefined) targets.set(d.registered.def.id, new Set([d.ask]));
   const answers = await askAvailability(snapshot.actions, targets, () =>
-    surfaceRequest(ctx, orgId, {}, new URLSearchParams()),
+    orgId === null ? installationActionRequest(ctx, {}) : surfaceRequest(ctx, orgId, {}, new URLSearchParams()),
   );
   for (const d of drafts) {
     if (d.ask === undefined) continue;

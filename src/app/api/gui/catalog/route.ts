@@ -6,9 +6,11 @@ import { ORG_COOKIE } from "@/lib/gui/host/server/organization";
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/gui/catalog?org=<id> or ?entity=<kind>:<id> (repeatable): the
- * contributed actions the signed-in person may see, with each one's input
- * schema and whether it is available, and why not (RFC #259 § 3). Reads
+ * GET /api/gui/catalog?org=<id>, ?scope=installation or
+ * ?entity=<kind>:<id> (repeatable): the contributed actions the signed-in
+ * person may see, with each one's input schema and whether it is
+ * available, and why not (RFC #259 § 3). `scope=installation` lists the
+ * actions no organization need hold, to a super admin only (#324). Reads
  * only: it asks each action's available() but never prepares or sends one.
  * The session is checked with getUser() before the query is read.
  *

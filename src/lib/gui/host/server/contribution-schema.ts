@@ -30,7 +30,9 @@ import "server-only";
  * tenant views without segments, attachments or assistant reading, reached
  * only from tenant navigation; `attach.whilePluginOff` only on a tab or tile
  * of cost "db"; `takesSignals` only on an organization's view that is not
- * attached and does not poll; every action's `repeat`.
+ * attached and does not poll; every action's `repeat`; `installation` only
+ * on a core plugin's action, an "only" one binding nothing and untargeted,
+ * an "also" one binding only its own kinds with `heldByInstallation`.
  *
  * Not checked here, because one contribution cannot show them: one
  * contribution per plugin, ids unique across plugins, an attach target in
@@ -448,6 +450,9 @@ const actionSchema = z
     // revisit this and the header, which say where they are.
     repeat: repeatSchema,
     prepare: fn.optional(),
+    // Which plugins and kinds may declare it needs the catalog and the
+    // contribution's entities, so that is in checkContribution.
+    installation: z.enum(["only", "also"]).optional(),
   })
   .superRefine((a, ctx) => {
     const prepared = a.confirm === "typed" || a.confirm === "ceremony";
@@ -464,6 +469,13 @@ const actionSchema = z
       if (new Set(a.prepareAgainOn).size !== a.prepareAgainOn.length) add(ctx, ["prepareAgainOn"], "a code is listed twice");
     }
     checkSegments(ctx, a.path, Object.keys(a.bind.path ?? {}), ["bind", "path"], "bind.path");
+    // No organization holds an "only" action, so nothing binds it to one and
+    // no view of a record offers it.
+    if (a.installation === "only") {
+      if (Object.keys({ ...a.bind.path, ...a.bind.body }).length > 0)
+        add(ctx, ["bind"], "an action no organization holds (installation: only) binds nothing");
+      if (a.targeted !== false) add(ctx, ["targeted"], "an action no organization holds (installation: only) is targeted: false");
+    }
     let described: unknown;
     try {
       described = z.toJSONSchema(a.input, { io: "input" });
@@ -523,7 +535,7 @@ export const contributionSchema = z.strictObject({
   signals: z.array(signalDefSchema).optional(),
   status: z.array(z.strictObject({ id: idSchema, load: fn })).optional(),
   search: z.array(z.strictObject({ prefix: z.enum(["@", "#"]), entity: entityKindSchema, find: fn })).optional(),
-  entities: z.array(z.strictObject({ kind: idSchema, organizationOf: fn })).optional(),
+  entities: z.array(z.strictObject({ kind: idSchema, organizationOf: fn, heldByInstallation: fn.optional() })).optional(),
 });
 type Shape = z.output<typeof contributionSchema>;
 
@@ -602,11 +614,22 @@ function checkContribution(c: Shape, catalog: SurfaceCatalog, reads: readonly As
     if ((n.group === "configure" || n.group === "system") && views[j].agent === "read")
       add(ctx, ["views", j, "agent"], `a view reached from ${n.group} navigation cannot be read by an assistant`);
   });
+  // The kinds of this contribution that the installation scope may hold.
+  const heldKinds = new Set<string>((c.entities ?? []).filter((e) => e.heldByInstallation).map((e) => e.kind));
   (c.actions ?? []).forEach((a, i) => {
     owned(a.path, ["actions", i, "path"]);
     kind(a.target, ["actions", i, "target"]);
     for (const side of ["path", "body"] as const)
       for (const [key, k] of Object.entries(a.bind[side] ?? {})) kind(k, ["actions", i, "bind", side, key]);
+    // The installation scope asks no plugin gate (prepare.ts, catalog.ts),
+    // which only a core plugin can do without: the gate never turns it off.
+    if (a.installation !== undefined && !entry.core)
+      add(ctx, ["actions", i, "installation"], `${c.plugin} is not core, so its actions are held by an organization`);
+    if (a.installation === "also") {
+      const bound = Object.values({ ...a.bind.path, ...a.bind.body });
+      if (bound.length === 0 || !bound.every((k) => heldKinds.has(k)))
+        add(ctx, ["actions", i, "installation"], "an action the installation also holds binds only kinds of its own with heldByInstallation");
+    }
   });
   (c.search ?? []).forEach((s, i) => kind(s.entity, ["search", i, "entity"]));
   (c.signals ?? []).forEach((s, i) => {

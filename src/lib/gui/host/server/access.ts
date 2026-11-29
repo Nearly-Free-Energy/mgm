@@ -14,7 +14,7 @@ import "server-only";
  * queries behind getUser(), one client would do.
  */
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { rolesCanAccessOrg, rolesIncludeStaff, type CurrentUserAccess } from "@/lib/auth/access";
+import { rolesCanAccessOrg, rolesIncludeStaff, rolesIncludeSuperAdmin, type CurrentUserAccess } from "@/lib/auth/access";
 import { formatLocale } from "@/lib/locale";
 import type { Caller } from "@/lib/runtime/caller";
 import type { UserRoleRecord } from "@/lib/types/domain";
@@ -184,6 +184,24 @@ export async function installationRequest(
     throw new Error("GUI host: installation request from a caller with no staff role");
   }
   return { ...(await baseRequest(ctx, params, search)), organizationId: null };
+}
+
+/**
+ * A request for an action in the installation scope (#324): an action no
+ * organization holds, prepared or asked available() by prepareAction and
+ * the catalog. Throws unless the caller is a super admin: both refuse
+ * anyone else before they build one, so this only fails on a host bug.
+ * Its client is the caller's own, as every request's is.
+ */
+export async function installationActionRequest(
+  ctx: HostContext,
+  params: Record<string, string>,
+): Promise<InstallationRequest> {
+  requireIssued(ctx);
+  if (!rolesIncludeSuperAdmin([...ctx.access.roles])) {
+    throw new Error("GUI host: installation action request from a caller who is not a super admin");
+  }
+  return { ...(await baseRequest(ctx, params, new URLSearchParams())), organizationId: null };
 }
 
 /**

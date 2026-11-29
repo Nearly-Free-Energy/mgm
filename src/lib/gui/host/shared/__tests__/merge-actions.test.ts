@@ -328,6 +328,11 @@ describe("actionRef", () => {
     expect(onView("payments", undefined, KEPT)).toMatchObject({ ok: true, ref: { enabled: false, reason: unchecked } });
     expect(onView("billing", OFF, KEPT)).toEqual({ ok: false, reason: "disabled" });
   });
+
+  it("leaves out an action no organization holds, as unbound, and keeps one the installation also holds", () => {
+    expect(onView("payments", OK, { installation: "only" })).toEqual({ ok: false, reason: "unbound" });
+    expect(onView("payments", OK, { installation: "also" })).toMatchObject({ ok: true, ref: { enabled: true } });
+  });
 });
 
 describe("mapActionSlots", () => {

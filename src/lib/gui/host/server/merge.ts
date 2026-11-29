@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { MgmPluginName } from "@/lib/plugins/bundled";
 import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import type { ActionRef, EntityKind, Id, Json, ViewKind } from "../../contract";
-import type { ActionDef, ActionLink, LoadedModel, SurfaceRequest } from "../../surface";
+import type { ActionDef, ActionLink, ActionRequest, LoadedModel } from "../../surface";
 import {
   actionRef,
   appendTargetedActions,
@@ -212,7 +212,7 @@ export type AvailabilityAnswer = { kind: "ok" } | { kind: "refused"; reason: str
 export async function askAvailability(
   actions: ReadonlyMap<Id, RegisteredAction>,
   targets: ReadonlyMap<Id, ReadonlySet<string>>,
-  request: () => Promise<SurfaceRequest>,
+  request: () => Promise<ActionRequest>,
   budgetMs = AVAILABILITY_BUDGET_MS,
 ): Promise<Map<Id, Map<string, AvailabilityAnswer>>> {
   const out = new Map<Id, Map<string, AvailabilityAnswer>>();
@@ -254,7 +254,7 @@ export async function checkAvailability<M extends ActionSlots<ActionRef>>(
   model: M,
   o: {
     actions: ReadonlyMap<Id, RegisteredAction>;
-    request: (() => Promise<SurfaceRequest>) | null;
+    request: (() => Promise<ActionRequest>) | null;
     budgetMs?: number;
   },
 ): Promise<M> {
