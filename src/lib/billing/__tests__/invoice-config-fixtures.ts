@@ -1,12 +1,12 @@
 /**
- * Invoice configurations at InvoiceConfigSchema's limits, for the tests of
- * the invoice logo route's compare-and-set (invoice-logo-guard.test.ts and
- * the route's database suite).
+ * Invoice configurations at InvoiceConfigSchema's limits, for the database
+ * tests of setting the invoice logo (set_invoice_logo.test.ts and the
+ * invoice logo route's database suite).
  */
 import { parseInvoiceConfig } from "@/lib/invoices/config-schema";
 
 /** `n` characters of text that grows most when encoded: spaces, punctuation, multibyte. */
-export const heavy = (n: number) => "é, \"á\" & ü; ".repeat(n).slice(0, n);
+const heavy = (n: number) => "é, \"á\" & ü; ".repeat(n).slice(0, n);
 
 /** A configuration with every field at the schema's limit. */
 export function longestInvoiceConfig(logoPath: string | null = null) {

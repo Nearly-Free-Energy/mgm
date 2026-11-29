@@ -374,6 +374,10 @@ read a stored credential, or to send data to another origin.
      leaving the other settings as they were (Aaron's decision on #310,
      29 Nov), so a send from the host or the CLI does the whole job and
      its answer, which is all the host shows, says the logo is set.
+     It sets the path through `fn_set_invoice_logo`, with the caller's own
+     client: one UPDATE in the database, under the caller's row-level
+     security, that changes that key alone, so a settings save made at the
+     same time is not overwritten.
    - It is repeat `"safe"`: the route names the object by the SHA-256 of
      its bytes, so a second identical send finds it stored and the logo
      already set, and writes nothing. `repeat.db.test.ts` sends a file

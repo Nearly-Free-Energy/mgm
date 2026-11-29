@@ -5,7 +5,6 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { gateRoute } from "@/lib/runtime/gate";
 import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } from "@/lib/billing/invoice-logo";
-import { invoiceConfigGuards } from "@/lib/billing/invoice-logo-guard";
 
 /**
  * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image and
@@ -38,17 +37,17 @@ import { invoiceConfigGuards } from "@/lib/billing/invoice-logo-guard";
  * folder only.
  *
  * Setting the logo (Aaron's decision on #310, 29 Nov): after storing the
- * image, the route writes its path into
- * `communities.invoice_config.branding.logo_storage_path`, with the caller's
- * own client, leaving every other key of invoice_config as it was. The
- * update is a compare-and-set on the invoice_config just read, section by
- * section within a URL budget (invoiceConfigGuards, which says what a
- * configuration too long to compare whole gives up), so a settings save
- * between the read and the write is not overwritten; on a conflict it reads
- * again, and after three it answers 409. When the path is
- * already the logo, it writes nothing. So the invoice settings page no
- * longer needs a save to make an uploaded image the logo, and the action
- * does the whole job from the host and the CLI.
+ * image, the route makes its path
+ * `communities.invoice_config.branding.logo_storage_path` through
+ * `fn_set_invoice_logo` (migration 20261129120000), with the caller's own
+ * client. The function is SECURITY INVOKER, so the caller's row-level
+ * security on communities decides, and it changes that one key in a single
+ * UPDATE built from the row it locks, so a settings save made at the same
+ * time is never overwritten and every other key of invoice_config stays as
+ * it was. It answers false and writes nothing when the path is already the
+ * logo. So the invoice settings page no longer needs a save to make an
+ * uploaded image the logo, and the action does the whole job from the host
+ * and the CLI.
  *
  * Answer: 200 `{ logo_storage_path, signed_thumbnail_url, message }`.
  */
@@ -59,12 +58,6 @@ const UUID_RE =
 const MAX_FILE_SIZE_BYTES = INVOICE_LOGO_FILE.maxBytes; // 2 MB server-side cap.
 
 const SIGNED_URL_TTL_SECONDS = 300; // 5 minutes for the thumbnail handoff.
-
-/** Compare-and-set attempts before the route gives up with 409. */
-const SET_ATTEMPTS = 3;
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 
 const NO_PERMISSION =
   "You do not have permission to upload a logo for this community.";
@@ -188,61 +181,20 @@ export async function POST(
     }
   }
 
-  // (7) Make it the logo: compare-and-set on invoice_config, with the
-  // caller's own client (RLS: user_can_access_org, as the settings save).
-  let changed = false;
-  let set = false;
-  for (let attempt = 0; attempt < SET_ATTEMPTS && !set; attempt++) {
-    const { data: row, error: readErr } = await supabase
-      .from("communities")
-      .select("invoice_config")
-      .eq("id", communityId)
-      .maybeSingle<{ invoice_config: unknown }>();
-    if (readErr) {
-      return NextResponse.json(
-        { error: `Failed to read invoice settings: ${readErr.message}` },
-        { status: 500 },
-      );
+  // (7) Make it the logo, with the caller's own client (RLS:
+  // user_can_access_org, as the settings save). One UPDATE in the database
+  // changes that key alone (fn_set_invoice_logo says how).
+  const { data: changed, error: setErr } = await supabase.rpc("fn_set_invoice_logo", {
+    _community_id: communityId,
+    _path: storagePath,
+  });
+  if (setErr) {
+    if (setErr.code === "42501" || setErr.message?.includes("row-level security")) {
+      return NextResponse.json({ error: NO_PERMISSION }, { status: 403 });
     }
-    if (!row) {
-      return NextResponse.json({ error: "Community not found." }, { status: 404 });
-    }
-    const config = isRecord(row.invoice_config) ? row.invoice_config : {};
-    const branding = isRecord(config.branding) ? config.branding : {};
-    if (branding.logo_storage_path === storagePath) {
-      set = true;
-      break;
-    }
-    // Compared one section at a time, within a URL budget, not as one
-    // filter on the whole document (invoiceConfigGuards says why).
-    let update = supabase
-      .from("communities")
-      .update({
-        invoice_config: { ...config, branding: { ...branding, logo_storage_path: storagePath } },
-      })
-      .eq("id", communityId);
-    for (const guard of invoiceConfigGuards(row.invoice_config).guards) {
-      update = guard.op === "eq" ? update.eq(guard.column, guard.value) : update.is(guard.column, null);
-    }
-    const { data: updated, error: updateErr } = await update.select("id");
-    if (updateErr) {
-      if (updateErr.code === "42501" || updateErr.message?.includes("row-level security")) {
-        return NextResponse.json({ error: NO_PERMISSION }, { status: 403 });
-      }
-      return NextResponse.json(
-        { error: `The image is stored, but setting it as the logo failed: ${updateErr.message}` },
-        { status: 500 },
-      );
-    }
-    if ((updated ?? []).length > 0) {
-      set = true;
-      changed = true;
-    }
-  }
-  if (!set) {
     return NextResponse.json(
-      { error: "The invoice settings changed while the logo was being set. Upload the image again." },
-      { status: 409 },
+      { error: `The image is stored, but setting it as the logo failed: ${setErr.message}` },
+      { status: 500 },
     );
   }
   // Bust the layout cache so the community's pages show the new logo, as the
