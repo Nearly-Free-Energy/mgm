@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { APPROVALS_ROUTE, CODE_PATH, CONSENT_PATH } from "@/lib/auth/client-consent";
 import { decodePastedCode } from "@/lib/auth/pasted-code";
-import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import { LOCAL_SUPABASE_URL, mintServiceRoleJwt, serviceClient, testAnonKey } from "../src/lib/supabase/__tests__/rls.helpers";
 import { checkNarrowPage, watchPage } from "./checks";
 
@@ -16,13 +15,6 @@ import { checkNarrowPage, watchPage } from "./checks";
 // authorize request with PKCE, opens the consent page Supabase Auth names,
 // and exchanges the string the code page shows. Connect's record is the one
 // write the pages make.
-//
-// The pages and the approvals route answer 404 until a release lists them
-// in src/lib/mgm/released-routes.ts, so this spec is skipped until then and
-// runs by itself in the release that lists all three.
-
-const RELEASED = [CONSENT_PATH, CODE_PATH, APPROVALS_ROUTE].every((path) => isReleasedRoute(path));
-test.skip(!RELEASED, "the consent and code pages are not released yet (src/lib/mgm/released-routes.ts)");
 
 const LABEL = "Smoke CLI";
 const APPROVALS = new RegExp(`^${APPROVALS_ROUTE}$`);

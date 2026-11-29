@@ -350,13 +350,13 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
 
   it("lets an agent client's token read the person's organizations at the catalog route, which the assistant's gate then refuses", async () => {
     const agentToken = (await signIn(staff, agentClientId)).access;
-    // Middleware answers 404 for the catalog until it is released (RFC #259
-    // § 7), before it looks at the token, so the route is called directly
-    // with the headers middleware passes on to an accepted agent request:
-    // the token and its mark (GET /api/gui/view above shows both).
-    const headers = new Headers({ authorization: `Bearer ${agentToken}`, "x-mgm-credential": credentialMark(agentToken)! });
-    forwarded = headers;
+    // The catalog is released (#300) and on AGENT_ROUTES, so middleware
+    // lets the agent's token on, with its mark, as for the view route above.
     const url = `${APP}/api/gui/catalog`;
+    const { middleware } = await import("@/middleware");
+    const headers = passedOn(await middleware(new NextRequest(url, { headers: { authorization: `Bearer ${agentToken}` } })))!;
+    expect(headers.get("x-mgm-credential")).toBe(credentialMark(agentToken));
+    forwarded = headers;
     const { GET } = await import("@/app/api/gui/catalog/route");
     // Without entity=, the catalog picks the organization with
     // visibleOrganizations, which reads organizations (id, name) on the

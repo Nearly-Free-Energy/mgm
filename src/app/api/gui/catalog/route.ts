@@ -19,9 +19,8 @@ export const dynamic = "force-dynamic";
  * The organization the person last used (the org cookie) is a hint when
  * neither `org` nor an entity names one, as for a view.
  *
- * Not released until the CLI ships (RFC #259 § 7): GUI_HOST_API_ROUTES in
- * src/lib/mgm/released-routes.ts does not name it, so middleware answers
- * 404 for it before this runs.
+ * Released with the CLI (RFC #259 § 7, #300): GUI_HOST_API_ROUTES in
+ * src/lib/mgm/released-routes.ts.
  */
 export async function GET(request: NextRequest) {
   const host = await openHostRequest(request.headers, { agent: "catalog" });

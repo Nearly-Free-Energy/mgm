@@ -391,7 +391,7 @@ the version a project runs with `curl <supabase-url>/auth/v1/health -H
   set `MGM_APP_URL=http://127.0.0.1:3000` in `.env.local` and open MGM at
   that address.
 - *Hosted:* leave the OAuth server off until the release you run includes
-  MGM's consent and code pages (#271, released with the CLI), the
+  MGM's consent and code pages (#271, released with the CLI's archive, #300), the
   resolver's check of client tokens (#272) and the CLI. Before then no client can complete a sign-in, and a
   server that is on adds the turn-it-off-first step to every later change of
   the hook. Once they ship: in the dashboard's Authentication settings for
@@ -552,8 +552,9 @@ Only the service role and the database owner can write the table; no
 browser or client token reads or writes it through the database API. The
 label is the name MGM's consent page shows the person.
 
-**What the person sees** (#271). These pages and routes answer 404 until the
-release that ships the CLI lists them in `src/lib/mgm/released-routes.ts`.
+**What the person sees** (#271). `src/lib/mgm/released-routes.ts` lists these
+pages and routes from the release that carries the CLI's archive (#300); an
+installation on an earlier release answers 404 for them.
 
 - `mgm login --url <MGM's address>` first asks `GET /api/auth/discovery`,
   which needs no session and answers with the public Supabase URL and anon
@@ -965,9 +966,7 @@ the code page on port 3100, lists it in `mgm_clients`, answers Connect,
 exchanges the string the code page shows for a token, opens a second
 sign-in and answers Don't connect, and opens an unknown sign-in and the
 code page with no code, checking each at 360 px. Connect's record is the
-one write it allows. It is skipped until `src/lib/mgm/released-routes.ts`
-lists `/oauth/consent`, `/oauth/code` and `/api/auth/oauth/approvals`, and
-runs from the release that does.
+one write it allows.
 
 ```bash
 npx playwright install chromium        # once

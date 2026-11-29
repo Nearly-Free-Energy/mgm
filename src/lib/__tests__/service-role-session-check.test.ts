@@ -295,7 +295,7 @@ const ENTRIES: Record<string, Entry> = {
   "src/app/oauth/consent/page.tsx": {
     kind: "session",
     reason:
-      "getUser() redirects to /login before fn_client_authorization_read, a service_role-only read of the sign-in's client for that user's id, which names nothing about a sign-in Supabase Auth bound to someone else. Unreleased until the CLI ships; it stays \"session\" when released.",
+      "getUser() redirects to /login before fn_client_authorization_read, a service_role-only read of the sign-in's client for that user's id, which names nothing about a sign-in Supabase Auth bound to someone else.",
   },
   "src/app/setup/page.tsx": {
     kind: "session",
@@ -335,12 +335,12 @@ const ENTRIES: Record<string, Entry> = {
   "src/app/api/auth/logout/route.ts": {
     kind: "session",
     reason:
-      "Middleware answers a bearer request it does not accept first. The route takes its client from createClient, which builds a bearer client only for a token middleware accepted, refuses every caller but an operator client with 403, and getUser() answers 401, before fn_client_sessions_end ends one session as the service role, for the getUser() id and the same token's client_id and session_id; it never reads the body (ADR-008 decision 5). Unreleased until the CLI ships; it stays \"session\" when released.",
+      "Middleware answers a bearer request it does not accept first. The route takes its client from createClient, which builds a bearer client only for a token middleware accepted, refuses every caller but an operator client with 403, and getUser() answers 401, before fn_client_sessions_end ends one session as the service role, for the getUser() id and the same token's client_id and session_id; it never reads the body (ADR-008 decision 5).",
   },
   "src/app/api/auth/oauth/approvals/route.ts": {
     kind: "session",
     reason:
-      "Middleware answers a bearer request it does not accept and a client's token in the cookie first; the route itself refuses any Authorization header and a cross-site request before reading anything, then getUser() answers 401, and a client's token in the cookie 401, before fn_client_approval_record writes the approval for that user's id as the service role (ADR-008 decision 2). Unreleased until the CLI ships; it stays \"session\" when released.",
+      "Middleware answers a bearer request it does not accept and a client's token in the cookie first; the route itself refuses any Authorization header and a cross-site request before reading anything, then getUser() answers 401, and a client's token in the cookie 401, before fn_client_approval_record writes the approval for that user's id as the service role (ADR-008 decision 2).",
   },
   "src/app/api/users/invite/route.ts": {
     kind: "session",
@@ -461,6 +461,12 @@ const ENTRIES: Record<string, Entry> = {
     reason:
       "Sign-in by email runs before a session exists (RFC #186). It claims the rate limit, finds a person with an MGM role, asks Supabase Auth for a token and sends it through the deployment's sender; it decrypts no stored credential.",
   },
+  "src/app/api/auth/discovery/route.ts": {
+    kind: "public",
+    path: "/api/auth/discovery",
+    reason:
+      "What mgm login --url asks before anyone is signed in (RFC #259 § 1): it reads only client_id and kind from mgm_clients as the service role, after a per-address rate limit, and answers with values that are already public; it decrypts nothing.",
+  },
   "src/app/api/payments/ipn/route.ts": {
     kind: "public",
     path: "/api/payments/ipn",
@@ -474,12 +480,6 @@ const ENTRIES: Record<string, Entry> = {
   },
 
   // ── Unreleased routes (404 in middleware) ────────────────────────────────
-  "src/app/api/auth/discovery/route.ts": {
-    kind: "unreleased",
-    path: "/api/auth/discovery",
-    reason:
-      "What mgm login --url asks before anyone is signed in (RFC #259 § 1): it reads only client_id and kind from mgm_clients as the service role, after a per-address rate limit, and answers with values that are already public; it decrypts nothing. It is in middleware's PUBLIC_PATHS, so releasing it with the CLI moves it to \"public\".",
-  },
   "src/app/api/openems/status/route.ts": {
     kind: "unreleased",
     path: "/api/openems/status",

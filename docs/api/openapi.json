@@ -3143,7 +3143,7 @@
           "gui-host"
         ],
         "summary": "The actions the person may see, and whether each can be sent now",
-        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.",
         "parameters": [
           {
             "name": "org",
@@ -3231,16 +3231,11 @@
             ]
           },
           "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.\n\n- `gui_not_found`: Nothing the person can see answers the request: an unknown view or action, or a record they cannot see. It does not say whether such a record exists.",
+            "description": "- `gui_not_found`: Nothing the person can see answers the request: an unknown view or action, or a record they cannot see. It does not say whether such a record exists.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HostFailureBody"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             },
@@ -3275,7 +3270,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/manifest": {
@@ -3285,7 +3280,7 @@
           "gui-host"
         ],
         "summary": "The person's manifest: places, navigation and the views it names",
-        "description": "The manifest the signed-in layout renders, with the interface the installation serves. Takes `path` and `org`, each at most once, and nothing else.\n\nThe organization asked for is `org`, else the `?org=` of `path`. The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "The manifest the signed-in layout renders, with the interface the installation serves. Takes `path` and `org`, each at most once, and nothing else.\n\nThe organization asked for is `org`, else the `?org=` of `path`. The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.",
         "parameters": [
           {
             "name": "path",
@@ -3365,16 +3360,6 @@
               "gui_no_access"
             ]
           },
-          "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "500": {
             "description": "- `gui_manifest_failed`: The manifest could not be built, also when MGM_GUI names no interface this build serves.",
             "content": {
@@ -3389,7 +3374,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/prepare": {

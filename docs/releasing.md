@@ -10,7 +10,10 @@ each, and a build-provenance attestation that covers all three.
 The Release workflow (`.github/workflows/release.yml`) builds them and
 attaches them when a maintainer publishes a GitHub release. A release runs
 the workflow file of its tagged commit, so releases from before the archive
-was added (#300) carry no `mgm-cli` archive.
+was added (#300) carry no `mgm-cli` archive. The release that first carries
+it also releases the routes the command line needs (sign-in from the
+terminal, logout, and the GUI host's manifest and catalog), so an
+installation answers `mgm` from that release on.
 
 **Publishing a release deploys nothing, and neither does a merge to `main`.**
 The workflow has no hosting credentials and reads no secret. An operator
@@ -228,8 +231,9 @@ mgm --version
   that file's SHA-256 already.
 - Install the release whose contract matches your installation's.
   `mgm whoami` says when the two differ.
-- `mgm login` signs in only to an installation whose release lists the
-  routes `mgm` needs in `src/lib/mgm/released-routes.ts`
+- `mgm login` signs in only to an installation that runs the release that
+  first carries the archive, or a later one: that release lists the routes
+  `mgm` needs in `src/lib/mgm/released-routes.ts`
   (`packages/mgm-cli/README.md`).
 - To upgrade, install a later verified archive the same way. Never use
   `npm update -g` (see

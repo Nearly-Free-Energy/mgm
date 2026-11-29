@@ -5,12 +5,14 @@
 commands `places`, `view`, `actions`, `signals`, `search` and `open` (#298).
 `mgm do` (#299) and the assistant bridge `mgm mcp` (#301) build on them.
 
-**Not released yet.** An installation answers the routes `mgm` needs
-(`/api/auth/discovery`, `/api/auth/logout`, `/api/gui/manifest`,
-`/api/gui/catalog` and the consent and code pages) only from the release
-that ships the CLI (#300). Until then `mgm login` says the installation does
-not offer sign-in from the terminal, and `places`, `actions` and `search`
-report the installation's 404 for those routes.
+**The release that carries the archive releases what `mgm` needs.** An
+installation answers the routes `mgm` needs (`/api/auth/discovery`,
+`/api/auth/logout`, `/api/gui/manifest`, `/api/gui/catalog` and the consent
+and code pages) from the release that first carries `mgm-cli-<version>.tgz`
+(#300) onward. Against an installation on an earlier release, `mgm login`
+says the installation does not offer sign-in from the terminal, and
+`places`, `actions` and `search` report the installation's 404 for those
+routes.
 
 ## Running it
 

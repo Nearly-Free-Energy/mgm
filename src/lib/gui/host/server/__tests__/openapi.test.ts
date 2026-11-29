@@ -321,7 +321,8 @@ describe("openApiDocument, on actions the registry does not hold yet", () => {
     const op = operationOf(doc, "/api/zz-unreleased/{lineItemId}");
     expect(op["x-mgm-released"]).toBe(false);
     expect(Object.keys(op.responses["404"].content as Obj)).toEqual(["text/plain"]);
-    expect(operationOf(doc, "/api/gui/catalog", "get")["x-mgm-released"]).toBe(false);
+    // The host's catalog is released with the CLI (#300).
+    expect(operationOf(doc, "/api/gui/catalog", "get")["x-mgm-released"]).toBe(true);
   });
 
   it("describes a segment of a plugin's own kind with the id it takes", () => {
