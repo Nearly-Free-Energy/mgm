@@ -1384,6 +1384,19 @@ describe("ActionHost when what was confirmed changed", () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it("resolves, never throws, when the first prepare's answer cannot be read, and takes the next action", async () => {
+    // A "prepared" answer with no spec: building the flow throws inside act().
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount([{ body: { type: "prepared" } }, { body: closing("UGX 100", "d1") }], { status: 204 });
+    await expect(act(ref())).resolves.toMatchObject({ ok: false, code: "gui_bad_action", message: "This action could not be prepared." });
+    expect(logged).toHaveBeenCalledWith("[gui] prepared action could not be read", expect.any(TypeError));
+    logged.mockRestore();
+    // The claim is released: the next action prepares and shows its step instead of answering busy.
+    const next = act(ref());
+    expect(await screen.findByText("UGX 100")).toBeTruthy();
+    void next;
+  });
+
   it("keeps Confirm disabled while it prepares again", async () => {
     const hold = gate();
     const { prepares } = mount([{ body: closing("UGX 100", "d1") }, { body: closing("UGX 120", "d2"), wait: hold.wait }], { status: 409, body: CHANGED });
