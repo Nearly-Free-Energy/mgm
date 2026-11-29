@@ -10,7 +10,7 @@
  * mark: the tenant's largest earlier bill when there is one above zero, and
  * otherwise where the tariff's top tier starts. The tenant's own history
  * comes first, so a tenant who always uses far more than the top tier's
- * start (a shop on a household tariff) is not warned on every bill, which
+ * start (a shop on a residential tariff) is not warned on every bill, which
  * would teach people to skip the sentence (Hillary on #351). With no mark,
  * nothing is flagged.
  */
