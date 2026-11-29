@@ -757,13 +757,16 @@ desc("the database's refusals, mapped by DETAIL", () => {
     const op = await create();
     const first = must(await capture(op.id));
     if (first.disposition !== "stored") throw new Error("expected stored");
-    // escalateTo names a role but the outcome says answered.
-    const bad = { ...resultCiting(first.evidence.id), escalateTo: "field_technician" };
+    // The result says evidence_limited, but nothing in it limits the answer
+    // and the operation's window zone is its microgrid's. The schema cannot
+    // see the window zone, so only the function refuses (an escalation
+    // without a role, or the reverse, the schema refuses itself).
+    const bad = { ...resultCiting(first.evidence.id), outcome: "evidence_limited" };
     expect(await step(managerA, (ops) => ops.writeResult(op.id, bad))).toMatchObject({
       ok: false,
       status: 422,
       code: "result_shape_invalid",
-      reason: "outcome_escalation",
+      reason: "outcome_limited",
     });
     expect(row(op.id).status).toBe("running");
   }, 120_000);
