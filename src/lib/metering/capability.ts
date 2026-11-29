@@ -59,6 +59,7 @@ import type {
 } from "./types";
 import type { MeteringProviderName } from "./registry";
 import { MeteringRegistry } from "./registry";
+import { resolveSiteZone } from "./site-zone";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -803,15 +804,14 @@ export class MeteringCapability implements MeteringCapabilityContract {
     } catch (error) {
       return this.timezoneReadFailed(error);
     }
-    const valid = stored && !validateTimezone(stored) ? stored : null;
-    const timezone = valid ?? "UTC";
+    const { timezone, zone } = resolveSiteZone(stored);
     const nowMs = Date.now();
     return {
       ok: true,
       q,
       microgridId,
       timezone,
-      zone: valid ? "microgrid" : "fallback",
+      zone,
       nowMs,
       today: dayKeyInZone(nowMs, timezone),
     };

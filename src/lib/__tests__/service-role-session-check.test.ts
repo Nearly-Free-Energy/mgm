@@ -147,6 +147,11 @@ const MODULES: Record<string, Module> = {
     reason:
       "composeMetering runs authorizeOrganization (getUser) before it opens a scope; MeteringPlugin builds providers in whatever scope loads it.",
   },
+  "src/lib/operations/compose.ts": {
+    privilegedExports: [],
+    reason:
+      "composeOperations runs authorizeOrganization (getUser) before it loads MeteringPlugin, whose providers it reaches only through the scope it opened after that check; OperationsPlugin builds nothing privileged, it is handed metering's capability. Its other exports pass nothing on. If OperationsPlugin comes to build a provider or read a credential itself, list it here.",
+  },
   "src/lib/billing/compose.ts": {
     privilegedExports: ["BillingPlugin"],
     reason:
@@ -255,6 +260,7 @@ const SESSION_CHECKS = new Set([
   "composeBilling",
   "composeCommunityManagement",
   "composeMetering",
+  "composeOperations",
   "composePayments",
   "composeTenantApp",
   // src/lib/auth/access.ts: getUser() and the caller's role rows.
