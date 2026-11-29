@@ -234,6 +234,26 @@ describe("determinism", () => {
     investigate(deepFreeze(records));
     expect(JSON.stringify(records)).toBe(before);
   });
+
+  it("never changes its input records either: several, out of id order, frozen", () => {
+    const records = clone([
+      { id: evidenceIdOf("C20"), snapshot: cases.C20.snapshot },
+      { id: evidenceIdOf("C12"), snapshot: cases.C12.snapshot },
+    ]);
+    const before = JSON.stringify(records);
+    expect(() => investigate(deepFreeze(records))).not.toThrow();
+    expect(JSON.stringify(records)).toBe(before);
+  });
+
+  it("writes findings in § 7's order and hypotheses in the order of their findings", () => {
+    for (const c of CASES) {
+      const result = resultOf(c.id);
+      const order = result.findings.map((f) => RESULT_CATEGORIES.indexOf(f.cat));
+      expect(order, c.id).toEqual([...order].sort((a, b) => a - b));
+      const explained = result.hypotheses.map((h) => h.finding);
+      expect(explained, c.id).toEqual([...explained].sort((a, b) => a - b));
+    }
+  });
 });
 
 describe("citations", () => {
@@ -388,6 +408,44 @@ describe("the escalation rules the cases leave out", () => {
     // The end window is bins 281 to 287, minutes 1405 to 1440.
     expect(investigate([record([1400, 1440])])).toMatchObject({ outcome: "evidence_limited", escalateTo: null });
     expect(investigate([record([1400, 1435])])).toMatchObject({ outcome: "escalation", escalateTo: "field_technician" });
+  });
+});
+
+describe("what limits an answer", () => {
+  it("an unreadable grid meter or battery limits nothing on a day with no gap", () => {
+    for (const source of ["src_grid", "src_battery"] as const) {
+      const snapshot = clone(cases.C01.snapshot) as SiteDayEvidenceRead;
+      snapshot.items[source] = { c: "unavailable", k: "source", type: snapshot.items[source].type, reason: "source_not_readable" };
+      expect(investigate([{ id: evidenceIdOf("C01"), snapshot }]), source).toMatchObject({
+        outcome: "answered",
+        findings: [],
+        unavailable: [],
+      });
+    }
+  });
+});
+
+describe("a meter's end window is searched from the bin after its own start reading", () => {
+  const record = (gap: [number, number]): EvidenceRecord => {
+    const snapshot = clone(cases.C16.snapshot) as SiteDayEvidenceRead;
+    if (snapshot.items.no_data?.c !== "calculated") throw new Error("C16 has a no_data range");
+    snapshot.items.no_data.ranges = [gap];
+    const readings = snapshot.items.meter_readings as unknown as Record<string, { start: [number, number] | null }>;
+    readings[caseDeviceId("0c", "11")].start = [285, 1000];
+    return { id: evidenceIdOf("C16"), snapshot };
+  };
+
+  it("so a gap over bins 286 and 287 contradicts the meter that started at bin 285, though the window opens at 281", () => {
+    const [comms] = investigate([record([1430, 1440])]).hypotheses.filter((h) => h.code === "meter_comms_loss");
+    expect(comms.against).toEqual([`${evidenceIdOf("C16")}#/items/no_data/ranges/0`]);
+    // Without that start reading, the same gap covers no meter's whole window.
+    const plain = clone(cases.C16.snapshot) as SiteDayEvidenceRead;
+    if (plain.items.no_data?.c !== "calculated") throw new Error("C16 has a no_data range");
+    plain.items.no_data.ranges = [[1430, 1440]];
+    const [uncontested] = investigate([{ id: evidenceIdOf("C16"), snapshot: plain }]).hypotheses.filter(
+      (h) => h.code === "meter_comms_loss"
+    );
+    expect(uncontested.against).toEqual([]);
   });
 });
 

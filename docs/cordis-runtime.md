@@ -182,6 +182,17 @@ database. The composer refuses while the plugin is off, reads included; stored
 investigations stay readable in the database (evidence § 10), and a reader that
 must work with the plugin off needs a composer that does not ask the gate.
 
+The deterministic investigator (`investigate` in
+`src/lib/operations/investigator/`, #133 A2-12) is not part of the composer:
+it is a pure function from the stored evidence records of one investigation to
+a `site-day-result/1` document (`src/lib/operations/site-day-result.ts`), with
+no clock, database, model or request in it, so whatever runs a step passes it
+the records `getInvestigation` returns and sends the result through
+`writeResult`. `cases.db.test.ts` does that for every case in
+`docs/investigation-cases.md`. The result schema's closed lists are the
+database function's, and `site-day-result-sql.test.ts` reads them out of the
+migration to keep them so.
+
 **The tenant app.** `composeTenantApp({ supabase, tenantId })` composes the
 tenant app for a signed-in tenant's request about one unit they rent (RFC
 mgm#197 § 3). `authorizeTenant` in `scope.ts`, beside
