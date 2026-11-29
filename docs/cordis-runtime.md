@@ -362,8 +362,9 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   database API what `mgm_agent` is granted, whatever the switch says. An
   installation that wants no assistant at all removes the agent client from
   `mgm_clients`.
-- The catalog gives it an organization's catalog only: any `entity=` is
-  refused, so no tenant, bill, payment, tenant access or person (`org.user`)
+- The catalog gives it an organization's catalog only. It must name the
+  organization with `org` (`400` without it, so its first organization is
+  never chosen for it), and any `entity=` is refused, so no tenant, bill, payment, tenant access or person (`org.user`)
   reaches it by id, and no action's `available()` is asked.
 - The view route and the signals route answer it only through the
   assistant read interface (`agent-read.ts`, then `readForAssistant`, see

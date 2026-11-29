@@ -53,8 +53,9 @@ export type ViewDeclaration = {
 /**
  * Set on an entry only once its view or watcher may be served to an agent
  * client, the person's own assistant reading MGM over HTTP through the
- * assistant bridge (GET /api/gui/view and GET /api/gui/signals, through
- * host/server/agent.ts). An agent client's token runs as the database role
+ * assistant bridge (GET /api/gui/view and GET /api/gui/signals, read
+ * through agentView and agentSignals in host/server/agent-read.ts after the
+ * assistant gate in host/server/agent.ts). An agent client's token runs as the database role
  * mgm_agent, which reads only what a migration grants it, so this is set in
  * the pull request that makes the loader or watcher read under that role
  * only what is granted, with the grants, policy twins and agent-token test
@@ -103,7 +104,7 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    * (src/lib/gui/host/server/assistant-read.ts) applies this entry, and
    * reads in the operator's own session as `authenticated`. GET
    * /api/gui/view serves an agent client only through the same interface
-   * (agentView in src/lib/gui/host/server/agent.ts), so `withhold.ext` and
+   * (agentView in src/lib/gui/host/server/agent-read.ts), so `withhold.ext` and
    * `links` hold there too, and only for an entry with `agentClient`, which
    * this one does not set. ADR-008 decisions 7 and 8, as PR #315 words them,
    * tie the agent role's conditions to serving the view to an agent client,
@@ -191,7 +192,7 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    *
    * The mark serves only the in-process read interface. GET
    * /api/gui/signals runs for an agent client only the watchers whose entry
-   * sets `agentClient` (agentSignals in src/lib/gui/host/server/agent.ts),
+   * sets `agentClient` (agentSignals in src/lib/gui/host/server/agent-read.ts),
    * and this one does not: its loader reads columns of microgrids that
    * mgm_agent is not granted (ems_type, ems_last_discover_status,
    * ems_last_discover_at, timezone, created_at). The pull request that sets

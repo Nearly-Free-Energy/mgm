@@ -3189,7 +3189,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_only`: The route is only for an assistant (an agent client), and the caller is not one.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.",
+            "description": "- `gui_agent_only`: The route is only for an assistant (an agent client), and the caller is not one.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3198,8 +3198,7 @@
               }
             },
             "x-mgm-codes": [
-              "gui_agent_only",
-              "gui_agent_refused"
+              "gui_agent_only"
             ]
           },
           "404": {
@@ -3249,7 +3248,7 @@
           "gui-host"
         ],
         "summary": "The actions the person may see, and whether each can be sent now",
-        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It gets one organization's catalog only: `entity=` is refused (`gui_agent_refused`), and no action's `available()` is asked.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It gets one organization's catalog only: it must give `org` (`gui_bad_request` without it, so the hint is never used for it), `entity=` is refused (`gui_agent_refused`), and no action's `available()` is asked.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
         "parameters": [
           {
             "name": "org",

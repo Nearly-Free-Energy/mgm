@@ -393,7 +393,7 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
     }
   });
 
-  it("lets an agent client's token read the person's organizations at the catalog route, which the assistant's gate then refuses", async () => {
+  it("asks an agent client's catalog request for its organization, and the assistant's gate then refuses it", async () => {
     const agentToken = (await signIn(staff, agentClientId)).access;
     // Middleware answers 404 for the catalog until it is released (RFC #259
     // § 7), before it looks at the token, so the route is called directly
@@ -403,20 +403,21 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
     forwarded = headers;
     const url = `${APP}/api/gui/catalog`;
     const { GET } = await import("@/app/api/gui/catalog/route");
-    // Without entity=, the catalog picks the organization with
-    // visibleOrganizations, which reads organizations (id, name) on the
-    // agent's client as mgm_agent (20261126160000), and only then asks the
-    // assistant's gate. Without that grant the read fails and the answer is
-    // 503 gui_unavailable.
-    const res = await GET(new NextRequest(url, { headers }));
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ ok: false, code: "assistant_disabled" });
-    expect(res.headers.get("set-cookie")).toBeNull();
+    // An agent client names its organization with org (AGENT_NO_ORG in
+    // catalog.ts): without it the catalog answers 400 before it reads
+    // anything or asks a gate, so no organization is chosen for it.
+    const bare = await GET(new NextRequest(url, { headers }));
+    expect(bare.status).toBe(400);
+    expect(await bare.json()).toMatchObject({ ok: false, code: "gui_bad_request" });
+    expect(bare.headers.get("set-cookie")).toBeNull();
 
-    // Asked for this organization by id, the same: it is one the person reaches.
+    // Asked for an organization the person reaches, the catalog reads it on
+    // the agent's client as mgm_agent (20261126160000) and then asks the
+    // assistant's gate, which refuses while the plugin is off there.
     const named = await GET(new NextRequest(`${url}?org=${F.org}`, { headers }));
     expect(named.status).toBe(409);
-    expect(await named.json()).toMatchObject({ code: "assistant_disabled" });
+    expect(await named.json()).toMatchObject({ ok: false, code: "assistant_disabled" });
+    expect(named.headers.get("set-cookie")).toBeNull();
   });
 
   it("refuses, at middleware, a token whose claims were changed after Supabase Auth signed it", async () => {

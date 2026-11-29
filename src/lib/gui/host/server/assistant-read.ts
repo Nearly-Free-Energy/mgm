@@ -59,8 +59,9 @@ import "server-only";
  * Precondition: the caller has asked the assistant plugin's own gate, with
  * `access: "write"`, for the organization it passes as `org` (ADR-007
  * decision 5), and holds a HostContext, which hostContext issues only after
- * a getUser()-backed access read. Its one caller today is ./agent.ts, which
- * serves an agent client (the person's own assistant, through the assistant
+ * a getUser()-backed access read. Its one caller today is ./agent-read.ts
+ * (agentView and agentSignals, which ask assistantGate through admitted()
+ * before the read), which serves an agent client (the person's own assistant, through the assistant
  * bridge, in the person's session as the database role mgm_agent) on GET
  * /api/gui/view and GET /api/gui/signals, after that gate. For an agent
  * client only entries that set `agentClient` are served (listed below). A3's

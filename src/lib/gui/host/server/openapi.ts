@@ -375,7 +375,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.",
       `Takes \`org\`, or up to ${MAX_CATALOG_ENTITIES} \`entity=<kind>:<id>\`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.`,
       ORG_HINT,
-      `${FOR_AN_ASSISTANT} It gets one organization's catalog only: \`entity=\` is refused (\`gui_agent_refused\`), and no action's \`available()\` is asked.`,
+      `${FOR_AN_ASSISTANT} It gets one organization's catalog only: it must give \`org\` (\`gui_bad_request\` without it, so the hint is never used for it), \`entity=\` is refused (\`gui_agent_refused\`), and no action's \`available()\` is asked.`,
     ].join("\n\n"),
     query: [
       { name: "org", required: false, description: "The organization to answer for. One the person cannot see is a 404.", schema: { type: "string", format: "uuid" } },
@@ -401,7 +401,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       "It lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.",
     ].join("\n\n"),
     answer: { schema: schemaRef("AgentPlaces"), description: "The organizations and places." },
-    codes: ["gui_agent_only", "gui_agent_refused", "gui_bad_request", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    codes: ["gui_agent_only", "gui_bad_request", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
   },
   {
     method: "GET",

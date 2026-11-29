@@ -128,6 +128,14 @@ describe("an agent client's catalog", () => {
     expect(clientsMade).toBe(0);
   });
 
+  it("refuses a request that names no organization with 400, before anything is read, never choosing the first one", async () => {
+    const out = await buildActionCatalog(agentContext(), { org: null, preferred: ORG_A, entities: [] });
+    expect(out).toMatchObject({ ok: false, status: 400, code: "gui_bad_request" });
+    expect(takeSnapshot).not.toHaveBeenCalled();
+    expect(checkGate).not.toHaveBeenCalled();
+    expect(clientsMade).toBe(0);
+  });
+
   it("is refused while the assistant plugin is off for the organization, before any action's gate or available()", async () => {
     gates.set(ASSISTANT_PLUGIN, OFF);
     const out = await buildActionCatalog(agentContext(), { org: ORG_A, preferred: null, entities: [] });

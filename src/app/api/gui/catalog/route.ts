@@ -12,9 +12,10 @@ export const dynamic = "force-dynamic";
  * only: it asks each action's available() but never prepares or sends one.
  * The session is checked with getUser() before the query is read.
  *
- * One of the two routes an agent client may call (AGENT_ROUTES in
- * @/lib/runtime/agent-routes): it gets the organization's catalog only
- * (buildActionCatalog).
+ * One of the routes an agent client may call (AGENT_ROUTES in
+ * @/lib/runtime/agent-routes): it gets one organization's catalog only,
+ * named with `org`, and `entity=` is refused (buildActionCatalog), as
+ * decided on #259 for D1.
  *
  * The organization the person last used (the org cookie) is a hint when
  * neither `org` nor an entity names one, as for a view.
