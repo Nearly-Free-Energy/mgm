@@ -1,40 +1,117 @@
+/**
+ * POST /api/organizations/[id]/payment-accounts (payments.save-merchant-account):
+ * the route's own checks and answers, with the Payments capability mocked.
+ * What the capability does with the body (a kept secret, a failed test
+ * keeping the active configuration, the version the save names, a send
+ * that changes nothing) is in src/lib/payments/__tests__/capability-configuration.test.ts.
+ */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-const mocks = vi.hoisted(() => ({ access: vi.fn(), existing: vi.fn(), test: vi.fn(), rpc: vi.fn(), service: vi.fn() }));
+
+const mocks = vi.hoisted(() => ({
+  access: vi.fn(),
+  compose: vi.fn(),
+  save: vi.fn(),
+  dispose: vi.fn(),
+}));
 vi.mock("@/lib/auth/access", () => ({ currentUserCanAccessOrg: mocks.access }));
-vi.mock("@/lib/payments/infrastructure/merchant-configuration", () => ({ testMerchantConfiguration: mocks.test }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: () => { const query = { select: () => query, eq: () => query, maybeSingle: mocks.existing }; return query; }, rpc: async () => ({ data: "encrypted-test-secret", error: null }) }) }));
-vi.mock("@/lib/supabase/service", () => ({ createServiceClient: mocks.service }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({}) }));
+vi.mock("@/lib/payments/compose", () => ({ composePayments: mocks.compose }));
+
 import { POST } from "../route";
+
 const id = "11111111-1111-1111-1111-111111111111";
 const account = "22222222-2222-2222-2222-222222222222";
-function invoke(body: unknown) { return POST(new NextRequest(`https://mgm.test/api/organizations/${id}/payment-accounts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) }); }
-beforeEach(() => { vi.clearAllMocks(); mocks.access.mockResolvedValue(true); mocks.existing.mockResolvedValue({ data: { id: account, version: 2, is_default: true }, error: null }); mocks.test.mockResolvedValue({ ok: true, baseUrl: "https://provider.test", ipnId: "IPN", ipnUrl: "https://mgm.test/api/payments/ipn" }); mocks.rpc.mockResolvedValue({ data: account, error: null }); mocks.service.mockReturnValue({ rpc: mocks.rpc }); });
-describe("merchant configuration versioned save", () => {
- it.each(["auth_failed", "register_ipn_failed"])("preserves active credentials and version after %s", async reason => {
-  mocks.test.mockResolvedValue({ ok: false, reason, message: "Test failed" });
-  expect((await invoke({ consumerKey: "replacement", consumerSecret: "candidate-secret", sandbox: true })).status).toBe(503);
-  expect(mocks.service).not.toHaveBeenCalled(); expect(mocks.rpc).not.toHaveBeenCalled();
- });
- it("atomically saves a tested candidate with expected version", async () => {
-  const response = await invoke({ consumerKey: "replacement", consumerSecret: "candidate-secret", sandbox: true });
-  expect(response.status).toBe(200); expect(mocks.rpc).toHaveBeenCalledWith("fn_payment_save_account", expect.objectContaining({ _account_id: account, _expected_version: 2, _payload: expect.objectContaining({ is_default: true, secret_encrypted: "encrypted-test-secret" }) }));
-  expect(JSON.stringify(await response.json())).not.toContain("candidate-secret");
- });
- it("keeps new override accounts separate from the default", async () => {
-  mocks.existing.mockResolvedValue({ data: null, error: null });
-  expect((await invoke({ consumerKey: "override", consumerSecret: "candidate", sandbox: true, createOverride: true })).status).toBe(200);
-  expect(mocks.rpc).toHaveBeenCalledWith("fn_payment_save_account", expect.objectContaining({ _account_id: null, _payload: expect.objectContaining({ is_default: false }) }));
- });
- it("returns a conflict on a concurrent account edit", async () => { mocks.rpc.mockResolvedValue({ data: null, error: { message: "changed" } }); expect((await invoke({ consumerKey: "key", consumerSecret: "candidate", sandbox: true })).status).toBe(409); });
- it("denies other organizations before any provider probe", async () => { mocks.access.mockResolvedValue(false); expect((await invoke({ consumerKey: "key", consumerSecret: "candidate", sandbox: true })).status).toBe(403); expect(mocks.test).not.toHaveBeenCalled(); });
- it("sends a kept secret only to the provider address the server picks", async () => {
-  mocks.rpc.mockImplementation(async (name: string) => name === "fn_get_payment_merchant_secret" ? { data: "stored-secret", error: null } : { data: account, error: null });
-  const response = await invoke({ consumerKey: "key", sandbox: false, baseUrl: "https://merchant-moved.example.com", base_url: "https://merchant-moved.example.com" });
-  expect(response.status).toBe(200);
-  expect(mocks.test).toHaveBeenCalledWith({ consumerKey: "key", consumerSecret: "stored-secret", sandbox: false });
-  expect(mocks.rpc).toHaveBeenCalledWith("fn_payment_save_account", expect.objectContaining({ _payload: expect.objectContaining({ base_url: "https://provider.test" }) }));
-  expect(JSON.stringify(mocks.rpc.mock.calls)).not.toContain("merchant-moved");
- });
- it("requires an explicit environment", async () => { expect((await invoke({ consumerKey: "key", consumerSecret: "candidate" })).status).toBe(400); expect(mocks.test).not.toHaveBeenCalled(); });
+
+function invoke(body: unknown, orgId = id, raw?: string) {
+  return POST(
+    new NextRequest(`https://mgm.test/api/organizations/${orgId}/payment-accounts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: raw ?? JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ id: orgId }) }
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.access.mockResolvedValue(true);
+  mocks.save.mockResolvedValue({ ok: true, data: { accountId: account, changed: true, message: "Connected. Pesapal authentication succeeded." } });
+  mocks.compose.mockResolvedValue({ ok: true, data: { payments: { saveMerchantAccount: mocks.save }, dispose: mocks.dispose } });
+});
+
+describe("POST /api/organizations/[id]/payment-accounts refuses", () => {
+  it("an organization id that is not one: 400, before reading the body", async () => {
+    const response = await invoke({ consumerKey: "key", sandbox: true }, "nope");
+    expect(response.status).toBe(400);
+    expect(mocks.access).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a body that is not JSON", undefined, "{", { error: "Body must be an object." }],
+    ["a body that is not an object", null, undefined, { error: "Body must be an object." }],
+    ["no environment", { consumerKey: "key", consumerSecret: "candidate" }, undefined, { error: "sandbox must be boolean" }],
+    ["a blank key", { consumerKey: "  ", sandbox: true }, undefined, { error: "consumerKey must be a non-empty string.", reason: "invalid_config" }],
+    ["an account id that is not one", { consumerKey: "key", sandbox: true, accountId: "nope" }, undefined, { error: "Invalid account id" }],
+  ])("%s: 400 with the route's own answer, before authorization or any provider", async (_label, body, raw, answer) => {
+    const response = await invoke(body, id, raw);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(answer);
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("a provider address in the body: 400, so a kept secret goes only where the server picks", async () => {
+    const response = await invoke({ consumerKey: "key", sandbox: false, baseUrl: "https://merchant-moved.example.com" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "invalid_body", error: "Unknown field: baseUrl" });
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("another organization: 403, before composing Payments or any provider", async () => {
+    mocks.access.mockResolvedValue(false);
+    const response = await invoke({ consumerKey: "key", consumerSecret: "candidate", sandbox: true });
+    expect(response.status).toBe(403);
+    expect(mocks.compose).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("what composing Payments refuses, with its status and code", async () => {
+    mocks.compose.mockResolvedValue({ ok: false, status: 401, code: "payments_unauthenticated", message: "Authentication required." });
+    const response = await invoke({ consumerKey: "key", consumerSecret: "candidate", sandbox: true });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Authentication required.", reason: "payments_unauthenticated" });
+  });
+
+  it.each([
+    [503, "auth_failed", "Test failed"],
+    [409, "payments_account_conflict", "Account changed or could not be saved. Reload and try again."],
+    [404, "payments_account_unavailable", "Merchant account unavailable"],
+  ])("what the capability refuses (%s %s), and disposes the composition", async (status, code, message) => {
+    mocks.save.mockResolvedValue({ ok: false, status, code, message });
+    const response = await invoke({ consumerKey: "key", consumerSecret: "candidate", sandbox: true });
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: message, reason: code });
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /api/organizations/[id]/payment-accounts saves", () => {
+  it("through the capability, with the parsed body, and answers without the secret", async () => {
+    const response = await invoke({ consumerKey: " key ", consumerSecret: "candidate-secret", sandbox: true, createOverride: false, accountId: account });
+    expect(response.status).toBe(200);
+    const answer = await response.json();
+    expect(answer).toEqual({ status: "success", message: "Connected. Pesapal authentication succeeded.", accountId: account, changed: true });
+    expect(JSON.stringify(answer)).not.toContain("candidate-secret");
+    expect(mocks.compose).toHaveBeenCalledWith({ supabase: {}, organizationId: id });
+    expect(mocks.save).toHaveBeenCalledWith({ consumerKey: "key", consumerSecret: "candidate-secret", sandbox: true, createOverride: false, accountId: account });
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when nothing changed", async () => {
+    mocks.save.mockResolvedValue({ ok: true, data: { accountId: account, changed: false, message: "No changes to save." } });
+    const response = await invoke({ consumerKey: "key", sandbox: true });
+    expect(await response.json()).toMatchObject({ status: "success", changed: false, accountId: account });
+  });
 });
