@@ -390,6 +390,28 @@ describe("prepareAction", () => {
       expect(await prepare({ action: "metering.backend-close", params })).toMatchObject({ ok: true, value: { prepareAgainOn: ["metering_backend_changed"] } });
     });
 
+    it("says when the host prepares the action again with the form's values, and hands those values to the action's prepare", async () => {
+      const seen: unknown[] = [];
+      use(
+        action({
+          id: "metering.backend-close",
+          confirm: "ceremony",
+          risk: "money",
+          method: "POST",
+          humanOnly: true,
+          prepareWithValues: true,
+          prepare: async (_req: unknown, input: { body: unknown }) => (seen.push(input.body), { ok: true, model: ceremony({ digest: "d1" }) }),
+        }),
+      );
+      const first = await prepare({ action: "metering.backend-close", params });
+      expect(first).toMatchObject({ ok: true, value: { prepareWithValues: true } });
+      expect(seen).toEqual([{}]);
+      // Without it, the field is left out.
+      use(action({ id: "metering.backend-close", confirm: "ceremony", risk: "money", method: "POST", humanOnly: true, prepare: async () => ({ ok: true, model: ceremony({ digest: "d1" }) }) }));
+      const plain = await prepare({ action: "metering.backend-close", params });
+      expect(plain.ok && "prepareWithValues" in plain.value).toBe(false);
+    });
+
     it("takes the tone from the action's risk and method, not its level", async () => {
       const money = (confirm: "typed" | "ceremony") =>
         action({ id: "metering.backend-close", confirm, risk: "money", method: "POST", humanOnly: true, prepare: async () => ({ ok: true, model: ceremony({ typed: "Kiwumu" }) }) });

@@ -46,6 +46,7 @@ import "server-only";
  */
 import type { ActionDef, Contribution } from "@/lib/gui/surface";
 import { BILLING_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import { FAR_ABOVE_UNACKNOWLEDGED_CODE } from "./usage-check";
 import {
   ADD_GRID_TARIFF_BODY_VERSION,
   AddGridTariffBody,
@@ -447,12 +448,16 @@ export const BILLING_SURFACE: Contribution = {
     // tenant who has a bill is refused (regenerate-bill changes that bill).
     // Target billingPeriod, so available() can say whether the period is a
     // draft; which tenants have no bill is the loader's to say, and
-    // prepare's and the route's to check again. Confirm, not ceremony:
-    // nothing to acknowledge, and prepare cannot show the total, as it runs
-    // once before the form (src/lib/gui/host/client/action-host.tsx; if the
-    // host comes to prepare again with the form's values, revisit); it
-    // names the tenant, the period and the meter, and warns for a metered
-    // tenant. `targeted: false`: appended to
+    // prepare's and the route's to check again. Prepared again with the
+    // readings entered (`prepareWithValues`), so its step shows the usage
+    // they come to, and, when it is far above usual for the tenant or the
+    // tariff (src/lib/billing/usage-check.ts), an acknowledgement to tick. A
+    // ceremony, so the host sends the acknowledgement, which the route
+    // requires for such usage and refuses without with a code the host
+    // prepares again on (only typed and ceremony actions are sent a
+    // confirmation, invoke.ts). It names no typed name. The step also names
+    // the tenant, the period and the meter, and warns for a metered tenant.
+    // `targeted: false`: appended to
     // another view of a period it could not bind the tenant.
     {
       ...BILL_FROM_READINGS_ACTION,
@@ -463,10 +468,12 @@ export const BILLING_SURFACE: Contribution = {
       path: "/api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-readings",
       bind: { path: { periodId: "billingPeriod", tenantId: "tenant" } },
       risk: "money",
-      confirm: "confirm",
+      confirm: "ceremony",
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      prepareWithValues: true,
+      prepareAgainOn: [FAR_ABOVE_UNACKNOWLEDGED_CODE],
       prepare: prepareBillFromReadings,
       available: billFromReadingsAvailable,
     },
