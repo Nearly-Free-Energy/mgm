@@ -32,15 +32,23 @@ const filters: Record<string, [string, unknown][]> = {};
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     from: (table: string) => {
+      // The tenant's earlier bills are read with .neq (after the write), so they have a key of their own.
+      let key = table;
       const chain = {
         select: () => chain,
         eq: (column: string, value: unknown) => {
           (filters[table] ??= []).push([column, value]);
           return chain;
         },
+        neq: () => {
+          key = `${table}:earlier`;
+          return chain;
+        },
+        order: () => chain,
+        limit: () => chain,
         maybeSingle: async () => {
-          reads.push(table);
-          const r = rows[table];
+          reads.push(key);
+          const r = rows[key] ?? { data: null, error: null };
           return r.error ? { data: null, error: r.error } : r;
         },
       };
@@ -306,6 +314,36 @@ describe("POST /api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-read
     expect(res.status).toBe(201);
     expect((await res.json()).message.length).toBeLessThanOrEqual(300);
     expect(billFromReadings).toHaveBeenCalledWith(PERIOD, TENANT, { startKwh: 100.1234, endKwh: 150.5 });
+  });
+
+  it("asks to check the readings when the usage is far above the tariff's top tier, within 300 characters even with a long name", async () => {
+    billResult = written({ lineItem: { id: "bill-1", usage_kwh: "1234567.89", total_amount: "925925917500" } });
+    rows.billing_periods = { data: { id: PERIOD, microgrid_id: MICROGRID, status: "draft", rate_schedule_id: "rs-1" }, error: null };
+    rows.rate_schedules = { data: { tiers: [{ label: "Lifeline", min_kwh: 1, max_kwh: 15, rate_per_kwh: 250 }, { label: "Standard", min_kwh: 16, max_kwh: null, rate_per_kwh: 750 }] }, error: null };
+    rows.tenants = { data: { id: TENANT, display_name: "N".repeat(400), microgrid_id: MICROGRID }, error: null };
+    const res = await post(READINGS);
+    expect(res.status).toBe(201);
+    const { message } = await res.json();
+    expect(message).toMatch(/This is far above usual for this tenant or tariff: check the readings, and regenerate the bill if they are wrong\.$/);
+    expect(message.length).toBeLessThanOrEqual(300);
+    expect(filters.rate_schedules).toEqual([["id", "rs-1"]]);
+  });
+
+  it("asks the same when the usage is far above the tenant's largest earlier bill", async () => {
+    rows["billing_line_items:earlier"] = { data: { usage_kwh: "4.2" }, error: null };
+    const { message } = await (await post(READINGS)).json();
+    expect(message).toMatch(/check the readings/);
+  });
+
+  it("leaves the sentence out when the usage is usual, or when a read for the check fails, and still answers 201", async () => {
+    rows["billing_line_items:earlier"] = { data: { usage_kwh: "48" }, error: null };
+    expect((await (await post(READINGS)).json()).message).not.toMatch(/check the readings/);
+    rows["billing_line_items:earlier"] = { data: null, error: { message: LEAK } };
+    const res = await post(READINGS);
+    expect(res.status).toBe(201);
+    const text = JSON.stringify(await res.json());
+    expect(text).not.toMatch(/check the readings/);
+    expect(text).not.toContain("secret_table");
   });
 
   it("disposes the composition when billing throws", async () => {
