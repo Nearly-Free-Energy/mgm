@@ -554,6 +554,15 @@ deletes a microgrid, which only the GUI host's typed step does. Community manage
 ceremony with nothing to tick or type, so its route has nothing in it to
 check.
 
+Metering's edge delete (`DELETE /api/edges/[id]`) does the same: a request
+with no body, an empty one or a body with no confirmation answers 428
+`metering_edge_confirmation_required`, and another name answers 428
+`metering_edge_name_mismatch`, so a client that reads `confirm: "typed"` from
+the catalog cannot delete an edge with a bare `DELETE`. The route reads an
+empty body as `{}` for that, and the edge has nothing to tick, so the typed
+name is the whole confirmation. The Edges page's delete dialog
+(`DeleteEntityButton`) sends it.
+
 The organization directory's three typed deletes work the same way.
 `DELETE /api/organizations/[id]` asks for the organization's name (428
 `organization_delete_confirmation_required` or
