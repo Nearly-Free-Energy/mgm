@@ -23,7 +23,7 @@ import type { Ceremony } from "@/lib/gui/contract";
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { meterCoverage, type MeterCoverage, type PrimaryMeterLink } from "../meter-coverage";
 import { BILL_FROM_READINGS_COPY, BillFromReadingsBody } from "../schemas";
-import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_USUAL_COPY, farAboveUsual, readUsualMarks } from "../usage-check";
+import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_USUAL_COPY, farAboveUsual, readUsualMarks, usageDigest } from "../usage-check";
 import { pageAfter, readAllPages, readAllPagesInOrder } from "./pages";
 import { PERIOD_REVIEW_REFUSALS } from "./period-review";
 import { PERIOD_REVIEW_MAX_ROWS, periodLabel } from "./period-review-model";
@@ -225,6 +225,8 @@ export async function prepareBillFromReadings(
         ...(coverage === "metered" ? [BILL_FROM_READINGS_WARNINGS.metered] : []),
       ],
       acknowledgements: farAbove ? [{ id: FAR_ABOVE_ACKNOWLEDGEMENT, label: FAR_ABOVE_ACKNOWLEDGEMENT_LABEL }] : [],
+      // Binds the tick to these readings: the route takes it only with this digest.
+      ...(farAbove && usageKwh !== null ? { digest: usageDigest({ periodId: period.id, tenantId: tenant.id }, usageKwh) } : {}),
     },
   };
 }

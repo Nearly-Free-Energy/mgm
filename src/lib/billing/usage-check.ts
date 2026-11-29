@@ -6,7 +6,9 @@
  * appliance, so it is a prompt to look, not a limit: billing.bill-from-readings'
  * confirmation asks for FAR_ABOVE_ACKNOWLEDGEMENT, and its route refuses
  * far-above usage without it (FAR_ABOVE_UNACKNOWLEDGED_CODE), which the GUI
- * host answers by preparing the action again (#287).
+ * host answers by preparing the action again (#287). The acknowledgement
+ * counts only with the digest of the readings it was given for
+ * (usageDigest).
  *
  * Usage is far above usual when it is more than FAR_ABOVE_FACTOR times a
  * mark: the tenant's largest bill in another period when there is one above
@@ -18,6 +20,7 @@
  * next one; regenerating the wrong bill removes it. With no mark, nothing is
  * flagged.
  */
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const FAR_ABOVE_FACTOR = 10;
@@ -35,6 +38,20 @@ export const FAR_ABOVE_UNACKNOWLEDGED_CODE = "billing_usage_unacknowledged";
 
 export const FAR_ABOVE_UNACKNOWLEDGED_COPY =
   "This usage is far above usual for this tenant or tariff. Check the readings, and confirm that the usage is right to bill it.";
+
+/**
+ * The digest that binds the acknowledgement to the readings it was given
+ * for: the period, the tenant and the usage to the engine's 3 decimal
+ * places, hashed. Prepare puts it in the step's ceremony, the host sends it
+ * back as `confirmation.digest`, and the route takes the acknowledgement only
+ * with the digest of the readings it is sent, so a tick for one set of
+ * readings is not taken for another (Hillary on #360). It binds, it does not
+ * authenticate: anyone may compute it, as anyone may tick the box.
+ */
+export function usageDigest(ids: { periodId: string; tenantId: string }, usageKwh: number): string {
+  const text = `${ids.periodId}|${ids.tenantId}|${usageKwh.toFixed(3)}`;
+  return `v1:${createHash("sha256").update(text).digest("hex")}`;
+}
 
 type TierBounds = { min_kwh: unknown; max_kwh: unknown };
 
