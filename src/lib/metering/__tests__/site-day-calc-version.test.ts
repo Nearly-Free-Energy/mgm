@@ -8,8 +8,14 @@
  *
  * The corpus is owned by this file. Its random generator and hash are
  * copied here, not imported, so a change elsewhere cannot move the digest;
- * its days are finished days in Africa/Kampala and UTC only, so neither
- * the clock nor a time-zone data update can move them. It has two parts:
+ * its days are finished days, so the clock cannot move them. The main
+ * corpus is in Africa/Kampala and UTC only, so a time-zone data update
+ * cannot move its digest either. The clock-change days are a second digest
+ * (CLOCK_CHANGE_DIGESTS): Europe/London's two changes in 2026, a 23-hour and
+ * a 25-hour day, which rest on the tz data's rule for them; if a tz data
+ * update ever moves those two changes, that digest moves with it, and its
+ * figures, not the calculation, are what to look at before bumping. It has
+ * two parts:
  * - the builder part runs computeSiteDayDetail and buildSiteDaySnapshot on
  *   inputs this file supplies (sources, the meters asked for and the
  *   unreadable meters included);
@@ -45,6 +51,18 @@ import type { SiteSamples, SiteSamplesRequest } from "../types";
  */
 const CALC_DIGESTS: Readonly<Record<number, string>> = {
   1: "f91e5d6f067a105c637091d651404ef1b95262e5c0b3efc6bbb36ce995fadf38",
+};
+
+/**
+ * The digest of the clock-change days, per calculation version: the same
+ * two parts over Europe/London's 23-hour (2026-03-29) and 25-hour
+ * (2026-10-25) days. It is a digest of its own because adding the days to
+ * the corpus above would have moved version 1's digest, which stored
+ * evidence cites and which is never edited, though the calculation did not
+ * change. Add the new version's digest here with its entry above.
+ */
+const CLOCK_CHANGE_DIGESTS: Readonly<Record<number, string>> = {
+  1: "e4e03ef2865efbe4f36b825fe7e814884b20f4932ca3186dbb4eff4e7499e4f4",
 };
 
 /** The thresholds of each version, so a changed threshold fails with a clearer message. */
@@ -84,6 +102,11 @@ function fnv1a(text: string): number {
 const MINUTE = 60_000;
 const BIN_MS = 5 * MINUTE;
 const ZONES = ["Africa/Kampala", "UTC"] as const;
+/** Europe/London's clock changes in 2026: bins 276 and 300, where an ordinary day has 288. */
+const CLOCK_CHANGES = [
+  { tz: "Europe/London", date: "2026-03-29", bins: 276 },
+  { tz: "Europe/London", date: "2026-10-25", bins: 300 },
+] as const;
 const DATES = ["2026-01-15", "2026-03-29", "2026-06-15", "2026-09-04", "2026-10-25", "2026-11-10"];
 const NOW = new Date("2026-11-25T00:00:00Z");
 const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
@@ -197,11 +220,11 @@ function builderSnapshot(input: {
 }
 
 /** One random day: gaps, voltages either side of the threshold, SoC near the floor, meters that misbehave. */
-function randomBuilderInput(seed: number) {
+function randomBuilderInput(seed: number, fixed?: { tz: string; date: string }) {
   const random = mulberry32(seed);
   const pick = <T,>(list: readonly T[]) => list[Math.floor(random() * list.length)];
-  const tz = pick(ZONES);
-  const date = pick(DATES);
+  const tz = fixed?.tz ?? pick(ZONES);
+  const date = fixed?.date ?? pick(DATES);
   const available: Available = {
     battery: random() < 0.8,
     grid: random() < 0.8,
@@ -398,9 +421,9 @@ function stubSamples(request: SiteSamplesRequest, omit: string | null): SiteSamp
   return samples;
 }
 
-async function captureSnapshot(i: number): Promise<SiteDayEvidence> {
-  const tz = ZONES[i % 2];
-  const date = addDaysToDateKey("2026-09-01", i * 2);
+async function captureSnapshot(i: number, fixed?: { tz: string; date: string }): Promise<SiteDayEvidence> {
+  const tz = fixed?.tz ?? ZONES[i % 2];
+  const date = fixed?.date ?? addDaysToDateKey("2026-09-01", i * 2);
   const { devices, linked } = captureDevices(i);
   const omit = i % 4 === 0 ? linked[1] : null;
   const unused = () => {
@@ -447,6 +470,9 @@ async function captureSnapshot(i: number): Promise<SiteDayEvidence> {
 
 const BUILDER_SEEDS = 300;
 const CAPTURE_DAYS = 40;
+/** Per clock-change day: random builder inputs and captures, as the main corpus draws them. */
+const CLOCK_CHANGE_SEEDS = 8;
+const CLOCK_CHANGE_CAPTURES = 6;
 
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -513,6 +539,33 @@ describe("SITE_DAY_CALC_VERSION", () => {
     const digest = createHash("sha256").update(JSON.stringify(views)).digest("hex");
     expect(digest, FAILURE).toBe(CALC_DIGESTS[SITE_DAY_CALC_VERSION]);
   }, 240_000);
+
+  it("gives its version's digest over the clock-change days", async () => {
+    const views: unknown[] = [];
+    for (const change of CLOCK_CHANGES) {
+      for (let seed = 1; seed <= CLOCK_CHANGE_SEEDS; seed++) {
+        views.push(calculatedView(randomBuilderInput(1000 + seed, change), false));
+      }
+      for (let i = 0; i < CLOCK_CHANGE_CAPTURES; i++) {
+        views.push(calculatedView(await captureSnapshot(i, change), true));
+      }
+    }
+    const digest = createHash("sha256").update(JSON.stringify(views)).digest("hex");
+    expect(digest, FAILURE).toBe(CLOCK_CHANGE_DIGESTS[SITE_DAY_CALC_VERSION]);
+  }, 240_000);
+
+  it("has clock-change days that are 23 and 25 hours long, in builder and capture alike", async () => {
+    expect(Object.keys(CLOCK_CHANGE_DIGESTS).map(Number)).toEqual(Object.keys(CALC_DIGESTS).map(Number));
+    for (const change of CLOCK_CHANGES) {
+      const start = startOfDayInZone(change.date, change.tz).getTime();
+      const end = startOfDayInZone(addDaysToDateKey(change.date, 1), change.tz).getTime();
+      expect((end - start) / BIN_MS, `${change.date} in ${change.tz}`).toBe(change.bins);
+      for (const s of [randomBuilderInput(1001, change), await captureSnapshot(0, change)]) {
+        expect(s.window).toMatchObject({ date: change.date, tz: change.tz, bins: change.bins });
+        expect("series" in s.items, "a read, not a refusal").toBe(true);
+      }
+    }
+  });
 
   // What the fixed days cover under version 1. A bump that changes one of
   // these figures on purpose changes this test with it.

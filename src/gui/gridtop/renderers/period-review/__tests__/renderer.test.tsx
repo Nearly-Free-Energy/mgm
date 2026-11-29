@@ -57,6 +57,21 @@ async function draw(model: ViewModel, use: GuiKit = kit): Promise<Recorded> {
 const spoken = () => document.querySelector("[aria-live='polite']")?.textContent ?? "";
 const said = () => spoken().replace(new RegExp(`${REPEAT}$`), "");
 const region = () => screen.getByRole("grid", { name: /^Bills, / });
+/**
+ * The grid's active cell as a screen reader names it: its column header, its
+ * row header (the tenant) and its text, without the copied mark. Empty when
+ * the grid names none, or names an id that is not one of its cells.
+ */
+const active = () => {
+  const grid = region();
+  const id = grid.getAttribute("aria-activedescendant");
+  const cell = id ? document.getElementById(id) : null;
+  if (!cell || !grid.contains(cell) || cell.getAttribute("role") !== "gridcell") return "";
+  const row = cell.closest("tr")!;
+  const header = grid.querySelectorAll("thead th")[[...row.children].indexOf(cell)].textContent;
+  const tenant = row.querySelector("th")!.textContent;
+  return `${header}, ${tenant}, ${cell.textContent!.replace(/✓$/, "")}`;
+};
 const cards = () => screen.getByRole("list", { name: "Bills" });
 const tableRow = (i: number) => within(region()).getAllByRole("row")[i + 1];
 const clipboard = () => {
@@ -174,6 +189,16 @@ describe("Gridtop's period-review renderer: drawing", () => {
     }
     // Every figure a person copies is a gridcell.
     for (const cell of grid.querySelectorAll("td[data-copy]")) expect(cell.getAttribute("role")).toBe("gridcell");
+    // The cursor's cell is the grid's active descendant, by a unique id on each copy cell.
+    const ids = [...grid.querySelectorAll("td[data-copy]")].map((cell) => cell.id);
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(active()).toBe("Begin (kWh), Aisha M., 1,200.000");
+    // Entering it and moving in it are read from the active cell, not announced.
+    act(() => grid.focus());
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+    expect(active()).toBe("End (kWh), Aisha M., 1,284.512");
+    expect(said()).toBe("");
     expect(within(cards()).queryAllByRole("grid")).toHaveLength(0);
     expect(within(cards()).queryAllByRole("gridcell")).toHaveLength(0);
   });
@@ -341,34 +366,34 @@ describe("Gridtop's period-review renderer: the keyboard", () => {
     clipboard();
     await draw(draftModel());
     act(() => region().focus());
-    expect(said()).toBe("Begin (kWh), Aisha M., 1,200.000");
+    expect(active()).toBe("Begin (kWh), Aisha M., 1,200.000");
     key("ArrowRight");
-    expect(said()).toBe("End (kWh), Aisha M., 1,284.512");
+    expect(active()).toBe("End (kWh), Aisha M., 1,284.512");
     key("ArrowDown");
-    expect(said()).toBe("End (kWh), Carol N., 542.000");
+    expect(active()).toBe("End (kWh), Carol N., 542.000");
     key("ArrowUp");
-    expect(said()).toBe("End (kWh), Aisha M., 1,284.512");
+    expect(active()).toBe("End (kWh), Aisha M., 1,284.512");
     key("ArrowLeft");
     key("ArrowLeft");
-    expect(said()).toBe("Begin (kWh), Aisha M., 1,200.000");
+    expect(active()).toBe("Begin (kWh), Aisha M., 1,200.000");
     for (let i = 0; i < 10; i++) key("ArrowRight");
     // The last figure is the total: past it are the statuses and the text.
-    expect(said()).toBe("Total (UGX), Aisha M., 55,875");
+    expect(active()).toBe("Total (UGX), Aisha M., 55,875");
     expect(region().querySelector(".gt\\:outline-ring")?.textContent).toBe("55,875");
     // Sideways on a row with empty cells: Brian K. has no end, usage or second tier.
     key("Home", { ctrlKey: true });
     key("ArrowDown");
     key("ArrowRight");
-    expect(said()).toBe("Lifeline kWh, Brian K., 15.000");
+    expect(active()).toBe("Lifeline kWh, Brian K., 15.000");
     key("ArrowLeft");
-    expect(said()).toBe("Begin (kWh), Brian K., 310.000");
+    expect(active()).toBe("Begin (kWh), Brian K., 310.000");
     key("ArrowRight");
     key("ArrowRight");
-    expect(said()).toBe("Lifeline (UGX), Brian K., 3,751");
+    expect(active()).toBe("Lifeline (UGX), Brian K., 3,751");
     key("ArrowRight");
-    expect(said()).toBe("Total (UGX), Brian K., 3,751");
+    expect(active()).toBe("Total (UGX), Brian K., 3,751");
     key("ArrowLeft");
-    expect(said()).toBe("Lifeline (UGX), Brian K., 3,751");
+    expect(active()).toBe("Lifeline (UGX), Brian K., 3,751");
   });
 
   it("scrolls the cursor's cell into view as it moves", async () => {
@@ -394,25 +419,25 @@ describe("Gridtop's period-review renderer: the keyboard", () => {
     await draw(draftModel());
     act(() => region().focus());
     key("End");
-    expect(said()).toBe("Begin (kWh), Carol N., 500.000");
+    expect(active()).toBe("Begin (kWh), Carol N., 500.000");
     key("Home");
-    expect(said()).toBe("Begin (kWh), Aisha M., 1,200.000");
+    expect(active()).toBe("Begin (kWh), Aisha M., 1,200.000");
     key("PageDown");
-    expect(said()).toBe("Begin (kWh), Carol N., 500.000");
+    expect(active()).toBe("Begin (kWh), Carol N., 500.000");
     key("PageUp");
-    expect(said()).toBe("Begin (kWh), Aisha M., 1,200.000");
+    expect(active()).toBe("Begin (kWh), Aisha M., 1,200.000");
     key("End", { ctrlKey: true });
-    expect(said()).toBe("Total (UGX), Carol N., 24,000");
+    expect(active()).toBe("Total (UGX), Carol N., 24,000");
     key("Home", { metaKey: true });
-    expect(said()).toBe("Begin (kWh), Aisha M., 1,200.000");
+    expect(active()).toBe("Begin (kWh), Aisha M., 1,200.000");
     key("Tab");
     key("Tab");
-    expect(said()).toBe("Begin (kWh), Carol N., 500.000");
+    expect(active()).toBe("Begin (kWh), Carol N., 500.000");
     key("Tab");
     // Brian K. has no end reading.
-    expect(said()).toBe("End (kWh), Aisha M., 1,284.512");
+    expect(active()).toBe("End (kWh), Aisha M., 1,284.512");
     key("Tab", { shiftKey: true });
-    expect(said()).toBe("Begin (kWh), Carol N., 500.000");
+    expect(active()).toBe("Begin (kWh), Carol N., 500.000");
   });
 
   it("copies with Enter, Space or C and moves on, and says where the table ends", async () => {
@@ -421,13 +446,15 @@ describe("Gridtop's period-review renderer: the keyboard", () => {
     act(() => region().focus());
     await act(async () => key("Enter"));
     expect(writeText).toHaveBeenLastCalledWith("1200");
-    expect(said()).toBe("Begin (kWh), Aisha M., copied 1200. Next: Begin (kWh), Brian K., 310.000");
+    expect(said()).toBe("Begin (kWh), Aisha M., copied 1200");
+    expect(active()).toBe("Begin (kWh), Brian K., 310.000");
     await act(async () => key(" "));
     expect(writeText).toHaveBeenLastCalledWith("310");
     await act(async () => key("c"));
     expect(writeText).toHaveBeenLastCalledWith("500");
     // From the bottom of a column to the top of the next.
-    expect(said()).toBe("Begin (kWh), Carol N., copied 500. Next: End (kWh), Aisha M., 1,284.512");
+    expect(said()).toBe("Begin (kWh), Carol N., copied 500");
+    expect(active()).toBe("End (kWh), Aisha M., 1,284.512");
     key("End", { ctrlKey: true });
     await act(async () => key("C"));
     expect(writeText).toHaveBeenLastCalledWith("24000");
@@ -455,18 +482,18 @@ describe("Gridtop's period-review renderer: the keyboard", () => {
     expect(region().querySelector(".gt\\:outline-ring")?.textContent).toBe("310.000");
   });
 
-  it("says where the cursor is on coming back to the table", async () => {
+  it("keeps the cursor's cell active on coming back to the table, and announces no move", async () => {
     await draw(draftModel());
     act(() => region().focus());
     key("ArrowDown");
     key("ArrowRight");
-    expect(said()).toBe("Lifeline kWh, Brian K., 15.000");
+    expect(active()).toBe("Lifeline kWh, Brian K., 15.000");
     key("Escape");
     act(() => tableRow(0).querySelector<HTMLElement>("summary")!.focus());
     const before = spoken();
     act(() => region().focus());
-    expect(spoken()).not.toBe(before);
-    expect(said()).toBe("Lifeline kWh, Brian K., 15.000");
+    expect(spoken()).toBe(before);
+    expect(active()).toBe("Lifeline kWh, Brian K., 15.000");
   });
 
   it("lets Tab leave past the last figure and Shift+Tab before the first, and Escape leave at any time", async () => {

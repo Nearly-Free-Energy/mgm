@@ -62,9 +62,10 @@ const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  * Copy shown when a plugin is off. It is repeated, with the 409/503 policy
  * and the 503 wording in `check` below, by code that refuses without calling
  * the gate: the composers (`composeBilling`, `composeMetering`,
- * `composeCommunityManagement`), the capabilities' re-checks before a write
- * (`requirePlugin` in billing/ and metering/capability.ts,
- * `requireCommunityPlugin` in community-management/operations/shared.ts) and
+ * `composeCommunityManagement`, `composeOperations`), the capabilities'
+ * re-checks before a write (`requirePlugin` in billing/, metering/ and
+ * operations/capability.ts, `requireCommunityPlugin` in
+ * community-management/operations/shared.ts) and
  * the Payments checkout (`requirePlugins` in payments/capability.ts). If the
  * copy or the policy changes, change each of them too; the refusals are
  * compared with this gate's in runtime/__tests__/compose-fail-closed.test.ts
@@ -85,6 +86,10 @@ const DISABLED_MESSAGES: Partial<Record<MgmPluginName, string>> = {
   // turns it on rather than telling the reader to.
   "tenant-app":
     "The tenant app is not turned on for this organization. An organization manager turns it on in Settings → Plugins; tenant access is preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // OPERATIONS_DISABLED_MESSAGE in src/lib/operations/errors.ts repeats it.
+  operations:
+    "Investigations are turned off for this organization. An organization manager turns them on in Settings → Plugins; stored investigations are preserved.",
 };
 
 /**

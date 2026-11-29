@@ -476,8 +476,9 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   // at its default.
   defaultEnabled: false,
   provides: ["investigations"],
-  // Its tables arrive with migration 20261126190000 (#133 A2-8); its
-  // composer, routes and views arrive with their first consumer (ADR-007
+  // Its tables arrive with migration 20261126190000 (#133 A2-8) and its
+  // composer, composeOperations (src/lib/operations/compose.ts), with A2-11;
+  // its routes and views arrive with their first consumer (ADR-007
   // decision 2).
   routes: [],
   pages: [],

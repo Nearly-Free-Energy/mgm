@@ -47,15 +47,28 @@ async function typedInstallation(deps: Deps, url: string | undefined): Promise<s
 }
 
 /**
- * The installation whose token file `whoami` and `logout` use, and that
- * file's path. Token files are named after an installation's own origin
- * (`mgm login` saves under the origin of its code page), so `--url` given an
- * address that redirects there is resolved the way `mgm login` resolved it:
- * from the aliases login remembered, else, when there is no file for the
- * address as typed, by asking its discovery answer. When that cannot be
- * asked, the address is used as typed.
+ * The installation `--url` names, from the aliases login remembered, else as
+ * typed, or the current one. Unlike installationFor it sends no request, for
+ * `mgm open`, which reads nothing; an address that redirects and that login
+ * was never given is left for the browser to follow.
  */
-async function installationFor(deps: Deps, url: string | undefined): Promise<{ installation: string; path: string }> {
+export async function knownInstallation(deps: Deps, url: string | undefined): Promise<string> {
+  const typed = await typedInstallation(deps, url);
+  if (url === undefined) return typed;
+  return (await deps.store.aliasOf(typed)) ?? typed;
+}
+
+/**
+ * The installation whose token file `whoami`, `logout` and the read
+ * commands (reads.ts) use, and that file's path. Token files are named
+ * after an installation's own origin (`mgm login` saves under the origin of
+ * its code page), so `--url` given an address that redirects there is
+ * resolved the way `mgm login` resolved it: from the aliases login
+ * remembered, else, when there is no file for the address as typed, by
+ * asking its discovery answer. When that cannot be asked, the address is
+ * used as typed.
+ */
+export async function installationFor(deps: Deps, url: string | undefined): Promise<{ installation: string; path: string }> {
   const typed = await typedInstallation(deps, url);
   const at = (installation: string) => ({ installation, path: tokenFilePath(deps.store.base, installation, "operator") });
   if (url === undefined) return at(typed);
