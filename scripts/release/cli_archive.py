@@ -33,9 +33,13 @@ It refuses, with exit code 4, a package that:
     gypfile set, or an install script (preinstall, install, postinstall) in
     any package.json in the archive, since any of these builds or loads
     platform code when installed;
-  - holds a symlink or anything other than regular files and directories;
-  - carries a version other than the release's, in its package.json or as
-    `mgm --version` prints it once installed.
+  - is built from a symlink: a module cli_compile.mjs reaches through one,
+    or a README.md, LICENSE or NOTICE that is one, since the file it points
+    at, perhaps outside SOURCE, would ship as a regular file; or holds a
+    symlink or anything other than regular files and directories;
+  - carries a version other than the release's, in the package.json read
+    back from the packed archive or as `mgm --version` prints it once
+    installed.
 
 Last, it installs the packed archive globally into a new, empty prefix with
 npm, with an empty cache, `--offline`, and the registry set to an address
@@ -47,13 +51,15 @@ empty owner names, the given mtime, modes 0755 for directories and the
 command and 0644 for other files; the gzip header has no file name and no
 timestamp.
 
-On success prints the archive's SHA-256, the value ARCHIVE.sha256 holds. With --info, also records the
-archive's name, SHA-256 and package version in that build info file (the one
-vercel_build_output.py wrote) as "cli": {"archive", "sha256", "version"}; the
-Release workflow's publish job checks the archive it publishes against it.
+On success prints the archive's SHA-256, the value ARCHIVE.sha256 holds.
+With --info, also records the archive's name, SHA-256 and package version in
+that build info file (the one vercel_build_output.py wrote) as
+"cli": {"archive", "sha256", "version"}; the Release workflow's publish job
+checks the archive it publishes against it.
 Exit codes: 0 written, 2 usage error, 4 a check failed (each problem is
 printed), 5 compiling, packing, installing or writing failed for another
-reason.
+reason. build-deploy-asset.sh turns 4 into its own 4 and any other failure
+into its 5; test_cli_archive.py fails while the two disagree.
 """
 import argparse
 import gzip
@@ -69,6 +75,8 @@ import sys
 import tarfile
 import tempfile
 
+# build-deploy-asset.sh reads EXIT_CHECK (the `case $status` after it runs
+# this); scripts/tests/test_cli_archive.py fails while the two differ.
 EXIT_USAGE = 2
 EXIT_CHECK = 4
 EXIT_WRITE = 5
@@ -229,6 +237,19 @@ def pack(root, archive, mtime, executables):
     return sha256_of(archive)
 
 
+def packed_package(archive):
+    """The package.json in a packed archive, as npm will read it."""
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            member = tar.getmember("package/package.json")
+            data = json.load(tar.extractfile(member))
+    except (OSError, KeyError, ValueError, tarfile.TarError) as exc:
+        raise Failed(f"reading package/package.json back from {archive.name} failed: {exc}") from exc
+    if not isinstance(data, dict):
+        raise Refused(["the archive's package.json is not a JSON object"])
+    return data
+
+
 def sha256_of(path):
     digest = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -307,6 +328,9 @@ def build(source, archive, version, mtime, work):
     readme = source / PACKAGE_DIR / "README.md"
     licence = source / "LICENSE"
     notice = source / "NOTICE"
+    linked = [path.relative_to(source).as_posix() for path in (readme, licence, notice) if path.is_symlink()]
+    if linked:
+        raise Refused([f"{rel} is a symlink; the archive ships only regular files from the tree" for rel in linked])
     if not licence.is_file():
         raise Refused(["the tree has no LICENSE to ship with the archive"])
     try:
@@ -319,10 +343,6 @@ def build(source, archive, version, mtime, work):
         raise Failed(f"staging the package failed: {exc}") from exc
 
     problems = tree_problems(stage)
-    staged_version = read_package(stage / "package.json").get("version")
-    if staged_version != package_version:
-        problems.append(f"the archive's package.json carries version {staged_version!r}, not the release's "
-                        f"{package_version!r}")
     if problems:
         raise Refused(problems)
 
@@ -331,6 +351,10 @@ def build(source, archive, version, mtime, work):
         digest = pack(stage, packed, mtime, {bin_path})
     except OSError as exc:
         raise Failed(f"packing failed: {exc}") from exc
+    packed_version = packed_package(packed).get("version")
+    if packed_version != package_version:
+        raise Refused([f"the archive's package.json carries version {packed_version!r}, not the release's "
+                       f"{package_version!r}"])
     install_dir = work / "install"
     install_dir.mkdir()
     install_offline(packed, install_dir, package_version)

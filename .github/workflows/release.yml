@@ -33,12 +33,12 @@ name: Release
 # pull request that changes it, where the dry run below shows the effect.
 #
 # A pull request that changes the release path, the dependencies, the Node.js
-# version or the command line runs `Build release asset` alone, as a dry run:
-# the same
-# build and checks on the pull request's merge commit, as version
-# v0.0.0-pr.<number>, kept as a workflow artifact for a day. Nothing is
-# attested or published. A change that breaks the Linux x86-64 build or its
-# checks shows up there, not when a release is published.
+# version, or the command line or the app modules it imports runs `Build
+# release asset` alone, as a dry run: the same build and checks on the pull
+# request's merge commit, as version v0.0.0-pr.<number>, kept as a workflow
+# artifact for a day. Nothing is attested or published. A change that breaks
+# the Linux x86-64 build or its checks shows up there, not when a release is
+# published.
 #
 # A release event runs the workflow file of the tagged commit, so a tag on a
 # commit from before this file existed gets no asset. Consumers verify the
@@ -58,8 +58,9 @@ on:
       - 'package-lock.json'
       - 'next.config.ts'
       - '.nvmrc'
-      # The command line and the app modules it imports, which its archive
-      # carries: SHARED in packages/mgm-cli/src/__tests__/boundary.test.ts.
+      # The command line and the app modules it may import (SHARED in
+      # packages/mgm-cli/src/__tests__/boundary.test.ts); its archive carries
+      # those it imports at run time, not those it imports only for types.
       # scripts/tests/test_cli_archive.py fails while these and SHARED differ.
       - 'packages/mgm-cli/**'
       - 'src/lib/auth/discovery-answer.ts'

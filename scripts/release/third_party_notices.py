@@ -88,9 +88,9 @@ name and SHA-256 in that build info file (the one vercel_build_output.py
 wrote), as "notices": {"file": ..., "sha256": ...}; the Release workflow's
 publish job checks the notices it publishes against it.
 Exit codes: 0 written, 2 usage error, 4 a package, source map, builder,
-build manifest, the CLI archive or the supplement could not be read, or the supplement does
-not record a polyfill file or a self-hosted font family (each problem is
-printed), 5 writing failed.
+build manifest, the CLI archive or the supplement could not be read, or the
+supplement does not record a polyfill file or a self-hosted font family (each
+problem is printed), 5 writing failed.
 """
 import argparse
 import base64

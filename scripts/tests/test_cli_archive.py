@@ -222,6 +222,44 @@ class BuilderTest(unittest.TestCase):
         make_source(self.source, mgm='import { x } from "../../../../elsewhere.ts";\nconsole.log(x);\n')
         self.assert_refused("which is not a .ts file inside the tree being built")
 
+    @needs_builder_tools
+    def test_refuses_a_module_reached_through_a_symlink(self):
+        make_source(self.source)
+        outside = self.tmp / "outside.ts"
+        outside.write_text('export const GREETING: string = "from outside";\n')
+        shared = self.source / "src" / "lib" / "shared.ts"
+        shared.unlink()
+        os.symlink(outside, shared)
+        self.assert_refused("src/lib/shared.ts is reached through a symlink")
+
+    @needs_builder_tools
+    def test_refuses_a_symlinked_readme_licence_or_notice(self):
+        for rel in ("packages/mgm-cli/README.md", "LICENSE", "NOTICE"):
+            with self.subTest(rel):
+                shutil.rmtree(self.source, ignore_errors=True)
+                make_source(self.source)
+                outside = self.tmp / "outside.txt"
+                outside.write_text("not from the tree\n")
+                (self.source / rel).unlink()
+                os.symlink(outside, self.source / rel)
+                self.assert_refused(f"{rel} is a symlink")
+
+    @needs_builder_tools
+    def test_refuses_a_packed_package_json_with_another_version(self):
+        # The version is read back from the packed archive, so a staging step
+        # that wrote another version is caught before the install check.
+        make_source(self.source)
+        builder = load_builder()
+        staged = builder.staged_package
+        builder.staged_package = lambda data, version, bin_path: staged(data, "1.2.3", bin_path)
+        work = self.tmp / "work"
+        work.mkdir()
+        archive = self.tmp / "mgm-cli-v0.0.99.tgz"
+        with self.assertRaises(builder.Refused) as refused:
+            builder.build(self.source, archive, "v0.0.99", MTIME, work)
+        self.assertIn("carries version '1.2.3', not the release's '0.0.99'", "\n".join(refused.exception.args[0]))
+        self.assertFalse(archive.exists())
+
     def test_usage_errors(self):
         make_source(self.source)
         for version in ("0.0.99", "v0.0.99;id", "v01.0.0", "latest"):
@@ -394,7 +432,22 @@ class WorkflowAgreementTest(unittest.TestCase):
 
 
 class ScriptTest(unittest.TestCase):
-    """build-deploy-asset.sh's refusal to replace the archive, before it builds anything."""
+    """build-deploy-asset.sh's handling of the archive."""
+
+    def test_maps_the_builders_exit_codes(self):
+        # Checked by reading the script: running the step itself needs the
+        # whole build (npm ci, vercel build) before it.
+        text = SCRIPT.read_text()
+        call = text.index('"$script_dir/cli_archive.py"')
+        case = re.search(r"case \$status in\n(.*?)\nesac", text[call:], re.DOTALL).group(1)
+        arms = dict(re.findall(r"^\s*(\S+)\)\s*(.*?)\s*;;$", case, re.MULTILINE))
+        self.assertEqual(sorted(arms), ["*", "0", "4"])
+        self.assertEqual(arms["0"], "")
+        self.assertTrue(arms["4"].startswith('die "$EXIT_BUILD"'), arms["4"])
+        self.assertTrue(arms["*"].startswith('die "$EXIT_PACKAGE"'), arms["*"])
+        self.assertIn("readonly EXIT_BUILD=4", text)
+        self.assertIn("readonly EXIT_PACKAGE=5", text)
+        self.assertEqual(load_builder().EXIT_CHECK, 4)
 
     def test_never_replaces_an_existing_cli_archive(self):
         tmp = Path(tempfile.mkdtemp(prefix="mgm-cli-script-test."))

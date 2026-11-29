@@ -26,8 +26,9 @@
 // "packages" lists every import that is neither relative nor a `node:`
 // built-in, with "builtin" true for a built-in named without `node:`;
 // cli_archive.py decides what to do with them. "problems" lists a relative
-// import of a .node file, one that names no .ts file inside SOURCE, and any
-// syntax error.
+// import of a .node file, one that names no .ts file inside SOURCE, a module
+// reached through a symlink (its target, perhaps outside SOURCE, would ship as
+// a regular file), and any syntax error.
 // Exit codes: 0 the JSON was printed (whatever it holds), 2 usage error or
 // TypeScript could not be loaded.
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -77,7 +78,21 @@ while (queue.length > 0) {
   const rel = queue.shift();
   if (done.has(rel)) continue;
   done.add(rel);
-  const text = readFileSync(path.join(root, rel), "utf8");
+  const full = path.join(root, rel);
+  // root is already a real path, so any symlink on the way to the file makes
+  // its real path differ from the joined one.
+  let real;
+  try {
+    real = realpathSync(full);
+  } catch (error) {
+    problems.push(`${rel} could not be read: ${error.message}`);
+    continue;
+  }
+  if (real !== full) {
+    problems.push(`${rel} is reached through a symlink, or named in a case the file does not have; the archive is built only from regular files in the tree`);
+    continue;
+  }
+  const text = readFileSync(full, "utf8");
   const result = ts.transpileModule(text, { compilerOptions: options, fileName: rel, reportDiagnostics: true });
   for (const diagnostic of result.diagnostics ?? []) {
     problems.push(`${rel}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`);

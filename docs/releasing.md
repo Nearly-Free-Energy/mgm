@@ -2,11 +2,12 @@
 
 A release of MGM carries a deployment asset: Vercel's prebuilt build output
 for one commit of `main`, packed as `mgm-vercel-output-<version>.tar.gz`. Beside
-it are the `mgm` command line built from the same commit,
+it are the `mgm` command line built from the same commit, packed as
 `mgm-cli-<version>.tgz` (see
 [The command line's archive](#the-command-lines-archive)), the third-party
 notices for both, `mgm-third-party-notices-<version>.txt`, a SHA-256 file for
-each, and a build-provenance attestation that covers all three. The Release workflow (`.github/workflows/release.yml`) builds them and
+each, and a build-provenance attestation that covers all three.
+The Release workflow (`.github/workflows/release.yml`) builds them and
 attaches them when a maintainer publishes a GitHub release.
 
 **Publishing a release deploys nothing, and neither does a merge to `main`.**
@@ -78,11 +79,12 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   `.ts` sources as they are, but it refuses to strip types from a file under
   `node_modules`, which is where `npm install -g` puts the package. So the
   build compiles the command and every module it loads with the TypeScript
-  that the lockfile installs. It erases the types and changes nothing else.
-  The files keep their repository paths under `dist/`, so the app modules the
-  CLI imports (the GUI contract and the pasted-code codec) are in the archive
-  under `dist/src/lib/`, and every relative import resolves as it does in a
-  checkout. A module imported only for its types is not shipped.
+  that the lockfile installs. It erases the types, drops imports of types
+  only, and rewrites relative `.ts` imports to `.js`; it changes nothing
+  else. The files keep their repository paths under `dist/`, so the app
+  modules the CLI imports (the GUI contract and the pasted-code codec) are in
+  the archive under `dist/src/lib/`, and every relative import resolves as it
+  does in a checkout. A module imported only for its types is not shipped.
 - **No dependency.** The CLI uses only Node.js's built-in modules, so
   `npm install -g` fetches nothing else. The build refuses a `package.json`
   that declares a dependency, and code that imports an npm package. It does
@@ -219,6 +221,9 @@ mgm --version
   that file's SHA-256 already.
 - Install the release whose contract matches your installation's.
   `mgm whoami` says when the two differ.
+- `mgm login` signs in only to an installation whose release lists the
+  routes `mgm` needs in `src/lib/mgm/released-routes.ts`
+  (`packages/mgm-cli/README.md`). Carrying the archive does not release them.
 - To upgrade, install a later verified archive the same way. Never use
   `npm update -g` (see
   [The command line's archive](#the-command-lines-archive)).
