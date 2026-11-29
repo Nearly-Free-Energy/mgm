@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { gateRoute } from "@/lib/runtime/gate";
-import { INVOICE_LOGO_FILE } from "@/lib/billing/invoice-logo";
+import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE } from "@/lib/billing/invoice-logo";
 
 /**
  * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image (#204 / PDF2).
@@ -41,11 +41,6 @@ const MAX_FILE_SIZE_BYTES = INVOICE_LOGO_FILE.maxBytes; // 2 MB server-side cap.
 
 const ALLOWED_MIME = new Set<string>(INVOICE_LOGO_FILE.accept);
 
-const EXT_BY_MIME: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/svg+xml": "svg",
-};
 
 const SIGNED_URL_TTL_SECONDS = 300; // 5 minutes for the thumbnail handoff.
 
@@ -147,7 +142,7 @@ export async function POST(
   }
 
   // (5) Build the storage path: relative to the bucket, no leading slash.
-  const ext = EXT_BY_MIME[mime] ?? "bin";
+  const ext = INVOICE_LOGO_EXTENSIONS[mime] ?? "bin";
   const storagePath = `${community.id}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
 
   // (6) Service-role upload (bypasses RLS — the route IS the gate).

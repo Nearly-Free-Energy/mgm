@@ -124,7 +124,6 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     expect(body.signed_thumbnail_url).toBe(
       "https://storage.example.com/signed-thumb-url",
     );
-    expect(body.message).toMatch(/not the invoice logo yet/);
     expect(uploadMock).toHaveBeenCalledTimes(1);
   });
 
@@ -238,5 +237,41 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     expect(storagePath).toMatch(
       new RegExp(`^${COMMUNITY_ID}/\\d+-[0-9a-f-]+\\.png$`),
     );
+  });
+
+  // Added with the billing.upload-invoice-logo action (#310): the GUI host
+  // shows only a success's message, so the answer says the image is not the
+  // logo until the invoice settings are saved with its path.
+  it("says in its success answer that the stored image is not the logo yet", async () => {
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd), {
+      params: Promise.resolve({ id: COMMUNITY_ID }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.message).toMatch(/not the invoice logo yet/);
+  });
+
+  it("gives every accepted type its own extension, never .bin", async () => {
+    const { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE } = await import("@/lib/billing/invoice-logo");
+    expect(INVOICE_LOGO_FILE.accept.length).toBeGreaterThan(0);
+    for (const type of INVOICE_LOGO_FILE.accept) {
+      expect(INVOICE_LOGO_EXTENSIONS[type], type).toMatch(/^[a-z]+$/);
+    }
+    const { POST } = await import("../route");
+    for (const type of INVOICE_LOGO_FILE.accept) {
+      uploadMock.mockClear();
+      const fd = new FormData();
+      fd.append("file", new File([pngBlob()], "logo", { type }));
+      const res = await POST(makePostRequest(fd), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status, type).toBe(200);
+      const storagePath = uploadMock.mock.calls[0][0] as string;
+      expect(storagePath.endsWith(`.${INVOICE_LOGO_EXTENSIONS[type]}`), type).toBe(true);
+    }
   });
 });

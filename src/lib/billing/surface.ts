@@ -592,7 +592,7 @@ export const BILLING_SURFACE: Contribution = {
     // checks its type and size against INVOICE_LOGO_FILE before it sends.
     // Repeat "unsafe": each send stores a new object under a new name, and
     // telling an identical upload apart would mean hashing and listing the
-    // community's objects; REPEAT_KEY_PENDING names #310 for its key.
+    // community's objects; REPEAT_KEY_PENDING names #259 for its key.
     // `targeted: false`: the upload only stores the image and answers its
     // storage path, which the invoice settings form then saves as the logo
     // (PATCH /api/communities/[id]/invoice-config, not an action yet).
@@ -602,8 +602,10 @@ export const BILLING_SURFACE: Contribution = {
     // and invoke keeps only a success's message, href and signals, so a send
     // through the host stores an image and drops its path. Until the invoice
     // settings can take the path, the route's answer carries a `message`
-    // saying the image is stored but is not the logo. If the invoice
-    // settings become an action that can take the path, revisit.
+    // saying the image is stored but is not the logo. Such an upload is an
+    // object nothing points at and nothing removes, accepted until then
+    // (ADR-006 decision 12). If the invoice settings become an action that
+    // can take the path, revisit.
     {
       id: "billing.upload-invoice-logo",
       title: "Upload invoice logo",

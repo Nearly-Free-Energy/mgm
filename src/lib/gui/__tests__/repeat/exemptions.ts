@@ -31,6 +31,8 @@ export const REPEAT_KEY_PENDING: Readonly<Record<Id, RepeatKeyPending>> = {
   // object, whatever its bytes, so the second send writes by design.
   "billing.upload-invoice-logo": {
     reason: "Each send stores the image as a new object in the invoice-logos bucket, under a new name, even when the bytes are the same.",
-    key: "#310",
+    // #259 builds repeat keys ("nothing is keyed until a route takes a
+    // repeat key"), not #310, which only describes the route.
+    key: "#259",
   },
 };

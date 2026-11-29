@@ -580,6 +580,8 @@ function fileBody(pattern: string, actions: readonly RegisteredAction[]): JsonOb
           properties: {
             [file.field]: {
               type: "string",
+              // OpenAPI 3.1's way to mark a multipart part as binary, not text.
+              contentMediaType: "application/octet-stream",
               description: `${file.label}: ${file.accept.join(", ")}, at most ${file.maxBytes} bytes.`,
               "x-mgm-max-bytes": file.maxBytes,
             },

@@ -115,12 +115,12 @@ read a stored credential, or to send data to another origin.
      shape an interface receives changed, so a patch was enough. It also
      covers `Signals.attention` (#230), an optional field added while the
      contract read 0.2.0.
-   - 0.2.2 added an action's optional `file` (decision 12) to
-     `ActionSpec` and `CatalogEntry`: a patch, since it adds an optional
-     field and changes no shape.
    - A1-5 on #133 moved the types that name React types to
      `contract-react.ts` (decision 1). No shape changed and interfaces are
      compiled in (decision 2), so `GUI_CONTRACT` stayed 0.2.1.
+   - 0.2.2 added an action's optional `file` (decision 12) to
+     `ActionSpec` and `CatalogEntry`: a patch, since it adds an optional
+     field and changes no shape.
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.
@@ -370,7 +370,18 @@ read a stored credential, or to send data to another origin.
      `multipart/form-data`, with the field's media types and size.
    - The first is `billing.upload-invoice-logo`. Each upload stores a new
      object, so it is repeat `"unsafe"` and listed in `REPEAT_KEY_PENDING`
-     under #310.
+     under #259, where repeat keys are being built.
+   - The upload only stores the image. The logo is set by saving the
+     invoice settings with the stored path, and that save
+     (`PATCH /api/communities/[id]/invoice-config`) is not an action yet.
+     Until it is, an upload sent through the host or the catalog stores an
+     image nothing points at, and nothing removes it. The invoice settings
+     page does the same today when a person uploads and then leaves without
+     saving. We accept these unused objects until the invoice settings are
+     described on #310. The route's answer says the image is stored but is
+     not the logo yet, since the host shows only a success's message. Once
+     the save is an action, revisit the message and whether unused uploads
+     need cleaning up.
 
 ## Consequences
 
