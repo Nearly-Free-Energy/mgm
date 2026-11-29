@@ -2169,6 +2169,21 @@ export type Database = {
         Args: { p_community_id: string; p_year: number }
         Returns: number
       }
+      fn_operation_capture: {
+        Args: {
+          _attempt_key: string
+          _content: Json
+          _operation_id: string
+          _outcome: Database["public"]["Enums"]["operation_evidence_outcome"]
+        }
+        Returns: Database["public"]["CompositeTypes"]["operation_capture_result"]
+        SetofOptions: {
+          from: "*"
+          to: "operation_capture_result"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       fn_operation_create: {
         Args: {
           _microgrid_id: string
@@ -2199,6 +2214,17 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      fn_operation_evidence_shape_error: {
+        Args: {
+          _content: Json
+          _outcome: Database["public"]["Enums"]["operation_evidence_outcome"]
+        }
+        Returns: string
+      }
+      fn_operation_evidence_value_ok: {
+        Args: { _kind: string; _v: Json }
+        Returns: boolean
       }
       fn_operation_transition: {
         Args: {
@@ -2618,6 +2644,7 @@ export type Database = {
         | "ev_charger"
         | "other"
       microgrid_ems_type: "cloud_aws" | "direct_url"
+      operation_capture_disposition: "stored" | "repeated" | "operation_failed"
       operation_evidence_outcome: "read" | "refused"
       operation_failure_code:
         | "access_refused"
@@ -2640,7 +2667,17 @@ export type Database = {
       user_role: "super_admin" | "org_manager" | "ems_operator" | "tenant"
     }
     CompositeTypes: {
-      [_ in never]: never
+      operation_capture_result: {
+        disposition:
+          Database["public"]["Enums"]["operation_capture_disposition"] | null
+        evidence_id: string | null
+        evidence_outcome:
+          Database["public"]["Enums"]["operation_evidence_outcome"] | null
+        evidence_size: number | null
+        operation_status: Database["public"]["Enums"]["operation_status"] | null
+        failure_code:
+          Database["public"]["Enums"]["operation_failure_code"] | null
+      }
     }
   }
 }
@@ -2795,6 +2832,7 @@ export const Constants = {
         "other",
       ],
       microgrid_ems_type: ["cloud_aws", "direct_url"],
+      operation_capture_disposition: ["stored", "repeated", "operation_failed"],
       operation_evidence_outcome: ["read", "refused"],
       operation_failure_code: [
         "access_refused",
