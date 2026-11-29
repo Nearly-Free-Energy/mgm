@@ -28,10 +28,12 @@ const mockSingle = vi.fn();
 const mockMaybeSingle = vi.fn();
 /** The microgrid's newest version, which the routes compare the body with (#310); none by default. */
 const mockNewest = vi.fn(async () => ({ data: null as unknown, error: null as unknown }));
-/** select().eq() answers the schedule lookup (maybeSingle) and the newest version (order().limit().maybeSingle()). */
+/** select().eq() answers the schedule lookup (maybeSingle) and the newest version (order().order().limit().maybeSingle()). */
+type Ordered = { order: () => Ordered; limit: () => { maybeSingle: typeof mockNewest } };
+const ordered: Ordered = { order: () => ordered, limit: () => ({ maybeSingle: mockNewest }) };
 const selectChain = () => ({
   single: mockSingle,
-  eq: () => ({ maybeSingle: mockMaybeSingle, order: () => ({ limit: () => ({ maybeSingle: mockNewest }) }) }),
+  eq: () => ({ maybeSingle: mockMaybeSingle, order: () => ordered }),
 });
 const mockSelect = vi.fn(selectChain);
 const mockUpdate = vi.fn(() => ({ eq: mockEqUpdate }));

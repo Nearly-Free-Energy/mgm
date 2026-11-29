@@ -76,6 +76,7 @@ export async function PUT(
     .select("*")
     .eq("microgrid_id", existing.microgrid_id)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (newestError) {

@@ -6,10 +6,12 @@
  * write nothing, the repeat "safe" those actions declare
  * (../billing/surface.ts).
  *
- * "Newest" is the version with the latest created_at, the one the Rates page
- * loads into TierEditor and the one a new billing period pins
- * (fn_pin_billing_period_rate_schedule). If either comes to choose another
- * way, choose the same way here.
+ * "Newest" is the version with the latest created_at, the latest id among
+ * equal ones (`created_at DESC, id DESC`): the one the Rates page loads into
+ * TierEditor and the one a new billing period pins
+ * (fn_pin_billing_period_rate_schedule, fn_guard_period_tariff). The routes
+ * order the same way. If any of them comes to choose another way, choose
+ * the same way here.
  *
  * Client-safe: no imports.
  */

@@ -671,8 +671,15 @@ export const BILLING_SURFACE: Contribution = {
     // as a version is what the next period bills with; confirm, as a new
     // version leaves every period that pinned an older one as it was.
     // "Safe": a send whose figures the microgrid's newest version already
-    // has stores nothing (sameSchedule in ./rate-schedules.ts). If the routes
-    // stop checking, they are "unsafe" and need REPEAT_KEY_PENDING.
+    // has stores nothing (sameSchedule in ./rate-schedules.ts). That holds
+    // for sends made one after the other only: the check is a read, then an
+    // insert, with no lock or unique key, so two copies sent at the same
+    // moment may both store a version. Accepted for rate schedules (#310):
+    // the second version has the same figures as the first, so whichever
+    // one a period pins bills the same. Serializing per microgrid needs a function and a
+    // migration. If a version comes to carry anything a copy would change,
+    // or the routes stop checking, they are "unsafe" and need
+    // REPEAT_KEY_PENDING.
     {
       id: "billing.create-rate-schedule",
       title: "Add a rate schedule",

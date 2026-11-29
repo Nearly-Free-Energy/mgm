@@ -59,6 +59,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     .select("*")
     .eq("microgrid_id", microgrid_id)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (newestError) {
