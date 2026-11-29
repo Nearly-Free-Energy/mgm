@@ -40,7 +40,8 @@ Options:
   --entity <kind>:<id>   A record to list actions on, up to four of different kinds (actions)
   --json                 Print the answer as JSON
   --no-browser           Print the sign-in address without opening a browser (login)
-  --agent                Sign in, or say who is signed in, as the assistant bridge (login, whoami)
+  --agent                Sign in, say who is signed in, or sign out, as the assistant bridge
+                         (login, whoami, logout)
   --print                Print the address without opening a browser (open)
   -h, --help             Show this help
 
@@ -80,6 +81,8 @@ function loggedOutText(answer: LoggedOut): string[] {
       return [`Signed out of ${answer.installation}: the session had already ended. The token file is deleted.`];
     case "not_confirmed":
       return [`The token file for ${answer.installation} is deleted, but the session may still be signed in.`, answer.advice ?? ""];
+    case "left_live":
+      return [`The assistant bridge's token file for ${answer.installation} is deleted.`, answer.advice ?? ""];
   }
 }
 
@@ -87,7 +90,7 @@ function loggedOutText(answer: LoggedOut): string[] {
 const COMMANDS: Record<string, { options: string[]; args: [min: number, max: number] }> = {
   login: { options: ["no-browser", "agent"], args: [0, 0] },
   whoami: { options: ["agent"], args: [0, 0] },
-  logout: { options: [], args: [0, 0] },
+  logout: { options: ["agent"], args: [0, 0] },
   places: { options: ["org"], args: [0, 0] },
   view: { options: ["org"], args: [1, 1] },
   actions: { options: ["org", "entity"], args: [0, 0] },
@@ -193,7 +196,7 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
         return 0;
       }
       case "logout": {
-        const answer = await logout(deps, options);
+        const answer = await logout(deps, { ...options, kind });
         print(answer, () => loggedOutText(answer));
         return answer.session === "not_confirmed" ? 1 : 0;
       }

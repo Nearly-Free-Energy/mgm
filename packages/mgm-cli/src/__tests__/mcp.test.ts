@@ -14,7 +14,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_ROUTES } from "../../../../src/lib/runtime/agent-routes";
 import { run } from "../cli.ts";
 import { login } from "../commands.ts";
@@ -133,6 +133,13 @@ describe("mgm login --agent", () => {
     expect(site.state.requests.filter((r) => r.url.includes("/api/gui/manifest") && r.authorization?.includes(agent!.access_token))).toEqual([]);
   });
 
+  it("leaves the command line's current installation alone", async () => {
+    await login(depsFor(site, store), { url: ORIGIN, kind: "agent" });
+    expect(await store.currentInstallation()).toBeNull();
+    await login(depsFor(site, store), { url: ORIGIN });
+    expect(await store.currentInstallation()).toBe(ORIGIN);
+  });
+
   it("says so when the installation lists no agent client", async () => {
     site.state.others[ORIGIN] = (url) =>
       url.pathname === "/api/auth/discovery"
@@ -178,6 +185,32 @@ describe("mgm whoami names both token files", () => {
     expect(none.code).toBe(1);
     expect(none.err).toContain(`mgm login --agent --url ${ORIGIN}`);
     expect(none.err).toContain(`The command line's sign-in is in ${operatorPath()}`);
+  });
+});
+
+describe("mgm logout --agent", () => {
+  it("deletes only the bridge's file, sends nothing, and says to revoke the bridge in Connected apps", async () => {
+    await signInBoth();
+    const operator = await store.readToken(operatorPath());
+    const result = await mgm(["logout", "--agent", "--url", ORIGIN]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`The assistant bridge's token file for ${ORIGIN} is deleted.`);
+    expect(result.out).toContain("revoke the MGM assistant bridge from Connected apps");
+    expect(await store.readToken(agentPath())).toBeNull();
+    expect(await store.readToken(operatorPath())).toEqual(operator);
+    expect(site.state.requests).toEqual([]);
+    expect(JSON.parse((await mgm(["logout", "--agent", "--url", ORIGIN, "--json"])).out)).toMatchObject({ session: "not_signed_in" });
+  });
+
+  it("refuses a file holding the other kind's token before refreshing or sending it", async () => {
+    await signInBoth();
+    const agent = (await store.readToken(agentPath()))!;
+    await store.writeToken(operatorPath(), { ...agent, expires_at: 0 });
+    const result = await mgm(["logout", "--url", ORIGIN]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("holds a sign-in of the agent kind, not operator");
+    expect(site.state.requests).toEqual([]);
+    expect(await store.readToken(operatorPath())).not.toBeNull();
   });
 });
 
@@ -257,6 +290,24 @@ describe("the MCP handshake", () => {
     expect(messages.map((m) => m.id).sort()).toEqual([1, 2, 3]);
     expect(messages.find((m) => m.id === 2)!.result.isError).toBeUndefined();
     expect(logged.join("\n")).toContain("standard input closed");
+  });
+});
+
+describe("mgm mcp without --url", () => {
+  it("keeps to the installation that was current when it started", async () => {
+    await signInBoth();
+    const input = new PassThrough();
+    const written: string[] = [];
+    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => written.push(t), log: () => {} });
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
+    await vi.waitFor(() => expect(written).toHaveLength(1));
+    // A later mgm login elsewhere moves the current installation.
+    await store.setCurrentInstallation("https://elsewhere.example.org");
+    input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "places" } })}\n`);
+    await done;
+    const places = JSON.parse(written[1]) as Answer;
+    expect(places.result.isError).toBeUndefined();
+    expect(site.state.guiCalls.map((c) => c.path)).toEqual(["/api/gui/agent/places"]);
   });
 });
 

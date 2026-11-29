@@ -10,7 +10,7 @@ import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { type Fetch, readRefusal, send } from "./http.ts";
 import { CLI_CONTRACT, type Identity, appName, authUser, contractNote, whoIs } from "./identity.ts";
 import { TokenRefused, authorizeAddress, challengeFor, claimsOf, exchangeCode, newState, newVerifier, refreshTokens } from "./oauth.ts";
-import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, freshTokenFile, refreshedUnderLock } from "./session.ts";
+import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, freshTokenFile, loginCommand, refreshedUnderLock } from "./session.ts";
 import { type ClientKind, type Store, type TokenFile, assertSupportedPlatform, tokenFilePath } from "./store.ts";
 
 export type Deps = SessionDeps & {
@@ -212,7 +212,11 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
     },
     deps.lock,
   );
-  await deps.store.setCurrentInstallation(installation, typed);
+  // The bridge's sign-in does not move the command line's current
+  // installation, which plain mgm places and mgm whoami use; mgm mcp is
+  // given --url in an assistant's configuration (README).
+  if (kind === "agent") await deps.store.rememberAlias(installation, typed);
+  else await deps.store.setCurrentInstallation(installation, typed);
   if (previous) await endReplaced(deps, previous, installation);
   return signedIn(file, path, identity);
 }
@@ -300,15 +304,20 @@ export type LoggedOut = {
    * `ended`: MGM ended the session. `already_ended`: it had ended before
    * (the refresh was refused, or MGM and Supabase Auth both refused the
    * token). `not_confirmed`: the session may still be live until it is
-   * revoked or expires. `not_signed_in`: there was no file.
+   * revoked or expires. `not_signed_in`: there was no file. `left_live`
+   * (`--agent` only): the bridge's file was deleted and nothing was sent,
+   * since MGM's logout route does not take an agent client's token.
    */
-  session: "ended" | "already_ended" | "not_confirmed" | "not_signed_in";
+  session: "ended" | "already_ended" | "not_confirmed" | "not_signed_in" | "left_live";
   /** What to do next, when the session may still be live. */
   advice: string | null;
 };
 
 const REVOKE_ADVICE =
   "To end that session now, open MGM in a browser and revoke the MGM command line from Connected apps.";
+
+const AGENT_REVOKE_ADVICE =
+  "MGM does not end the assistant bridge's session from here: it stays live until it expires. To end it now, open MGM in a browser and revoke the MGM assistant bridge from Connected apps.";
 
 type Ending = { session: "ended" | "already_ended" } | { session: "not_confirmed"; why: string };
 
@@ -351,10 +360,18 @@ async function endSession(deps: Deps, file: TokenFile): Promise<Ending> {
  * about to expire, asks MGM to end this session (endSession), and deletes
  * the file. The file is deleted whatever MGM answers; unless the session is
  * known to have ended, it says to revoke the app from Connected apps.
+ *
+ * With `--agent` it deletes the assistant bridge's file (agent.json) under
+ * its lock and sends nothing: MGM's logout route refuses an agent client
+ * (AGENT_ROUTES in src/lib/runtime/agent-routes.ts), so it says to revoke
+ * the bridge from Connected apps instead. If the route comes to take agent
+ * clients, end the bridge's session there too. Either way a file holding
+ * the other kind's token is refused before anything is sent.
  */
-export async function logout(deps: Deps, o: { url?: string }): Promise<LoggedOut> {
+export async function logout(deps: Deps, o: { url?: string; kind?: ClientKind }): Promise<LoggedOut> {
   assertSupportedPlatform(deps.platform);
-  const { installation, path } = await installationFor(deps, o.url);
+  const kind = o.kind ?? "operator";
+  const { installation, path } = await installationFor(deps, o.url, kind);
   const answer = (session: LoggedOut["session"], advice: string | null = null): LoggedOut => ({
     installation,
     token_file: path,
@@ -373,6 +390,16 @@ export async function logout(deps: Deps, o: { url?: string }): Promise<LoggedOut
           "bad_token_file",
           `${path} holds a sign-in to ${stored.installation}, not ${installation}, so mgm will not send its token. Delete the file and run mgm login again.`,
         );
+      }
+      if (stored.kind !== kind) {
+        throw new CliError(
+          "bad_token_file",
+          `${path} holds a sign-in of the ${stored.kind} kind, not ${kind}, so mgm will not send its token. Delete the file and run: ${loginCommand(installation, kind)}`,
+        );
+      }
+      if (kind === "agent") {
+        await deps.store.remove(path);
+        return answer("left_live", AGENT_REVOKE_ADVICE);
       }
       try {
         let file: TokenFile;

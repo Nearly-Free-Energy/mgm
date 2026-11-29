@@ -289,8 +289,21 @@ export class Store {
    * the person typed another address that led there, remembers it.
    */
   async setCurrentInstallation(origin: string, typed?: string): Promise<void> {
+    await this.writeConfig(origin, typed, true);
+  }
+
+  /**
+   * Remembers that `typed` led to `origin`, as setCurrentInstallation does,
+   * but leaves the current installation as it is: for `mgm login --agent`,
+   * whose sign-in does not move the command line's default.
+   */
+  async rememberAlias(origin: string, typed: string): Promise<void> {
+    await this.writeConfig(origin, typed, false);
+  }
+
+  private async writeConfig(origin: string, typed: string | undefined, makeCurrent: boolean): Promise<void> {
     const config = await this.readConfig().catch((): Config => ({ current: null, aliases: {} }));
-    config.current = origin;
+    if (makeCurrent) config.current = origin;
     if (typed !== undefined && typed !== origin) config.aliases[typed] = origin;
     else if (typed !== undefined) delete config.aliases[typed];
     await this.writePrivate(configFilePath(this.base), `${JSON.stringify({ v: 1, ...config }, null, 2)}\n`);
