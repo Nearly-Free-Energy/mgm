@@ -9,7 +9,7 @@
  * It signs in on its own, as the installation's agent client
  * (`mgm login --agent`, commands.ts), and reads only the agent token file
  * (`agent.json`). It never reads the command line's operator token: every
- * request here takes its token from signedInFile(…, AGENT), which opens
+ * request here takes its token from signedInFile with AGENT, which opens
  * only the agent file and refuses one holding another kind's token
  * (session.ts). Without an agent sign-in each tool answers an error that
  * says to run `mgm login --agent`, and nothing is sent.
