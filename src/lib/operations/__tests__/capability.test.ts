@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildRefusedSiteDaySnapshot,
+  siteDayEvidenceSchema,
   siteDayRefusal,
   type SiteDayCapture,
 } from "@/lib/metering/site-day-evidence";
@@ -528,6 +529,28 @@ describe("captureEvidence", () => {
       const { capability, repository } = make(repo(), metering(other));
       await capability.captureEvidence(OP);
       expect(repository.captureEvidence).toHaveBeenCalledWith(expect.objectContaining({ content: readCapture().snapshot }));
+    });
+
+    it.each([
+      ["another zone", { tz: "America/New_York", zone: "microgrid" as const }],
+      ["the other zone value", { tz: "Africa/Kampala", zone: "fallback" as const }],
+    ])("does not wait on a read that ended before the day did in %s: it sends a refused snapshot in the zone read, for the function to end window_changed (O2)", async (_name, zoneRead) => {
+      const partial = readCapture({ zoneRead, endedBeforeDay: true });
+      const { capability, repository } = make(repo(), metering(partial));
+      const result = await capability.captureEvidence(OP, { attemptKey: KEY });
+      expect(result).not.toMatchObject({ ok: true, data: { disposition: "waiting" } });
+      expect(repository.captureEvidence).toHaveBeenCalledTimes(1);
+      const call = vi.mocked(repository.captureEvidence).mock.calls[0][0];
+      expect(call).toMatchObject({ operationId: OP, attemptKey: KEY, outcome: "refused" });
+      expect(call.content.window).toMatchObject({ date: "2026-11-10", tz: zoneRead.tz, zone: zoneRead.zone });
+      expect(call.content.window).not.toHaveProperty("bins");
+      expect(siteDayEvidenceSchema.safeParse(call.content).success).toBe(true);
+    });
+
+    it("still waits on a read that ended before the day did in the operation's own zone", async () => {
+      const { capability, repository } = make(repo(), metering(readCapture({ endedBeforeDay: true })));
+      expect(await capability.captureEvidence(OP)).toMatchObject({ ok: true, data: { disposition: "waiting" } });
+      expect(repository.captureEvidence).not.toHaveBeenCalled();
     });
 
     it("answers a throw from captureSiteDay as a defect, storing nothing", async () => {

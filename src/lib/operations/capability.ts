@@ -24,7 +24,13 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import type { MeteringCapabilityContract } from "@/lib/metering/repository";
-import { siteDayEvidenceSchema, type SiteDayEvidence, type SiteDayWindow } from "@/lib/metering/site-day-evidence";
+import {
+  buildRefusedSiteDaySnapshot,
+  SITE_DAY_DEFECT_EVIDENCE,
+  siteDayEvidenceSchema,
+  type SiteDayEvidence,
+  type SiteDayWindow,
+} from "@/lib/metering/site-day-evidence";
 import { resolveSiteZone } from "@/lib/metering/site-zone";
 import { dayKeyInZone, isCalendarDateKey } from "@/lib/timezone/day-key";
 import type { Operation, OperationCaptureResult, OperationEvidence } from "@/lib/types/domain";
@@ -366,10 +372,32 @@ export class OperationsCapability implements OperationsCapabilityContract {
       return { ok: true, data: { disposition: "operation_failed", investigation: stateOf(ended.data) } };
     }
 
+    let outcome: "read" | "refused" = capture.outcome;
+    let content: SiteDayEvidence = capture.snapshot;
     if (capture.outcome === "read" && capture.endedBeforeDay) {
-      // E4: waiting is a running operation whose last read ended before the
-      // day did. Nothing is stored and nothing changes.
-      return { ok: true, data: { disposition: "waiting", investigation: stateOf(operation) } };
+      const zoneChanged = capture.zoneRead.tz !== window.tz || capture.zoneRead.zone !== window.zone;
+      if (!zoneChanged) {
+        // E4: waiting is a running operation whose last read ended before
+        // the day did. Nothing is stored and nothing changes.
+        return { ok: true, data: { disposition: "waiting", investigation: stateOf(operation) } };
+      }
+      // O2: a read in another zone ends the operation `window_changed` and
+      // "the operation does not wait for that", even when the day has not
+      // ended in the new zone. The function compares the zone only for a
+      // snapshot of the right form, and a partial read holds too few bins
+      // for it, so the step sends a refused snapshot in the zone that was
+      // read; the function ends the operation and stores nothing, so the
+      // placeholder reason is never kept. If the function stops comparing
+      // the zone before it checks the shape, or starts storing the content
+      // of a window_changed capture, revisit.
+      outcome = "refused";
+      content = buildRefusedSiteDaySnapshot({
+        date: window.date,
+        zone: capture.zoneRead,
+        provider: null,
+        sources: null,
+        refusal: SITE_DAY_DEFECT_EVIDENCE,
+      });
     }
 
     // The zone the read used is in the snapshot's window; the function
@@ -378,8 +406,8 @@ export class OperationsCapability implements OperationsCapabilityContract {
     const stored = await this.repo.captureEvidence({
       operationId: operation.id,
       attemptKey,
-      outcome: capture.outcome,
-      content: capture.snapshot,
+      outcome,
+      content,
     });
     if (stored.error) return fromDatabaseRefusal(stored.error);
     return answerOfCapture(stored.data);

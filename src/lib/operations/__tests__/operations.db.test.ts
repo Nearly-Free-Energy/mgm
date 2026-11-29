@@ -428,6 +428,29 @@ desc("an investigation from start to finish", () => {
     expect(evidence(op.id)).toHaveLength(0);
     expect(row(op.id)).toMatchObject({ status: "failed", failure_code: "window_changed" });
   }, 120_000);
+
+  it("ends the investigation window_changed, not waiting, when the zone moved west and the day has not ended there (O2)", async () => {
+    const op = await create(managerA, MG_ZONE);
+    const svc = await serviceClient();
+    const west = "America/Los_Angeles";
+    const { error } = await svc.from("microgrids").update({ timezone: west }).eq("id", MG_ZONE);
+    expect(error).toBeNull();
+    // The suite's date is long past in every zone, so the clock cannot make
+    // the day unfinished in the new zone; the read is the real one with the
+    // two facts the step judges set as a western zone would give them.
+    const original = MeteringCapability.prototype.captureSiteDay;
+    vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockImplementationOnce(async function (this: MeteringCapability, query, window) {
+      const real = await original.call(this, query, window);
+      if (real.outcome !== "read") throw new Error(`expected a read, got ${real.outcome}`);
+      return { ...real, zoneRead: { tz: west, zone: "microgrid" }, endedBeforeDay: true };
+    });
+    expect(must(await capture(op.id))).toEqual({
+      disposition: "operation_failed",
+      investigation: { status: "failed", failureCode: "window_changed" },
+    });
+    expect(evidence(op.id)).toHaveLength(0);
+    expect(row(op.id)).toMatchObject({ status: "failed", failure_code: "window_changed" });
+  }, 120_000);
 });
 
 // ── The restart exit ────────────────────────────────────────────────────
