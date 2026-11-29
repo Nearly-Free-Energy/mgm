@@ -67,7 +67,10 @@ import {
   RegenerateBillBody,
   SAVE_SAVINGS_SETTINGS_BODY_VERSION,
   SaveSavingsSettingsBody,
+  UPLOAD_INVOICE_LOGO_BODY_VERSION,
+  UploadInvoiceLogoBody,
 } from "./schemas";
+import { INVOICE_LOGO_FILE } from "./invoice-logo";
 import { closePeriodAvailable, loadCloseChecklist, prepareClosePeriod } from "./surface/close-checklist";
 import { loadCurrentPeriods } from "./surface/current-periods";
 import { CURRENT_PERIODS_EXAMPLES } from "./surface/current-periods-examples";
@@ -328,8 +331,9 @@ export const BILLING_SURFACE: Contribution = {
   // PUT replaces the whole row, so saving would clear both stored dates. If
   // the host's prepare comes to supply starting values, or the route stops
   // replacing the row, revisit.
-  // Every action here is repeat "safe": src/lib/gui/__tests__/repeat.db.test.ts
-  // sends each twice to its route. If it fails for one, that one is not safe.
+  // Every action here but the invoice logo upload is repeat "safe":
+  // src/lib/gui/__tests__/repeat.db.test.ts sends each twice to its route. If
+  // it fails for one, that one is not safe.
   actions: [
     // Human-only, as no assistant proposes a period yet (#201).
     // `targeted: false`: offered only by billing.periods, which the host now
@@ -581,6 +585,34 @@ export const BILLING_SURFACE: Contribution = {
       confirm: "confirm",
       humanOnly: true,
       repeat: "safe",
+      targeted: false,
+    },
+    // The invoice logo, an image sent as a file (ADR-006 decision 12): the
+    // route takes multipart/form-data with the image alone, and the host
+    // checks its type and size against INVOICE_LOGO_FILE before it sends.
+    // Repeat "unsafe": each send stores a new object under a new name, and
+    // telling an identical upload apart would mean hashing and listing the
+    // community's objects; REPEAT_KEY_PENDING names #310 for its key.
+    // `targeted: false`: the upload only stores the image and answers its
+    // storage path, which the invoice settings form then saves as the logo
+    // (PATCH /api/communities/[id]/invoice-config, not an action yet).
+    // Appended to another plugin's view of a community it would store an
+    // image nothing uses. If the invoice settings become an action that can
+    // take the path, revisit.
+    {
+      id: "billing.upload-invoice-logo",
+      title: "Upload invoice logo",
+      target: "community",
+      input: UploadInvoiceLogoBody,
+      inputVersion: UPLOAD_INVOICE_LOGO_BODY_VERSION,
+      file: INVOICE_LOGO_FILE,
+      method: "POST",
+      path: "/api/communities/[id]/invoice-logo",
+      bind: { path: { id: "community" } },
+      risk: "write",
+      confirm: "none",
+      humanOnly: true,
+      repeat: "unsafe",
       targeted: false,
     },
   ],

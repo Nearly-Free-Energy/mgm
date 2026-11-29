@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { gateRoute } from "@/lib/runtime/gate";
+import { INVOICE_LOGO_FILE } from "@/lib/billing/invoice-logo";
 
 /**
  * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image (#204 / PDF2).
@@ -23,7 +24,9 @@ import { gateRoute } from "@/lib/runtime/gate";
  *
  * Server-side defense-in-depth on size: 2 MB cap (UI also enforces 2 MB;
  * bucket caps at 2 MiB via the 00035 migration). Client + server + bucket
- * are equal — defense-in-depth.
+ * are equal — defense-in-depth. The field, types and cap are
+ * INVOICE_LOGO_FILE's, which the billing.upload-invoice-logo action also
+ * declares, so the GUI host checks the same before it sends.
  *
  * Path schema: `{community.id}/{Date.now()}-{crypto.randomUUID()}.{ext}`.
  * `crypto.randomUUID()` is cryptographically random; collision is effectively
@@ -34,13 +37,9 @@ import { gateRoute } from "@/lib/runtime/gate";
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB server-side cap.
+const MAX_FILE_SIZE_BYTES = INVOICE_LOGO_FILE.maxBytes; // 2 MB server-side cap.
 
-const ALLOWED_MIME = new Set<string>([
-  "image/png",
-  "image/jpeg",
-  "image/svg+xml",
-]);
+const ALLOWED_MIME = new Set<string>(INVOICE_LOGO_FILE.accept);
 
 const EXT_BY_MIME: Record<string, string> = {
   "image/png": "png",
@@ -118,6 +117,8 @@ export async function POST(
     );
   }
 
+  // INVOICE_LOGO_FILE.field, written out: gui-surface.test.ts (check 2)
+  // reads the literal to hold the action's declared field to this route.
   const file = formData.get("file");
   if (!file || typeof file === "string") {
     return NextResponse.json(

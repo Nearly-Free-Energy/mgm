@@ -233,7 +233,15 @@ export async function prepareAction(ctx: HostContext, input: unknown): Promise<H
 
   const out = {
     type: "prepared",
-    spec: { type: "spec", id: def.id, title: def.title, confirm: def.confirm, inputVersion: def.inputVersion, input: spec },
+    spec: {
+      type: "spec",
+      id: def.id,
+      title: def.title,
+      confirm: def.confirm,
+      inputVersion: def.inputVersion,
+      input: spec,
+      ...(def.file ? { file: { ...def.file, accept: [...def.file.accept] } } : {}),
+    },
     // The host owns every confirmation step (decision 5 on #115). A proposal
     // is not the person's own gesture, so this host gives it at least a
     // confirm step; a stronger level stays as it is.
