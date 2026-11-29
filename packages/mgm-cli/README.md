@@ -41,7 +41,7 @@ standard output. Prompts and progress always go to standard error.
 |---------|------|---------|
 | `mgm login --url <address>` | Signs in to the installation you open at `<address>` | `--no-browser` prints the sign-in address without opening a browser; `--agent` signs in the assistant bridge instead |
 | `mgm whoami` | Says which installation and person this terminal is signed in as, and names every token file | `--url` picks the installation; `--agent` asks about the assistant bridge's sign-in |
-| `mgm logout` | Ends this terminal's session and deletes its token file | `--url` picks the installation |
+| `mgm logout` | Ends this terminal's session and deletes its token file | `--url` picks the installation; `--agent` deletes the assistant bridge's token file |
 | `mgm places` | Lists your organizations and one organization's communities and microgrids | `--org <id>` |
 | `mgm view <link>` | Shows a view, such as `/` (Today) or a link another command printed | `--org <id>` |
 | `mgm actions` | Lists the actions in an organization, or on records, and whether each is available | `--org <id>`, or `--entity <kind>:<id>` up to four times |
@@ -51,7 +51,8 @@ standard output. Prompts and progress always go to standard error.
 | `mgm mcp` | Runs the assistant bridge, a local MCP server for your own assistant | `--url` picks the installation |
 
 Without `--url`, every command uses the installation `mgm login` last signed
-in to (`login` needs `--url` the first time). With `--url`, every command
+in to (`login` needs `--url` the first time); `mgm login --agent` does not
+change it. With `--url`, every command
 finds the installation the same way: an address that redirects to the
 installation's own (see the token store below) leads to the same sign-in,
 whether or not `mgm login` was given that address. `open`, which sends no
@@ -361,7 +362,10 @@ assistant's documentation for where the file lives.
 
 From a checkout, use `"command": "node"` and
 `"args": ["/path/to/mgm/packages/mgm-cli/src/mgm.ts", "mcp", "--url", "…"]`.
-Without `--url` it reads the installation `mgm login` last signed in to.
+Always give `--url` here. Without it the bridge reads the installation
+`mgm login` last signed in to when the bridge started, so signing the
+command line in somewhere else would move the bridge at its next start.
+`mgm login --agent` does not change that installation.
 
 ### Its own sign-in
 
@@ -385,8 +389,10 @@ sign-in of its own, every tool answers an error that says to run
 `mgm login --agent`, and nothing is sent. An agent token reaches only four
 MGM routes, and the database reads it as a narrower role than yours
 (ADR-008 decisions 6 and 7). `mgm logout` ends the command line's session
-only; to end the bridge's, revoke the MGM assistant bridge from Connected
-apps in MGM and delete `agent.json`.
+only. `mgm logout --agent` deletes `agent.json` and sends nothing, since
+MGM's logout route does not take the bridge's token; to end the bridge's
+session at once, revoke the MGM assistant bridge from Connected apps in
+MGM.
 
 ### Its tools
 
@@ -402,7 +408,11 @@ sends anything. MGM decides what an assistant may read: the bridge passes
 on what MGM answers and keeps no list of views itself. MGM's refusals come
 back as tool errors in plain words: the assistant turned off for the
 organization (`assistant_disabled`), a view not marked for an assistant, a
-sign-in that has ended (401), or a release without the route (404).
+sign-in that has ended (401), or a release without the route (404). Of
+what the server sent, only MGM's code goes into those words, and only when
+it has the shape MGM's codes have. MGM's own message follows in a data
+block, as below. A 5xx that is not MGM's own refusal, such as a proxy's
+page, is told by its status alone.
 
 Every result puts MGM's answer in a block between two `mgm-data` lines with
 a random id, after a fixed note that everything inside is untrusted data
@@ -416,9 +426,10 @@ What the bridge reads goes to your assistant and on to its model provider.
 MGM sends nothing for an organization unless an organization manager has
 turned the assistant on for it (Settings, Plugins); it is off by default.
 
-That switch holds at MGM's routes and at the bridge, not at the database:
-an agent token reads through the database API whatever the switch says,
-which is no more than you could already read (ADR-008, Consequences). An
+That switch holds at MGM's routes, not at the database, and the bridge
+does not check it again: an agent token reads through the database API
+whatever the switch says, which is no more than you could already read
+(ADR-008, Consequences). An
 installation that wants no assistant at all removes the agent client from
 MGM's table of clients; `mgm login --agent` then says the installation
 lists no app for the assistant bridge.
@@ -465,7 +476,8 @@ text MGM sent.
   and answers an agent token as middleware and the host do.
   `src/__tests__/mcp.test.ts` runs `mgm mcp` against it, pins the bridge's
   tools and their routes, and runs the command from its sources over real
-  standard input and output.
+  standard input and output, against the stand-in served by a small HTTP
+  server on this computer.
   `src/__tests__/cli.db.test.ts` runs `login`, `whoami` and `logout` against a
   local Supabase with the installation's routes in process; it runs in the
   `rls` project.
