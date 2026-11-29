@@ -281,7 +281,15 @@ describe("PaymentsCapability verified payment regressions", () => {
     expect((await cap.reconcile(ATTEMPT, { action: "record_external", externalReference: "receipt" })).ok).toBe(false);
     expect(reconcile).not.toHaveBeenCalled();
     expect((await cap.reconcile(ATTEMPT, { action: "record_external", externalAmount: -500, externalReference: "refund", notes: "Completed externally", confirmation: { acknowledged: [], typed: "Aaron NFE" } })).ok).toBe(true);
-    expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({ externalAmount: -500, actorUserId: "user-1" }));
+    expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({ externalAmount: -500, actorUserId: "user-1", actorClientId: null }));
+  });
+  it("passes the client the person acts through to the reconcile write, for its payment event", async () => {
+    const clientId = "55555555-5555-4555-8555-555555555555";
+    const repo = baseRepo({ getAttempt: async () => attempt("needs_reconciliation") });
+    const reconcile = vi.spyOn(repo, "reconcileAttempt");
+    const cap = new PaymentsCapability(repo, { ...scope(), clientId }, providers(), () => true, p => p);
+    expect((await cap.reconcile(ATTEMPT, { action: "accept_exact" })).ok).toBe(true);
+    expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({ action: "accept_exact", actorUserId: "user-1", actorClientId: clientId }));
   });
 });
 
@@ -293,6 +301,19 @@ describe("PaymentsCapability reconcile", () => {
     const reconcileAttempt = vi.spyOn(repo, "reconcileAttempt");
     return { cap: new PaymentsCapability(repo, scope(), providers(), () => true, (p) => p), reconcileAttempt };
   };
+
+  it("names the first missing field of a completed adjustment, in the form's order", async () => {
+    const { cap, reconcileAttempt } = setup();
+    for (const [body, field] of [
+      [{ ...RECORD, externalAmount: undefined }, "externalAmount"],
+      [{ ...RECORD, externalAmount: undefined, externalReference: "" }, "externalAmount"],
+      [{ ...RECORD, externalReference: "  " }, "externalReference"],
+      [{ ...RECORD, notes: "" }, "notes"],
+    ] as const) {
+      expect(await cap.reconcile(ATTEMPT, body)).toMatchObject({ ok: false, status: 400, code: "payments_invalid_action", field });
+    }
+    expect(reconcileAttempt).not.toHaveBeenCalled();
+  });
 
   it("refuses a completed adjustment without the tenant's name typed, before writing", async () => {
     const { cap, reconcileAttempt } = setup();

@@ -112,7 +112,7 @@ its composer does not:
 | Composer | Authenticates and checks org access | Refuses a disabled plugin |
 |---|---|---|
 | `composeCommunityManagement`, `composeMetering` | yes (`authorizeOrganization`) | yes: `409`, or `503` when plugin state cannot be read |
-| `composeBilling` | yes | yes: `409` or `503` — except with `readOnly: true` |
+| `composeBilling` | yes | yes: `409`, or `503` when plugin state cannot be read |
 | `composePayments` | yes | new checkouts only, in the Payments capability (see "Payments" below) |
 | `composePaymentsPublic` | no — no user session; see below | new checkouts only, in the Payments capability |
 | `composeBillingReview` | no | no |
@@ -144,10 +144,10 @@ metering write or provider call, and `requireCommunityPlugin` in
 `src/lib/community-management/operations/shared.ts` before each community
 write. They read through their Supabase repository, which also uses
 `isPluginEnabledForOrg` and rejects when the state cannot be read, and refuse
-with the same `409` or `503` before anything is written or called. Billing's
-`previewBills` saves no bills and does not re-check, though preview mode can
-re-pin an empty draft period's tariff, so a route that calls it gates itself
-(see `readOnly` below). The capabilities' unit tests
+with the same `409` or `503` before anything is written or called. Every
+bill generation the billing capability runs writes, so each re-checks; the
+bill engine's preview runs only through `composeBillingReview`, whose route
+gates itself (below). The capabilities' unit tests
 check that each method in their `WRITES` / `GATED` tables re-checks before it
 acts; the tables are kept by hand, so a new gated method is covered only once
 it has a row there. `compose-fail-closed.test.ts` also writes through each
@@ -283,13 +283,23 @@ runs, after the release allowlist:
   that kind runs as; `client_id` with no kind was issued while the hook was
   off and is refused; a token with no `client_id` is a browser session's,
   sent from a script, and is refused too: ADR-008's amendment of 26 Nov
-  2026), and Supabase Auth must answer `GET /user` for it (`verifyBearer`
-  in `src/lib/runtime/bearer.ts`), so a revoked client is refused at once;
-  otherwise `401 unauthenticated`. When Auth does not answer within five
-  seconds, cannot be reached, or answers with an error of its own (a `5xx`
-  or `429`), the request is `503 auth_unavailable` instead, still refused,
+  2026); the token must be signed with ES256 by one of the project's
+  published keys (`/auth/v1/.well-known/jwks.json`, fetched at most every
+  ten minutes, so a key id not in that set is refused without fetching it
+  again) and not have expired; and Supabase Auth must answer `GET /user`
+  for it (`verifyBearer` in `src/lib/runtime/bearer.ts`), so a revoked
+  client is refused at once; otherwise `401 unauthenticated`. When the keys
+  cannot be fetched, or Auth does not answer within five seconds, cannot be
+  reached, or answers with an error of its own (a `5xx` or `429`), the
+  request is `503 auth_unavailable` instead, still refused,
   so the client can tell an outage from a dead token and try again rather
   than sign in again;
+- once the token is accepted, each request counts against its person and
+  client: past 120 in a minute (`CLIENT_REQUESTS_PER_WINDOW` in
+  `src/lib/runtime/client-limits.ts`), the request is `429 rate_limited`
+  with a `Retry-After` header. Requests later refused, such as an agent
+  client's outside its routes, count too. A browser session is never
+  counted;
 - an agent client may call only `AGENT_ROUTES`
   (`src/lib/runtime/agent-routes.ts`): `GET /api/gui/catalog` and
   `GET /api/gui/view`. Every other request, whatever its method, public
@@ -328,7 +338,11 @@ matches. Every other request gets the cookie client as before. Nothing else buil
 The client records who it acts for (`recordCaller`; `callerOf` reads it,
 and reads any client `createClient` did not make as a browser session).
 `openOrganizationScope` puts it on `mgmRequest.caller`, read from the
-client, never from the composer. The GUI host's routes open their request
+client, never from the composer. Audit rows record the client's id
+(`actor_client_id`): the database reads it from the token itself, and a
+write the service role makes for the person passes
+`clientIdOf(mgmRequest.caller)` (`docs/entity-model.md`, "Audit rows and the
+client"). The GUI host's routes open their request
 with `openHostRequest` (`src/lib/gui/host/server/http.ts`), which puts it
 on the host context (`HostContext.caller`) and refuses an agent client
 (`403 gui_agent_refused`) on every route but the two that opt in. There an
@@ -347,6 +361,42 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   `agent.test.ts` fails when one is bundled, so that what a marked view
   gives an agent beyond its model (its actions, attached and embedded
   views) is settled first.
+
+The host's own reads on these two routes run on the agent's client, whose
+token reaches the database as `mgm_agent` (`20261126160000`, CLAUDE.md):
+the person's role rows and the ids and names of their organizations, which
+the catalog and every organization view read before they ask the
+assistant's gate. The rows the host reads for a view's path (a
+community's, a microgrid's, an edge's, in `resolveSegments`) are not
+granted yet; they come with the first marked view whose path names one.
+`bearer-session.db.test.ts` sends a real agent token to the catalog and
+expects `409 assistant_disabled`.
+
+A view whose `cost` is `vendor` calls an outside system on every load, so
+the host counts a client's loads of one again, per person and client, at a
+lower limit: past 20 in a minute (`CLIENT_VENDOR_READS_PER_WINDOW`),
+`dispatchView` and `dispatchTenantView` answer `429 gui_rate_limited` with
+`Retry-After`, before the loader runs. For an organization's view, a load
+the plugin gate refuses is not counted, since the host asks the gate first.
+A tenant view's gate is asked inside its loader (`composeTenantApp`), so
+its loads are counted even when the tenant app is off. A browser session is
+never counted, since the GUI already refreshes a vendor view at most once a
+minute.
+
+Invitations have a limit of their own, whatever the caller: past 20
+invitation attempts in an hour per person who invites
+(`INVITATIONS_PER_WINDOW` in
+`src/lib/organization-directory/invite-limit.ts`), `POST /api/users/invite`
+answers `429 rate_limited` with `Retry-After`. Every attempt the inviter is
+allowed to make counts, whether or not it ends in an email. A resend
+(`POST /api/users/[id]/resend-invite`) also emails the invitation, so it
+counts in the same limit and answers the same `429`. It also keeps its own
+limit of 3 per invitee in 10 minutes.
+
+These limits count in memory, per process, like MGM's other limiters. On
+Vercel each function instance keeps its own count, so a client whose
+requests reach several instances gets more. They stop a runaway or looping
+client; they are not a quota.
 
 An operator client holds the person's access: nothing grants or refuses
 anything by that kind. For a new `/api` route:
@@ -756,10 +806,20 @@ and the shell's context, clock and remembered unit follow.
 
 ### Assistant reads
 
-An assistant reads an organization only through `readForAssistant`
-(`src/lib/gui/host/server/assistant-read.ts`, #133 A1-1, ADR-007 decisions 6
-to 8). It is an in-process function on a `HostContext`, not a route or a
-Cordis service, and it opens no scope and never uses the service role.
+`readForAssistant` (`src/lib/gui/host/server/assistant-read.ts`, #133 A1-1,
+ADR-007 decisions 6 to 8) is the in-process read interface for an assistant in
+the operator's own session. It is a function on a `HostContext`, not a route or
+a Cordis service, and it opens no scope and never uses the service role.
+
+It is not the only way a marked view reaches a model once agent clients exist
+(#328, #329): `GET /api/gui/view` serves an agent caller any view marked
+`agent: "read"` through `dispatchView`, after the assistant plugin's gate, with
+no `admit` check and without a list entry's `withhold` or `links`, which
+`readForAssistant` applies. While no assistant plugin is bundled that gate
+refuses every agent step, so nothing is reachable; the pull request that
+bundles it must apply the entries on that path too, or serve marked views only
+through this interface (`agent.test.ts` pins it). If an agent route is ever
+added to a view's loader without the gate, revisit this.
 
 - A view is read by its page href through `dispatchView`, only when it is
   marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`
@@ -939,21 +999,17 @@ mutation routes; a composer call alone does not prove its result is checked.
 
 A composer call counts as gating only if the composer refuses a disabled
 plugin before opening its scope (the table above; the test's `COMPOSERS` map
-is the list it checks against). `composeBillingReview` does not count, and
-neither does `composeBilling` called with `readOnly: true` (or with options
-the test cannot read statically): routes using them call `checkGate`/`gateRoute`
-themselves. A route that calls `previewBills` is one: preview can re-pin an
-empty draft period's tariff, so it is a billing write even though it saves no
-bills, and preview mode skips the capability's plugin check (the capability
-checks only for generation in write mode), so the route's gate is the only
-check on that path. Such a route composes first, so the composer settles
-organization access (`401`/`403`) before the gate's `409`/`503` can reveal
-whether billing is on; calls `checkGate` inside the `try` whose `finally`
-disposes the scope; and answers `404` unless the gate resolved the target to
-the organization the scope was authorized for. `POST
-/api/billing/regenerate-preview` was the worked example until it was removed
-with nothing left calling it (#201's Deletes); no route passes `readOnly`
-today.
+is the list it checks against). No composer takes an option that skips that
+check; `composeBilling`'s `readOnly` did, and went once nothing passed it
+(#287), with `BillingCapability.previewBills`, the one generation that skipped
+the capability's re-check. `composeBillingReview` does not count, so a route
+using it calls `checkGate`/`gateRoute` itself. `POST /api/billing-review/preview`
+is one: preview can re-pin an empty draft period's tariff, so it is a billing
+write even though it saves no bills, and its gate is the only plugin check on
+that path. It asks the gate for the period before it composes, and answers
+`404` unless the gate resolved the period to an organization. If a composer
+gains an option that skips its plugin check, `route-surface.test.ts` must stop
+counting a call that passes it, and the route must gate itself.
 
 ### Payments
 

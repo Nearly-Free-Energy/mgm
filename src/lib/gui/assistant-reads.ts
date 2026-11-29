@@ -83,12 +83,19 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    * `timezoneNotice` in the ext, withheld below, and through the
    * `metering.set-timezone` link, which `links` leaves out.
    *
-   * This mark serves only the in-process read interface
-   * (src/lib/gui/host/server/assistant-read.ts), which reads in the
-   * operator's own session as `authenticated`. ADR-008 decisions 7 and 8,
-   * as PR #315 words them, tie the agent role's conditions to serving the
-   * view to an agent client, not to the mark. So the pull request that
-   * first serves this view to an agent client must also: have a definer
+   * The in-process read interface
+   * (src/lib/gui/host/server/assistant-read.ts) applies this entry, and
+   * reads in the operator's own session as `authenticated`. The mark also
+   * makes the view servable to an agent client through GET /api/gui/view
+   * (dispatchView, #328), which applies none of the entry's `withhold` or
+   * `links` and loads the view as the agent role; it is closed only while
+   * assistantGate refuses every agent step because no assistant plugin is
+   * bundled (agent.test.ts pins that). ADR-008 decisions 7 and 8, as PR
+   * #315 words them, tie the agent role's conditions to serving the view to
+   * an agent client, not to the mark. So the pull request that bundles the
+   * assistant plugin, or otherwise first serves this view to an agent
+   * client, must also: apply `withhold.ext` and `links` on that path, or
+   * serve the view only through the read interface; have a definer
    * function return the house-meter ids in force for the microgrid and day
    * (checking user_can_access_microgrid for the caller), or have the view
    * say by name that house figures are not available to an assistant;
