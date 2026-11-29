@@ -100,11 +100,21 @@ const ACTION_IDS = [
   "org.update-organization",
   "org.update-profile",
   "payments.accept-receipts",
+  "payments.clear-community-account",
   "payments.record-adjustment",
   "payments.refresh-attempt",
+  "payments.save-merchant-account",
+  "payments.set-community-account",
 ];
 /** Payments actions whose routes take them while Payments is off (whilePluginOff: "enabled"). */
-const KEPT_WHILE_PAYMENTS_OFF = ["payments.accept-receipts", "payments.record-adjustment", "payments.refresh-attempt"];
+const KEPT_WHILE_PAYMENTS_OFF = [
+  "payments.accept-receipts",
+  "payments.clear-community-account",
+  "payments.record-adjustment",
+  "payments.refresh-attempt",
+  "payments.save-merchant-account",
+  "payments.set-community-account",
+];
 
 let manager: TestUser;
 let tenantUser: TestUser;
