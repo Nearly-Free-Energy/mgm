@@ -1782,6 +1782,27 @@ desc("20261126210000_operation_result.sql", { timeout: 180_000 }, () => {
     expect(evidenceCount(old)).toBe(0);
   });
 
+  it("the row bound is 200 and not 201: a total that lands on 201 stops the pass before that operation", async () => {
+    // 33 operations of six rows are 198; the next holds three rows, which would make 201.
+    const first = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 33, daysAgo: 120, status: "failed", failureCode: "no_successful_read", evidence: 5 });
+    const [last] = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 1, daysAgo: 119, status: "failed", failureCode: "no_successful_read", evidence: 2 });
+    await createOp();
+    expect(survivors(first)).toEqual([]);
+    expect(survivors([last])).toHaveLength(1);
+    expect(evidenceCount([last])).toBe(2);
+    // One row fewer fits: the same shape with a two-row last operation makes exactly 200.
+    await createOp();
+    expect(survivors([last])).toEqual([]);
+    const exact = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 33, daysAgo: 120, status: "failed", failureCode: "no_successful_read", evidence: 5 });
+    const [fits] = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 1, daysAgo: 119, status: "failed", failureCode: "no_successful_read", evidence: 1 });
+    const [after] = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 1, daysAgo: 118, status: "failed", failureCode: "no_successful_read", evidence: 0 });
+    await createOp();
+    expect(survivors(exact)).toEqual([]);
+    expect(survivors([fits])).toEqual([]);
+    // 198 + 2 = 200 is allowed, and the pass stops there: the next would be 201.
+    expect(survivors([after])).toHaveLength(1);
+  });
+
   it("the row bound counts an operation's evidence, so fewer than 50 are deleted when each holds more than three", async () => {
     // Four evidence rows each is five rows: 40 operations are exactly 200 rows.
     const old = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 45, daysAgo: 120, status: "cancelled", evidence: 4 });
@@ -1995,27 +2016,94 @@ desc("20261126210000_operation_result.sql", { timeout: 180_000 }, () => {
     createdSinceCleanup += 5;
   });
 
-  it("the ten are counted after the pass, so a microgrid full of expired operations takes a new one", async () => {
-    const stale = seedOperations({ microgridId: F.mgLimit, orgId: F.orgA, count: 10, daysAgo: 91, status: "running" });
-    const { error } = await createRaw(managerA.client, { microgridId: F.mgLimit });
-    expect(error).toBeNull();
+  it("the ten count only operations younger than 90 days, so expired ones hold no place, even more than a pass reaches", async () => {
+    // Ten created just under 90 days ago hold their places; the same ten just over do not.
+    const young = seedOperations({ microgridId: F.mgLimit, orgId: F.orgA, count: 10, daysAgo: 90, extraMinutes: -30, status: "running" });
+    expectRefusal((await createRaw(managerA.client, { microgridId: F.mgLimit })).error, "55000", "operation_running_limit");
+    expect(survivors(young).every((r) => r.status === "running")).toBe(true);
+    purgeOperations();
+    const stale = seedOperations({ microgridId: F.mgLimit, orgId: F.orgA, count: 10, daysAgo: 90, extraMinutes: 30, status: "running" });
+    expect((await createRaw(managerA.client, { microgridId: F.mgLimit })).error).toBeNull();
     expect(survivors(stale).every((r) => r.failure_code === "expired")).toBe(true);
-    createdSinceCleanup += 1;
+    // 60 expired are more than one pass ends (50): the microgrid still takes a new operation.
+    purgeOperations();
+    const many = seedOperations({ microgridId: F.mgLimit, orgId: F.orgA, count: 60, daysAgo: 91, status: "running" });
+    expect((await createRaw(managerA.client, { microgridId: F.mgLimit })).error).toBeNull();
+    expect(survivors(many).filter((r) => r.status === "running")).toHaveLength(10);
+    createdSinceCleanup += 2;
   });
 
-  it("a refused create rolls its own pass back, and what was eligible waits for a create that is accepted", async () => {
-    // Ten running operations that are young on this microgrid, and eligible rows elsewhere.
-    seedOperations({ microgridId: F.mgLimit, orgId: F.orgA, count: 10, daysAgo: 1, status: "running" });
+  /**
+   * Calls fn_operation_create as `userId` inside one transaction, expects the
+   * refusal `code`, and fails when the refused call had assigned the
+   * transaction an id: every write, a rolled-back one included, assigns one,
+   * and a call that only reads and takes locks does not.
+   */
+  function refusalWritesNothing(userId: string, microgridId: string, code: string): void {
+    expect(UUID_RE.test(userId) && UUID_RE.test(microgridId)).toBe(true);
+    ownerRun(`DO $probe$
+      BEGIN
+        PERFORM set_config('request.jwt.claims', '{"sub":"${userId}","role":"authenticated"}', true);
+        PERFORM set_config('role', 'authenticated', true);
+        BEGIN
+          PERFORM public.fn_operation_create('${microgridId}', DATE '${DATE}', '${KAMPALA}', 'microgrid');
+          RAISE EXCEPTION 'probe: the create was not refused';
+        EXCEPTION WHEN OTHERS THEN
+          IF SQLERRM NOT LIKE '${code}%' THEN RAISE EXCEPTION 'probe: refused with %', SQLERRM; END IF;
+        END;
+        IF pg_current_xact_id_if_assigned() IS NOT NULL THEN
+          RAISE EXCEPTION 'probe: the refused create wrote';
+        END IF;
+      END $probe$`);
+  }
+
+  it("a create refused at the running limit writes nothing, so a loop of them costs no pass and no dead rows", async () => {
+    // Ten running operations that are young on this microgrid, and eligible rows elsewhere
+    // that a pass would write to.
+    const young = seedOperations({ microgridId: F.mgLimit, orgId: F.orgA, count: 10, daysAgo: 1, status: "running" });
     const old = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 3, daysAgo: 120, status: "completed", evidence: 1 });
     const stale = seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 3, daysAgo: 91, status: "running" });
+    refusalWritesNothing(managerA.userId, F.mgLimit, "operation_running_limit");
     expectRefusal((await createRaw(managerA.client, { microgridId: F.mgLimit })).error, "55000", "operation_running_limit");
+    expect(survivors(young).every((r) => r.status === "running")).toBe(true);
     expect(survivors(old)).toHaveLength(3);
     expect(survivors(stale).every((r) => r.status === "running")).toBe(true);
-    // A create on another microgrid runs the pass.
+    // A create that is accepted runs the pass.
     expect((await createRaw(managerA.client, { microgridId: F.mgBeside })).error).toBeNull();
     createdSinceCleanup += 1;
     expect(survivors(old)).toEqual([]);
     expect(survivors(stale).every((r) => r.status === "failed")).toBe(true);
+  });
+
+  it("the refusals that come before the bound write nothing either", async () => {
+    seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 3, daysAgo: 120, status: "completed", evidence: 1 });
+    seedOperations({ microgridId: F.mgSeedA, orgId: F.orgA, count: 3, daysAgo: 91, status: "running" });
+    refusalWritesNothing(managerB.userId, F.mgA, "operations_forbidden");
+    refusalWritesNothing(managerA.userId, "0c5f0000-0000-4000-8002-0000000000ff", "operations_forbidden");
+  });
+
+  it("the pass's two candidate queries use the partial indexes made for them", () => {
+    const defs = ownerRows<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'operations' AND indexname IN ('operations_expiry_idx', 'operations_retention_idx') ORDER BY indexname`,
+    );
+    expect(defs).toHaveLength(2);
+    expect(defs[0].indexdef).toContain("(created_at, id) WHERE (status = 'running'::operation_status)");
+    expect(defs[1].indexdef).toContain("(ended_at, id) WHERE (status <> 'running'::operation_status)");
+    // The planner may use each for the query shape the function runs and its order: with
+    // sequential scans, bitmap scans and explicit sorts off, the plan names the index (the
+    // tables here are too small for the planner to prefer one on cost).
+    const planUses = (index: string, query: string) =>
+      ownerRun(`DO $plan$
+        DECLARE r text; plan text := '';
+        BEGIN
+          SET LOCAL enable_seqscan = off;
+          SET LOCAL enable_bitmapscan = off;
+          SET LOCAL enable_sort = off;
+          FOR r IN EXECUTE '${query.replace(/'/g, "''")}' LOOP plan := plan || r || E'\\n'; END LOOP;
+          IF plan NOT LIKE '%${index}%' THEN RAISE EXCEPTION 'plan does not use ${index}: %', plan; END IF;
+        END $plan$`);
+    planUses("operations_expiry_idx", `EXPLAIN SELECT o.id FROM operations o WHERE o.status = 'running' AND o.created_at <= now() - interval '90 days' ORDER BY o.created_at, o.id LIMIT 50 FOR UPDATE OF o SKIP LOCKED`);
+    planUses("operations_retention_idx", `EXPLAIN SELECT o.id, o.ended_at FROM operations o WHERE o.status <> 'running' AND o.ended_at <= now() - interval '90 days' ORDER BY o.ended_at, o.id LIMIT 50 FOR UPDATE OF o SKIP LOCKED`);
   });
 
   // The count is under a lock on the microgrid, so two creates for the last

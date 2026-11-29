@@ -10,7 +10,8 @@
 --     citations with (fn_operation_pointer_target). It re-issues
 --     fn_operation_create with the retention pass, a floor on the window's
 --     date and a bound on running operations per microgrid (item 9).
---     No table, column, type, policy or table privilege changes, and the
+--     It adds two partial indexes the retention pass reads (item 9d). No
+--     table, column, type, policy or table privilege changes, and the
 --     three guard triggers are not touched: they already allow exactly what
 --     the new writes do (running to completed with a result, and running to
 --     failed with 'expired' and no actor, both a status change out of
@@ -160,7 +161,22 @@
 --     holding the advisory lock refuses a waiting result with 55P03 (try
 --     again) instead of holding up every organization's writers. The function
 --     reads every organization's sizes and returns nothing about them beyond
---     the one code.
+--     the one code. The budget is the installation's, as § 8 sets it, and the
+--     only thing that frees counted bytes is retention, which starts 90 days
+--     after an operation ends: one organization's managers can therefore
+--     fill it, with operations they create, read and cancel (a cancelled
+--     operation keeps its evidence), and until retention frees it every
+--     organization's capture fails its operation and every result is refused
+--     with evidence_budget_full. This is accepted for the pilot, whose
+--     managers are staff of the one operator, and the running bound of
+--     item 9b limits how fast it can be filled, not how much. It is wrong
+--     when an installation serves organizations whose managers are not
+--     trusted with each other's capacity: then give each organization a
+--     share of the budget (counted by org_id, in this function and in
+--     capture, in a new migration), or free an operation's evidence when it
+--     is cancelled; either is a change to § 8 and to O3's "a condition that
+--     clears as retention deletes", which is why it is not made here. Open
+--     for the code owners.
 --
 --  8. The citations (§ 5), after the caps so a request's work is bounded by
 --     what the caps allow: every citation names an evidence record of this
@@ -206,47 +222,55 @@
 --          day. Reviewer's call: investigation-evidence.md says nothing about
 --          a floor, and the first suggestion was the creation day.
 --       b. The bound on running operations. A microgrid holds at most 10
---          running operations; a create for an 11th is refused with
---          operation_running_limit (55000). Create has no request key at @1
---          (ADR-007; investigation-evidence.md E4 gives a key only to a
---          capture), so a retried create makes a second running operation,
---          and a person who retries, or a loop that does, leaves each one
---          running until it is cancelled or expires (O4). The bound stops
---          that run: ten is room for a person working through a week of days
---          in several tabs and a few orphaned retries, and well under what
---          would matter to the budget (§ 8's worst case is about 146 KiB an
---          operation). It is chosen, not derived; raise or lower it here in a
---          new migration. It counts under a transaction-level advisory lock
---          on the microgrid (hashtextextended('mgm.operation_running:' ||
---          microgrid id, 0)), taken after every refusal that needs no count
---          and before the pass and the count, and held to the end of the
---          transaction, so two creates for one microgrid cannot together
+--          running operations that were created less than 90 days ago; a
+--          create for an 11th is refused with operation_running_limit
+--          (55000). Create has no request key at @1 (ADR-007;
+--          investigation-evidence.md E4 gives a key only to a capture), so a
+--          retried create makes a second running operation, and a person who
+--          retries, or a loop that does, leaves each one running until it is
+--          cancelled or expires (O4). The bound stops that run: ten is room
+--          for a person working through a week of days in several tabs and a
+--          few orphaned retries, and well under what would matter to the
+--          budget (§ 8's worst case is about 146 KiB an operation). It is
+--          chosen, not derived; raise or lower it here in a new migration.
+--          Only operations younger than the retention period count, the
+--          complement of what the pass ends as expired (created at or before
+--          now() - 90 days, both read at the transaction's now()): an
+--          operation the pass would end does not hold a place, so a
+--          microgrid never waits for a pass to reach its old ones, and the
+--          count needs no pass before it. It is made first, after every
+--          refusal that needs no count and under a transaction-level
+--          advisory lock on the microgrid (hashtextextended
+--          ('mgm.operation_running:' || microgrid id, 0)), held to the end of
+--          the transaction, so two creates for one microgrid cannot together
 --          pass it; creates for other microgrids do not wait for each other.
---          The count is after the retention pass, so an operation the pass
---          ends as expired no longer counts. A refused create raises and so
---          rolls its own pass back: a microgrid whose running operations are
---          expired ones the pass did not reach (more than 50 older than 90
---          days, installation-wide) is refused until a later create ends
---          them, or until someone cancels them (transition): revisit if an
---          installation comes to hold that many abandoned operations. The
---          function sets no lock_timeout of its own, as it did not before: only
---          creates for the same microgrid wait on this lock, so a stalled one
---          does not hold up other microgrids' creates, and a waiter is bounded
---          by the statement timeout of the API roles (revisit if that stops
---          being so). Lock order against the other writers: this lock is
---          taken before any row lock, but the pass takes its rows SKIP LOCKED
---          and so never waits for one, and no other function takes this lock,
---          so no cycle can form. The budget lock is not taken here: a
---          deletion only lowers the counted bytes.
+--          A create the bound refuses therefore does one indexed count and
+--          writes nothing, not even a pass that its own raise would roll
+--          back: a caller who holds ten running operations and calls create
+--          in a loop costs the database what any other cheap refusal costs
+--          (operation_result.test.ts pins that the refusal assigns no
+--          transaction id). An operation older than the period that still
+--          runs, because a pass ends at most 50 a create, is outside the
+--          bound until a later create's pass ends it. The function sets
+--          no lock_timeout of its own, as it did not before: only creates for
+--          the same microgrid wait on this lock, so a stalled one does not
+--          hold up other microgrids' creates, and a waiter is bounded by the
+--          statement timeout of the API roles (revisit if that stops being
+--          so). Lock order against the other writers: this lock is taken
+--          before any row lock, but the pass takes its rows SKIP LOCKED and
+--          so never waits for one, and no other function takes this lock, so
+--          no cycle can form. The budget lock is not taken here: a deletion
+--          only lowers the counted bytes.
 --       c. The retention pass (investigation-evidence.md § 8, E1, O4), run
---          after the lock and before the count, on every create that gets so
---          far, so a caller who is refused (no access, the plugin off, a bad
---          argument) pays for no pass. That order is a cost and not a
---          property of the data: every refusal raises, which rolls back
---          whatever a pass had done, so a pass placed before a check would
---          leave the same rows (a refused create changes nothing, which
---          operation_result.test.ts pins). It runs across all organizations, as the
---          definer, and is the one write that skips the caller-access and
+--          after the bound's count and before the insert, on every create
+--          that gets so far, so a caller who is refused (no access, the
+--          plugin off, a bad argument, the day, the bound) pays for no
+--          pass. That order is a cost and not a property of the data: every
+--          refusal raises, which rolls back whatever a pass had done, so a
+--          pass placed before a check would leave the same rows, and would
+--          cost a refused caller about what the pass writes (a refused
+--          create changes nothing, which operation_result.test.ts pins). It
+--          runs across all organizations, as the definer, and is the one write that skips the caller-access and
 --          state checks: it touches operations the caller may not read,
 --          records no actor (ended_by stays NULL, as 'expired' requires), and
 --          returns nothing about what it changed (no count, no notice; the
@@ -276,14 +300,31 @@
 --          that holds an operation, never locks more rows than it may change,
 --          and takes no lock that could be waited on in the other direction.
 --          An operation another transaction holds is left for a later pass. A
---          pass that finds nothing eligible costs two scans of operations; no
---          index serves them, because the table holds a few thousand rows at
---          the budget's scale: revisit if the bound is raised by orders of
---          magnitude. A pass runs inside the creating transaction, so it
---          commits with the creation and is rolled back with a refused one: 90
---          days is a minimum, not a maximum (investigation-evidence.md § 8),
---          and the document's backlog reasoning (cleared over several
---          creations) stands.
+--          pass runs inside the creating transaction, so it commits with the
+--          creation; the only refusal after it is the insert's own, which
+--          raises for no reason a caller can cause. 90 days is a minimum, not
+--          a maximum (investigation-evidence.md § 8), and the document's
+--          backlog reasoning (cleared over several creations) stands.
+--       d. Two partial indexes serve the pass's two candidate queries, so a
+--          pass costs a short index range and not a scan of every
+--          organization's operations: operations_expiry_idx on (created_at,
+--          id) where status = 'running', and operations_retention_idx on
+--          (ended_at, id) where status <> 'running'. They are needed because
+--          the budget does not bound the table: it counts evidence and result
+--          sizes, so an operation holding no evidence (created and cancelled)
+--          costs the budget nothing and stays 90 days, and the number of such
+--          rows is bounded by nothing but how fast the API roles can create
+--          them (the running bound limits running operations only). Without
+--          them one organization's rows would slow every organization's
+--          create, linearly, to the API roles' statement timeout. The
+--          predicates are the pass's own and must stay the same text as its
+--          queries or the planner cannot use them; operation_result.test.ts
+--          reads the plan. A quota on ended operations per microgrid or
+--          organization would bound the table itself; none is set, since § 8
+--          sets none and a bound that refuses an operator's work for 90 days
+--          is a product decision. Open for the code owners; revisit if an
+--          organization's managers are not trusted with each other's
+--          capacity (item 7).
 --
 -- 10. A deleted operation leaves no record, as in 20261126190000 item 13; the
 --     retention pass writes no audit row and no notice. The pass skips
@@ -305,6 +346,8 @@
 --       DROP FUNCTION IF EXISTS public.fn_operation_result_shape_error(JSONB);
 --       DROP FUNCTION IF EXISTS public.fn_operation_result_cites_ok(JSONB, BOOLEAN);
 --       DROP FUNCTION IF EXISTS public.fn_operation_pointer_target(JSONB, TEXT);
+--       DROP INDEX IF EXISTS public.operations_expiry_idx;
+--       DROP INDEX IF EXISTS public.operations_retention_idx;
 --     and re-run the fn_operation_create definition of 20261126190000.
 --
 -- Idempotent: CREATE OR REPLACE throughout, so a re-run converges on the same
@@ -743,10 +786,19 @@ ALTER FUNCTION public.fn_operation_result(UUID, JSONB) OWNER TO postgres;
 REVOKE EXECUTE ON FUNCTION public.fn_operation_result(UUID, JSONB) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.fn_operation_result(UUID, JSONB) TO authenticated;
 
+-- ── The retention pass's indexes ────────────────────────────────────────
+-- Header item 9d. Plain CREATE INDEX: the table is small at this release and a
+-- migration runs in a transaction.
+
+CREATE INDEX IF NOT EXISTS operations_expiry_idx
+  ON public.operations (created_at, id) WHERE status = 'running';
+CREATE INDEX IF NOT EXISTS operations_retention_idx
+  ON public.operations (ended_at, id) WHERE status <> 'running';
+
 -- ── fn_operation_create ─────────────────────────────────────────────────
 -- 20261126190000's function with its checks and their order, plus, in this
--- order after them: the floor on the date, the per-microgrid lock, the
--- retention pass, the bound on running operations (header item 9).
+-- order after them: the floor on the date, the per-microgrid lock, the bound
+-- on running operations, then the retention pass (header item 9).
 
 CREATE OR REPLACE FUNCTION public.fn_operation_create(
   _microgrid_id UUID,
@@ -845,6 +897,20 @@ BEGIN
   -- before anything that reads or changes how many it holds.
   PERFORM pg_advisory_xact_lock(hashtextextended('mgm.operation_running:' || _microgrid_id::text, 0));
 
+  -- Header item 9b: the bound, counted before the pass so that a create it
+  -- refuses writes nothing. An operation the pass would end as expired
+  -- (created at or before now() - c_keep) holds no place.
+  SELECT count(*)::integer INTO v_running
+    FROM operations o
+   WHERE o.microgrid_id = _microgrid_id
+     AND o.status = 'running'
+     AND o.created_at > now() - c_keep;
+
+  IF v_running >= c_max_running THEN
+    RAISE EXCEPTION 'operation_running_limit: the microgrid already has % running investigations', c_max_running
+      USING ERRCODE = '55000', DETAIL = 'operation_running_limit';
+  END IF;
+
   -- Header item 9c: the retention pass. No access or state check, no actor,
   -- no answer: it touches operations the caller may not read and the
   -- function returns the new operation alone. SKIP LOCKED, so it never waits
@@ -889,18 +955,6 @@ BEGIN
    USING sized s
    WHERE o.id = s.id
      AND s.rows_so_far <= c_max_rows;
-
-  -- Header item 9b: after the pass, so an operation it has just ended does
-  -- not count.
-  SELECT count(*)::integer INTO v_running
-    FROM operations o
-   WHERE o.microgrid_id = _microgrid_id
-     AND o.status = 'running';
-
-  IF v_running >= c_max_running THEN
-    RAISE EXCEPTION 'operation_running_limit: the microgrid already has % running investigations', c_max_running
-      USING ERRCODE = '55000', DETAIL = 'operation_running_limit';
-  END IF;
 
   INSERT INTO operations (microgrid_id, org_id, window_date, window_tz, window_zone, created_by)
   VALUES (_microgrid_id, v_org, _window_date, _window_tz, _window_zone, v_uid)
