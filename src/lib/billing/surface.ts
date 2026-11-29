@@ -331,9 +331,8 @@ export const BILLING_SURFACE: Contribution = {
   // PUT replaces the whole row, so saving would clear both stored dates. If
   // the host's prepare comes to supply starting values, or the route stops
   // replacing the row, revisit.
-  // Every action here but the invoice logo upload is repeat "safe":
-  // src/lib/gui/__tests__/repeat.db.test.ts sends each twice to its route. If
-  // it fails for one, that one is not safe.
+  // Every action here is repeat "safe": src/lib/gui/__tests__/repeat.db.test.ts
+  // sends each twice to its route. If it fails for one, that one is not safe.
   actions: [
     // Human-only, as no assistant proposes a period yet (#201).
     // `targeted: false`: offered only by billing.periods, which the host now
@@ -590,22 +589,16 @@ export const BILLING_SURFACE: Contribution = {
     // The invoice logo, an image sent as a file (ADR-006 decision 12): the
     // route takes multipart/form-data with the image alone, and the host
     // checks its type and size against INVOICE_LOGO_FILE before it sends.
-    // Repeat "unsafe": each send stores a new object under a new name, and
-    // telling an identical upload apart would mean hashing and listing the
-    // community's objects; REPEAT_KEY_PENDING names #259 for its key.
-    // `targeted: false`: the upload only stores the image and answers its
-    // storage path, which the invoice settings form then saves as the logo
-    // (PATCH /api/communities/[id]/invoice-config, not an action yet).
-    // Appended to another plugin's view of a community it would store an
-    // image nothing uses. `targeted: false` does not keep it off the host's
-    // send path, though: prepareAction serves any registered action by id,
-    // and invoke keeps only a success's message, href and signals, so a send
-    // through the host stores an image and drops its path. Until the invoice
-    // settings can take the path, the route's answer carries a `message`
-    // saying the image is stored but is not the logo. Such an upload is an
-    // object nothing points at and nothing removes, accepted until then
-    // (ADR-006 decision 12). If the invoice settings become an action that
-    // can take the path, revisit.
+    // The route stores the image and makes it the community's logo in its
+    // invoice settings (Aaron's decision on #310, 29 Nov), so a send from
+    // the host or the CLI does the whole job.
+    // Repeat "safe": the object is named by the SHA-256 of its bytes, so a
+    // second identical send finds it stored and the logo already set, and
+    // writes nothing (repeat.db.test.ts sends it twice). If the route comes
+    // to name objects any other way, it is not safe.
+    // `targeted: false`: offered only where a loader links it. Appending it
+    // to another plugin's view of a community is a choice about that view,
+    // not made here; to offer it there, drop this.
     {
       id: "billing.upload-invoice-logo",
       title: "Upload invoice logo",
@@ -619,7 +612,7 @@ export const BILLING_SURFACE: Contribution = {
       risk: "write",
       confirm: "none",
       humanOnly: true,
-      repeat: "unsafe",
+      repeat: "safe",
       targeted: false,
     },
   ],

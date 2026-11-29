@@ -231,14 +231,18 @@ export function InvoiceShell({
     setState((s) => ({ ...s, [key]: value }));
   }
 
+  // The upload route has already saved the path as the logo (#310); staging
+  // it here keeps the form in step, so a later save sends the same path
+  // rather than clearing it.
   function handleLogoUploaded(result: LogoUploadResult) {
     setState((s) => ({ ...s, logo_storage_path: result.logo_storage_path }));
     setSignedThumbnailUrl(result.signed_thumbnail_url || null);
   }
 
   function handleLogoRemove() {
-    // Clear the form-state path; the storage object is intentionally left
-    // orphaned for MVP (architect R6 cleanup is a future ticket).
+    // Clear the form-state path, which takes effect when the form is saved;
+    // the storage object is intentionally left orphaned for MVP (architect
+    // R6 cleanup is a future ticket).
     setState((s) => ({ ...s, logo_storage_path: null }));
     setSignedThumbnailUrl(null);
   }

@@ -368,20 +368,19 @@ read a stored credential, or to send data to another origin.
      nothing reads it into a string.
    - The OpenAPI document describes such a route's body as
      `multipart/form-data`, with the field's media types and size.
-   - The first is `billing.upload-invoice-logo`. Each upload stores a new
-     object, so it is repeat `"unsafe"` and listed in `REPEAT_KEY_PENDING`
-     under #259, where repeat keys are being built.
-   - The upload only stores the image. The logo is set by saving the
-     invoice settings with the stored path, and that save
-     (`PATCH /api/communities/[id]/invoice-config`) is not an action yet.
-     Until it is, an upload sent through the host or the catalog stores an
-     image nothing points at, and nothing removes it. The invoice settings
-     page does the same today when a person uploads and then leaves without
-     saving. We accept these unused objects until the invoice settings are
-     described on #310. The route's answer says the image is stored but is
-     not the logo yet, since the host shows only a success's message. Once
-     the save is an action, revisit the message and whether unused uploads
-     need cleaning up.
+   - The first is `billing.upload-invoice-logo`. Its route stores the image
+     and makes it the community's logo in the invoice settings
+     (`invoice_config.branding.logo_storage_path`) in the same request,
+     leaving the other settings as they were (Aaron's decision on #310,
+     29 Nov), so a send from the host or the CLI does the whole job and
+     its answer, which is all the host shows, says the logo is set.
+   - It is repeat `"safe"`: the route names the object by the SHA-256 of
+     its bytes, so a second identical send finds it stored and the logo
+     already set, and writes nothing. `repeat.db.test.ts` sends a file
+     action's case as multipart and reads the community's stored objects
+     as well as its rows. A different image is a new object; the one it
+     replaces stays stored, as it does when the settings page removes a
+     logo, since nothing cleans up unused objects yet.
 
 ## Consequences
 

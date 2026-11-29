@@ -2505,7 +2505,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
-            "repeat": "unsafe"
+            "repeat": "safe"
           }
         ]
       }

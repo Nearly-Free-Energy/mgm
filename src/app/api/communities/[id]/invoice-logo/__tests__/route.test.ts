@@ -2,14 +2,19 @@
  * POST /api/communities/[id]/invoice-logo — unit tests (#204 / PDF2 AC-7).
  *
  * Mocks Supabase + service-role storage + auth. Covers:
- *   (1) Happy path → 200, returns logo_storage_path + signed_thumbnail_url
+ *   (1) Happy path → 200, returns logo_storage_path + signed_thumbnail_url,
+ *       and sets the path as the community's logo (#310)
  *   (2) Oversized file (>2 MB server cap) → 400
  *   (3) Wrong MIME → 400
  *   (4) Missing `file` field → 400
  *   (5) Cross-org → 403, NO upload attempted
  *   (6) RLS-hidden / missing community → 404
  *   (7) Malformed UUID → 400
- *   (8) Storage path uses {community.id}/{timestamp}-{uuid}.{ext} shape
+ *   (8) Storage path uses {community.id}/{sha256}.{ext} shape
+ * and, since the upload also sets the logo (Aaron's decision on #310, 29 Nov),
+ * how it writes invoice_config: the other keys kept, nothing written when the
+ * image is already the logo or already stored, and a compare-and-set that
+ * reads again when the settings changed in between.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -33,10 +38,18 @@ vi.mock("@/lib/auth/access", () => ({
   currentUserCanAccessOrg: async () => canAccessOrgReturn,
 }));
 
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+
 let communitySelectResp: { data: unknown; error: unknown } = {
   data: { id: COMMUNITY_ID, org_id: ORG_ID },
   error: null,
 };
+/** What each read of invoice_config answers, in turn; the last repeats. */
+let configReads: unknown[] = [{}];
+let configReadCount = 0;
+/** What each compare-and-set update answers, in turn; the last repeats. */
+let updateResults: { data: unknown; error: unknown }[] = [{ data: [{ id: COMMUNITY_ID }], error: null }];
+const updateMock = vi.fn();
 
 const mockFrom = vi.fn();
 vi.mock("@/lib/supabase/server", () => ({
@@ -44,8 +57,10 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 const uploadMock = vi.fn();
+const existsMock = vi.fn();
 const createSignedUrlMock = vi.fn();
 const storageFromMock = vi.fn(() => ({
+  exists: existsMock,
   upload: uploadMock,
   createSignedUrl: createSignedUrlMock,
 }));
@@ -86,15 +101,34 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
       data: { id: COMMUNITY_ID, org_id: ORG_ID },
       error: null,
     };
+    configReads = [{}];
+    configReadCount = 0;
+    updateResults = [{ data: [{ id: COMMUNITY_ID }], error: null }];
+    let updateCount = 0;
 
     mockFrom.mockImplementation(() => ({
-      select: () => ({
+      select: (columns: string) => ({
         eq: () => ({
-          maybeSingle: () => Promise.resolve(communitySelectResp),
+          maybeSingle: () => {
+            if (columns !== "invoice_config") return Promise.resolve(communitySelectResp);
+            const config = configReads[Math.min(configReadCount++, configReads.length - 1)];
+            return Promise.resolve({ data: { invoice_config: config }, error: null });
+          },
+        }),
+      }),
+      update: (values: unknown) => ({
+        eq: (_c1: string, id: unknown) => ({
+          eq: (column: string, expected: unknown) => ({
+            select: () => {
+              updateMock(values, { id, [column]: expected });
+              return Promise.resolve(updateResults[Math.min(updateCount++, updateResults.length - 1)]);
+            },
+          }),
         }),
       }),
     }));
 
+    existsMock.mockResolvedValue({ data: false, error: null });
     uploadMock.mockResolvedValue({
       data: { path: `${COMMUNITY_ID}/file.png` },
       error: null,
@@ -119,12 +153,13 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     const body = await res.json();
     expect(body.logo_storage_path).toBeTypeOf("string");
     expect(body.logo_storage_path).toMatch(
-      new RegExp(`^${COMMUNITY_ID}/\\d+-[0-9a-f-]+\\.png$`),
+      new RegExp(`^${COMMUNITY_ID}/[0-9a-f]{64}\\.png$`),
     );
     expect(body.signed_thumbnail_url).toBe(
       "https://storage.example.com/signed-thumb-url",
     );
     expect(uploadMock).toHaveBeenCalledTimes(1);
+    expect(body.message).toBe("The invoice logo is set.");
   });
 
   it("(2) oversized file (>2 MB) → 400", async () => {
@@ -222,7 +257,7 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     expect(res.status).toBe(400);
   });
 
-  it("(8) storage path follows {community}/{timestamp}-{uuid}.{ext} shape", async () => {
+  it("(8) storage path follows {community}/{sha256}.{ext} shape", async () => {
     const fd = new FormData();
     fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
 
@@ -235,14 +270,19 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     const storagePath = uploadCall[0] as string;
     expect(storagePath.startsWith(`${COMMUNITY_ID}/`)).toBe(true);
     expect(storagePath).toMatch(
-      new RegExp(`^${COMMUNITY_ID}/\\d+-[0-9a-f-]+\\.png$`),
+      new RegExp(`^${COMMUNITY_ID}/[0-9a-f]{64}\\.png$`),
     );
   });
 
-  // Added with the billing.upload-invoice-logo action (#310): the GUI host
-  // shows only a success's message, so the answer says the image is not the
-  // logo until the invoice settings are saved with its path.
-  it("says in its success answer that the stored image is not the logo yet", async () => {
+  // The upload also sets the logo (Aaron's decision on #310, 29 Nov).
+  it("sets the stored path as the logo, keeping every other invoice setting", async () => {
+    configReads = [
+      {
+        seller: { legal_name: "Example Ltd" },
+        branding: { primary_color: "#112233", logo_storage_path: `${COMMUNITY_ID}/old.png` },
+        tax: { show_section: false },
+      },
+    ];
     const fd = new FormData();
     fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
 
@@ -252,14 +292,95 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     });
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.message).toMatch(/not the invoice logo yet/);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    const [values, filters] = updateMock.mock.calls[0];
+    expect(values).toEqual({
+      invoice_config: {
+        seller: { legal_name: "Example Ltd" },
+        branding: { primary_color: "#112233", logo_storage_path: body.logo_storage_path },
+        tax: { show_section: false },
+      },
+    });
+    // Compare-and-set against the invoice_config it read.
+    expect(filters).toEqual({ id: COMMUNITY_ID, invoice_config: JSON.stringify(configReads[0]) });
   });
 
-  it("gives every accepted type its own extension, never .bin", async () => {
-    const { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE } = await import("@/lib/billing/invoice-logo");
+  it("stores and writes nothing when the same image is already stored and is the logo", async () => {
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const { POST } = await import("../route");
+    const first = await (await POST(makePostRequest(fd), { params: Promise.resolve({ id: COMMUNITY_ID }) })).json();
+
+    uploadMock.mockClear();
+    updateMock.mockClear();
+    existsMock.mockResolvedValue({ data: true, error: null });
+    configReads = [{ branding: { logo_storage_path: first.logo_storage_path } }];
+    configReadCount = 0;
+    const again = new FormData();
+    again.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const res = await POST(makePostRequest(again), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.logo_storage_path).toBe(first.logo_storage_path);
+    expect(body.message).toBe("This image is already the invoice logo.");
+    expect(uploadMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it("counts an upload refused because the same image was stored meanwhile as stored", async () => {
+    existsMock.mockResolvedValueOnce({ data: false, error: null }).mockResolvedValueOnce({ data: true, error: null });
+    uploadMock.mockResolvedValue({ data: null, error: { message: "The resource already exists" } });
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(200);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 500 and sets nothing when the upload fails", async () => {
+    uploadMock.mockResolvedValue({ data: null, error: { message: "storage down" } });
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(500);
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it("reads again when the settings changed between its read and its write, keeping the newer settings", async () => {
+    configReads = [{ tax: { show_section: false } }, { tax: { show_section: false }, notices: { vat_text: "Saved meanwhile" } }];
+    updateResults = [
+      { data: [], error: null },
+      { data: [{ id: COMMUNITY_ID }], error: null },
+    ];
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(200);
+    expect(updateMock).toHaveBeenCalledTimes(2);
+    const [values, filters] = updateMock.mock.calls[1];
+    expect(values.invoice_config.notices).toEqual({ vat_text: "Saved meanwhile" });
+    expect(filters.invoice_config).toBe(JSON.stringify(configReads[1]));
+  });
+
+  it("answers 409 when the settings keep changing under it", async () => {
+    updateResults = [{ data: [], error: null }];
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(409);
+    expect(updateMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives every accepted type its own extension", async () => {
+    const { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } = await import("@/lib/billing/invoice-logo");
     expect(INVOICE_LOGO_FILE.accept.length).toBeGreaterThan(0);
     for (const type of INVOICE_LOGO_FILE.accept) {
-      expect(INVOICE_LOGO_EXTENSIONS[type], type).toMatch(/^[a-z]+$/);
+      expect(isInvoiceLogoType(type), type).toBe(true);
+      if (isInvoiceLogoType(type)) expect(INVOICE_LOGO_EXTENSIONS[type], type).toMatch(/^[a-z]+$/);
     }
     const { POST } = await import("../route");
     for (const type of INVOICE_LOGO_FILE.accept) {
@@ -271,7 +392,7 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
       });
       expect(res.status, type).toBe(200);
       const storagePath = uploadMock.mock.calls[0][0] as string;
-      expect(storagePath.endsWith(`.${INVOICE_LOGO_EXTENSIONS[type]}`), type).toBe(true);
+      expect(isInvoiceLogoType(type) && storagePath.endsWith(`.${INVOICE_LOGO_EXTENSIONS[type]}`), type).toBe(true);
     }
   });
 });

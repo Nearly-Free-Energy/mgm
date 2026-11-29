@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { gateRoute } from "@/lib/runtime/gate";
-import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE } from "@/lib/billing/invoice-logo";
+import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } from "@/lib/billing/invoice-logo";
 
 /**
- * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image (#204 / PDF2).
+ * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image and
+ * make it the community's invoice logo (#204 / PDF2; #310).
  *
  * Permission-FIRST execution order. We read the community row + verify the
  * caller can edit BEFORE reading the multipart body — this guards against an
@@ -28,10 +30,24 @@ import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE } from "@/lib/billing/invoic
  * INVOICE_LOGO_FILE's, which the billing.upload-invoice-logo action also
  * declares, so the GUI host checks the same before it sends.
  *
- * Path schema: `{community.id}/{Date.now()}-{crypto.randomUUID()}.{ext}`.
- * `crypto.randomUUID()` is cryptographically random; collision is effectively
- * impossible. `Date.now()` keeps file lists chronologically ordered when
- * listed by the operator UI.
+ * Path schema: `{community.id}/{sha256 of the bytes}.{ext}`. Named by its
+ * content, so an identical upload finds its object already stored and
+ * stores nothing (repeat "safe", ADR-006 decision 11), and a different
+ * image gets a different name. The bucket policies (00033) key on the first
+ * folder only.
+ *
+ * Setting the logo (Aaron's decision on #310, 29 Nov): after storing the
+ * image, the route writes its path into
+ * `communities.invoice_config.branding.logo_storage_path`, with the caller's
+ * own client, leaving every other key of invoice_config as it was. The
+ * update is a compare-and-set on the whole invoice_config just read, so a
+ * settings save between the read and the write is not overwritten; on a
+ * conflict it reads again, and after three it answers 409. When the path is
+ * already the logo, it writes nothing. So the invoice settings page no
+ * longer needs a save to make an uploaded image the logo, and the action
+ * does the whole job from the host and the CLI.
+ *
+ * Answer: 200 `{ logo_storage_path, signed_thumbnail_url, message }`.
  */
 
 const UUID_RE =
@@ -39,10 +55,16 @@ const UUID_RE =
 
 const MAX_FILE_SIZE_BYTES = INVOICE_LOGO_FILE.maxBytes; // 2 MB server-side cap.
 
-const ALLOWED_MIME = new Set<string>(INVOICE_LOGO_FILE.accept);
-
-
 const SIGNED_URL_TTL_SECONDS = 300; // 5 minutes for the thumbnail handoff.
+
+/** Compare-and-set attempts before the route gives up with 409. */
+const SET_ATTEMPTS = 3;
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const NO_PERMISSION =
+  "You do not have permission to upload a logo for this community.";
 
 export async function POST(
   request: NextRequest,
@@ -83,10 +105,7 @@ export async function POST(
   // (3) Permission BEFORE body read.
   if (!(await currentUserCanAccessOrg(supabase, community.org_id))) {
     return NextResponse.json(
-      {
-        error:
-          "You do not have permission to upload a logo for this community.",
-      },
+      { error: NO_PERMISSION },
       { status: 403 },
     );
   }
@@ -124,7 +143,7 @@ export async function POST(
 
   // file is a Web `File` instance.
   const mime = file.type;
-  if (!ALLOWED_MIME.has(mime)) {
+  if (!isInvoiceLogoType(mime)) {
     return NextResponse.json(
       {
         error:
@@ -141,48 +160,100 @@ export async function POST(
     );
   }
 
-  // (5) Build the storage path: relative to the bucket, no leading slash.
-  const ext = INVOICE_LOGO_EXTENSIONS[mime] ?? "bin";
-  const storagePath = `${community.id}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
-
-  // (6) Service-role upload (bypasses RLS — the route IS the gate).
-  const service = createServiceClient();
+  // (5) Build the storage path from the bytes: relative to the bucket, no
+  // leading slash.
   const fileBytes = await file.arrayBuffer();
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", fileBytes)).toString("hex");
+  const storagePath = `${community.id}/${digest}.${INVOICE_LOGO_EXTENSIONS[mime]}`;
 
-  const uploadResult = await service.storage
-    .from("invoice-logos")
-    .upload(storagePath, fileBytes, {
+  // (6) Service-role upload (bypasses RLS — the route IS the gate), unless
+  // these bytes are already stored. An upload that fails because a send of
+  // the same image stored it in the meantime counts as stored.
+  const service = createServiceClient();
+  const bucket = service.storage.from("invoice-logos");
+  const stored = await bucket.exists(storagePath);
+  if (!stored.data) {
+    const uploadResult = await bucket.upload(storagePath, fileBytes, {
       contentType: mime,
       upsert: false,
     });
-
-  if (uploadResult.error) {
-    return NextResponse.json(
-      {
-        error: `Failed to upload logo: ${uploadResult.error.message}`,
-      },
-      { status: 500 },
-    );
+    if (uploadResult.error && !(await bucket.exists(storagePath)).data) {
+      return NextResponse.json(
+        { error: `Failed to upload logo: ${uploadResult.error.message}` },
+        { status: 500 },
+      );
+    }
   }
 
-  // (7) Generate a 5-minute signed URL so the form can swap the thumbnail
-  // immediately without a second round-trip.
-  const signedResult = await service.storage
-    .from("invoice-logos")
-    .createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS);
+  // (7) Make it the logo: compare-and-set on invoice_config, with the
+  // caller's own client (RLS: user_can_access_org, as the settings save).
+  let changed = false;
+  let set = false;
+  for (let attempt = 0; attempt < SET_ATTEMPTS && !set; attempt++) {
+    const { data: row, error: readErr } = await supabase
+      .from("communities")
+      .select("invoice_config")
+      .eq("id", communityId)
+      .maybeSingle<{ invoice_config: unknown }>();
+    if (readErr) {
+      return NextResponse.json(
+        { error: `Failed to read invoice settings: ${readErr.message}` },
+        { status: 500 },
+      );
+    }
+    if (!row) {
+      return NextResponse.json({ error: "Community not found." }, { status: 404 });
+    }
+    const config = isRecord(row.invoice_config) ? row.invoice_config : {};
+    const branding = isRecord(config.branding) ? config.branding : {};
+    if (branding.logo_storage_path === storagePath) {
+      set = true;
+      break;
+    }
+    const { data: updated, error: updateErr } = await supabase
+      .from("communities")
+      .update({
+        invoice_config: { ...config, branding: { ...branding, logo_storage_path: storagePath } },
+      })
+      .eq("id", communityId)
+      .eq("invoice_config", JSON.stringify(row.invoice_config))
+      .select("id");
+    if (updateErr) {
+      if (updateErr.code === "42501" || updateErr.message?.includes("row-level security")) {
+        return NextResponse.json({ error: NO_PERMISSION }, { status: 403 });
+      }
+      return NextResponse.json(
+        { error: `The image is stored, but setting it as the logo failed: ${updateErr.message}` },
+        { status: 500 },
+      );
+    }
+    if ((updated ?? []).length > 0) {
+      set = true;
+      changed = true;
+    }
+  }
+  if (!set) {
+    return NextResponse.json(
+      { error: "The invoice settings changed while the logo was being set. Upload the image again." },
+      { status: 409 },
+    );
+  }
+  // Bust the layout cache so the community's pages show the new logo, as the
+  // settings save does.
+  if (changed) revalidatePath(`/communities/${communityId}`, "layout");
 
+  // (8) Generate a 5-minute signed URL so the form can swap the thumbnail
+  // immediately without a second round-trip.
+  const signedResult = await bucket.createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS);
   const signedThumbnailUrl = signedResult.data?.signedUrl ?? "";
 
-  // `message` is for a sender that keeps only it, such as the GUI host's
-  // invoke (src/lib/gui/host/client/invoke.ts), which drops the path: the
-  // image is stored, but only a save of the invoice settings with this path
-  // makes it the logo. If the host comes to carry the path on, revisit.
+  // `message` is what the GUI host shows after a send (invoke in
+  // src/lib/gui/host/client/invoke.ts keeps only a success's message).
   return NextResponse.json(
     {
       logo_storage_path: storagePath,
       signed_thumbnail_url: signedThumbnailUrl,
-      message:
-        "The image is stored, but it is not the invoice logo yet. To set the logo, upload it in the community's invoice settings.",
+      message: changed ? "The invoice logo is set." : "This image is already the invoice logo.",
     },
     { status: 200 },
   );

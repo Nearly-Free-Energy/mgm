@@ -15,8 +15,12 @@
  * Preview: `URL.createObjectURL()` blob URI rendered inline before the
  * upload click. We revoke the blob URL on unmount and on successful upload.
  *
+ * The upload stores the image and sets it as the community's logo in the
+ * invoice settings in one request (POST .../invoice-logo, #310); objects are
+ * named by their bytes, so sending the same image again stores nothing new.
+ *
  * In-flight guard: the Upload button disables while a previous request is
- * pending — prevents double-fire orphans in storage.
+ * pending.
  *
  * A11y: dropzone is `tabIndex={0}` with Enter/Space triggering the file
  * picker (mirroring click). Mouse-only dropzones are an a11y bug.
@@ -46,7 +50,11 @@ export type LogoUploadControlProps = {
   currentLogoPath: string | null;
   /** Signed URL to render the persisted thumbnail, when available. */
   currentSignedThumbnailUrl: string | null;
-  /** Called after a successful upload so the form-state path can be staged. */
+  /**
+   * Called after a successful upload. The route has already made the image
+   * the community's logo (#310), so staging the path in the form only keeps
+   * the form in step: a later save sends the same path.
+   */
   onUploaded: (result: LogoUploadResult) => void;
   /** Clears the form-state path; does NOT delete the storage object. */
   onRemove: () => void;

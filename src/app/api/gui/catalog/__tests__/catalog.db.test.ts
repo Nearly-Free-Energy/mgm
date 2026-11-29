@@ -265,7 +265,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
       file: { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg", "image/svg+xml"], maxBytes: 2 * 1024 * 1024 },
       confirm: "none",
       humanOnly: true,
-      repeat: "unsafe",
+      repeat: "safe",
       targeted: false,
     });
   });
