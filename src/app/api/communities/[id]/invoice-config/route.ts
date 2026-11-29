@@ -28,7 +28,10 @@ import { parseJsonBody } from "@/lib/validation/parse-body";
  *     invoice_prefix: string | null,    // null → DB column NULL (allowed by 00033)
  *     invoice_config: InvoiceConfig,    // Zod-validated JSONB
  *   }
- * Unknown top-level keys are refused.
+ * Unknown keys are refused, at the top level and inside invoice_config's
+ * sections (#310). This is the `billing.save-invoice-settings` action; the
+ * `billing.invoice-settings` view offers it with the stored settings as its
+ * prefill, since saving replaces both columns.
  *
  * Check ordering (mirrors UX5b #184 + #196):
  *   1. UUID check on [id] → 400.
