@@ -12,7 +12,7 @@ import { createFmt } from "@/lib/gui/fmt";
 import { managerOf } from "@/lib/gui/host/server/__tests__/host-fakes";
 import type { SurfaceRequest } from "@/lib/gui/surface";
 import { BILL_FROM_READINGS_COPY } from "../../schemas";
-import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_USUAL_COPY } from "../../usage-check";
+import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_USUAL_COPY, usageDigest } from "../../usage-check";
 import {
   BILL_FROM_READINGS_REFUSALS,
   BILL_FROM_READINGS_STATEMENT,
@@ -200,6 +200,7 @@ describe("prepareBillFromReadings", () => {
     expect(out.model.facts.at(-1)).toEqual({ label: "Usage", value: fmt.energy(50.5 * 1000, { digits: 3 }) });
     expect(out.model.warnings).toEqual([BILL_FROM_READINGS_WARNINGS.asEntered]);
     expect(out.model.acknowledgements).toEqual([]);
+    expect(out.model.digest).toBeUndefined();
   });
 
   it("warns first, and asks for the acknowledgement, when the usage is far above the tenant's largest bill in another period", async () => {
@@ -208,6 +209,8 @@ describe("prepareBillFromReadings", () => {
     if (!out.ok) throw new Error(out.message);
     expect(out.model.warnings).toEqual([FAR_ABOVE_USUAL_COPY, BILL_FROM_READINGS_WARNINGS.asEntered]);
     expect(out.model.acknowledgements).toEqual(ASK);
+    // The digest the route takes the tick with: of this period, tenant and usage.
+    expect(out.model.digest).toBe(usageDigest({ periodId: PERIOD, tenantId: TENANT }, 50.5));
     expect(calls).toContainEqual(["neq", "billing_line_items", "billing_period_id", PERIOD]);
   });
 

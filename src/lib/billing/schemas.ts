@@ -641,7 +641,10 @@ export const REGENERATE_BILL_BODY_VERSION = 2;
  * src/lib/gui/host/client/invoke.ts); its step asks for
  * FAR_ABOVE_ACKNOWLEDGEMENT when the usage is far above usual, and the route
  * refuses such usage without it (src/lib/billing/usage-check.ts). Version 2
- * added it. It takes no typed name: the ceremony asks for none.
+ * added it. Version 3 added `digest`, the step's usage digest, which the
+ * route requires with the acknowledgement so it counts only for the
+ * readings it was given for. It takes no typed name: the ceremony asks for
+ * none.
  */
 export const BillFromReadingsBody = z.strictObject(
   {
@@ -653,11 +656,27 @@ export const BillFromReadingsBody = z.strictObject(
       .max(500, { error: "reason must be 500 characters or fewer" })
       .optional()
       .meta({ title: "Reason" }),
-    confirmation: acknowledgedConfirmation,
+    confirmation: z
+      .strictObject(
+        {
+          digest: z
+            .string({ error: ACKNOWLEDGED_CONFIRMATION_ERROR })
+            .min(1, { error: ACKNOWLEDGED_CONFIRMATION_ERROR })
+            .max(200, { error: ACKNOWLEDGED_CONFIRMATION_ERROR })
+            .optional(),
+          acknowledged: z
+            .array(z.string({ error: ACKNOWLEDGED_CONFIRMATION_ERROR }).max(64, { error: ACKNOWLEDGED_CONFIRMATION_ERROR }), {
+              error: ACKNOWLEDGED_CONFIRMATION_ERROR,
+            })
+            .max(20, { error: ACKNOWLEDGED_CONFIRMATION_ERROR }),
+        },
+        { error: ACKNOWLEDGED_CONFIRMATION_ERROR }
+      )
+      .optional(),
   },
   { error: bodyError }
 );
-export const BILL_FROM_READINGS_BODY_VERSION = 2;
+export const BILL_FROM_READINGS_BODY_VERSION = 3;
 // ── Tariffs and invoice settings ──
 
 const TARIFFS_TIERS = "tiers must be a non-empty array (at least 1 tier required)";
