@@ -186,9 +186,12 @@ describe("the assistant plugin's gate", () => {
   // When this fails, an assistant plugin has been bundled and assistantGate
   // now asks its gate (agent-gate.test.ts checks how). Before it lets an
   // agent step through, settle what a marked view gives an agent client
-  // beyond its own model: its actions, and the views attached to or
-  // embedded in it (ADR-007 decision 7; dispatchView in ../view.ts loads
-  // them for any caller today). Then replace this test with ones for that.
+  // beyond its own model: its actions, the views attached to or embedded in
+  // it (ADR-007 decision 7; dispatchView in ../view.ts loads them for any
+  // caller today), and what its ASSISTANT_READS entry withholds or allows
+  // (`withhold.ext`, the kept `links`), which only readForAssistant applies
+  // (assistant-read.ts), not GET /api/gui/view. Then replace this test with
+  // ones for that.
   it("is not yet bundled, so no agent step reaches a loader", () => {
     expect(MGM_BUNDLED_PLUGINS.map((p) => p.name as string)).not.toContain(ASSISTANT_PLUGIN);
   });

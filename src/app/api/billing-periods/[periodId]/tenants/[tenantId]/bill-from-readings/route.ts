@@ -5,6 +5,7 @@ import { BILL_FROM_READINGS_COPY, BillFromReadingsBody } from "@/lib/billing/sch
 import { createFmt } from "@/lib/gui/fmt";
 import { formatLocale } from "@/lib/locale";
 import { parseJsonBody } from "@/lib/validation/parse-body";
+import { FAR_ABOVE_USUAL_COPY, farAboveUsual } from "@/lib/billing/usage-check";
 
 /**
  * POST /api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-readings (#201)
@@ -39,7 +40,10 @@ import { parseJsonBody } from "@/lib/validation/parse-body";
  *   201 → { lineItemId, tenantId, usageKwh, totalAmount, message } — the
  *         bill written; message names the tenant, the usage and the total,
  *         in the microgrid's currency and the request's locale, within the
- *         300 characters the GUI host keeps (invoke.ts)
+ *         300 characters the GUI host keeps (invoke.ts). When the usage is
+ *         far above the tenant's largest earlier bill, or without one the
+ *         tariff's top tier (src/lib/billing/usage-check.ts), it ends with a sentence
+ *         asking to check the readings; the bill is written either way
  *   400 → { error, field?, code: "invalid_body" } (body, or readings that go
  *         backwards); { error, reason: "bad_request" } (an id)
  *   401 → { error: "unauthorized" }
@@ -70,6 +74,54 @@ const refuse = (status: number, error: string, reason: string) => NextResponse.j
 const invalid = (error: string, field?: string) =>
   NextResponse.json({ error, ...(field ? { field } : {}), code: "invalid_body" }, { status: 400 });
 const failed = () => refuse(500, BILL_FROM_READINGS_COPY.failed, "unknown_error");
+
+/**
+ * Whether the written bill's usage is far above usual, read after the write
+ * through the person's own client: the tiers of the tariff the write pinned
+ * to the period, and the tenant's largest other bill. The bill is already written, so a failed read
+ * only leaves the sentence out.
+ */
+async function looksFarAbove(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  periodId: string,
+  billId: string,
+  tenantId: string,
+  usageKwh: number,
+): Promise<boolean> {
+  try {
+    // The tariff's tiers (through the period's pin) and the tenant's largest
+    // other bill, read together. Either read failing leaves the sentence out.
+    const readTiers = async (): Promise<{ min_kwh: unknown; max_kwh: unknown }[] | null> => {
+      const { data: period, error } = await supabase
+        .from("billing_periods")
+        .select("rate_schedule_id")
+        .eq("id", periodId)
+        .maybeSingle<{ rate_schedule_id: string | null }>();
+      if (error) return null;
+      if (!period?.rate_schedule_id) return [];
+      const { data, error: scheduleError } = await supabase.from("rate_schedules").select("tiers").eq("id", period.rate_schedule_id).maybeSingle<{ tiers: unknown }>();
+      if (scheduleError) return null;
+      return Array.isArray(data?.tiers) ? data.tiers.filter((t): t is { min_kwh: unknown; max_kwh: unknown } => t !== null && typeof t === "object") : [];
+    };
+    const readLargest = async (): Promise<number | null | undefined> => {
+      const { data, error } = await supabase
+        .from("billing_line_items")
+        .select("usage_kwh")
+        .eq("tenant_id", tenantId)
+        .neq("id", billId)
+        .order("usage_kwh", { ascending: false, nullsFirst: false })
+        .limit(1)
+        .maybeSingle<{ usage_kwh: number | string | null }>();
+      if (error) return undefined;
+      return data?.usage_kwh == null ? null : Number(data.usage_kwh);
+    };
+    const [tiers, largest] = await Promise.all([readTiers(), readLargest()]);
+    if (tiers === null || largest === undefined) return false;
+    return farAboveUsual(usageKwh, tiers, largest);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The capability's refusals whose message is fixed copy of its own
@@ -192,6 +244,7 @@ export async function POST(
       const usageKwh = Number(mine.lineItem.usage_kwh);
       const totalAmount = Number(mine.lineItem.total_amount);
       const name = tenant.display_name.length > MAX_NAME ? `${tenant.display_name.slice(0, MAX_NAME - 1)}…` : tenant.display_name;
+      const check = (await looksFarAbove(supabase, period.id, mine.lineItem.id, tenant.id, usageKwh)) ? ` ${FAR_ABOVE_USUAL_COPY}` : "";
       return NextResponse.json(
         {
           lineItemId: mine.lineItem.id,
@@ -199,7 +252,7 @@ export async function POST(
           // NUMERIC columns, which can arrive as strings: answered as numbers.
           usageKwh,
           totalAmount,
-          message: `Billed ${name} from the readings entered: ${fmt.energy(usageKwh * 1000, { digits: 3 }).text}. The bill's total is ${fmt.money(totalAmount, currency).text}.`,
+          message: `Billed ${name} from the readings entered: ${fmt.energy(usageKwh * 1000, { digits: 3 }).text}. The bill's total is ${fmt.money(totalAmount, currency).text}.${check}`,
         },
         { status: 201 },
       );
