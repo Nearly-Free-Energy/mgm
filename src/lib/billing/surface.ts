@@ -623,8 +623,10 @@ export const BILLING_SURFACE: Contribution = {
     // clear the settings. The Invoice branding page sends the same body with
     // its own form. A write, with no confirmation step: it changes how
     // invoices look, not what anyone owes. "Safe": the same settings again
-    // write the same two values (communities has no updated_at). The logo
-    // upload is not here (a separate change gives action inputs files).
+    // write the same two values (communities has no updated_at; if it gains
+    // one stamped on every write, list it with this action's case in
+    // repeat.db.test.ts's repeat/billing.ts). The logo upload is not here (a
+    // separate change gives action inputs files).
     {
       ...SAVE_INVOICE_SETTINGS_ACTION,
       target: "community",
@@ -671,12 +673,13 @@ export const BILLING_SURFACE: Contribution = {
     // as a version is what the next period bills with; confirm, as a new
     // version leaves every period that pinned an older one as it was.
     // "Safe": a send whose figures the microgrid's newest version already
-    // has stores nothing (sameSchedule in ./rate-schedules.ts). That holds
-    // for sends made one after the other only: the check is a read, then an
-    // insert, with no lock or unique key, so two copies sent at the same
-    // moment may both store a version. Accepted for rate schedules (#310):
-    // the second version has the same figures as the first, so whichever
-    // one a period pins bills the same. Serializing per microgrid needs a function and a
+    // has stores nothing (sameSchedule in ./rate-schedules.ts). ADR-006
+    // decision 11 judges that one send after another; two copies sent at
+    // once rest on each route's own locks. These routes have none: the
+    // check is a read, then an insert, with no lock or unique key, so two
+    // copies sent at the same moment may both store a version. Both
+    // versions then carry the same figures, so whichever one a period pins
+    // bills the same. Serializing per microgrid needs a function and a
     // migration. If a version comes to carry anything a copy would change,
     // or the routes stop checking, they are "unsafe" and need
     // REPEAT_KEY_PENDING.

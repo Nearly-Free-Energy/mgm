@@ -60,7 +60,9 @@ export type Confirm = "none" | "confirm" | "typed" | "ceremony";
  * "safe": the second send writes nothing. It may answer unlike the first (a
  * 404 once a delete has run, a 409 once a create has, a 400 `no_op`, a 200
  * that says nothing changed), so a client that lost the first answer reads
- * the view rather than trusting the second. "keyed": the route takes a
+ * the view rather than trusting the second. Safety is judged one send
+ * after another; two copies sent at once rest on each route's own locks
+ * (ADR-006 decision 11, "Consequences"). "keyed": the route takes a
  * repeat key and answers a repeat with the first result. "unsafe": a repeat
  * may write twice.
  *

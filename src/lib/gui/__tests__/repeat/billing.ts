@@ -135,7 +135,8 @@ export const BILLING_CASES: CaseModule = {
       },
     ],
     // The same settings again: 200, the same two values written
-    // (communities has no updated_at).
+    // (communities has no updated_at; if it gains one stamped on every
+    // write, list it here as a column the case may move, with its reason).
     "billing.save-invoice-settings": [
       {
         as: "manager",
