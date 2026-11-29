@@ -6,7 +6,9 @@
  * src/lib/mgm/released-routes.ts releases is named, by its method and path,
  * by an action a plugin contributes to the GUI surface, or is listed in
  * UNDESCRIBED_WRITES (./route-rules.ts): `permanent`, with the reason the
- * route is not a person's action, or `not-yet-described`, with the issue in
+ * route is not a person's action; `deployment-tool`, with the reason it is
+ * a tool for the people who run the deployment rather than an
+ * organization's action; or `not-yet-described`, with the issue in
  * DESCRIBING_ISSUES that will describe its owner's routes. The actions come
  * from the snapshot of the runtime root, as in gui-surface.test.ts
  * (src/lib/gui/__tests__). That test holds each action to a real, released
@@ -16,9 +18,9 @@
  * do with being described.
  *
  * It also refuses an entry an action now names, an entry whose handler is
- * gone, an entry not keyed as `exemptionKey` spells it, a permanent entry
- * whose reason is blank or does not say what would make it wrong
- * ("Wrong once …"), a not-yet-described entry whose issue does not list the
+ * gone, an entry not keyed as `exemptionKey` spells it, a permanent or
+ * deployment-tool entry whose reason is blank or does not say what would
+ * make it wrong ("Wrong once …"), a not-yet-described entry whose issue does not list the
  * route's owner, and an issue no entry names. An entry may name a handler
  * that is not released yet, so releasing a route decides nothing new when
  * its entry is already there.
@@ -76,9 +78,12 @@ const filled = (route: string) => route.replace(/\[[^\]]+\]/g, "0");
 /** `METHOD /api/route` of a write method. */
 const KEY_FORM = /^([A-Z]+) (\/api(?:\/[^\s/]+)+)$/;
 
-/** A permanent reason names what would make it wrong, so a reader knows what to check. */
+/** A permanent or deployment-tool reason names what would make it wrong, so a reader knows what to check. */
 const WRONG_ONCE = /\bWrong once\b/;
-const WRONG_ONCE_PROBLEM = 'a permanent entry\'s reason says what would make it wrong ("Wrong once …")';
+const wrongOnceProblem = (kind: string) => `a ${kind} entry's reason says what would make it wrong ("Wrong once …")`;
+const WRONG_ONCE_PROBLEM = wrongOnceProblem("permanent");
+/** The kinds that carry a reason rather than an issue. */
+const REASONED_KINDS: ReadonlySet<string> = new Set(["permanent", "deployment-tool"]);
 
 function coverageProblems(f: Facts): string[] {
   const problems: string[] = [];
@@ -111,9 +116,9 @@ function coverageProblems(f: Facts): string[] {
       problems.push(`${key}: no such write handler; remove its entry`);
       continue;
     }
-    if (entry.kind === "permanent") {
-      if (!entry.reason?.trim()) problems.push(`${key}: a permanent entry needs its reason`);
-      else if (!WRONG_ONCE.test(entry.reason)) problems.push(`${key}: ${WRONG_ONCE_PROBLEM}`);
+    if (REASONED_KINDS.has(entry.kind)) {
+      if (!entry.reason?.trim()) problems.push(`${key}: a ${entry.kind} entry needs its reason`);
+      else if (!WRONG_ONCE.test(entry.reason)) problems.push(`${key}: ${wrongOnceProblem(entry.kind)}`);
     } else if (entry.kind === "not-yet-described") {
       const owner = f.owner(handler.route) ?? "no owner";
       const plugins = entry.issue === undefined ? undefined : issues.get(entry.issue);
@@ -121,7 +126,7 @@ function coverageProblems(f: Facts): string[] {
       else if (!plugins) problems.push(`${key}: ${entry.issue} is not in DESCRIBING_ISSUES`);
       else if (!plugins.includes(owner)) problems.push(`${key}: ${entry.issue} describes ${plugins.join(", ")} routes, not ${owner}'s`);
     } else {
-      problems.push(`${key}: kind "${entry.kind}" is neither "permanent" nor "not-yet-described"`);
+      problems.push(`${key}: kind "${entry.kind}" is not "permanent", "deployment-tool" or "not-yet-described"`);
     }
   }
 
@@ -272,10 +277,30 @@ describe("the described-writes guard", () => {
       "DELETE /api/things/[id]: a permanent entry needs its reason",
     ]);
     expect(coverageProblems(facts({ undescribed: { "POST /api/things": { kind: "exempt", reason: "Because." } }, released: () => false })))
-      .toEqual(['POST /api/things: kind "exempt" is neither "permanent" nor "not-yet-described"']);
+      .toEqual(['POST /api/things: kind "exempt" is not "permanent", "deployment-tool" or "not-yet-described"']);
     // A permanent reason says what would make it wrong.
     expect(coverageProblems(facts({ undescribed: { "POST /api/things": { kind: "permanent", reason: "Not a person's action." } }, released: () => false })))
       .toEqual([`POST /api/things: ${WRONG_ONCE_PROBLEM}`]);
+  });
+
+  it("holds a deployment tool to a reason that says what would make it wrong, and to no issue", () => {
+    const tool = { kind: "deployment-tool", reason: "For the deployment's reviewer. Wrong once an organization's staff may send it." };
+    expect(coverageProblems(facts({ undescribed: { "POST /api/things": tool }, released: () => false }))).toEqual([]);
+    expect(coverageProblems(facts({
+      undescribed: {
+        "POST /api/things": { kind: "deployment-tool", reason: " " },
+        "DELETE /api/things/[id]": { kind: "deployment-tool", reason: "For the deployment's reviewer." },
+      },
+    }))).toEqual([
+      "POST /api/things: a deployment-tool entry needs its reason",
+      'DELETE /api/things/[id]: a deployment-tool entry\'s reason says what would make it wrong ("Wrong once …")',
+    ]);
+    // An issue counts as named only by a not-yet-described entry.
+    expect(coverageProblems(facts({
+      undescribed: { "POST /api/things": { ...tool, issue: "#310" } },
+      issues: { "#310": ["billing"] },
+      released: () => false,
+    }))).toEqual(["#310: no entry names it; remove it from DESCRIBING_ISSUES"]);
   });
 
   it("finds a write handler in every export form, and only write handlers", () => {
