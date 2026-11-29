@@ -58,7 +58,7 @@ export async function send(
   }
   if (res.status >= 500 && o.serverErrors !== "return") {
     const refusal = await readRefusal(res);
-    throw new Unreachable(`${new URL(url).origin} answered ${res.status}${refusal.error ? `: ${refusal.error}` : ""}`);
+    throw new Unreachable(`${new URL(url).origin} answered ${res.status}${refusal.error ? `: ${refusal.error}` : ""}`, res.status);
   }
   return res;
 }

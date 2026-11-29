@@ -28,8 +28,12 @@ function whose(kind: ClientKind): string {
 
 /** The sign-in has ended (refused on refresh, or the token refused): the person runs `mgm login` again. */
 export class SignedOut extends CliError {
+  readonly installation: string;
+
+  /** `why` may be the sign-in server's own words (TokenRefused). */
   constructor(installation: string, why: string, kind: ClientKind = "operator") {
     super("signed_out", `${whose(kind)} to ${installation} has ended (${why}). Run: ${loginCommand(installation, kind)}`);
+    this.installation = installation;
   }
 }
 

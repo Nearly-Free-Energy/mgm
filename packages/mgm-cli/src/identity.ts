@@ -84,16 +84,24 @@ export async function authUser(fetch: Fetch, file: TokenFile): Promise<{ id: str
   }
   if (res.status !== 200) {
     await res.body?.cancel();
-    throw new Unreachable(`Supabase Auth answered ${res.status}`);
+    throw new Unreachable(`Supabase Auth answered ${res.status}`, res.status);
   }
   const user = await readJson(res);
   if (typeof user?.id !== "string") throw new Unreachable("Supabase Auth's answer named no user");
   return { id: user.id, email: typeof user.email === "string" ? user.email : null };
 }
 
+/** A contract version as MGM writes one (GUI_CONTRACT), such as 0.2.1. */
+const CONTRACT_VERSION = /^\d{1,6}\.\d{1,6}(\.\d{1,6})?$/;
+
 /** A sentence about the contracts, when they differ. */
 export function contractNote(installation: string | null): string | null {
   if (installation === null || installation === CLI_CONTRACT) return null;
+  // The version is the installation's text, so it is repeated only when it
+  // looks like one: the note is mgm's own words, outside any data block.
+  if (!CONTRACT_VERSION.test(installation)) {
+    return `This mgm speaks GUI contract ${CLI_CONTRACT}, and the installation answered with a contract version mgm cannot read. Install the mgm from the installation's release.`;
+  }
   return `This mgm speaks GUI contract ${CLI_CONTRACT}, and the installation ${installation}. Install the mgm from the installation's release.`;
 }
 

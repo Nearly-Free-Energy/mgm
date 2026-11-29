@@ -106,7 +106,7 @@ async function refusalOf(res: Response, installation: string, route: string, kin
     const mgmOwn = code !== null && typeof fields.error === "string" && fields.error !== "";
     if (res.status >= 500 && !mgmOwn) {
       const shown = said?.trim().slice(0, 300);
-      return new Unreachable(`${installation} answered ${res.status}${shown ? `: ${shown}` : ""}`);
+      return new Unreachable(`${installation} answered ${res.status}${shown ? `: ${shown}` : ""}`, res.status);
     }
     let message = said ?? `${installation} refused ${route} (${res.status}).`;
     if (res.status === 401) {
@@ -116,7 +116,7 @@ async function refusalOf(res: Response, installation: string, route: string, kin
     return new HostRefused(res.status, code, message);
   }
   const said = text.trim().slice(0, 300);
-  if (res.status >= 500) return new Unreachable(`${installation} answered ${res.status}${said ? `: ${said}` : ""}`);
+  if (res.status >= 500) return new Unreachable(`${installation} answered ${res.status}${said ? `: ${said}` : ""}`, res.status);
   if (res.status === 404) {
     return new HostRefused(
       404,
