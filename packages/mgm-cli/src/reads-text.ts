@@ -14,14 +14,28 @@ import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, 
  * Names people type into MGM reach the terminal through the text output,
  * and an escape sequence in one could retitle the terminal, write the
  * clipboard or forge a line. cli.ts passes every line it prints in text
- * mode through this; --json needs nothing, since JSON escapes C0. The
- * result holds no control character, so applying it again changes nothing.
+ * mode through this, and --json output through jsonSafe; if cli.ts comes to
+ * print text outside print(), printRead() or its error path, route it
+ * through one of them too. The result holds no control character, so
+ * applying it again changes nothing.
  */
 export function terminalSafe(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => {
     const n = c.charCodeAt(0);
     return n <= 0xff ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
   });
+}
+
+/**
+ * JSON text with the characters terminalSafe escapes and JSON.stringify
+ * leaves raw (DEL, C1 such as U+009B, and the bidirectional overrides and
+ * isolates) written as `\uNNNN`. JSON.stringify escapes only C0, `"` and
+ * `\`, so a name typed into MGM could otherwise still reach a terminal
+ * through `--json`. These characters can only stand inside a JSON string,
+ * so the result is valid JSON that decodes to the same value.
+ */
+export function jsonSafe(json: string): string {
+  return json.replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /**
@@ -211,7 +225,11 @@ export function signalsText(answer: SignalsAnswer): string[] {
   for (const signal of s.top) lines.push(...signalLine(signal));
   if (s.count > s.top.length) lines.push("", `Showing ${s.top.length} of ${s.count}. Open MGM to see the rest.`);
   if (s.count === 0) {
-    lines.push(s.unchecked.length === 0 ? "Nothing needs you: every source answered." : "No signals from the sources that answered.");
+    if (s.checked.length === 0 && s.unchecked.length === 0) {
+      lines.push("No source was checked, so mgm cannot say whether anything needs you.");
+    } else {
+      lines.push(s.unchecked.length === 0 ? "Nothing needs you: every source answered." : "No signals from the sources that answered.");
+    }
   }
   if (s.unchecked.length > 0) {
     lines.push("", `Not checked (did not answer in time), so this is not everything: ${s.unchecked.join(", ")}`);

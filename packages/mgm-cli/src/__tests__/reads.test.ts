@@ -57,6 +57,8 @@ async function mgmJson(argv: string[]) {
   return { code: result.code, body: JSON.parse(result.out) };
 }
 
+const UNCHECKED_NOTE = `mgm could not check the installation's GUI contract version: ${ORIGIN} does not answer /api/gui/manifest. This mgm speaks 0.2.1; if the installation answers oddly, install the mgm from its release.`;
+
 /** Each read command, its arguments, and the host route that answers it. */
 const COMMANDS: { name: string; argv: string[]; route: string }[] = [
   { name: "places", argv: ["places"], route: "/api/gui/manifest" },
@@ -170,18 +172,61 @@ describe("mgm view", () => {
     expect((await mgmJson(["view", "/account", "--org", ORG_A.id])).body).toMatchObject({ code: "org_mismatch" });
   });
 
-  it("goes on without the manifest when the release does not answer it, and stops at any other refusal of it", async () => {
+  it("goes on without the manifest when the release does not answer it, and says the version could not be checked", async () => {
     site.state.manifest = "unreleased";
     const { code, body } = await mgmJson(["view", "/"]);
     expect(code).toBe(0);
-    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.1", installation: null }, contract_note: null });
+    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.1", installation: null }, contract_note: UNCHECKED_NOTE });
+    const result = await mgm(["view", "/"]);
+    expect(result.code).toBe(0);
+    expect(result.err).toBe(`mgm: ${UNCHECKED_NOTE}\n`);
+  });
+});
 
-    site.state.manifest = "ok";
+describe("the manifest that view, actions and signals read first", () => {
+  const READS_MANIFEST_FIRST = [
+    { name: "view", argv: ["view", "/"] },
+    { name: "actions", argv: ["actions"] },
+    { name: "signals", argv: ["signals"] },
+  ];
+
+  it.each(READS_MANIFEST_FIRST)("$name stops at a refusal of it other than a 404, before its own route", async ({ argv }) => {
     site.state.refusals["/api/gui/manifest"] = () => hostRefusal(429, "gui_rate_limited", "Slow down a little.");
-    const refused = await mgm(["view", "/"]);
+    const refused = await mgm(argv);
     expect(refused.code).toBe(1);
+    expect(refused.out).toBe("");
     expect(refused.err).toBe("mgm: Slow down a little.\n");
-    expect(site.state.guiCalls.at(-1)?.path).toBe("/api/gui/manifest");
+    expect(site.state.guiCalls.map((c) => c.path)).toEqual(["/api/gui/manifest"]);
+  });
+
+  it.each(READS_MANIFEST_FIRST)("$name refuses a manifest without the org fields it reads as bad_answer, with the contract note", async ({ argv }) => {
+    site.state.contract = "0.3.0";
+    const message = `${ORIGIN} answered /api/gui/manifest with something mgm cannot read. This mgm speaks GUI contract 0.2.1, and the installation 0.3.0. Install the mgm from the installation's release.`;
+    for (const shape of [{ orgs: [] }, { org: { id: ORG_A.id } }, { org: { id: ORG_A.id }, orgs: [null] }]) {
+      site.state.refusals["/api/gui/manifest"] = () => json({ type: "manifest", contract: "0.3.0", ...shape });
+      const result = await mgm(argv);
+      expect(result.code).toBe(1);
+      expect(result.err).toBe(`mgm: ${message}\n`);
+      expect((await mgmJson(argv)).body).toEqual({ error: message, code: "bad_answer" });
+    }
+  });
+
+  it("checks --org against the answer when the release has no manifest", async () => {
+    site.state.manifest = "unreleased";
+    for (const argv of [["view", "/"], ["actions"], ["signals"]]) {
+      const { code, body } = await mgmJson([...argv, "--org", ORG_B.id]);
+      expect(code).toBe(0);
+      expect(body.org).toEqual({ id: ORG_B.id, name: null });
+    }
+    for (const argv of [["view", "/"], ["signals"]]) {
+      const result = await mgm([...argv, "--org", ORG_UNSEEN]);
+      expect(result.code).toBe(1);
+      expect(result.out).toBe("");
+      expect(result.err).toContain(`You asked for organization ${ORG_UNSEEN}, but ${ORG_A.id} answered`);
+      expect((await mgmJson([...argv, "--org", ORG_UNSEEN])).body).toMatchObject({ code: "org_mismatch" });
+    }
+    // The catalog refuses an organization the person cannot see itself.
+    expect((await mgmJson(["actions", "--org", ORG_UNSEEN])).body).toMatchObject({ code: "gui_not_found", status: 404 });
   });
 });
 
@@ -278,11 +323,42 @@ describe("mgm signals", () => {
     expect((await mgmJson(["signals", "--org", ORG_UNSEEN])).body).toMatchObject({ code: "org_mismatch" });
   });
 
-  it("goes on without the manifest when the release does not answer it", async () => {
+  it("goes on without the manifest when the release does not answer it, and says the version could not be checked", async () => {
     site.state.manifest = "unreleased";
     const { code, body } = await mgmJson(["signals"]);
     expect(code).toBe(0);
-    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.1", installation: null } });
+    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.1", installation: null }, contract_note: UNCHECKED_NOTE });
+    expect((await mgm(["signals"])).err).toBe(`mgm: ${UNCHECKED_NOTE}\n`);
+  });
+
+  const noSignals = (checked: string[], unchecked: string[]) => () =>
+    json({ type: "signals", org: ORG_A.id, count: 0, top: [], checked, unchecked });
+
+  it("says nothing needs you only when a source answered and none was left unchecked", async () => {
+    site.state.refusals["/api/gui/signals"] = noSignals(["metering.offline"], []);
+    expect((await mgm(["signals"])).out).toContain("Nothing needs you: every source answered.");
+
+    site.state.refusals["/api/gui/signals"] = noSignals(["metering.offline"], ["billing.overdue"]);
+    const partial = (await mgm(["signals"])).out;
+    expect(partial).toContain("No signals from the sources that answered.");
+    expect(partial).not.toContain("Nothing needs you");
+  });
+
+  it("says no source was checked when MGM lists none, rather than that nothing needs you", async () => {
+    site.state.refusals["/api/gui/signals"] = noSignals([], []);
+    const result = await mgm(["signals"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("No source was checked, so mgm cannot say whether anything needs you.");
+    expect(result.out).not.toContain("Nothing needs you");
+  });
+
+  it("refuses an answer whose org is not a string as bad_answer", async () => {
+    site.state.refusals["/api/gui/signals"] = () => json({ type: "signals", org: null, count: 0, top: [], checked: [], unchecked: [] });
+    const message = `${ORIGIN} answered /api/gui/signals with something mgm cannot read.`;
+    const result = await mgm(["signals", "--org", ORG_A.id]);
+    expect(result.code).toBe(1);
+    expect(result.err).toBe(`mgm: ${message}\n`);
+    expect((await mgmJson(["signals"])).body).toEqual({ error: message, code: "bad_answer" });
   });
 });
 
@@ -316,6 +392,24 @@ describe("mgm search", () => {
     expect(result.err).toContain(`so its search results are not shown`);
     expect((await mgmJson(["search", "@sez", "--org", ORG_UNSEEN])).body).toMatchObject({ code: "org_mismatch" });
     expect(site.state.guiCalls.map((c) => c.path)).not.toContain("/api/gui/search");
+  });
+
+  it("keeps the host's code and status when it refuses the manifest, and does not search", async () => {
+    site.state.refusals["/api/gui/manifest"] = () => hostRefusal(429, "gui_rate_limited", "Slow down a little.");
+    const suffix = "mgm search reads the manifest first, to know which organization it searches.";
+    const result = await mgm(["search", "@sez"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toBe(`mgm: Slow down a little. ${suffix}\n`);
+    expect((await mgmJson(["search", "@sez"])).body).toEqual({ error: `Slow down a little. ${suffix}`, code: "gui_rate_limited", status: 429 });
+    expect(site.state.guiCalls.map((c) => c.path)).not.toContain("/api/gui/search");
+  });
+
+  it("refuses a manifest without the org fields it reads as bad_answer, for places too", async () => {
+    site.state.refusals["/api/gui/manifest"] = () => json({ type: "manifest", contract: "0.2.1" });
+    const message = `${ORIGIN} answered /api/gui/manifest with something mgm cannot read.`;
+    for (const argv of [["search", "@sez"], ["places"]]) {
+      expect((await mgmJson(argv)).body).toEqual({ error: message, code: "bad_answer" });
+    }
   });
 
   it("says why it cannot search when the installation's release has no manifest", async () => {
@@ -419,6 +513,16 @@ describe("refusals, for every read command", () => {
     });
   });
 
+  it("shows a 5xx whose JSON has no code, as a proxy's or platform's, as the installation not answering", async () => {
+    for (const body of [{ error: "Bad gateway" }, { message: "Gateway timeout" }]) {
+      site.state.refusals["/api/gui/signals"] = () => json(body, 502);
+      const said = "error" in body ? body.error : body.message;
+      const message = `${ORIGIN} answered 502: ${said}. Check the address and your connection, then try again.`;
+      expect((await mgm(["signals"])).err).toBe(`mgm: ${message}\n`);
+      expect((await mgmJson(["signals"])).body).toEqual({ error: message, code: "unreachable" });
+    }
+  });
+
   it("shows any other 5xx as the installation not answering", async () => {
     site.state.refusals["/api/gui/signals"] = () => new Response("<html>Bad gateway</html>", { status: 502 });
     const result = await mgm(["signals"]);
@@ -445,7 +549,9 @@ describe("a person whose rows are all tenant rows", () => {
     expect(body).toMatchObject({ tenant_only: true, org: null, orgs: [], places: [{ kind: "tenant", id: UNIT.id }] });
     const refused = await mgm(["places", "--org", ORG_A.id]);
     expect(refused.code).toBe(1);
-    expect(refused.err).toMatch(/reaches no organization, only your own units/);
+    expect(refused.out).toBe("");
+    expect(refused.err).toBe("mgm: Your account reaches no organization, only your own units, so --org does not apply. Run the command without --org.\n");
+    expect((await mgmJson(["places", "--org", ORG_A.id])).body).toMatchObject({ code: "org_mismatch" });
   });
 
   it.each([
@@ -471,6 +577,15 @@ describe("a person whose rows are all tenant rows", () => {
     const { body } = await mgmJson(["view", "/my"]);
     expect(body).toMatchObject({ org: null, model: { org: null, view: "tenant.home" } });
     expect((await mgm(["view", "/"])).err).toBe("mgm: This page could not be found.\n");
+  });
+
+  it("actions refuses --entity as it refuses --org, after reading only the manifest", async () => {
+    const result = await mgm(["actions", "--entity", `microgrid:${MICROGRID_A}`]);
+    expect(result.code).toBe(1);
+    expect(result.out).toBe("");
+    expect(result.err).toBe("mgm: Your account reaches no organization, only your own units, so --entity does not apply. Run the command without --entity.\n");
+    expect((await mgmJson(["actions", "--entity", `microgrid:${MICROGRID_A}`])).body).toMatchObject({ code: "org_mismatch" });
+    expect(site.state.guiCalls.map((c) => c.path)).toEqual(["/api/gui/manifest", "/api/gui/manifest"]);
   });
 
   it("actions shows an empty list", async () => {
@@ -645,13 +760,20 @@ describe("what reaches the terminal", () => {
     expect(result.out).toContain("\\x1b]0;pwned\\x07Today");
     expect(result.out).toContain("Name\\x1b[2K:");
     expect(result.out).toContain("a\\u202eb\\x0amgm: fake\\x9b");
-    // --json keeps the text as sent; JSON escapes it.
-    const { body } = await mgmJson(["view", "/"]);
+    // --json escapes them too, C0 as JSON does and the rest as \uNNNN, and decodes to the text as sent.
+    const raw = await mgm(["view", "/", "--json"]);
+    expect(raw.out).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+    expect(raw.out).toContain("a\\u202eb\\nmgm: fake\\u009b");
+    const body = JSON.parse(raw.out);
     expect(body.model.title).toBe("\u001b]0;pwned\u0007Today");
+    expect(body.model.body.sections[0].fields[0].value.text).toBe("a\u202eb\nmgm: fake\u009b");
 
-    site.state.refusals["/api/gui/view"] = () => hostRefusal(403, "gui_no_access", "No\u001b[31m access");
+    site.state.refusals["/api/gui/view"] = () => hostRefusal(403, "gui_no_access", "No\u001b[31m access\u009b\u2066\u007f");
     const refused = await mgm(["view", "/"]);
-    expect(refused.err).toBe("mgm: No\\x1b[31m access\n");
+    expect(refused.err).toBe("mgm: No\\x1b[31m access\\x9b\\u2066\\x7f\n");
+    const refusedJson = await mgm(["view", "/", "--json"]);
+    expect(refusedJson.out).not.toMatch(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+    expect(JSON.parse(refusedJson.out).error).toBe("No\u001b[31m access\u009b\u2066\u007f");
   });
 
   it("quotes a link to pass back to mgm when it holds a character a shell reads", async () => {

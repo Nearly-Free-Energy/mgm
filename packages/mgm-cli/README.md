@@ -49,13 +49,13 @@ standard output. Prompts and progress always go to standard error.
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
 
 Without `--url`, every command uses the installation `mgm login` last signed
-in to (`login` needs `--url` the first time). With `--url`, every command finds the installation the same
-way: an address that redirects to the installation's own (see the token
-store below) leads to the same sign-in, whether or not `mgm login` was given
-that address. `open`, which sends no request, follows only the addresses
-`mgm login` was given, and leaves any other redirect to the browser.
-`mgm admin` is not a command: that name belongs to the installation
-tooling (#252).
+in to (`login` needs `--url` the first time). With `--url`, every command
+finds the installation the same way: an address that redirects to the
+installation's own (see the token store below) leads to the same sign-in,
+whether or not `mgm login` was given that address. `open`, which sends no
+request, follows only the addresses `mgm login` was given, and leaves any
+other redirect to the browser. `mgm admin` is not a command: that name
+belongs to the installation tooling (#252).
 
 ### `mgm login`
 
@@ -155,10 +155,12 @@ refreshing it as `whoami` does. They hold no knowledge of MGM's records:
 what a view or an action is comes from the installation each time, so an
 action added in a new MGM release shows up without a new `mgm`.
 
-Each answer says which organization it is for. With `--json`, each prints
-one JSON object with `installation`, `org` (`{ id, name }`, or null),
-`contract` and `contract_note`, and its own data: `orgs` and `places`,
-`model` (the view), `actions`, `signals` or `hits`.
+`places`, `view`, `actions`, `signals` and `search` each say which
+organization their answer is for. With `--json`, each of the five prints one
+JSON object with `installation`, `org` (`{ id, name }`, or null), `contract`
+and `contract_note`, and its own data: `orgs` and `places`, `model` (the
+view), `actions`, `signals` or `hits`. `open` reads nothing and names no
+organization; with `--json` it prints `{ installation, href, url, opened }`.
 
 ### Which organization
 
@@ -192,12 +194,15 @@ one JSON object with `installation`, `org` (`{ id, name }`, or null),
   level, whether only a person may start it or a client may too, what a
   repeat does, and whether it is available. An unavailable action is
   listed with each check that refused it, its code and MGM's words.
-  Available means only that no check refused it: the checks MGM did not
-  decide (today `configured` and `authorized`) are listed as not decided.
+  Available means only that no check refused it: the checks MGM reports
+  in `unchecked` (always `configured` and `authorized`, and often `state`)
+  are listed as not decided.
   Running an action is `mgm do` (#299).
 - `mgm signals` lists the signals, says when MGM counted more than it sent,
   and names the sources that did not answer in time. "No signals" with a
-  source unchecked is not "nothing needs you", and it says so.
+  source unchecked is not "nothing needs you", and it says so. When MGM
+  checked no source at all (no watcher, or every watcher's plugin off), it
+  says that nothing was checked.
 - `mgm search <query>` takes the page's prefixes: `@` for places and people,
   `#` for records. Quote a `#` query (`mgm search "#INV-12"`), since some
   shells read `#` as a comment. A search answer does not name its
@@ -229,7 +234,8 @@ unit's link, and `view` shows the views of their units (`/my`, with
 since those views offer no actions. `signals` and `search` are about an
 organization, so MGM refuses them with "Your account has no organization
 yet.", and `mgm` shows that. `--org` does not apply to them, and every
-command that takes it refuses it after reading the manifest.
+command that takes it refuses it after reading the manifest. `actions`
+refuses `--entity` for them the same way.
 
 ### The contract version
 
@@ -241,13 +247,19 @@ manifest for the others.
 
 `view`, `actions` and `signals` read the manifest first, for the version and
 the organization's name. While the installation's release does not answer
-the manifest, they go on without them: the organization is shown by its id,
-and nothing is said about the version.
+the manifest, they go on without them: the organization is shown by its id.
+`view` and `signals` then say on standard error (and in `contract_note`)
+that the version could not be checked, so no note always means the
+versions match. `actions` takes the version from the catalog either way.
 
-An answer shaped otherwise than this `mgm` expects, as one from another
-contract version may be, cannot always be shown as text. `mgm` then refuses
-it with `code` `bad_answer`, adds the contract note when the versions differ,
-and says that `--json` prints the answer as it came.
+An answer that lacks a field `mgm` reads to pick or check the organization
+(the manifest's `org.id` and `orgs`, or the `org` of a view, catalog or
+signals answer) is refused with `code` `bad_answer`, with the contract note
+when the versions differ, in text and `--json` alike. Any other field shaped
+otherwise than this `mgm` expects, as in an answer from another contract
+version, cannot always be shown as text. `mgm` then refuses it with `code`
+`bad_answer`, adds the contract note, and says that `--json` prints the
+answer as it came.
 
 ## The token store
 
@@ -326,13 +338,16 @@ does not include, so it never depends on a code being there. A read
 command's refusal is shown by MGM's own words; with `--json` it is
 `{ "error", "code", "status" }`, where `code` is MGM's code or null. When
 MGM does not accept the token (401), it says to run `mgm login` if the
-sign-in has ended. A 5xx that carries MGM's own refusal, such as
-`gui_unavailable`, is shown the same way; any other 5xx, or no answer, is
-shown as the installation not answering, with `code` `unreachable`.
+sign-in has ended. A 5xx that carries MGM's own refusal, `{ error, code }`
+with both, such as `gui_unavailable`, is shown the same way; any other 5xx
+(a proxy's page, or JSON without a `code`), or no answer, is shown as the
+installation not answering, with `code` `unreachable`.
 
 Text the installation sends, such as a tenant's name, is printed with any
 control character written as a visible escape (`\x1b`), so it cannot move
-the cursor or change the terminal. `--json` escapes it as JSON does.
+the cursor or change the terminal. `--json` writes the same characters, which
+JSON itself leaves as they are, as `\uNNNN` escapes; the JSON decodes to the
+text MGM sent.
 
 ## Development
 

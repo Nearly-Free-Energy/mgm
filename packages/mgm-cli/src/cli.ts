@@ -8,7 +8,7 @@ import { type Deps, type LoggedOut, type SignedIn, login, logout, whoami } from 
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { CLI_CONTRACT, kindLabel } from "./identity.ts";
 import { HostRefused, type ReadBase, actions, open, places, search, signals, view } from "./reads.ts";
-import { actionsText, openedText, placesText, searchText, signalsText, terminalSafe, viewText } from "./reads-text.ts";
+import { actionsText, jsonSafe, openedText, placesText, searchText, signalsText, terminalSafe, viewText } from "./reads-text.ts";
 
 export type Output = { out: (text: string) => void; err: (text: string) => void };
 
@@ -118,16 +118,17 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
   const json = values.json === true;
   /**
    * Prints the answer as JSON, or as the lines `lines` builds, which runs
-   * only in text mode. Text-mode lines go through terminalSafe: they carry
-   * names and links the installation sent.
+   * only in text mode. Both carry names and links the installation sent, so
+   * text-mode lines go through terminalSafe and JSON through jsonSafe.
    */
   const print = (answer: object, lines: () => string[]) =>
-    output.out(json ? `${JSON.stringify(answer, null, 2)}\n` : `${lines().map(terminalSafe).join("\n")}\n`);
+    output.out(json ? `${jsonSafe(JSON.stringify(answer, null, 2))}\n` : `${lines().map(terminalSafe).join("\n")}\n`);
   /**
-   * A read command's answer, with the contract note on stderr when the
-   * versions differ (it is in the JSON already). The text formatters read
-   * the answer's fields as the contract types them, so an answer shaped
-   * otherwise (most likely from an installation on another contract
+   * A read command's answer, with the contract note on stderr when there
+   * is one (it is in the JSON already). reads.ts checks the fields it reads
+   * itself and refuses an answer without them as bad_answer. The text
+   * formatters read further fields as the contract types them, so an answer
+   * shaped otherwise (most likely from an installation on another contract
    * version) fails there; that is refused as bad_answer with the contract
    * note, and --json, which formats nothing, still prints it as it came.
    */
@@ -212,8 +213,10 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
         : error instanceof Unreachable
           ? { message: `${error.message}. Check the address and your connection, then try again.`, code: "unreachable", exit: 1 }
           : { message: `Something went wrong: ${messageOf(error)}`, code: "unexpected", exit: 1 };
-    if (json) output.out(`${JSON.stringify({ error: failure.message, code: failure.code, ...("status" in failure ? { status: failure.status } : {}) }, null, 2)}\n`);
-    else output.err(`mgm: ${terminalSafe(failure.message)}\n`);
+    if (json) {
+      const body = { error: failure.message, code: failure.code, ...("status" in failure ? { status: failure.status } : {}) };
+      output.out(`${jsonSafe(JSON.stringify(body, null, 2))}\n`);
+    } else output.err(`mgm: ${terminalSafe(failure.message)}\n`);
     return failure.exit;
   }
 }

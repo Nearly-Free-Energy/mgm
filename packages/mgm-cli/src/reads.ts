@@ -64,7 +64,11 @@ export type ReadBase = {
   org: { id: string; name: string | null } | null;
   /** This mgm's contract version and the installation's, when its answers carried one. */
   contract: { cli: string; installation: string | null };
-  /** Set when the two contracts differ (contractNote, the check whoami makes). */
+  /**
+   * Set when the two contracts differ (contractNote, the check whoami
+   * makes), or when the installation's version could not be read, so that
+   * silence always means the versions match.
+   */
   contract_note: string | null;
 };
 
@@ -76,10 +80,13 @@ function usage(message: string): CliError {
 
 /**
  * The refusal `res` carries, in words a person can act on. A 5xx whose body
- * is a refusal in MGM's own words (`{ error, code }`, such as the host's
- * `gui_unavailable`) is a HostRefused too: the installation answered, so
- * the connection is not in question. Any other 5xx, such as a proxy's page,
- * is Unreachable, as send() would make it.
+ * is a refusal in MGM's own words (`{ error, code }` with both strings, such
+ * as the host's `gui_unavailable`) is a HostRefused too: the installation
+ * answered, so the connection is not in question. Any other 5xx, such as a
+ * proxy's page or a platform's JSON without a `code`, is Unreachable, as
+ * send() would make it. MGM's 5xx refusals all carry a code (HOST_CODES in
+ * src/lib/gui/host/server/error-codes.ts, apiRefusal in src/middleware.ts);
+ * if one comes to answer without, it is shown as not answering.
  */
 async function refusalOf(res: Response, installation: string, route: string): Promise<HostRefused | Unreachable> {
   const text = await res.text().catch(() => "");
@@ -93,7 +100,11 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
     const fields = body as Record<string, unknown>;
     const said = [fields.error, fields.message].find((v): v is string => typeof v === "string" && v !== "");
     const code = typeof fields.code === "string" && fields.code !== "" ? fields.code : null;
-    if (res.status >= 500 && said === undefined) return new Unreachable(`${installation} answered ${res.status}`);
+    const mgmOwn = code !== null && typeof fields.error === "string" && fields.error !== "";
+    if (res.status >= 500 && !mgmOwn) {
+      const shown = said?.trim().slice(0, 300);
+      return new Unreachable(`${installation} answered ${res.status}${shown ? `: ${shown}` : ""}`);
+    }
     let message = said ?? `${installation} refused ${route} (${res.status}).`;
     if (res.status === 401) {
       message = `${message.replace(/\.?$/, ".")} ${installation} did not accept this terminal's sign-in. If it has ended, run: mgm login --url ${installation}`;
@@ -138,10 +149,49 @@ async function hostGet(deps: Deps, file: TokenFile, route: string, params: Pair[
   }
 }
 
-/** `body` when it is an object whose `type` is `type`; the contract types the rest. */
-function typed<T>(body: unknown, type: string, installation: string, route: string): T {
-  if (typeof body === "object" && body !== null && (body as { type?: unknown }).type === type) return body as T;
-  throw new CliError("bad_answer", `${installation} answered ${route} with something mgm cannot read.`);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** An answer mgm cannot read, with the contract note when the installation's version is known to differ. */
+function badAnswer(installation: string, route: string, contract: unknown): CliError {
+  const note = typeof contract === "string" ? contractNote(contract) : null;
+  return new CliError("bad_answer", `${installation} answered ${route} with something mgm cannot read.${note ? ` ${note}` : ""}`);
+}
+
+/**
+ * `body` when it is an object whose `type` is `type` and whose fields this
+ * file reads have the shape `fits` checks; else bad_answer, with the note
+ * for `contract` (the answer's own `contract` when not given). The text
+ * formatters in reads-text.ts read further fields, and cli.ts guards them.
+ */
+function typed<T>(
+  body: unknown,
+  type: string,
+  installation: string,
+  route: string,
+  fits: (body: Record<string, unknown>) => boolean,
+  contract?: string | null,
+): T {
+  const version = contract === undefined && isRecord(body) ? body.contract : contract;
+  if (isRecord(body) && body.type === type && fits(body)) return body as T;
+  throw badAnswer(installation, route, version);
+}
+
+const stringOrNull = (value: unknown) => value === null || typeof value === "string";
+
+/** A manifest's `org.id` and `orgs[].id`, which orgNamed, places and search read. */
+function manifestFits(body: Record<string, unknown>): boolean {
+  return (
+    isRecord(body.org) &&
+    typeof body.org.id === "string" &&
+    Array.isArray(body.orgs) &&
+    body.orgs.every((o) => isRecord(o) && typeof o.id === "string")
+  );
+}
+
+function readManifest(body: unknown, installation: string): Manifest {
+  return typed<Manifest>(body, "manifest", installation, MANIFEST, manifestFits);
 }
 
 /**
@@ -175,7 +225,7 @@ async function signedInFile(deps: Deps, url: string | undefined): Promise<TokenF
  */
 async function orientation(deps: Deps, file: TokenFile): Promise<Manifest | null> {
   try {
-    return typed<Manifest>(await hostGet(deps, file, MANIFEST, []), "manifest", file.installation, MANIFEST);
+    return readManifest(await hostGet(deps, file, MANIFEST, []), file.installation);
   } catch (error) {
     if (error instanceof HostRefused && error.status === 404) return null;
     throw error;
@@ -191,6 +241,20 @@ function orgNamed(manifest: Manifest | null, id: string | null): ReadBase["org"]
 
 function contractOf(installation: string | null): Pick<ReadBase, "contract" | "contract_note"> {
   return { contract: { cli: CLI_CONTRACT, installation }, contract_note: contractNote(installation) };
+}
+
+/**
+ * The contract of a command that takes the version from the manifest
+ * (`view`, `signals`). Without a manifest (a release before the CLI's,
+ * #300) the version is unknown, and the note says so rather than say
+ * nothing, which would read as the versions matching.
+ */
+function contractFromManifest(manifest: Manifest | null, installation: string): Pick<ReadBase, "contract" | "contract_note"> {
+  if (manifest !== null) return contractOf(manifest.contract);
+  return {
+    contract: { cli: CLI_CONTRACT, installation: null },
+    contract_note: `mgm could not check the installation's GUI contract version: ${installation} does not answer ${MANIFEST}. This mgm speaks ${CLI_CONTRACT}; if the installation answers oddly, install the mgm from its release.`,
+  };
 }
 
 export function orgLabel(org: ReadBase["org"]): string {
@@ -225,15 +289,15 @@ function isTenantManifest(manifest: Manifest): boolean {
   return manifest.orgs.length === 0;
 }
 
-/** Refuses --org for a tenant-only person, before anything is asked with it. */
-function refuseOrgForTenant(asked: string | undefined, manifest: Manifest | null): void {
-  if (asked !== undefined && manifest !== null && isTenantManifest(manifest)) throw noOrganization();
+/** Refuses --org (or --entity) for a tenant-only person, before anything is asked with it. */
+function refuseOrgForTenant(asked: string | undefined, manifest: Manifest | null, option = "--org"): void {
+  if (asked !== undefined && manifest !== null && isTenantManifest(manifest)) throw noOrganization(option);
 }
 
-function noOrganization(): CliError {
+function noOrganization(option = "--org"): CliError {
   return new CliError(
     "org_mismatch",
-    "Your account reaches no organization, only your own units, so --org does not apply. Run the command without --org.",
+    `Your account reaches no organization, only your own units, so ${option} does not apply. Run the command without ${option}.`,
   );
 }
 
@@ -259,12 +323,7 @@ export type PlacesAnswer = ReadBase & {
 export async function places(deps: Deps, o: { url?: string; org?: string }): Promise<PlacesAnswer> {
   const asked = askedOrg(o.org);
   const file = await signedInFile(deps, o.url);
-  const manifest = typed<Manifest>(
-    await hostGet(deps, file, MANIFEST, asked ? [["org", asked]] : []),
-    "manifest",
-    file.installation,
-    MANIFEST,
-  );
+  const manifest = readManifest(await hostGet(deps, file, MANIFEST, asked ? [["org", asked]] : []), file.installation);
   const tenantOnly = isTenantManifest(manifest);
   if (asked !== undefined) {
     if (tenantOnly) throw noOrganization();
@@ -319,7 +378,14 @@ export async function view(deps: Deps, o: { url?: string; org?: string; href?: s
   const file = await signedInFile(deps, o.url);
   const manifest = await orientation(deps, file);
   refuseOrgForTenant(asked, manifest);
-  const model = typed<ViewModel>(await hostGet(deps, file, VIEW, [["href", href]]), "view", file.installation, VIEW);
+  const model = typed<ViewModel>(
+    await hostGet(deps, file, VIEW, [["href", href]]),
+    "view",
+    file.installation,
+    VIEW,
+    (b) => stringOrNull(b.org),
+    manifest?.contract ?? null,
+  );
   const org = orgNamed(manifest, model.org);
   if (asked !== undefined) {
     if (model.org === null) {
@@ -327,7 +393,7 @@ export async function view(deps: Deps, o: { url?: string; org?: string; href?: s
     }
     if (model.org.toLowerCase() !== asked) throw orgMismatch(asked, org, "view is");
   }
-  return { installation: file.installation, org, ...contractOf(manifest?.contract ?? null), href, model };
+  return { installation: file.installation, org, ...contractFromManifest(manifest, file.installation), href, model };
 }
 
 // ── actions ─────────────────────────────────────────────────────────────────
@@ -339,7 +405,7 @@ export type ActionsAnswer = ReadBase & { entities: ActionCatalog["entities"]; ac
  * four entities (GET /api/gui/catalog). It lists each, available or not,
  * and never prepares or sends one; that is `mgm do` (#299). A tenant-only
  * person gets an empty list: the views of their units offer no actions;
- * --org is refused for them, as `places` refuses it.
+ * --org and --entity are refused for them, as `places` refuses --org.
  */
 export async function actions(deps: Deps, o: { url?: string; org?: string; entity?: string[] }): Promise<ActionsAnswer> {
   const asked = askedOrg(o.org);
@@ -351,10 +417,11 @@ export async function actions(deps: Deps, o: { url?: string; org?: string; entit
   const file = await signedInFile(deps, o.url);
   const manifest = await orientation(deps, file);
   refuseOrgForTenant(asked, manifest);
+  refuseOrgForTenant(entities[0], manifest, "--entity");
   const params: Pair[] = asked ? [["org", asked]] : entities.map((e): Pair => ["entity", e]);
   let catalog: ActionCatalog;
   try {
-    catalog = typed<ActionCatalog>(await hostGet(deps, file, CATALOG, params), "catalog", file.installation, CATALOG);
+    catalog = typed<ActionCatalog>(await hostGet(deps, file, CATALOG, params), "catalog", file.installation, CATALOG, (b) => stringOrNull(b.org));
   } catch (error) {
     // The catalog answers 404 for an organization or entity the person
     // cannot see, as for one that does not exist (buildActionCatalog in
@@ -394,10 +461,17 @@ export async function signals(deps: Deps, o: { url?: string; org?: string }): Pr
   const file = await signedInFile(deps, o.url);
   const manifest = await orientation(deps, file);
   refuseOrgForTenant(asked, manifest);
-  const answer = typed<Signals>(await hostGet(deps, file, SIGNALS, asked ? [["org", asked]] : []), "signals", file.installation, SIGNALS);
+  const answer = typed<Signals>(
+    await hostGet(deps, file, SIGNALS, asked ? [["org", asked]] : []),
+    "signals",
+    file.installation,
+    SIGNALS,
+    (b) => typeof b.org === "string",
+    manifest?.contract ?? null,
+  );
   const org = orgNamed(manifest, answer.org);
   if (asked !== undefined && answer.org.toLowerCase() !== asked) throw orgMismatch(asked, org, "signals are");
-  return { installation: file.installation, org, ...contractOf(manifest?.contract ?? null), signals: answer };
+  return { installation: file.installation, org, ...contractFromManifest(manifest, file.installation), signals: answer };
 }
 
 // ── search ──────────────────────────────────────────────────────────────────
@@ -431,7 +505,7 @@ export async function search(deps: Deps, o: { url?: string; org?: string; query?
   const file = await signedInFile(deps, o.url);
   let manifest: Manifest;
   try {
-    manifest = typed<Manifest>(await hostGet(deps, file, MANIFEST, asked ? [["org", asked]] : []), "manifest", file.installation, MANIFEST);
+    manifest = readManifest(await hostGet(deps, file, MANIFEST, asked ? [["org", asked]] : []), file.installation);
   } catch (error) {
     if (error instanceof HostRefused) {
       throw new HostRefused(error.status, error.hostCode, `${error.message} mgm search reads the manifest first, to know which organization it searches.`);
