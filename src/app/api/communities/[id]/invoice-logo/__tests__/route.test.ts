@@ -116,16 +116,19 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
           },
         }),
       }),
-      update: (values: unknown) => ({
-        eq: (_c1: string, id: unknown) => ({
-          eq: (column: string, expected: unknown) => ({
-            select: () => {
-              updateMock(values, { id, [column]: expected });
-              return Promise.resolve(updateResults[Math.min(updateCount++, updateResults.length - 1)]);
-            },
-          }),
-        }),
-      }),
+      update: (values: unknown) => {
+        // Records each filter by column: `eq` its value, `is` "is.<value>".
+        const filters: Record<string, unknown> = {};
+        const builder = {
+          eq: (column: string, expected: unknown) => ((filters[column] = expected), builder),
+          is: (column: string, expected: unknown) => ((filters[column] = `is.${expected}`), builder),
+          select: () => {
+            updateMock(values, filters);
+            return Promise.resolve(updateResults[Math.min(updateCount++, updateResults.length - 1)]);
+          },
+        };
+        return builder;
+      },
     }));
 
     existsMock.mockResolvedValue({ data: false, error: null });
@@ -301,8 +304,16 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
         tax: { show_section: false },
       },
     });
-    // Compare-and-set against the invoice_config it read.
-    expect(filters).toEqual({ id: COMMUNITY_ID, invoice_config: JSON.stringify(configReads[0]) });
+    // Compare-and-set against the invoice_config it read, section by
+    // section, an absent section compared as null.
+    expect(filters).toEqual({
+      id: COMMUNITY_ID,
+      "invoice_config->branding": JSON.stringify({ primary_color: "#112233", logo_storage_path: `${COMMUNITY_ID}/old.png` }),
+      "invoice_config->seller": JSON.stringify({ legal_name: "Example Ltd" }),
+      "invoice_config->tax": JSON.stringify({ show_section: false }),
+      "invoice_config->payment": "is.null",
+      "invoice_config->notices": "is.null",
+    });
   });
 
   it("stores and writes nothing when the same image is already stored and is the logo", async () => {
@@ -362,7 +373,7 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     expect(updateMock).toHaveBeenCalledTimes(2);
     const [values, filters] = updateMock.mock.calls[1];
     expect(values.invoice_config.notices).toEqual({ vat_text: "Saved meanwhile" });
-    expect(filters.invoice_config).toBe(JSON.stringify(configReads[1]));
+    expect(filters["invoice_config->notices"]).toBe(JSON.stringify({ vat_text: "Saved meanwhile" }));
   });
 
   it("answers 409 when the settings keep changing under it", async () => {

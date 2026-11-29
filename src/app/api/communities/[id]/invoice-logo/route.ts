@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { gateRoute } from "@/lib/runtime/gate";
 import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } from "@/lib/billing/invoice-logo";
+import { invoiceConfigGuards } from "@/lib/billing/invoice-logo-guard";
 
 /**
  * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image and
@@ -40,9 +41,11 @@ import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } from "@
  * image, the route writes its path into
  * `communities.invoice_config.branding.logo_storage_path`, with the caller's
  * own client, leaving every other key of invoice_config as it was. The
- * update is a compare-and-set on the whole invoice_config just read, so a
- * settings save between the read and the write is not overwritten; on a
- * conflict it reads again, and after three it answers 409. When the path is
+ * update is a compare-and-set on the invoice_config just read, section by
+ * section within a URL budget (invoiceConfigGuards, which says what a
+ * configuration too long to compare whole gives up), so a settings save
+ * between the read and the write is not overwritten; on a conflict it reads
+ * again, and after three it answers 409. When the path is
  * already the logo, it writes nothing. So the invoice settings page no
  * longer needs a save to make an uploaded image the logo, and the action
  * does the whole job from the host and the CLI.
@@ -210,14 +213,18 @@ export async function POST(
       set = true;
       break;
     }
-    const { data: updated, error: updateErr } = await supabase
+    // Compared one section at a time, within a URL budget, not as one
+    // filter on the whole document (invoiceConfigGuards says why).
+    let update = supabase
       .from("communities")
       .update({
         invoice_config: { ...config, branding: { ...branding, logo_storage_path: storagePath } },
       })
-      .eq("id", communityId)
-      .eq("invoice_config", JSON.stringify(row.invoice_config))
-      .select("id");
+      .eq("id", communityId);
+    for (const guard of invoiceConfigGuards(row.invoice_config).guards) {
+      update = guard.op === "eq" ? update.eq(guard.column, guard.value) : update.is(guard.column, null);
+    }
+    const { data: updated, error: updateErr } = await update.select("id");
     if (updateErr) {
       if (updateErr.code === "42501" || updateErr.message?.includes("row-level security")) {
         return NextResponse.json({ error: NO_PERMISSION }, { status: 403 });
