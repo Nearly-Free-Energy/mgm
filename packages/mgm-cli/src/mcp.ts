@@ -32,12 +32,12 @@
  * runtime dependency (__tests__/boundary.test.ts, rule 4).
  */
 import { randomBytes } from "node:crypto";
-import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import type { Deps } from "./commands.ts";
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { CLI_CONTRACT, contractNote } from "./identity.ts";
 import { HostRefused, type Pair, hostGet, isSitePath, signedInFile } from "./reads.ts";
-import { jsonSafe } from "./reads-text.ts";
+import { jsonSafe, terminalSafe } from "./reads-text.ts";
 import { SignedOut } from "./session.ts";
 import type { ClientKind, TokenFile } from "./store.ts";
 
@@ -206,8 +206,16 @@ const CODE_SHAPE = /^[a-z][a-z0-9_]{0,63}$/;
  */
 const OWN_MESSAGES: ReadonlySet<string> = new Set(["not_signed_in", "bad_token_file", "bad_answer", "busy", "refresh_not_saved", "rate_limited", "bad_url", "unsafe_directory", "unsafe_file"]);
 
+/**
+ * The words for an error none of the cases below knows. Its message could
+ * hold text of unknown origin, such as a network error carrying part of an
+ * answer, so it never reaches the assistant: it goes to `log`, on standard
+ * error, and the assistant gets these fixed words.
+ */
+export const UNEXPECTED = "Something went wrong in the assistant bridge (unexpected), so nothing was read. Its standard error says what.";
+
 /** A refusal or failure as a tool error for the assistant, saying what the person can do. */
-export function failureResult(error: unknown, tool: Tool, installation: string | null): ToolResult {
+export function failureResult(error: unknown, tool: Tool, installation: string | null, log: (line: string) => void = () => {}): ToolResult {
   const where = installation ?? "the installation";
   const signIn = (at: string) => `The person runs this in a terminal: mgm login --agent --url ${at}`;
   if (error instanceof HostRefused) {
@@ -263,14 +271,15 @@ export function failureResult(error: unknown, tool: Tool, installation: string |
         : `${where} answered ${error.status}, so nothing was read. Try again later.`,
     );
   }
-  return toolError(`Something went wrong in the assistant bridge: ${messageOf(error)}`);
+  log(`mgm mcp: the ${tool.name} tool failed: ${messageOf(error)}`);
+  return toolError(UNEXPECTED);
 }
 
 /** The arguments' problem as the schema would find it, or null when they fit. */
 export function argumentsProblem(tool: Tool, args: Args): string | null {
   const schema = tool.inputSchema as { properties: Record<string, { pattern?: string; maxLength?: number }>; required?: string[] };
   for (const key of Object.keys(args)) {
-    if (!(key in schema.properties)) return `${tool.name} does not take ${JSON.stringify(key)}.`;
+    if (!Object.hasOwn(schema.properties, key)) return `${tool.name} does not take ${JSON.stringify(key)}.`;
   }
   for (const key of schema.required ?? []) {
     if (args[key] === undefined) return `${tool.name} needs ${key}.`;
@@ -312,7 +321,7 @@ export async function callTool(deps: Deps, o: { url?: string }, tool: Tool, args
     const note = typeof body.contract === "string" ? contractNote(body.contract) : null;
     return dataResult(tool.name, body, note);
   } catch (error) {
-    return failureResult(error, tool, file?.installation ?? null);
+    return failureResult(error, tool, file?.installation ?? null, (line) => deps.note(terminalSafe(line)));
   }
 }
 
@@ -327,8 +336,14 @@ const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
 
-/** The longest message line the server reads; MCP's own requests are far smaller. */
+/**
+ * The longest message line the server reads; MCP's own requests are far
+ * smaller. serveMcp holds no more than this of a line that has not ended:
+ * past it, the line is answered as a parse error and dropped up to its end.
+ */
 export const MAX_LINE_CHARS = 1_000_000;
+
+const tooLong = (): Message => failure(null, PARSE_ERROR, `Message longer than ${MAX_LINE_CHARS} characters.`);
 
 const reply = (id: Id | null, result: unknown): Message => ({ jsonrpc: "2.0", id, result });
 const failure = (id: Id | null, code: number, message: string): Message => ({ jsonrpc: "2.0", id, error: { code, message } });
@@ -349,7 +364,7 @@ export class McpServer {
 
   /** The answer to one line of input, or null when it gets none. */
   async handleLine(line: string): Promise<Message | null> {
-    if (line.length > MAX_LINE_CHARS) return failure(null, PARSE_ERROR, `Message longer than ${MAX_LINE_CHARS} characters.`);
+    if (line.length > MAX_LINE_CHARS) return tooLong();
     let message: unknown;
     try {
       message = JSON.parse(line);
@@ -375,10 +390,13 @@ export class McpServer {
     }
     const params = message.params === undefined ? {} : message.params;
     if (!isRecord(params)) return failure(id as Id, INVALID_PARAMS, "params must be an object.");
+    const method = message.method;
     try {
-      return await this.request(id as Id, message.method, params);
+      return await this.request(id as Id, method, params);
     } catch (error) {
-      return failure(id as Id, INTERNAL_ERROR, `Internal error: ${messageOf(error)}`);
+      // As in failureResult: an unknown error's words go to standard error only.
+      this.deps.note(terminalSafe(`mgm mcp: ${method} failed: ${messageOf(error)}`));
+      return failure(id as Id, INTERNAL_ERROR, "Internal error in the assistant bridge; its standard error says what.");
     }
   }
 
@@ -426,13 +444,63 @@ export type McpIo = {
   write: (text: string) => void;
   /** A line for the person, on standard error. */
   log: (line: string) => void;
+  /**
+   * Standard output as a stream, when there is one: an error on it, such as
+   * EPIPE once the client has closed its end, ends the session.
+   */
+  output?: NodeJS.EventEmitter;
 };
+
+/** A line that passed MAX_LINE_CHARS before it ended. */
+const TOO_LONG = Symbol("too long");
+
+/**
+ * The lines of `input`, split on "\n" (a "\r" before it dropped), holding
+ * at most MAX_LINE_CHARS of a line that has not ended: a longer line is
+ * yielded as TOO_LONG once and the rest of it, up to its "\n", dropped.
+ * readline would hold a line of any length before handing it on.
+ */
+async function* boundedLines(input: NodeJS.ReadableStream): AsyncGenerator<string | typeof TOO_LONG> {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  let dropping = false;
+  const ended = (line: string) => (line.endsWith("\r") ? line.slice(0, -1) : line);
+  for await (const chunk of input) {
+    let text = typeof chunk === "string" ? chunk : decoder.write(chunk as Buffer);
+    while (text !== "") {
+      const at = text.indexOf("\n");
+      if (dropping) {
+        if (at === -1) break;
+        dropping = false;
+        text = text.slice(at + 1);
+        continue;
+      }
+      if (at === -1) {
+        pending += text;
+        if (pending.length > MAX_LINE_CHARS) {
+          pending = "";
+          dropping = true;
+          yield TOO_LONG;
+        }
+        break;
+      }
+      const line = pending + text.slice(0, at);
+      pending = "";
+      text = text.slice(at + 1);
+      yield line.length > MAX_LINE_CHARS ? TOO_LONG : ended(line);
+    }
+  }
+  const rest = pending + decoder.end();
+  if (!dropping && rest !== "") yield rest.length > MAX_LINE_CHARS ? TOO_LONG : ended(rest);
+}
 
 /**
  * Serves MCP on `io` until its input ends, then waits for the requests
  * still running and returns: the client ends the session by closing the
  * server's standard input. Requests run side by side, so a ping is
- * answered while a tool call waits on MGM; each answer is one line.
+ * answered while a tool call waits on MGM; each answer is one line. An
+ * error on standard output (the client gone) ends the session too, and
+ * nothing more is written.
  */
 export async function serveMcp(deps: Deps, o: { url?: string }, io: McpIo): Promise<void> {
   // Without --url, the current installation is read once, here, so a later
@@ -440,20 +508,42 @@ export async function serveMcp(deps: Deps, o: { url?: string }, io: McpIo): Prom
   const pinned = o.url === undefined ? await deps.store.currentInstallation().catch(() => null) : null;
   const server = new McpServer(deps, pinned === null ? o : { url: pinned });
   const running = new Set<Promise<void>>();
+  let gone = false;
+  const write = (answer: Message) => {
+    if (!gone) io.write(`${jsonSafe(JSON.stringify(answer))}\n`);
+  };
+  const onOutputError = (error: unknown) => {
+    if (gone) return;
+    gone = true;
+    io.log(`mgm mcp: standard output closed (${messageOf(error)}); the assistant bridge is stopping.`);
+    // Ends the loop below, which would otherwise wait for input that the
+    // client, gone, will never send.
+    (io.input as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
+  };
+  io.output?.on("error", onOutputError);
   io.log("mgm mcp: the assistant bridge is serving MCP on standard input and output. It reads MGM with its own sign-in (mgm login --agent).");
-  const lines = createInterface({ input: io.input, crlfDelay: Infinity, terminal: false });
-  for await (const raw of lines) {
-    const line = raw.trim();
-    if (line === "") continue;
-    const task = server.handleLine(line).then(
-      (answer) => {
-        if (answer) io.write(`${jsonSafe(JSON.stringify(answer))}\n`);
-      },
-      (error: unknown) => io.log(`mgm mcp: ${messageOf(error)}`),
-    );
-    running.add(task);
-    void task.finally(() => running.delete(task));
+  try {
+    for await (const raw of boundedLines(io.input)) {
+      if (gone) break;
+      if (raw === TOO_LONG) {
+        write(tooLong());
+        continue;
+      }
+      const line = raw.trim();
+      if (line === "") continue;
+      const task = server.handleLine(line).then(
+        (answer) => {
+          if (answer) write(answer);
+        },
+        (error: unknown) => io.log(`mgm mcp: ${messageOf(error)}`),
+      );
+      running.add(task);
+      void task.finally(() => running.delete(task));
+    }
+  } catch (error) {
+    // Destroying the input above can end the loop with an error.
+    if (!gone) throw error;
   }
   await Promise.all(running);
-  io.log("mgm mcp: standard input closed; the assistant bridge has stopped.");
+  if (!gone) io.log("mgm mcp: standard input closed; the assistant bridge has stopped.");
 }

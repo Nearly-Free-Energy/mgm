@@ -21,7 +21,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_ROUTES } from "../../../../src/lib/runtime/agent-routes";
 import { run } from "../cli.ts";
 import { login } from "../commands.ts";
-import { McpServer, PROTOCOL_VERSIONS, REFUSAL_PREAMBLE, TOOLS, preamble, serveMcp } from "../mcp.ts";
+import { EventEmitter } from "node:events";
+import { MAX_LINE_CHARS, McpServer, PROTOCOL_VERSIONS, REFUSAL_PREAMBLE, TOOLS, UNEXPECTED, failureResult, preamble, serveMcp } from "../mcp.ts";
 import { Store, tokenFilePath } from "../store.ts";
 import {
   AGENT_CLIENT_ID,
@@ -181,13 +182,32 @@ describe("mgm whoami names both token files", () => {
     expect(both).toMatchObject({ client_kind: "agent", client_id: AGENT_CLIENT_ID, token_file: agentPath(), token_files: { operator: operatorPath(), agent: agentPath() } });
   });
 
-  it("names only the file there is, and names the agent file when the command line is not signed in", async () => {
+  it("names only the file there is, and names the operator file when the bridge is not signed in", async () => {
     await login(depsFor(site, store), { url: ORIGIN });
     expect(JSON.parse((await mgm(["whoami", "--json"])).out).token_files).toEqual({ operator: operatorPath(), agent: null });
     const none = await mgm(["whoami", "--agent"]);
     expect(none.code).toBe(1);
     expect(none.err).toContain(`mgm login --agent --url ${ORIGIN}`);
     expect(none.err).toContain(`The command line's sign-in is in ${operatorPath()}`);
+  });
+
+  it("names the agent file when only the bridge is signed in, and is asked with --url then", async () => {
+    await login(depsFor(site, store), { url: ORIGIN, kind: "agent" });
+    const operator = await mgm(["whoami", "--url", ORIGIN]);
+    expect(operator.code).toBe(1);
+    expect(operator.err).toContain(`The assistant bridge's own sign-in is in ${agentPath()}; mgm whoami --agent names it.`);
+
+    // mgm login --agent set no current installation, so without --url
+    // there is none to ask about; --url finds the bridge's sign-in.
+    for (const argv of [["whoami"], ["whoami", "--agent"]]) {
+      const unset = await mgm(argv);
+      expect(unset.code, argv.join(" ")).toBe(2);
+      expect(unset.err).toContain("No installation given");
+    }
+    const agent = await mgm(["whoami", "--agent", "--url", ORIGIN]);
+    expect(agent.code).toBe(0);
+    expect(agent.out).toContain(`Token file: ${agentPath()} (readable only by you)`);
+    expect(JSON.parse((await mgm(["whoami", "--agent", "--url", ORIGIN, "--json"])).out).token_files).toEqual({ operator: null, agent: agentPath() });
   });
 });
 
@@ -294,6 +314,46 @@ describe("the MCP handshake", () => {
     expect(messages.find((m) => m.id === 2)!.result.isError).toBeUndefined();
     expect(logged.join("\n")).toContain("standard input closed");
   });
+
+  it("holds no more than MAX_LINE_CHARS of a line that has not ended, answers it as a parse error, and reads on after its end", async () => {
+    const input = new PassThrough();
+    const written: string[] = [];
+    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => written.push(t), log: () => {} });
+    const piece = "x".repeat(64 * 1024);
+    for (let sent = 0; sent <= MAX_LINE_CHARS; sent += piece.length) input.write(piece);
+    // Answered before the line ends: the server stopped holding it.
+    await vi.waitFor(() => expect(written).toHaveLength(1));
+    expect(JSON.parse(written[0])).toMatchObject({ id: null, error: { code: -32700 } });
+    input.write(`${piece}${JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" })}\n`);
+    input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+    await done;
+    expect(written.slice(1).map((line) => JSON.parse(line))).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }]);
+  });
+
+  it("stops, writing nothing more, when standard output fails because the client has gone", async () => {
+    await signInBoth();
+    const input = new PassThrough();
+    const output = new EventEmitter();
+    const written: string[] = [];
+    const logged: string[] = [];
+    const done = serveMcp(depsFor(site, store), {}, { input, output, write: (t) => written.push(t), log: (l) => logged.push(l) });
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
+    await vi.waitFor(() => expect(written).toHaveLength(1));
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "places" } })}\n`);
+    output.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    await done;
+    expect(written).toHaveLength(1);
+    expect(logged.join("\n")).toContain("standard output closed (write EPIPE)");
+  });
+});
+
+describe("mgm mcp --json", () => {
+  it("is refused on standard error, leaving standard output empty", async () => {
+    const result = await mgm(["mcp", "--json"]);
+    expect(result.code).toBe(2);
+    expect(result.out).toBe("");
+    expect(result.err).toContain("mgm mcp does not take --json: its standard output carries only MCP messages.");
+  });
 });
 
 describe("mgm mcp without --url", () => {
@@ -392,20 +452,36 @@ describe("the tools", () => {
     expect(unseen.text).toContain("gui_not_found");
   });
 
-  it("answers a tool error for a 401, saying to sign the bridge in again", async () => {
-    site.state.refusals["/api/gui/agent/places"] = () => new Response(JSON.stringify({ error: "Not signed in.", code: "unauthenticated" }), { status: 401 });
+  const EVERY_TOOL = [
+    ["places", "/api/gui/agent/places", {}],
+    ["catalog", "/api/gui/catalog", { org: ORG_A.id }],
+    ["read_view", "/api/gui/view", { org: ORG_A.id, href: `/microgrids/${MICROGRID_A}` }],
+    ["signals", "/api/gui/signals", { org: ORG_A.id }],
+  ] as const;
+
+  it.each(EVERY_TOOL)("%s answers a tool error for a 401, saying to sign the bridge in again", async (name, route, args) => {
+    site.state.refusals[route] = () => new Response(JSON.stringify({ error: "Not signed in.", code: "unauthenticated" }), { status: 401 });
     const { call } = await session();
-    const answer = await call("places");
+    const answer = await call(name, { ...args });
     expect(answer.isError).toBe(true);
     expect(answer.text).toBe(`${ORIGIN} did not accept the assistant bridge's sign-in. If it has ended, the person runs this in a terminal: mgm login --agent --url ${ORIGIN}`);
   });
 
-  it("answers a tool error for a route the installation's release does not include", async () => {
-    site.state.unreleased.add("/api/gui/agent/places");
+  it.each(EVERY_TOOL)("%s answers a tool error for a route the installation's release does not include", async (name, route, args) => {
+    site.state.unreleased.add(route);
     const { call } = await session();
-    const answer = await call("places");
+    const answer = await call(name, { ...args });
     expect(answer.isError).toBe(true);
-    expect(answer.text).toContain("does not offer /api/gui/agent/places to an assistant: its MGM release does not include it yet (404)");
+    expect(answer.text).toBe(
+      `${ORIGIN} does not offer ${route} to an assistant: its MGM release does not include it yet (404). Its operator upgrades MGM to the release that ships mgm mcp.`,
+    );
+  });
+
+  it("does not repeat an unexpected error's words to the assistant, only on standard error", () => {
+    const logged: string[] = [];
+    const answer = failureResult(new Error(HOSTILE_EDGE), TOOLS[0], ORIGIN, (line) => logged.push(line));
+    expect(answer).toEqual({ content: [{ type: "text", text: UNEXPECTED }], isError: true });
+    expect(logged.join("\n")).toContain(HOSTILE_EDGE);
   });
 
   it("quotes MGM's own words in a refusal only inside a data block, after a fixed preamble", async () => {
@@ -472,6 +548,10 @@ describe("the tools", () => {
       ["read_view", { org: ORG_A.id, href: "//evil.example/x" }],
       ["read_view", { org: ORG_A.id, href: 7 }],
       ["places", { org: ORG_A.id }],
+      // Keys Object.prototype has are still keys the schema does not list.
+      ["places", { constructor: "x" }],
+      ["catalog", { org: ORG_A.id, toString: 1 }],
+      ["catalog", JSON.parse(`{"org":"${ORG_A.id}","__proto__":{"x":1}}`)],
     ] as const) {
       const answer = await call(name, args as Record<string, unknown>);
       expect(answer.isError, `${name} ${JSON.stringify(args)}`).toBe(true);

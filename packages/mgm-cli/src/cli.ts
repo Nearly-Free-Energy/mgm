@@ -16,6 +16,8 @@ export type Output = {
   err: (text: string) => void;
   /** Standard input, which `mgm mcp` reads its messages from. */
   input?: NodeJS.ReadableStream;
+  /** Standard output as a stream, whose errors (the client gone) end `mgm mcp`. */
+  outStream?: NodeJS.EventEmitter;
 };
 
 export const USAGE = `Usage: mgm <command> [options]
@@ -144,7 +146,9 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
     output.out(`${USAGE}\n`);
     return command === undefined && !values.help ? 2 : 0;
   }
-  const json = values.json === true;
+  // mgm mcp refuses --json, and its errors go to standard error whatever
+  // was given: its standard output carries only MCP messages.
+  const json = values.json === true && command !== "mcp";
   /**
    * Prints the answer as JSON, or as the lines `lines` builds, which runs
    * only in text mode. Both carry names and links the installation sent, so
@@ -233,7 +237,7 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
       }
       case "mcp": {
         if (!output.input) throw new CliError("usage", "mgm mcp needs standard input.", 2);
-        await serveMcp(deps, options, { input: output.input, write: output.out, log: (line) => output.err(`${terminalSafe(line)}\n`) });
+        await serveMcp(deps, options, { input: output.input, output: output.outStream, write: output.out, log: (line) => output.err(`${terminalSafe(line)}\n`) });
         return 0;
       }
       default:
