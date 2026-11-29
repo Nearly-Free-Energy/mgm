@@ -81,25 +81,27 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   `.ts` sources as they are, but it refuses to strip types from a file under
   `node_modules`, which is where `npm install -g` puts the package. So the
   build compiles the command and every module it loads with the TypeScript
-  that the lockfile installs. It erases the types, drops imports of types
-  only, and rewrites relative `.ts` imports to `.js`; it changes nothing
-  else. The files keep their repository paths under `dist/`, so the app
-  modules the CLI imports (the GUI contract and the pasted-code codec) are in
-  the archive under `dist/src/lib/`, and every relative import resolves as it
-  does in a checkout. A module imported only for its types is not shipped.
+  that the lockfile installs. It erases the types, drops `import type`
+  declarations, and rewrites relative `.ts` imports to `.js`; it changes
+  nothing else. The files keep their repository paths under `dist/`, so the
+  app modules the CLI imports (the GUI contract and the pasted-code codec)
+  are in the archive under `dist/src/lib/`, and every relative import
+  resolves as it does in a checkout. A module named only by `import type`
+  is not shipped. An import whose names are all marked `type` inline
+  (`import { type X }`) stays as a bare import, so its module is shipped.
 - **No dependency.** The CLI uses only Node.js's built-in modules, so
   `npm install -g` fetches nothing else. The build refuses a `package.json`
   that declares a dependency, code that imports an npm package, and an
   `import()` whose module is not a string literal, which it cannot follow.
-  It does not bundle dependencies. Adding one means first making the build bundle it:
-  a lockfile for the package, its tree in the archive's `node_modules` with
-  `bundleDependencies`, and its notices.
+  It does not bundle dependencies. Adding one means first making the build
+  bundle it: a lockfile for the package, its tree in the archive's
+  `node_modules` with `bundleDependencies`, and its notices.
 - **No native module.** The build refuses a `.node` file, a `binding.gyp`, a
   `gypfile`, and an install script (`preinstall`, `install`, `postinstall`)
   anywhere in the archive, and a `.node` file or `binding.gyp` anywhere in
   `packages/mgm-cli` outside `node_modules`, shipped or not. So the archive
-  installs on any platform with Node.js 24. A
-  credential store added later must not add one either (RFC #259 § 4).
+  installs on any platform with Node.js 24. A credential store added later
+  must not add one either (RFC #259 § 4).
 - **Checked by installing it.** The build installs the archive globally into
   an empty prefix, with an empty npm cache, `--offline` and the registry set
   to an address nothing listens on, and runs `mgm --version` from there. It
@@ -228,7 +230,7 @@ mgm --version
   `mgm whoami` says when the two differ.
 - `mgm login` signs in only to an installation whose release lists the
   routes `mgm` needs in `src/lib/mgm/released-routes.ts`
-  (`packages/mgm-cli/README.md`). Carrying the archive does not release them.
+  (`packages/mgm-cli/README.md`).
 - To upgrade, install a later verified archive the same way. Never use
   `npm update -g` (see
   [The command line's archive](#the-command-lines-archive)).

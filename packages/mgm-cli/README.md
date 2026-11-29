@@ -8,11 +8,9 @@
 **An installation must offer sign-in from the terminal.** `mgm` needs the
 routes `/api/auth/discovery`, `/api/auth/logout` and `/api/gui/manifest` and
 the consent and code pages. An installation answers them only from a release
-that lists them in `src/lib/mgm/released-routes.ts`. Releasing them is a
-change of its own: a release that carries this archive (#300) does not
-release them by carrying it. Against an installation whose release does not
-list them, `mgm login` says the installation does not offer sign-in from the
-terminal.
+that lists them in `src/lib/mgm/released-routes.ts`. Against an
+installation whose release does not list them, `mgm login` says the
+installation does not offer sign-in from the terminal.
 
 ## Running it
 

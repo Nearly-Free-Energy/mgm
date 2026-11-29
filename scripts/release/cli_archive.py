@@ -36,10 +36,10 @@ It refuses, with exit code 4, a package that:
     platform code when installed. A .node file or binding.gyp anywhere in
     packages/mgm-cli outside node_modules is refused too, shipped or not;
   - is built from a symlink: a module cli_compile.mjs reaches through one
-    or names in a case the file does not have,
-    or a README.md, LICENSE or NOTICE that is one, since the file it points
-    at, perhaps outside SOURCE, would ship as a regular file; or holds a
-    symlink or anything other than regular files and directories;
+    or names in a case the file does not have, or a README.md, LICENSE or
+    NOTICE that is one, since the file it points at, perhaps outside SOURCE,
+    would ship as a regular file; or holds a symlink or anything other than
+    regular files and directories;
   - carries a version other than the release's, in the package.json read
     back from the packed archive or as `mgm --version` prints it once
     installed.

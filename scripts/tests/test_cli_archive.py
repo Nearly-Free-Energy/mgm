@@ -382,6 +382,17 @@ class NoticesTest(unittest.TestCase):
         self.assertIn("thing licence text", text)
         self.assertIn("  Licence: WTFPL", text)
 
+    def test_counts_a_package_held_twice_once(self):
+        result, notices = self.write(cli_archive_bytes({
+            "a": ({"name": "a", "version": "1.0.0", "license": "MIT"}, None),
+            "b": ({"name": "b", "version": "1.0.0", "license": "MIT"}, None),
+            "b/node_modules/a": ({"name": "a", "version": "1.0.0", "license": "MIT"}, None),
+        }))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = notices.read_text()
+        self.assertIn("holds 2 of the packages below", " ".join(text.split()))
+        self.assertEqual(text.count("a 1.0.0 (in mgm-cli-v0.0.1.tgz)"), 1)
+
     def test_refuses_an_archive_it_cannot_read(self):
         result, _ = self.write(b"not a tarball")
         self.assertEqual(result.returncode, 4, result.stderr)

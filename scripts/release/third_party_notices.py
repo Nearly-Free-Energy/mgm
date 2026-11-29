@@ -876,7 +876,7 @@ def sort_key(package):
 def cli_packages(archive, packages, problems):
     """Adds the packages in the CLI archive to packages and returns how many there are."""
     origin = f"in {archive.name}"
-    found = 0
+    found = set()
     with tempfile.TemporaryDirectory(prefix="mgm-cli-notices.") as tmp:
         try:
             with tarfile.open(archive) as tar:
@@ -902,8 +902,8 @@ def cli_packages(archive, packages, problems):
             record = describe(directory, where, set(), origin, problems)
             if record is not None:
                 merge(packages, record)
-                found += 1
-    return found
+                found.add((record["name"], record["version"], record["origin"]))
+    return len(found)
 
 
 def merge(packages, record):

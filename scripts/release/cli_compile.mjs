@@ -17,8 +17,9 @@
 // types erased, nothing downlevelled, relative `.ts` specifiers rewritten to
 // `.js`). Each compiled file goes to OUT at its path relative to SOURCE, with
 // `.js` for `.ts`, so a relative import between two files resolves in OUT as
-// it does in SOURCE. A type-only import is erased, so the module it names is
-// not followed and not shipped.
+// it does in SOURCE. An `import type` is erased, so the module it names is
+// not followed and not shipped. An inline `import { type X }` leaves
+// `import {}`, so its module is followed and shipped.
 //
 // Prints one JSON object on stdout:
 //   {"files": [source paths, sorted],
