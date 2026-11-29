@@ -115,6 +115,7 @@ describe("DELETE /api/communities/[id]", () => {
       params: Promise.resolve({ id: "bogus" }),
     });
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).code).toBe("community_invalid_id");
   });
 
   it("403 when caller cannot access community", async () => {
@@ -124,6 +125,7 @@ describe("DELETE /api/communities/[id]", () => {
       params: Promise.resolve({ id: VALID_UUID }),
     });
     expect(res.status).toBe(403);
+    expect((await res.clone().json()).code).toBe("community_forbidden");
   });
 
   it("404 when community does not exist", async () => {
@@ -133,6 +135,7 @@ describe("DELETE /api/communities/[id]", () => {
       params: Promise.resolve({ id: VALID_UUID }),
     });
     expect(res.status).toBe(404);
+    expect((await res.clone().json()).code).toBe("community_not_found");
   });
 
   it("204 happy path + rpc dispatched to fn_entity_delete_community", async () => {
@@ -172,9 +175,41 @@ describe("DELETE /api/communities/[id]", () => {
       params: Promise.resolve({ id: VALID_UUID }),
     });
     expect(res.status).toBe(409);
+    expect((await res.clone().json()).code).toBe("community_has_billing_history");
     expect((await res.json()).error).toBe(
       "This community has closed billing periods, which are kept as the billing record, so it cannot be deleted."
     );
+  });
+
+  it("answers the other refusals with a code, and deletes nothing it was not asked to (#317)", async () => {
+    const { DELETE } = await import("../[id]/route");
+    const call = async () => {
+      const res = await DELETE(makeDelete(VALID_UUID), { params: Promise.resolve({ id: VALID_UUID }) });
+      return [res.status, await res.json()];
+    };
+
+    configureEntityLookup({ data: { id: VALID_UUID, name: "  ", org_id: "org-1" }, error: null });
+    expect(await call()).toEqual([
+      409,
+      { error: "Unnamed entity cannot be typed-to-confirm.", code: "community_unnamed" },
+    ]);
+    expect(mockRpcImpl).not.toHaveBeenCalled();
+
+    configureEntityLookup({ data: { id: VALID_UUID, name: "Kisakye", org_id: "org-1" }, error: null });
+    mockRpcImpl.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "permission denied" } });
+    expect(await call()).toEqual([
+      403,
+      { error: "You do not have permission to delete this community.", code: "community_forbidden" },
+    ]);
+
+    mockRpcImpl.mockResolvedValueOnce({ data: null, error: { code: "XX000", message: "the disk is full" } });
+    expect(await call()).toEqual([500, { error: "the disk is full", code: "community_delete_failed" }]);
+
+    mockRpcImpl.mockResolvedValueOnce({ data: null, error: { code: "40000", message: "last super admin" } });
+    expect(await call()).toEqual([409, { error: "last super admin", code: "community_delete_conflict" }]);
+
+    mockRpcImpl.mockResolvedValueOnce({ data: 0, error: null });
+    expect(await call()).toEqual([404, { error: "Community not found.", code: "community_not_found" }]);
   });
 
   it("409 when community management is disabled — records are preserved", async () => {

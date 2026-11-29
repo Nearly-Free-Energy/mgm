@@ -60,7 +60,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     .maybeSingle<{ org_id: string }>();
   if (!parent) {
     return NextResponse.json(
-      { error: "Not authorized to add microgrids to this community." },
+      { error: "Not authorized to add microgrids to this community.", code: "community_forbidden" },
       { status: 403 }
     );
   }

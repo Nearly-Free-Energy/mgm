@@ -702,7 +702,20 @@ replace its generic 400 for each issue the route answered itself.
 Community management's routes do (the `*_REFUSALS` in
 `src/lib/community-management/schemas.ts`, which its `schemas.test.ts`
 holds to the capability's own answers); a new route answers the generic
-400. A path segment that names a plugin's own entity
+400. Every refusal of those routes, and of the access routes beside them,
+carries a `code` of the plugin's (`community_…`, `microgrid_…`, `tenant_…`)
+next to its unchanged status and text, so a client has something stable to
+branch on: the same condition has the same code whether the route or the
+capability finds it (`community_forbidden` for access denied,
+`tenant_not_found`, `microgrid_invalid_community`). Four codes of the
+access routes written before that rule (`forbidden`, `rate_limited`,
+`already_has_access`, `access_not_found`) stay as they are.
+`route-codes.test.ts` in that plugin reads each route file of its actions
+and fails for a refusal written without a code or with one outside the
+namespace; a route it cannot read (one built in an imported function) is
+not seen by it.
+
+A path segment that names a plugin's own entity
 kind resolves through the `organizationOf` the plugin contributes.
 Community management's `community.tenant-access`, a tenant's access to its
 unit, is the first: an org manager cannot read the role row it names, so
