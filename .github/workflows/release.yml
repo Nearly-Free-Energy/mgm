@@ -1,9 +1,9 @@
 name: Release
 
-# Builds MGM's deployment asset for a published GitHub release and attaches it
-# to that release, with its third-party notices, a SHA-256 file for each, and a
-# build-provenance attestation covering both. Maintainer guide:
-# docs/releasing.md.
+# Builds MGM's deployment asset and the mgm command line's archive for a
+# published GitHub release and attaches them to that release, with their
+# third-party notices, a SHA-256 file for each, and a build-provenance
+# attestation covering all three. Maintainer guide: docs/releasing.md.
 #
 # Publishing a release deploys nothing. This workflow holds no hosting
 # credentials and reads no repository secret: it builds Vercel's prebuilt
@@ -11,17 +11,20 @@ name: Release
 # (scripts/release/build-deploy-asset.sh). Operators deploy a verified asset
 # later, with their own credentials and procedure.
 #
+# Nothing goes to a package registry: the archive is attached to the release
+# only, and the workflow holds no registry token.
+#
 # Two jobs, so the code being built never runs with write access:
 #   - `Build release asset` checks out the release's tag, refuses unless the
 #     tagged commit is on main, and builds on a GitHub-hosted Linux x86-64
 #     runner, the platform Vercel runs Node.js functions on. Its token is
 #     read-only and is not left on disk.
-#   - `Publish release asset` receives the asset and its notices as a
-#     workflow artifact, computes their SHA-256 itself and checks the .sha256
-#     files and the build info against it, creates their build-provenance
-#     attestation, uploads them and their .sha256 files to the release, and
-#     appends the asset's details to the release notes. It checks out and runs
-#     no repository code.
+#   - `Publish release asset` receives the asset, the archive and the notices
+#     as a workflow artifact, computes their SHA-256 itself and checks the
+#     .sha256 files and the build info against it, creates their
+#     build-provenance attestation, uploads them and their .sha256 files to
+#     the release, and appends their details to the release notes. It checks
+#     out and runs no repository code.
 # docs/releasing.md names both jobs: rename them only together.
 #
 # Every action is pinned to a full commit SHA, with its version in a comment;
@@ -29,8 +32,9 @@ name: Release
 # ubuntu-24.04 rather than ubuntu-latest, so the build host changes only in a
 # pull request that changes it, where the dry run below shows the effect.
 #
-# A pull request that changes the release path, the dependencies or the
-# Node.js version runs `Build release asset` alone, as a dry run: the same
+# A pull request that changes the release path, the dependencies, the Node.js
+# version or the command line runs `Build release asset` alone, as a dry run:
+# the same
 # build and checks on the pull request's merge commit, as version
 # v0.0.0-pr.<number>, kept as a workflow artifact for a day. Nothing is
 # attested or published. A change that breaks the Linux x86-64 build or its
@@ -54,6 +58,13 @@ on:
       - 'package-lock.json'
       - 'next.config.ts'
       - '.nvmrc'
+      # The command line and the app modules it imports, which its archive
+      # carries: SHARED in packages/mgm-cli/src/__tests__/boundary.test.ts.
+      # scripts/tests/test_cli_archive.py fails while these and SHARED differ.
+      - 'packages/mgm-cli/**'
+      - 'src/lib/auth/discovery-answer.ts'
+      - 'src/lib/auth/pasted-code.ts'
+      - 'src/lib/gui/contract.ts'
 
 # Tighten default token permissions; each job grants only what it needs.
 permissions:
@@ -101,6 +112,9 @@ jobs:
             echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # The same pattern is VERSION_RE in scripts/release/build-deploy-asset.sh
+          # and scripts/release/cli_archive.py; scripts/tests/test_cli_archive.py
+          # fails while the three differ.
           re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'
           if ! [[ $TAG =~ $re ]]; then
             echo "::error::The release tag must be a version such as v0.0.1 or v0.0.1-rc.1."
@@ -134,8 +148,9 @@ jobs:
       # The script refuses any host but Linux x86-64, exports the commit,
       # installs the Vercel CLI from its lockfile, runs npm ci and
       # `vercel build --prod --standalone` with an allowlisted environment,
-      # checks the output, packs it, and writes the third-party notices beside
-      # it.
+      # checks the output and packs it, builds the command line's archive and
+      # installs it with the registry out of reach, and writes the third-party
+      # notices for both beside them.
       - name: Build the asset
         env:
           VERSION: ${{ steps.source.outputs.version }}
@@ -174,7 +189,7 @@ jobs:
       # The .sha256 files and the build info come from the same artifact, so
       # they must agree with the computed values rather than stand in for
       # them, and only the computed values reach the release notes.
-      - name: Check the asset and notices against their checksums and source
+      - name: Check the asset, archive and notices against their checksums and source
         id: check
         working-directory: ${{ runner.temp }}/release
         env:
@@ -183,10 +198,12 @@ jobs:
           asset="mgm-vercel-output-$TAG.tar.gz"
           info="mgm-vercel-output-$TAG.build-info.json"
           notices="mgm-third-party-notices-$TAG.txt"
+          cli="mgm-cli-$TAG.tgz"
           ls -l
           asset_sha256=$(sha256sum < "$asset" | cut -d ' ' -f 1)
           notices_sha256=$(sha256sum < "$notices" | cut -d ' ' -f 1)
-          for pair in "$asset $asset_sha256" "$notices $notices_sha256"; do
+          cli_sha256=$(sha256sum < "$cli" | cut -d ' ' -f 1)
+          for pair in "$asset $asset_sha256" "$notices $notices_sha256" "$cli $cli_sha256"; do
             file=${pair% *}
             sum=${pair#* }
             if [ "$(cat -- "$file.sha256")" != "$sum  $file" ]; then
@@ -198,9 +215,12 @@ jobs:
             --arg tag "$TAG" --arg commit "$GITHUB_SHA" \
             --arg asset "$asset" --arg asset_sha256 "$asset_sha256" \
             --arg notices "$notices" --arg notices_sha256 "$notices_sha256" \
+            --arg cli "$cli" --arg cli_sha256 "$cli_sha256" \
             '.version == $tag and .commit == $commit and .target == "production"
              and .asset == $asset and .sha256 == $asset_sha256
-             and .notices.file == $notices and .notices.sha256 == $notices_sha256' "$info"; then
+             and .notices.file == $notices and .notices.sha256 == $notices_sha256
+             and .cli.archive == $cli and .cli.sha256 == $cli_sha256
+             and .cli.version == ($tag | ltrimstr("v"))' "$info"; then
             echo "::error::The build info does not match this release, its commit or the SHA-256 computed from the files."
             exit 1
           fi
@@ -226,13 +246,16 @@ jobs:
           {
             echo "asset_sha256=$asset_sha256"
             echo "notices_sha256=$notices_sha256"
+            echo "cli_sha256=$cli_sha256"
           } >> "$GITHUB_OUTPUT"
 
-      # One attestation, two subjects: the asset and its notices.
+      # One attestation, three subjects: the asset, the command line's archive
+      # and their notices.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             ${{ runner.temp }}/release/mgm-vercel-output-${{ github.event.release.tag_name }}.tar.gz
+            ${{ runner.temp }}/release/mgm-cli-${{ github.event.release.tag_name }}.tgz
             ${{ runner.temp }}/release/mgm-third-party-notices-${{ github.event.release.tag_name }}.txt
 
       # Never --clobber: an operator may already have pinned an uploaded asset.
@@ -244,21 +267,25 @@ jobs:
         run: |
           asset="mgm-vercel-output-$TAG.tar.gz"
           notices="mgm-third-party-notices-$TAG.txt"
-          gh release upload "$TAG" "$asset" "$asset.sha256" "$notices" "$notices.sha256" --repo "$GITHUB_REPOSITORY"
+          cli="mgm-cli-$TAG.tgz"
+          gh release upload "$TAG" "$asset" "$asset.sha256" "$cli" "$cli.sha256" "$notices" "$notices.sha256" \
+            --repo "$GITHUB_REPOSITORY"
 
       # The digests are the ones the check step computed; the other fields
       # passed its checks.
-      - name: Add the asset's details to the release notes
+      - name: Add the asset's and archive's details to the release notes
         working-directory: ${{ runner.temp }}/release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
           ASSET_SHA256: ${{ steps.check.outputs.asset_sha256 }}
           NOTICES_SHA256: ${{ steps.check.outputs.notices_sha256 }}
+          CLI_SHA256: ${{ steps.check.outputs.cli_sha256 }}
         run: |
           asset="mgm-vercel-output-$TAG.tar.gz"
           info="mgm-vercel-output-$TAG.build-info.json"
           notices="mgm-third-party-notices-$TAG.txt"
+          cli="mgm-cli-$TAG.tgz"
           signer="${GITHUB_WORKFLOW_REF%@*}"
           {
             echo "## Deployment asset"
@@ -269,7 +296,7 @@ jobs:
             echo "- Production target: \`vercel deploy --prebuilt\` accepts it only with \`--prod\`."
             jq -r '"- Functions: \(.functions.nodejs) Node.js (\(.runtimes | map(select(. != "edge")) | join(", ")), \(.architectures | join(", "))), \(.functions.edge) edge"' "$info"
             jq -r '"- Built with: Vercel CLI \(.vercelCli); " + ([.builders[] | "\(.use) \(.version // "unknown")"] | join(", ")) + "; " + (.frameworks | join(", "))' "$info"
-            echo "- Third-party notices: \`$notices\`, SHA-256 \`$NOTICES_SHA256\`, covered by the same attestation."
+            echo "- Third-party notices: \`$notices\`, SHA-256 \`$NOTICES_SHA256\`, covered by the same attestation. They also list the packages in \`$cli\`."
             echo
             echo "Verify it before deploying (see docs/releasing.md):"
             echo
@@ -286,6 +313,26 @@ jobs:
             echo
             # Matches LICENSE. If the project's license changes, change this line with it.
             echo "The source code for this asset is available under the Eclipse Public License 2.0 at tag \`$TAG\`, in this release's source code archives. The third-party packages the asset contains are listed, with the full text of their licences and notices, in \`$notices\`."
+            echo
+            echo "## Command line"
+            echo
+            echo "\`$cli\` is the \`mgm\` command line (package \`mgm-cli\`, version \`${TAG#v}\`) for commit \`$GITHUB_SHA\`, built by the same run and covered by the same attestation. It needs Node.js 24, carries everything it runs, and is published to no package registry."
+            echo
+            echo "- SHA-256: \`$CLI_SHA256\`"
+            echo
+            echo "Verify it, then install it (see docs/releasing.md). Upgrade only by installing a later verified archive: \`npm update -g\` would look \`mgm-cli\` up on the npm registry, where MGM does not publish it."
+            echo
+            echo '```'
+            echo "sha256sum -c $cli.sha256"
+            echo "gh attestation verify $cli \\"
+            echo "  --repo $GITHUB_REPOSITORY \\"
+            echo "  --signer-workflow $signer \\"
+            echo "  --source-digest $GITHUB_SHA \\"
+            echo "  --source-ref refs/tags/$TAG \\"
+            echo "  --cert-oidc-issuer https://token.actions.githubusercontent.com \\"
+            echo "  --deny-self-hosted-runners"
+            echo "npm install -g ./$cli"
+            echo '```'
           } > section.md
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
           printf '\n\n' >> notes.md

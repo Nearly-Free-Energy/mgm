@@ -2,11 +2,18 @@
 
     python3 -I third_party_notices.py OUTPUT_DIR NOTICES --project DIR
         --asset NAME --version VERSION --commit SHA [--supplement DIR]
-        [--info FILE]
+        [--info FILE] [--cli-archive FILE]
 
 build-deploy-asset.sh calls this after `vercel build`, with the directory the
 build ran in; see docs/releasing.md. The notices file is published beside the
 asset, never inside it, so the Build Output directory deploys unchanged.
+
+With --cli-archive, the same file also covers the command line's archive
+(mgm-cli-<version>.tgz, written by cli_archive.py): every directory under a
+node_modules directory in the archive that holds a package.json (a scoped
+package one level further down) is listed as a package, marked "in" the
+archive, with its name, version, declared licence and licence texts read as
+below. The header says how many packages the archive holds, zero included.
 
 A package is listed when any of these holds:
 
@@ -81,7 +88,7 @@ name and SHA-256 in that build info file (the one vercel_build_output.py
 wrote), as "notices": {"file": ..., "sha256": ...}; the Release workflow's
 publish job checks the notices it publishes against it.
 Exit codes: 0 written, 2 usage error, 4 a package, source map, builder,
-build manifest or the supplement could not be read, or the supplement does
+build manifest, the CLI archive or the supplement could not be read, or the supplement does
 not record a polyfill file or a self-hosted font family (each problem is
 printed), 5 writing failed.
 """
@@ -95,6 +102,8 @@ import posixpath
 import re
 import stat
 import sys
+import tarfile
+import tempfile
 import textwrap
 import urllib.parse
 
@@ -136,6 +145,7 @@ def parse_args(argv):
     parser.add_argument("--commit", required=True)
     parser.add_argument("--supplement", default=str(SUPPLEMENT))
     parser.add_argument("--info")
+    parser.add_argument("--cli-archive")
     # argparse exits with 2 (EXIT_USAGE) on a usage error and 0 for --help.
     return parser.parse_args(argv)
 
@@ -856,11 +866,44 @@ def collect(output, project, supplement, problems):
             merge(packages, record)
     add_polyfills(packages, output, project, supplement, problems)
     add_fonts(packages, output, supplement, problems)
-    ordered = sorted(
-        packages.values(),
-        key=lambda p: (p["name"].lower(), p["name"], p["version"] or "", p["origin"] or ""),
-    )
-    return ordered, sorted(finder.skipped)
+    return sorted(packages.values(), key=sort_key), sorted(finder.skipped)
+
+
+def sort_key(package):
+    return (package["name"].lower(), package["name"], package["version"] or "", package["origin"] or "")
+
+
+def cli_packages(archive, packages, problems):
+    """Adds the packages in the CLI archive to packages and returns how many there are."""
+    origin = f"in {archive.name}"
+    found = 0
+    with tempfile.TemporaryDirectory(prefix="mgm-cli-notices.") as tmp:
+        try:
+            with tarfile.open(archive) as tar:
+                tar.extractall(tmp, filter="data")
+        except (OSError, tarfile.TarError) as exc:
+            problems.append(f"{archive.name}: unreadable: {exc}")
+            return 0
+        root = Path(tmp)
+        directories = []
+        for dirpath, dirnames, _ in os.walk(root):
+            dirnames.sort()
+            if Path(dirpath).name != "node_modules":
+                continue
+            for name in dirnames:
+                if name.startswith("@"):
+                    directories += [Path(dirpath) / name / child for child in sorted(os.listdir(Path(dirpath) / name))]
+                elif not name.startswith("."):
+                    directories.append(Path(dirpath) / name)
+        for directory in directories:
+            if not (directory / "package.json").is_file():
+                continue
+            where = f"{archive.name}:{directory.relative_to(root).as_posix()}"
+            record = describe(directory, where, set(), origin, problems)
+            if record is not None:
+                merge(packages, record)
+                found += 1
+    return found
 
 
 def merge(packages, record):
@@ -880,7 +923,7 @@ def wrap(text, indent="", hanging=""):
                          break_long_words=False, break_on_hyphens=False)
 
 
-def render(packages, asset, version, commit):
+def render(packages, asset, version, commit, cli_archive=None, cli_count=0):
     numbers = {}
     users = []
     for package in packages:
@@ -901,6 +944,10 @@ def render(packages, asset, version, commit):
         "licence and licence text. Each distinct text is printed once, in full, under Texts, and "
         "the packages that ship it refer to it by number."
     ))
+    if cli_archive is not None:
+        held = (f"holds {cli_count} of the packages below, each marked \"in {cli_archive}\""
+                if cli_count else "holds no third-party package")
+        lines += ["", wrap(f"{cli_archive}, the command line built from the same commit, {held}.")]
     lines += ["", f"Packages: {len(packages)}", f"Texts: {len(numbers)}", "", "Packages", "--------", ""]
     for package in packages:
         lines.append(label(package))
@@ -954,6 +1001,12 @@ def main(argv):
 
     problems = []
     packages, skipped = collect(output, project, Path(args.supplement), problems)
+    cli_archive = Path(args.cli_archive) if args.cli_archive is not None else None
+    cli_count = 0
+    if cli_archive is not None:
+        by_key = {(p["name"], p["version"], p["origin"]): p for p in packages}
+        cli_count = cli_packages(cli_archive, by_key, problems)
+        packages = sorted(by_key.values(), key=sort_key)
     for path in skipped:
         print(f"third_party_notices.py: note: skipped {path}: named by a source map or stylesheet, "
               "but not an installed package", file=sys.stderr)
@@ -962,7 +1015,8 @@ def main(argv):
             print(f"third_party_notices.py: check failed: {problem}", file=sys.stderr)
         return EXIT_CHECK
 
-    content = render(packages, args.asset, args.version, args.commit).encode("utf-8")
+    content = render(packages, args.asset, args.version, args.commit,
+                     cli_archive.name if cli_archive is not None else None, cli_count).encode("utf-8")
     digest = hashlib.sha256(content).hexdigest()
     partial = notices.with_name(notices.name + ".partial")
     try:
