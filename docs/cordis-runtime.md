@@ -965,9 +965,13 @@ when it cannot read the state, as `isPluginEnabledForOrg` does; a repository
 that reads a failure as `false` answers `409` instead.
 
 The payments composers do not count as gating. Their write routes (the
-stable link, refresh, reconcile, the IPN webhook and the notification worker)
-reach capability methods that only read or keep running while Payments is
-off. So each is listed in `UNGATED_WRITES`
+stable link, refresh, reconcile, the IPN webhook, the notification worker,
+merchant setup and the community override) reach capability methods that
+only read or keep running while Payments is off. Merchant setup
+(`saveMerchantAccount`) and the community override (`setCommunityOverride`)
+are configuration, which `docs/payments-rollout.md` does before Payments is
+turned on. Setup tests candidate credentials through the provider registry's
+`testConfiguration`, never a checkout. So each is listed in `UNGATED_WRITES`
 (`src/lib/runtime/__tests__/route-rules.ts`) as a `PaymentExemption` naming
 the one method it reaches. route-surface reads the whole route file, not
 only the handler, since helpers, code that runs when the module loads and
@@ -986,8 +990,10 @@ import name or module path. A new payments write route fails the build until
 it calls `checkGate`/`gateRoute` itself or carries a `PaymentExemption`.
 For the same reason the GUI host keeps `payments.refresh-attempt`,
 `payments.record-adjustment` and `payments.accept-receipts`, whose routes are
-the refresh and reconcile exemptions, enabled and preparable while Payments
-is off, and still lists the period review's Payments tab
+the refresh and reconcile exemptions, and `payments.save-merchant-account`,
+`payments.set-community-account` and `payments.clear-community-account`,
+whose routes are the merchant setup and override exemptions, enabled and
+preparable while Payments is off, and still lists the period review's Payments tab
 (`payments.bill-attempts`), through the `whilePluginOff` fields described
 under "GUI surface".
 
@@ -1005,9 +1011,10 @@ table, calls a database function, invokes an Edge Function, makes a Supabase
 Auth call other than a read, reaches `fetch`, or imports a package outside
 the allowlist `ROUTE_PACKAGES`. A write counts however its `from` or `rpc` is
 spelled, with element access or through `.call`, `.apply` or `.bind`. Each
-exception states why it is allowed while Payments is off: merchant setup,
-community overrides, manual payment recording under Billing, the webhook's
-and worker's notification queue, and each allowed package. If either test is
+exception states why it is allowed while Payments is off: manual payment
+recording under Billing, the webhook's and worker's notification queue, and
+each allowed package. Merchant setup and community overrides need none: they
+write through the capability. If either test is
 dropped, the payment exemptions lose their footing, and the payments write
 routes must gate themselves with `checkGate`/`gateRoute`.
 
