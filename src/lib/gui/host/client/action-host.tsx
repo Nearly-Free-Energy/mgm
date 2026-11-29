@@ -492,18 +492,21 @@ export function ActionHost({
       }
       return new Promise<ActionResult>((resolve) => {
         let current: Flow;
+        let values: Json | null;
         try {
           current = flowOf(ref, prepared, forms, resolve);
+          values = isObject(prepared.prefill) ? withoutKeys(prepared.prefill, current.writeOnly) : null;
+          flow.current = current;
         } catch (error) {
           // A "prepared" answer the host cannot read (no spec, say): release
           // the claim, or every later action answers busy until a reload,
-          // and resolve rather than throw, as the header promises.
+          // and resolve rather than throw, as the header promises. Everything
+          // up to holding the flow is inside; from then on the flow's own
+          // send and finish settle it.
           console.error("[gui] prepared action could not be read", error);
           claimed.current = false;
           return resolve(UNREADABLE);
         }
-        const values = isObject(prepared.prefill) ? withoutKeys(prepared.prefill, current.writeOnly) : null;
-        flow.current = current;
         if (!current.hasForm && !needsStep(current.level, activated)) {
           return void send(current, { kind: "gesture", values, activated });
         }
