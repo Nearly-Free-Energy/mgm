@@ -392,7 +392,9 @@ the version a project runs with `curl <supabase-url>/auth/v1/health -H
   that address.
 - *Hosted:* leave the OAuth server off until the release you run includes
   MGM's consent and code pages (#271, released with the CLI's archive, #300), the
-  resolver's check of client tokens (#272) and the CLI. Before then no client can complete a sign-in, and a
+  resolver's check of client tokens (#272) and the CLI. That is the release
+  that first carries the CLI's archive; check the project by hand before
+  deploying it (`docs/releasing.md`). Before then no client can complete a sign-in, and a
   server that is on adds the turn-it-off-first step to every later change of
   the hook. Once they ship: in the dashboard's Authentication settings for
   the OAuth server, turn it on, set the authorization path to

@@ -224,9 +224,10 @@ jobs:
       # The browser smoke (e2e/, playwright.config.ts): sign-in, home, a
       # tenants list, a tenant record's app access, the invoice page's logo
       # and PDF preview, a billing period's close checklist with its
-      # confirmation step, its send queue and a bill's payments at 360 px, and
-      # a tenant's sign-in and their usage month and day on a synthetic meter,
-      # against the production build and the local Supabase above, as
+      # confirmation step, its send queue and a bill's payments at 360 px, a
+      # tenant's sign-in and their usage month and day on a synthetic meter,
+      # and a client sign-in through the consent and code pages as the
+      # manager and as the tenant, against the production build and the local Supabase above, as
       # throwaway users it creates and deletes. Every value comes from
       # `supabase status` on this runner; none is a repository secret. Timings
       # go to the job summary and are not enforced.

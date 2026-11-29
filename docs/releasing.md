@@ -13,7 +13,14 @@ the workflow file of its tagged commit, so releases from before the archive
 was added (#300) carry no `mgm-cli` archive. The release that first carries
 it also releases the routes the command line needs (sign-in from the
 terminal, logout, and the GUI host's manifest and catalog), so an
-installation answers `mgm` from that release on.
+installation answers `mgm` from that release on. Before deploying that
+release to a hosted project, check the project's Supabase Auth version by
+hand as ADR-008 decision 9 says: the shapes of `auth.sessions`,
+`auth.oauth_consents` and `auth.oauth_authorizations`, and that `postgres`
+holds `DELETE` on `auth.sessions` and `UPDATE` on `auth.oauth_consents`.
+Then turn on the OAuth server as
+[docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says,
+only once the access-token hook is on.
 
 **Publishing a release deploys nothing, and neither does a merge to `main`.**
 The workflow has no hosting credentials and reads no secret. An operator
