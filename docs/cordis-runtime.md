@@ -283,13 +283,23 @@ runs, after the release allowlist:
   that kind runs as; `client_id` with no kind was issued while the hook was
   off and is refused; a token with no `client_id` is a browser session's,
   sent from a script, and is refused too: ADR-008's amendment of 26 Nov
-  2026), and Supabase Auth must answer `GET /user` for it (`verifyBearer`
-  in `src/lib/runtime/bearer.ts`), so a revoked client is refused at once;
-  otherwise `401 unauthenticated`. When Auth does not answer within five
-  seconds, cannot be reached, or answers with an error of its own (a `5xx`
-  or `429`), the request is `503 auth_unavailable` instead, still refused,
+  2026); the token must be signed with ES256 by one of the project's
+  published keys (`/auth/v1/.well-known/jwks.json`, fetched at most every
+  ten minutes, so a key id not in that set is refused without fetching it
+  again) and not have expired; and Supabase Auth must answer `GET /user`
+  for it (`verifyBearer` in `src/lib/runtime/bearer.ts`), so a revoked
+  client is refused at once; otherwise `401 unauthenticated`. When the keys
+  cannot be fetched, or Auth does not answer within five seconds, cannot be
+  reached, or answers with an error of its own (a `5xx` or `429`), the
+  request is `503 auth_unavailable` instead, still refused,
   so the client can tell an outage from a dead token and try again rather
   than sign in again;
+- once the token is accepted, each request counts against its person and
+  client: past 120 in a minute (`CLIENT_REQUESTS_PER_WINDOW` in
+  `src/lib/runtime/client-limits.ts`), the request is `429 rate_limited`
+  with a `Retry-After` header. Requests later refused, such as an agent
+  client's outside its routes, count too. A browser session is never
+  counted;
 - an agent client may call only `AGENT_ROUTES`
   (`src/lib/runtime/agent-routes.ts`): `GET /api/gui/catalog` and
   `GET /api/gui/view`. Every other request, whatever its method, public
@@ -328,7 +338,11 @@ matches. Every other request gets the cookie client as before. Nothing else buil
 The client records who it acts for (`recordCaller`; `callerOf` reads it,
 and reads any client `createClient` did not make as a browser session).
 `openOrganizationScope` puts it on `mgmRequest.caller`, read from the
-client, never from the composer. The GUI host's routes open their request
+client, never from the composer. Audit rows record the client's id
+(`actor_client_id`): the database reads it from the token itself, and a
+write the service role makes for the person passes
+`clientIdOf(mgmRequest.caller)` (`docs/entity-model.md`, "Audit rows and the
+client"). The GUI host's routes open their request
 with `openHostRequest` (`src/lib/gui/host/server/http.ts`), which puts it
 on the host context (`HostContext.caller`) and refuses an agent client
 (`403 gui_agent_refused`) on every route but the two that opt in. There an
@@ -357,6 +371,32 @@ community's, a microgrid's, an edge's, in `resolveSegments`) are not
 granted yet; they come with the first marked view whose path names one.
 `bearer-session.db.test.ts` sends a real agent token to the catalog and
 expects `409 assistant_disabled`.
+
+A view whose `cost` is `vendor` calls an outside system on every load, so
+the host counts a client's loads of one again, per person and client, at a
+lower limit: past 20 in a minute (`CLIENT_VENDOR_READS_PER_WINDOW`),
+`dispatchView` and `dispatchTenantView` answer `429 gui_rate_limited` with
+`Retry-After`, before the loader runs. For an organization's view, a load
+the plugin gate refuses is not counted, since the host asks the gate first.
+A tenant view's gate is asked inside its loader (`composeTenantApp`), so
+its loads are counted even when the tenant app is off. A browser session is
+never counted, since the GUI already refreshes a vendor view at most once a
+minute.
+
+Invitations have a limit of their own, whatever the caller: past 20
+invitation attempts in an hour per person who invites
+(`INVITATIONS_PER_WINDOW` in
+`src/lib/organization-directory/invite-limit.ts`), `POST /api/users/invite`
+answers `429 rate_limited` with `Retry-After`. Every attempt the inviter is
+allowed to make counts, whether or not it ends in an email. A resend
+(`POST /api/users/[id]/resend-invite`) also emails the invitation, so it
+counts in the same limit and answers the same `429`. It also keeps its own
+limit of 3 per invitee in 10 minutes.
+
+These limits count in memory, per process, like MGM's other limiters. On
+Vercel each function instance keeps its own count, so a client whose
+requests reach several instances gets more. They stop a runaway or looping
+client; they are not a quota.
 
 An operator client holds the person's access: nothing grants or refuses
 anything by that kind. For a new `/api` route:

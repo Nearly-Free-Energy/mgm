@@ -71,6 +71,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/auth_access_token_hook_clients.test.ts",
             "src/lib/supabase/__tests__/client_consent.test.ts",
             "src/lib/supabase/__tests__/agent_role.test.ts",
+            "src/lib/supabase/__tests__/audit_client_id.test.ts",
             "src/lib/runtime/__tests__/bearer-session.db.test.ts",
             "src/lib/supabase/__tests__/operation_records.test.ts",
             // Component tests of the interface kit and host run in the
@@ -147,6 +148,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/auth_access_token_hook.test.ts",
             "src/lib/supabase/__tests__/auth_access_token_hook_clients.test.ts",
             "src/lib/supabase/__tests__/client_consent.test.ts",
+            "src/lib/supabase/__tests__/audit_client_id.test.ts",
             "src/app/api/auth/oauth/approvals/__tests__/sign-in.db.test.ts",
             "src/lib/supabase/__tests__/agent_role.test.ts",
             "src/lib/runtime/__tests__/bearer-session.db.test.ts",
