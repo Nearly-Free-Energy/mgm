@@ -562,6 +562,8 @@ function routeBody(actions: readonly RegisteredAction[]): JsonObject {
  * types and size the action declares. Registration gives such an action no
  * other field (contribution-schema.ts), and the actions sent to one route
  * must declare the same file, or the document cannot say what it takes.
+ * The media types go only in the part's `encoding`, so no
+ * `contentMediaType` on the property can disagree with them.
  */
 function fileBody(pattern: string, actions: readonly RegisteredAction[]): JsonObject | null {
   const files = new Set(actions.map(({ def }) => (def.file ? JSON.stringify(def.file) : "")));
@@ -578,7 +580,6 @@ function fileBody(pattern: string, actions: readonly RegisteredAction[]): JsonOb
           properties: {
             [file.field]: {
               type: "string",
-              contentMediaType: "application/octet-stream",
               description: `${file.label}: ${file.accept.join(", ")}, at most ${file.maxBytes} bytes.`,
               "x-mgm-max-bytes": file.maxBytes,
             },

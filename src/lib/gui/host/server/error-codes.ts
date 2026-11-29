@@ -33,8 +33,9 @@ import "server-only";
  * comes to declare them, list them from there as `prepareAgainOn` is.
  *
  * Codes the kit makes on the client for an interface (`cancelled`,
- * `gui_bad_action`, `gui_bad_href`) are never an HTTP answer, so they are not
- * here. Middleware's own refusals, a 401 with no code for a request with no
+ * `gui_bad_action`, `gui_bad_href`, and the file checks of
+ * ../shared/file-input.ts: `gui_file_missing`, `gui_file_type`,
+ * `gui_file_too_large`) are never an HTTP answer, so they are not here. Middleware's own refusals, a 401 with no code for a request with no
  * session and a plain-text 404 for a path not released, come before any
  * route and carry no code (src/middleware.ts); the document describes them
  * as responses.

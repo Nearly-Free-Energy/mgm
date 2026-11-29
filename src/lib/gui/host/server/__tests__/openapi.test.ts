@@ -330,7 +330,6 @@ describe("openApiDocument, on actions the registry does not hold yet", () => {
             properties: {
               file: {
                 type: "string",
-                contentMediaType: "application/octet-stream",
                 description: "Logo image: image/png, image/svg+xml, at most 2048 bytes.",
                 "x-mgm-max-bytes": 2048,
               },

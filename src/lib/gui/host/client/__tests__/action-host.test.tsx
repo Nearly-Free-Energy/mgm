@@ -1530,12 +1530,30 @@ describe("ActionHost with an action that takes a file", () => {
     expect((await picker()).getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("shows the route's own refusal at the file field", async () => {
+  it("shows the route's own refusal in the form's alert when it names no field", async () => {
     const { writes } = mount({ body: withFile() }, { status: 400, body: { error: "File too large. Maximum size is 2 MB." } });
     void act(ref());
     await pick(png());
     fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));
-    expect(await screen.findByText("File too large. Maximum size is 2 MB.")).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("File too large. Maximum size is 2 MB.");
+    expect((await picker()).getAttribute("aria-invalid")).toBeNull();
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("places the route's refusal at the picker, and focuses it, when it names the file's field", async () => {
+    const message = "Invalid file type. Allowed: PNG, JPEG, SVG.";
+    const { writes } = mount({ body: withFile() }, { status: 400, body: { error: message, field: "file" } });
+    void act(ref());
+    await pick(png());
+    fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));
+    const shown = await screen.findByText(message);
+    const field = await picker();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")?.split(" ")).toContain(shown.id);
+    expect(shown.id).toBe(`${field.id}-error`);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(field));
     expect(writes()).toHaveLength(1);
   });
 });

@@ -49,10 +49,10 @@ describe("invoke with a file", () => {
   });
 
   it.each([
-    ["no file", undefined, "file_missing", "Choose a file."],
-    ["a type the action does not accept", image(10, "image/gif"), "file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg, image/svg+xml."],
-    ["a file with no type", image(10, ""), "file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg, image/svg+xml."],
-    ["a file one byte over the largest", image(2 * 1024 * 1024 + 1), "file_too_large", "This file is too large. The largest accepted is 2 MB."],
+    ["no file", undefined, "gui_file_missing", "Choose a file."],
+    ["a type the action does not accept", image(10, "image/gif"), "gui_file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg, image/svg+xml."],
+    ["a file with no type", image(10, ""), "gui_file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg, image/svg+xml."],
+    ["a file one byte over the largest", image(2 * 1024 * 1024 + 1), "gui_file_too_large", "This file is too large. The largest accepted is 2 MB."],
   ])("refuses %s at the file's field, sending nothing", async (_name, file, code, message) => {
     const fetch = answering();
     const result = await invoke(prepared(LOGO), null, { level: "none", file }, fetch);

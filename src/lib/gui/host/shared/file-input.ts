@@ -20,12 +20,12 @@ export function sizeText(bytes: number): string {
  * than it accepts.
  */
 export function fileProblem(declared: FileInput, file: Blob | null | undefined): { code: string; message: string } | null {
-  if (!file) return { code: "file_missing", message: "Choose a file." };
+  if (!file) return { code: "gui_file_missing", message: "Choose a file." };
   if (!declared.accept.includes(file.type)) {
-    return { code: "file_type", message: `This type of file is not accepted. Choose one of: ${declared.accept.join(", ")}.` };
+    return { code: "gui_file_type", message: `This type of file is not accepted. Choose one of: ${declared.accept.join(", ")}.` };
   }
   if (file.size > declared.maxBytes) {
-    return { code: "file_too_large", message: `This file is too large. The largest accepted is ${sizeText(declared.maxBytes)}.` };
+    return { code: "gui_file_too_large", message: `This file is too large. The largest accepted is ${sizeText(declared.maxBytes)}.` };
   }
   return null;
 }

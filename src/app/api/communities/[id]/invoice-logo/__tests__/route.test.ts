@@ -124,6 +124,7 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     expect(body.signed_thumbnail_url).toBe(
       "https://storage.example.com/signed-thumb-url",
     );
+    expect(body.message).toMatch(/not the invoice logo yet/);
     expect(uploadMock).toHaveBeenCalledTimes(1);
   });
 

@@ -178,10 +178,16 @@ export async function POST(
 
   const signedThumbnailUrl = signedResult.data?.signedUrl ?? "";
 
+  // `message` is for a sender that keeps only it, such as the GUI host's
+  // invoke (src/lib/gui/host/client/invoke.ts), which drops the path: the
+  // image is stored, but only a save of the invoice settings with this path
+  // makes it the logo. If the host comes to carry the path on, revisit.
   return NextResponse.json(
     {
       logo_storage_path: storagePath,
       signed_thumbnail_url: signedThumbnailUrl,
+      message:
+        "The image is stored, but it is not the invoice logo yet. To set the logo, upload it in the community's invoice settings.",
     },
     { status: 200 },
   );

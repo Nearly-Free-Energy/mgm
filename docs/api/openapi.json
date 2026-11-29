@@ -2388,7 +2388,6 @@
                 "properties": {
                   "file": {
                     "type": "string",
-                    "contentMediaType": "application/octet-stream",
                     "description": "Logo image: image/png, image/jpeg, image/svg+xml, at most 2097152 bytes.",
                     "x-mgm-max-bytes": 2097152
                   }

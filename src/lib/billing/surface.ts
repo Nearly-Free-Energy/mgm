@@ -597,8 +597,13 @@ export const BILLING_SURFACE: Contribution = {
     // storage path, which the invoice settings form then saves as the logo
     // (PATCH /api/communities/[id]/invoice-config, not an action yet).
     // Appended to another plugin's view of a community it would store an
-    // image nothing uses. If the invoice settings become an action that can
-    // take the path, revisit.
+    // image nothing uses. `targeted: false` does not keep it off the host's
+    // send path, though: prepareAction serves any registered action by id,
+    // and invoke keeps only a success's message, href and signals, so a send
+    // through the host stores an image and drops its path. Until the invoice
+    // settings can take the path, the route's answer carries a `message`
+    // saying the image is stored but is not the logo. If the invoice
+    // settings become an action that can take the path, revisit.
     {
       id: "billing.upload-invoice-logo",
       title: "Upload invoice logo",
