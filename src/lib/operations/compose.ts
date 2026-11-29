@@ -168,13 +168,17 @@ export async function composeOperations(options: {
     };
   } catch (error) {
     await requestScope?.dispose();
+    // A fixed message, with only the error's name logged: what a plugin or the
+    // database threw while loading can carry text that is not the caller's to
+    // read, and a route will serialize this failure to the client. If a route
+    // ever needs the cause, log more here, never put it in the result.
+    console.error("MGM operations composition failed", {
+      name: error instanceof Error ? error.name : typeof error,
+    });
     return operationsFailure({
       status: 500,
       code: "operations_composition_failed",
-      message:
-        error instanceof Error
-          ? `Could not compose operations: ${error.message}`
-          : "Could not compose operations.",
+      message: "Could not compose operations.",
     });
   }
 }

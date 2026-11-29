@@ -9,6 +9,12 @@ let pluginRead: "on" | "off" | "unreadable" = "on";
 /** Plugins the mocked state read was asked about, in order. */
 const asked: string[] = [];
 
+// The real scope opener, wrapped so one test can make it throw.
+vi.mock("@/lib/runtime/scope", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/runtime/scope")>();
+  return { ...actual, openOrganizationScope: vi.fn(actual.openOrganizationScope) };
+});
+
 vi.mock("@/lib/auth/access", () => ({
   getCurrentUserRoles: async () => roles,
 }));
@@ -105,6 +111,23 @@ describe("composeOperations", () => {
       status: 503,
       code: "operations_gate_unavailable",
     });
+  });
+
+  // What a plugin or the database threw while loading can carry text that is
+  // not the caller's to read, and a route will serialize this failure.
+  it("answers a failed composition with a fixed message and logs only the error's name", async () => {
+    const secret = "relation operations_secret_table does not exist (host db.internal.example)";
+    vi.mocked(openOrganizationScope).mockRejectedValueOnce(new TypeError(secret));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await composeOperations({ supabase: supabase(), organizationId: ORG_ID });
+      expect(result).toMatchObject({ ok: false, status: 500, code: "operations_composition_failed", message: "Could not compose operations." });
+      expect(JSON.stringify(result)).not.toContain("operations_secret_table");
+      expect(JSON.stringify(log.mock.calls)).not.toContain("operations_secret_table");
+      expect(log).toHaveBeenCalledWith("MGM operations composition failed", { name: "TypeError" });
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("composes while metering is off: its refusal is evidence, not a refusal to compose", async () => {
