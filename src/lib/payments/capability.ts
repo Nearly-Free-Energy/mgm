@@ -16,12 +16,15 @@ import {
 import type {
   AttentionAttempt,
   BillSnapshot,
+  CommunityOverrideInput,
+  MerchantAccountSetup,
   PaymentsCapabilityContract,
   PaymentsRepository,
   PaymentsResult,
   PaymentsScope,
   ProviderFactory,
   RepositoryError,
+  SaveMerchantAccountInput,
 } from "./repository";
 import { ATTEMPT_NOT_OPEN, CHECKOUT_NOT_SUBMITTED, MAX_ATTENTION_ATTEMPTS } from "./repository";
 import { checkoutWasNotSubmitted, snapshotToAttemptOutcome } from "./providers/types";
@@ -93,6 +96,56 @@ function reconcileRefusal(error: RepositoryError) {
   if (text.includes("receipts are not exact settlement")) return refuse(409, "payments_not_exact", RECONCILE_COPY.notExact);
   if (text.includes("must exactly reconcile")) return refuse(409, "payments_adjustment_inexact", RECONCILE_COPY.adjustmentInexact);
   return refuse(500, "payments_unavailable", RECONCILE_COPY.unavailable);
+}
+
+/** The notification route the provider is told to call (/api/payments/ipn); if it moves, change this. */
+const NOTIFICATION_PATH = "/api/payments/ipn";
+
+/** saveMerchantAccount's answers, as the payment-accounts route gave them before the capability did the work. */
+export const MERCHANT_SETUP_COPY = {
+  connected: "Connected. Pesapal authentication succeeded.",
+  unchanged: "No changes to save. The account keeps its tested configuration.",
+  keyRequired: "consumerKey must be a non-empty string.",
+  sandboxRequired: "sandbox must be boolean",
+  invalidAccount: "Invalid account id",
+  unavailable: "Merchant account unavailable",
+  secretUnreadable: "Could not retrieve the existing secret. Re-enter the consumer secret.",
+  secretRequired: "A consumer secret is required for the first configuration.",
+  encryptFailed: "Failed to encrypt secret.",
+  conflict: "Account changed or could not be saved. Reload and try again.",
+} as const;
+
+/** setCommunityOverride's answers, as the override route gave them before the capability did the work. */
+export const OVERRIDE_COPY = {
+  invalidCommunity: "Invalid community id.",
+  invalidAccount: "merchantAccountId must be a UUID string or null.",
+  communityNotFound: "Community not found.",
+  accountNotFound: "Merchant account not found for this organization.",
+  unavailable: "Could not save the community's payment account. Try again shortly.",
+} as const;
+
+/**
+ * Whether a send would leave `account` as it is: the same key, environment
+ * and name, and an account last tested and registered for the notification
+ * URL this deployment answers at. The base URL follows from the environment
+ * (the provider picks it), so the environment stands for it; if a provider
+ * comes to take a base URL from the person, compare it too. The secret is
+ * compared by the caller.
+ */
+function setupUnchanged(
+  account: MerchantAccountSetup,
+  want: { consumerKey: string; sandbox: boolean; displayName: string; ipnUrl: string | null }
+): boolean {
+  return (
+    want.ipnUrl !== null &&
+    account.consumer_key === want.consumerKey &&
+    account.sandbox === want.sandbox &&
+    account.display_name === want.displayName &&
+    !account.disabled &&
+    account.ipn_id !== null &&
+    account.ipn_url === want.ipnUrl &&
+    account.last_test_status === "success"
+  );
 }
 
 export class PaymentsCapability implements PaymentsCapabilityContract {
@@ -889,6 +942,170 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
     if (error) return reconcileRefusal(error);
     const refreshed = (await this.repo.getAttempt(attemptId)) ?? attempt;
     return { ok: true as const, data: { attempt: refreshed } };
+  }
+
+  /**
+   * Merchant setup precedes enabling Payments (docs/payments-rollout.md), so
+   * this runs while the plugins are off. It keeps the payment-accounts
+   * route's rules: a blank secret keeps the saved one, the first
+   * configuration needs one, the provider tests the candidate before
+   * anything is saved (a failed test keeps the active configuration), and
+   * the save names the version it read, so a concurrent edit is refused.
+   *
+   * A send that would leave the account as it is (setupUnchanged, and the
+   * same secret) asks no provider and saves nothing, so an identical second
+   * send writes nothing. For a new account (createOverride), that is an
+   * account already holding the same key, environment, name and secret.
+   */
+  async saveMerchantAccount(input: SaveMerchantAccountInput) {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    if (!this.scope.userId) {
+      return { ok: false as const, status: 401 as const, code: "payments_unauthenticated", message: "Authentication required." };
+    }
+    const orgId = this.scope.organizationId;
+    if (typeof input?.sandbox !== "boolean") {
+      return { ok: false as const, status: 400 as const, code: "invalid_config", message: MERCHANT_SETUP_COPY.sandboxRequired, field: "sandbox" };
+    }
+    const consumerKey = typeof input.consumerKey === "string" ? input.consumerKey.trim() : "";
+    if (!consumerKey) {
+      return { ok: false as const, status: 400 as const, code: "invalid_config", message: MERCHANT_SETUP_COPY.keyRequired, field: "consumerKey" };
+    }
+    const sandbox = input.sandbox;
+    const createOverride = input.createOverride === true;
+    const accountId = typeof input.accountId === "string" ? input.accountId : null;
+    if (accountId !== null && !UUID_RE.test(accountId)) {
+      return { ok: false as const, status: 400 as const, code: "payments_invalid_account", message: MERCHANT_SETUP_COPY.invalidAccount, field: "accountId" };
+    }
+    const displayName =
+      typeof input.displayName === "string" && input.displayName.trim()
+        ? input.displayName.trim().slice(0, 120)
+        : createOverride ? "Optional Pesapal account" : "Default Pesapal account";
+    const submittedSecret = typeof input.consumerSecret === "string" ? input.consumerSecret : "";
+
+    // The account this configures: the one named, else none when creating
+    // a new one, else the organization default. Read on the caller's own
+    // client, so another organization's account is not found.
+    let existing: MerchantAccountSetup | null = null;
+    if (accountId !== null || !createOverride) {
+      const found = await this.repo.findSetupAccount(
+        accountId !== null ? { orgId, accountId } : { orgId, isDefault: true }
+      );
+      if (found.error || (accountId !== null && !found.account)) {
+        return { ok: false as const, status: 404 as const, code: "payments_account_unavailable", message: MERCHANT_SETUP_COPY.unavailable };
+      }
+      existing = found.account;
+    }
+
+    let ipnUrl: string | null;
+    try {
+      ipnUrl = this.appUrl(NOTIFICATION_PATH);
+    } catch {
+      // The provider's test reports the missing application URL.
+      ipnUrl = null;
+    }
+    const want = { consumerKey, sandbox, displayName, ipnUrl };
+
+    let secret = submittedSecret;
+    if (existing) {
+      const saved = await this.repo.readSetupSecret(existing.id);
+      if (!secret) {
+        if (!saved) {
+          return { ok: false as const, status: 500 as const, code: "payments_secret_unavailable", message: MERCHANT_SETUP_COPY.secretUnreadable };
+        }
+        secret = saved;
+      }
+      if (saved === secret && setupUnchanged(existing, want)) {
+        return { ok: true as const, data: { accountId: existing.id, changed: false, message: MERCHANT_SETUP_COPY.unchanged } };
+      }
+    }
+    if (!secret) {
+      return { ok: false as const, status: 400 as const, code: "payments_secret_required", message: MERCHANT_SETUP_COPY.secretRequired, field: "consumerSecret" };
+    }
+    if (createOverride && accountId === null) {
+      for (const same of await this.repo.findOverrideAccounts({ orgId, consumerKey, sandbox })) {
+        if (setupUnchanged(same, want) && (await this.repo.readSetupSecret(same.id)) === secret) {
+          return { ok: true as const, data: { accountId: same.id, changed: false, message: MERCHANT_SETUP_COPY.unchanged } };
+        }
+      }
+    }
+
+    const tested = await this.providers.testConfiguration({ provider: "pesapal", consumerKey, consumerSecret: secret, sandbox });
+    if (!tested.ok) {
+      return { ok: false as const, status: 503 as const, code: tested.reason, message: tested.message };
+    }
+    const saved = await this.repo.saveMerchantAccount({
+      accountId: existing?.id ?? null,
+      expectedVersion: existing?.version ?? null,
+      orgId,
+      displayName,
+      isDefault: existing?.is_default ?? !createOverride,
+      sandbox,
+      consumerKey,
+      secret,
+      baseUrl: tested.baseUrl,
+      ipnId: tested.ipnId,
+      ipnUrl: tested.ipnUrl,
+    });
+    if (saved.error?.code === "encrypt_failed") {
+      return { ok: false as const, status: 500 as const, code: "payments_encrypt_failed", message: MERCHANT_SETUP_COPY.encryptFailed };
+    }
+    if (saved.error || !saved.id) {
+      return { ok: false as const, status: 409 as const, code: "payments_account_conflict", message: MERCHANT_SETUP_COPY.conflict };
+    }
+    return { ok: true as const, data: { accountId: saved.id, changed: true, message: MERCHANT_SETUP_COPY.connected } };
+  }
+
+  /**
+   * Which merchant account a community uses: an override wins over the
+   * organization default, even one naming no account or a broken one, which
+   * then errors at checkout rather than falling back. Configuration, so it
+   * runs while the plugins are off (docs/payments-rollout.md), and asks no
+   * provider. The community and the account must be the organization's, as
+   * the caller's own client reads them. A choice already in place, or an
+   * override already cleared, writes nothing.
+   */
+  async setCommunityOverride(communityId: string, input: CommunityOverrideInput) {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    if (!this.scope.userId) {
+      return { ok: false as const, status: 401 as const, code: "payments_unauthenticated", message: "Authentication required." };
+    }
+    if (!UUID_RE.test(communityId)) {
+      return { ok: false as const, status: 400 as const, code: "payments_invalid_community", message: OVERRIDE_COPY.invalidCommunity };
+    }
+    const action = input?.action;
+    const merchantAccountId = action === "set" ? input.merchantAccountId : null;
+    if (
+      (action !== "set" && action !== "clear") ||
+      (action === "set" && merchantAccountId !== null && (typeof merchantAccountId !== "string" || !UUID_RE.test(merchantAccountId)))
+    ) {
+      return { ok: false as const, status: 400 as const, code: "payments_invalid_override", message: OVERRIDE_COPY.invalidAccount, field: "merchantAccountId" };
+    }
+    const unavailable = { ok: false as const, status: 500 as const, code: "payments_unavailable", message: OVERRIDE_COPY.unavailable };
+    let current: { merchantAccountId: string | null } | null;
+    try {
+      const orgId = await this.repo.getCommunityOrganization(communityId);
+      if (orgId !== this.scope.organizationId) {
+        return { ok: false as const, status: 404 as const, code: "payments_community_not_found", message: OVERRIDE_COPY.communityNotFound };
+      }
+      if (merchantAccountId !== null && (await this.repo.getMerchantAccountOrganization(merchantAccountId)) !== orgId) {
+        return { ok: false as const, status: 404 as const, code: "payments_account_not_found", message: OVERRIDE_COPY.accountNotFound };
+      }
+      current = await this.repo.getCommunityOverride(communityId);
+    } catch {
+      return unavailable;
+    }
+    if (action === "clear") {
+      if (current === null) return { ok: true as const, data: { changed: false } };
+      const error = await this.repo.clearCommunityOverride(communityId);
+      return error ? unavailable : { ok: true as const, data: { changed: true } };
+    }
+    if (current !== null && current.merchantAccountId === merchantAccountId) {
+      return { ok: true as const, data: { changed: false } };
+    }
+    const error = await this.repo.saveCommunityOverride({ orgId: this.scope.organizationId, communityId, merchantAccountId });
+    return error ? unavailable : { ok: true as const, data: { changed: true } };
   }
 
   async listHistory(lineItemId: string) {

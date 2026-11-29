@@ -108,12 +108,30 @@ export function baseRepo(overrides: Partial<PaymentsRepository> = {}): PaymentsR
     findAttemptByTracking: async () => null,
     applyBillPayment: async () => ({ error: null }),
     reconcileAttempt: async () => ({ error: null }),
+    findSetupAccount: async () => ({ account: null, error: null }),
+    findOverrideAccounts: async () => [],
+    readSetupSecret: async () => null,
+    saveMerchantAccount: async () => ({ id: "acc-new", error: null }),
+    getCommunityOrganization: async () => ORG,
+    getMerchantAccountOrganization: async () => ORG,
+    getCommunityOverride: async () => null,
+    saveCommunityOverride: async () => null,
+    clearCommunityOverride: async () => null,
     ...overrides,
   };
 }
 
+/** The notification URL the fake provider registers, as the capability computes it with an identity appUrl. */
+export const IPN_URL = "/api/payments/ipn";
+
 export function providers(): ProviderFactory {
   return {
+    testConfiguration: async (input) => ({
+      ok: true as const,
+      baseUrl: input.sandbox ? "https://cybqa.pesapal.com/pesapalv3" : "https://pay.pesapal.com/v3",
+      ipnId: "ipn-new",
+      ipnUrl: IPN_URL,
+    }),
     forAccount: async () => ({
       ok: true as const,
       provider: {
@@ -148,5 +166,6 @@ export function verifiedProvider(snapshot: Partial<TransactionSnapshot> = {}) {
     const result = await original(account);
     return result.ok ? { ...result, provider: { ...result.provider, getTransaction } } : result;
   });
-  return { factory: { forAccount }, getTransaction, forAccount };
+  const testConfiguration = vi.fn(factory.testConfiguration);
+  return { factory: { forAccount, testConfiguration }, getTransaction, forAccount, testConfiguration };
 }

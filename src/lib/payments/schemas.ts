@@ -16,11 +16,22 @@
  * draw it as a form; a route both reconciliations send to parses their
  * discriminated union.
  *
- * Client-safe: its only runtime import is zod. If it gains a server-only or
+ * The merchant setup and community override routes were in use before they
+ * were described, so each schema below takes what its route took and
+ * refuses what it refused, with the route's own answers (the *_REFUSALS
+ * beside each, which parseJsonBody gives in place of its generic 400). A
+ * schema refuses more than its route did in two ways only, as community
+ * management's do (../community-management/schemas.ts): a key the route
+ * ignored, and a value of a type the route read as absent; both get the
+ * generic 400.
+ *
+ * Client-safe: its only runtime import is zod (parse-body.ts is imported
+ * for types only). If it gains a server-only or
  * side-effecting runtime import, revisit, and revisit payments-route-
  * boundary.test.ts's zod entry, which allows the routes to load it.
  */
 import { z } from "zod";
+import type { BodyRefusals, RefusedBody } from "@/lib/validation/parse-body";
 import { RECONCILE_NOTES_MAX, RECONCILE_REFERENCE_MAX } from "./reconcile-limits";
 
 const bodyError = (issue: { code: string; keys?: string[] }) =>
@@ -157,3 +168,124 @@ export const RECONCILE_COPY = {
   forbidden: "Not authorized to act on this organization.",
   unavailable: "Could not reconcile this attempt right now.",
 } as const;
+
+// ── Merchant setup and community overrides ──
+
+/** The loose UUID the routes checked ids with (8-4-4-4-12 hex digits). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The top-level key an issue is under, or null for the body itself. */
+const keyOf = (issue: z.core.$ZodIssue): string | null => (typeof issue.path[0] === "string" ? issue.path[0] : null);
+const notAnObject = (issue: z.core.$ZodIssue) => issue.path.length === 0 && issue.code === "invalid_type";
+
+const SETUP = {
+  body: "Body must be an object.",
+  sandbox: "sandbox must be boolean",
+  consumerKey: "consumerKey must be a non-empty string.",
+  accountId: "Invalid account id",
+} as const;
+
+/**
+ * POST /api/organizations/[id]/payment-accounts (payments.save-merchant-account):
+ * test a merchant account's credentials with the provider and save them.
+ * The organization comes from the path. `accountId` names the account to
+ * configure, `createOverride` a new one beside the organization default,
+ * and neither the default itself. `consumerSecret` is write-only, and blank
+ * keeps the saved account's secret; the first configuration needs one,
+ * which the capability checks (PaymentsCapability.saveMerchantAccount). A
+ * name over 120 characters is cut there, as the route cut it.
+ *
+ * The keys are in the order the route checked them, so a body wrong in two
+ * places gets the answer it got before.
+ */
+export const SaveMerchantAccountBody = z.strictObject(
+  {
+    sandbox: z.boolean({ error: SETUP.sandbox }).meta({ title: "Sandbox", description: "Test with Pesapal's sandbox, not live payments." }),
+    consumerKey: z.string({ error: SETUP.consumerKey }).trim().min(1, { error: SETUP.consumerKey }).meta({ title: "Consumer key" }),
+    consumerSecret: z
+      .string({ error: "consumerSecret must be text." })
+      .optional()
+      .meta({ title: "Consumer secret", description: "Leave blank to keep the saved one.", writeOnly: true }),
+    displayName: z.string({ error: "displayName must be text." }).optional().meta({ title: "Account name" }),
+    createOverride: z
+      .boolean({ error: "createOverride must be true or false." })
+      .optional()
+      .meta({ title: "New account", description: "Create an optional account beside the organization default." }),
+    accountId: z
+      .string({ error: SETUP.accountId })
+      .regex(UUID_RE, { error: SETUP.accountId })
+      .optional()
+      .meta({ title: "Account", description: "The account to configure; blank for the organization default." }),
+  },
+  { error: bodyError }
+);
+export const SAVE_MERCHANT_ACCOUNT_BODY_VERSION = 1;
+export const SAVE_MERCHANT_ACCOUNT_REFUSALS: BodyRefusals = {
+  json: { status: 400, body: { error: SETUP.body } },
+  issue(issue) {
+    if (notAnObject(issue)) return { status: 400, body: { error: SETUP.body } };
+    const key = keyOf(issue);
+    if (key === "sandbox") return { status: 400, body: { error: SETUP.sandbox } };
+    if (key === "consumerKey") return { status: 400, body: { error: SETUP.consumerKey, reason: "invalid_config" } };
+    // A string that is not an id; any other type the route ignored.
+    if (key === "accountId" && issue.code !== "invalid_type") return { status: 400, body: { error: SETUP.accountId } };
+    return null;
+  },
+};
+
+const OVERRIDE_ACCOUNT = "merchantAccountId must be a UUID string or null.";
+const OVERRIDE_REFUSED: RefusedBody = { status: 400, body: { error: OVERRIDE_ACCOUNT } };
+
+/**
+ * PUT /api/communities/[id]/payment/override (payments.set-community-account):
+ * the merchant account the community uses in place of the organization
+ * default. null keeps an override that names no account, which errors at
+ * checkout rather than falling back. The community comes from the path.
+ */
+export const SetCommunityOverrideBody = z.strictObject(
+  {
+    merchantAccountId: z
+      .string({ error: OVERRIDE_ACCOUNT })
+      .regex(UUID_RE, { error: OVERRIDE_ACCOUNT })
+      .nullable()
+      .meta({ title: "Merchant account" }),
+  },
+  { error: bodyError }
+);
+export const SET_COMMUNITY_OVERRIDE_BODY_VERSION = 1;
+/** The route answered every body without a usable merchantAccountId, JSON or not, with the same 400. */
+export const SET_COMMUNITY_OVERRIDE_REFUSALS: BodyRefusals = {
+  json: OVERRIDE_REFUSED,
+  issue(issue) {
+    if (notAnObject(issue)) return OVERRIDE_REFUSED;
+    return keyOf(issue) === "merchantAccountId" ? OVERRIDE_REFUSED : null;
+  },
+};
+
+const CLEAR_CONFIRMATION = "confirmation needs the community's name, typed";
+
+/**
+ * DELETE /api/communities/[id]/payment/override (payments.clear-community-account):
+ * the community goes back to the organization default. `confirmation` is
+ * a typed action's: the community's name, which the route requires (428
+ * without it, naming what to type). Optional here, so that a request
+ * without one is answered by the route rather than with a 400. `typed` has
+ * no length limit, because communities.name has none.
+ */
+export const ClearCommunityOverrideBody = z.strictObject(
+  {
+    confirmation: z
+      .strictObject(
+        {
+          acknowledged: z
+            .array(z.string({ error: CLEAR_CONFIRMATION }).max(64, { error: CLEAR_CONFIRMATION }), { error: CLEAR_CONFIRMATION })
+            .max(20, { error: CLEAR_CONFIRMATION }),
+          typed: z.string({ error: CLEAR_CONFIRMATION }).optional(),
+        },
+        { error: CLEAR_CONFIRMATION }
+      )
+      .optional(),
+  },
+  { error: bodyError }
+);
+export const CLEAR_COMMUNITY_OVERRIDE_BODY_VERSION = 1;

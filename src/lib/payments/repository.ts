@@ -66,6 +66,46 @@ export type MerchantAccountSecret = MerchantAccountPublic & {
   secret: string;
 };
 
+/**
+ * A merchant account as setup reads it (saveMerchantAccount): what decides
+ * whether a send changes it. Never the secret.
+ */
+export type MerchantAccountSetup = {
+  id: string;
+  version: number;
+  is_default: boolean;
+  display_name: string;
+  sandbox: boolean;
+  consumer_key: string;
+  ipn_id: string | null;
+  ipn_url: string | null;
+  disabled: boolean;
+  last_test_status: string | null;
+};
+
+/** What a provider answers when asked to test candidate credentials (ProviderFactory.testConfiguration). */
+export type MerchantConfigurationTest =
+  | { ok: true; baseUrl: string; ipnId: string; ipnUrl: string }
+  | { ok: false; reason: string; message: string };
+
+/** saveMerchantAccount's input: POST /api/organizations/[id]/payment-accounts's body (SaveMerchantAccountBody in ./schemas.ts). */
+export type SaveMerchantAccountInput = {
+  displayName?: string;
+  consumerKey: string;
+  /** Blank or absent keeps the saved account's secret. */
+  consumerSecret?: string;
+  sandbox: boolean;
+  /** Configure a new account, not the organization default. */
+  createOverride?: boolean;
+  /** The account to configure; absent means the organization default. */
+  accountId?: string;
+};
+
+/** setCommunityOverride's input: choose an account (null: none), or clear the override. */
+export type CommunityOverrideInput =
+  | { action: "set"; merchantAccountId: string | null }
+  | { action: "clear" };
+
 export type PaymentReadiness =
   | { state: "disabled"; message: string }
   | { state: "unconfigured"; message: string }
@@ -290,6 +330,52 @@ export interface PaymentsRepository {
     rawPayload: unknown;
     actorRef: string;
   }): Promise<{ error: RepositoryError | null }>;
+  /**
+   * One merchant account of the organization, read on the caller's own
+   * client: by id, or the organization default.
+   */
+  findSetupAccount(
+    input: { orgId: string; accountId: string } | { orgId: string; isDefault: true }
+  ): Promise<{ account: MerchantAccountSetup | null; error: RepositoryError | null }>;
+  /** The organization's accounts that are not its default, with this consumer key and environment. */
+  findOverrideAccounts(input: {
+    orgId: string;
+    consumerKey: string;
+    sandbox: boolean;
+  }): Promise<MerchantAccountSetup[]>;
+  /** A saved account's secret, after the caller's own client has read the account; null when it cannot. */
+  readSetupSecret(accountId: string): Promise<string | null>;
+  /**
+   * Encrypts the secret and saves the tested account (fn_payment_save_account),
+   * creating it when `accountId` is null. A version other than
+   * `expectedVersion` refuses the save. `error.code` is "encrypt_failed"
+   * when the secret could not be encrypted.
+   */
+  saveMerchantAccount(input: {
+    accountId: string | null;
+    expectedVersion: number | null;
+    orgId: string;
+    displayName: string;
+    isDefault: boolean;
+    sandbox: boolean;
+    consumerKey: string;
+    secret: string;
+    baseUrl: string;
+    ipnId: string;
+    ipnUrl: string;
+  }): Promise<{ id: string | null; error: RepositoryError | null }>;
+  /** The community's organization, read on the caller's own client; null when it cannot see it. Throws when the read fails. */
+  getCommunityOrganization(communityId: string): Promise<string | null>;
+  /** The merchant account's organization, read on the caller's own client; null when it cannot see it. Throws when the read fails. */
+  getMerchantAccountOrganization(accountId: string): Promise<string | null>;
+  /** The community's override, or null when it has none. Throws when the read fails. */
+  getCommunityOverride(communityId: string): Promise<{ merchantAccountId: string | null } | null>;
+  saveCommunityOverride(input: {
+    orgId: string;
+    communityId: string;
+    merchantAccountId: string | null;
+  }): Promise<RepositoryError | null>;
+  clearCommunityOverride(communityId: string): Promise<RepositoryError | null>;
   reconcileAttempt(input: {
     attemptId: string;
     action: "accept_exact" | "record_external";
@@ -303,6 +389,16 @@ export interface PaymentsRepository {
 }
 
 export interface ProviderFactory {
+  /**
+   * Tests candidate credentials with the provider and registers MGM's
+   * notification URL there, before anything is saved. Creates no checkout.
+   */
+  testConfiguration(input: {
+    provider: MerchantAccountPublic["provider"];
+    consumerKey: string;
+    consumerSecret: string;
+    sandbox: boolean;
+  }): Promise<MerchantConfigurationTest>;
   forAccount(
     account: MerchantAccountSecret
   ): Promise<
@@ -335,6 +431,24 @@ export interface PaymentsCapabilityContract {
     attemptId: string,
     input: unknown
   ): Promise<PaymentsResult<{ attempt: PaymentAttempt }>>;
+  /**
+   * Tests and saves a merchant account (POST
+   * /api/organizations/[id]/payment-accounts). A send that changes nothing
+   * the account holds asks no provider and saves nothing: `changed` false.
+   */
+  saveMerchantAccount(
+    input: SaveMerchantAccountInput
+  ): Promise<PaymentsResult<{ accountId: string; changed: boolean; message: string }>>;
+  /**
+   * Chooses the merchant account a community uses, or clears its choice so
+   * it inherits the organization default (PUT and DELETE
+   * /api/communities/[id]/payment/override). Asks no provider. A choice
+   * already in place writes nothing: `changed` false.
+   */
+  setCommunityOverride(
+    communityId: string,
+    input: CommunityOverrideInput
+  ): Promise<PaymentsResult<{ changed: boolean }>>;
   listHistory(
     lineItemId: string
   ): Promise<PaymentsResult<{ attempts: PaymentAttempt[]; receipts: PaymentReceipt[]; currentTotal: number; currency: string; received: number; difference: number }>>;

@@ -68,12 +68,6 @@ export type PaymentExemption = {
 export const UNGATED_WRITES: Record<string, string | PaymentExemption> = {
   "POST /api/edges":
     "Retired endpoint; always answers 410 without touching data.",
-  "POST /api/organizations/[id]/payment-accounts":
-    "Merchant setup precedes enabling Payments (docs/payments-rollout.md); checkout is gated in the capability.",
-  "PUT /api/communities/[id]/payment/override":
-    "Payment configuration is allowed while Payments is off; checkout is gated in the capability.",
-  "DELETE /api/communities/[id]/payment/override":
-    "Payment configuration is allowed while Payments is off; checkout is gated in the capability.",
   "PUT /api/communities/[id]/payment":
     "Informational stub; always answers 409 without touching data.",
   "POST /api/communities/[id]/invoice-preview":
@@ -101,6 +95,24 @@ export const UNGATED_WRITES: Record<string, string | PaymentExemption> = {
       "Retries stored provider notifications through the same verification as the IPN route. Wrong once the rollout rule stops keeping verification available.",
     reaches: "handleNotification",
   },
+  // Payment configuration: docs/payments-rollout.md has a manager set up and
+  // test a merchant account, and choose a community's account, before
+  // Payments and Pesapal are turned on. Neither creates a checkout.
+  "POST /api/organizations/[id]/payment-accounts": {
+    reason:
+      "Merchant setup comes before enabling Payments: the rollout tests a sandbox merchant first. It tests credentials and registers the notification URL with the provider, and creates no checkout. Wrong once merchant setup requires Payments to be enabled.",
+    reaches: "saveMerchantAccount",
+  },
+  "PUT /api/communities/[id]/payment/override": {
+    reason:
+      "Choosing which merchant account a community uses is configuration, allowed while Payments is off; it contacts no provider. Wrong once configuration requires Payments to be enabled.",
+    reaches: "setCommunityOverride",
+  },
+  "DELETE /api/communities/[id]/payment/override": {
+    reason:
+      "Clearing a community's choice of merchant account is configuration, allowed while Payments is off; it contacts no provider. Wrong once configuration requires Payments to be enabled.",
+    reaches: "setCommunityOverride",
+  },
 };
 
 /**
@@ -111,8 +123,8 @@ export const UNGATED_WRITES: Record<string, string | PaymentExemption> = {
  * under it.
  */
 export const DESCRIBING_ISSUES = {
-  /** ACM B9: make billing's and payments' person routes into actions. */
-  "#310": [BILLING_PLUGIN_NAME, PAYMENTS_PLUGIN_NAME],
+  /** ACM B9: make billing's person routes into actions (payments' are described). */
+  "#310": [BILLING_PLUGIN_NAME],
   /** Installation-wide actions: what the host needs to prepare an action no organization holds. */
   "#324": [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
 } as const satisfies Record<`#${number}`, readonly MgmPluginName[]>;
@@ -226,19 +238,11 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
       "The scheduled worker that retries stored provider notifications, authenticated by its header secret with no session. Wrong once a signed-in person can run it.",
   },
 
-  // ── Not yet described: #310 (ACM B9), billing's and payments' person routes ──
-  // The payment-accounts route and the override PUT and DELETE carry a
-  // plain-string gate exemption in UNGATED_WRITES above. gui-surface.test.ts
-  // refuses an action on such a route (check 3), so describing one means
-  // giving it a PaymentExemption first. If check 3 stops refusing a
-  // plain-string exemption, revisit this note.
+  // ── Not yet described: #310 (ACM B9), billing's person routes ──
   "POST /api/billing-review/preview": { kind: "not-yet-described", issue: "#310" },
   "PATCH /api/communities/[id]/invoice-config": { kind: "not-yet-described", issue: "#310" },
   "POST /api/communities/[id]/invoice-logo": { kind: "not-yet-described", issue: "#310" },
-  "PUT /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
-  "DELETE /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
   "DELETE /api/microgrids/[id]/grid-tariffs/[id]": { kind: "not-yet-described", issue: "#310" },
-  "POST /api/organizations/[id]/payment-accounts": { kind: "not-yet-described", issue: "#310" },
   "POST /api/rate-schedules": { kind: "not-yet-described", issue: "#310" },
   "PUT /api/rate-schedules/[id]": { kind: "not-yet-described", issue: "#310" },
 

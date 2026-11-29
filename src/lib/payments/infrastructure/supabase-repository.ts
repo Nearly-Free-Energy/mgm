@@ -15,6 +15,7 @@ import type {
   BillSnapshot,
   MerchantAccountPublic,
   MerchantAccountSecret,
+  MerchantAccountSetup,
   PaymentAttempt,
   PaymentReceipt,
   PaymentsRepository,
@@ -23,6 +24,23 @@ import type {
 import { ATTEMPT_NOT_OPEN } from "../repository";
 
 const ACCOUNT_COLUMNS = "id, org_id, provider, display_name, sandbox, consumer_key, base_url, ipn_id, ipn_url, version, disabled, last_tested_at, last_test_status, last_test_message";
+
+const SETUP_COLUMNS = "id, version, is_default, display_name, sandbox, consumer_key, ipn_id, ipn_url, disabled, last_test_status";
+
+function toSetup(row: Record<string, unknown>): MerchantAccountSetup {
+  return {
+    id: String(row.id),
+    version: Number(row.version ?? 1),
+    is_default: Boolean(row.is_default),
+    display_name: String(row.display_name ?? ""),
+    sandbox: Boolean(row.sandbox),
+    consumer_key: String(row.consumer_key ?? ""),
+    ipn_id: (row.ipn_id as string | null) ?? null,
+    ipn_url: (row.ipn_url as string | null) ?? null,
+    disabled: Boolean(row.disabled),
+    last_test_status: (row.last_test_status as string | null) ?? null,
+  };
+}
 
 function toError(error: { code?: string; message?: string }): RepositoryError {
   return { code: error.code, message: error.message ?? "Unknown database error" };
@@ -583,6 +601,109 @@ export function createSupabasePaymentsRepository(
         _actor_ref: input.actorRef,
       });
       return { error: error ? toError(error) : null };
+    },
+
+    // Merchant setup and community overrides read through the caller's own
+    // client, as the payment-accounts and override routes did, so row-level
+    // security decides which organization's rows they see.
+    async findSetupAccount(input) {
+      const query = supabase.from("payment_merchant_accounts").select(SETUP_COLUMNS).eq("org_id", input.orgId);
+      const { data, error } = await ("accountId" in input ? query.eq("id", input.accountId) : query.eq("is_default", true))
+        .maybeSingle<Record<string, unknown>>();
+      if (error) return { account: null, error: toError(error) };
+      return { account: data ? toSetup(data) : null, error: null };
+    },
+
+    async findOverrideAccounts({ orgId, consumerKey, sandbox }) {
+      const { data, error } = await supabase
+        .from("payment_merchant_accounts")
+        .select(SETUP_COLUMNS)
+        .eq("org_id", orgId)
+        .eq("is_default", false)
+        .eq("consumer_key", consumerKey)
+        .eq("sandbox", sandbox)
+        .order("created_at", { ascending: true });
+      if (error) return [];
+      return ((data ?? []) as Record<string, unknown>[]).map(toSetup);
+    },
+
+    async readSetupSecret(accountId) {
+      return readMerchantSecret(supabase, accountId);
+    },
+
+    async saveMerchantAccount(input) {
+      // Encrypted on the caller's own client, as the route did.
+      const { data: encrypted, error: encryptError } = await supabase.rpc("fn_ems_encrypt_secret", {
+        p_plaintext: input.secret,
+      });
+      if (encryptError || !encrypted) {
+        return { id: null, error: { code: "encrypt_failed", message: "Could not encrypt the secret" } };
+      }
+      const payload: Record<string, unknown> = {
+        org_id: input.orgId,
+        provider: "pesapal",
+        display_name: input.displayName,
+        is_default: input.isDefault,
+        sandbox: input.sandbox,
+        consumer_key: input.consumerKey,
+        secret_encrypted: encrypted,
+        base_url: input.baseUrl,
+        ipn_id: input.ipnId,
+        ipn_url: input.ipnUrl,
+        disabled: false,
+        last_tested_at: new Date().toISOString(),
+        last_test_status: "success",
+        last_test_message: "Connected. Pesapal authentication succeeded.",
+      };
+      const { data, error } = await writer.rpc("fn_payment_save_account", {
+        _payload: payload,
+        _account_id: input.accountId,
+        _expected_version: input.expectedVersion,
+      });
+      if (error) return { id: null, error: toError(error) };
+      return { id: typeof data === "string" ? data : null, error: null };
+    },
+
+    async getCommunityOrganization(communityId) {
+      const { data, error } = await supabase
+        .from("communities")
+        .select("id, org_id")
+        .eq("id", communityId)
+        .maybeSingle<{ id: string; org_id: string }>();
+      if (error) throw new Error("Could not load community");
+      return data?.org_id ?? null;
+    },
+
+    async getMerchantAccountOrganization(accountId) {
+      const { data, error } = await supabase
+        .from("payment_merchant_accounts")
+        .select("id, org_id")
+        .eq("id", accountId)
+        .maybeSingle<{ id: string; org_id: string }>();
+      if (error) throw new Error("Could not load merchant account");
+      return data?.org_id ?? null;
+    },
+
+    async getCommunityOverride(communityId) {
+      const { data, error } = await supabase
+        .from("community_payment_overrides")
+        .select("merchant_account_id")
+        .eq("community_id", communityId)
+        .maybeSingle<{ merchant_account_id: string | null }>();
+      if (error) throw new Error("Could not load community override");
+      return data ? { merchantAccountId: data.merchant_account_id } : null;
+    },
+
+    async saveCommunityOverride({ orgId, communityId, merchantAccountId }) {
+      const { error } = await supabase
+        .from("community_payment_overrides")
+        .upsert({ org_id: orgId, community_id: communityId, merchant_account_id: merchantAccountId }, { onConflict: "community_id" });
+      return error ? toError(error) : null;
+    },
+
+    async clearCommunityOverride(communityId) {
+      const { error } = await supabase.from("community_payment_overrides").delete().eq("community_id", communityId);
+      return error ? toError(error) : null;
     },
 
     async reconcileAttempt(input) {
