@@ -247,6 +247,9 @@ describe("the contributed actions", () => {
       ["payments.refresh-attempt", "enabled"],
       ["payments.record-adjustment", "enabled"],
       ["payments.accept-receipts", "enabled"],
+      ["payments.save-merchant-account", "enabled"],
+      ["payments.set-community-account", "enabled"],
+      ["payments.clear-community-account", "enabled"],
     ]);
     const view = PAYMENTS_SURFACE.views!.find((v) => v.id === "payments.bill-attempts")!;
     expect(view.attach).toEqual({ to: { view: "billing.period-review" }, order: 10, hint: "tab", whilePluginOff: "listed" });

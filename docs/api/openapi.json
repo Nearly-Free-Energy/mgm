@@ -2357,6 +2357,284 @@
         ]
       }
     },
+    "/api/communities/{id}/payment/override": {
+      "put": {
+        "operationId": "putCommunitiesIdPaymentOverride",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Choose the community's payment account",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the community the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "community"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "merchantAccountId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Merchant account"
+                  }
+                },
+                "required": [
+                  "merchantAccountId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it. `error` describes the first problem, and `field` names the top-level field it is in, when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "payments.set-community-account",
+            "title": "Choose the community's payment account",
+            "plugin": "payments",
+            "target": "community",
+            "method": "PUT",
+            "path": "/api/communities/[id]/payment/override",
+            "bind": {
+              "path": {
+                "id": "community"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "merchantAccountId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Merchant account"
+                }
+              },
+              "required": [
+                "merchantAccountId"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "money",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "repeat": "safe"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteCommunitiesIdPaymentOverride",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Use the organization's payment account",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the community the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "community"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "The route reads an empty body as `{}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "acknowledged": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "typed": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it. `error` describes the first problem, and `field` names the top-level field it is in, when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "payments.clear-community-account",
+            "title": "Use the organization's payment account",
+            "plugin": "payments",
+            "target": "community",
+            "method": "DELETE",
+            "path": "/api/communities/[id]/payment/override",
+            "bind": {
+              "path": {
+                "id": "community"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "money",
+            "confirm": "typed",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
     "/api/devices": {
       "post": {
         "operationId": "postDevices",
@@ -6712,6 +6990,191 @@
             "prepareAgainOn": [
               "version_conflict"
             ],
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/organizations/{id}/payment-accounts": {
+      "post": {
+        "operationId": "postOrganizationsIdPaymentAccounts",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Save and test merchant account",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sandbox": {
+                    "type": "boolean",
+                    "title": "Sandbox",
+                    "description": "Test with Pesapal's sandbox, not live payments."
+                  },
+                  "consumerKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "title": "Consumer key"
+                  },
+                  "consumerSecret": {
+                    "title": "Consumer secret",
+                    "description": "Leave blank to keep the saved one.",
+                    "writeOnly": true,
+                    "type": "string"
+                  },
+                  "displayName": {
+                    "title": "Account name",
+                    "type": "string"
+                  },
+                  "createOverride": {
+                    "title": "New account",
+                    "description": "Create an optional account beside the organization default.",
+                    "type": "boolean"
+                  },
+                  "accountId": {
+                    "title": "Account",
+                    "description": "The account to configure; blank for the organization default.",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  }
+                },
+                "required": [
+                  "sandbox",
+                  "consumerKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it. `error` describes the first problem, and `field` names the top-level field it is in, when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "payments.save-merchant-account",
+            "title": "Save and test merchant account",
+            "plugin": "payments",
+            "target": "organization",
+            "method": "POST",
+            "path": "/api/organizations/[id]/payment-accounts",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "sandbox": {
+                  "type": "boolean",
+                  "title": "Sandbox",
+                  "description": "Test with Pesapal's sandbox, not live payments."
+                },
+                "consumerKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Consumer key"
+                },
+                "consumerSecret": {
+                  "title": "Consumer secret",
+                  "description": "Leave blank to keep the saved one.",
+                  "writeOnly": true,
+                  "type": "string"
+                },
+                "displayName": {
+                  "title": "Account name",
+                  "type": "string"
+                },
+                "createOverride": {
+                  "title": "New account",
+                  "description": "Create an optional account beside the organization default.",
+                  "type": "boolean"
+                },
+                "accountId": {
+                  "title": "Account",
+                  "description": "The account to configure; blank for the organization default.",
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              },
+              "required": [
+                "sandbox",
+                "consumerKey"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "money",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
             "repeat": "safe"
           }
         ]

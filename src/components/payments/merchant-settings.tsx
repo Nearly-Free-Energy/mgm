@@ -1,7 +1,17 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { MerchantAccountPublic } from "@/lib/payments/repository";
 
+/**
+ * Payment accounts: save and test a merchant account, and, for a community,
+ * choose the account it uses. Clearing a community's choice asks for the
+ * community's name typed, and sends it as
+ * `{ confirmation: { acknowledged: [], typed } }`: the override route
+ * refuses a DELETE without it (428), as the GUI host's typed step sends it
+ * (payments.clear-community-account). The dialog enables Confirm only once
+ * the input, trimmed, is the name the route answered, so `typed` is that name.
+ */
 export function MerchantSettings({ orgId, communityId }: { orgId: string; communityId?: string }) {
   const [accounts, setAccounts] = useState<(MerchantAccountPublic & { is_default: boolean })[]>([]);
   const [selected, setSelected] = useState("");
@@ -14,12 +24,19 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
   const [ready, setReady] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [createOverride, setCreateOverride] = useState(false);
+  const [communityName, setCommunityName] = useState("");
+  const [hasOverride, setHasOverride] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const load = useCallback(async () => {
     const urls = [`/api/organizations/${orgId}/payment-accounts`, ...(communityId ? [`/api/communities/${communityId}/payment/override`] : [])];
     const responses = await Promise.all(urls.map(url => fetch(url)));
     const values = await Promise.all(responses.map(async response => { const value = await response.json(); if (!response.ok) throw new Error(value.error); return value; }));
     setAccounts(values[0].accounts);
-    if (communityId) setSelected(values[1].override?.merchant_account_id ?? "");
+    if (communityId) {
+      setSelected(values[1].override?.merchant_account_id ?? "");
+      setHasOverride(values[1].override != null);
+      setCommunityName(values[1].communityName ?? "");
+    }
     setReady(true);
   }, [orgId, communityId]);
   useEffect(() => { load().catch(error => setErrorMessage(error.message)); }, [load]);
@@ -34,13 +51,25 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
     finally { setBusy(false); }
   }
   async function setOverride() {
-    setBusy(true); setMessage(""); setErrorMessage("");
+    setMessage(""); setErrorMessage("");
+    if (!selected) {
+      // Inheriting the default clears the community's choice, which asks for its name typed.
+      if (hasOverride) setConfirmClear(true);
+      else setMessage("This community already uses the organization default.");
+      return;
+    }
+    setBusy(true);
     try {
-      const response = await fetch(`/api/communities/${communityId}/payment/override`, { method: selected ? "PUT" : "DELETE", headers: { "Content-Type": "application/json" }, ...(selected ? { body: JSON.stringify({ merchantAccountId: selected }) } : {}) });
+      const response = await fetch(`/api/communities/${communityId}/payment/override`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ merchantAccountId: selected }) });
       const value = await response.json(); if (!response.ok) throw new Error(value.error);
       setMessage("Community payment account updated."); await load();
     } catch (error) { setMessage(""); setErrorMessage(error instanceof Error ? error.message : "Override failed"); }
     finally { setBusy(false); }
+  }
+  async function clearOverride() {
+    const response = await fetch(`/api/communities/${communityId}/payment/override`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmation: { acknowledged: [], typed: communityName } }) });
+    const value = await response.json(); if (!response.ok) throw new Error(value.error ?? "Override failed");
+    setMessage("Community payment account updated."); await load();
   }
   return <section className="max-w-2xl space-y-4">
     <h1 className="text-2xl font-semibold">Payment accounts</h1>
@@ -58,5 +87,6 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
       <label className="block"><input type="checkbox" checked={sandbox} onChange={event => setSandbox(event.target.checked)} /> Sandbox</label>
       <button disabled={busy || !ready} className="rounded bg-primary px-4 py-2 text-primary-foreground">{busy ? "Testing…" : "Save and test connection"}</button>
     </form>
+    {communityId && <ConfirmDialog open={confirmClear} onOpenChange={setConfirmClear} tone="neutral" title="Use the organization's default account?" description="Payments for this community go to the organization's default merchant account from then on. Type the community's name to confirm." confirmLabel="Use default" requireTypedConfirmation={{ label: "Type the community's name to confirm", expected: communityName }} onConfirm={clearOverride} />}
   </section>;
 }
