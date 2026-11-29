@@ -84,7 +84,7 @@ vi.mock("@/lib/billing/compose", () => ({
 
 import { composeBilling } from "@/lib/billing/compose";
 import { BILL_FROM_READINGS_COPY } from "@/lib/billing/schemas";
-import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_UNACKNOWLEDGED_COPY } from "@/lib/billing/usage-check";
+import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_UNACKNOWLEDGED_COPY, usageDigest } from "@/lib/billing/usage-check";
 import { POST } from "../route";
 
 const post = (body: unknown, ids: { period?: string; tenant?: string } = {}, headers: Record<string, string> = {}) => {
@@ -357,16 +357,34 @@ describe("POST /api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-read
     expect(filters.rate_schedules).toEqual([["microgrid_id", MICROGRID]]);
   });
 
-  it("bills far-above usage once acknowledged, passing the engine only the readings", async () => {
+  const DIGEST = usageDigest({ periodId: PERIOD, tenantId: TENANT }, SLIP.end_kwh - SLIP.start_kwh);
+
+  it("bills far-above usage once acknowledged with the digest of these readings, passing the engine only the readings", async () => {
     rows.rate_schedules = TIERS;
-    const res = await post({ ...SLIP, confirmation: { acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
+    const res = await post({ ...SLIP, confirmation: { digest: DIGEST, acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
     expect(res.status).toBe(201);
     expect(billFromReadings).toHaveBeenCalledWith(PERIOD, TENANT, { startKwh: 0, endKwh: 1234567.89 });
   });
 
   it("does not take another acknowledgement for this one", async () => {
     rows.rate_schedules = TIERS;
-    expect((await post({ ...SLIP, confirmation: { acknowledged: ["paid_bill_regeneration"] } })).status).toBe(409);
+    expect((await post({ ...SLIP, confirmation: { digest: DIGEST, acknowledged: ["paid_bill_regeneration"] } })).status).toBe(409);
+  });
+
+  it.each([
+    ["no digest", undefined],
+    ["the digest of other readings", usageDigest({ periodId: PERIOD, tenantId: TENANT }, 1234567.8)],
+    ["the digest of another tenant's", usageDigest({ periodId: PERIOD, tenantId: OTHER_MICROGRID }, SLIP.end_kwh - SLIP.start_kwh)],
+  ])("does not take the acknowledgement with %s, and writes nothing", async (_label, digest) => {
+    rows.rate_schedules = TIERS;
+    const res = await post({ ...SLIP, confirmation: { ...(digest ? { digest } : {}), acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(UNACKNOWLEDGED);
+    expect(billFromReadings).not.toHaveBeenCalled();
+  });
+
+  it("asks for no digest when the usage is usual", async () => {
+    expect((await post({ ...READINGS, confirmation: { digest: "v1:stale", acknowledged: [] } })).status).toBe(201);
   });
 
   it("measures against the tenant's largest bill in another period first, without reading the tariff", async () => {

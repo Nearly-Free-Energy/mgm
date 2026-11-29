@@ -1569,6 +1569,11 @@
                   "confirmation": {
                     "type": "object",
                     "properties": {
+                      "digest": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
                       "acknowledged": {
                         "maxItems": 20,
                         "type": "array",
@@ -1712,7 +1717,7 @@
               ],
               "additionalProperties": false
             },
-            "inputVersion": 2,
+            "inputVersion": 3,
             "risk": "money",
             "confirm": "ceremony",
             "humanOnly": true,

@@ -11,6 +11,7 @@ import {
   FAR_ABOVE_UNACKNOWLEDGED_COPY,
   farAboveUsual,
   readUsualMarks,
+  usageDigest,
 } from "@/lib/billing/usage-check";
 
 /**
@@ -46,7 +47,9 @@ import {
  *
  * Usage far above usual for the tenant or the tariff
  * (src/lib/billing/usage-check.ts) is billed only when `confirmation`
- * acknowledges it (FAR_ABOVE_ACKNOWLEDGEMENT): the action's confirmation
+ * acknowledges it (FAR_ABOVE_ACKNOWLEDGEMENT) with the digest of these
+ * readings (usageDigest, so a tick for other readings does not count): the
+ * action's confirmation
  * step, prepared with the readings entered, asks for it, and the GUI host
  * prepares again on this route's 409 for it.
  *
@@ -198,8 +201,14 @@ export async function POST(
     // through the person's own client; a failed read is a 500, not a pass.
     const marks = await readUsualMarks(supabase, { periodId: period.id, tenantId: tenant.id });
     if (!marks) return failed();
-    const acknowledged = readings.confirmation?.acknowledged.includes(FAR_ABOVE_ACKNOWLEDGEMENT) === true;
-    if (!acknowledged && farAboveUsual(readings.end_kwh - readings.start_kwh, marks.tiers, marks.largestEarlierKwh)) {
+    // The acknowledgement counts only for the readings it was given for: with
+    // the digest of this period, tenant and usage (usageDigest).
+    const usageKwh = readings.end_kwh - readings.start_kwh;
+    const confirmation = readings.confirmation;
+    const acknowledged =
+      confirmation?.acknowledged.includes(FAR_ABOVE_ACKNOWLEDGEMENT) === true &&
+      confirmation.digest === usageDigest({ periodId: period.id, tenantId: tenant.id }, usageKwh);
+    if (!acknowledged && farAboveUsual(usageKwh, marks.tiers, marks.largestEarlierKwh)) {
       return NextResponse.json({ error: FAR_ABOVE_UNACKNOWLEDGED_COPY, code: FAR_ABOVE_UNACKNOWLEDGED_CODE }, { status: 409 });
     }
 

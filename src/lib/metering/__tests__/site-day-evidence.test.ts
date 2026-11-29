@@ -423,6 +423,7 @@ describe("siteDayRefusal — evidence §6", () => {
     [503, "METERING_INVALID_DATA", "provider_invalid_data"],
     [404, "metering_no_site_devices", "no_site_devices"],
     [503, "metering_site_devices_unavailable", "site_devices_unavailable"],
+    [503, "metering_microgrid_unavailable", "site_devices_unavailable"],
     [409, "metering_disabled", "metering_disabled"],
     [503, "metering_gate_unavailable", "gate_unavailable"],
     [503, "metering_timezone_unavailable", "zone_unavailable"],

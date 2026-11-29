@@ -241,6 +241,9 @@ describe("BillFromReadingsBody", () => {
   it("accepts the confirmation a ceremony with no typed name sends, and refuses any other under confirmation", () => {
     expect(firstIssue(BillFromReadingsBody, { start_kwh: 1, end_kwh: 2, confirmation: { acknowledged: [] } })).toBe("ok");
     expect(firstIssue(BillFromReadingsBody, { start_kwh: 1, end_kwh: 2, confirmation: { acknowledged: ["usage_far_above_usual"] } })).toBe("ok");
+    expect(firstIssue(BillFromReadingsBody, { start_kwh: 1, end_kwh: 2, confirmation: { digest: "v1:abc", acknowledged: ["usage_far_above_usual"] } })).toBe("ok");
+    expect(firstIssue(BillFromReadingsBody, { start_kwh: 1, end_kwh: 2, confirmation: { digest: "", acknowledged: [] } })).toMatchObject({ field: "confirmation" });
+    expect(firstIssue(BillFromReadingsBody, { start_kwh: 1, end_kwh: 2, confirmation: { digest: "x".repeat(201), acknowledged: [] } })).toMatchObject({ field: "confirmation" });
     expect(firstIssue(BillFromReadingsBody, { start_kwh: 1, end_kwh: 2, confirmation: { acknowledged: [], typed: "x" } })).toMatchObject({ field: "confirmation" });
     expect(firstIssue(BillFromReadingsBody, { start_kwh: 1, end_kwh: 2, confirmation: { acknowledged: "usage_far_above_usual" } })).toMatchObject({ field: "confirmation" });
   });
@@ -484,6 +487,27 @@ const BILL_FROM_READINGS_SHAPES: Record<number, unknown> = {
     required: ["start_kwh", "end_kwh"],
     additionalProperties: false,
   },
+  // Version 3: the step's usage digest, which binds the acknowledgement to the readings (#287).
+  3: {
+    $schema: SCHEMA,
+    type: "object",
+    properties: {
+      start_kwh: { type: "number", minimum: 0, title: "Start reading (kWh)" },
+      end_kwh: { type: "number", minimum: 0, title: "End reading (kWh)" },
+      reason: { type: "string", maxLength: 500, title: "Reason" },
+      confirmation: {
+        type: "object",
+        properties: {
+          digest: { type: "string", minLength: 1, maxLength: 200 },
+          acknowledged: { maxItems: 20, type: "array", items: { type: "string", maxLength: 64 } },
+        },
+        required: ["acknowledged"],
+        additionalProperties: false,
+      },
+    },
+    required: ["start_kwh", "end_kwh"],
+    additionalProperties: false,
+  },
 };
 
 const GENERATE_FROM_METERS_SHAPES: Record<number, unknown> = {
@@ -516,7 +540,7 @@ describe("pinned input versions", () => {
     expect(CLOSE_PERIOD_BODY_VERSION).toBe(1);
     expect(DELETE_PERIOD_BODY_VERSION).toBe(1);
     expect(GENERATE_FROM_METERS_BODY_VERSION).toBe(1);
-    // Version 2 added the confirmation (#287).
-    expect(BILL_FROM_READINGS_BODY_VERSION).toBe(2);
+    // Version 2 added the confirmation, version 3 its usage digest (#287).
+    expect(BILL_FROM_READINGS_BODY_VERSION).toBe(3);
   });
 });

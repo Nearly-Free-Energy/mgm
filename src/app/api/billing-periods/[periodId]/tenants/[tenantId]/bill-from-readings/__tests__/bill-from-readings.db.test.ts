@@ -397,9 +397,17 @@ describe.skipIf(shouldSkip())("POST /api/billing-periods/[periodId]/tenants/[ten
     expect(await auditRows()).toHaveLength(auditBefore.length);
   });
 
-  it("bills a tenant with a meter assignment gap, far-above usage once acknowledged", async () => {
+  it("bills a tenant with a meter assignment gap, far-above usage once acknowledged with the step's digest", async () => {
     caller = manager;
-    const res = await submit(DRAFT, tenant(2), { ...FAR, confirmation: { acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
+    // The digest comes from the step prepared with these readings, as the host sends it.
+    const prepared = (await (await prepare(DRAFT, tenant(2), FAR)).json()) as PreparedAction;
+    const digest = prepared.ceremony!.digest;
+    expect(digest).toMatch(/^v1:[0-9a-f]{64}$/);
+    // The acknowledgement alone, or with the digest of other readings, is not taken.
+    expect((await submit(DRAFT, tenant(2), { ...FAR, confirmation: { acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } })).status).toBe(409);
+    const other = (await (await prepare(DRAFT, tenant(2), { start_kwh: 10, end_kwh: 3010 })).json()) as PreparedAction;
+    expect((await submit(DRAFT, tenant(2), { ...FAR, confirmation: { digest: other.ceremony!.digest, acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } })).status).toBe(409);
+    const res = await submit(DRAFT, tenant(2), { ...FAR, confirmation: { digest, acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
     expect(res.status).toBe(201);
     expect((await bills()).get(tenant(2))).toMatchObject({ reading_source: "manual", start_kwh: 10, end_kwh: 2010, usage_kwh: 2000, manual_reason: null });
   });

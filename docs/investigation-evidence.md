@@ -261,6 +261,7 @@ Refusals map by code first, by status only where shown:
 | `METERING_INVALID_DATA` | `provider_invalid_data`, for example the fixture provider's refusal (fixture-provider.ts:53-61) |
 | `metering_no_site_devices` | `no_site_devices` |
 | `metering_site_devices_unavailable`, `metering_disabled`, `metering_gate_unavailable` | `site_devices_unavailable`, `metering_disabled`, `gate_unavailable` |
+| `metering_microgrid_unavailable` (503: the microgrid's organization could not be read, the first read a capture makes; a microgrid that is not there or is another organization's stays `metering_scope_mismatch`) | `site_devices_unavailable`, the reason for MGM's own database not answering on a site read; `from.code` keeps which read it was |
 | `metering_timezone_unavailable` (change 4, on `main` since #263) | `zone_unavailable` |
 | `metering_invalid_query`, `_microgrid`, `_date`, `_org` | `request_invalid` |
 | `metering_site_day_failed` | `calculation_failed` |
