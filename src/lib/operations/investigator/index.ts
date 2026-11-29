@@ -110,10 +110,9 @@ export function investigate(records: readonly EvidenceRecord[]): SiteDayResult {
     .sort((a, b) => a.finding - b.finding);
   const unavailable = analysis.unavailable.map((citation) => ({ cites: [citation] }));
 
-  const commsLoss = hypotheses.find((h) => h.code === "meter_comms_loss");
   const escalateTo = escalationRole({
     categories: new Set(findings.map((f) => f.cat)),
-    commsLossContested: (commsLoss?.against.length ?? 0) > 0,
+    commsLossUncovered: analysis.commsLossUncovered,
     noDataMin: analysis.noDataMin,
     refusalReasons: analysis.refusalReasons,
   });

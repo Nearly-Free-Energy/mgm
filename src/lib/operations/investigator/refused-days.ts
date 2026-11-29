@@ -34,6 +34,7 @@ export function analyseRefused(records: readonly { id: string; snapshot: SiteDay
     findings,
     hypotheses: [],
     unavailable: records.map(({ id }) => cite(id, "read")),
+    commsLossUncovered: false,
     noDataMin: null,
     refusalReasons,
   };

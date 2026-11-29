@@ -21,6 +21,7 @@ export function analyseRead(id: string, s: SiteDayEvidenceRead): Analysis {
   const findings: ResultFinding[] = [];
   const hypotheses: HypothesisDraft[] = [];
   const unavailable: string[] = [];
+  let commsLossUncovered = false;
   const found = (cat: ResultFinding["cat"], cites: string[]) => findings.push({ cat, cites });
 
   // Dark time, by cause.
@@ -66,7 +67,9 @@ export function analyseRead(id: string, s: SiteDayEvidenceRead): Analysis {
       "meter_no_reading",
       capList(missing.map(({ device }) => cite(id, "meter_outcomes", device)), cite(id, "meter_outcomes"), FINDING_MAX_CITES)
     );
-    hypotheses.push(commsLoss(id, s, missing));
+    const comms = commsLoss(id, s, missing);
+    hypotheses.push(comms.hypothesis);
+    commsLossUncovered = comms.uncovered;
   }
   const backwards = outcomes.filter(([, outcome]) => outcome === "backwards").map(([device]) => device);
   if (backwards.length > 0) {
@@ -102,7 +105,7 @@ export function analyseRead(id: string, s: SiteDayEvidenceRead): Analysis {
     unavailable.push(...unreadable.map((key) => cite(id, key)));
   }
 
-  return { findings, hypotheses, unavailable, noDataMin: items.summary.noDataMin, refusalReasons: [] };
+  return { findings, hypotheses, unavailable, commsLossUncovered, noDataMin: items.summary.noDataMin, refusalReasons: [] };
 }
 
 /** Item keys in the order a snapshot holds them (evidence § 4): sources, then the range items. */

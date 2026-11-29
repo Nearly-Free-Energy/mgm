@@ -10,6 +10,11 @@ export type Analysis = {
   hypotheses: HypothesisDraft[];
   /** One citation per entry of the result's `unavailable` list, in item-key order. */
   unavailable: string[];
+  /**
+   * Whether any missing meter side was searched and no gap covers its window:
+   * a meter the site's gaps do not explain (R2). False with no `meter_comms_loss` hypothesis.
+   */
+  commsLossUncovered: boolean;
   /** `summary.noDataMin`; null for evidence with no summary. */
   noDataMin: number | null;
   /** The reasons of the refused reads a `refusal` finding covers. */
