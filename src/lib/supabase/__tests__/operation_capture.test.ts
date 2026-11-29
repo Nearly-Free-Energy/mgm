@@ -28,7 +28,7 @@
 
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@supabase/supabase-js";
 import { SignJWT } from "jose";
@@ -210,8 +210,17 @@ interface CreateOptions {
   zone?: "microgrid" | "fallback";
 }
 
+let createdSinceCleanup = 0;
+
 /** Creates a running operation, by default for DATE on mgA in Kampala, or throws. */
 async function createOp(who: TestUser = managerA, options: CreateOptions = {}): Promise<Operation> {
+  // The case that starts the most (every read the builder makes) starts
+  // more than ten, none of which it uses again.
+  if (createdSinceCleanup >= 8) {
+    ownerRun(`DELETE FROM public.operations WHERE org_id IN ('${F.orgA}', '${F.orgB}')`);
+    createdSinceCleanup = 0;
+  }
+  createdSinceCleanup += 1;
   const { data, error } = await who.client.rpc("fn_operation_create", {
     _microgrid_id: options.microgridId ?? F.mgA,
     _window_date: options.date ?? DATE,
@@ -567,6 +576,15 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     await setPlugin(F.orgA, true);
     await setPlugin(F.orgB, true);
   }, 120_000);
+
+  // A microgrid holds at most ten running operations (20261126210000), and
+  // these cases leave theirs running, so the fixtures' operations are removed
+  // once three have been started; a case starts at most four.
+  afterEach(() => {
+    if (skip || createdSinceCleanup < 3) return;
+    ownerRun(`DELETE FROM public.operations WHERE org_id IN ('${F.orgA}', '${F.orgB}')`);
+    createdSinceCleanup = 0;
+  });
 
   afterAll(async () => {
     if (skip) return;
