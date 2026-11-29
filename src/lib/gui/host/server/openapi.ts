@@ -339,7 +339,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     description: [
       "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.",
       `Takes \`org\`, \`scope=installation\`, or up to ${MAX_CATALOG_ENTITIES} \`entity=<kind>:<id>\`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.`,
-      "`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does.",
+      "`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does. The answer's `scope` says which scope it is for. An action's `installation` says whether that scope holds it: `only` (listed only there) or `also`.",
       ORG_HINT,
     ].join("\n\n"),
     query: [

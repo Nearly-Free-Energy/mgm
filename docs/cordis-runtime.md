@@ -496,13 +496,14 @@ key is a 400.
   organization but holds a unit, or whose rows are all tenant rows, gets no
   actions, since every action is a staff route.
 - `GET /api/gui/catalog?scope=installation` answers the installation's
-  catalog, with `org` null, to a super admin only (#324). It lists the
+  catalog, with `scope: "installation"` and `org` null, to a super admin
+  only (#324). Every other answer has `scope: "organization"`. It lists the
   actions that declare `installation`: those no organization holds, such
   as `org.create-organization`, and those the installation also holds,
   such as the actions on people. Anyone else with a staff role gets a 403
   `gui_no_access`, a tenant-only person a 404, and an agent client a 403
   `gui_agent_refused`. An organization's catalog leaves out the actions
-  no organization holds.
+  no organization holds. Each entry carries its action's `installation`.
 
 An entry's `confirm` is the level of the step the GUI host shows before it
 sends, and the host sends the confirmation that step asks for. The route

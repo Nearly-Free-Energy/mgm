@@ -237,7 +237,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
     await setPlugin("billing", null);
     await setPlugin("payments", null);
     const { body } = await answer(`?org=${ORG}`);
-    expect(body).toMatchObject({ type: "catalog", org: ORG, entities: [] });
+    expect(body).toMatchObject({ type: "catalog", scope: "organization", org: ORG, entities: [] });
     expect(body.actions.map((a) => a.id).sort()).toEqual(ACTION_IDS);
     for (const a of body.actions) {
       expect(a.input, a.id).toMatchObject({ type: "object" });
@@ -376,9 +376,10 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
   it("gives a super admin the installation's actions, and an organization's without the one no organization holds", async () => {
     caller = superUser;
     const { body } = await answer("?scope=installation");
-    expect(body).toMatchObject({ type: "catalog", org: null, entities: [] });
+    expect(body).toMatchObject({ type: "catalog", scope: "installation", org: null, entities: [] });
     expect(body.actions.map((a) => a.id).sort()).toEqual([...INSTALLATION_ONLY_IDS, ...PERSON_ACTION_IDS].sort());
     expect(byId(body).get("org.create-organization")).toMatchObject({
+      installation: "only",
       method: "POST",
       path: "/api/organizations",
       repeat: "unsafe",
@@ -400,7 +401,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
   it("resolves a super admin (org.user) to the installation scope for a super admin, and to nothing for a manager", async () => {
     caller = superUser;
     const { body, text } = await answer(`?entity=org.user:${superUser.userId}`);
-    expect(body).toMatchObject({ org: null, entities: [{ kind: "org.user", id: superUser.userId }] });
+    expect(body).toMatchObject({ scope: "installation", org: null, entities: [{ kind: "org.user", id: superUser.userId }] });
     expect([...byId(body).keys()].sort()).toEqual(PERSON_ACTION_IDS);
     // Their own profile: available() answers for them in that scope.
     expect(byId(body).get("org.update-profile")!.availability).toEqual({ available: true, reasons: [], unchecked: ["configured", "authorized"] });
@@ -414,7 +415,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
   it("gives a person whose rows are all tenant rows no actions, and a 404 for their own unit", async () => {
     caller = tenantUser;
     const { body } = await answer();
-    expect(body).toMatchObject({ type: "catalog", org: null, entities: [], actions: [] });
+    expect(body).toMatchObject({ type: "catalog", scope: "organization", org: null, entities: [], actions: [] });
     expect((await catalog(`?entity=tenant:${TENANT}`)).status).toBe(404);
   });
 });

@@ -120,8 +120,9 @@ read a stored credential, or to send data to another origin.
      compiled in (decision 2), so `GUI_CONTRACT` stayed 0.2.1.
    - #324 added the optional `installation` on an action and
      `heldByInstallation` on a plugin's entity kind (decision 12). Both are
-     on the capability side; no shape an interface receives changed, so
-     `GUI_CONTRACT` stayed 0.2.1.
+     on the capability side. It also added `scope` to the action catalog
+     and `installation` to its entries, which no interface receives. No
+     shape an interface receives changed, so `GUI_CONTRACT` stayed 0.2.1.
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.
@@ -363,7 +364,10 @@ read a stored credential, or to send data to another origin.
      `installation`; registration checks that and the two rules above. The
      action's `available()` and `prepare` get an `InstallationRequest` there.
    - The catalog lists the installation's actions with
-     `?scope=installation`, to a super admin only.
+     `?scope=installation`, to a super admin only. Its answer's `scope`
+     says which scope it is for, since `org` is null both there and for a
+     person who reaches no organization. Each entry carries the action's
+     `installation`.
 
 ## Consequences
 

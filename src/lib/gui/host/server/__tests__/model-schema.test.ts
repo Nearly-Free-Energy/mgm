@@ -514,7 +514,7 @@ describe("the action catalog", () => {
       unchecked: ["configured", "authorized"],
     },
   };
-  const catalog: ActionCatalog = { type: "catalog", contract: "0.2.1", org: ORG, entities: [{ kind: "billingPeriod", id: MICROGRID }], actions: [entry] };
+  const catalog: ActionCatalog = { type: "catalog", contract: "0.2.1", scope: "organization", org: ORG, entities: [{ kind: "billingPeriod", id: MICROGRID }], actions: [entry] };
 
   it("accepts a catalog, at organization scope too", () => {
     expect(actionCatalogSchema.safeParse(catalog).success).toBe(true);
@@ -522,6 +522,17 @@ describe("the action catalog", () => {
     delete unbound.params;
     expect(actionCatalogSchema.safeParse({ ...catalog, entities: [], actions: [unbound] }).success).toBe(true);
     expect(actionCatalogSchema.safeParse({ ...catalog, org: null, actions: [] }).success).toBe(true);
+  });
+
+  it("accepts the installation scope with no organization and entries that declare installation, and refuses it with one", () => {
+    const installation = { ...catalog, scope: "installation", org: null, entities: [], actions: [{ ...entry, installation: "only" }] };
+    expect(actionCatalogSchema.safeParse(installation).success).toBe(true);
+    expect(actionCatalogSchema.safeParse({ ...installation, org: ORG }).success).toBe(false);
+    expect(actionCatalogSchema.safeParse({ ...catalog, scope: "site" }).success).toBe(false);
+    expect(catalogEntrySchema.safeParse({ ...entry, installation: "always" }).success).toBe(false);
+    const unscoped: Partial<ActionCatalog> = { ...catalog };
+    delete unscoped.scope;
+    expect(actionCatalogSchema.safeParse(unscoped).success).toBe(false);
   });
 
   it("refuses an extra key in an entry or its availability, and a check outside the six", () => {

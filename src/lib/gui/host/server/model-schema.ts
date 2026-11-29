@@ -558,13 +558,15 @@ export const catalogEntrySchema = z.strictObject({
   targeted: z.boolean(),
   prepareAgainOn: z.array(z.string()).max(8),
   repeat: repeatSchema,
+  installation: z.enum(["only", "also"]).optional(),
   availability: catalogAvailabilitySchema,
 });
 
 export const actionCatalogSchema = z.strictObject({
   type: z.literal("catalog"),
   contract: z.string().regex(SEMVER_RE),
+  scope: z.enum(["organization", "installation"]),
   org: z.string().min(1).nullable(),
   entities: z.array(z.strictObject({ kind: entityKindSchema, id: z.string().min(1) })),
   actions: z.array(catalogEntrySchema),
-});
+}).refine((c) => c.scope === "organization" || c.org === null, "The installation scope names no organization");

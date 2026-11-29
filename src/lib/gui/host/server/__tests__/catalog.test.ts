@@ -404,7 +404,7 @@ describe("buildActionCatalog on entities", () => {
 describe("buildActionCatalog for a person who reaches no organization", () => {
   it("gives a person whose rows are all tenant rows no actions, reading nothing and asking no gate", async () => {
     roles = [tenantOf(HOUSE)];
-    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, org: null, entities: [], actions: [] } });
+    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, scope: "organization", org: null, entities: [], actions: [] } });
     expect(newClient).not.toHaveBeenCalled();
     expect(checkGate).not.toHaveBeenCalled();
     expect(takeSnapshot).not.toHaveBeenCalled();
@@ -420,7 +420,7 @@ describe("buildActionCatalog for a person who reaches no organization", () => {
   it("gives staff who see no organization but hold a unit no actions, as the manifest gives them the tenant one", async () => {
     roles = [managerOf(ORG_B), tenantOf(HOUSE)];
     tables.organizations = { data: [] };
-    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, org: null, entities: [], actions: [] } });
+    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, scope: "organization", org: null, entities: [], actions: [] } });
     expect(checkGate).not.toHaveBeenCalled();
   });
 
@@ -482,9 +482,11 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
 
   it("lists to a super admin only the actions that declare installation, with no organization and no gate asked", async () => {
     const out = await ok({ scope: "installation" });
-    expect(out).toMatchObject({ type: "catalog", org: null, entities: [] });
+    expect(out).toMatchObject({ type: "catalog", scope: "installation", org: null, entities: [] });
     expect(out.actions.map((a) => a.id)).toEqual(["org.change-role", "org.create-organization"]);
+    expect(entry(out.actions, "org.change-role").installation).toBe("also");
     expect(entry(out.actions, "org.create-organization")).toMatchObject({
+      installation: "only",
       method: "POST",
       path: "/api/organizations",
       bind: { path: {}, body: {} },
@@ -497,7 +499,10 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
 
   it("leaves an action no organization holds out of an organization's catalog, and keeps one the installation also holds", async () => {
     const out = await ok({ org: ORG_A });
+    expect(out.scope).toBe("organization");
     expect(out.actions.map((a) => a.id)).toEqual(["org.change-role", "billing.create-period"]);
+    expect(entry(out.actions, "org.change-role").installation).toBe("also");
+    expect("installation" in entry(out.actions, "billing.create-period")).toBe(false);
   });
 
   it("refuses staff who are not super admins with 403, a tenant-only person with 404, and an agent client, reading nothing", async () => {
@@ -516,7 +521,7 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
     const available = vi.fn<Available>(async (_req, ids) => Object.fromEntries(ids.map((id) => [id, true as const])));
     useInstallation(createOrganization, changeRole(available), create);
     const out = await ok({ entities: [{ kind: "org.user", id: SUPER_ID }] });
-    expect(out).toMatchObject({ org: null, entities: [{ kind: "org.user", id: SUPER_ID }] });
+    expect(out).toMatchObject({ scope: "installation", org: null, entities: [{ kind: "org.user", id: SUPER_ID }] });
     expect(out.actions.map((a) => [a.id, a.params, a.availability.available])).toEqual([["org.change-role", { id: SUPER_ID }, true]]);
     expect(available.mock.calls[0][0].organizationId).toBeNull();
     expect(heldByInstallation).toHaveBeenCalledWith(expect.objectContaining({ organizationId: null }), SUPER_ID);
@@ -525,7 +530,7 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
 
   it("resolves a person an organization holds to it, as before", async () => {
     const out = await ok({ entities: [{ kind: "org.user", id: MANAGER_ID }] });
-    expect(out).toMatchObject({ org: ORG_A });
+    expect(out).toMatchObject({ scope: "organization", org: ORG_A });
     expect(heldByInstallation).not.toHaveBeenCalled();
   });
 

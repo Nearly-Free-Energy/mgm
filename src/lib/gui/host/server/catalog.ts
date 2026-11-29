@@ -145,7 +145,7 @@ export function readCatalogQuery(search: URLSearchParams, preferred: string | nu
 /** The answer for a person who reaches no organization: no actions, with nothing read. */
 const none = (): HostOutcome<ActionCatalog> => ({
   ok: true,
-  value: { type: "catalog", contract: GUI_CONTRACT, org: null, entities: [], actions: [] },
+  value: { type: "catalog", contract: GUI_CONTRACT, scope: "organization", org: null, entities: [], actions: [] },
 });
 
 type Draft = {
@@ -227,6 +227,7 @@ export function describeAction({ plugin, def }: RegisteredAction): DescribedActi
     targeted: def.targeted !== false,
     prepareAgainOn: [...(def.prepareAgainOn ?? [])],
     repeat: def.repeat,
+    ...(def.installation ? { installation: def.installation } : {}),
   };
 }
 
@@ -362,7 +363,8 @@ export async function buildActionCatalog(ctx: HostContext, input: CatalogQuery):
 
   const actions = drafts.map(entryOf);
   if (actions.includes(null)) return OUTPUT_INVALID;
-  const out = { type: "catalog", contract: GUI_CONTRACT, org: orgId, entities, actions };
+  const scope = installation ? "installation" : "organization";
+  const out = { type: "catalog", contract: GUI_CONTRACT, scope, org: orgId, entities, actions };
   const parsed = parseOrFail(actionCatalogSchema, out, "catalog");
   return parsed.ok ? { ok: true, value: parsed.value } : OUTPUT_INVALID;
 }
