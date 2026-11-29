@@ -215,7 +215,9 @@ export function strictProblems(schema: z.ZodType): { path: Path; message: string
  *   and payment references; the tenant app is about a tenant's own unit;
  *   the operations plugin contributes nothing yet;
  * - a view whose path names a tenant, a device, a billing or payment
- *   record, or a person (ASSISTANT_REFUSED_KINDS);
+ *   record, a tenant's access to its unit (community management's
+ *   `community.tenant-access`, whose label and step name the person's
+ *   address), or a person (ASSISTANT_REFUSED_KINDS);
  * - a view that takes signals, which carries every watcher's answer;
  * - a view that declares a key prefix, whose keys the list's review cannot
  *   see.
@@ -227,9 +229,15 @@ export function strictProblems(schema: z.ZodType): { path: Path; message: string
  * view" leaves the decision to each view's or watcher's entry on
  * ASSISTANT_READS and the rules on kinds and signals: those plugins' views
  * carry neither bills nor payments. If a plugin's views come to carry
- * them, or the host's read interface gains its own refusal per model (which
- * would make these refusals a second copy of it), revisit ASSISTANT_READING
- * and those rules.
+ * them, revisit ASSISTANT_READING and those rules.
+ *
+ * The host's read interface (./assistant-read.ts) now refuses such
+ * references per model too (./assistant-references.ts, which reads
+ * ASSISTANT_REFUSED_KINDS and ASSISTANT_READING from here). These refusals
+ * stay on purpose as the earlier stop: they refuse the mark when the
+ * contribution registers, before any loader runs, where the per-model rule
+ * can only refuse an answer after it was loaded. If the two ever disagree
+ * on a kind or a plugin, change both.
  */
 export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "refused">> = {
   "organization-directory": "per view",
@@ -246,14 +254,21 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
 };
 
 /**
- * The entity kinds whose records an assistant may never read through a view's
- * path: the core kinds below, and `org.user`, the organization directory's
- * person, whose address and role #133's data boundary keeps from any model.
- * `org.user` is a plugin's kind, named here as ASSISTANT_READING names
- * plugins; organization-directory/__tests__/person-boundary.test.ts reads it
- * from the plugin (USER_KIND) and fails if the two differ.
+ * The entity kinds whose records an assistant may never read: through a
+ * view's path here, and as a reference in what a view or watcher emits
+ * (./assistant-references.ts). Besides the core kinds, two plugins' kinds,
+ * named here as ASSISTANT_READING names plugins, so the host imports
+ * nothing from a capability: community management's
+ * `community.tenant-access`, a tenant's access to its unit, whose label and
+ * step name the person's address (assistant-references.test.ts pins it to
+ * TENANT_ACCESS_KIND), and `org.user`, the organization directory's person,
+ * whose address and role #133's data boundary keeps from any model
+ * (organization-directory/__tests__/person-boundary.test.ts reads it from
+ * the plugin's USER_KIND and fails if the two differ). A plugin kind added
+ * later that names a tenant, a tenant's access, a person, a bill or a
+ * payment joins this list.
  */
-const ASSISTANT_REFUSED_KINDS: ReadonlySet<string> = new Set<string>([
+export const ASSISTANT_REFUSED_KINDS: ReadonlySet<string> = new Set<string>([
   ...([
     "tenant",
     "device",
@@ -262,6 +277,7 @@ const ASSISTANT_REFUSED_KINDS: ReadonlySet<string> = new Set<string>([
     "lineItem",
     "paymentAttempt",
   ] satisfies CoreEntityKind[]),
+  "community.tenant-access",
   "org.user",
 ]);
 
