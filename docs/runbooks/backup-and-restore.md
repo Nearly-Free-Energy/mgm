@@ -896,6 +896,17 @@ separate export step, no Storage bucket, Vault secret or scheduled job. An
 export made before `20261126190000` has no such tables, and this section does
 not apply to it.
 
+The section describes a source database at `20261126210000` or later, the
+migration that adds `fn_operation_result`, the retention pass, the limit of ten
+running operations and the earliest allowed window date. A source at
+`20261126190000` or `20261126200000` (a development or rehearsal database, or
+an earlier release) restores the same two tables, but `schema.sql` comes from
+the source, so the restored database has only that source's functions:
+`fn_operation_create` and `fn_operation_transition`, and from `20261126200000`
+`fn_operation_capture`. For such a target, check 6 lists fewer functions than
+it says, there is no retention pass, so rows past retention stay, and the
+statements below about retention, expiry and the running limit do not hold.
+
 **What an export of them holds, and who may read it.** An operation records
 its microgrid, organization, window (a date and a time zone), status and, once
 completed, a result made of closed codes and citations. Its evidence records
@@ -963,8 +974,9 @@ write neither, `anon` holds nothing, and `mgm_agent` holds nothing on them. The
 grant of `mgm_agent` to `authenticator`, which makes the role usable, is
 re-made by `restore-managed-schema-objects.sql`
 ([Recovery inputs](#recovery-inputs)); it is not a grant on these tables. When
-a later release gives `mgm_agent` a read on them, the privilege check below
-changes with it.
+a later release gives `mgm_agent` a read on them, which the design plans as
+`SELECT` on named columns rather than on the table, the privilege check below
+changes with it: its column statement then lists that role's rows.
 
 **Check after a restore.** Run these read-only statements in the target, after
 the row-count comparison and before anyone creates an operation there: a
@@ -1047,21 +1059,34 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    GROUP BY microgrid_id HAVING count(*) >= 10;
    ```
 
-6. Privileges. It lists exactly four rows: `SELECT` on both tables for
-   `authenticated` and for `service_role`. Any `INSERT`, `UPDATE`, `DELETE` or
-   `TRUNCATE`, and any row for `anon` or `mgm_agent`, is a restore defect:
-   stop. The second statement lists the four write functions, which only
-   `authenticated` may run, and no other role: a row for `service_role`, `anon`
-   or `mgm_agent` is a defect too.
+6. Privileges. The first statement lists exactly four rows: `SELECT` on both
+   tables for `authenticated` and for `service_role`. Any other row, whether
+   `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES` or `TRIGGER`, or a
+   row for `anon` or `mgm_agent`, is a restore defect: stop. The second
+   statement lists privileges on single columns, which the first does not
+   report: it returns no row, since no role holds a column privilege on
+   these tables today. The third lists the four write functions, which only
+   `authenticated` may run, and no other role: a row for `service_role`,
+   `anon` or `mgm_agent` is a defect too. (A source at `20261126210000` or
+   later has all four functions; see the note at the start of this section.)
 
    ```sql
    SELECT r.rolname, c.relname, p.privilege
    FROM pg_roles r
    JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence')
      AND c.relnamespace = 'public'::regnamespace
-   CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) AS p(privilege)
+   CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) AS p(privilege)
    WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
      AND has_table_privilege(r.oid, c.oid, p.privilege)
+   ORDER BY 1, 2, 3;
+   SELECT r.rolname, c.relname, p.privilege
+   FROM pg_roles r
+   JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence')
+     AND c.relnamespace = 'public'::regnamespace
+   CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) AS p(privilege)
+   WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
+     AND has_any_column_privilege(r.oid, c.oid, p.privilege)
+     AND NOT has_table_privilege(r.oid, c.oid, p.privilege)
    ORDER BY 1, 2, 3;
    SELECT r.rolname, f.proname
    FROM pg_roles r
@@ -1076,10 +1101,15 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    (`20261126200000`, `20261126210000`); if a later migration changes one,
    change this section with it.
 
-A restore rehearsal in the same Supabase organization adds the whole restored
-database, these tables included, to the day's average database size while it
-exists ([What your Supabase plan changes](#what-your-supabase-plan-changes)):
-keep it brief or outside the organization.
+On a plan whose database-size quota is counted across the whole organization,
+a restore rehearsal in that organization adds the whole restored database,
+these tables included, to the quota's daily average while it exists. The Free
+plan's was counted that way when
+[investigation-evidence.md](../investigation-evidence.md), § 8, last checked it
+(2026-11-18), though Supabase's own pages do not agree on it. Plans change:
+check the current terms ([What your Supabase plan changes](#what-your-supabase-plan-changes))
+and, if the target could pass the quota, keep the rehearsal brief or outside
+the organization.
 
 ## Verification checklist
 
