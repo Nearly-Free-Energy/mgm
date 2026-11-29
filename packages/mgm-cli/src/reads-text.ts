@@ -20,7 +20,7 @@ import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, 
  * applying it again changes nothing.
  */
 export function terminalSafe(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => {
     const n = c.charCodeAt(0);
     return n <= 0xff ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
   });
@@ -35,7 +35,7 @@ export function terminalSafe(text: string): string {
  * so the result is valid JSON that decodes to the same value.
  */
 export function jsonSafe(json: string): string {
-  return json.replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return json.replace(/[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /**
@@ -44,7 +44,7 @@ export function jsonSafe(json: string): string {
  * quotes, so a query's `?` (a glob in zsh) or `&` stays part of the link.
  */
 export function shellWord(href: string): string {
-  return /^[A-Za-z0-9/._~:@%+=,-]+$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
+  return /^[A-Za-z0-9/._:@%+=,-]+$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
 }
 
 /** A value's display text, with the marks the contract asks for. */
@@ -200,7 +200,7 @@ function actionLines(entry: CatalogEntry): string[] {
 }
 
 export function actionsText(answer: ActionsAnswer): string[] {
-  if (answer.org === null) {
+  if (answer.tenant_only) {
     return ["No actions. Your account reaches no organization, and the views of your own units offer none."];
   }
   const lines = [orgLine(answer.org)];

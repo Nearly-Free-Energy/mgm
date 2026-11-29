@@ -28,6 +28,9 @@ import {
   temporaryStore,
 } from "./fake-installation.ts";
 
+/** `text` as a literal inside a RegExp. */
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 let store: Store;
 let cleanup: () => Promise<void>;
 let site: ReturnType<typeof fakeInstallation>;
@@ -135,7 +138,7 @@ describe("mgm view", () => {
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/Period\s+Total \(UGX\)/);
     expect(result.out).toMatch(/October 2026\s+4,216,800\s+\/billing\/p1/);
-    expect(result.out).toMatch(new RegExp(`Export \\(october\\.csv\\)\\s+${ORIGIN}/api/billing/export\\.csv`));
+    expect(result.out).toMatch(new RegExp(`Export \\(october\\.csv\\)\\s+${escapeRegExp(ORIGIN)}/api/billing/export\\.csv`));
   });
 
   it("adds --org to the link, and refuses a view the link's own records put in another organization", async () => {
@@ -654,7 +657,7 @@ describe("the read commands' token and contract", () => {
     const result = await mgm(["view", "/"]);
     expect(result.code).toBe(1);
     expect(result.out).toBe("");
-    expect(result.err).toMatch(new RegExp(`^mgm: ${ORIGIN} answered mgm view with something mgm cannot show as text \\(.+\\)\\. `));
+    expect(result.err).toMatch(new RegExp(`^mgm: ${escapeRegExp(ORIGIN)} answered mgm view with something mgm cannot show as text \\(.+\\)\\. `));
     expect(result.err).toContain("This mgm speaks GUI contract 0.2.1, and the installation 0.3.0. Install the mgm from the installation's release.");
     expect(result.err).toContain("mgm view --json prints the answer as it came.");
     const { code, body } = await mgmJson(["view", "/"]);
@@ -794,5 +797,46 @@ describe("what reaches the terminal", () => {
     expect(result.out).toContain(`More: mgm view '${odd}'`);
     expect(result.out).toContain("'/billing/p1?tab=it'\\''s'");
     expect(result.out).toMatch(/Plain\s+\/billing\/p2\n/);
+  });
+});
+
+describe("review follow-ups (#348)", () => {
+  it("shows a JSON 404 on the manifest as the host's refusal, not as a release without the command line", async () => {
+    site.state.refusals["/api/gui/manifest"] = () => hostRefusal(404, "gui_not_found", "This page could not be found.");
+    const result = await mgm(["view", "/"]);
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain("This page could not be found.");
+    expect(site.state.guiCalls.map((c) => c.path)).toEqual(["/api/gui/manifest"]);
+  });
+
+  it("escapes line and paragraph separators, zero-width marks and the byte-order mark", async () => {
+    const { terminalSafe, jsonSafe } = await import("../reads-text.ts");
+    for (const c of [" ", " ", "​", "‎", "‏", "؜", "﻿"]) {
+      expect(terminalSafe(`a${c}b`)).not.toContain(c);
+      expect(jsonSafe(JSON.stringify(`a${c}b`))).not.toContain(c);
+      expect(JSON.parse(jsonSafe(JSON.stringify(`a${c}b`)))).toBe(`a${c}b`);
+    }
+  });
+
+  it("does not call a staff member's catalog with no organization a tenant's", async () => {
+    const { actionsText } = await import("../reads-text.ts");
+    const lines = actionsText({ installation: ORIGIN, org: null, contract: { cli: "0.2.1", installation: "0.2.1" }, contract_note: null, tenant_only: false, entities: [], actions: [] } as never);
+    expect(lines.join("\n")).not.toContain("reaches no organization");
+  });
+
+  it("says the version could not be checked when the catalog names none and there is no manifest", async () => {
+    site.state.manifest = "unreleased";
+    site.state.refusals["/api/gui/catalog"] = () => json({ type: "catalog", org: ORG_A.id, entities: [], actions: [] });
+    const { body } = await mgmJson(["actions"]);
+    expect(body.contract_note).toBe(UNCHECKED_NOTE);
+  });
+
+  it.each([
+    [["--entity", `microgrid:${MICROGRID_A}`, "--entity", `microgrid:${MICROGRID_B}`]],
+    [["--entity", "a:1", "--entity", "b:2", "--entity", "c:3", "--entity", "d:4", "--entity", "e:5"]],
+  ])("refuses --entity outside the catalog's bounds before asking anything (%j)", async (args) => {
+    const result = await mgm(["actions", ...args]);
+    expect(result.code).toBe(2);
+    expect(site.state.guiCalls).toEqual([]);
   });
 });

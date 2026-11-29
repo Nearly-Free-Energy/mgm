@@ -48,12 +48,15 @@ const SEARCH = "/api/gui/search";
 export class HostRefused extends CliError {
   readonly status: number;
   readonly hostCode: string | null;
+  /** True when the answer was not JSON: the plain-text 404 of a path the installation's release does not include. */
+  readonly plainText: boolean;
 
-  constructor(status: number, hostCode: string | null, message: string) {
+  constructor(status: number, hostCode: string | null, message: string, plainText = false) {
     super(hostCode ?? "refused", message);
     this.name = "HostRefused";
     this.status = status;
     this.hostCode = hostCode;
+    this.plainText = plainText;
   }
 }
 
@@ -118,6 +121,7 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
       404,
       null,
       `${installation} does not answer ${route} (404${said ? `: ${said}` : ""}). Its MGM release may not include the command line yet; ask its operator to upgrade.`,
+      true,
     );
   }
   return new HostRefused(res.status, null, `${installation} refused ${route} (${res.status}${said ? `: ${said}` : ""}).`);
@@ -130,6 +134,9 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
  * HostRefused, or Unreachable when there was no answer or a 5xx that is
  * not MGM's own refusal (refusalOf).
  */
+/** The longest answer mgm reads; the host's answers are far smaller. */
+const MAX_ANSWER_CHARS = 5_000_000;
+
 async function hostGet(deps: Deps, file: TokenFile, route: string, params: Pair[]): Promise<unknown> {
   const url = new URL(route, file.installation);
   for (const [key, value] of params) url.searchParams.append(key, value);
@@ -142,6 +149,9 @@ async function hostGet(deps: Deps, file: TokenFile, route: string, params: Pair[
   );
   if (res.status !== 200) throw await refusalOf(res, file.installation, route);
   const text = await res.text();
+  if (text.length > MAX_ANSWER_CHARS) {
+    throw new CliError("bad_answer", `${file.installation} answered ${route} with more than mgm reads (${MAX_ANSWER_CHARS} characters).`);
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -227,7 +237,9 @@ async function orientation(deps: Deps, file: TokenFile): Promise<Manifest | null
   try {
     return readManifest(await hostGet(deps, file, MANIFEST, []), file.installation);
   } catch (error) {
-    if (error instanceof HostRefused && error.status === 404) return null;
+    // Only the plain-text 404 of a path the release does not include means
+    // "no manifest here"; a JSON 404 is the host's own refusal and is shown.
+    if (error instanceof HostRefused && error.status === 404 && error.plainText) return null;
     throw error;
   }
 }
@@ -398,7 +410,7 @@ export async function view(deps: Deps, o: { url?: string; org?: string; href?: s
 
 // ── actions ─────────────────────────────────────────────────────────────────
 
-export type ActionsAnswer = ReadBase & { entities: ActionCatalog["entities"]; actions: CatalogEntry[] };
+export type ActionsAnswer = ReadBase & { tenant_only: boolean; entities: ActionCatalog["entities"]; actions: CatalogEntry[] };
 
 /**
  * `mgm actions`: the contributed actions in an organization, or on up to
@@ -414,6 +426,10 @@ export async function actions(deps: Deps, o: { url?: string; org?: string; entit
   for (const entity of entities) {
     if (!/^[^:]+:.+$/.test(entity)) throw usage(`--entity takes <kind>:<id>, such as microgrid:<id>; ${entity} is not one.`);
   }
+  // The catalog's own bounds (buildActionCatalog): up to four, each of a different kind.
+  if (entities.length > 4) throw usage("Give --entity at most four times.");
+  const kinds = entities.map((e) => e.slice(0, e.indexOf(":")));
+  if (new Set(kinds).size !== kinds.length) throw usage("Give each --entity a different kind.");
   const file = await signedInFile(deps, o.url);
   const manifest = await orientation(deps, file);
   refuseOrgForTenant(asked, manifest);
@@ -440,7 +456,8 @@ export async function actions(deps: Deps, o: { url?: string; org?: string; entit
   return {
     installation: file.installation,
     org,
-    ...contractOf(catalog.contract),
+    ...(typeof catalog.contract === "string" ? contractOf(catalog.contract) : contractFromManifest(manifest, file.installation)),
+    tenant_only: manifest !== null && isTenantManifest(manifest),
     entities: catalog.entities,
     actions: catalog.actions,
   };

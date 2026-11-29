@@ -235,7 +235,8 @@ since those views offer no actions. `signals` and `search` are about an
 organization, so MGM refuses them with "Your account has no organization
 yet.", and `mgm` shows that. `--org` does not apply to them, and every
 command that takes it refuses it after reading the manifest. `actions`
-refuses `--entity` for them the same way.
+refuses `--entity` for them the same way. `actions --json` says
+`tenant_only: true` for them.
 
 ### The contract version
 
@@ -345,7 +346,9 @@ installation not answering, with `code` `unreachable`.
 
 Text the installation sends, such as a tenant's name, is printed with any
 control character written as a visible escape (`\x1b`), so it cannot move
-the cursor or change the terminal. `--json` writes the same characters, which
+the cursor or change the terminal. The same goes for the characters that
+reorder or hide text: bidirectional overrides and isolates, zero-width
+marks, line and paragraph separators and the byte-order mark. `--json` writes the same characters, which
 JSON itself leaves as they are, as `\uNNNN` escapes; the JSON decodes to the
 text MGM sent.
 
