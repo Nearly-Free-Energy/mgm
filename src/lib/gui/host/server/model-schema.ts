@@ -557,6 +557,7 @@ export const catalogEntrySchema = z.strictObject({
   humanOnly: z.boolean(),
   targeted: z.boolean(),
   prepareAgainOn: z.array(z.string()).max(8),
+  prepareWithValues: z.boolean(),
   repeat: repeatSchema,
   availability: catalogAvailabilitySchema,
 });

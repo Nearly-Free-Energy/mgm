@@ -288,6 +288,18 @@ type ActionBase = {
    * again on every write.
    */
   prepareAgainOn?: readonly string[];
+  /**
+   * The confirmation depends on what the person enters, such as the usage
+   * typed readings come to and whether it is far above usual. Once the form
+   * is submitted, the host prepares the action again with the form's values,
+   * less secrets, and shows that answer's step instead of the one-step
+   * footer; it never sends on its own (ADR-006, decision 10). The first
+   * prepare, before the form, gets no values, so `prepare` answers both.
+   * Needs `prepare` and a confirmation step. The route stays the authority:
+   * an acknowledgement the step asks for is checked again by the route,
+   * which refuses its absence with a `prepareAgainOn` code.
+   */
+  prepareWithValues?: true;
 };
 type WriteMethod = "POST" | "PUT" | "PATCH";
 type LightLevel =

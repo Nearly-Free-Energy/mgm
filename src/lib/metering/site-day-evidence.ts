@@ -403,6 +403,12 @@ const REFUSAL_BY_CODE: Readonly<Record<string, SiteDayRefusalReason | "access_re
   METERING_INVALID_DATA: "provider_invalid_data",
   metering_no_site_devices: "no_site_devices",
   metering_site_devices_unavailable: "site_devices_unavailable",
+  // The microgrid lookup that comes before every other read: MGM's own
+  // database did not answer, so not a refusal of the person. §6 has no reason
+  // for that read alone; it is kept under the one for the same kind of
+  // failure, and `from.code` still says which read it was. If §6 adds a
+  // reason of its own for it, map it here.
+  metering_microgrid_unavailable: "site_devices_unavailable",
   metering_disabled: "metering_disabled",
   metering_gate_unavailable: "gate_unavailable",
   metering_timezone_unavailable: "zone_unavailable",

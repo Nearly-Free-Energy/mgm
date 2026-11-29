@@ -12,6 +12,9 @@
  *     refuses with the same 409 or 503 when the plugin was turned off in
  *     between or its state cannot be read.
  *
+ * `composeOperations` is in COMPOSERS: it reads plugin state at compose time,
+ * and the operations capability re-checks it before each write.
+ *
  * The payments composers and `composeBillingReview` read no plugin state at
  * compose time, so only the load failure applies to them; if one starts to,
  * add it to COMPOSERS. `composeTenantApp` is not here either: it asks the
@@ -41,6 +44,7 @@ import { composeBilling } from "@/lib/billing/compose";
 import { composeCommunityManagement } from "@/lib/community-management/compose";
 import { composeBillingReview } from "@/lib/cordis/billing-review";
 import { composeMetering } from "@/lib/metering/compose";
+import { composeOperations } from "@/lib/operations/compose";
 import { composePayments, composePaymentsPublic } from "@/lib/payments/compose";
 import { openOrganizationScope } from "@/lib/runtime/scope";
 
@@ -119,6 +123,19 @@ vi.mock("@/lib/metering/capability", async (importOriginal) => {
     MeteringCapability: class extends actual.MeteringCapability {
       constructor(...args: ConstructorParameters<typeof actual.MeteringCapability>) {
         failToConstruct("metering");
+        super(...args);
+      }
+    },
+  };
+});
+
+vi.mock("@/lib/operations/capability", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/operations/capability")>();
+  return {
+    ...actual,
+    OperationsCapability: class extends actual.OperationsCapability {
+      constructor(...args: ConstructorParameters<typeof actual.OperationsCapability>) {
+        failToConstruct("operations");
         super(...args);
       }
     },
@@ -248,6 +265,15 @@ const COMPOSERS: {
     write: async (supabase) =>
       afterComposing(await composeMetering({ supabase, organizationId: ORG }), (data) =>
         data.metering.discoverMeters(MICROGRID)
+      ),
+  },
+  {
+    plugin: "operations",
+    compose: (supabase) => composeOperations({ supabase, organizationId: ORG }),
+    failed: "operations_composition_failed",
+    write: async (supabase) =>
+      afterComposing(await composeOperations({ supabase, organizationId: ORG }), (data) =>
+        data.operations.cancelInvestigation("550e8400-e29b-41d4-a716-446655440003")
       ),
   },
   {
