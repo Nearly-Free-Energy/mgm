@@ -324,7 +324,7 @@ Operation failure codes, kept on the operation since no snapshot can hold them (
 
 Tables in `public` go into `data.sql` (scripts/backup/export-database.sh:628, 652-657) and the row-count check (backup-and-restore.md:897-919). No Storage bucket, Vault secret or scheduled job.
 
-A2's runbook text (A2 exit; coordinate with #50, which owns export coverage under #30's M4 bullet) must cover:
+A2's runbook text (A2 exit; coordinate with #50, which owns export coverage under #30's M4 bullet) is the section "Investigation records" of docs/runbooks/backup-and-restore.md, written against the migrations through `20261126210000`; if a later migration changes what it says about sizes, the budget, retention or privileges, change it there. It must cover:
 
 1. **Recovery inputs** (:20-35): operations and evidence are exported: site telemetry, tenant meter readings by device id, staff user ids as capturers, no tenant names or contact details; confidential like the rest (:49-55). Old export files keep rows past retention; the operator decides their life.
 2. **The load.** Triggers do not run in the replica-mode load (:536-545). Verification confirms each stored size matches its content and counted bytes are within budget.
