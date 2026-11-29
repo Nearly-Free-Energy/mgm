@@ -8,7 +8,7 @@ import { type Deps, type LoggedOut, type SignedIn, login, logout, whoami } from 
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { CLI_CONTRACT, kindLabel } from "./identity.ts";
 import { HostRefused, type ReadBase, actions, open, places, search, signals, view } from "./reads.ts";
-import { actionsText, openedText, placesText, searchText, signalsText, viewText } from "./reads-text.ts";
+import { actionsText, openedText, placesText, searchText, signalsText, terminalSafe, viewText } from "./reads-text.ts";
 
 export type Output = { out: (text: string) => void; err: (text: string) => void };
 
@@ -116,11 +116,13 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
     return command === undefined && !values.help ? 2 : 0;
   }
   const json = values.json === true;
-  const print = (answer: object, lines: string[]) => output.out(json ? `${JSON.stringify(answer, null, 2)}\n` : `${lines.join("\n")}\n`);
+  /** Text-mode lines go through terminalSafe: they carry names and links the installation sent. */
+  const print = (answer: object, lines: string[]) =>
+    output.out(json ? `${JSON.stringify(answer, null, 2)}\n` : `${lines.map(terminalSafe).join("\n")}\n`);
   /** A read command's answer, with the contract note on stderr when the versions differ (it is in the JSON already). */
   const printRead = (answer: ReadBase, lines: string[]) => {
     print(answer, lines);
-    if (!json && answer.contract_note) output.err(`mgm: ${answer.contract_note}\n`);
+    if (!json && answer.contract_note) output.err(`mgm: ${terminalSafe(answer.contract_note)}\n`);
   };
 
   try {
@@ -188,7 +190,7 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
           ? { message: `${error.message}. Check the address and your connection, then try again.`, code: "unreachable", exit: 1 }
           : { message: `Something went wrong: ${messageOf(error)}`, code: "unexpected", exit: 1 };
     if (json) output.out(`${JSON.stringify({ error: failure.message, code: failure.code, ...("status" in failure ? { status: failure.status } : {}) }, null, 2)}\n`);
-    else output.err(`mgm: ${failure.message}\n`);
+    else output.err(`mgm: ${terminalSafe(failure.message)}\n`);
     return failure.exit;
   }
 }

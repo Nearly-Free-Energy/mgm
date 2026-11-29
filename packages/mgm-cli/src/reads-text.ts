@@ -7,6 +7,32 @@
 import type { CatalogEntry, Inline, LinkRef, Rich, Signal, Value, ViewModel } from "../../../src/lib/gui/contract.ts";
 import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, type SignalsAnswer, type ViewAnswer, orgLabel } from "./reads.ts";
 
+/**
+ * `text` with every control character written as a visible escape: C0
+ * (newline and tab included), DEL and C1 as `\xNN`, and the bidirectional
+ * overrides and isolates (U+202A to U+202E, U+2066 to U+2069) as `\uNNNN`.
+ * Names people type into MGM reach the terminal through the text output,
+ * and an escape sequence in one could retitle the terminal, write the
+ * clipboard or forge a line. cli.ts passes every line it prints in text
+ * mode through this; --json needs nothing, since JSON escapes C0. The
+ * result holds no control character, so applying it again changes nothing.
+ */
+export function terminalSafe(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => {
+    const n = c.charCodeAt(0);
+    return n <= 0xff ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
+  });
+}
+
+/**
+ * `href` as one shell word, to paste after `mgm view` or `mgm open`: as it
+ * is when it holds only characters no shell reads specially, else in single
+ * quotes, so a query's `?` (a glob in zsh) or `&` stays part of the link.
+ */
+export function shellWord(href: string): string {
+  return /^[A-Za-z0-9/._~:@%+=,-]+$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
+}
+
 /** A value's display text, with the marks the contract asks for. */
 export function valueText(value: Value): string {
   const marks = [value.derived ? "derived" : null, value.synthetic ? "synthetic" : null].filter((m) => m !== null);
@@ -26,7 +52,8 @@ function richText(rich: Rich): string[] {
 }
 
 /** Rows of cells padded into columns. */
-function table(rows: string[][], indent = "  "): string[] {
+function table(cells: string[][], indent = "  "): string[] {
+  const rows = cells.map((row) => row.map(terminalSafe));
   const widths: number[] = [];
   for (const row of rows) row.forEach((cell, i) => (widths[i] = Math.max(widths[i] ?? 0, cell.length)));
   return rows.map((row) => `${indent}${row.map((cell, i) => (i === row.length - 1 ? cell : cell.padEnd(widths[i]))).join("  ")}`.trimEnd());
@@ -43,7 +70,7 @@ function orgLine(org: ViewAnswer["org"]): string {
 export function placesText(answer: PlacesAnswer): string[] {
   if (answer.tenant_only) {
     const lines = ["Your account reaches no organization. Your own units:"];
-    lines.push(...(answer.places.length > 0 ? table(answer.places.map((p) => [p.label, p.href ?? ""])) : ["  (none)"]));
+    lines.push(...(answer.places.length > 0 ? table(answer.places.map((p) => [p.label, p.href ? shellWord(p.href) : ""])) : ["  (none)"]));
     return lines;
   }
   const lines = [orgLine(answer.org), "", "Organizations you can see:"];
@@ -76,12 +103,12 @@ function bodyText(model: ViewModel): string[] {
       const header = body.columns.map((c) => c.label);
       const rows = body.rows.map((row) => body.columns.map((c) => (row.cells[c.key] ? valueText(row.cells[c.key]) : "")));
       const hasLink = body.rows.some((row) => row.href);
-      lines.push(...table(hasLink ? [[...header, ""], ...rows.map((r, i) => [...r, body.rows[i].href ?? ""])] : [header, ...rows]));
+      lines.push(...table(hasLink ? [[...header, ""], ...rows.map((r, i) => [...r, body.rows[i].href ? shellWord(body.rows[i].href!) : ""])] : [header, ...rows]));
       if (body.totals) {
         lines.push("", "Totals:");
         lines.push(...table(Object.entries(body.totals).map(([key, value]) => [body.columns.find((c) => c.key === key)?.label ?? key, valueText(value)])));
       }
-      if (body.next) lines.push("", `More: mgm view ${body.next}`);
+      if (body.next) lines.push("", `More: mgm view ${shellWord(body.next)}`);
       break;
     }
     case "record":
@@ -106,13 +133,13 @@ function bodyText(model: ViewModel): string[] {
       for (const entry of model.body.entries) {
         lines.push(`${entry.at}  ${entry.author.name}:`);
         lines.push(...richText(entry.text).map((l) => `  ${l}`));
-        if (entry.embed?.type === "view") lines.push(`  View: ${entry.embed.href}`);
+        if (entry.embed?.type === "view") lines.push(`  View: ${shellWord(entry.embed.href)}`);
         if (entry.embed?.type === "values") lines.push(`  ${entry.embed.values.map(valueText).join("  ")}`);
       }
       if (model.body.entries.length === 0) lines.push("(no entries)");
       break;
     case "flow":
-      lines.push(...table(model.body.steps.map((s) => [`[${s.state}]`, s.title, s.detail ?? "", s.href ?? ""])));
+      lines.push(...table(model.body.steps.map((s) => [`[${s.state}]`, s.title, s.detail ?? "", s.href ? shellWord(s.href) : ""])));
       break;
   }
   return lines;
@@ -137,17 +164,14 @@ export function viewText(answer: ViewAnswer): string[] {
   }
   if (model.attached.length > 0) {
     lines.push("", "Attached views:");
-    lines.push(...table(model.attached.map((a) => [a.title, a.href])));
+    lines.push(...table(model.attached.map((a) => [a.title, shellWord(a.href)])));
   }
   return lines;
 }
 
-function flag(on: boolean, text: string): string[] {
-  return on ? [text] : [];
-}
-
 function actionLines(entry: CatalogEntry): string[] {
-  const facts = [`risk ${entry.risk}`, `confirm ${entry.confirm}`, ...flag(entry.humanOnly, "only a person may start it"), `repeat ${entry.repeat}`];
+  const starts = entry.humanOnly ? "only a person may start it" : "a client may start it too";
+  const facts = [`risk ${entry.risk}`, `confirm ${entry.confirm}`, starts, `repeat ${entry.repeat}`];
   const lines = [`${entry.id}  ${entry.title}`, `  ${facts.join(" · ")}`];
   const { availability } = entry;
   if (availability.available) {
@@ -176,7 +200,7 @@ export function actionsText(answer: ActionsAnswer): string[] {
 
 function signalLine(signal: Signal): string[] {
   const facts = signal.facts?.length ? `  ${signal.facts.map(valueText).join(" · ")}` : "";
-  return [`[${signal.severity}] ${signal.title}${facts}`, `  ${signal.kind} · ${signal.at} · mgm open ${signal.href}`];
+  return [`[${signal.severity}] ${signal.title}${facts}`, `  ${signal.kind} · ${signal.at} · mgm open ${shellWord(signal.href)}`];
 }
 
 export function signalsText(answer: SignalsAnswer): string[] {
@@ -199,7 +223,7 @@ export function searchText(answer: SearchAnswer): string[] {
   const where = answer.org === null ? "" : ` in ${orgLabel(answer.org)}`;
   const lines = [`Search ${answer.prefix}${answer.query}${where}:`];
   if (answer.hits.length === 0) lines.push("  No matches.");
-  lines.push(...table(answer.hits.map((h) => [h.kind, h.label, h.href])));
+  lines.push(...table(answer.hits.map((h) => [h.kind, h.label, shellWord(h.href)])));
   return lines;
 }
 

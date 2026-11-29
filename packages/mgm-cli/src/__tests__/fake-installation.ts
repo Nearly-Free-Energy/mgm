@@ -5,10 +5,11 @@
  * in memory. The real ones are cli.db.test.ts's. The GUI answers follow the
  * host's rules the read commands depend on (src/lib/gui/host/server/): an
  * organization the person cannot see falls back to their first, except in
- * the catalog, which answers 404; a view's own records outrank ?org=; a
- * tenant-only person gets the tenant manifest, an empty catalog and
- * gui_no_access from signals and search. If the host changes one of these,
- * change it here too.
+ * the catalog, which answers 404, as it does for an entity the person
+ * cannot see; a view's own records outrank ?org=, and a view may be about
+ * no organization; a tenant-only person gets the tenant manifest, an empty
+ * catalog and gui_no_access from signals and search. If the host changes
+ * one of these, change it here too.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -274,6 +275,16 @@ export function fakeInstallation() {
         },
       });
     }
+    if (link.pathname === "/account") {
+      return json({
+        ...base,
+        view: "account.profile",
+        kind: "record",
+        title: "Your account",
+        org: null,
+        body: { sections: [{ fields: [{ key: "email", label: "Email", value: text(USER.email) }] }] },
+      });
+    }
     if (link.pathname === `/microgrids/${MICROGRID_B}`) {
       return json({
         ...base,
@@ -324,6 +335,8 @@ export function fakeInstallation() {
           return json({ type: "catalog", contract: state.contract, org: null, entities: [], actions: [] });
         }
         if (org !== null && !state.orgs.some((o) => o.id === org)) return hostRefusal(404, "gui_not_found", "This could not be found.");
+        const known = [COMMUNITY_A, MICROGRID_A, MICROGRID_B];
+        if (entities.some((e) => !known.includes(e.slice(e.indexOf(":") + 1)))) return hostRefusal(404, "gui_not_found", "This could not be found.");
         return json({
           type: "catalog",
           contract: state.contract,

@@ -25,8 +25,8 @@ import type {
   Signals,
   ViewModel,
 } from "../../../src/lib/gui/contract.ts";
-import { type Deps, installationFor } from "./commands.ts";
-import { CliError } from "./errors.ts";
+import { type Deps, installationFor, knownInstallation } from "./commands.ts";
+import { CliError, Unreachable } from "./errors.ts";
 import { send } from "./http.ts";
 import { CLI_CONTRACT, contractNote } from "./identity.ts";
 import { freshTokenFile } from "./session.ts";
@@ -74,8 +74,14 @@ function usage(message: string): CliError {
   return new CliError("usage", message, 2);
 }
 
-/** The refusal `res` carries, in words a person can act on. */
-async function refusalOf(res: Response, installation: string, route: string): Promise<HostRefused> {
+/**
+ * The refusal `res` carries, in words a person can act on. A 5xx whose body
+ * is a refusal in MGM's own words (`{ error, code }`, such as the host's
+ * `gui_unavailable`) is a HostRefused too: the installation answered, so
+ * the connection is not in question. Any other 5xx, such as a proxy's page,
+ * is Unreachable, as send() would make it.
+ */
+async function refusalOf(res: Response, installation: string, route: string): Promise<HostRefused | Unreachable> {
   const text = await res.text().catch(() => "");
   let body: unknown = null;
   try {
@@ -87,6 +93,7 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
     const fields = body as Record<string, unknown>;
     const said = [fields.error, fields.message].find((v): v is string => typeof v === "string" && v !== "");
     const code = typeof fields.code === "string" && fields.code !== "" ? fields.code : null;
+    if (res.status >= 500 && said === undefined) return new Unreachable(`${installation} answered ${res.status}`);
     let message = said ?? `${installation} refused ${route} (${res.status}).`;
     if (res.status === 401) {
       message = `${message.replace(/\.?$/, ".")} ${installation} did not accept this terminal's sign-in. If it has ended, run: mgm login --url ${installation}`;
@@ -94,6 +101,7 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
     return new HostRefused(res.status, code, message);
   }
   const said = text.trim().slice(0, 300);
+  if (res.status >= 500) return new Unreachable(`${installation} answered ${res.status}${said ? `: ${said}` : ""}`);
   if (res.status === 404) {
     return new HostRefused(
       404,
@@ -108,15 +116,19 @@ async function refusalOf(res: Response, installation: string, route: string): Pr
  * GETs one of the host's routes with the token file's access token. The
  * address is built on the file's own installation and checked to stay
  * there, so the token goes nowhere else. Anything but a 200 is a
- * HostRefused; send() turns a 5xx or no answer into Unreachable.
+ * HostRefused, or Unreachable when there was no answer or a 5xx that is
+ * not MGM's own refusal (refusalOf).
  */
 async function hostGet(deps: Deps, file: TokenFile, route: string, params: Pair[]): Promise<unknown> {
   const url = new URL(route, file.installation);
   for (const [key, value] of params) url.searchParams.append(key, value);
   if (url.origin !== file.installation) throw new CliError("bad_token_file", `mgm will not send this terminal's token to ${url.origin}.`);
-  const res = await send(deps.fetch, url.toString(), {
-    headers: { authorization: `Bearer ${file.access_token}`, accept: "application/json" },
-  });
+  const res = await send(
+    deps.fetch,
+    url.toString(),
+    { headers: { authorization: `Bearer ${file.access_token}`, accept: "application/json" } },
+    { serverErrors: "return" },
+  );
   if (res.status !== 200) throw await refusalOf(res, file.installation, route);
   const text = await res.text();
   try {
@@ -136,18 +148,22 @@ function typed<T>(body: unknown, type: string, installation: string, route: stri
  * The token file for the installation `url` names (or the current one),
  * with an access token good for a minute, refreshed under the file's lock
  * when it is not (freshTokenFile). A file that names another installation
- * is refused before its token is sent anywhere, as logout refuses it.
+ * is refused before any refresh, so its tokens are sent nowhere, as logout
+ * refuses it; it is checked again after a refresh, which reads the file
+ * anew under the lock.
  */
 async function signedInFile(deps: Deps, url: string | undefined): Promise<TokenFile> {
   assertSupportedPlatform(deps.platform);
   const { installation, path } = await installationFor(deps, url);
-  const file = await freshTokenFile(deps, path, installation);
-  if (file.installation !== installation) {
-    throw new CliError(
+  const refuse = (other: string) =>
+    new CliError(
       "bad_token_file",
-      `${path} holds a sign-in to ${file.installation}, not ${installation}, so mgm will not send its token. Delete the file and run mgm login again.`,
+      `${path} holds a sign-in to ${other}, not ${installation}, so mgm will not send its token. Delete the file and run mgm login again.`,
     );
-  }
+  const stored = await deps.store.readToken(path);
+  if (stored && stored.installation !== installation) throw refuse(stored.installation);
+  const file = await freshTokenFile(deps, path, installation);
+  if (file.installation !== installation) throw refuse(file.installation);
   return file;
 }
 
@@ -207,6 +223,11 @@ function orgMismatch(asked: string, answered: ReadBase["org"], what: string): Cl
  */
 function isTenantManifest(manifest: Manifest): boolean {
   return manifest.orgs.length === 0;
+}
+
+/** Refuses --org for a tenant-only person, before anything is asked with it. */
+function refuseOrgForTenant(asked: string | undefined, manifest: Manifest | null): void {
+  if (asked !== undefined && manifest !== null && isTenantManifest(manifest)) throw noOrganization();
 }
 
 function noOrganization(): CliError {
@@ -288,16 +309,24 @@ function withOrg(href: string, asked: string): string {
  * values come formatted (`text`) and typed (`t`, `v`), so --json carries
  * both. With --org the link is given `?org=`, which only chooses among the
  * organizations the person sees and is outranked by the link's own records,
- * so the model's `org` is checked against it.
+ * so the model's `org` is checked against it. A view about no organization
+ * (a tenant's unit, or a staff view of none) is refused with --org, since
+ * the answer could not reflect it.
  */
 export async function view(deps: Deps, o: { url?: string; org?: string; href?: string }): Promise<ViewAnswer> {
   const asked = askedOrg(o.org);
   const href = asked ? withOrg(sitePath(o.href, "view"), asked) : sitePath(o.href, "view");
   const file = await signedInFile(deps, o.url);
   const manifest = await orientation(deps, file);
+  refuseOrgForTenant(asked, manifest);
   const model = typed<ViewModel>(await hostGet(deps, file, VIEW, [["href", href]]), "view", file.installation, VIEW);
   const org = orgNamed(manifest, model.org);
-  if (asked !== undefined && model.org !== null && model.org.toLowerCase() !== asked) throw orgMismatch(asked, org, "view is");
+  if (asked !== undefined) {
+    if (model.org === null) {
+      throw new CliError("org_mismatch", "This view is about no organization, so --org does not apply. Run mgm view without --org.");
+    }
+    if (model.org.toLowerCase() !== asked) throw orgMismatch(asked, org, "view is");
+  }
   return { installation: file.installation, org, ...contractOf(manifest?.contract ?? null), href, model };
 }
 
@@ -309,7 +338,8 @@ export type ActionsAnswer = ReadBase & { entities: ActionCatalog["entities"]; ac
  * `mgm actions`: the contributed actions in an organization, or on up to
  * four entities (GET /api/gui/catalog). It lists each, available or not,
  * and never prepares or sends one; that is `mgm do` (#299). A tenant-only
- * person gets an empty list: the views of their units offer no actions.
+ * person gets an empty list: the views of their units offer no actions;
+ * --org is refused for them, as `places` refuses it.
  */
 export async function actions(deps: Deps, o: { url?: string; org?: string; entity?: string[] }): Promise<ActionsAnswer> {
   const asked = askedOrg(o.org);
@@ -320,6 +350,7 @@ export async function actions(deps: Deps, o: { url?: string; org?: string; entit
   }
   const file = await signedInFile(deps, o.url);
   const manifest = await orientation(deps, file);
+  refuseOrgForTenant(asked, manifest);
   const params: Pair[] = asked ? [["org", asked]] : entities.map((e): Pair => ["entity", e]);
   let catalog: ActionCatalog;
   try {
@@ -355,12 +386,14 @@ export type SignalsAnswer = ReadBase & { signals: Signals };
 /**
  * `mgm signals`: what the organization's watchers report (GET
  * /api/gui/signals). The sources that did not answer are kept, so "nothing
- * checked" never reads as "nothing needs you".
+ * checked" never reads as "nothing needs you". --org is refused for a
+ * tenant-only person, as `places` refuses it.
  */
 export async function signals(deps: Deps, o: { url?: string; org?: string }): Promise<SignalsAnswer> {
   const asked = askedOrg(o.org);
   const file = await signedInFile(deps, o.url);
   const manifest = await orientation(deps, file);
+  refuseOrgForTenant(asked, manifest);
   const answer = typed<Signals>(await hostGet(deps, file, SIGNALS, asked ? [["org", asked]] : []), "signals", file.installation, SIGNALS);
   const org = orgNamed(manifest, answer.org);
   if (asked !== undefined && answer.org.toLowerCase() !== asked) throw orgMismatch(asked, org, "signals are");
@@ -378,6 +411,14 @@ export type SearchAnswer = ReadBase & { query: string; prefix: "@" | "#"; hits: 
  * which organization the search runs in (checked against --org as `places`
  * checks it), and the search is sent with that organization. A tenant-only
  * person's search goes without one, and the host's refusal is shown.
+ *
+ * The search route takes `org` only as a hint and falls back to the
+ * person's first organization when they cannot see it (runSearch in
+ * src/lib/gui/host/server/search.ts), and its answer names no
+ * organization. So if the person's access changes between the two
+ * requests, the first organization's hits are labelled with the one the
+ * manifest named, and mgm cannot tell. If the search answer comes to name
+ * its organization, or the route to refuse an unseen `org`, check that here.
  */
 export async function search(deps: Deps, o: { url?: string; org?: string; query?: string }): Promise<SearchAnswer> {
   const asked = askedOrg(o.org);
@@ -428,12 +469,13 @@ export type Opened = { installation: string; href: string; url: string; opened: 
  * (a view's, a search hit's or a signal's href: anything that starts with
  * "/"), opened in the browser where there is one, as login opens its
  * address (browser.ts), and printed either way. `--print` only prints. It
- * reads no data and sends no token: the browser signs in on its own.
+ * sends no request at all (knownInstallation, not installationFor): the
+ * browser signs in on its own.
  */
 export async function open(deps: Deps, o: { url?: string; href?: string; print?: boolean }): Promise<Opened> {
   const href = sitePath(o.href, "open");
   assertSupportedPlatform(deps.platform);
-  const { installation } = await installationFor(deps, o.url);
+  const installation = await knownInstallation(deps, o.url);
   const url = new URL(href, installation);
   if (url.origin !== installation) throw usage(`${href} is not a link on ${installation}.`);
   const opened = o.print ? false : await deps.openBrowser(url.toString());
