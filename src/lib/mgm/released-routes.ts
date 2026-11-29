@@ -92,6 +92,8 @@ const RELEASE_3_PAGE_ROUTES = [
   /^\/microgrids\/[^/]+\/setup\/rates$/,
   // Invoice branding for PDF exports.
   /^\/communities\/[^/]+\/invoice$/,
+  // A community's stored invoice settings, as the billing.invoice-settings view (#310).
+  /^\/communities\/[^/]+\/invoice\/settings$/,
 ];
 
 const RELEASE_3_API_ROUTES = [

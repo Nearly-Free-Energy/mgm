@@ -343,22 +343,29 @@ describe("GridTariffEditor — add a version", () => {
 });
 
 describe("GridTariffEditor — delete a version", () => {
-  it("confirms with a destructive dialog, deletes, then refreshes", async () => {
+  it("confirms with a destructive dialog and the start date typed, deletes, then refreshes", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     renderEditor();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete the version from 2026-07-01" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Delete this grid tariff version?");
+    expect(dialog.textContent).toContain("Type the version's start date, 2026-07-01, to delete it.");
     expect(fetchMock).not.toHaveBeenCalled();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete version" }));
+    // Confirm waits for the label the route checks (#310).
+    const confirm = within(dialog).getByRole("button", { name: "Delete version" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Type the start date to confirm"), { target: { value: "2026-07-01" } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
 
     await waitFor(() => expect(refreshSpy).toHaveBeenCalledTimes(1));
-    expect(fetchMock).toHaveBeenCalledWith(
-      `/api/microgrids/${MICROGRID_ID}/grid-tariffs/${CURRENT.id}`,
-      { method: "DELETE" }
-    );
+    expect(fetchMock).toHaveBeenCalledWith(`/api/microgrids/${MICROGRID_ID}/grid-tariffs/${CURRENT.id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmation: { acknowledged: [], typed: "2026-07-01" } }),
+    });
   });
 
   it("shows the server's error in the dialog", async () => {
@@ -367,6 +374,7 @@ describe("GridTariffEditor — delete a version", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Delete the version from 2026-01-01" }));
     const dialog = await screen.findByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Type the start date to confirm"), { target: { value: "2026-01-01" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete version" }));
 
     expect(await within(dialog).findByText("Not allowed.")).toBeTruthy();

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { gateRoute } from "@/lib/runtime/gate";
 import { CreateRateScheduleBody } from "@/lib/billing/schemas";
 import { parseJsonBody } from "@/lib/validation/parse-body";
+import { sameSchedule } from "@/lib/billing/rate-schedules";
 import type { TierConfig } from "@/lib/types/domain";
 
 /**
@@ -18,15 +19,21 @@ import type { TierConfig } from "@/lib/types/domain";
  *   tax_rate: number;        // [0, 1]
  * }
  *
- * Parsed with `CreateRateScheduleBody` (`@/lib/billing/schemas`); unknown
- * top-level keys are refused, and each tier is stored as sent. The body is
- * checked before the plugin gate, so a malformed body answers 400 whatever
- * the caller's access.
+ * Parsed with `CreateRateScheduleBody` (`@/lib/billing/schemas`), as the
+ * `billing.create-rate-schedule` action: unknown top-level keys are
+ * refused, and so is any key of a tier but label, min_kwh, max_kwh and
+ * rate_per_kwh. The body is checked before the plugin gate, so a malformed
+ * body answers 400 whatever the caller's access.
+ *
+ * When the microgrid's newest version already has exactly these figures
+ * (sameSchedule, `@/lib/billing/rate-schedules`), nothing is stored and that
+ * version is answered, so an identical second send writes nothing. Two
+ * sends at the same moment may both store.
  *
  * RLS: rate_schedules FOR ALL policy (00002_rls.sql:161) enforces microgrid access
  * via user_can_access_microgrid(). No additional handler-side check needed.
  *
- * Returns the inserted RateSchedule row on success (200).
+ * Returns the inserted RateSchedule row, or the newest one it matched, on success (200).
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const parsed = await parseJsonBody(request, CreateRateScheduleBody);
@@ -44,6 +51,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     method: "POST",
   });
   if (gate) return gate;
+
+  // RLS shows the newest version only to a caller who may write one; to
+  // anyone else this finds nothing, and the insert below refuses them.
+  const { data: newest, error: newestError } = await supabase
+    .from("rate_schedules")
+    .select("*")
+    .eq("microgrid_id", microgrid_id)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (newestError) {
+    return NextResponse.json({ error: "Could not load rate schedule" }, { status: 503 });
+  }
+  if (newest && sameSchedule(newest, parsed.data)) {
+    return NextResponse.json(newest, { status: 200 });
+  }
 
   const { data, error } = await supabase
     .from("rate_schedules")

@@ -87,6 +87,11 @@ describe("billing's savings actions", () => {
       "billing.cancel-payment-link",
       "billing.savings-settings",
       "billing.grid-tariff-add",
+      // #310: invoice settings, deleting a grid tariff version, and the rate schedules.
+      "billing.save-invoice-settings",
+      "billing.grid-tariff-delete",
+      "billing.create-rate-schedule",
+      "billing.revise-rate-schedule",
     ]);
     expect(SETTINGS).toMatchObject({
       target: "microgrid",
@@ -116,10 +121,21 @@ describe("billing's savings actions", () => {
     expect(TARIFF.inputVersion).toBe(ADD_GRID_TARIFF_BODY_VERSION);
   });
 
-  it("contribute no delete: removing a tariff version stays on the Rates page", () => {
-    // The one DELETE billing contributes is a draft period's (periods-actions.test.ts).
-    expect(actions.filter((a) => a.method === "DELETE").map((a) => a.id)).toEqual(["billing.delete-period"]);
-    expect(actions.filter((a) => a.path.includes("tariff") && (a.method === "DELETE" || a.path.includes("[tariffId]")))).toEqual([]);
+  it("delete a tariff version with its start date typed, on the version billing names as its own kind (#310)", () => {
+    // The other DELETE billing contributes is a draft period's (periods-actions.test.ts).
+    expect(actions.filter((a) => a.method === "DELETE").map((a) => a.id)).toEqual(["billing.delete-period", "billing.grid-tariff-delete"]);
+    expect(def("billing.grid-tariff-delete")).toMatchObject({
+      target: "billing.grid-tariff",
+      method: "DELETE",
+      path: "/api/microgrids/[id]/grid-tariffs/[tariffId]",
+      bind: { path: { id: "microgrid", tariffId: "billing.grid-tariff" } },
+      risk: "destructive",
+      confirm: "typed",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+    });
+    expect(BILLING_SURFACE.entities?.map((e) => e.kind)).toEqual(["billing.grid-tariff"]);
   });
 
   it("are prepared with the whole body as the form, and no confirmation step for the settings", async () => {

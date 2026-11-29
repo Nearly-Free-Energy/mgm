@@ -8,9 +8,11 @@
  *     (a) PUT 200 happy path — valid tiers, service_charge, tax_rate
  *     (b) PUT 400 non-contiguous tiers
  *     (c) PUT 400 tax_rate > 1
+ *     (c4, c5) the newest version with the same figures stores nothing (#310)
  *
  *   POST /api/rate-schedules
  *     (d) POST 200 creation happy path
+ *     (d2, d3) the newest version with the same figures stores nothing (#310)
  *     (e) POST 400 missing or malformed microgrid_id, unknown keys
  *
  *   Historical invariant
@@ -24,7 +26,14 @@ import { NextRequest } from "next/server";
 
 const mockSingle = vi.fn();
 const mockMaybeSingle = vi.fn();
-const mockSelect = vi.fn(() => ({ single: mockSingle, eq: () => ({ maybeSingle: mockMaybeSingle }) }));
+/** The microgrid's newest version, which the routes compare the body with (#310); none by default. */
+const mockNewest = vi.fn(async () => ({ data: null as unknown, error: null as unknown }));
+/** select().eq() answers the schedule lookup (maybeSingle) and the newest version (order().limit().maybeSingle()). */
+const selectChain = () => ({
+  single: mockSingle,
+  eq: () => ({ maybeSingle: mockMaybeSingle, order: () => ({ limit: () => ({ maybeSingle: mockNewest }) }) }),
+});
+const mockSelect = vi.fn(selectChain);
 const mockUpdate = vi.fn(() => ({ eq: mockEqUpdate }));
 const mockEqUpdate = vi.fn(() => ({ select: mockSelect }));
 const mockInsert = vi.fn(() => ({ select: mockSelect }));
@@ -81,10 +90,11 @@ function makePostRequest(body: unknown): NextRequest {
 describe("PUT /api/rate-schedules/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockNewest.mockResolvedValue({ data: null, error: null });
     mockMaybeSingle.mockResolvedValue({ data: { id: VALID_ID, microgrid_id: MICROGRID_ID }, error: null });
     // Reset chain: update().eq().select().single()
     mockSingle.mockReset();
-    mockSelect.mockReturnValue({ single: mockSingle, eq: () => ({ maybeSingle: mockMaybeSingle }) });
+    mockSelect.mockImplementation(selectChain);
     mockEqUpdate.mockReturnValue({ select: mockSelect });
     mockUpdate.mockReturnValue({ eq: mockEqUpdate });
     mockInsert.mockReturnValue({ select: mockSelect });
@@ -174,11 +184,11 @@ describe("PUT /api/rate-schedules/[id]", () => {
     expect(mockFrom).not.toHaveBeenCalled();
   });
 
-  it("(c3) stores tiers as sent, without a label and with keys the editor carries", async () => {
+  it("(c3) stores tiers as sent without a label, and refuses a key a tier does not have (#310)", async () => {
     mockSingle.mockResolvedValueOnce({ data: SAVED_SCHEDULE, error: null });
     const { PUT } = await import("../[id]/route");
     const tiers = [
-      { min_kwh: 1, max_kwh: 50, rate_per_kwh: 500, note: "kept" },
+      { min_kwh: 1, max_kwh: 50, rate_per_kwh: 500 },
       { label: "Rest", min_kwh: 51, max_kwh: null, rate_per_kwh: 800 },
     ];
     const res = await PUT(makePutRequest(VALID_ID, { tiers, service_charge: 0, tax_rate: 0 }), {
@@ -186,6 +196,49 @@ describe("PUT /api/rate-schedules/[id]", () => {
     });
     expect(res.status).toBe(200);
     expect(mockInsert).toHaveBeenCalledWith({ microgrid_id: MICROGRID_ID, tiers, service_charge: 0, tax_rate: 0 });
+
+    mockFrom.mockClear();
+    const refused = await PUT(
+      makePutRequest(VALID_ID, { tiers: [{ ...tiers[0], note: "kept" }, tiers[1]], service_charge: 0, tax_rate: 0 }),
+      { params: Promise.resolve({ id: VALID_ID }) },
+    );
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "Tier 1: unknown field: note", field: "tiers", code: "invalid_body" });
+    expect(mockFrom).not.toHaveBeenCalled();
+  });
+
+  it("(c4) stores nothing when the microgrid's newest version already has these figures, and answers it", async () => {
+    const newest = { ...SAVED_SCHEDULE, id: "newest-id", service_charge: 2000, tax_rate: 0.18, service_charge_description: null };
+    mockNewest.mockResolvedValueOnce({ data: newest, error: null });
+    const { PUT } = await import("../[id]/route");
+    const res = await PUT(makePutRequest(VALID_ID, { tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }), {
+      params: Promise.resolve({ id: VALID_ID }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(newest);
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it("(c5) stores a new version when the newest differs in any figure", async () => {
+    const { PUT } = await import("../[id]/route");
+    const differing = [
+      { ...SAVED_SCHEDULE, service_charge: 1999 },
+      { ...SAVED_SCHEDULE, tax_rate: 0.1 },
+      { ...SAVED_SCHEDULE, tiers: CONTIGUOUS_TIERS.slice(1) },
+      { ...SAVED_SCHEDULE, tiers: [{ ...CONTIGUOUS_TIERS[0], label: "Lifeline" }, ...CONTIGUOUS_TIERS.slice(1)] },
+      { ...SAVED_SCHEDULE, tiers: [{ ...CONTIGUOUS_TIERS[0], note: "kept" }, ...CONTIGUOUS_TIERS.slice(1)] },
+      { ...SAVED_SCHEDULE, service_charge_description: "Meter rental" },
+    ];
+    for (const newest of differing) {
+      mockInsert.mockClear();
+      mockNewest.mockResolvedValueOnce({ data: newest, error: null });
+      mockSingle.mockResolvedValueOnce({ data: SAVED_SCHEDULE, error: null });
+      const res = await PUT(makePutRequest(VALID_ID, { tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }), {
+        params: Promise.resolve({ id: VALID_ID }),
+      });
+      expect(res.status, JSON.stringify(newest)).toBe(200);
+      expect(mockInsert, JSON.stringify(newest)).toHaveBeenCalledTimes(1);
+    }
   });
 });
 
@@ -194,8 +247,9 @@ describe("PUT /api/rate-schedules/[id]", () => {
 describe("POST /api/rate-schedules", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockNewest.mockResolvedValue({ data: null, error: null });
     mockSingle.mockReset();
-    mockSelect.mockReturnValue({ single: mockSingle, eq: () => ({ maybeSingle: mockMaybeSingle }) });
+    mockSelect.mockImplementation(selectChain);
     mockEqUpdate.mockReturnValue({ select: mockSelect });
     mockUpdate.mockReturnValue({ eq: mockEqUpdate });
     mockInsert.mockReturnValue({ select: mockSelect });
@@ -269,6 +323,23 @@ describe("POST /api/rate-schedules", () => {
     expect(mockInsert).toHaveBeenCalledWith({ microgrid_id, tiers: CONTIGUOUS_TIERS, service_charge: 0, tax_rate: 0 });
   });
 
+  it("(d2) stores nothing when the microgrid's newest version already has these figures, and answers it", async () => {
+    mockNewest.mockResolvedValueOnce({ data: SAVED_SCHEDULE, error: null });
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest({ microgrid_id: MICROGRID_ID, tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(SAVED_SCHEDULE);
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it("(d3) answers 503 when the newest version cannot be read, storing nothing", async () => {
+    mockNewest.mockResolvedValueOnce({ data: null, error: { message: "down" } });
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest({ microgrid_id: MICROGRID_ID, tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }));
+    expect(res.status).toBe(503);
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
   it("(e4) refuses an unknown top-level key with 400 before any query", async () => {
     const { POST } = await import("../route");
     const res = await POST(
@@ -307,7 +378,7 @@ describe("Historical invariant: closed period tier_breakdown is unchanged after 
     ];
 
     mockSingle.mockReset();
-    mockSelect.mockReturnValue({ single: mockSingle, eq: () => ({ maybeSingle: mockMaybeSingle }) });
+    mockSelect.mockImplementation(selectChain);
     mockEqUpdate.mockReturnValue({ select: mockSelect });
     mockUpdate.mockReturnValue({ eq: mockEqUpdate });
     mockFrom.mockReturnValue({ select: mockSelect, update: mockUpdate, insert: mockInsert });

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { GridTariff, MicrogridSavingsSettings } from "@/lib/types/domain";
 import { DEFAULT_ROUND_TRIP_EFFICIENCY, validateGridTariffBands } from "@/lib/billing/site-savings";
+import { gridTariffLabel, typeTheGridTariffLabel } from "@/lib/billing/grid-tariff-label";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -93,10 +94,16 @@ function TariffVersions({
   const versions = [...tariffs].sort((a, b) => b.effective_from.localeCompare(a.effective_from));
   const inForce = versions.find((t) => t.effective_from <= today) ?? null;
 
+  // The label the delete dialog asks for, and the route checks (#310). The
+  // dialog enables Confirm only once the input, trimmed, is this label.
+  const labelToType = pendingDelete ? gridTariffLabel(pendingDelete) : "";
+
   async function confirmDelete() {
     if (!pendingDelete) return;
     const res = await fetch(`/api/microgrids/${microgridId}/grid-tariffs/${pendingDelete.id}`, {
       method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmation: { acknowledged: [], typed: labelToType } }),
     });
     // ConfirmDialog shows a thrown message inline and stays open.
     if (!res.ok) throw new Error(await errorMessage(res, "Could not delete this version."));
@@ -114,11 +121,12 @@ function TariffVersions({
         title="Delete this grid tariff version?"
         description={
           pendingDelete
-            ? `The version taking effect on ${pendingDelete.effective_from} will be removed. Savings for its days will be worked out with the version before it, or not at all if there is none.`
+            ? `The version taking effect on ${pendingDelete.effective_from} will be removed. Savings for its days will be worked out with the version before it, or not at all if there is none. ${typeTheGridTariffLabel(labelToType)}`
             : undefined
         }
         confirmLabel="Delete version"
         tone="destructive"
+        requireTypedConfirmation={{ label: "Type the start date to confirm", expected: labelToType }}
         onConfirm={confirmDelete}
       />
 

@@ -1,7 +1,7 @@
 /**
  * The twice-sent cases of the billing plugin's actions (../repeat.db.test.ts),
  * with their fixture: one organization, community and microgrid (UGX,
- * Africa/Kampala) with a rate schedule, and a draft period per month so no
+ * Africa/Kampala) with a rate schedule and a grid tariff version, and a draft period per month so no
  * case reaches another's rows. Meters are read from a provider registered
  * for this microgrid only.
  *
@@ -22,6 +22,8 @@ const MG = "e2760000-0000-4000-8002-000000000001";
 const SCHEDULE = "e2760000-0000-4000-8006-000000000001";
 const EDGE = "e2760000-0000-4000-8009-000000000001";
 const DEVICE = "e2760000-0000-4000-8007-000000000001";
+/** A grid tariff version for the delete case, from a day no other case adds one on. */
+const GRID_TARIFF = "e2760000-0000-4000-8010-000000000001";
 /** The period of 2026's month `m`. */
 const period = (m: number) => `e2760000-0000-4000-8003-${String(m).padStart(12, "0")}`;
 const tenant = (n: number) => `e2760000-0000-4000-8004-${String(n).padStart(12, "0")}`;
@@ -132,6 +134,68 @@ export const BILLING_CASES: CaseModule = {
         second: 409,
       },
     ],
+    // The same settings again: 200, the same two values written
+    // (communities has no updated_at).
+    "billing.save-invoice-settings": [
+      {
+        as: "manager",
+        params: { id: COMMUNITY },
+        body: () => ({
+          invoice_prefix: "RPT",
+          invoice_config: {
+            seller: { legal_name: "Repeat Billing Ltd" },
+            payment: { due_days_after_issue: 10 },
+            tax: { show_section: false, rate_pct: 0 },
+          },
+        }),
+        first: 200,
+        second: 200,
+      },
+    ],
+    // The version is gone: 404.
+    "billing.grid-tariff-delete": [
+      {
+        as: "manager",
+        params: { id: MG, tariffId: GRID_TARIFF },
+        body: () => ({ confirmation: { acknowledged: [], typed: "2026-06-01" } }),
+        first: 204,
+        second: 404,
+      },
+    ],
+    // The microgrid's newest version already has these figures: 200, the
+    // version it found, nothing stored (sameSchedule). Each case's tiers
+    // differ from the seeded schedule's and from the other's, so whichever
+    // runs first, its first send stores a version.
+    "billing.create-rate-schedule": [
+      {
+        as: "manager",
+        params: {},
+        body: () => ({
+          microgrid_id: MG,
+          tiers: [
+            { label: "Lifeline", min_kwh: 1, max_kwh: 20, rate_per_kwh: 300 },
+            { label: "Standard", min_kwh: 21, max_kwh: null, rate_per_kwh: 800 },
+          ],
+          service_charge: 1000,
+          tax_rate: 0.18,
+        }),
+        first: 200,
+        second: 200,
+      },
+    ],
+    "billing.revise-rate-schedule": [
+      {
+        as: "manager",
+        params: { id: SCHEDULE },
+        body: () => ({
+          tiers: [{ min_kwh: 1, max_kwh: null, rate_per_kwh: 650 }],
+          service_charge: 0,
+          tax_rate: 0,
+        }),
+        first: 200,
+        second: 200,
+      },
+    ],
   },
 
   async cleanup() {
@@ -192,6 +256,7 @@ export const BILLING_CASES: CaseModule = {
           tax_rate: 0,
         },
       ],
+      ["grid_tariffs", { id: GRID_TARIFF, microgrid_id: MG, effective_from: "2026-06-01", bands: [{ from_hour: 0, to_hour: 24, rate: 400 }] }],
       ["edges", { id: EDGE, microgrid_id: MG, name: "Repeat Billing edge", openems_edge_id: "repeat-billing-edge" }],
       ["devices", { id: DEVICE, edge_id: EDGE, name: "Meter 3", device_type: "consumption_meter", openems_component_id: "meter3" }],
       [

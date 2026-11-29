@@ -523,6 +523,7 @@ export const EMPTY_BODY_ROUTES: ReadonlySet<string> = new Set([
   "DELETE /api/communities/[id]",
   "DELETE /api/edges/[id]",
   "DELETE /api/microgrids/[id]",
+  "DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]",
   "DELETE /api/organizations/[id]",
   "DELETE /api/organizations/[id]/email-sender",
   "DELETE /api/tenants/[id]",
