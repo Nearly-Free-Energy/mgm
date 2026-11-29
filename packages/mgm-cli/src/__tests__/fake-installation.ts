@@ -1,7 +1,14 @@
 /**
- * A stand-in installation for the CLI's unit tests: MGM's discovery,
- * manifest and logout routes, and Supabase Auth's token and user endpoints,
- * answered in memory. The real ones are cli.db.test.ts's.
+ * A stand-in installation for the CLI's unit tests: MGM's discovery and
+ * logout routes, the GUI host's read routes (manifest, view, catalog,
+ * signals, search), and Supabase Auth's token and user endpoints, answered
+ * in memory. The real ones are cli.db.test.ts's. The GUI answers follow the
+ * host's rules the read commands depend on (src/lib/gui/host/server/): an
+ * organization the person cannot see falls back to their first, except in
+ * the catalog, which answers 404; a view's own records outrank ?org=; a
+ * tenant-only person gets the tenant manifest, an empty catalog and
+ * gui_no_access from signals and search. If the host changes one of these,
+ * change it here too.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -16,6 +23,15 @@ export const ORIGIN = "https://mgm.example.org";
 export const SUPABASE = "https://abc.supabase.co";
 export const CLIENT_ID = "0b6c1c9e-5d0a-4c8e-9f63-3c1f0a7d2e41";
 export const USER = { id: "6f7c2a1e-1b2c-4d3e-8f90-a1b2c3d4e5f6", email: "person@example.org" };
+export const ORG_A = { id: "a1a1a1a1-0000-4000-8000-000000000001", name: "Nearly Free Energy" };
+export const ORG_B = { id: "b2b2b2b2-0000-4000-8000-000000000002", name: "Lakeside Power" };
+/** An organization the person cannot see. */
+export const ORG_UNSEEN = "c3c3c3c3-0000-4000-8000-000000000003";
+export const UNIT = { id: "d4d4d4d4-0000-4000-8000-000000000004", label: "Unit 4, Sezibwa" };
+export const COMMUNITY_A = "e5e5e5e5-0000-4000-8000-000000000005";
+export const MICROGRID_A = "f6f6f6f6-0000-4000-8000-000000000006";
+/** A microgrid of ORG_B: a view of it is ORG_B's whatever ?org= says. */
+export const MICROGRID_B = "a7a7a7a7-0000-4000-8000-000000000007";
 
 /** An access token with these claims (unsigned: the stand-ins never check it). */
 export function accessToken(claims: Record<string, unknown>): string {
@@ -40,14 +56,71 @@ export function discoveryAnswer(redirectUri = `${ORIGIN}/oauth/code`): Json {
     ],
   };
 }
-export const json = (body: Json, status = 200) =>
+export const json = (body: Json | Json[], status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** A GUI host refusal (HostFailureBody), as hostFailure in src/lib/gui/host/server/http.ts answers it. */
+export const hostRefusal = (status: number, code: string, message: string) =>
+  json({ type: "result", ok: false, status, code, message, error: message }, status);
+
+const text = (value: string) => ({ t: "text", text: value });
+const money = (minor: number, shown: string) => ({ t: "money", v: minor, currency: "UGX", text: shown });
+const energy = (kwh: number, shown: string) => ({ t: "energy", v: kwh, unit: "kWh", text: shown });
+
+function placesOf(orgId: string): Json[] {
+  if (orgId === ORG_A.id) {
+    return [
+      { kind: "community", id: COMMUNITY_A, label: "Sezibwa", href: `/communities/${COMMUNITY_A}` },
+      { kind: "microgrid", id: MICROGRID_A, label: "Sezibwa Rentals", href: `/microgrids/${MICROGRID_A}`, parent: COMMUNITY_A },
+    ];
+  }
+  return [{ kind: "microgrid", id: MICROGRID_B, label: "Lakeside Grid", href: `/microgrids/${MICROGRID_B}` }];
+}
+
+function catalogEntry(id: string, title: string, available: boolean): Json {
+  return {
+    id,
+    title,
+    plugin: "billing",
+    target: "organization",
+    method: "POST",
+    path: "/api/billing-periods",
+    bind: { path: {}, body: { organization_id: "organization" } },
+    input: { type: "object", properties: {} },
+    inputVersion: 1,
+    risk: available ? "money" : "write",
+    confirm: available ? "confirm" : "none",
+    humanOnly: available,
+    targeted: true,
+    prepareAgainOn: [],
+    repeat: available ? "safe" : "unsafe",
+    availability: available
+      ? { available: true, reasons: [], unchecked: ["configured", "authorized"] }
+      : {
+          available: false,
+          reasons: [{ check: "enabled", code: "gui_plugin_off", message: "Billing is turned off for this organization." }],
+          unchecked: ["configured", "authorized"],
+        },
+  };
+}
 
 export function fakeInstallation() {
   const state = {
     mgmDown: false,
     /** "ok" answers the manifest; "unreleased" answers 404 in plain text, as an installation whose release lacks it. */
     manifest: "ok" as "ok" | "unreleased",
+    /** Who is signed in: staff of `orgs`, or a person whose rows are all tenant rows (one unit, UNIT). */
+    person: "staff" as "staff" | "tenant",
+    /** The organizations a staff person sees, first first. */
+    orgs: [ORG_A, ORG_B],
+    /** GUI host paths that answer 404 in plain text, as a release that lacks them. */
+    unreleased: new Set<string>(),
+    /** A response a GUI host path answers instead of its own, by path. */
+    refusals: {} as Record<string, () => Response>,
+    /** Signals' `count`, when it should differ from what `top` holds. */
+    signalCount: 3,
+    /** Requests to the GUI host's routes. */
+    guiCalls: [] as { path: string; params: URLSearchParams; authorization: string | null }[],
     contract: "0.2.1",
     logoutStatus: 204,
     logoutBody: "",
@@ -100,9 +173,14 @@ export function fakeInstallation() {
       if (url.pathname === "/api/auth/discovery") {
         return json(discoveryAnswer());
       }
-      if (url.pathname === "/api/gui/manifest") {
-        if (state.manifest === "unreleased") return new Response("Not available in this MGM release", { status: 404 });
-        return json({ type: "manifest", contract: state.contract, release: null, user: { name: null, email: USER.email } });
+      if (url.pathname.startsWith("/api/gui/")) {
+        state.guiCalls.push({ path: url.pathname, params: url.searchParams, authorization: headers.get("authorization") });
+        if (url.pathname === "/api/gui/manifest" && state.manifest === "unreleased") return unreleased();
+        const refusal = state.refusals[url.pathname];
+        if (refusal) return refusal();
+        if (state.unreleased.has(url.pathname)) return unreleased();
+        const answer = gui(url);
+        if (answer) return answer;
       }
       if (url.pathname === "/api/auth/logout" && init.method === "POST") {
         state.logoutCalls.push({ authorization: headers.get("authorization"), body: (init.body as string | undefined) ?? null });
@@ -142,6 +220,155 @@ export function fakeInstallation() {
     }
     throw new Error(`[fake installation] unexpected request ${init.method ?? "GET"} ${input}`);
   };
+
+  function unreleased(): Response {
+    return new Response("Not available in this MGM release", { status: 404 });
+  }
+
+  /** The organization the host picks: the one asked for when the person sees it, otherwise their first. */
+  function picked(requested: string | null) {
+    return state.orgs.find((o) => o.id === requested) ?? state.orgs[0];
+  }
+
+  function manifest(requested: string | null): Json {
+    const base = { type: "manifest", contract: state.contract, release: null, locale: "en", now: new Date().toISOString(), gui: "gridtop", user: { name: null, email: USER.email } };
+    if (state.person === "tenant") {
+      const place = { kind: "tenant", id: UNIT.id, label: UNIT.label, href: "/home" };
+      return { ...base, org: { id: UNIT.id, name: UNIT.label, href: "/home", timezone: "Africa/Kampala", nav: [], status: [], places: [place] }, orgs: [] };
+    }
+    const org = picked(requested);
+    return {
+      ...base,
+      org: { id: org.id, name: org.name, href: `/?org=${org.id}`, timezone: "Africa/Kampala", nav: [], status: [], places: placesOf(org.id) },
+      orgs: state.orgs.map((o) => ({ id: o.id, name: o.name, href: `/?org=${o.id}` })),
+    };
+  }
+
+  function view(href: string): Response {
+    const link = new URL(href, ORIGIN);
+    const base = { type: "view", trail: [], actions: [], links: [], attached: [] };
+    if (state.person === "tenant") {
+      if (link.pathname !== "/home") return hostRefusal(404, "gui_not_found", "This page could not be found.");
+      return json({
+        ...base,
+        view: "tenant.home",
+        kind: "record",
+        title: "Your home",
+        org: null,
+        body: { sections: [{ fields: [{ key: "used", label: "Used this month", value: energy(41.5, "41.5 kWh") }] }] },
+      });
+    }
+    if (link.pathname === "/") {
+      const org = picked(link.searchParams.get("org"));
+      return json({
+        ...base,
+        view: "org.today",
+        kind: "metrics",
+        title: "Today",
+        org: org.id,
+        body: {
+          tiles: [
+            { key: "load", label: "Load today", value: energy(12.25, "12.3 kWh") },
+            { key: "owed", label: "Owed", value: money(4216800, "UGX 4,216,800") },
+          ],
+        },
+      });
+    }
+    if (link.pathname === `/microgrids/${MICROGRID_B}`) {
+      return json({
+        ...base,
+        view: "org.microgrid",
+        kind: "record",
+        title: "Lakeside Grid",
+        org: ORG_B.id,
+        body: { sections: [{ title: "Site", fields: [{ key: "name", label: "Name", value: text("Lakeside Grid") }] }] },
+      });
+    }
+    if (link.pathname === "/billing") {
+      const org = picked(link.searchParams.get("org"));
+      return json({
+        ...base,
+        view: "billing.periods",
+        kind: "collection",
+        title: "Billing periods",
+        org: org.id,
+        body: {
+          columns: [
+            { key: "period", label: "Period", type: "text", priority: 1 },
+            { key: "total", label: "Total (UGX)", type: "money", priority: 1, copy: "bare" },
+          ],
+          rows: [{ id: "p1", href: "/billing/p1", cells: { period: text("October 2026"), total: money(4216800, "4,216,800") }, actions: [] }],
+          empty: { title: "No billing periods yet" },
+        },
+        links: [{ id: "billing.export", label: "Export", href: "/api/billing/export.csv", download: { mime: "text/csv", filename: "october.csv" } }],
+      });
+    }
+    return hostRefusal(404, "gui_not_found", "This page could not be found.");
+  }
+
+  /** The GUI host's read routes, or null for a path they do not serve. */
+  function gui(url: URL): Response | null {
+    const params = url.searchParams;
+    switch (url.pathname) {
+      case "/api/gui/manifest":
+        return json(manifest(params.get("org")));
+      case "/api/gui/view": {
+        const href = params.get("href");
+        return href ? view(href) : hostRefusal(400, "gui_bad_request", "href is required.");
+      }
+      case "/api/gui/catalog": {
+        const org = params.get("org");
+        const entities = params.getAll("entity");
+        if (state.person === "tenant") {
+          if (org !== null || entities.length > 0) return hostRefusal(404, "gui_not_found", "This could not be found.");
+          return json({ type: "catalog", contract: state.contract, org: null, entities: [], actions: [] });
+        }
+        if (org !== null && !state.orgs.some((o) => o.id === org)) return hostRefusal(404, "gui_not_found", "This could not be found.");
+        return json({
+          type: "catalog",
+          contract: state.contract,
+          org: picked(org).id,
+          entities: entities.map((e) => ({ kind: e.slice(0, e.indexOf(":")), id: e.slice(e.indexOf(":") + 1) })),
+          actions: [catalogEntry("billing.create-period", "Start a billing period", true), catalogEntry("billing.import", "Import readings", false)],
+        });
+      }
+      case "/api/gui/signals": {
+        if (state.person === "tenant") return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
+        const org = picked(params.get("org"));
+        const signal = (id: string, severity: string, title: string) => ({
+          id: `metering.offline:${id}`,
+          source: "metering.offline",
+          kind: "alarm",
+          severity,
+          title,
+          href: `/microgrids/${MICROGRID_A}`,
+          at: "2026-11-28T08:00:00.000Z",
+        });
+        return json({
+          type: "signals",
+          org: org.id,
+          count: state.signalCount,
+          attention: 2,
+          top: [signal("1", "critical", "Meter M-12 has not reported for 6 hours"), signal("2", "warn", "Battery below 20%")],
+          checked: ["metering.offline"],
+          unchecked: ["billing.overdue"],
+        });
+      }
+      case "/api/gui/search": {
+        if (state.person === "tenant") return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
+        const q = (params.get("q") ?? "").trim();
+        const prefix = params.get("prefix");
+        if ((prefix !== "@" && prefix !== "#") || q.length < 2 || q.length > 64) {
+          return hostRefusal(400, "gui_bad_request", "Search for 2 to 64 characters after @ or #.");
+        }
+        const org = picked(params.get("org"));
+        const hits = placesOf(org.id).filter((p) => String(p.label).toLowerCase().includes(q.toLowerCase()));
+        return json(prefix === "@" ? hits.map(({ kind, id, label, href }) => ({ kind, id, label, href })) : []);
+      }
+      default:
+        return null;
+    }
+  }
 
   /** What the browser half does with the address the CLI opened: the code page's string for it. */
   function approve(address: URL = state.opened[state.opened.length - 1]): string {
