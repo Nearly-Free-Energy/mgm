@@ -104,7 +104,7 @@ export const HOST_CODES = {
   },
   gui_no_access: {
     status: [403],
-    meaning: "The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin.",
+    meaning: "The person holds no role, or holds none the answer needs.",
   },
   gui_not_found: {
     status: [404],

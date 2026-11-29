@@ -683,8 +683,8 @@ installation scope instead (`userInInstallation`, the kind's
 `heldByInstallation`), so the user actions reach them through the host as
 they do on the Users page. A person the caller cannot see and a person
 whose rows are all tenant rows resolve to nothing, so the host answers 404
-for them, and so does it for anyone but a super admin who names a person
-no organization holds.
+for them. It also answers 404 to anyone but a super admin who names a
+person no organization holds.
 
 The installation scope is where the host prepares an action no
 organization holds (#324, ADR-006 decision 12). An action declares

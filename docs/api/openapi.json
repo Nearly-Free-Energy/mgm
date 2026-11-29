@@ -3143,7 +3143,7 @@
           "gui-host"
         ],
         "summary": "The actions the person may see, and whether each can be sent now",
-        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, `scope=installation`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\n`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, `scope=installation`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\n`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
         "parameters": [
           {
             "name": "org",
@@ -3229,7 +3229,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin.",
+            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or holds none the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3364,7 +3364,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin.",
+            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or holds none the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3467,7 +3467,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_human_only`: The action is human-only, and it was asked for as a proposal (with `provenance`).\n- `gui_no_access`: The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin.",
+            "description": "- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_human_only`: The action is human-only, and it was asked for as a proposal (with `provenance`).\n- `gui_no_access`: The person holds no role, or holds none the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3652,7 +3652,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin.",
+            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or holds none the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3733,7 +3733,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin.",
+            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or holds none the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3841,7 +3841,7 @@
             ]
           },
           "403": {
-            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
+            "description": "- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_no_access`: The person holds no role, or holds none the answer needs.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13052,7 +13052,7 @@
       "status": [
         403
       ],
-      "meaning": "The person holds no role, reaches no organization the answer needs, or asks for the installation's actions without being a super admin."
+      "meaning": "The person holds no role, or holds none the answer needs."
     },
     {
       "code": "gui_not_found",

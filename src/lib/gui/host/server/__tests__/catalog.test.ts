@@ -529,10 +529,15 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
     expect(heldByInstallation).not.toHaveBeenCalled();
   });
 
-  it("never asks an org manager whether the installation holds a person, and answers 404", async () => {
+  it("never asks an org manager or a tenant-only person whether the installation holds a person, and answers 404", async () => {
     roles = [managerOf(ORG_A)];
     expect(await catalog({ entities: [{ kind: "org.user", id: SUPER_ID }] })).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
     expect(heldByInstallation).not.toHaveBeenCalled();
+    organizationOf.mockClear();
+    roles = [tenantOf(HOUSE)];
+    expect(await catalog({ entities: [{ kind: "org.user", id: SUPER_ID }] })).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(heldByInstallation).not.toHaveBeenCalled();
+    expect(organizationOf).not.toHaveBeenCalled();
   });
 });
 
