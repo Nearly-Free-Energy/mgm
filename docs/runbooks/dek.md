@@ -220,7 +220,11 @@ comes back:
     SELECT vault.create_secret('<PAYMENTS_WORKER_SECRET>', 'payments_worker_secret');
     ```
 
-  Then run **Test connection** on one microgrid and one payment account.
+  Then run **Test connection** on one microgrid, and **Save and test
+  changes** with the secret blank on one payment account. With nothing
+  changed, that save contacts no provider. It only decrypts the saved
+  secret: a key that cannot decrypt it answers "Could not retrieve the
+  existing secret".
 - **Vault secret lost but the plaintext is in the password manager:**
   recreate it with the same value, from a psql session connected as
   `postgres`; paste the key at the prompt, as in step 2 of "Create the key":
