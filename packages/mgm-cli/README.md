@@ -8,8 +8,9 @@ assistant bridge `mgm mcp` (#301). `mgm do` (#299) builds on them.
 **Not released yet.** An installation answers the routes `mgm` needs
 (`/api/auth/discovery`, `/api/auth/logout`, `/api/gui/manifest`,
 `/api/gui/catalog`, `/api/gui/agent/places` and the consent and code pages)
-only from the release that ships the CLI (#300). Until then `mgm login` says the installation does
-not offer sign-in from the terminal, and `places`, `actions` and `search`
+only from the release that ships the CLI (#300). Until then `mgm login`
+says the installation does not offer sign-in from the terminal, and
+`places`, `actions`, `search` and the bridge's `places` and `catalog` tools
 report the installation's 404 for those routes.
 
 ## Running it
