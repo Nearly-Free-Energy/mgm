@@ -417,10 +417,11 @@ describe("tenant views and the tenant audience", () => {
 });
 
 describe("assistant reading", () => {
-  /** METERING_SURFACE without site-day's mark, which each case sets or leaves out itself. */
+  /** METERING_SURFACE without its two marks, which each case sets or leaves out itself. */
   const UNMARKED = (() => {
     const c = copy(METERING_SURFACE) as Draft;
     delete c.views[0].agent;
+    delete c.signals[0].agent;
     return c;
   })();
   /** UNMARKED with the mark on its one view, metering.site-day. */
@@ -447,8 +448,8 @@ describe("assistant reading", () => {
 
   // ADR-007 decision 8: A1's pull requests add the first entries, one each,
   // with the mark. Each of them changes this.
-  it("lists metering.site-day and nothing else", () => {
-    expect(ASSISTANT_READS.map((r) => `${r.kind} ${r.id}`)).toEqual(["view metering.site-day"]);
+  it("lists metering.site-day and metering.connection and nothing else", () => {
+    expect(ASSISTANT_READS.map((r) => `${r.kind} ${r.id}`)).toEqual(["view metering.site-day", "watcher metering.connection"]);
   });
 
   describe("metering.site-day's entry", () => {
@@ -478,8 +479,37 @@ describe("assistant reading", () => {
     });
 
     it("refuses the real contribution without its entry", () => {
-      const error = refusal(() => {}, CATALOG, METERING_SURFACE, []);
+      const error = refusal(() => {}, CATALOG, METERING_SURFACE, CONNECTION);
       expect(error.issues).toEqual([issue(["views", 0, "agent"], unlisted("views", "metering.site-day"))]);
+    });
+  });
+
+  describe("metering.connection's entry", () => {
+    const listed = ASSISTANT_READS.find((r) => r.id === "metering.connection");
+
+    it("is the real contribution's, which registers with the real list", () => {
+      expect(METERING_SURFACE.signals?.[0]).toMatchObject({ id: "metering.connection", agent: "read" });
+      expect(() => parseContribution(METERING_SURFACE, CATALOG)).not.toThrow();
+    });
+
+    it("pins the id and nothing else: a signal's fields are the contract's", () => {
+      expect(listed).toEqual({ kind: "watcher", id: "metering.connection" });
+    });
+
+    it("refuses the real contribution without its entry", () => {
+      const error = refusal(() => {}, CATALOG, METERING_SURFACE, SITE_DAY);
+      expect(error.issues).toEqual([issue(["signals", 0, "agent"], unlisted("watchers", "metering.connection"))]);
+    });
+
+    it("refuses the mark on the watcher once its id differs from the entry's", () => {
+      const error = refusal((c) => (c.signals[0].id = "metering.connection-state"), CATALOG, METERING_SURFACE, ASSISTANT_READS);
+      expect(error.issues).toEqual([issue(["signals", 0, "agent"], unlisted("watchers", "metering.connection-state"))]);
+    });
+
+    it("lists no other metering watcher: the edge status watcher stays unmarked", () => {
+      expect(METERING_SURFACE.signals?.find((s) => s.id === "metering.edge-status")).not.toHaveProperty("agent");
+      const error = refusal((c) => (c.signals[1].agent = "read"), CATALOG, METERING_SURFACE, ASSISTANT_READS);
+      expect(error.issues).toEqual([issue(["signals", 1, "agent"], unlisted("watchers", "metering.edge-status"))]);
     });
   });
 
@@ -724,7 +754,7 @@ describe("assistant reading", () => {
     });
 
     it("refuses the mark on a watcher that is not on the list", () => {
-      const error = refusal(watched, CATALOG, UNMARKED);
+      const error = refusal(watched, CATALOG, UNMARKED, []);
       expect(error.issues).toEqual([issue(["signals", 0, "agent"], unlisted("watchers", "metering.connection"))]);
     });
 

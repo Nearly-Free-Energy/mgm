@@ -13,6 +13,11 @@
  * tenant name. The houses' evening figure, read through the tenant's meter
  * link, must still be there.
  *
+ * The organization's signals are read the same way for the watcher
+ * `metering.connection` (A1-3): a microgrid whose last check failed carries
+ * canary text in the stored error, the backend's address and user name and
+ * its own address, and none of it may reach the answer.
+ *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -42,6 +47,8 @@ import { BROWSER } from "@/lib/runtime/caller";
 const ORG = "e7ad0000-0000-4000-8000-000000000001";
 const COMMUNITY = "e7ad0000-0000-4000-8001-000000000001";
 const MICROGRID = "e7ad0000-0000-4000-8002-000000000001";
+const FAILING = "e7ad0000-0000-4000-8002-000000000002";
+const HEALTHY = "e7ad0000-0000-4000-8002-000000000003";
 const EDGE = "e7ad0000-0000-4000-8003-000000000001";
 const HOUSE_METER = "e7ad0000-0000-4000-8004-000000000001";
 const TENANT = "e7ad0000-0000-4000-8005-000000000001";
@@ -50,6 +57,10 @@ const EMAIL = "assistant-read-manager@test.local";
 const COUNTRY = "CANARY-COUNTRY-7f20";
 const DEVICE = "CANARY-DEVICE-7f20";
 const TENANT_NAME = "CANARY-TENANT-7f20";
+const CHECK_ERROR = "CANARY-CHECK-ERROR-7f20 401 Unauthorized";
+const BACKEND_HOST = "CANARY-BACKEND-7f20.invalid";
+const BACKEND_USER = "CANARY-BACKEND-USER-7f20";
+const STALE_ERROR = "CANARY-STALE-ERROR-7f20";
 
 beforeAll(async () => {
   if (shouldSkip()) return;
@@ -65,6 +76,41 @@ beforeAll(async () => {
     [
       "microgrids",
       { id: MICROGRID, community_id: COMMUNITY, name: "Synthetic site", currency: "UGX", timezone: "UTC", address_country: COUNTRY, lat: 0.3, lng: 32.6 },
+    ],
+    // A backend whose last check failed, with the stored error text and the backend's address and user name,
+    // and one whose last check passed but whose row still holds an older error text.
+    [
+      "microgrids",
+      {
+        id: FAILING,
+        community_id: COMMUNITY,
+        name: "Failing site",
+        currency: "UGX",
+        timezone: "Africa/Kampala",
+        address_line1: COUNTRY,
+        address_country: COUNTRY,
+        ems_type: "direct_url",
+        ems_backend_url: `https://${BACKEND_HOST}/rest`,
+        ems_basic_auth_username: BACKEND_USER,
+        ems_last_discover_status: "auth_failed",
+        ems_last_discover_at: "2026-11-18T06:15:00Z",
+        ems_last_discover_error: CHECK_ERROR,
+      },
+    ],
+    [
+      "microgrids",
+      {
+        id: HEALTHY,
+        community_id: COMMUNITY,
+        name: "Healthy site",
+        currency: "UGX",
+        timezone: "Africa/Kampala",
+        ems_type: "direct_url",
+        ems_backend_url: `https://${BACKEND_HOST}/rest`,
+        ems_last_discover_status: "success",
+        ems_last_discover_at: "2026-11-18T06:15:00Z",
+        ems_last_discover_error: STALE_ERROR,
+      },
     ],
     ["edges", { id: EDGE, microgrid_id: MICROGRID, name: "Synthetic edge", openems_edge_id: `SYNTHETIC-EDGE-${MICROGRID}` }],
     ["devices", { edge_id: EDGE, name: `${DEVICE}-battery`, device_type: "battery", openems_component_id: "ess0" }],
@@ -118,5 +164,44 @@ describe.skipIf(shouldSkip())("readForAssistant: metering.site-day against a dat
     expect(json).not.toContain(COUNTRY);
     expect(json).not.toContain("Billing timezone is still UTC");
     expect(json).not.toContain("metering.set-timezone");
+  });
+});
+
+describe.skipIf(shouldSkip())("readForAssistant: metering.connection against a database", () => {
+  async function signals() {
+    const client = manager!.client;
+    const host = hostContext(await getCurrentUserAccess(client), new Headers({ "accept-language": "en-GB" }), {
+      newClient: async () => client,
+      makeFmt: (locale) => createFmt({ locale }),
+      caller: BROWSER,
+    });
+    if (!host.ok) throw new Error(`[assistant-read.db] context refused: ${host.code}`);
+    return readForAssistant(host.ctx, { type: "signals", org: ORG });
+  }
+
+  it("serves the failed check with fixed copy and the check's time, and no stored error text, backend address, user name or address", async () => {
+    const out = await signals();
+    if (!out.ok) throw new Error(`[assistant-read.db] refused: ${out.code}`);
+    // Only the listed watcher ran: the edge status watcher is not marked.
+    expect(out.value).toMatchObject({ org: ORG, count: 1, checked: ["metering.connection"], unchecked: [], off: [] });
+    expect(out.value.top).toEqual([
+      {
+        id: `metering.connection:${FAILING}`,
+        source: "metering.connection",
+        kind: "alarm",
+        severity: "warn",
+        title: "Failing site: OpenEMS refused the saved sign-in",
+        facts: [createFmt({ locale: "en-GB" }).datetime("2026-11-18T06:15:00.000Z", "Africa/Kampala")],
+        entity: { kind: "microgrid", id: FAILING, label: "Failing site" },
+        href: `/microgrids/${FAILING}/setup/openems-backend`,
+        at: "2026-11-18T06:15:00.000Z",
+      },
+    ]);
+
+    // The healthy check's older error text and the microgrid with no backend are not read or reported.
+    const json = JSON.stringify(out);
+    for (const canary of [CHECK_ERROR, STALE_ERROR, BACKEND_HOST, BACKEND_USER, COUNTRY, "CANARY"]) expect(json).not.toContain(canary);
+    expect(json).not.toContain("Healthy site");
+    expect(json).not.toContain("Synthetic site");
   });
 });
