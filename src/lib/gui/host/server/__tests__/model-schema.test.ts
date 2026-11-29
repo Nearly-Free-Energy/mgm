@@ -8,6 +8,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type { z } from "zod";
 import type {
+  FileInput,
   ActionCatalog,
   ActionRef,
   ActionResult,
@@ -49,6 +50,8 @@ import {
   actionRefSchema,
   actionResultSchema,
   actionSpecSchema,
+  fileInputSchema,
+  MAX_FILE_INPUT_BYTES,
   availabilityCheckSchema,
   bodySchemas,
   catalogAvailabilitySchema,
@@ -108,6 +111,7 @@ describe("model schemas match the contract types", () => {
     expectTypeOf<Same<Out<typeof linkRefSchema>, LinkRef>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof actionRefSchema>, ActionRef>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof actionSpecSchema>, ActionSpec>>().toEqualTypeOf<true>();
+    expectTypeOf<Same<Out<typeof fileInputSchema>, FileInput>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof actionResultSchema>, ActionResult>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof entityRefSchema>, EntityRef>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof entityHitSchema>, EntityHit>>().toEqualTypeOf<true>();
@@ -464,6 +468,37 @@ describe("shell shapes", () => {
   });
 });
 
+describe("an action's file", () => {
+  const file: FileInput = { field: "file", label: "Logo image", accept: ["image/png", "image/svg+xml"], maxBytes: 2 * 1024 * 1024 };
+  const spec = { type: "spec", id: "billing.upload-invoice-logo", title: "Upload", confirm: "none", inputVersion: 1, input: { type: "object" } };
+
+  it("rides on an action spec and a catalog entry, and may be left out", () => {
+    expect(actionSpecSchema.parse({ ...spec, file })).toEqual({ ...spec, file });
+    expect(actionSpecSchema.safeParse(spec).success).toBe(true);
+  });
+
+  it("names a lower-case field, at least one media type each listed once, and a size a request can carry", () => {
+    expect(fileInputSchema.safeParse(file).success).toBe(true);
+    expect(fileInputSchema.safeParse({ ...file, maxBytes: MAX_FILE_INPUT_BYTES }).success).toBe(true);
+    for (const bad of [
+      { ...file, field: "Logo" },
+      { ...file, field: "" },
+      { ...file, label: "" },
+      { ...file, accept: [] },
+      { ...file, accept: ["image/png", "image/png"] },
+      { ...file, accept: ["png"] },
+      { ...file, accept: ["image/*"] },
+      { ...file, maxBytes: 0 },
+      { ...file, maxBytes: 1.5 },
+      { ...file, maxBytes: MAX_FILE_INPUT_BYTES + 1 },
+      { ...file, name: "logo.png" },
+    ]) {
+      expect(fileInputSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(actionSpecSchema.safeParse({ ...spec, file: { ...file, accept: [] } }).success).toBe(false);
+  });
+});
+
 describe("GUI metadata", () => {
   const meta: GuiMeta = {
     name: "probe",
@@ -522,6 +557,12 @@ describe("the action catalog", () => {
     delete unbound.params;
     expect(actionCatalogSchema.safeParse({ ...catalog, entities: [], actions: [unbound] }).success).toBe(true);
     expect(actionCatalogSchema.safeParse({ ...catalog, org: null, actions: [] }).success).toBe(true);
+  });
+
+  it("accepts an entry whose route takes a file", () => {
+    const file: FileInput = { field: "file", label: "Logo image", accept: ["image/png"], maxBytes: 1024 };
+    expect(catalogEntrySchema.parse({ ...entry, file })).toEqual({ ...entry, file });
+    expect(catalogEntrySchema.safeParse({ ...entry, file: { ...file, maxBytes: -1 } }).success).toBe(false);
   });
 
   it("refuses an extra key in an entry or its availability, and a check outside the six", () => {

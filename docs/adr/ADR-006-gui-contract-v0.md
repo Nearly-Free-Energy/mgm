@@ -115,6 +115,9 @@ read a stored credential, or to send data to another origin.
      shape an interface receives changed, so a patch was enough. It also
      covers `Signals.attention` (#230), an optional field added while the
      contract read 0.2.0.
+   - 0.2.2 added an action's optional `file` (decision 12) to
+     `ActionSpec` and `CatalogEntry`: a patch, since it adds an optional
+     field and changes no shape.
    - A1-5 on #133 moved the types that name React types to
      `contract-react.ts` (decision 1). No shape changed and interfaces are
      compiled in (decision 2), so `GUI_CONTRACT` stayed 0.2.1.
@@ -344,6 +347,30 @@ read a stored credential, or to send data to another origin.
    - The field informs a client and changes nothing the host does: the kit
      never sends a write on its own (decision 10), and the routes decide
      what each send writes.
+
+12. **An action that takes a file** (#310). An action may declare one
+   `file` (`FileInput`): the multipart field it goes in, a label, the media
+   types the route accepts and the largest size, at most 4 MiB, which is
+   under what Vercel lets a request body carry.
+   - The route takes `multipart/form-data` with the file alone. Registration
+     refuses a file on an action with any other field a person enters, a
+     bound body field, a DELETE, or a typed or ceremony step, whose
+     confirmation travels in a JSON body. `gui-surface.test.ts` (check 2)
+     holds the route to reading the declared field from its form data.
+   - Prepare and the catalog serve the declaration. Only the kit's form
+     takes a file: it shows a file picker and hands the file to the host,
+     and the host never gives such an action to a GUI's bespoke form.
+     Before it sends, the host checks that there is a file, of an accepted
+     type and no larger than the limit, and shows a refusal at the field.
+     The route checks the type and size again and stays the authority.
+   - Multipart rather than base64 in JSON: the routes that take files
+     already read multipart, a file is not inflated by a third, and
+     nothing reads it into a string.
+   - The OpenAPI document describes such a route's body as
+     `multipart/form-data`, with the field's media types and size.
+   - The first is `billing.upload-invoice-logo`. Each upload stores a new
+     object, so it is repeat `"unsafe"` and listed in `REPEAT_KEY_PENDING`
+     under #310.
 
 ## Consequences
 

@@ -316,6 +316,42 @@ describe("openApiDocument, on actions the registry does not hold yet", () => {
     expect(op.tags).toEqual(["payments"]);
   });
 
+  it("describes the multipart body of a route whose actions take a file, with no invalid_body", () => {
+    const file = { field: "file", label: "Logo image", accept: ["image/png", "image/svg+xml"], maxBytes: 2048 };
+    const doc = generate(action("billing.zz", { input: z.strictObject({}), confirm: "none", file }));
+    const op = operationOf(doc, "/api/billing-line-items/{lineItemId}/usage");
+    expect(op.requestBody).toEqual({
+      required: true,
+      description: "The route takes multipart/form-data, not JSON: the file in `file` and nothing else.",
+      content: {
+        "multipart/form-data": {
+          schema: {
+            type: "object",
+            properties: {
+              file: {
+                type: "string",
+                contentMediaType: "application/octet-stream",
+                description: "Logo image: image/png, image/svg+xml, at most 2048 bytes.",
+                "x-mgm-max-bytes": 2048,
+              },
+            },
+            required: ["file"],
+            additionalProperties: false,
+          },
+          encoding: { file: { contentType: "image/png, image/svg+xml" } },
+        },
+      },
+    });
+    // The route reads its form data, not parseJsonBody, so invalid_body is not its code.
+    expect(codesOf(op)).not.toContain("invalid_body");
+    expect(op["x-mgm-actions"]![0].file).toEqual(file);
+  });
+
+  it("refuses actions that share a route but not one file", () => {
+    const file = { field: "file", label: "Logo image", accept: ["image/png"], maxBytes: 2048 };
+    expect(() => generate(action("billing.zz-a", { file }), action("billing.zz-b"))).toThrow(/do not all take the same file/);
+  });
+
   it("marks a route this release does not serve, with middleware's plain-text 404", () => {
     const doc = generate(action("billing.zz", { path: "/api/zz-unreleased/[lineItemId]" }));
     const op = operationOf(doc, "/api/zz-unreleased/{lineItemId}");

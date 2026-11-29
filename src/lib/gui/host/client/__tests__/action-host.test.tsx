@@ -1470,3 +1470,72 @@ describe("ActionHost when what was confirmed changed", () => {
     expect(writes()).toHaveLength(1);
   });
 });
+
+describe("ActionHost with an action that takes a file", () => {
+  const LOGO = { field: "file", label: "Logo image", accept: ["image/png", "image/svg+xml"], maxBytes: 8 };
+  const UPLOAD = `/api/communities/${MG}/invoice-logo`;
+  const withFile = (confirm: PreparedAction["confirm"] = "none") => {
+    const base = prepared({ confirm, specConfirm: confirm, fields: false, method: "POST", path: UPLOAD, bound: {} });
+    return { ...base, spec: { ...base.spec, title: "Upload invoice logo", file: LOGO } } as PreparedAction;
+  };
+  const png = (bytes = 4, type = "image/png") => new File([new Uint8Array(bytes)], "logo.png", { type });
+  const picker = () => screen.findByLabelText(/Logo image/);
+  const pick = async (file: File) => fireEvent.change(await picker(), { target: { files: [file] } });
+
+  it("sends the picked file alone, as multipart/form-data, from the kit's form", async () => {
+    const { writes } = mount({ body: withFile() }, { body: { logo_storage_path: "x" } });
+    const done = act(ref());
+    const field = await picker();
+    expect(field.getAttribute("type")).toBe("file");
+    expect(field.getAttribute("accept")).toBe("image/png,image/svg+xml");
+    const file = png();
+    await pick(file);
+    fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));
+    await expect(done).resolves.toMatchObject({ ok: true });
+    expect(writes()).toHaveLength(1);
+    const [url, init] = writes()[0];
+    expect(url).toBe(UPLOAD);
+    expect(init).toMatchObject({ method: "POST", credentials: "same-origin", redirect: "error" });
+    // fetch writes the multipart content type with its boundary, so the host sets none.
+    expect(init!.headers).toEqual({});
+    const body = init!.body as FormData;
+    expect(body).toBeInstanceOf(FormData);
+    expect([...body.keys()]).toEqual(["file"]);
+    expect((body.get("file") as File).name).toBe("logo.png");
+  });
+
+  it("sends it from the one-step confirm too, and never through a bespoke form", async () => {
+    const { writes } = mount({ body: withFile("confirm") }, undefined, { forms });
+    const done = act(ref());
+    await pick(png());
+    expect(screen.queryByRole("button", { name: "Submit form" })).toBeNull();
+    fireEvent.click(await confirmButton("Upload invoice logo"));
+    await expect(done).resolves.toMatchObject({ ok: true });
+    expect((writes()[0][1]!.body as FormData).get("file")).toBeInstanceOf(File);
+  });
+
+  it.each([
+    ["no file", null, "Choose a file."],
+    ["a type the route does not accept", png(4, "text/plain"), "This type of file is not accepted. Choose one of: image/png, image/svg+xml."],
+    ["a file larger than the route accepts", png(9), "This file is too large. The largest accepted is 1 KB."],
+  ])("sends nothing for %s, and says so at the field", async (_name, file, message) => {
+    const { writes } = mount({ body: withFile() });
+    void act(ref());
+    await picker();
+    if (file) await pick(file);
+    fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));
+    await flush(async () => {});
+    expect(writes()).toHaveLength(0);
+    expect(screen.getByText(message)).toBeTruthy();
+    expect((await picker()).getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("shows the route's own refusal at the file field", async () => {
+    const { writes } = mount({ body: withFile() }, { status: 400, body: { error: "File too large. Maximum size is 2 MB." } });
+    void act(ref());
+    await pick(png());
+    fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));
+    expect(await screen.findByText("File too large. Maximum size is 2 MB.")).toBeTruthy();
+    expect(writes()).toHaveLength(1);
+  });
+});
