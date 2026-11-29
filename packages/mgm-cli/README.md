@@ -52,13 +52,13 @@ standard output. Prompts and progress always go to standard error.
 
 Without `--url`, every command uses the installation `mgm login` last signed
 in to (`login` needs `--url` the first time); `mgm login --agent` does not
-change it. With `--url`, every command
-finds the installation the same way: an address that redirects to the
-installation's own (see the token store below) leads to the same sign-in,
-whether or not `mgm login` was given that address. `open`, which sends no
-request, follows only the addresses `mgm login` was given, and leaves any
-other redirect to the browser. `mgm admin` is not a command: that name
-belongs to the installation tooling (#252).
+change it. With `--url`, every command finds the installation the same way:
+an address that redirects to the installation's own (see the token store
+below) leads to the same sign-in, whether or not `mgm login` was given that
+address. `open`, which sends no request, follows only the addresses
+`mgm login` was given, and leaves any other redirect to the browser.
+`mgm admin` is not a command: that name belongs to the installation tooling
+(#252).
 
 ### `mgm login`
 
@@ -379,10 +379,13 @@ mgm login --agent --url https://mgm.example.org
 This is the same pasted-code sign-in as `mgm login`, as the agent client
 that discovery lists. It is a flag on `mgm login`, not a step of `mgm mcp`,
 because the assistant runs `mgm mcp` with its standard input and output for
-the protocol, so there is no terminal there to paste a code into. Approve
-it only if you ran it yourself just now. The token goes in `agent.json`
-beside `operator.json`, with the same checks and its own lock, and
-`mgm whoami` names both files.
+the protocol, so there is no terminal there to paste a code into. Approve it
+only if you ran it yourself just now. The token goes in `agent.json` beside
+`operator.json`, with the same checks and its own lock, and `mgm whoami`
+names both files. Since `mgm login --agent` leaves the command line's
+current installation alone, `mgm whoami --agent --url <address>` shows the
+bridge's sign-in when the command line has never signed in; plain
+`mgm whoami` then has no installation to ask about.
 
 The bridge never reads or sends the command line's token. When it has no
 sign-in of its own, every tool answers an error that says to run
@@ -426,13 +429,12 @@ What the bridge reads goes to your assistant and on to its model provider.
 MGM sends nothing for an organization unless an organization manager has
 turned the assistant on for it (Settings, Plugins); it is off by default.
 
-That switch holds at MGM's routes, not at the database, and the bridge
-does not check it again: an agent token reads through the database API
-whatever the switch says, which is no more than you could already read
-(ADR-008, Consequences). An
-installation that wants no assistant at all removes the agent client from
-MGM's table of clients; `mgm login --agent` then says the installation
-lists no app for the assistant bridge.
+That switch holds at MGM's routes and at the bridge, which reads only
+through them, not at the database: an agent token reads through the database
+API whatever the switch says, which is no more than you could already read
+(ADR-008, Consequences). An installation that wants no assistant at all
+removes the agent client from MGM's table of clients; `mgm login --agent`
+then says the installation lists no app for the assistant bridge.
 
 ## Errors
 
