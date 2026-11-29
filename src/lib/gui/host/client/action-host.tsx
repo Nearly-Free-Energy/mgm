@@ -107,6 +107,8 @@ type Failure = ActionResult & { ok: false };
 const refusal = (code: string, message: string): Failure => ({ type: "result", ok: false, status: 0, code, message });
 const CANCELLED = refusal("cancelled", "Cancelled.");
 const BUSY = refusal("busy", "Another action is still open.");
+/** A prepare answer that says "prepared" but cannot be read; the code is invoke's for an action it cannot send. */
+const UNREADABLE = refusal("gui_bad_action", "This action could not be prepared.");
 
 /** One act() call, frozen when made; only `state` changes. */
 type Flow = Readonly<{
@@ -489,9 +491,22 @@ export function ActionHost({
         return prepared;
       }
       return new Promise<ActionResult>((resolve) => {
-        const current = flowOf(ref, prepared, forms, resolve);
-        const values = isObject(prepared.prefill) ? withoutKeys(prepared.prefill, current.writeOnly) : null;
-        flow.current = current;
+        let current: Flow;
+        let values: Json | null;
+        try {
+          current = flowOf(ref, prepared, forms, resolve);
+          values = isObject(prepared.prefill) ? withoutKeys(prepared.prefill, current.writeOnly) : null;
+          flow.current = current;
+        } catch (error) {
+          // A "prepared" answer the host cannot read (no spec, say): release
+          // the claim, or every later action answers busy until a reload,
+          // and resolve rather than throw, as the header promises. Everything
+          // up to holding the flow is inside; from then on the flow's own
+          // send and finish settle it.
+          console.error("[gui] prepared action could not be read", error);
+          claimed.current = false;
+          return resolve(UNREADABLE);
+        }
         if (!current.hasForm && !needsStep(current.level, activated)) {
           return void send(current, { kind: "gesture", values, activated });
         }
