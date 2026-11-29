@@ -391,21 +391,21 @@ the version a project runs with `curl <supabase-url>/auth/v1/health -H
   set `MGM_APP_URL=http://127.0.0.1:3000` in `.env.local` and open MGM at
   that address.
 - *Hosted:* leave the OAuth server off until the release you run includes
-  MGM's consent and code pages (#271, released with the CLI's archive, #300), the
-  resolver's check of client tokens (#272) and the CLI. That is the release
-  that first carries the CLI's archive; check the project by hand before
-  deploying it (`docs/releasing.md`). Before then no client can complete a sign-in, and a
-  server that is on adds the turn-it-off-first step to every later change of
-  the hook. Once they ship: in the dashboard's Authentication settings for
-  the OAuth server, turn it on, set the authorization path to
-  `/oauth/consent`, and leave dynamic client registration off. Leave the
-  authorization lifetime at its default of 10 minutes: the hook counts an
-  approval record for 10 minutes, and a different lifetime needs a
-  migration that changes the hook to match. The project's Site URL must be
-  MGM's address (`MGM_APP_URL`). These dashboard steps have not yet been
-  checked against a hosted project (ADR-008, Consequences), so read each
-  setting back after saving. Supabase recommends an asymmetric signing key
-  (ES256) for the OAuth server.
+  MGM's consent and code pages (#271, released with the CLI's archive,
+  #300), the resolver's check of client tokens (#272) and the CLI. That is
+  the release that first carries the CLI's archive; check the project by
+  hand before deploying it (`docs/releasing.md`). Before then no client can
+  complete a sign-in, and a server that is on adds the turn-it-off-first
+  step to every later change of the hook. Once they ship: in the dashboard's
+  Authentication settings for the OAuth server, turn it on, set the
+  authorization path to `/oauth/consent`, and leave dynamic client
+  registration off. Leave the authorization lifetime at its default of 10
+  minutes: the hook counts an approval record for 10 minutes, and a
+  different lifetime needs a migration that changes the hook to match. The
+  project's Site URL must be MGM's address (`MGM_APP_URL`). These dashboard
+  steps have not yet been checked against a hosted project (ADR-008,
+  Consequences), so read each setting back after saving. Supabase recommends
+  an asymmetric signing key (ES256) for the OAuth server.
 - *Docker mode:* the OAuth server stays off, so no client can sign in.
 
 If the access-token hook is not on, or the migrations up to
