@@ -963,6 +963,14 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
    * The changed:false answer tells a manager that a secret they typed equals
    * the saved one (or another optional account's with the same key); the
    * secrets are long and random, and a manager can already replace them.
+   *
+   * For a new account the check is a read before the create, with no lock
+   * and no repeat key, so it covers a repeat sent after the first answered
+   * (repeat.db.test.ts), not two identical sends at the same moment: both
+   * find no account, both test with Pesapal, and both make one. The page
+   * disables its button while a save runs. Wrong once routes take a repeat
+   * key (RFC #259 decision 9) or account creation is serialized in the
+   * database; then say how a concurrent repeat is answered.
    */
   async saveMerchantAccount(input: SaveMerchantAccountInput) {
     const inactive = this.ensureActive();

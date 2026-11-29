@@ -59,9 +59,20 @@ describe("payments.clear-community-account's step", () => {
     expect(out.ok && out.model.facts[1]).toEqual({ label: "Account it uses now", value: fmt.text("None (checkout is refused)") });
   });
 
+  it("says there is nothing to clear for a community with no override, as the route answers 200 writing nothing", async () => {
+    const out = await prepare({ communities: named });
+    expect(out).toMatchObject({
+      ok: true,
+      model: {
+        statement: "Kasenge already uses the organization's default merchant account. Confirming changes nothing.",
+        warnings: [],
+        typed: "Kasenge",
+      },
+    });
+  });
+
   it.each<[string, Record<string, Answer>, number]>([
     ["a community the person cannot see", { communities: { data: null, error: null } }, 404],
-    ["a community with no override", { communities: named }, 404],
     ["a community with no name to type", { communities: { data: { id: COMMUNITY, name: " " }, error: null }, community_payment_overrides: { data: { merchant_account_id: null }, error: null } }, 409],
     ["a failed read", { communities: { data: null, error: { message: "boom" } } }, 503],
   ])("refuses %s", async (_label, answers, status) => {

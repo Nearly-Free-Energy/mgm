@@ -13,6 +13,12 @@ import "server-only";
  * the step's name (`required` in src/lib/gui/host/client/action-host.tsx),
  * and the route compares names ignoring spacing (typedNameMatches). If the
  * host's comparison changes, revisit.
+ *
+ * A community with no override gets a step too, saying there is nothing to
+ * clear, because the route answers 200 and writes nothing then (the
+ * action's repeat case): a client that prepares again after a clear, or
+ * races another manager, is not refused where the route would succeed.
+ * Wrong once the route refuses a clear with no override; then refuse here too.
  */
 import type { Ceremony } from "@/lib/gui/contract";
 import type { Loaded, SurfaceRequest } from "@/lib/gui/surface";
@@ -41,7 +47,20 @@ export async function prepareClearCommunityAccount(req: SurfaceRequest, input: I
   const name = community.data.name?.trim() || null;
   if (name === null) return { ok: false, status: 409, message: "Unnamed entity cannot be typed-to-confirm." };
   if (!override.data) {
-    return { ok: false, status: 404, message: "This community already uses the organization's default payment account." };
+    return {
+      ok: true,
+      model: {
+        type: "ceremony",
+        statement: `${name} already uses the organization's default merchant account. Confirming changes nothing.`,
+        facts: [
+          { label: "Community", value: req.fmt.text(name) },
+          { label: "Account it uses now", value: req.fmt.text("The organization's default") },
+        ],
+        warnings: [],
+        acknowledgements: [],
+        typed: name,
+      },
+    };
   }
   let account = "None (checkout is refused)";
   if (override.data.merchant_account_id) {

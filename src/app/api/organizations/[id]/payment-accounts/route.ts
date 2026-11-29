@@ -16,7 +16,7 @@
  * - A send that changes nothing the account holds asks Pesapal nothing and
  *   saves nothing: 200 with `changed: false`.
  * Answers 200 { status: "success", message, accountId, changed }, else
- * { error, reason? } with the capability's status: 400, 403, 404 (no such
+ * { error, reason?, field? } with the capability's status: 400, 403, 404 (no such
  * account in the organization), 409 (the account changed meanwhile), 500,
  * 503 (Pesapal refused the credentials or the notification URL, with the
  * active configuration kept).
@@ -87,7 +87,10 @@ export async function POST(
   try {
     const saved = await composed.data.payments.saveMerchantAccount(parsed.data);
     if (!saved.ok) {
-      return NextResponse.json({ error: saved.message, reason: saved.code }, { status: saved.status });
+      return NextResponse.json(
+        { error: saved.message, reason: saved.code, ...(saved.field ? { field: saved.field } : {}) },
+        { status: saved.status }
+      );
     }
     return NextResponse.json({
       status: "success",

@@ -17,6 +17,7 @@
  *     naming the community to type. Nothing is cleared.
  *   - a name that is not the community's, or none typed: 428
  *     `payments_override_name_mismatch`.
+ *   - a community with no name to type: 409 `payments_override_unnamed`.
  * The GUI host sends the name typed in its step, and the Payment accounts
  * page (MerchantSettings) the name its dialog asked for.
  *
@@ -72,7 +73,10 @@ async function writeOverride(
   try {
     const written = await composed.data.payments.setCommunityOverride(communityId, input);
     if (!written.ok) {
-      return NextResponse.json({ error: written.message, reason: written.code }, { status: written.status });
+      return NextResponse.json(
+        { error: written.message, reason: written.code, ...(written.field ? { field: written.field } : {}) },
+        { status: written.status }
+      );
     }
     return NextResponse.json({ status: "success" });
   } finally {
@@ -149,7 +153,10 @@ export async function DELETE(
   }
   const name = community.name?.trim();
   if (!name) {
-    return NextResponse.json({ error: "Unnamed entity cannot be typed-to-confirm." }, { status: 409 });
+    return NextResponse.json(
+      { error: "Unnamed entity cannot be typed-to-confirm.", code: "payments_override_unnamed" },
+      { status: 409 }
+    );
   }
   const { confirmation } = parsed.data;
   const typeTheName = `Type the community's name, ${name}, to clear its payment account.`;

@@ -107,6 +107,13 @@ describe("both writes refuse", () => {
     expect(await response.json()).toEqual({ error: "Merchant account not found for this organization.", reason: "payments_account_not_found" });
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
   });
+
+  it("passes on the field the capability names", async () => {
+    mocks.set.mockResolvedValue({ ok: false, status: 400, code: "payments_invalid_override", message: "merchantAccountId must be a UUID string or null.", field: "merchantAccountId" });
+    const response = await put({ merchantAccountId: account });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "merchantAccountId must be a UUID string or null.", reason: "payments_invalid_override", field: "merchantAccountId" });
+  });
 });
 
 describe("PUT", () => {
@@ -168,6 +175,7 @@ describe("DELETE asks for the community's name typed", () => {
     mocks.community.mockResolvedValue({ data: { id: community, org_id: org, name: "  " }, error: null });
     const response = await del(typed(""));
     expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Unnamed entity cannot be typed-to-confirm.", code: "payments_override_unnamed" });
     expect(mocks.set).not.toHaveBeenCalled();
   });
 

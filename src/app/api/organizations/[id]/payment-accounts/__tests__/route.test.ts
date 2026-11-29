@@ -4,6 +4,20 @@
  * What the capability does with the body (a kept secret, a failed test
  * keeping the active configuration, the version the save names, a send
  * that changes nothing) is in src/lib/payments/__tests__/capability-configuration.test.ts.
+ *
+ * Where the cases this file held before the capability did the work are now:
+ *   - a tested candidate saved naming the version it read, and a failed
+ *     test keeping the active configuration: capability-configuration.test.ts
+ *     ("saveMerchantAccount saves" and "refuses").
+ *   - new override accounts kept separate from the default: there, "a new
+ *     account beside the default, never the default itself".
+ *   - a concurrent account edit: 409 there, and passed on here.
+ *   - another organization refused before any provider: here.
+ *   - a kept secret sent only to the provider's test: there. A provider
+ *     address in the body was ignored before; the strict body schema now
+ *     refuses it (400), as it refuses any unknown key. The Payment accounts
+ *     page sends none.
+ *   - an explicit environment required: here, before authorization.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -94,6 +108,12 @@ describe("POST /api/organizations/[id]/payment-accounts refuses", () => {
     expect(response.status).toBe(status);
     expect(await response.json()).toEqual({ error: message, reason: code });
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on the field the capability names", async () => {
+    mocks.save.mockResolvedValue({ ok: false, status: 400, code: "payments_secret_required", message: "A consumer secret is required for the first configuration.", field: "consumerSecret" });
+    const response = await invoke({ consumerKey: "key", sandbox: true });
+    expect(await response.json()).toEqual({ error: "A consumer secret is required for the first configuration.", reason: "payments_secret_required", field: "consumerSecret" });
   });
 });
 
