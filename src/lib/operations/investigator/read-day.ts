@@ -74,7 +74,7 @@ export function analyseRead(id: string, s: SiteDayEvidenceRead): Analysis {
       "meter_backwards",
       capList(backwards.map((device) => cite(id, "meter_outcomes", device)), cite(id, "meter_outcomes"), FINDING_MAX_CITES)
     );
-    hypotheses.push(counterReset(id, backwards));
+    hypotheses.push(counterReset(id, s, backwards));
   }
 
   if (items.timestamps.c === "fact" && items.timestamps.dropped > 0) {

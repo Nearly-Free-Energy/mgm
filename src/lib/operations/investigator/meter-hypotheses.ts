@@ -42,6 +42,14 @@ function searched(s: SiteDayEvidenceRead, reading: MeterReading | undefined, sid
  * meter: the whole site was silent or dark (§ 5, "Contradictory evidence").
  * A partly covered window does not: the meter was silent where the site was
  * not.
+ *
+ * A bin is covered when one range holds it whole, so each range covers the
+ * bins from the first it starts at or before to the last it ends at or
+ * after; the window is covered when those spans leave no bin out. The work
+ * is in the number of ranges, never in the window's width: the stored
+ * window and ranges are only bounded as numbers (evidence § 4), so a loop
+ * over bins would run as long as a stored width says. If the stored window
+ * is ever bounded by the day's bins, a loop would do; this stays correct.
  */
 function coveringGaps(id: string, s: SiteDayEvidenceRead, [first, last]: [number, number]): string[] {
   const res = s.window.res;
@@ -50,12 +58,33 @@ function coveringGaps(id: string, s: SiteDayEvidenceRead, [first, last]: [number
     return item?.c === "calculated" ? item.ranges.map((range, index) => ({ key, index, range })) : [];
   });
   if (last < first) return [];
-  for (let bin = first; bin <= last; bin += 1) {
-    const from = bin * res;
-    if (!gaps.some(({ range }) => range[0] <= from && from + res <= range[1])) return [];
+  const spans = gaps
+    .map(({ range }) => [Math.ceil(range[0] / res), Math.floor(range[1] / res) - 1] as const)
+    .filter(([from, to]) => from <= to)
+    .sort((a, b) => a[0] - b[0]);
+  let next = first;
+  for (const [from, to] of spans) {
+    if (from > next) break;
+    if (to >= next) next = to + 1;
+    if (next > last) break;
   }
+  if (next <= last) return [];
   const touching = gaps.filter(({ range }) => range[0] < (last + 1) * res && first * res < range[1]);
   return touching.map(({ key, index }) => cite(id, key, "ranges", index));
+}
+
+/**
+ * A citation of a meter's own readings, `side` of it when given; where the
+ * read holds no entry for the device (its outcome names one the readings do
+ * not, which the schema and the database check allow), the citation of its
+ * outcome, which exists, so a result never cites what is not there. If a
+ * snapshot is ever required to hold a reading entry for every outcome, this
+ * is the simple form again.
+ */
+function meterCite(id: string, s: SiteDayEvidenceRead, device: string, side?: Side): string {
+  const held = meterEntries<MeterReading>(s.items.meter_readings).some(([key]) => key === device);
+  if (!held) return cite(id, "meter_outcomes", device);
+  return side ? cite(id, "meter_readings", device, side) : cite(id, "meter_readings", device);
 }
 
 /**
@@ -77,7 +106,7 @@ export function commsLoss(id: string, s: SiteDayEvidenceRead, missing: readonly 
       .filter(([device, reading]) => reading[side] !== null && !missing.some((m) => m.device === device && m.side === side))
       .map(([device]) => cite(id, "meter_readings", device, side))
   );
-  const own = missing.map(({ device, side }) => cite(id, "meter_readings", device, side));
+  const own = missing.map(({ device, side }) => meterCite(id, s, device, side));
   const supports = others.length > 0 ? others : own;
 
   const against = new Set<string>();
@@ -98,11 +127,11 @@ export function commsLoss(id: string, s: SiteDayEvidenceRead, missing: readonly 
 }
 
 /** `meter_counter_reset_or_replaced`, supported by each such meter's readings; nothing in a snapshot contradicts it (evidence Q3). */
-export function counterReset(id: string, backwards: readonly string[]): HypothesisDraft {
+export function counterReset(id: string, s: SiteDayEvidenceRead, backwards: readonly string[]): HypothesisDraft {
   return {
     code: "meter_counter_reset_or_replaced",
     supports: capList(
-      backwards.map((device) => cite(id, "meter_readings", device)),
+      backwards.map((device) => meterCite(id, s, device)),
       cite(id, "meter_readings"),
       HYPOTHESIS_MAX_CITES
     ),

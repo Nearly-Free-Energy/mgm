@@ -17,7 +17,9 @@ import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import { CASES, type CaseId } from "@/lib/metering/__tests__/investigation-cases.pins";
 import { caseDeviceId } from "@/lib/metering/fixture/case-ids";
 import {
+  SITE_DAY_REFUSAL_CODES,
   SITE_DAY_REFUSAL_REASONS,
+  siteDayRefusal,
   type SiteDayEvidenceRead,
   type SiteDayEvidenceRefused,
   type SiteDayRefusalReason,
@@ -288,6 +290,13 @@ describe("citations", () => {
 // ── Rules and bounds the cases do not reach ──────────────────────────────
 
 type Meters = Record<string, unknown>;
+
+/** `no_data` as one range, with the `min` the schema holds it to. */
+function setGap(snapshot: SiteDayEvidenceRead, range: [number, number]): void {
+  if (snapshot.items.no_data?.c !== "calculated") throw new Error("this case has a no_data range");
+  snapshot.items.no_data.ranges = [range];
+  snapshot.items.no_data.min = range[1] - range[0];
+}
 const E = evidenceIdOf("C17");
 
 /** C17's read with `n` more meters, each with `outcome` and a start and end reading. */
@@ -350,11 +359,22 @@ describe("caps on citations", () => {
   });
 });
 
+/** A `from` the schema accepts for each refusal reason, found by asking § 6's own mapping. */
+function refusalFrom(reason: SiteDayRefusalReason): { status: number; code?: string } {
+  if (reason === "mixed_edges") return { status: 409, code: "METERING_CONFIGURATION" };
+  if (reason === "unknown_refusal") return { status: 500 };
+  for (const code of SITE_DAY_REFUSAL_CODES) {
+    const mapped = siteDayRefusal(500, code);
+    if (mapped.kind === "evidence" && mapped.reason === reason) return { status: 500, code };
+  }
+  throw new Error(`no refusal code maps to ${reason}`);
+}
+
 describe("the escalation rules the cases leave out", () => {
-  const refusal = (reason: SiteDayRefusalReason): EvidenceRecord => {
+  const refusal = (reason: SiteDayRefusalReason, id: CaseId = "C12"): EvidenceRecord => {
     const snapshot = clone(cases.C12.snapshot) as SiteDayEvidenceRefused;
-    snapshot.items.read.reason = reason;
-    return { id: evidenceIdOf("C12"), snapshot };
+    snapshot.items.read = { ...snapshot.items.read, reason, from: refusalFrom(reason) };
+    return { id: evidenceIdOf(id), snapshot };
   };
   const roleOf = (reason: SiteDayRefusalReason) => investigate([refusal(reason)]).escalateTo;
 
@@ -382,10 +402,28 @@ describe("the escalation rules the cases leave out", () => {
     }
   });
 
-  it("R6 outranks R4 and R5, which outrank R1 to R3, when refusals and meters disagree", () => {
+  it("R6 outranks R5", () => {
     const maintainer = refusal("internal_error");
-    const vendor = { ...refusal("provider_invalid_data"), id: evidenceIdOf("C13") };
+    const vendor = refusal("provider_invalid_data", "C13");
     expect(investigate([vendor, maintainer]).escalateTo).toBe("mgm_maintainer");
+  });
+
+  it("R6 outranks R4: two refused records, unreadable timestamps and a defect, go to the maintainer", () => {
+    const result = investigate([refusal("provider_unreadable_timestamps"), refusal("internal_error", "C13")]);
+    expect(result.findings.map((f) => f.cat).sort()).toEqual(["refusal", "unreadable_timestamps"]);
+    expect(result.escalateTo).toBe("mgm_maintainer");
+  });
+
+  it("R4 outranks R1 and R2: dropped timestamps beside a backwards or a missing meter go to the vendor, not the technician", () => {
+    for (const id of ["C17", "C15"] as const) {
+      const plain = resultOf(id);
+      expect(plain.escalateTo, `${id} without dropped timestamps`).toBe("field_technician");
+      const snapshot = clone(cases[id].snapshot) as SiteDayEvidenceRead;
+      snapshot.items.timestamps = { c: "fact", k: "timestamps", dropped: 3 };
+      const result = investigate([{ id: evidenceIdOf(id), snapshot }]);
+      expect(result.findings.map((f) => f.cat), id).toContain("unreadable_timestamps");
+      expect(result.escalateTo, id).toBe("ems_vendor");
+    }
   });
 
   it("R3's threshold is 120 minutes: 119 answers, 120 escalates", () => {
@@ -402,7 +440,7 @@ describe("the escalation rules the cases leave out", () => {
     const record = (range: [number, number]): EvidenceRecord => {
       const snapshot = clone(cases.C16.snapshot) as SiteDayEvidenceRead;
       if (snapshot.items.no_data?.c !== "calculated") throw new Error("C16 has a no_data range");
-      snapshot.items.no_data.ranges = [range];
+      setGap(snapshot, range);
       return { id: evidenceIdOf("C16"), snapshot };
     };
     // The end window is bins 281 to 287, minutes 1405 to 1440.
@@ -429,7 +467,7 @@ describe("a meter's end window is searched from the bin after its own start read
   const record = (gap: [number, number]): EvidenceRecord => {
     const snapshot = clone(cases.C16.snapshot) as SiteDayEvidenceRead;
     if (snapshot.items.no_data?.c !== "calculated") throw new Error("C16 has a no_data range");
-    snapshot.items.no_data.ranges = [gap];
+    setGap(snapshot, gap);
     const readings = snapshot.items.meter_readings as unknown as Record<string, { start: [number, number] | null }>;
     readings[caseDeviceId("0c", "11")].start = [285, 1000];
     return { id: evidenceIdOf("C16"), snapshot };
@@ -441,7 +479,7 @@ describe("a meter's end window is searched from the bin after its own start read
     // Without that start reading, the same gap covers no meter's whole window.
     const plain = clone(cases.C16.snapshot) as SiteDayEvidenceRead;
     if (plain.items.no_data?.c !== "calculated") throw new Error("C16 has a no_data range");
-    plain.items.no_data.ranges = [[1430, 1440]];
+    setGap(plain, [1430, 1440]);
     const [uncontested] = investigate([{ id: evidenceIdOf("C16"), snapshot: plain }]).hypotheses.filter(
       (h) => h.code === "meter_comms_loss"
     );

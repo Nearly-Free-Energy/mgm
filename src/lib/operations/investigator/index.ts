@@ -13,14 +13,28 @@
  * does not depend on the order they are given in. If an operation could hold
  * a second read, revisit: this takes the lowest id.
  *
+ * What it accepts. Each record's snapshot is parsed through
+ * `siteDayEvidenceSchema` first, as a stored snapshot is only
+ * `site-day-evidence/1` once it has been (evidence E7), and a record that
+ * does not parse, or whose id is not a uuid, throws `InvalidEvidenceError`
+ * naming the record and the first path that failed, never a `TypeError` from
+ * deep in a rule. A result must cite what is stored, so there is no result
+ * to write for evidence that is not a snapshot; a caller holding a
+ * `snapshot: null` (`getInvestigation`) fails the investigation instead. The
+ * parse also holds each device key to the uuid shape before it becomes a
+ * citation token. If the schema ever lets a snapshot through that a rule
+ * cannot read, the rules, not this parse, are what to fix.
+ *
  * Every citation points into a stored snapshot, built from the snapshot's
  * own keys and indexes, so each resolves; the result function checks it in
  * SQL (`result_citation_invalid`).
  */
-import type {
-  SiteDayEvidence,
-  SiteDayEvidenceRead,
-  SiteDayEvidenceRefused,
+import {
+  schemaDefect,
+  siteDayEvidenceSchema,
+  type SiteDayEvidence,
+  type SiteDayEvidenceRead,
+  type SiteDayEvidenceRefused,
 } from "@/lib/metering/site-day-evidence";
 import {
   RESULT_CATEGORIES,
@@ -37,12 +51,35 @@ import { analyseRefused } from "./refused-days";
 /** One stored evidence record: its id and its snapshot, parsed through `siteDayEvidenceSchema`. */
 export type EvidenceRecord = { id: string; snapshot: SiteDayEvidence };
 
+/** Thrown for a record that is not a stored `site-day-evidence/1` snapshot under a uuid id. */
+export class InvalidEvidenceError extends Error {
+  constructor(
+    readonly evidenceId: string,
+    readonly path: string
+  ) {
+    super(`evidence record ${evidenceId} is not a site-day-evidence/1 snapshot, at ${path}`);
+    this.name = "InvalidEvidenceError";
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The record with its snapshot parsed; a record that does not parse throws `InvalidEvidenceError`. */
+function parsed(record: EvidenceRecord): EvidenceRecord {
+  if (typeof record?.id !== "string" || !UUID.test(record.id)) {
+    throw new InvalidEvidenceError(String(record?.id), "id");
+  }
+  const result = siteDayEvidenceSchema.safeParse(record.snapshot);
+  if (!result.success) throw new InvalidEvidenceError(record.id, schemaDefect(result.error).path);
+  return { id: record.id, snapshot: result.data as SiteDayEvidence };
+}
+
 const isRefused = (record: EvidenceRecord): record is { id: string; snapshot: SiteDayEvidenceRefused } =>
   "read" in record.snapshot.items;
 
 export function investigate(records: readonly EvidenceRecord[]): SiteDayResult {
   if (records.length === 0) throw new RangeError("an investigation rests on evidence");
-  const sorted = [...records].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const sorted = records.map(parsed).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const read = sorted.find((record) => !isRefused(record));
   const used = read ? [read] : sorted;
