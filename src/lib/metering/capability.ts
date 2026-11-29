@@ -319,6 +319,7 @@ export class MeteringCapability implements MeteringCapabilityContract {
         message: string;
         reason: string;
       }
+    | Extract<MeteringResult<never>, { ok: false }>
   > {
     if (!UUID_RE.test(microgridId)) {
       return {
@@ -329,7 +330,22 @@ export class MeteringCapability implements MeteringCapabilityContract {
         reason: "invalid_microgrid",
       };
     }
-    const resolved = await this.repo.getMicrogridOrganization(microgridId);
+    // A read that threw is a 503, not a scope mismatch: only a microgrid
+    // that is not there, or is another organization's, is the person's
+    // refusal. evidence §6 stores a mismatch as `access_refused`, which ends
+    // an operation; if a read failure is ever answered as 403 again, a retry
+    // would have survived what that records.
+    let resolved: Awaited<ReturnType<MeteringRepository["getMicrogridOrganization"]>>;
+    try {
+      resolved = await this.repo.getMicrogridOrganization(microgridId);
+    } catch (error) {
+      return this.repositoryReadFailed(
+        error,
+        "microgrid organization",
+        "metering_microgrid_unavailable",
+        "This microgrid could not be looked up. Try again shortly."
+      );
+    }
     if (!resolved || resolved.orgId !== this.scope.organizationId) {
       return this.scopeMismatch();
     }
@@ -612,7 +628,17 @@ export class MeteringCapability implements MeteringCapabilityContract {
         message: "Invalid tenant id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getTenantOrganization(tenantId);
+    let resolved: Awaited<ReturnType<MeteringRepository["getTenantOrganization"]>>;
+    try {
+      resolved = await this.repo.getTenantOrganization(tenantId);
+    } catch (error) {
+      return this.repositoryReadFailed(
+        error,
+        "tenant organization",
+        "metering_tenant_unavailable",
+        "This tenant could not be looked up. Try again shortly."
+      );
+    }
     if (!resolved || resolved.orgId !== this.scope.organizationId) {
       return this.scopeMismatch();
     }
@@ -682,7 +708,17 @@ export class MeteringCapability implements MeteringCapabilityContract {
       };
     }
 
-    const resolved = await this.repo.getDeviceOrganization(deviceId);
+    let resolved: Awaited<ReturnType<MeteringRepository["getDeviceOrganization"]>>;
+    try {
+      resolved = await this.repo.getDeviceOrganization(deviceId);
+    } catch (error) {
+      return this.repositoryReadFailed(
+        error,
+        "device organization",
+        "metering_device_unavailable",
+        "This meter could not be looked up. Try again shortly."
+      );
+    }
     if (!resolved || resolved.orgId !== this.scope.organizationId) {
       return this.scopeMismatch();
     }
