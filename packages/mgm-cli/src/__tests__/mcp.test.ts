@@ -6,11 +6,14 @@
  * line's sign-in it asks for its own and sends nothing with the operator
  * token. Then the guard: the tools and their routes are pinned, and the
  * bridge's own imports. Last, the command itself, run by Node.js from its
- * sources, over real standard input and output.
+ * sources, over real standard input and output, against an address that
+ * does not answer and against the stand-in served over HTTP.
  */
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
@@ -19,7 +22,7 @@ import { AGENT_ROUTES } from "../../../../src/lib/runtime/agent-routes";
 import { run } from "../cli.ts";
 import { login } from "../commands.ts";
 import { McpServer, PROTOCOL_VERSIONS, REFUSAL_PREAMBLE, TOOLS, preamble, serveMcp } from "../mcp.ts";
-import { type Store, tokenFilePath } from "../store.ts";
+import { Store, tokenFilePath } from "../store.ts";
 import {
   AGENT_CLIENT_ID,
   CLIENT_ID,
@@ -587,6 +590,68 @@ describe("the command, run by Node.js from its sources", () => {
       expect(places.content[0].text).toContain("mgm login --agent --url http://127.0.0.1:9");
       expect(err).toContain("mgm mcp: the assistant bridge is serving MCP");
     } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("reads the stand-in installation over HTTP with the agent token, and answers a data block", async () => {
+    // The stand-in is a fetch handler, so a small HTTP server on this
+    // computer puts it at an address the spawned command can reach.
+    const server = createServer((req, res) => {
+      void (async () => {
+        const answer = await site.fetch(`${ORIGIN}${req.url ?? "/"}`, {
+          method: req.method,
+          headers: Object.entries(req.headers).flatMap(([k, v]) => (typeof v === "string" ? [[k, v] as [string, string]] : [])),
+          redirect: "manual",
+        });
+        res.writeHead(answer.status, Object.fromEntries(answer.headers));
+        res.end(await answer.text());
+      })().catch((error: unknown) => {
+        res.writeHead(500);
+        res.end(String(error));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const home = await mkdtemp(path.join(tmpdir(), "mgm-mcp-"));
+    try {
+      await signInBoth();
+      const agent = (await store.readToken(agentPath()))!;
+      const operator = (await store.readToken(operatorPath()))!;
+      const childStore = new Store(path.join(home, "mgm"), process.getuid?.());
+      await childStore.writeToken(tokenFilePath(childStore.base, local, "agent"), { ...agent, installation: local });
+      await childStore.writeToken(tokenFilePath(childStore.base, local, "operator"), { ...operator, installation: local });
+
+      const child = spawn(
+        process.execPath,
+        ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", path.join(__dirname, "../mgm.ts"), "mcp", "--url", local],
+        { env: { ...process.env, XDG_CONFIG_HOME: home }, stdio: ["pipe", "pipe", "pipe"] },
+      );
+      let out = "";
+      child.stdout.on("data", (chunk) => (out += chunk));
+      child.stderr.resume();
+      const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+      const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
+      send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+      send({ jsonrpc: "2.0", method: "notifications/initialized" });
+      send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "places", arguments: {} } });
+      child.stdin.end();
+      expect(await exited).toBe(0);
+
+      const messages = out
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Answer);
+      const places = messages.find((m) => m.id === 2)!.result;
+      expect(places.isError).toBeUndefined();
+      const { before, data } = block(places.content[0].text);
+      expect(before).toBe(`${preamble("places")}\n`);
+      expect(data).toMatchObject({ type: "agent-places", organizations: [{ id: ORG_A.id }, { id: ORG_B.id }] });
+      // Only the agent token was sent, to the agent listing.
+      expect(site.state.guiCalls.map((c) => [c.path, c.authorization])).toEqual([["/api/gui/agent/places", `Bearer ${agent.access_token}`]]);
+      expect(JSON.stringify(site.state.requests)).not.toContain(operator.access_token);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
       await rm(home, { recursive: true, force: true });
     }
   }, 60_000);
