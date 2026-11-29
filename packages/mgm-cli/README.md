@@ -7,7 +7,8 @@
 
 **Not released yet.** An installation answers the routes `mgm` needs
 (`/api/auth/discovery`, `/api/auth/logout`, `/api/gui/manifest` and the
-consent and code pages) only from the release that ships the CLI (#300).
+consent and code pages) only from the first release that carries the CLI's
+archive (#300).
 Until then `mgm login` says the installation does not offer sign-in from the
 terminal.
 
@@ -21,8 +22,29 @@ npm run mgm -- whoami
 npm run mgm -- logout
 ```
 
-Node.js runs the sources as they are (`src/mgm.ts`); the release archive
-(#300) bundles them. `mgm` has no runtime dependency.
+Node.js runs the sources as they are (`src/mgm.ts`). `mgm` has no runtime
+dependency. `npm run mgm -- --version` prints `0.0.0-dev` in a checkout.
+
+### From a release
+
+Each MGM release carries `mgm-cli-<version>.tgz`, an npm package with the
+release's version, built and attested by the Release workflow. Verify it and
+install it as `docs/releasing.md` says ("Install the command line"):
+
+```bash
+npm install -g ./mgm-cli-v0.0.N.tgz
+mgm --version
+```
+
+The archive holds JavaScript compiled from these sources, because Node.js
+does not strip types from files under `node_modules`. It carries no
+dependency and no native module (`docs/releasing.md`, "The command line's
+archive").
+
+**Upgrade only by installing a later verified archive.** MGM publishes
+`mgm-cli` to no package registry, so `npm update -g` or
+`npm install -g mgm-cli` would look the name up on the npm registry, where it
+may belong to someone else.
 
 Locally, the installation must be set up for clients that are not a browser
 (`docs/setup.md`, "Clients that are not a browser"): the OAuth server on, the
@@ -39,6 +61,7 @@ standard output. Prompts and progress always go to standard error.
 | `mgm login --url <address>` | Signs in to the installation you open at `<address>` | `--no-browser` prints the sign-in address without opening a browser |
 | `mgm whoami` | Says which installation and person this terminal is signed in as | `--url` picks the installation |
 | `mgm logout` | Ends this terminal's session and deletes its token file | `--url` picks the installation |
+| `mgm --version` | Prints this `mgm`'s version | |
 
 Without `--url`, `whoami` and `logout` use the installation `mgm login` last
 signed in to. With `--url`, every command finds the installation the same
