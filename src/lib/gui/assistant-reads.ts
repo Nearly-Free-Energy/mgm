@@ -157,4 +157,31 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
     ],
     withhold: { ext: ["timezoneNotice"] },
   },
+  /*
+   * The connection watcher (#133 A1-3), on ADR-007's first list: each
+   * microgrid of the organization whose last OpenEMS connection check
+   * failed. The entry pins only the id, so what was reviewed is what its
+   * signals carry, and the review is of the two files that write them
+   * (src/lib/metering/surface/connection-signals.ts and
+   * connection-signals-model.ts, which CODEOWNERS covers):
+   *
+   * - the title is the microgrid's name and one of four fixed sentences, one
+   *   per failing status; the entity label is the same name (decision 6
+   *   lets a microgrid's name reach a model);
+   * - the one fact is the check's time, which MGM recorded, in the
+   *   microgrid's IANA zone (an unsupported zone reads as UTC), and `at` is
+   *   that time or the microgrid's creation;
+   * - the href and ids come from the microgrid's id alone;
+   * - the stored error text (`ems_last_discover_error`), the backend's
+   *   address and user name and the microgrid's address are not selected,
+   *   so no signal can carry them. If the loader's select gains a column or
+   *   the copy gains a value from one, revisit this entry before it is
+   *   served.
+   *
+   * The mark serves only the in-process read interface: the host gives an
+   * agent client views and the catalog, never signals (agent.ts), so no
+   * condition of ADR-008 decisions 7 and 8 is tied to this entry. If an
+   * agent route is added that runs watchers, apply this list there.
+   */
+  { kind: "watcher", id: "metering.connection" },
 ];

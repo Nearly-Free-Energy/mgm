@@ -87,3 +87,5 @@
 /src/lib/metering/surface/site-day.ts   @tushabe @arindahills @dismasfriday
 /src/lib/metering/surface/site-day-model.ts @tushabe @arindahills @dismasfriday
 /src/lib/metering/surface/site-day-ext.ts @tushabe @arindahills @dismasfriday
+/src/lib/metering/surface/connection-signals.ts @tushabe @arindahills @dismasfriday
+/src/lib/metering/surface/connection-signals-model.ts @tushabe @arindahills @dismasfriday
