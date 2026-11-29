@@ -487,8 +487,10 @@ function clearBallast(): void {
 }
 
 /** Holds the budget lock in a transaction of its own for `seconds`, once it is held. */
+const BUDGET_LOCK_KEY = "hashtextextended('mgm.operation_evidence_budget', 0)";
+
 async function holdBudgetLock(seconds: number): Promise<{ done: Promise<void> }> {
-  const key = "hashtextextended('mgm.operation_evidence_budget', 0)";
+  const key = BUDGET_LOCK_KEY;
   const child = spawn("supabase", [
     "db",
     "query",
@@ -603,7 +605,7 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
         fn: "fn_operation_capture(uuid,uuid,operation_evidence_outcome,jsonb)",
         definer: true,
         owner: "postgres",
-        config: '{"search_path=public, pg_temp"}',
+        config: '{"search_path=public, pg_temp",lock_timeout=15s}',
         authenticated: true,
         anon: false,
         service_role: false,
@@ -1760,6 +1762,65 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     expect(await captureOrThrow(op, "read", everySnapshot())).toMatchObject({ disposition: "stored" });
   });
 
+  // A numeric keeps the scale it was written with, zero included, so `0e-16383`
+  // is eight characters of JSON that print as 16,385 and sit inside every
+  // magnitude bound. Eight thousand of them stay under the 1 MiB gate and,
+  // unrefused, print over 130 MB; they must be refused by scale, which is read
+  // without printing.
+  it("refuses a zero or a short number written with a huge scale, before anything is printed", async () => {
+    const op = await createOp();
+    const cases: [string, string][] = [
+      ["a zero with a large negative exponent", "0e-1000"],
+      ["a zero with the largest negative exponent", "0e-16383"],
+      ["a negative zero with the largest negative exponent", "-0e-16383"],
+      ["a zero written out with sixty zeros", `0.${"0".repeat(60)}`],
+      ["a one written with sixty trailing zeros", `1.${"0".repeat(60)}`],
+    ];
+    for (const [name, literal] of cases) {
+      const refused = refusedSnapshot(503, "METERING_UNAVAILABLE");
+      refused.items.read.pad = new Array(8000).fill("BOMB");
+      const json = JSON.stringify(refused).replaceAll('"BOMB"', literal);
+      expect(json.length, name).toBeLessThan(600_000);
+      const res = await postRaw(managerA, op, "refused", json);
+      expect(res.status, name).toBe(400);
+      expect(res.body, name).toMatchObject({ details: "evidence_shape_invalid", message: "evidence_shape_invalid: number_range" });
+    }
+    // In a series of the right length, as a param and as a window start.
+    for (const literal of ["0e-16383", "-0e-16383"]) {
+      const read = everySnapshot();
+      read.items.series.loadW = new Array(read.window.bins).fill("BOMB");
+      expect(
+        (await postRaw(managerA, op, "read", JSON.stringify(read).replaceAll('"BOMB"', literal))).body.message,
+      ).toBe("evidence_shape_invalid: number_range");
+      const param = everySnapshot();
+      param.params.gridMinV = "BOMB";
+      expect(
+        (await postRaw(managerA, op, "read", JSON.stringify(param).replaceAll('"BOMB"', literal))).body.message,
+      ).toBe("evidence_shape_invalid: number_range");
+    }
+    expect(countEvidence(op.id)).toBe(0);
+    expect(operationRow(op.id)).toMatchObject({ status: "running", failure_code: null });
+    expect(await captureOrThrow(op, "read", everySnapshot())).toMatchObject({ disposition: "stored" });
+  });
+
+  // The bound is not tighter than the magnitude's: 1e-30 written with all 17
+  // significant digits has scale 46, and the number a provider's double prints
+  // as at the bottom of the range must still be stored. One more digit of scale
+  // than the bound (49) is not.
+  it("stores a number at the bottom of the range with all its digits, and refuses one more digit of scale than the bound", async () => {
+    const op = await createOp();
+    const atBound = everySnapshot();
+    atBound.items.series.loadW[0] = "BOUND";
+    const stored = await postRaw(managerA, op, "read", JSON.stringify(atBound).replaceAll('"BOUND"', "1.2345678901234567e-30"));
+    expect(stored.status).toBe(200);
+    const over = await createOp();
+    const justOver = everySnapshot();
+    justOver.items.series.loadW[0] = "OVER";
+    const refused = await postRaw(managerA, over, "read", JSON.stringify(justOver).replaceAll('"OVER"', `1.${"0".repeat(48)}1`));
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toBe("evidence_shape_invalid: number_range");
+  });
+
   // The gate is on the argument's binary size, 1 MiB; an array of zeros is
   // twelve bytes each in it and two in the text.
   it("a document over the gate ends the operation as too large without being read, and one under it is read", async () => {
@@ -1898,15 +1959,35 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
   it("a capture waits for the budget lock held by another transaction, and then stores", async () => {
     const op = await createOp();
     const holder = await holdBudgetLock(8);
+    const capture = captureOrThrow(op, "refused", refusedSnapshot(503, "METERING_UNAVAILABLE"));
+    // Not the clock: the capture is in the lock's queue, an advisory request
+    // that is not granted, while the holder still has it. A capture that did
+    // not take the lock would never appear there, and the loop would give up.
     const started = Date.now();
-    const result = await captureOrThrow(op, "refused", refusedSnapshot(503, "METERING_UNAVAILABLE"));
-    const waited = Date.now() - started;
+    for (;;) {
+      const queue = ownerRows<{ waiting: number }>(
+        `SELECT count(*)::int AS waiting FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+            AND ((classid::bigint << 32) | objid::bigint) = ${BUDGET_LOCK_KEY}`,
+      );
+      if (queue[0]?.waiting === 1) break;
+      if (Date.now() - started > 15_000) throw new Error("the capture never queued on the budget lock");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const result = await capture;
     await holder.done;
     expect(result.disposition).toBe("stored");
-    // The holder sleeps eight seconds from when it took the lock and the
-    // test learns of it within a few; a capture that did not wait would
-    // answer in well under one second.
-    expect(waited).toBeGreaterThan(2000);
+  });
+
+  // One transaction that stalls holding the budget lock must not hold up every
+  // organization's captures for ever: the function carries its own limit. If
+  // the limit moves, header item 9 and CLAUDE.md say 15 seconds.
+  it("carries a lock timeout of 15 seconds", () => {
+    const rows = ownerRows<{ proconfig: string[] }>(
+      `SELECT proconfig FROM pg_proc
+        WHERE pronamespace = 'public'::regnamespace AND proname = 'fn_operation_capture'`,
+    );
+    expect(rows[0].proconfig).toEqual(expect.arrayContaining(["lock_timeout=15s"]));
   });
 
   it("two captures for the last room store one and end the other operation", async () => {

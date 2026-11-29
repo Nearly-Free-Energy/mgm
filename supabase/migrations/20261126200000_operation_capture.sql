@@ -112,14 +112,21 @@
 --     deeper than six levels below the snapshot (the deepest @1 holds is a
 --     no-data range's pointer, at six), and every key of 1 to 64 characters
 --     from letters, digits, `_` and `-`.
---     The numbers' range: every number lies within 1e30 of zero and, if it is
---     not zero, at least 1e-30 from it. jsonb keeps a number as a numeric and
+--     The numbers' range and scale: every number lies within 1e30 of zero
+--     and, if it is not zero, at least 1e-30 from it, and none has a scale
+--     (digits after the point) over 48. jsonb keeps a number as a numeric and
 --     prints it in full, so a request of a few kilobytes of numbers written
 --     with large exponents would otherwise come out as gigabytes of text
---     wherever the content is printed (the size count, item 8). With the
---     range, a number prints in about forty characters at most. A provider's
---     reading is nowhere near either end; if @1 comes to hold a value that
---     is, revisit the range and the gate together.
+--     wherever the content is printed (the size count, item 8). The range
+--     alone is not enough: a numeric keeps the display scale of its input,
+--     zero included, so `0e-16383` (8 characters) prints as 16,385 and is
+--     within every magnitude bound. The scale bound is read without printing
+--     (a number cast from jsonb to numeric, then scale()), and 48 is 1e-30
+--     written with 17 significant digits (46) plus margin, so every number
+--     a provider's double prints as is under it. With both, a number prints
+--     in about eighty characters at most. A provider's reading is nowhere
+--     near either end; if @1 comes to hold a value that is, revisit the
+--     range, the scale and the gate together.
 --     What it does not hold: the closed code lists (the `read` item's reason
 --     and `from.code`) and the arithmetic of a snapshot's ranges (`min`
 --     against the ranges, the number of deciding readings against them) are
@@ -192,7 +199,16 @@
 --     serialized by a transaction-level advisory lock on a fixed key, held to
 --     the end of the transaction, so concurrent captures cannot together
 --     pass the budget; A2-10's result function takes the same lock before
---     it counts, or it and a capture could. If a per-organization share
+--     it counts, or it and a capture could. LOCK ORDER, for every function
+--     that takes both: the operation's row (FOR UPDATE) first, the advisory
+--     lock second. A function that takes them the other way round deadlocks
+--     with a capture. The function sets lock_timeout to 15 seconds, so one
+--     stalled transaction holding the advisory lock refuses a waiting
+--     capture with 55P03 (lock_not_available, which a caller reads as
+--     try again) instead of holding up every organization's captures; the
+--     scan under the lock is short, so 15 seconds is far above what an
+--     healthy wait takes. If a capture's scan under the lock comes to take
+--     seconds, revisit the budget count and this timeout. If a per-organization share
 --     replaces the one budget (evidence Q5), this check and that lock change
 --     with it. The count is a scan of both tables: at the budget's scale (a
 --     few thousand rows) that is cheap; revisit if the bound is raised by
@@ -363,10 +379,21 @@ BEGIN
   -- number as a numeric and prints it in full, so a few bytes of `1e131000`
   -- come out as 131 KB (header item 6). A number is within 1e30 of zero and,
   -- when not zero, at least 1e-30 from it, which leaves no value a provider
-  -- reads out and bounds the text of every number to about forty characters.
+  -- reads out and bounds the text of every number to about eighty
+  -- characters, together with the scale below.
   IF jsonb_path_exists(
        _content,
        'strict $.** ? (@.type() == "number" && (@ > 1e30 || @ < -1e30 || (@ != 0 && @ > -1e-30 && @ < 1e-30)))') THEN
+    RETURN 'number_range';
+  END IF;
+  -- And the scale, zero included: a numeric prints every digit of the scale
+  -- it was written with, so `0e-16383` prints as 16,385 characters whatever
+  -- its magnitude. Cast to numeric, never to text, so the check prints
+  -- nothing (header item 6).
+  IF EXISTS (
+       SELECT 1
+         FROM jsonb_path_query(_content, 'strict $.** ? (@.type() == "number")') AS n(v)
+        WHERE scale(n.v::numeric) > 48) THEN
     RETURN 'number_range';
   END IF;
 
@@ -759,6 +786,7 @@ RETURNS public.operation_capture_result
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
+SET lock_timeout = '15s'
 AS $$
 DECLARE
   -- Evidence §8 (header items 8 and 9). 128 KiB per record, 40 MiB counted.
