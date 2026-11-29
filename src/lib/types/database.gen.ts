@@ -2222,6 +2222,10 @@ export type Database = {
         }
         Returns: string
       }
+      fn_operation_evidence_value_ok: {
+        Args: { _kind: string; _v: Json }
+        Returns: boolean
+      }
       fn_operation_transition: {
         Args: {
           _failure_code?: Database["public"]["Enums"]["operation_failure_code"]

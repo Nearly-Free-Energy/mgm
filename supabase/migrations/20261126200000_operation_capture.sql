@@ -5,7 +5,8 @@
 -- transition.
 --
 --  1. What this adds: fn_operation_capture, the shape check it calls
---     (fn_operation_evidence_shape_error), and two types for its answer
+--     (fn_operation_evidence_shape_error) with the value check that one calls
+--     (fn_operation_evidence_value_ok), and two types for its answer
 --     (operation_capture_disposition, operation_capture_result). No table,
 --     policy or privilege on a table changes: the policy shape, the grants
 --     and the guard triggers stay as 20261126190000 left them, so until A2-10
@@ -22,14 +23,19 @@
 --     read FOR UPDATE, so a capture serializes with every other capture and
 --     with a transition, E3); the plugin for the operation's organization;
 --     the attempt key (a repeat); the operation's state; the records the
---     operation already holds; the content's shape; the window; the size;
---     the budget. A caller without access gets operations_forbidden before
---     the plugin is asked, so it learns nothing about the organization.
---     After the access and plugin checks the order is the evidence
---     document's: the attempt-key lookup, then the state check and the rest
---     of E4, then the zone comparison (O2), then the size bound and budget
---     (§8). The shape check comes before the zone comparison because the
---     comparison reads the window, and the date and window bounds after it.
+--     operation already holds; the document's binary size (the gate, item 8);
+--     the content's shape; the window; the size; the budget. A caller without
+--     access gets operations_forbidden before the plugin is asked, so it
+--     learns nothing about the organization. After the access and plugin
+--     checks the order is the evidence document's: the attempt-key lookup,
+--     then the state check and the rest of E4, then the gate, then the shape
+--     check and the date, then the zone comparison (O2), then the size bound
+--     and budget (§8). The shape check and the date come before the zone
+--     comparison because the comparison reads the window; a snapshot that is
+--     malformed, or dated another day, is refused as evidence_shape_invalid
+--     whatever zone it was read in, and leaves the operation running. A
+--     document over the gate is judged too large without being read, so it
+--     ends the operation whatever zone it carries.
 --
 --  3. What it returns. A refusal raises, as create and transition do, with
 --     DETAIL the code (the codes below). The three ways an operation ends on
@@ -81,36 +87,54 @@
 --     function of the content and the outcome that returns NULL for content
 --     of the form site-day-evidence/1 (src/lib/metering/site-day-evidence.ts,
 --     evidence §4) and a short name for the first check it fails otherwise.
---     It checks structure, not values: the schema name; the snapshot's
---     top-level keys, exactly SITE_DAY_TOP_KEYS; the closed units map, exactly;
---     the params and by objects' keys and their number kinds; the window's
+--     It checks structure and the kind of every value, not the values: the
+--     numbers' range first (below); the schema name; the snapshot's top-level
+--     keys, exactly SITE_DAY_TOP_KEYS; the closed units map, exactly; the
+--     params and by objects' keys and their number kinds; the window's
 --     keys, date shape, zone value, resolution and caveat (present exactly
 --     when zone is fallback); the item keys, each from evidence §4's key
---     table, with every item's c one of fact, calculated or unavailable and
---     its k the one its key has; the outcome agreeing with the content (a
+--     table, with every item's c one of the kinds its key may hold and its k
+--     the one its key has; the keys of every item's body, exactly the ones
+--     the closed schema gives it; the kind of each value in it (a count, a
+--     pair of bins, a reading, a range list, a pointer, a number or null, a
+--     device id, a closed word); the outcome agreeing with the content (a
 --     read holds the keys every successful read holds, no `read` item, and a
 --     window with t0 and bins; a refused read holds only source items and
 --     `read`, and a window with neither); each series null or as long as the
 --     bins read; the edge, component and device ids a snapshot copies
 --     matching the stored-id pattern (OPENEMS_ID_PATTERN, the one 20261124160100
 --     checks on new rows) or the uuid shape, so that an id is never stored
---     unchecked (§4 "Closed schema"); and the pointers, each of the pointer
---     grammar and resolving to the value it repeats, or to a range. Beyond
---     the evidence document's list it bounds nesting and key length, so
---     that content cannot carry a shape the closed schema has no use for:
---     no value deeper than six levels below the snapshot (the deepest
---     @1 holds is a no-data range's pointer, at six), and every key of 1 to
---     64 characters from letters, digits, `_` and `-`. The closed code lists
---     (reasons, `from.code`, the dark causes) and the arithmetic of a
---     snapshot's ranges are the capability's schema, not repeated here: a
---     caller that skips the capability can store content of the right form
---     with other values, which evidence §2 "Who attests a fact" accepts for a
---     caller with access to the microgrid. If A3 serves a stored snapshot to
---     a model, decide there whether the closed lists belong in this check
---     (ADR-007 decision 6). A new key, k or cause is
---     site-day-evidence/2, a new schema name and a new migration here, never
---     a loosening of this function.
---
+--     unchecked (§4 "Closed schema"); the pointers, each of the pointer
+--     grammar and resolving to the value it repeats, or to a range; and
+--     last, that every string in the snapshot is one word of 1 to 64 letters,
+--     digits and `_ . : / % -`, so that it holds no message text. Beyond the
+--     evidence document's list it bounds nesting and key length: no value
+--     deeper than six levels below the snapshot (the deepest @1 holds is a
+--     no-data range's pointer, at six), and every key of 1 to 64 characters
+--     from letters, digits, `_` and `-`.
+--     The numbers' range: every number lies within 1e30 of zero and, if it is
+--     not zero, at least 1e-30 from it. jsonb keeps a number as a numeric and
+--     prints it in full, so a request of a few kilobytes of numbers written
+--     with large exponents would otherwise come out as gigabytes of text
+--     wherever the content is printed (the size count, item 8). With the
+--     range, a number prints in about forty characters at most. A provider's
+--     reading is nowhere near either end; if @1 comes to hold a value that
+--     is, revisit the range and the gate together.
+--     What it does not hold: the closed code lists (the `read` item's reason
+--     and `from.code`) and the arithmetic of a snapshot's ranges (`min`
+--     against the ranges, the number of deciding readings against them) are
+--     the capability's schema, not repeated here, and a caller that skips the
+--     capability can store content of the right form with other values,
+--     which evidence §2 "Who attests a fact" accepts for a caller with access
+--     to the microgrid. So a stored snapshot is the capability's
+--     siteDayEvidenceSchema only after it has been parsed through that: a
+--     reader that trusts a stored snapshot as site-day-evidence/1 (A3's
+--     view, a model under ADR-007 decision 6) parses it on read and refuses
+--     one that fails, and A3 decides then whether the closed lists belong in
+--     this check as well. A new key, k or cause is site-day-evidence/2, a new
+--     schema name and a new migration here, never a loosening of this
+--     function.
+
 --  7. The window (O2). The shape check holds the window's date to the form
 --     YYYY-MM-DD; the function then requires it to be the operation's date
 --     (a refused read's date is always the operation's, evidence §4). The
@@ -136,15 +160,28 @@
 --     than 5 minutes, revisit the bounds and fn_operation_evidence_shape_error's
 --     resolution check together, in a new migration.
 --
---  8. The size (§8). The count is the byte length of the content's stored
---     jsonb text, computed here from the argument, which the caller cannot
---     override: the size column is this count. Postgres prints numbers
---     differently from JSON.stringify (an exponent form is expanded), so the
---     count can exceed an estimate made in TypeScript; this one decides.
---     Content of 131072 bytes (128 KiB) is stored; one byte more ends the
---     operation with evidence_too_large. If the bound changes, change it
---     here, in evidence §8 and in operation_capture.test.ts together.
---
+--  8. The size (§8). Two bounds. The count is the byte length of the
+--     content's stored jsonb text, computed here from the argument, which the
+--     caller cannot override: the size column is this count. Postgres prints
+--     numbers differently from JSON.stringify (an exponent form is expanded),
+--     so the count can exceed an estimate made in TypeScript; this one
+--     decides. Content of 131072 bytes (128 KiB) is stored; one byte more
+--     ends the operation with evidence_too_large. The count prints the
+--     content, so it is made only after the shape check, whose number range
+--     bounds what a number prints as (item 6), and after the gate: a
+--     document whose pg_column_size, its binary form, is over 1 MiB (eight
+--     times the bound) ends the operation with evidence_too_large before the
+--     shape check scans it or anything prints it, so the work and the memory
+--     a request costs are bounded by that size, not by what it claims. The
+--     binary form of jsonb is at most about four times the text it prints
+--     for any content the closed schema allows (measured on arrays of zeros
+--     and of pairs, the densest: 4.0), so the gate refuses nothing the bound
+--     would store. pg_column_size reads an argument as it arrives, which is
+--     not compressed; if a caller other than the API roles passes a stored
+--     value, it can read smaller than its size. If the bound changes, change
+--     it here, in evidence §8 and in operation_capture.test.ts together, and
+--     the gate with it.
+
 --  9. The budget (§8). Counted bytes are the sizes of every evidence record
 --     plus the result sizes of every completed operation (A2-10 writes
 --     those), across all organizations. A capture that would take them over
@@ -175,6 +212,7 @@
 -- 13. Rollback:
 --       DROP FUNCTION IF EXISTS public.fn_operation_capture(UUID, UUID, public.operation_evidence_outcome, JSONB);
 --       DROP FUNCTION IF EXISTS public.fn_operation_evidence_shape_error(JSONB, public.operation_evidence_outcome);
+--       DROP FUNCTION IF EXISTS public.fn_operation_evidence_value_ok(JSONB, TEXT);
 --       DROP TYPE IF EXISTS public.operation_capture_result, public.operation_capture_disposition;
 --
 -- Idempotent: CREATE ... IF NOT EXISTS (as a guarded DO block for types) and
@@ -200,6 +238,72 @@ DO $$ BEGIN
   );
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- ── fn_operation_evidence_value_ok ──────────────────────────────────────
+-- The value kinds the shape check holds an item body's leaves to (header
+-- item 6). Pure and invoker, like the shape check: no API role calls it.
+-- `count` a non-negative integer; `bins_pair` two of them; `carry_pair` a
+-- negative integer and a number; `reading_pair` an integer and a number;
+-- `ranges` a non-empty array of bins pairs; `pointer` an object holding
+-- `ptr` alone and `pointer_v` one holding `ptr` and a number `v` (the
+-- pointer's own string is the shape check's grammar, not judged here).
+
+CREATE OR REPLACE FUNCTION public.fn_operation_evidence_value_ok(_v JSONB, _kind TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+IMMUTABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_a NUMERIC;
+  v_b NUMERIC;
+  v_e JSONB;
+BEGIN
+  IF _v IS NULL OR _kind IS NULL THEN
+    RETURN false;
+  END IF;
+
+  IF _kind = 'count' THEN
+    RETURN jsonb_typeof(_v) = 'number' AND (_v)::numeric >= 0 AND (_v)::numeric = trunc((_v)::numeric);
+  ELSIF _kind IN ('bins_pair', 'carry_pair', 'reading_pair') THEN
+    IF jsonb_typeof(_v) IS DISTINCT FROM 'array' OR jsonb_array_length(_v) <> 2
+       OR jsonb_typeof(_v->0) IS DISTINCT FROM 'number' OR jsonb_typeof(_v->1) IS DISTINCT FROM 'number' THEN
+      RETURN false;
+    END IF;
+    v_a := (_v->0)::numeric;
+    v_b := (_v->1)::numeric;
+    IF _kind = 'bins_pair' THEN
+      RETURN v_a >= 0 AND v_b >= 0 AND v_a = trunc(v_a) AND v_b = trunc(v_b);
+    ELSIF _kind = 'carry_pair' THEN
+      RETURN v_a < 0 AND v_a = trunc(v_a);
+    END IF;
+    RETURN v_a = trunc(v_a);
+  ELSIF _kind = 'ranges' THEN
+    IF jsonb_typeof(_v) IS DISTINCT FROM 'array' OR jsonb_array_length(_v) < 1 THEN
+      RETURN false;
+    END IF;
+    FOR v_e IN SELECT e.value FROM jsonb_array_elements(_v) e LOOP
+      IF NOT public.fn_operation_evidence_value_ok(v_e, 'bins_pair') THEN
+        RETURN false;
+      END IF;
+    END LOOP;
+    RETURN true;
+  ELSIF _kind = 'pointer' THEN
+    RETURN jsonb_typeof(_v) = 'object' AND _v ? 'ptr'
+       AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(_v) k WHERE k <> 'ptr');
+  ELSIF _kind = 'pointer_v' THEN
+    RETURN jsonb_typeof(_v) = 'object' AND _v ?& ARRAY['ptr', 'v']
+       AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(_v) k WHERE k <> ALL (ARRAY['ptr', 'v']))
+       AND jsonb_typeof(_v->'v') = 'number';
+  END IF;
+  RETURN false;
+END;
+$$;
+
+ALTER FUNCTION public.fn_operation_evidence_value_ok(JSONB, TEXT) OWNER TO postgres;
+REVOKE EXECUTE ON FUNCTION public.fn_operation_evidence_value_ok(JSONB, TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
 
 -- ── fn_operation_evidence_shape_error ───────────────────────────────────
 -- E7 (header item 6). Pure: it reads no table, so it needs no privilege and
@@ -247,9 +351,23 @@ DECLARE
   v_obj      JSONB;
   v_target   JSONB;
   v_pair     JSONB;
+  v_allowed  TEXT[];
+  v_list     JSONB;
+  v_elem     JSONB;
 BEGIN
   IF jsonb_typeof(_content) IS DISTINCT FROM 'object' OR _outcome IS NULL THEN
     RETURN 'content';
+  END IF;
+
+  -- Numbers first, before anything prints the content as text: jsonb keeps a
+  -- number as a numeric and prints it in full, so a few bytes of `1e131000`
+  -- come out as 131 KB (header item 6). A number is within 1e30 of zero and,
+  -- when not zero, at least 1e-30 from it, which leaves no value a provider
+  -- reads out and bounds the text of every number to about forty characters.
+  IF jsonb_path_exists(
+       _content,
+       'strict $.** ? (@.type() == "number" && (@ > 1e30 || @ < -1e30 || (@ != 0 && @ > -1e-30 && @ < 1e-30)))') THEN
+    RETURN 'number_range';
   END IF;
 
   -- Nesting and keys. Level 0 is the content; a scalar inside items/series/soc
@@ -382,6 +500,51 @@ BEGIN
       RETURN 'item_k';
     END IF;
 
+    -- The kinds a key may hold (evidence §4's key table), for the keys whose
+    -- own branch below does not judge them.
+    IF v_expected NOT IN ('source', 'series')
+       AND NOT (v_val->>'c' = ANY (CASE v_expected
+              WHEN 'carry_in' THEN ARRAY['fact']
+              WHEN 'timestamps' THEN ARRAY['fact', 'unavailable']
+              WHEN 'dark' THEN ARRAY['calculated', 'unavailable']
+              WHEN 'no_data' THEN ARRAY['calculated', 'unavailable']
+              WHEN 'meter_window' THEN ARRAY['calculated']
+              WHEN 'meter_readings' THEN ARRAY['fact']
+              WHEN 'meter_outcomes' THEN ARRAY['calculated']
+              WHEN 'meters' THEN ARRAY['unavailable']
+              WHEN 'summary' THEN ARRAY['calculated']
+              ELSE ARRAY['unavailable'] END)) THEN
+      RETURN 'item_c';
+    END IF;
+
+    -- The keys of an item's body, exactly: every key the closed schema gives
+    -- the item and no other. `series`, `meter_readings` and `meter_outcomes`
+    -- are judged by their own branches, a source of any other kind by its.
+    v_allowed := CASE v_expected
+      WHEN 'source' THEN CASE v_val->>'c'
+        WHEN 'fact' THEN ARRAY['c', 'k', 'type', 'device', 'edge', 'component']
+        WHEN 'unavailable' THEN ARRAY['c', 'k', 'type', 'reason'] END
+      WHEN 'carry_in' THEN ARRAY['c', 'k', 'gridV', 'soc']
+      WHEN 'timestamps' THEN CASE v_val->>'c'
+        WHEN 'fact' THEN ARRAY['c', 'k', 'dropped'] ELSE ARRAY['c', 'k', 'reason'] END
+      WHEN 'dark' THEN CASE v_val->>'c'
+        WHEN 'calculated' THEN ARRAY['c', 'k', 'cause', 'ranges', 'min', 'decidedBy']
+        ELSE ARRAY['c', 'k', 'cause', 'reason', 'in'] END
+      WHEN 'no_data' THEN CASE v_val->>'c'
+        WHEN 'calculated' THEN ARRAY['c', 'k', 'ranges', 'min', 'ruledOut']
+        ELSE ARRAY['c', 'k', 'reason', 'in'] END
+      WHEN 'meter_window' THEN ARRAY['c', 'k', 'start', 'end']
+      WHEN 'meters' THEN ARRAY['c', 'k', 'reason', 'devices']
+      WHEN 'summary' THEN ARRAY['c', 'k', 'darkMin', 'darkInferredMin', 'noDataMin', 'knownMin',
+                                'lightsOnPct', 'cutMin', 'tenantMetersEveningKwh', 'metersLeftOut']
+      WHEN 'read' THEN ARRAY['c', 'k', 'reason', 'from']
+      ELSE NULL END;
+    IF v_allowed IS NOT NULL
+       AND (NOT (v_val ?& v_allowed)
+            OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_val) kk WHERE kk <> ALL (v_allowed))) THEN
+      RETURN 'item_keys';
+    END IF;
+
     IF v_expected = 'source' THEN
       -- The device type is the key's; a fact names a device, edge and
       -- component, each of the stored shape (evidence §4 "Closed schema").
@@ -435,9 +598,7 @@ BEGIN
           RETURN 'meter_readings';
         END IF;
         FOREACH v_pair IN ARRAY ARRAY[v_sub->'start', v_sub->'end'] LOOP
-          IF jsonb_typeof(v_pair) <> 'null'
-             AND (jsonb_typeof(v_pair) IS DISTINCT FROM 'array' OR jsonb_array_length(v_pair) <> 2
-                  OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_pair) e WHERE jsonb_typeof(e) <> 'number')) THEN
+          IF jsonb_typeof(v_pair) <> 'null' AND NOT fn_operation_evidence_value_ok(v_pair, 'reading_pair') THEN
             RETURN 'meter_readings';
           END IF;
         END LOOP;
@@ -451,7 +612,101 @@ BEGIN
         RETURN 'meter_outcomes';
       END IF;
 
+    ELSIF v_key = 'carry_in' THEN
+      FOREACH v_text IN ARRAY ARRAY['gridV', 'soc'] LOOP
+        v_sub := v_val->v_text;
+        IF jsonb_typeof(v_sub) <> 'null' AND NOT fn_operation_evidence_value_ok(v_sub, 'carry_pair') THEN
+          RETURN 'carry_in';
+        END IF;
+      END LOOP;
+
+    ELSIF v_key = 'timestamps' THEN
+      IF v_val->>'c' = 'fact' THEN
+        IF NOT fn_operation_evidence_value_ok(v_val->'dropped', 'count') THEN
+          RETURN 'timestamps';
+        END IF;
+      ELSIF v_val->'reason' IS DISTINCT FROM '"not_reported"'::jsonb THEN
+        RETURN 'timestamps';
+      END IF;
+
+    ELSIF v_expected IN ('dark', 'no_data') THEN
+      -- A dark item's cause is its key's.
+      IF v_expected = 'dark'
+         AND v_val->'cause' IS DISTINCT FROM to_jsonb(CASE v_key
+               WHEN 'dark_cut' THEN 'known_cut' WHEN 'dark_lowbat' THEN 'low_battery'
+               ELSE 'after_low_battery' END) THEN
+        RETURN 'dark_cause';
+      END IF;
+      IF v_val->>'c' = 'unavailable' THEN
+        -- Rule Z: the items it rests on, by their keys.
+        IF v_val->'reason' IS DISTINCT FROM '"input_unavailable"'::jsonb
+           OR jsonb_typeof(v_val->'in') IS DISTINCT FROM 'array' OR jsonb_array_length(v_val->'in') < 1
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_val->'in') e
+                       WHERE e NOT IN ('"src_battery"'::jsonb, '"src_grid"'::jsonb, '"src_load"'::jsonb, '"src_pv"'::jsonb)) THEN
+          RETURN 'range_input';
+        END IF;
+      ELSE
+        -- The ranges' arithmetic (min, one deciding reading each) is the
+        -- capability's schema; the kinds are held here.
+        IF NOT fn_operation_evidence_value_ok(v_val->'ranges', 'ranges')
+           OR NOT fn_operation_evidence_value_ok(v_val->'min', 'count') THEN
+          RETURN 'range_ranges';
+        END IF;
+        v_list := v_val->CASE v_key WHEN 'no_data' THEN 'ruledOut' ELSE 'decidedBy' END;
+        IF jsonb_typeof(v_list) IS DISTINCT FROM 'array' THEN
+          RETURN 'range_basis';
+        END IF;
+        FOR v_elem IN SELECT e.value FROM jsonb_array_elements(v_list) e LOOP
+          IF v_key = 'no_data' THEN
+            IF jsonb_typeof(v_elem) IS DISTINCT FROM 'object' OR NOT (v_elem ?& ARRAY['grid', 'soc'])
+               OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_elem) kk WHERE kk <> ALL (ARRAY['grid', 'soc'])) THEN
+              RETURN 'range_basis';
+            END IF;
+            FOREACH v_text IN ARRAY ARRAY['grid', 'soc'] LOOP
+              IF jsonb_typeof(v_elem->v_text) <> 'null' AND NOT fn_operation_evidence_value_ok(v_elem->v_text, 'pointer_v') THEN
+                RETURN 'range_basis';
+              END IF;
+            END LOOP;
+          ELSIF NOT fn_operation_evidence_value_ok(v_elem,
+                      CASE v_key WHEN 'dark_after_lowbat' THEN 'pointer' ELSE 'pointer_v' END) THEN
+            RETURN 'range_basis';
+          END IF;
+        END LOOP;
+      END IF;
+
+    ELSIF v_key = 'meter_window' THEN
+      FOREACH v_pair IN ARRAY ARRAY[v_val->'start', v_val->'end'] LOOP
+        IF jsonb_typeof(v_pair) <> 'null' AND NOT fn_operation_evidence_value_ok(v_pair, 'bins_pair') THEN
+          RETURN 'meter_window';
+        END IF;
+      END LOOP;
+
+    ELSIF v_key = 'summary' THEN
+      IF EXISTS (SELECT 1 FROM jsonb_each(v_val) e
+                  WHERE e.key NOT IN ('c', 'k', 'metersLeftOut') AND jsonb_typeof(e.value) NOT IN ('number', 'null'))
+         OR NOT fn_operation_evidence_value_ok(v_val->'metersLeftOut', 'count') THEN
+        RETURN 'summary';
+      END IF;
+
+    ELSIF v_key = 'read' THEN
+      -- The reason is a closed list the capability owns, only ever added to
+      -- (evidence §6); the database holds its kind, and the characters of
+      -- every string below.
+      v_sub := v_val->'from';
+      IF jsonb_typeof(v_val->'reason') IS DISTINCT FROM 'string'
+         OR jsonb_typeof(v_sub) IS DISTINCT FROM 'object'
+         OR NOT (v_sub ? 'status')
+         OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_sub) kk WHERE kk <> ALL (ARRAY['status', 'code']))
+         OR NOT fn_operation_evidence_value_ok(v_sub->'status', 'count')
+         OR (v_sub ? 'code' AND jsonb_typeof(v_sub->'code') IS DISTINCT FROM 'string') THEN
+        RETURN 'read_item';
+      END IF;
+
     ELSIF v_expected = 'meters' THEN
+      IF v_val->'reason' IS DISTINCT FROM to_jsonb(CASE v_key
+           WHEN 'm_unreadable' THEN 'tenant_meter_unreadable' ELSE 'id_not_storable' END) THEN
+        RETURN 'meters_reason';
+      END IF;
       IF jsonb_typeof(v_val->'devices') IS DISTINCT FROM 'array' OR jsonb_array_length(v_val->'devices') < 1
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_val->'devices') e
                      WHERE jsonb_typeof(e) <> 'string' OR (e #>> '{}') !~ c_uuid) THEN
@@ -474,6 +729,15 @@ BEGIN
       RETURN 'pointer_target';
     END IF;
   END LOOP;
+
+  -- Every string in the snapshot is one word: letters, digits and `_ . : / % -`,
+  -- 1 to 64 of them, which is every id, date, zone name, pointer, unit and
+  -- closed code the schema has, and no sentence (header item 6).
+  IF jsonb_path_exists(
+       _content,
+       'strict $.** ? (@.type() == "string" && !(@ like_regex "^[A-Za-z0-9_.:/%-]{1,64}$"))') THEN
+    RETURN 'string_chars';
+  END IF;
 
   RETURN NULL;
 END;
@@ -499,6 +763,9 @@ AS $$
 DECLARE
   -- Evidence §8 (header items 8 and 9). 128 KiB per record, 40 MiB counted.
   c_max_size    CONSTANT INTEGER := 131072;
+  -- Header item 8: the argument's binary size above which nothing else is
+  -- read. Eight times the bound on the text.
+  c_gate        CONSTANT INTEGER := 1048576;
   c_budget      CONSTANT BIGINT := 41943040;
   -- Evidence E4: three records an operation may hold.
   c_max_records CONSTANT INTEGER := 3;
@@ -580,44 +847,57 @@ BEGIN
       USING ERRCODE = '55000', DETAIL = 'operation_capture_limit';
   END IF;
 
-  -- E7.
-  v_shape := fn_operation_evidence_shape_error(_content, _outcome);
-  IF v_shape IS NOT NULL THEN
-    RAISE EXCEPTION 'evidence_shape_invalid: %', v_shape
-      USING ERRCODE = '22023', DETAIL = 'evidence_shape_invalid';
+  -- §8: a document whose binary form is over the gate is too large whatever
+  -- it holds, judged before the shape check scans it and before anything
+  -- prints it as text (header item 8). It ends the operation like a record
+  -- over the bound, and is judged before the zone, which it does not read.
+  IF pg_column_size(_content) > c_gate THEN
+    v_failure := 'evidence_too_large';
   END IF;
 
-  v_window := _content->'window';
-
-  -- The date is the operation's, a refused read's included (evidence §4).
-  IF v_window->>'date' IS DISTINCT FROM to_char(v_op.window_date, 'YYYY-MM-DD') THEN
-    RAISE EXCEPTION 'evidence_shape_invalid: window_date_mismatch'
-      USING ERRCODE = '22023', DETAIL = 'evidence_shape_invalid';
-  END IF;
-
-  -- O2: another zone, or the same with the other zone value, ends the
-  -- operation and stores nothing.
-  IF v_window->>'tz' IS DISTINCT FROM v_op.window_tz
-     OR (v_window->>'zone')::public.operation_window_zone IS DISTINCT FROM v_op.window_zone THEN
-    v_failure := 'window_changed';
-  END IF;
-
-  -- A read's start within the 26 hours local midnight can lie from the
-  -- date's UTC midnight (header item 7). Checked after the zone, so a zone
-  -- change is window_changed, not a shape error.
-  IF v_failure IS NULL AND _outcome = 'read' THEN
-    v_utc_ms := extract(epoch FROM (v_op.window_date::timestamp AT TIME ZONE 'UTC')) * 1000;
-    IF (v_window->>'t0')::numeric NOT BETWEEN v_utc_ms - 14 * 3600000 AND v_utc_ms + 12 * 3600000 THEN
-      RAISE EXCEPTION 'evidence_shape_invalid: window_t0'
+  IF v_failure IS NULL THEN
+    -- E7.
+    v_shape := fn_operation_evidence_shape_error(_content, _outcome);
+    IF v_shape IS NOT NULL THEN
+      RAISE EXCEPTION 'evidence_shape_invalid: %', v_shape
         USING ERRCODE = '22023', DETAIL = 'evidence_shape_invalid';
+    END IF;
+
+    v_window := _content->'window';
+
+    -- The date is the operation's, a refused read's included (evidence §4).
+    IF v_window->>'date' IS DISTINCT FROM to_char(v_op.window_date, 'YYYY-MM-DD') THEN
+      RAISE EXCEPTION 'evidence_shape_invalid: window_date_mismatch'
+        USING ERRCODE = '22023', DETAIL = 'evidence_shape_invalid';
+    END IF;
+
+    -- O2: another zone, or the same with the other zone value, ends the
+    -- operation and stores nothing.
+    IF v_window->>'tz' IS DISTINCT FROM v_op.window_tz
+       OR (v_window->>'zone')::public.operation_window_zone IS DISTINCT FROM v_op.window_zone THEN
+      v_failure := 'window_changed';
+    END IF;
+
+    -- A read's start within the 26 hours local midnight can lie from the
+    -- date's UTC midnight (header item 7). Checked after the zone, so a zone
+    -- change is window_changed, not a shape error.
+    IF v_failure IS NULL AND _outcome = 'read' THEN
+      v_utc_ms := extract(epoch FROM (v_op.window_date::timestamp AT TIME ZONE 'UTC')) * 1000;
+      IF (v_window->>'t0')::numeric NOT BETWEEN v_utc_ms - 14 * 3600000 AND v_utc_ms + 12 * 3600000 THEN
+        RAISE EXCEPTION 'evidence_shape_invalid: window_t0'
+          USING ERRCODE = '22023', DETAIL = 'evidence_shape_invalid';
+      END IF;
     END IF;
   END IF;
 
   -- §8: the size is the count of the stored jsonb text, the caller's
-  -- estimate never.
-  v_size := octet_length(_content::text);
-  IF v_failure IS NULL AND v_size > c_max_size THEN
-    v_failure := 'evidence_too_large';
+  -- estimate never. Only content that passed the shape check is printed, so
+  -- no number in it prints longer than the shape check allows.
+  IF v_failure IS NULL THEN
+    v_size := octet_length(_content::text);
+    IF v_size > c_max_size THEN
+      v_failure := 'evidence_too_large';
+    END IF;
   END IF;
 
   -- §8: one lock for every writer that counts, held to the end of the

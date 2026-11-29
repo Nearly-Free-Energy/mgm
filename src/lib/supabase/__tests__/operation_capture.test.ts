@@ -615,38 +615,43 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     ]);
   });
 
-  it("the shape check is SECURITY INVOKER, pinned, and executable by no API role", () => {
-    const rows = ownerRows<{
-      definer: boolean;
-      owner: string;
-      config: string;
-      volatility: string;
-      authenticated: boolean;
-      anon: boolean;
-      service_role: boolean;
-      public_grants: number;
-    }>(
-      `SELECT p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner, p.proconfig::text AS config,
-              p.provolatile::text AS volatility,
-              has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
-              has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
-              has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role,
-              (SELECT count(*)::int FROM aclexplode(p.proacl) a WHERE a.grantee = 0) AS public_grants
-         FROM pg_proc p
-        WHERE p.oid = 'public.fn_operation_evidence_shape_error(jsonb, public.operation_evidence_outcome)'::regprocedure`,
-    );
-    expect(rows).toEqual([
-      {
-        definer: false,
-        owner: "postgres",
-        config: '{"search_path=public, pg_temp"}',
-        volatility: "i",
-        authenticated: false,
-        anon: false,
-        service_role: false,
-        public_grants: 0,
-      },
-    ]);
+  it("the shape check and its value check are SECURITY INVOKER, pinned, and executable by no API role", () => {
+    for (const signature of [
+      "public.fn_operation_evidence_shape_error(jsonb, public.operation_evidence_outcome)",
+      "public.fn_operation_evidence_value_ok(jsonb, text)",
+    ]) {
+      const rows = ownerRows<{
+        definer: boolean;
+        owner: string;
+        config: string;
+        volatility: string;
+        authenticated: boolean;
+        anon: boolean;
+        service_role: boolean;
+        public_grants: number;
+      }>(
+        `SELECT p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner, p.proconfig::text AS config,
+                p.provolatile::text AS volatility,
+                has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
+                has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
+                has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role,
+                (SELECT count(*)::int FROM aclexplode(p.proacl) a WHERE a.grantee = 0) AS public_grants
+           FROM pg_proc p
+          WHERE p.oid = '${signature}'::regprocedure`,
+      );
+      expect(rows, signature).toEqual([
+        {
+          definer: false,
+          owner: "postgres",
+          config: '{"search_path=public, pg_temp"}',
+          volatility: "i",
+          authenticated: false,
+          anon: false,
+          service_role: false,
+          public_grants: 0,
+        },
+      ]);
+    }
   });
 
   it("its answer is a composite of six columns, and the dispositions are pinned", () => {
@@ -807,6 +812,43 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     for (const op of [cancelled, failed, completed]) expect(countEvidence(op.id)).toBe(0);
   });
 
+  // The evidence table's own trigger refuses a write to an ended operation
+  // with the same code, so these carry content the function would otherwise
+  // judge differently: the function's own state check is what answers.
+  it("an ended operation is refused as not running before its content is judged", async () => {
+    const cancelled = await createOp();
+    expect((await transition(managerA.client, cancelled.id, "cancelled")).error).toBeNull();
+    const failed = await createOp();
+    expect((await transition(managerA.client, failed.id, "failed", "access_refused")).error).toBeNull();
+    const completed = await createOp();
+    ownerRun(
+      `UPDATE public.operations SET status = 'completed', result = '{"synthetic": true}'::jsonb, result_size = 19, ended_at = now()
+        WHERE id = '${completed.id}'`,
+    );
+    const otherDay = everySnapshot();
+    otherDay.window.date = addDaysToDateKey(DATE, -1);
+    const contents: [string, "read" | "refused", unknown][] = [
+      ["malformed content", "refused", { not: "a snapshot" }],
+      ["a shape the check refuses", "refused", Object.assign(refusedSnapshot(503, "METERING_UNAVAILABLE"), { extra: 1 })],
+      ["content over the bound", "read", withSize(everySnapshot(), MAX_SIZE + 1)],
+      ["another zone", "read", dayIn(DATE, "Europe/London")],
+      ["another day", "read", otherDay],
+    ];
+    for (const op of [cancelled, failed, completed]) {
+      for (const [label, outcome, content] of contents) {
+        try {
+          expectRefusal((await captureOf(managerA.client, op, outcome, content)).error, "55000", "operation_not_running");
+        } catch (cause) {
+          throw new Error(`${label}: ${(cause as Error).message}`);
+        }
+      }
+    }
+    expect(operationRow(cancelled.id)).toMatchObject({ status: "cancelled", failure_code: null });
+    expect(operationRow(failed.id)).toMatchObject({ status: "failed", failure_code: "access_refused" });
+    expect(operationRow(completed.id)?.status).toBe("completed");
+    for (const op of [cancelled, failed, completed]) expect(countEvidence(op.id)).toBe(0);
+  });
+
   // ── The attempt key (E4) ───────────────────────────────────────────────
 
   it("a repeat returns the stored record, whatever the operation's state and whatever it carries", async () => {
@@ -913,6 +955,26 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     );
     const repeat = await captureOrThrow(op, "refused", {}, evidenceOf_(op.id)[0].attempt_key);
     expect(repeat).toMatchObject({ disposition: "repeated", operation_status: "failed", failure_code: "no_successful_read" });
+  });
+
+  // Both captures read the operation's records before they reach the budget
+  // lock, which another transaction holds, so a lock on the operation that
+  // does not exclude another capture lets both read one record and both store
+  // a second. With the operation's row held exclusively, the second capture
+  // waits for the first, reads two and stores the third, which ends it.
+  it("captures with different keys wait for each other on the operation (E3, E4)", async () => {
+    const op = await createOp();
+    await captureOrThrow(op, "refused", refusedSnapshot(503, "METERING_UNAVAILABLE"));
+    const holder = await holdBudgetLock(5);
+    const results = await Promise.all([
+      captureOrThrow(op, "refused", refusedSnapshot(502, "METERING_INVALID_DATA")),
+      captureOrThrow(op, "refused", refusedSnapshot(500, "metering_site_day_failed")),
+    ]);
+    await holder.done;
+    expect(results.map((r) => r.disposition)).toEqual(["stored", "stored"]);
+    expect(results.map((r) => r.operation_status).sort()).toEqual(["failed", "running"]);
+    expect(countEvidence(op.id)).toBe(3);
+    expect(operationRow(op.id)).toMatchObject({ status: "failed", failure_code: "no_successful_read" });
   });
 
   it("a read after two refusals is the third record, and nothing is captured after a read", async () => {
@@ -1182,6 +1244,73 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     ["a pointer past the series", "pointer_target", (s) => ((s.items.dark_cut.decidedBy[0].ptr = "/items/series/gridV/99999"), s)],
     ["a range pointer that repeats a value", "pointer_target", (s) => ((s.items.dark_cut.decidedBy[0].ptr = "/items/dark_lowbat/ranges/0"), s)],
     ["a range pointer past the ranges", "pointer_target", (s) => ((s.items.dark_after_lowbat.decidedBy[0].ptr = "/items/dark_lowbat/ranges/99"), s)],
+
+    // Numbers: a range that keeps what a number prints as short (header item 6).
+    ["a number over 1e30", "number_range", (s) => ((s.items.series.loadW[0] = 1.5e30), s)],
+    ["a number under -1e30", "number_range", (s) => ((s.items.series.loadW[0] = -1.5e30), s)],
+    ["a number under 1e-30 that is not zero", "number_range", (s) => ((s.items.series.loadW[0] = 1e-31), s)],
+    ["a param over 1e30", "number_range", (s) => ((s.params.gridMinV = 1e31), s)],
+    ["a window start over 1e30", "number_range", (s) => ((s.window.t0 = 1e31), s)],
+
+    // The bodies of the items whose bodies are not their own branch's alone.
+    ["an extra key in a source fact", "item_keys", (s) => ((s.items.src_battery.tenantName = "x"), s)],
+    ["a source fact without its edge", "item_keys", (s) => (delete s.items.src_battery.edge, s)],
+    ["an extra key in an unavailable source", "item_keys", (s) => ((s.items.src_pv.note = "x"), s)],
+    ["an extra key in carry_in", "item_keys", (s) => ((s.items.carry_in.note = "x"), s)],
+    ["a carry_in without its soc", "item_keys", (s) => (delete s.items.carry_in.soc, s)],
+    ["a carry_in that is unavailable", "item_c", (s) => ((s.items.carry_in.c = "unavailable"), s)],
+    ["a carry_in of one value", "carry_in", (s) => ((s.items.carry_in.gridV = [-1]), s)],
+    ["a carry_in at a position that is not before the day", "carry_in", (s) => ((s.items.carry_in.gridV = [1, 230]), s)],
+    ["a carry_in at a fractional position", "carry_in", (s) => ((s.items.carry_in.soc = [-1.5, 10]), s)],
+    ["a carry_in value that is a string", "carry_in", (s) => ((s.items.carry_in.soc = [-1, "10"]), s)],
+    ["an extra key in timestamps", "item_keys", (s) => ((s.items.timestamps.msg = "x"), s)],
+    ["dropped timestamps that are negative", "timestamps", (s) => ((s.items.timestamps.dropped = -1), s)],
+    ["dropped timestamps that are fractional", "timestamps", (s) => ((s.items.timestamps.dropped = 0.5), s)],
+    ["dropped timestamps that are a string", "timestamps", (s) => ((s.items.timestamps.dropped = "0"), s)],
+    ["timestamps unavailable for another reason", "timestamps", (s) => ((s.items.timestamps = { c: "unavailable", k: "timestamps", reason: "other" }), s)],
+    ["a timestamps item that is calculated", "item_c", (s) => ((s.items.timestamps.c = "calculated"), s)],
+    ["an extra key in a dark item", "item_keys", (s) => ((s.items.dark_cut.note = "x"), s)],
+    ["a dark item without its ranges", "item_keys", (s) => (delete s.items.dark_cut.ranges, s)],
+    ["a dark item with another key's cause", "dark_cause", (s) => ((s.items.dark_cut.cause = "low_battery"), s)],
+    ["a dark item whose cause is free text", "dark_cause", (s) => ((s.items.dark_lowbat.cause = "the_grid_was_cut"), s)],
+    ["a dark item with a fact kind", "item_c", (s) => ((s.items.dark_cut.c = "fact"), s)],
+    ["a dark item with no ranges", "range_ranges", (s) => ((s.items.dark_cut.ranges = []), s)],
+    ["a dark range of a negative minute", "range_ranges", (s) => ((s.items.dark_cut.ranges[0] = [-1, 5]), s)],
+    ["a dark range of three values", "range_ranges", (s) => ((s.items.dark_cut.ranges[0] = [1, 5, 9]), s)],
+    ["a dark range that is a string", "range_ranges", (s) => ((s.items.dark_cut.ranges[0] = "1-5"), s)],
+    ["a dark item whose minutes are a string", "range_ranges", (s) => ((s.items.dark_cut.min = "5"), s)],
+    ["deciding readings that are not a list", "range_basis", (s) => ((s.items.dark_cut.decidedBy = "x"), s)],
+    ["a deciding reading with another key", "range_basis", (s) => ((s.items.dark_cut.decidedBy[0].note = "x"), s)],
+    ["a deciding reading with a string value", "range_basis", (s) => ((s.items.dark_cut.decidedBy[0].v = "230"), s)],
+    ["a deciding reading with no value", "range_basis", (s) => (delete s.items.dark_cut.decidedBy[0].v, s)],
+    ["a deciding range with a value", "range_basis", (s) => ((s.items.dark_after_lowbat.decidedBy[0].v = 1), s)],
+    ["a deciding reading that is a string", "range_basis", (s) => ((s.items.dark_lowbat.decidedBy[0] = "x"), s)],
+    ["an unavailable dark item with another reason", "range_input", (s) => ((s.items.dark_cut = { c: "unavailable", k: "dark", cause: "known_cut", reason: "no_idea", in: ["src_grid"] }), s)],
+    ["an unavailable dark item resting on nothing", "range_input", (s) => ((s.items.dark_cut = { c: "unavailable", k: "dark", cause: "known_cut", reason: "input_unavailable", in: [] }), s)],
+    ["an unavailable dark item resting on a name", "range_input", (s) => ((s.items.dark_cut = { c: "unavailable", k: "dark", cause: "known_cut", reason: "input_unavailable", in: ["the_grid"] }), s)],
+    ["an unavailable dark item without its cause", "item_keys", (s) => ((s.items.dark_cut = { c: "unavailable", k: "dark", reason: "input_unavailable", in: ["src_grid"] }), s)],
+    ["an extra key in the no-data item", "item_keys", (s) => ((s.items.no_data.note = "x"), s)],
+    ["a no-data item without its minutes", "item_keys", (s) => (delete s.items.no_data.min, s)],
+    ["a ruled-out entry with another key", "range_basis", (s) => ((s.items.no_data.ruledOut[0].y = 1), s)],
+    ["a ruled-out entry without its soc", "range_basis", (s) => (delete s.items.no_data.ruledOut[0].soc, s)],
+    ["a ruled-out reading that is a string", "range_basis", (s) => ((s.items.no_data.ruledOut[0].grid = "x"), s)],
+    ["a ruled-out reading with another key", "range_basis", (s) => ((s.items.no_data.ruledOut[0].grid = { ptr: "/items/series/gridV/30", v: 230, z: 1 }), s)],
+    ["a no-data item with no ranges", "range_ranges", (s) => ((s.items.no_data.ranges = []), s)],
+    ["an unavailable no-data item resting on a name", "range_input", (s) => ((s.items.no_data = { c: "unavailable", k: "no_data", reason: "input_unavailable", in: ["x"] }), s)],
+    ["an extra key in the meter window", "item_keys", (s) => ((s.items.meter_window.note = "x"), s)],
+    ["a meter window start of one value", "meter_window", (s) => ((s.items.meter_window.start = [1]), s)],
+    ["a meter window end of a negative bin", "meter_window", (s) => ((s.items.meter_window.end = [-1, 2]), s)],
+    ["a meter window that is a fact", "item_c", (s) => ((s.items.meter_window.c = "fact"), s)],
+    ["a meter reading at a fractional position", "meter_readings", (s) => ((firstMeter(s).start = [1.5, 10]), s)],
+    ["meter readings that are calculated", "item_c", (s) => ((s.items.meter_readings.c = "calculated"), s)],
+    ["meter outcomes that are facts", "item_c", (s) => ((s.items.meter_outcomes.c = "fact"), s)],
+    ["an extra key in the summary", "item_keys", (s) => ((s.items.summary.note = "x"), s)],
+    ["a summary without a figure", "item_keys", (s) => (delete s.items.summary.darkMin, s)],
+    ["a summary figure that is a string", "summary", (s) => ((s.items.summary.darkMin = "5"), s)],
+    ["a summary figure that is an object", "summary", (s) => ((s.items.summary.lightsOnPct = {}), s)],
+    ["a count of left-out meters that is null", "summary", (s) => ((s.items.summary.metersLeftOut = null), s)],
+    ["a count of left-out meters that is fractional", "summary", (s) => ((s.items.summary.metersLeftOut = 0.5), s)],
+    ["a summary that is unavailable", "item_c", (s) => ((s.items.summary.c = "unavailable"), s)],
   ];
 
   const REFUSED_EDITS: [label: string, check: string, edit: Edit][] = [
@@ -1193,6 +1322,22 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     ["a refusal with a read item that is not unavailable", "item_c", (s) => ((s.items.read.c = "weird"), s)],
     ["a refusal whose read item has another k", "item_k", (s) => ((s.items.read.k = "source"), s)],
     ["a refusal that names an unknown provider", "by", (s) => ((s.by.provider = "acme"), s)],
+    ["a read item with another key", "item_keys", (s) => ((s.items.read.note = "x"), s)],
+    ["a read item without its from", "item_keys", (s) => (delete s.items.read.from, s)],
+    ["a read item that is a fact", "item_c", (s) => ((s.items.read.c = "fact"), s)],
+    ["a read item whose reason is a number", "read_item", (s) => ((s.items.read.reason = 5), s)],
+    ["a read item whose from is a string", "read_item", (s) => ((s.items.read.from = "503"), s)],
+    ["a read item whose from has no status", "read_item", (s) => (delete s.items.read.from.status, s)],
+    ["a read item whose from has another key", "read_item", (s) => ((s.items.read.from.message = "x"), s)],
+    ["a read item whose status is a string", "read_item", (s) => ((s.items.read.from.status = "503"), s)],
+    ["a read item whose status is negative", "read_item", (s) => ((s.items.read.from.status = -1), s)],
+    ["a read item whose code is a number", "read_item", (s) => ((s.items.read.from.code = 5), s)],
+    ["a read item whose reason is free text", "string_chars", (s) => ((s.items.read.reason = "the meter is broken"), s)],
+    ["a read item whose code is free text", "string_chars", (s) => ((s.items.read.from.code = "no such code, sorry"), s)],
+    ["a read item whose reason is empty", "string_chars", (s) => ((s.items.read.reason = ""), s)],
+    ["a zone name of free text", "string_chars", (s) => ((s.window.tz = "Africa Kampala"), s)],
+    ["a source device holding text after a uuid", "source_ids", (s) => ((s.items.src_battery.device += " (Jane Roe)"), s)],
+    ["a refusal with a number over 1e30", "number_range", (s) => ((s.params.lagMin = 1e31), s)],
   ];
 
   it("refuses each malformed edit of a read with the check that names it, storing nothing", async () => {
@@ -1230,6 +1375,28 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     for (const devices of [[], ["d4"], [4], "x"]) {
       expectShape((await captureOf(managerA.client, op, "read", withDevices(devices))).error, "meters_devices");
     }
+    // The reason is the key's, and the body holds no other key.
+    const edited = (edit: (s: any) => void) => {
+      const s = structuredClone(base);
+      edit(s);
+      return s;
+    };
+    expectShape(
+      (await captureOf(managerA.client, op, "read", edited((s) => (s.items.m_unreadable.reason = "id_not_storable")))).error,
+      "meters_reason",
+    );
+    expectShape(
+      (await captureOf(managerA.client, op, "read", edited((s) => (s.items.m_unreadable.reason = "the_meter_is_broken")))).error,
+      "meters_reason",
+    );
+    expectShape(
+      (await captureOf(managerA.client, op, "read", edited((s) => (s.items.m_unreadable.note = "x")))).error,
+      "item_keys",
+    );
+    expectShape(
+      (await captureOf(managerA.client, op, "read", edited((s) => (s.items.m_unreadable.c = "fact")))).error,
+      "item_c",
+    );
     expect(countEvidence(op.id)).toBe(0);
   });
 
@@ -1262,6 +1429,68 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
       expectShape((await captureOf(managerA.client, op, "read", s)).error, "top_keys");
     }
     expect(Object.keys(everySnapshot()).sort()).toEqual([...SITE_DAY_TOP_KEYS].sort());
+  });
+
+  it("accepts the unavailable forms of the items, and the numbers at the ends of the range", async () => {
+    const base = everySnapshot();
+    base.items.dark_cut = { c: "unavailable", k: "dark", cause: "known_cut", reason: "input_unavailable", in: ["src_grid"] };
+    base.items.dark_lowbat = {
+      c: "unavailable",
+      k: "dark",
+      cause: "low_battery",
+      reason: "input_unavailable",
+      in: ["src_battery", "src_grid"],
+    };
+    base.items.dark_after_lowbat = {
+      c: "unavailable",
+      k: "dark",
+      cause: "after_low_battery",
+      reason: "input_unavailable",
+      in: ["src_battery", "src_grid"],
+    };
+    base.items.no_data = { c: "unavailable", k: "no_data", reason: "input_unavailable", in: ["src_battery", "src_grid"] };
+    base.items.timestamps = { c: "unavailable", k: "timestamps", reason: "not_reported" };
+    expect(siteDayEvidenceSchema.safeParse(base).success).toBe(true);
+    expect(await captureOrThrow(await createOp(), "read", base)).toMatchObject({ disposition: "stored" });
+
+    // 1e30 and 1e-30 are in, with their negatives and zero: they print in 32 characters at most.
+    const ends = everySnapshot();
+    [1e30, -1e30, 1e-30, -1e-30, 0].forEach((n, i) => (ends.items.series.loadW[i] = n));
+    const op = await createOp();
+    const result = await captureOrThrow(op, "read", ends);
+    expect(result.disposition).toBe("stored");
+    const [row] = evidenceOf_(op.id);
+    expect(row.size).toBe(row.text_size);
+    expect(row.size).toBe(jsonbSize(ends));
+  });
+
+  it("a stored snapshot holds no free text: the one place a string stays open is a closed word", async () => {
+    // The strings that name something (a reason, a code, a zone) are one
+    // word of the schema's characters; a sentence or a name with a space is
+    // not, wherever it is put, and no item takes a key of its own.
+    const op = await createOp();
+    const read = everySnapshot();
+    read.items.timestamps.msg = "Tenant John Doe, phone 0700000000, unit 4";
+    expectShape((await captureOf(managerA.client, op, "read", read)).error, "item_keys");
+    const refused = refusedSnapshot(503, "METERING_UNAVAILABLE", { sources: true });
+    refused.items.src_battery.tenantName = "Jane Roe";
+    expectShape((await captureOf(managerA.client, op, "refused", refused)).error, "item_keys");
+    const note = refusedSnapshot(503, "METERING_UNAVAILABLE");
+    note.items.read.note = "Tenant John Doe";
+    expectShape((await captureOf(managerA.client, op, "refused", note)).error, "item_keys");
+    expect(countEvidence(op.id)).toBe(0);
+  });
+
+  it("the shape and the date are judged before the zone, and leave the operation running", async () => {
+    const op = await createOp();
+    const malformed = dayIn(DATE, "Europe/London");
+    malformed.items.carry_in.c = "weird";
+    expectShape((await captureOf(managerA.client, op, "read", malformed)).error, "item_c");
+    const otherDay = dayIn(DATE, "Europe/London");
+    otherDay.window.date = addDaysToDateKey(DATE, -1);
+    expectShape((await captureOf(managerA.client, op, "read", otherDay)).error, "window_date_mismatch");
+    expect(countEvidence(op.id)).toBe(0);
+    expect(operationRow(op.id)).toMatchObject({ status: "running", failure_code: null });
   });
 
   // ── The window (O2) ────────────────────────────────────────────────────
@@ -1397,17 +1626,22 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
     expect(row.text_size).toBe(MAX_SIZE);
   });
 
-  it("counts bytes, not characters", async () => {
+  it("holds every string to one word of ASCII, so the stored text's bytes are its characters", async () => {
     const op = await createOp();
+    for (const text of ["é".repeat(50), "the meter is broken", "", "x".repeat(65), "a\nb", "a;b"]) {
+      const content = refusedSnapshot(503, "METERING_UNAVAILABLE");
+      content.items.read.reason = text;
+      expectShape((await captureOf(managerA.client, op, "refused", content)).error, "string_chars");
+    }
+    expect(countEvidence(op.id)).toBe(0);
+    // The longest word, and every character the schema's strings use.
     const content = refusedSnapshot(503, "METERING_UNAVAILABLE");
-    // The database holds a snapshot to its structure, not to the capability's
-    // closed code lists, so a reason of any text is stored; its bytes count.
-    content.items.read.reason = "é".repeat(50);
+    content.items.read.reason = "A_b.c:d/e%f-9".padEnd(64, "z");
     await captureOrThrow(op, "refused", content);
     const [row] = evidenceOf_(op.id);
     expect(row.size).toBe(row.text_size);
     expect(row.size).toBe(Buffer.byteLength(jsonbText(content)));
-    expect(row.size).toBeGreaterThan(jsonbText(content).length);
+    expect(row.size).toBe(jsonbText(content).length);
   });
 
   it("a record one byte over ends the operation as evidence_too_large and stores nothing", async () => {
@@ -1469,6 +1703,101 @@ desc("20261126200000_operation_capture.sql", { timeout: 120_000 }, () => {
       failure_code: "evidence_too_large",
     });
     expect(countEvidence(over.id)).toBe(0);
+  });
+
+  // A request is a body of JSON text, and jsonb prints a number in full: a
+  // few bytes of `1e131000` print as 131 KB. These go in as raw text, since a
+  // JavaScript number cannot hold them, and must be refused before anything
+  // prints them: unrefused, the first body below prints about a gigabyte.
+  async function postRaw(who: TestUser, op: Operation, outcome: "read" | "refused", contentJson: string) {
+    const body = `{"_operation_id":"${op.id}","_attempt_key":"${randomUUID()}","_outcome":"${outcome}","_content":${contentJson}}`;
+    const response = await fetch(`${LOCAL_SUPABASE_URL}/rest/v1/rpc/fn_operation_capture`, {
+      method: "POST",
+      headers: { apikey: testAnonKey()!, Authorization: `Bearer ${who.jwt}`, "Content-Type": "application/json" },
+      body,
+    });
+    return { status: response.status, body: (await response.json()) as { code?: string; message?: string; details?: string } };
+  }
+
+  it("refuses numbers written to print as gigabytes, before anything is printed, and the database keeps answering", async () => {
+    const op = await createOp();
+    const bomb = "1e131000";
+
+    const refused = refusedSnapshot(503, "METERING_UNAVAILABLE");
+    refused.items.read.pad = new Array(8000).fill("BOMB");
+    const refusedJson = JSON.stringify(refused).replaceAll('"BOMB"', bomb);
+    expect(refusedJson.length).toBeLessThan(100_000);
+    const first = await postRaw(managerA, op, "refused", refusedJson);
+    expect(first.status).toBe(400);
+    expect(first.body).toMatchObject({ code: "22023", details: "evidence_shape_invalid", message: "evidence_shape_invalid: number_range" });
+
+    // The same in a series of the right length, which the rest of the shape accepts.
+    const read = everySnapshot();
+    read.items.series.loadW = new Array(read.window.bins).fill("BOMB");
+    const second = await postRaw(managerA, op, "read", JSON.stringify(read).replaceAll('"BOMB"', bomb));
+    expect(second.status).toBe(400);
+    expect(second.body.message).toBe("evidence_shape_invalid: number_range");
+
+    // As a param, a meter reading and a key's value, the other places a number goes.
+    const params = everySnapshot();
+    params.params.gridMinV = "BOMB";
+    const third = await postRaw(managerA, op, "read", JSON.stringify(params).replaceAll('"BOMB"', bomb));
+    expect(third.body.message).toBe("evidence_shape_invalid: number_range");
+    const negative = everySnapshot();
+    negative.items.series.loadW[0] = "BOMB";
+    expect((await postRaw(managerA, op, "read", JSON.stringify(negative).replaceAll('"BOMB"', "-1e131000"))).body.message).toBe(
+      "evidence_shape_invalid: number_range",
+    );
+    const tiny = everySnapshot();
+    tiny.items.series.loadW[0] = "BOMB";
+    expect((await postRaw(managerA, op, "read", JSON.stringify(tiny).replaceAll('"BOMB"', "1e-9000"))).body.message).toBe(
+      "evidence_shape_invalid: number_range",
+    );
+
+    expect(countEvidence(op.id)).toBe(0);
+    expect(operationRow(op.id)).toMatchObject({ status: "running", failure_code: null });
+    // The backend is up and the operation takes a real capture.
+    expect(await captureOrThrow(op, "read", everySnapshot())).toMatchObject({ disposition: "stored" });
+  });
+
+  // The gate is on the argument's binary size, 1 MiB; an array of zeros is
+  // twelve bytes each in it and two in the text.
+  it("a document over the gate ends the operation as too large without being read, and one under it is read", async () => {
+    const padded = (n: number, zone?: { tz: string; zone: "microgrid" | "fallback" }) => {
+      const content = refusedSnapshot(503, "METERING_UNAVAILABLE", zone ? { zone } : {});
+      content.items.read.junk = new Array(n).fill(0);
+      return content;
+    };
+
+    // Under the gate (and over the bound on the text): read, and refused by the shape check.
+    const under = await createOp();
+    expectShape((await captureOf(managerA.client, under, "refused", padded(60_000))).error, "item_keys");
+    expect(operationRow(under.id)?.status).toBe("running");
+
+    // Over it: the same document is too large, without the shape check, which would have named a key.
+    const over = await createOp();
+    expect(await captureOrThrow(over, "refused", padded(120_000))).toEqual({
+      disposition: "operation_failed",
+      evidence_id: null,
+      evidence_outcome: null,
+      evidence_size: null,
+      operation_status: "failed",
+      failure_code: "evidence_too_large",
+    });
+    expect(countEvidence(over.id)).toBe(0);
+    expect(operationRow(over.id)).toMatchObject({ status: "failed", failure_code: "evidence_too_large", ended_by: managerA.userId });
+
+    // It is judged before the zone, which it is not read for.
+    const otherZone = await createOp();
+    expect(
+      await captureOrThrow(otherZone, "refused", padded(120_000, { tz: "Europe/London", zone: "microgrid" })),
+    ).toMatchObject({ disposition: "operation_failed", failure_code: "evidence_too_large" });
+
+    // A repeat of a stored key is answered before the gate.
+    const op = await createOp();
+    const key = randomUUID();
+    const stored = await captureOrThrow(op, "refused", refusedSnapshot(503, "METERING_UNAVAILABLE"), key);
+    expect(await captureOrThrow(op, "refused", padded(120_000), key)).toEqual({ ...stored, disposition: "repeated" });
   });
 
   // ── The budget (§ 8) ───────────────────────────────────────────────────
