@@ -87,6 +87,12 @@ export function analyseRead(id: string, s: SiteDayEvidenceRead): Analysis {
   // A source that limits the answer: the grid meter or the battery, on a day
   // with a gap, since a gap's cause rests on them (§ 5). Any other
   // unreadable source stays in the snapshot only.
+  // Any stored range item counts, an `unavailable` one included: a snapshot
+  // stores a range item as unavailable only on a day whose computed ranges
+  // hold a gap (evidence § 4, item keys; `buildSiteDaySnapshot`), so one
+  // means a gap though its ranges are not stored. unreadable-source.test.ts
+  // checks this on a month of captured days. If the builder starts storing an
+  // unavailable range item on a day with no gap, this overcounts: revisit.
   const hasGap = RANGE_KEYS.some((key) => items[key] !== undefined);
   const sources = hasGap
     ? (["src_battery", "src_grid"] as const).filter((key) => items[key].c === "unavailable")
