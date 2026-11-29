@@ -1,21 +1,19 @@
 /**
- * A structural check of a `site-day-result/1` document
- * (docs/investigation-evidence.md § 5), run by the write-result step before
- * it calls the database.
+ * The `site-day-result/1` document (docs/investigation-evidence.md § 5): its
+ * closed lists, its schema, and the structural check the write-result step
+ * runs before it calls the database. The deterministic investigator
+ * (`./investigator`, A2-12) builds values of `SiteDayResult`.
  *
- * No result schema existed in the codebase when this step was written (the
- * deterministic investigator that produces results is A2-12), so this is the
- * minimal one: the closed keys and lists of § 5, the citation grammar and the
- * caps, which keeps an obviously malformed result from a round trip. It is
- * NOT the authority: `fn_operation_result` (20261126210000) holds the same
- * closed lists and also the outcome rule, which category each hypothesis code
- * may explain, that every finding cites an item, and that each citation
- * resolves within the operation's evidence; the database decides, and a
- * result this accepts can still be refused with `result_shape_invalid` or
- * `result_citation_invalid`. When A2-12 adds the investigator's own result
- * type and schema, this file is replaced by it, and the lists below are
- * compared with the migration's by that PR's tests. If § 5 gains a key, code
- * or category, that is `site-day-result/2`, in both places.
+ * The schema is not the authority: `fn_operation_result` (20261126210000)
+ * holds the same closed lists, the same pairing of a hypothesis code with the
+ * category it explains and the same outcome rule, and also what only the
+ * database can see: that each citation names a record of the operation and
+ * resolves in it, and the operation's window zone. A result this accepts can
+ * still be refused with `result_shape_invalid` or `result_citation_invalid`.
+ * `__tests__/site-day-result-sql.test.ts` reads the lists out of the newest
+ * migration that defines the shape function and fails when they differ from
+ * these, so the two cannot drift. If § 5 gains a key, code or category, that
+ * is `site-day-result/2`, in both places.
  *
  * Pure: no clock, no database, no server-only import.
  */
@@ -45,15 +43,33 @@ export const RESULT_HYPOTHESES = [
 ] as const;
 export const RESULT_CONFIRM_BY = ["field_check", "ems_vendor", "provider_history"] as const;
 
+export type ResultOutcome = (typeof RESULT_OUTCOMES)[number];
+export type ResultRole = (typeof RESULT_ESCALATE_TO)[number];
+export type ResultCategory = (typeof RESULT_CATEGORIES)[number];
+export type ResultHypothesisCode = (typeof RESULT_HYPOTHESES)[number];
+
+/**
+ * The category each hypothesis code may explain (§ 5, § 7): the database
+ * refuses a hypothesis whose `finding` is of another category. If § 7 gives a
+ * code a second category, change this, the migration's CASE and the test
+ * that compares them together.
+ */
+export const RESULT_HYPOTHESIS_CATEGORY = {
+  gateway_or_link_down: "no_data",
+  gap_from_unreadable_timestamps: "no_data",
+  meter_comms_loss: "meter_no_reading",
+  meter_counter_reset_or_replaced: "meter_backwards",
+} as const satisfies Record<ResultHypothesisCode, ResultCategory>;
+
 /** § 5: a list holds at most 20 citations and a result at most 120. */
 export const RESULT_MAX_LIST = 20;
 export const RESULT_MAX_CITATIONS = 120;
 
 /** An evidence id, '#', and a pointer into the snapshot's items of one to five tokens (§ 5). */
-const CITATION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}#\/items(?:\/[A-Za-z0-9_-]{1,64}){1,5}$/;
+export const RESULT_CITATION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}#\/items(?:\/[A-Za-z0-9_-]{1,64}){1,5}$/;
 
 const citations = (min: number) =>
-  z.array(z.string().regex(CITATION_RE)).min(min).max(RESULT_MAX_LIST);
+  z.array(z.string().regex(RESULT_CITATION_RE)).min(min).max(RESULT_MAX_LIST);
 
 const finding = z.strictObject({ cat: z.enum(RESULT_CATEGORIES), cites: citations(1) });
 const hypothesis = z.strictObject({
@@ -84,6 +100,21 @@ export const siteDayResultSchema = z
     }
     if (result.hypotheses.some((h) => h.finding >= result.findings.length)) {
       problem("a hypothesis explains a finding of the result");
+    } else if (
+      result.hypotheses.some((h) => result.findings[h.finding].cat !== RESULT_HYPOTHESIS_CATEGORY[h.code])
+    ) {
+      problem("a hypothesis explains a finding of its own category");
+    }
+    if ((result.outcome === "escalation") !== (result.escalateTo !== null)) {
+      problem("an escalation names a role, and only an escalation does");
+    }
+    // The database's outcome rule, as far as the result alone shows it: it
+    // also reads the operation's window zone, which this cannot.
+    if (
+      result.outcome === "answered" &&
+      (result.unavailable.length > 0 || result.hypotheses.some((h) => h.against.length > 0))
+    ) {
+      problem("an answer has nothing unavailable and no contested hypothesis");
     }
     const total =
       result.findings.reduce((n, f) => n + f.cites.length, 0) +
@@ -93,6 +124,9 @@ export const siteDayResultSchema = z
   });
 
 export type SiteDayResult = z.infer<typeof siteDayResultSchema>;
+export type ResultFinding = z.infer<typeof finding>;
+export type ResultHypothesis = z.infer<typeof hypothesis>;
+export type ResultUnavailable = z.infer<typeof unavailable>;
 
 /** The reason a result fails the structural check, never a value it holds: a path and zod's issue code. */
 export function siteDayResultProblem(result: unknown): string | null {

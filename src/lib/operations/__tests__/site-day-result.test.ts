@@ -66,6 +66,9 @@ describe("the structural check of a site-day-result/1 document", () => {
     ["an unavailable entry that cites nothing", (r) => { r.unavailable[0].cites = []; }],
     ["a category twice", (r) => { r.findings.push({ ...r.findings[0] }); }],
     ["a hypothesis code twice", (r) => { r.hypotheses.push({ ...r.hypotheses[0] }); }],
+    ["a hypothesis explaining a finding of another category", (r) => { r.hypotheses[0].finding = 0; }],
+    ["an escalation naming no role", (r) => { r.escalateTo = null; }],
+    ["a role on a result that is not an escalation", (r) => { r.outcome = "evidence_limited"; }],
     ["a list of 21 citations", (r) => { r.findings[0].cites = Array.from({ length: 21 }, (_, i) => cite(`m${i}`)); }],
   ])("refuses %s", (_name, edit) => {
     expect(siteDayResultProblem(edited(ESCALATION, edit))).not.toBeNull();
@@ -82,6 +85,20 @@ describe("the structural check of a site-day-result/1 document", () => {
     expect(siteDayResultProblem(big)).toMatch(/custom/);
     // Six lists of 20 are 120 exactly, within the cap.
     expect(siteDayResultProblem({ ...big, unavailable: [] })).toBeNull();
+  });
+
+  it("refuses an answer that has something unavailable or a contested hypothesis, as the outcome rule does", () => {
+    const unavailable = edited(ANSWERED, (r) => { r.unavailable = [{ cites: [cite("m_unreadable")] }]; });
+    expect(siteDayResultProblem(unavailable)).toMatch(/custom/);
+    const contested = edited(ESCALATION, (r) => {
+      r.outcome = "answered";
+      r.escalateTo = null;
+      r.unavailable = [];
+      r.hypotheses[0].against = [cite("no_data")];
+    });
+    expect(siteDayResultProblem(contested)).toMatch(/custom/);
+    // The same facts are an evidence-limited result, which the schema accepts.
+    expect(siteDayResultProblem({ ...(unavailable as Doc), outcome: "evidence_limited" })).toBeNull();
   });
 
   it("refuses what is not an object", () => {
