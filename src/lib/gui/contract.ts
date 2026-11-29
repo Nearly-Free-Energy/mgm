@@ -529,6 +529,11 @@ export interface CatalogEntry {
   targeted: boolean;
   /** The route's 409 codes on which the action is prepared again. */
   prepareAgainOn: string[];
+  /**
+   * true: the confirmation depends on the values entered. Prepare again with
+   * the body you will send, and confirm that answer's step.
+   */
+  prepareWithValues: boolean;
   repeat: Repeat;
   availability: CatalogAvailability;
 }

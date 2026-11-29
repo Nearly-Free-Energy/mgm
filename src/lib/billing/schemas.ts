@@ -634,11 +634,14 @@ export const REGENERATE_BILL_BODY_VERSION = 2;
  * end_kwh is not below start_kwh. Flat and without an object-level
  * refinement, so the kit renders it and the GUI host can check a prefill
  * (cleanPrefill in src/lib/gui/host/server/merge.ts); if a refinement is
- * added, a prefill is dropped: revisit. No confirmation: a confirm-level
- * action is sent none (sendsConfirmation in
- * src/lib/gui/host/client/invoke.ts), so one is refused as an unknown key;
- * if invoke.ts comes to send a confirmation at confirm level, add it here,
- * or every submit from the GUI is refused.
+ * added, a prefill is dropped: revisit.
+ *
+ * confirmation: billing.bill-from-readings is a ceremony, so the host sends
+ * the acknowledgements ticked (sendsConfirmation in
+ * src/lib/gui/host/client/invoke.ts); its step asks for
+ * FAR_ABOVE_ACKNOWLEDGEMENT when the usage is far above usual, and the route
+ * refuses such usage without it (src/lib/billing/usage-check.ts). Version 2
+ * added it. It takes no typed name: the ceremony asks for none.
  */
 export const BillFromReadingsBody = z.strictObject(
   {
@@ -650,10 +653,11 @@ export const BillFromReadingsBody = z.strictObject(
       .max(500, { error: "reason must be 500 characters or fewer" })
       .optional()
       .meta({ title: "Reason" }),
+    confirmation: acknowledgedConfirmation,
   },
   { error: bodyError }
 );
-export const BILL_FROM_READINGS_BODY_VERSION = 1;
+export const BILL_FROM_READINGS_BODY_VERSION = 2;
 // ── Tariffs and invoice settings ──
 
 const TARIFFS_TIERS = "tiers must be a non-empty array (at least 1 tier required)";

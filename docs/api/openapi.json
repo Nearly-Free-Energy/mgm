@@ -246,6 +246,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -299,6 +300,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -352,6 +354,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -405,6 +408,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -458,6 +462,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -670,6 +675,7 @@
             "humanOnly": true,
             "targeted": true,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -850,6 +856,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1019,6 +1026,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1183,6 +1191,7 @@
             "humanOnly": true,
             "targeted": true,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1355,6 +1364,7 @@
             "prepareAgainOn": [
               "billing_period_totals_changed"
             ],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1496,6 +1506,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1554,6 +1565,23 @@
                     "title": "Reason",
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "acknowledged": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      }
+                    },
+                    "required": [
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1600,7 +1628,7 @@
             "x-mgm-codes-complete": false
           },
           "409": {
-            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_usage_unacknowledged`: The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1609,7 +1637,8 @@
               }
             },
             "x-mgm-codes": [
-              "billing_disabled"
+              "billing_disabled",
+              "billing_usage_unacknowledged"
             ],
             "x-mgm-codes-complete": false
           },
@@ -1683,12 +1712,15 @@
               ],
               "additionalProperties": false
             },
-            "inputVersion": 1,
+            "inputVersion": 2,
             "risk": "money",
-            "confirm": "confirm",
+            "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
-            "prepareAgainOn": [],
+            "prepareAgainOn": [
+              "billing_usage_unacknowledged"
+            ],
+            "prepareWithValues": true,
             "repeat": "safe"
           }
         ]
@@ -1940,6 +1972,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -2191,6 +2224,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2352,6 +2386,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2617,6 +2652,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2796,6 +2832,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2969,6 +3006,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -3131,6 +3169,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -4077,6 +4116,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -4372,6 +4412,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -4669,6 +4710,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -4830,6 +4872,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5053,6 +5096,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5284,6 +5328,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5597,6 +5642,7 @@
             "prepareAgainOn": [
               "metering_connection_name_required"
             ],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -5739,6 +5785,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -5958,6 +6005,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6159,6 +6207,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6292,6 +6341,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6563,6 +6613,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6712,6 +6763,7 @@
             "prepareAgainOn": [
               "version_conflict"
             ],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6855,6 +6907,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7084,6 +7137,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -7140,6 +7194,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7253,6 +7308,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7661,6 +7717,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -8042,6 +8099,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8203,6 +8261,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8362,6 +8421,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8534,6 +8594,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8720,6 +8781,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8855,6 +8917,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -9012,6 +9075,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -9126,6 +9190,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -9296,6 +9361,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -9640,6 +9706,9 @@
               "type": "string"
             }
           },
+          "prepareWithValues": {
+            "type": "boolean"
+          },
           "repeat": {
             "$ref": "#/components/schemas/Repeat"
           },
@@ -9662,6 +9731,7 @@
           "humanOnly",
           "targeted",
           "prepareAgainOn",
+          "prepareWithValues",
           "repeat",
           "availability"
         ],
@@ -11501,6 +11571,10 @@
               "type": "string"
             }
           },
+          "prepareWithValues": {
+            "type": "boolean",
+            "const": true
+          },
           "prefill": {
             "$ref": "#/components/schemas/Json"
           }
@@ -12751,6 +12825,13 @@
     },
     {
       "code": "billing_period_totals_changed",
+      "status": [
+        409
+      ],
+      "meaning": "The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one."
+    },
+    {
+      "code": "billing_usage_unacknowledged",
       "status": [
         409
       ],

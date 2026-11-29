@@ -209,6 +209,7 @@ export function describeAction({ plugin, def }: RegisteredAction): DescribedActi
     humanOnly: def.humanOnly,
     targeted: def.targeted !== false,
     prepareAgainOn: [...(def.prepareAgainOn ?? [])],
+    prepareWithValues: def.prepareWithValues === true,
     repeat: def.repeat,
   };
 }
