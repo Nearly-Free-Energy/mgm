@@ -209,6 +209,7 @@ export function describeAction({ plugin, def }: RegisteredAction): DescribedActi
     humanOnly: def.humanOnly,
     targeted: def.targeted !== false,
     prepareAgainOn: [...(def.prepareAgainOn ?? [])],
+    prepareWithValues: def.prepareWithValues === true,
     repeat: def.repeat,
   };
 }
@@ -266,6 +267,13 @@ function entryOf({ registered, params, reasons, unchecked }: Draft): CatalogEntr
  * organization (assistantGate in ./agent.ts). A person whose rows are all
  * tenant rows gets a 404 rather than an empty catalog: tenant agent clients
  * are #259 § 5's to design.
+ *
+ * The assistant read interface (./assistant-read.ts) does not serve the
+ * catalog: it serves marked and listed views and watchers only, because
+ * ADR-007 decision 6 admits only what those emit, and a reason here is an
+ * action's own copy, which a refused plugin's available() writes. If it is
+ * to serve the catalog, decision 6 is read for it first, and refused
+ * plugins' reasons become codes.
  */
 export async function buildActionCatalog(ctx: HostContext, input: CatalogQuery): Promise<HostOutcome<ActionCatalog>> {
   requireIssued(ctx);

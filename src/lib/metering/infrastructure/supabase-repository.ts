@@ -57,18 +57,26 @@ export function createSupabaseMeteringRepository(
       return isPluginEnabledForOrg(supabase, organizationId, "metering");
     },
 
+    // The three lookups below throw when a select fails and return null only
+    // for a row that is not there, so a database that did not answer is not
+    // mistaken for a refusal of the person (the capability answers 503 for a
+    // throw, 403 for null). If a lookup is changed to return null on an
+    // error, every caller that treats null as "not in your organization"
+    // starts refusing people for read failures; revisit them together.
     async getMicrogridOrganization(microgridId: string) {
-      const { data: microgrid } = await supabase
+      const { data: microgrid, error: microgridError } = await supabase
         .from("microgrids")
         .select("id, community_id")
         .eq("id", microgridId)
         .maybeSingle<{ id: string; community_id: string }>();
+      if (microgridError) throw readFailed("the microgrid", microgridError);
       if (!microgrid) return null;
-      const { data: community } = await supabase
+      const { data: community, error: communityError } = await supabase
         .from("communities")
         .select("id, org_id")
         .eq("id", microgrid.community_id)
         .maybeSingle<{ id: string; org_id: string }>();
+      if (communityError) throw readFailed("the microgrid's community", communityError);
       if (!community) return null;
       return {
         microgridId: microgrid.id,
@@ -78,11 +86,12 @@ export function createSupabaseMeteringRepository(
     },
 
     async getTenantOrganization(tenantId: string) {
-      const { data: tenant } = await supabase
+      const { data: tenant, error } = await supabase
         .from("tenants")
         .select("id, microgrid_id")
         .eq("id", tenantId)
         .maybeSingle<{ id: string; microgrid_id: string }>();
+      if (error) throw readFailed("the tenant", error);
       if (!tenant) return null;
       const org = await this.getMicrogridOrganization(tenant.microgrid_id);
       if (!org) return null;
@@ -94,17 +103,19 @@ export function createSupabaseMeteringRepository(
     },
 
     async getDeviceOrganization(deviceId: string) {
-      const { data: device } = await supabase
+      const { data: device, error: deviceError } = await supabase
         .from("devices")
         .select("id, edge_id")
         .eq("id", deviceId)
         .maybeSingle<{ id: string; edge_id: string }>();
+      if (deviceError) throw readFailed("the device", deviceError);
       if (!device) return null;
-      const { data: edge } = await supabase
+      const { data: edge, error: edgeError } = await supabase
         .from("edges")
         .select("id, microgrid_id")
         .eq("id", device.edge_id)
         .maybeSingle<{ id: string; microgrid_id: string }>();
+      if (edgeError) throw readFailed("the device's edge", edgeError);
       if (!edge) return null;
       const org = await this.getMicrogridOrganization(edge.microgrid_id);
       if (!org) return null;

@@ -37,6 +37,7 @@ import { composeBilling } from "@/lib/billing/compose";
 import { composeCommunityManagement } from "@/lib/community-management/compose";
 import { composeBillingReview } from "@/lib/cordis/billing-review";
 import { composeMetering } from "@/lib/metering/compose";
+import { composeOperations } from "@/lib/operations/compose";
 import { composePayments } from "@/lib/payments/compose";
 import { composeTenantApp } from "@/lib/tenant-app/compose";
 
@@ -166,6 +167,7 @@ describe("the composers that check the session themselves", () => {
   it.each([
     ["composeMetering", () => composeMetering({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID })],
     ["composeBilling", () => composeBilling({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID })],
+    ["composeOperations", () => composeOperations({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID })],
     [
       "composeCommunityManagement",
       () => composeCommunityManagement({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID }),

@@ -73,6 +73,7 @@ import { calculateTieredCost } from "@/lib/billing/calculations";
 import { invoke } from "@/lib/gui/host/client/invoke";
 import type { PreparedAction } from "@/lib/gui/host/server/prepare";
 import { BILL_FROM_READINGS_COPY } from "@/lib/billing/schemas";
+import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_UNACKNOWLEDGED_COPY, FAR_ABOVE_USUAL_COPY } from "@/lib/billing/usage-check";
 import { POST as prepareRoute } from "@/app/api/gui/prepare/route";
 import { POST } from "../route";
 
@@ -136,12 +137,13 @@ const submit = (periodId: string, tenantId: string, body: unknown) =>
     }),
     { params: Promise.resolve({ periodId, tenantId }) },
   );
-const prepare = (periodId: string, tenantId: string) =>
+/** `body`: the readings entered, as the host sends them when it prepares again with the form's values. */
+const prepare = (periodId: string, tenantId: string, body?: unknown) =>
   prepareRoute(
     new NextRequest("http://localhost/api/gui/prepare", {
       method: "POST",
       headers: { "content-type": "application/json", "accept-language": "en-GB" },
-      body: JSON.stringify({ action: "billing.bill-from-readings", params: { periodId, tenantId } }),
+      body: JSON.stringify({ action: "billing.bill-from-readings", params: { periodId, tenantId }, ...(body === undefined ? {} : { body }) }),
     }),
   );
 /** What a GUI's fetch does with the host's write: the route, as Next.js would route it. */
@@ -289,13 +291,16 @@ describe.skipIf(shouldSkip())("POST /api/billing-periods/[periodId]/tenants/[ten
     expect(res.status).toBe(200);
     const prepared = (await res.json()) as PreparedAction;
     expect(prepared).toMatchObject({
-      confirm: "confirm",
+      confirm: "ceremony",
+      prepareWithValues: true,
+      prepareAgainOn: ["billing_usage_unacknowledged"],
       method: "POST",
       path: `/api/billing-periods/${DRAFT}/tenants/${tenant(1)}/bill-from-readings`,
       bound: {},
     });
     // The period and the tenant come from the path: the person types the readings and a reason.
     const input = prepared.spec.input as { properties: Record<string, unknown>; required: string[] };
+    // The host sends the confirmation itself, so no form asks for it.
     expect(Object.keys(input.properties)).toEqual(["start_kwh", "end_kwh", "reason"]);
     expect(input.required).toEqual(["start_kwh", "end_kwh"]);
     const facts = Object.fromEntries(prepared.ceremony!.facts.map((f) => [f.label, f.value.text]));
@@ -325,7 +330,7 @@ describe.skipIf(shouldSkip())("POST /api/billing-periods/[periodId]/tenants/[ten
     caller = manager;
     const auditBefore = await auditRows();
     const prepared = (await (await prepare(DRAFT, tenant(1))).json()) as PreparedAction;
-    const result = await invoke(prepared, READINGS, { level: "confirm" }, routeFetch);
+    const result = await invoke(prepared, READINGS, { level: "ceremony", confirmation: { acknowledged: [] } }, routeFetch);
     expect(result).toEqual({
       type: "result",
       ok: true,
@@ -364,11 +369,47 @@ describe.skipIf(shouldSkip())("POST /api/billing-periods/[periodId]/tenants/[ten
     expect(await auditRows()).toHaveLength(auditBefore.length);
   });
 
-  it("bills a tenant with a meter assignment gap", async () => {
+  // Tenant 2 has no earlier bill, so the mark is where the microgrid's newest
+  // tariff's top tier starts (16 kWh): usage over 160 kWh is far above usual.
+  const FAR = { start_kwh: 10, end_kwh: 2010 };
+
+  it("prepared with the readings entered, shows their usage and asks for the acknowledgement when it is far above usual", async () => {
     caller = manager;
-    const res = await submit(DRAFT, tenant(2), { start_kwh: 10, end_kwh: 20 });
+    const before = await bills();
+    const prepared = (await (await prepare(DRAFT, tenant(2), FAR)).json()) as PreparedAction;
+    expect(prepared.ceremony!.facts.find((f) => f.label === "Usage")?.value.text).toMatch(/^2,000\.000\skWh$/);
+    expect(prepared.ceremony!.warnings[0]).toBe(FAR_ABOVE_USUAL_COPY);
+    expect(prepared.ceremony!.acknowledgements).toEqual([{ id: FAR_ABOVE_ACKNOWLEDGEMENT, label: FAR_ABOVE_ACKNOWLEDGEMENT_LABEL }]);
+    // Usual usage asks for nothing.
+    const usual = (await (await prepare(DRAFT, tenant(2), { start_kwh: 10, end_kwh: 20 })).json()) as PreparedAction;
+    expect(usual.ceremony!.acknowledgements).toEqual([]);
+    expect(await bills()).toEqual(before);
+  });
+
+  it("refuses far-above usage without the acknowledgement, and writes nothing", async () => {
+    caller = manager;
+    const before = await bills();
+    const auditBefore = await auditRows();
+    const res = await submit(DRAFT, tenant(2), { ...FAR, confirmation: { acknowledged: [] } });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: FAR_ABOVE_UNACKNOWLEDGED_COPY, code: "billing_usage_unacknowledged" });
+    expect(await bills()).toEqual(before);
+    expect(await auditRows()).toHaveLength(auditBefore.length);
+  });
+
+  it("bills a tenant with a meter assignment gap, far-above usage once acknowledged with the step's digest", async () => {
+    caller = manager;
+    // The digest comes from the step prepared with these readings, as the host sends it.
+    const prepared = (await (await prepare(DRAFT, tenant(2), FAR)).json()) as PreparedAction;
+    const digest = prepared.ceremony!.digest;
+    expect(digest).toMatch(/^v1:[0-9a-f]{64}$/);
+    // The acknowledgement alone, or with the digest of other readings, is not taken.
+    expect((await submit(DRAFT, tenant(2), { ...FAR, confirmation: { acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } })).status).toBe(409);
+    const other = (await (await prepare(DRAFT, tenant(2), { start_kwh: 10, end_kwh: 3010 })).json()) as PreparedAction;
+    expect((await submit(DRAFT, tenant(2), { ...FAR, confirmation: { digest: other.ceremony!.digest, acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } })).status).toBe(409);
+    const res = await submit(DRAFT, tenant(2), { ...FAR, confirmation: { digest, acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
     expect(res.status).toBe(201);
-    expect((await bills()).get(tenant(2))).toMatchObject({ reading_source: "manual", start_kwh: 10, end_kwh: 20, usage_kwh: 10, manual_reason: null });
+    expect((await bills()).get(tenant(2))).toMatchObject({ reading_source: "manual", start_kwh: 10, end_kwh: 2010, usage_kwh: 2000, manual_reason: null });
   });
 
   it.each([

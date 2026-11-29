@@ -232,6 +232,31 @@ describe("MeteringCapability.captureSiteDay — a read", () => {
   });
 });
 
+describe("MeteringCapability.captureSiteDay — a clock-change day", () => {
+  // Europe/London's 2026 changes: 23 hours on 29 March, 25 on 25 October.
+  it.each([
+    ["a 23-hour day", "2026-03-29", "2026-03-29T00:00:00Z", 276],
+    ["a 25-hour day", "2026-10-25", "2026-10-24T23:00:00Z", 300],
+  ])("reads %s as its own number of bins from the day's local midnight", async (_label, date, midnightUtc, bins) => {
+    const zone = { tz: "Europe/London", zone: "microgrid" } as const;
+    const { capability, getSiteSamples } = setup({ repo: { getMicrogridTimezone: async () => "Europe/London" } });
+    const capture = read(await capability.captureSiteDay(query(date), { date, ...zone }));
+    const page = await capability.getSiteDay(query(date));
+    if (!page.ok) throw new Error(page.code);
+    expect(capture.day).toEqual(page.data);
+    expect(capture.zoneRead).toEqual(zone);
+    expect(capture.endedBeforeDay).toBe(false);
+    const s = capture.snapshot;
+    expect(s.window).toMatchObject({ date, tz: "Europe/London", zone: "microgrid", t0: Date.parse(midnightUtc), bins });
+    expect(page.data.dayStartMs).toBe(Date.parse(midnightUtc));
+    for (const [name, values] of Object.entries(s.items.series)) {
+      if (Array.isArray(values)) expect(values.length, name).toBe(bins);
+    }
+    expect(s.items.summary.knownMin).toBeLessThanOrEqual(bins * 5);
+    expect(getSiteSamples.mock.calls[0][0]).toMatchObject({ timezone: "Europe/London", endDate: date });
+  });
+});
+
 describe("MeteringCapability.captureSiteDay — the format check, before reading", () => {
   it("records a battery outside the format as id_not_storable and does not ask for it", async () => {
     const devices = SITE_DEVICES.map((d) => (d.id === BATTERY_ID ? { ...d, componentId: "ess 0" } : d));
@@ -360,6 +385,44 @@ describe("MeteringCapability.captureSiteDay — refusals, by stage", () => {
         getMicrogridOrganization: async () => ({ microgridId: MG_ID, communityId: "comm-1", orgId: OTHER_ORG_ID }),
       },
     });
+    expect(await capability.captureSiteDay(query(), WINDOW)).toEqual({
+      outcome: "access_refused",
+      status: 403,
+      code: "metering_scope_mismatch",
+    });
+  });
+
+  it("records a failed microgrid lookup as site_devices_unavailable, never as an access refusal", async () => {
+    const getMicrogridTimezone = vi.fn(async () => "Africa/Kampala");
+    const getManagedDevices = vi.fn(async () => SITE_DEVICES);
+    const { capability, getSiteSamples } = setup({
+      repo: {
+        getMicrogridOrganization: async () => {
+          throw new Error("canceling statement due to statement timeout");
+        },
+        getMicrogridTimezone,
+        getManagedDevices,
+      },
+    });
+    const capture = await capability.captureSiteDay(query(), WINDOW);
+    expect(capture.outcome).not.toBe("access_refused");
+    const c = refused(capture);
+    expect(c.zoneRead).toBeNull();
+    expect(c.refusal).toEqual({ status: 503, code: "metering_microgrid_unavailable" });
+    expect(c.snapshot.items.read).toEqual({
+      c: "unavailable",
+      k: "read",
+      reason: "site_devices_unavailable",
+      from: { status: 503, code: "metering_microgrid_unavailable" },
+    });
+    expect(JSON.stringify(c)).not.toContain("statement timeout");
+    expect(getMicrogridTimezone).not.toHaveBeenCalled();
+    expect(getManagedDevices).not.toHaveBeenCalled();
+    expect(getSiteSamples).not.toHaveBeenCalled();
+  });
+
+  it("still returns an absent microgrid as an access refusal", async () => {
+    const { capability } = setup({ repo: { getMicrogridOrganization: async () => null } });
     expect(await capability.captureSiteDay(query(), WINDOW)).toEqual({
       outcome: "access_refused",
       status: 403,

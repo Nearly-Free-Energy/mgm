@@ -10,8 +10,9 @@
  * The variants and cases restate docs/investigation-cases.md §1 and §2; if
  * either changes, change both. C15 to C24 run on the pinned days of
  * `fixture/pinned-days.ts`, one microgrid each (0b to 14). A case's expected
- * evidence (A2-3) is `CASE_EVIDENCE` in investigation-cases.evidence.ts;
- * A2-12 fills its `result`.
+ * evidence (A2-3) is `CASE_EVIDENCE` in investigation-cases.evidence.ts; its
+ * expected result is read from the document's §2 by the investigator's tests
+ * (src/lib/operations/investigator/__tests__/doc-expectations.ts).
  */
 import type { SiteScenario } from "../fixture/site-samples";
 import type { SiteSourceAvailability } from "../site-operations";
@@ -81,8 +82,6 @@ export type InvestigationCase = {
    * base day their pinned masks (fixture/pinned-days.ts) apply to.
    */
   scenario: SiteScenario;
-  /** A2-12 fills it. */
-  result?: unknown;
 } & (
   | { mechanism: "exists"; read: CaseRead }
   /** A pending case has no read until its scenario exists. None is pending now. */

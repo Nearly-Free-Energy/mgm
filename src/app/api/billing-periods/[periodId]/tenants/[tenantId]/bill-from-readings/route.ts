@@ -5,6 +5,14 @@ import { BILL_FROM_READINGS_COPY, BillFromReadingsBody } from "@/lib/billing/sch
 import { createFmt } from "@/lib/gui/fmt";
 import { formatLocale } from "@/lib/locale";
 import { parseJsonBody } from "@/lib/validation/parse-body";
+import {
+  FAR_ABOVE_ACKNOWLEDGEMENT,
+  FAR_ABOVE_UNACKNOWLEDGED_CODE,
+  FAR_ABOVE_UNACKNOWLEDGED_COPY,
+  farAboveUsual,
+  readUsualMarks,
+  usageDigest,
+} from "@/lib/billing/usage-check";
 
 /**
  * POST /api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-readings (#201)
@@ -32,8 +40,18 @@ import { parseJsonBody } from "@/lib/validation/parse-body";
  * after the engine read the period's bills (a run from meter data, or a
  * second submission of this action), which is left as it is (has_bill). Nothing is written either way.
  *
- * Body (BillFromReadingsBody): { start_kwh, end_kwh, reason? }, kWh of 0 or
- * more, end_kwh not below start_kwh; reason up to 500 characters, trimmed.
+ * Body (BillFromReadingsBody): { start_kwh, end_kwh, reason?, confirmation? },
+ * kWh of 0 or more, end_kwh not below start_kwh; reason up to 500
+ * characters, trimmed; confirmation: { acknowledged: string[] }, the
+ * host's confirmation as the action's ceremony step sends it.
+ *
+ * Usage far above usual for the tenant or the tariff
+ * (src/lib/billing/usage-check.ts) is billed only when `confirmation`
+ * acknowledges it (FAR_ABOVE_ACKNOWLEDGEMENT) with the digest of these
+ * readings (usageDigest, so a tick for other readings does not count): the
+ * action's confirmation
+ * step, prepared with the readings entered, asks for it, and the GUI host
+ * prepares again on this route's 409 for it.
  *
  * Responses:
  *   201 → { lineItemId, tenantId, usageKwh, totalAmount, message } — the
@@ -52,7 +70,9 @@ import { parseJsonBody } from "@/lib/validation/parse-body";
  *         { error, reason: "has_bill" } (the tenant has a bill, found here,
  *         by the engine's own read or at the insert; nothing written);
  *         { error, reason: "no_tariff" } (no rate schedule to pin);
- *         { error, reason: "tariff_changed" } (nothing written)
+ *         { error, reason: "tariff_changed" } (nothing written);
+ *         { error, code: "billing_usage_unacknowledged" } (usage far above
+ *         usual, not acknowledged; nothing written)
  *   500 → { error, reason: "unknown_error" }
  *   and the capability's own refusals (plugin gate, organization scope),
  *   with their fixed copy. Every refusal is fixed copy, never a database's
@@ -175,6 +195,22 @@ export async function POST(
       .maybeSingle<{ id: string }>();
     if (billError) return failed();
     if (bill) return refuse(409, BILL_FROM_READINGS_COPY.hasBill, "has_bill");
+
+    // Last before the write, as prepare shows it: usage far above usual is
+    // billed only once the person has acknowledged it. The marks are read
+    // through the person's own client; a failed read is a 500, not a pass.
+    const marks = await readUsualMarks(supabase, { periodId: period.id, tenantId: tenant.id });
+    if (!marks) return failed();
+    // The acknowledgement counts only for the readings it was given for: with
+    // the digest of this period, tenant and usage (usageDigest).
+    const usageKwh = readings.end_kwh - readings.start_kwh;
+    const confirmation = readings.confirmation;
+    const acknowledged =
+      confirmation?.acknowledged.includes(FAR_ABOVE_ACKNOWLEDGEMENT) === true &&
+      confirmation.digest === usageDigest({ periodId: period.id, tenantId: tenant.id }, usageKwh);
+    if (!acknowledged && farAboveUsual(usageKwh, marks.tiers, marks.largestEarlierKwh)) {
+      return NextResponse.json({ error: FAR_ABOVE_UNACKNOWLEDGED_COPY, code: FAR_ABOVE_UNACKNOWLEDGED_CODE }, { status: 409 });
+    }
 
     const result = await composed.data.billing.billFromReadings(period.id, tenant.id, {
       startKwh: readings.start_kwh,

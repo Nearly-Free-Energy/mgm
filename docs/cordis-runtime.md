@@ -113,6 +113,7 @@ its composer does not:
 |---|---|---|
 | `composeCommunityManagement`, `composeMetering` | yes (`authorizeOrganization`) | yes: `409`, or `503` when plugin state cannot be read |
 | `composeBilling` | yes | yes: `409`, or `503` when plugin state cannot be read |
+| `composeOperations` | yes | yes, reads included: `409 operations_disabled`, or `503` when plugin state cannot be read |
 | `composePayments` | yes | new checkouts only, in the Payments capability (see "Payments" below) |
 | `composePaymentsPublic` | no — no user session; see below | new checkouts only, in the Payments capability |
 | `composeBillingReview` | no | no |
@@ -126,7 +127,8 @@ The composers that refuse a disabled plugin check access first, so a caller
 without it gets `401`/`403` and learns nothing about the plugin. A code's
 prefix is the plugin's name with hyphens as underscores (`codePrefix` in
 `gate.ts`): `community_management_…`, `tenant_app_…`.
-`composeCommunityManagement`, `composeMetering` and `composeBilling` then
+`composeCommunityManagement`, `composeMetering`, `composeBilling` and
+`composeOperations` then
 read plugin state with `isPluginEnabledForOrg`, the read the gate makes,
 and refuse with the gate's codes and copy before opening any scope:
 `409 <plugin>_disabled` while the plugin is off, `503 <plugin>_gate_unavailable`
@@ -140,7 +142,9 @@ The plugin can be turned off between composition and a write, so the
 capabilities behind those composers read its state again before they
 act: `requirePlugin` in `src/lib/billing/capability.ts` before each billing
 write, `requirePlugin` in `src/lib/metering/capability.ts` before each
-metering write or provider call, and `requireCommunityPlugin` in
+metering write or provider call, `requirePlugin` in
+`src/lib/operations/capability.ts` before each investigation write (create,
+capture, result, cancel; its reads ask nothing), and `requireCommunityPlugin` in
 `src/lib/community-management/operations/shared.ts` before each community
 write. They read through their Supabase repository, which also uses
 `isPluginEnabledForOrg` and rejects when the state cannot be read, and refuse
@@ -153,6 +157,44 @@ acts; the tables are kept by hand, so a new gated method is covered only once
 it has a row there. `compose-fail-closed.test.ts` also writes through each
 composed capability with the plugin turned off after composition, or its
 state unreadable at the re-check, and compares the refusal with the gate's.
+
+**Investigations.** `composeOperations({ supabase, organizationId })` composes
+the operations capability (`src/lib/operations/`, #133 A2-11, ADR-007
+decisions 2 and 3) for a signed-in member of the organization's staff. It runs
+`authorizeOrganization` first, so a tenant-only account, another
+organization's manager and a missing session are refused before the plugin is
+asked, reads the gate's state with `isPluginEnabledForOrg` (`409
+operations_disabled`, or `503 operations_gate_unavailable` when it cannot be
+read, never a 409 for an unreadable state) and opens one scope in which it
+loads `MeteringPlugin` and then `OperationsPlugin`, whatever the organization's
+metering state: the capability's capture step reads a site day through
+metering's `captureSiteDay`, whose refusal while metering is off is stored as
+evidence, not a refusal to compose (docs/investigation-cases.md, C14). The
+plugin calls `requireOrganizationAudience` first and provides
+`operationsScope` and `operations`, both in `REQUEST_SERVICES`. Nothing outlives
+the request: an investigation lives in the database, each step reads it again
+and writes only through `fn_operation_create`, `fn_operation_capture`,
+`fn_operation_result` and `fn_operation_transition` with the caller's own
+client, and a second composer on the same operation (a second tab, or a process
+after a restart) meets the functions' lock and gets their typed refusal.
+`src/lib/operations/__tests__/operations.db.test.ts` runs both exits against a
+database. The composer refuses while the plugin is off, reads included; stored
+investigations stay readable in the database (evidence § 10), and a reader that
+must work with the plugin off needs a composer that does not ask the gate.
+
+The deterministic investigator (`investigate` in
+`src/lib/operations/investigator/`, #133 A2-12) is not part of the composer:
+it is a pure function from the stored evidence records of one investigation to
+a `site-day-result/1` document (`src/lib/operations/site-day-result.ts`), with
+no clock, database, model or request in it, so whatever runs a step passes it
+the records `getInvestigation` returns and sends the result through
+`writeResult`. It parses each snapshot itself and throws
+`InvalidEvidenceError` for a record that is not a stored snapshot (one that
+`getInvestigation` returns as `snapshot: null`) and for no records at all, so
+the step fails the investigation rather than send a result. `cases.db.test.ts` does that for every case in
+`docs/investigation-cases.md`. The result schema's closed lists are the
+database function's, and `site-day-result-sql.test.ts` reads them out of the
+migration to keep them so.
 
 **The tenant app.** `composeTenantApp({ supabase, tenantId })` composes the
 tenant app for a signed-in tenant's request about one unit they rent (RFC
@@ -803,6 +845,77 @@ its microgrid added where two of their units would read alike
 rather than failing the others. Choosing another unit changes only `?unit=`,
 so `HostKitProvider` rebuilds the manifest for it, as it does for `?org=`,
 and the shell's context, clock and remembered unit follow.
+
+### Assistant reads
+
+`readForAssistant` (`src/lib/gui/host/server/assistant-read.ts`, #133 A1-1,
+ADR-007 decisions 6 to 8) is the in-process read interface for an assistant in
+the operator's own session. It is a function on a `HostContext`, not a route or
+a Cordis service, and it opens no scope and never uses the service role.
+
+It is not the only way a marked view reaches a model once agent clients exist
+(#328, #329): `GET /api/gui/view` serves an agent caller any view marked
+`agent: "read"` through `dispatchView`, after the assistant plugin's gate, with
+no `admit` check and without a list entry's `withhold` or `links`, which
+`readForAssistant` applies. While no assistant plugin is bundled that gate
+refuses every agent step, so nothing is reachable; the pull request that
+bundles it must apply the entries on that path too, or serve marked views only
+through this interface (`agent.test.ts` pins it). If an agent route is ever
+added to a view's loader without the gate, revisit this.
+
+- A view is read by its page href through `dispatchView`, only when it is
+  marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`
+  and about an organization (no `scope`, or `scope: "organization"`).
+  Anything else is refused as `assistant_not_listed` before its loader runs.
+  `dispatchView`'s optional `admit` refuses it again, and turns a feed's
+  embed of such a view into a fixed "Withheld from the assistant" value
+  without loading it. Left out, `admit` admits every view, so pages are
+  served as before.
+- A view's entry in `assistant-reads.ts` pins its declared keys, its ext's
+  schema id and the key paths of its ext schema (`extKeyPaths` in
+  `contribution-schema.ts`), and the contribution check refuses the mark
+  while the view differs, so a listed view carries nothing more until its
+  entry is edited and reviewed. The entry also names the only link ids the
+  view may hand an assistant (any other is dropped and logged by id) and the
+  ext paths withheld from one, set to null or removed and named in
+  `withheld` on every read, after which the ext must still parse.
+- Attached views it may not read are withheld in the answer's `withheld`,
+  listed from the surface rather than from the model's `attached`, so the
+  answer does not tell another plugin's state. One it may read is read the
+  same way, in the same organization.
+- Signals come from `assistantSignals` (`signals.ts`): only marked and
+  listed watchers run, the counts are over them alone, and a listed watcher
+  whose plugin is off is reported in `off`.
+- Every action, proposal and composer is removed. A model or signal that
+  carries a reference `assistant-references.ts` refuses is refused whole:
+  an entity reference of a tenant, device, rate schedule, billing period,
+  line item, payment attempt, a tenant's access (`community.tenant-access`),
+  a person (`org.user`), or a kind of a plugin whose reading
+  `ASSISTANT_READING` refuses; any `/api` path; a page path with a fragment,
+  one no view or catalog page serves, or one with a segment of a refused
+  kind; a page path whose view or catalog page belongs to a plugin whose
+  reading is refused (billing, payments, Pesapal, the tenant app,
+  operations), or whose view is a tenant view, bare or with any search
+  parameter, declared or not; a search parameter other than `org` and the
+  view's declared `query` names on any other page path (a catalog page no
+  view serves takes none); an outside link; a share or a download. An
+  answer over 200 000 characters of JSON is refused. The host's own refusals pass
+  on with their codes, so an unavailable, disabled or unsupported read is
+  never shown as zero.
+- Every request names its organization in `org`, which is required: a view
+  is loaded only there (`dispatchView`'s `within`, checked before the
+  view's plugin gate or loader), its attached views only in the view's,
+  and signals only for it. A view whose path names another organization,
+  or an `org` the person cannot see, is refused as `gui_not_found` (404)
+  after its path is resolved and before its plugin gate is asked or its
+  loader runs (signals, before any watcher runs); an `org` that is not an
+  organization id, as `gui_bad_request` (400).
+- The caller asks the assistant plugin's gate with `access: "write"`, for
+  the organization it passes as `org`, first (ADR-007 decision 5). Nothing
+  calls `readForAssistant` yet: rule 13 of
+  `gui-boundary.test.ts` lets only the files in its `ASSISTANT_READERS`
+  import it, and keeps `dispatchView` and the signal collectors inside the
+  host and its pages. The action catalog is not part of it.
 
 ### The OpenAPI document
 

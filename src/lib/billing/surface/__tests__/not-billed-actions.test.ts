@@ -2,7 +2,9 @@
  * billing.bill-from-readings' availability and prepare
  * (../not-billed.ts): a draft only; whose bill, which period and the
  * tenant's meter, with a warning for a metered tenant; the route's refusals
- * in the route's order; reads only, through the person's own client.
+ * in the route's order; reads only, through the person's own client. Once
+ * prepared with the readings entered: the usage they come to, and an
+ * acknowledgement when it is far above usual (../../usage-check.ts).
  */
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -10,6 +12,7 @@ import { createFmt } from "@/lib/gui/fmt";
 import { managerOf } from "@/lib/gui/host/server/__tests__/host-fakes";
 import type { SurfaceRequest } from "@/lib/gui/surface";
 import { BILL_FROM_READINGS_COPY } from "../../schemas";
+import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_USUAL_COPY, usageDigest } from "../../usage-check";
 import {
   BILL_FROM_READINGS_REFUSALS,
   BILL_FROM_READINGS_STATEMENT,
@@ -36,10 +39,15 @@ function client(): SupabaseClient {
   return {
     from(table: string) {
       calls.push(["from", table]);
-      const answer = () => Promise.resolve(tables[table]);
+      // A tenant's bills in other periods are read with .neq: a key of their own.
+      let key = table;
+      const answer = () => Promise.resolve(tables[key] ?? (key === "billing_line_items:earlier" || key === "rate_schedules" ? { data: null, error: null } : tables[table]));
       const chain: Record<string, unknown> = {
         select: (columns: string) => (calls.push(["select", table, columns]), chain),
         eq: (column: string, value: string) => (calls.push(["eq", table, column, value]), chain),
+        neq: (column: string, value: string) => ((key = `${table}:earlier`), calls.push(["neq", table, column, value]), chain),
+        order: () => chain,
+        limit: () => chain,
         in: (column: string, values: string[]) => (calls.push(["in", table, column, values]), chain),
         insert: () => (calls.push(["insert", table]), chain),
         update: () => (calls.push(["update", table]), chain),
@@ -179,6 +187,51 @@ describe("prepareBillFromReadings", () => {
     calls = [];
     expect(await prepare()).toEqual(BILL_FROM_READINGS_REFUSALS.otherMicrogrid);
     expect(calls.filter((c) => c[0] === "from").map((c) => c[1])).toEqual(["billing_periods", "tenants"]);
+  });
+
+  const withReadings = (body: unknown) => prepareBillFromReadings(request(), { params: { periodId: PERIOD, tenantId: TENANT }, body });
+  const TIERS = { data: { tiers: [{ label: "Lifeline", min_kwh: 1, max_kwh: 15 }, { label: "Standard", min_kwh: 16, max_kwh: null }] }, error: null };
+  const ASK = [{ id: FAR_ABOVE_ACKNOWLEDGEMENT, label: FAR_ABOVE_ACKNOWLEDGEMENT_LABEL }];
+
+  it("adds the usage the readings entered come to, with nothing to acknowledge when it is usual", async () => {
+    tables["billing_line_items:earlier"] = { data: { usage_kwh: "48" }, error: null };
+    const out = await withReadings({ start_kwh: 100, end_kwh: 150.5 });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.model.facts.at(-1)).toEqual({ label: "Usage", value: fmt.energy(50.5 * 1000, { digits: 3 }) });
+    expect(out.model.warnings).toEqual([BILL_FROM_READINGS_WARNINGS.asEntered]);
+    expect(out.model.acknowledgements).toEqual([]);
+    expect(out.model.digest).toBeUndefined();
+  });
+
+  it("warns first, and asks for the acknowledgement, when the usage is far above the tenant's largest bill in another period", async () => {
+    tables["billing_line_items:earlier"] = { data: { usage_kwh: "4.2" }, error: null };
+    const out = await withReadings({ start_kwh: 100, end_kwh: 150.5 });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.model.warnings).toEqual([FAR_ABOVE_USUAL_COPY, BILL_FROM_READINGS_WARNINGS.asEntered]);
+    expect(out.model.acknowledgements).toEqual(ASK);
+    // The digest the route takes the tick with: of this period, tenant and usage.
+    expect(out.model.digest).toBe(usageDigest({ periodId: PERIOD, tenantId: TENANT }, 50.5));
+    expect(calls).toContainEqual(["neq", "billing_line_items", "billing_period_id", PERIOD]);
+  });
+
+  it("measures a tenant with no earlier bill against the tariff the first bill would pin", async () => {
+    tables.rate_schedules = TIERS;
+    const out = await withReadings({ start_kwh: 0, end_kwh: 1234567.89 });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.model.acknowledgements).toEqual(ASK);
+    expect(calls).toContainEqual(["eq", "rate_schedules", "microgrid_id", MG]);
+  });
+
+  it("adds no usage, and reads nothing more, for readings that go backwards: the route refuses them with the field", async () => {
+    const out = await withReadings({ start_kwh: 10, end_kwh: 9 });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.model.facts.map((f) => f.label)).toEqual(["Tenant", "Period", "Meter"]);
+    expect(calls.some((c) => c[0] === "neq")).toBe(false);
+  });
+
+  it("answers unavailable when the check's read fails, passing on none of its text", async () => {
+    tables["billing_line_items:earlier"] = { data: null, error: { message: SECRET } };
+    expect(await withReadings({ start_kwh: 100, end_kwh: 150.5 })).toEqual(BILL_FROM_READINGS_REFUSALS.unavailable);
   });
 
   it("only reads: no function call and no write", async () => {

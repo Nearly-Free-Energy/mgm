@@ -167,9 +167,10 @@ interface ViewDefBase<K extends ViewKind> {
   /**
    * Deny by default: only this lets an assistant read the view, and what an
    * assistant reads is decided by ADR-007, through the host. The view must be
-   * on the code-owned list in ./assistant-reads.ts, and contribution-schema.ts
-   * refuses the mark, listed or not, where #133's data boundary keeps the
-   * view from an assistant (ASSISTANT_READING there).
+   * on the code-owned list in ./assistant-reads.ts, whose entry pins its
+   * declared keys and ext, and contribution-schema.ts refuses the mark,
+   * listed or not, where #133's data boundary keeps the view from an
+   * assistant (ASSISTANT_READING there).
    */
   agent?: "read";
   /**
@@ -287,6 +288,18 @@ type ActionBase = {
    * again on every write.
    */
   prepareAgainOn?: readonly string[];
+  /**
+   * The confirmation depends on what the person enters, such as the usage
+   * typed readings come to and whether it is far above usual. Once the form
+   * is submitted, the host prepares the action again with the form's values,
+   * less secrets, and shows that answer's step instead of the one-step
+   * footer; it never sends on its own (ADR-006, decision 10). The first
+   * prepare, before the form, gets no values, so `prepare` answers both.
+   * Needs `prepare` and a confirmation step. The route stays the authority:
+   * an acknowledgement the step asks for is checked again by the route,
+   * which refuses its absence with a `prepareAgainOn` code.
+   */
+  prepareWithValues?: true;
 };
 type WriteMethod = "POST" | "PUT" | "PATCH";
 type LightLevel =
@@ -384,10 +397,12 @@ export type SignalDef = {
    * through the host. The watcher must be on the code-owned list in
    * ./assistant-reads.ts, and contribution-schema.ts refuses the mark on a
    * watcher of a plugin whose reading it refuses (ASSISTANT_READING there),
-   * billing's and payments' included. Nothing but that check reads this
-   * mark yet, because nothing gives signals to an assistant; once the
-   * host's read interface (ADR-007 A1) does, it must pass on only marked
-   * watchers' signals, and this comment changes with it.
+   * billing's and payments' included. The host's read interface
+   * (readForAssistant in host/server/assistant-read.ts, through
+   * assistantSignals in host/server/signals.ts) runs only watchers that are
+   * marked and listed, and counts over them alone; an unmarked watcher never
+   * runs for an assistant. If another path gives signals to an assistant,
+   * it must do the same, and this comment changes with it.
    */
   agent?: "read";
 };
