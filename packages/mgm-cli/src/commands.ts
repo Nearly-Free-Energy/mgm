@@ -67,12 +67,15 @@ export async function knownInstallation(deps: Deps, url: string | undefined): Pr
  * resolved the way `mgm login` resolved it: from the aliases login
  * remembered, else, when there is no file for the address as typed, by
  * asking its discovery answer. When that cannot be asked, the address is
- * used as typed.
+ * used as typed. With `discover: false` it is never asked, so nothing is
+ * sent: `mgm mcp` finds its file from the aliases `mgm login --agent`
+ * remembered, and with no file there says to sign in without a request.
  */
 export async function installationFor(
   deps: Deps,
   url: string | undefined,
   kind: ClientKind = "operator",
+  { discover = true }: { discover?: boolean } = {},
 ): Promise<{ installation: string; path: string }> {
   const typed = await typedInstallation(deps, url);
   const at = (installation: string) => ({ installation, path: tokenFilePath(deps.store.base, installation, kind) });
@@ -80,7 +83,7 @@ export async function installationFor(
   const alias = await deps.store.aliasOf(typed);
   if (alias) return at(alias);
   const asTyped = at(typed);
-  if (await deps.store.readToken(asTyped.path)) return asTyped;
+  if (!discover || (await deps.store.readToken(asTyped.path))) return asTyped;
   let own: string;
   try {
     own = canonicalOrigin(await fetchDiscovery(deps.fetch, typed));

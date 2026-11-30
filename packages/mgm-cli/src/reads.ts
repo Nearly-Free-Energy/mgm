@@ -211,11 +211,17 @@ function readManifest(body: unknown, installation: string): Manifest {
  * when it is not (freshTokenFile). A file that names another installation
  * is refused before any refresh, so its tokens are sent nowhere, as logout
  * refuses it; it is checked again after a refresh, which reads the file
- * anew under the lock.
+ * anew under the lock. With `discover: false` (installationFor) it sends
+ * nothing to find the file.
  */
-export async function signedInFile(deps: Deps, url: string | undefined, kind: ClientKind = "operator"): Promise<TokenFile> {
+export async function signedInFile(
+  deps: Deps,
+  url: string | undefined,
+  kind: ClientKind = "operator",
+  options: { discover?: boolean } = {},
+): Promise<TokenFile> {
   assertSupportedPlatform(deps.platform);
-  const { installation, path } = await installationFor(deps, url, kind);
+  const { installation, path } = await installationFor(deps, url, kind, options);
   const refuse = (other: string) =>
     new CliError(
       "bad_token_file",

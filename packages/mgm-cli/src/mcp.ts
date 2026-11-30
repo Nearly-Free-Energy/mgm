@@ -12,7 +12,10 @@
  * request here takes its token from signedInFile with AGENT, which opens
  * only the agent file and refuses one holding another kind's token
  * (session.ts). Without an agent sign-in each tool answers an error that
- * says to run `mgm login --agent`, and nothing is sent.
+ * says to run `mgm login --agent`, and nothing is sent: the token file is
+ * found without asking the installation's discovery answer, from the
+ * address the bridge was given or the aliases `mgm login --agent`
+ * remembered (installationFor with `discover: false`).
  *
  * Its tools only read, each from one of the four routes an agent client may
  * call (AGENT_ROUTES in src/lib/runtime/agent-routes.ts); there is no write
@@ -316,7 +319,8 @@ export async function callTool(deps: Deps, o: { url?: string }, tool: Tool, args
   if (problem) return toolError(`The ${tool.name} tool's arguments do not fit its input schema: ${problem}`);
   let file: TokenFile | null = null;
   try {
-    file = await signedInFile(deps, o.url, AGENT);
+    // No discovery request: without an agent sign-in, nothing is sent.
+    file = await signedInFile(deps, o.url, AGENT, { discover: false });
     const body = await hostGet(deps, file, tool.route, tool.params(args));
     if (!isRecord(body) || body.type !== tool.answer) {
       return toolError(`${file.installation} answered ${tool.route} with something this mgm cannot read. Its MGM release may speak another GUI contract than ${CLI_CONTRACT}; install the mgm from that release.`);

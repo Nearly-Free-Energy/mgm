@@ -389,7 +389,11 @@ bridge's sign-in when the command line has never signed in; plain
 
 The bridge never reads or sends the command line's token. When it has no
 sign-in of its own, every tool answers an error that says to run
-`mgm login --agent`, and nothing is sent. An agent token reaches only four
+`mgm login --agent`, and nothing is sent, not even a discovery request:
+the bridge finds its file from the address it was given (`--url`, else
+the current installation) or one `mgm login --agent` was given that led
+there, so give `mgm mcp --url` an address you gave `mgm login --agent`.
+An agent token reaches only four
 MGM routes, and the database reads it as a narrower role than yours
 (ADR-008 decisions 6 and 7). `mgm logout` ends the command line's session
 only. `mgm logout --agent` deletes `agent.json` and sends nothing, since

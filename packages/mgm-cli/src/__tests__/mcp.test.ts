@@ -699,6 +699,24 @@ describe("with only the command line's sign-in", () => {
     expect(JSON.stringify(site.state.requests)).not.toContain(operator!.access_token);
   });
 
+  it("sends no request at all, discovery included, when serving without its own sign-in", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    site.state.requests.length = 0;
+    for (const o of [{}, { url: ORIGIN }, { url: "https://mgm-alias.example.org" }]) {
+      const input = new PassThrough();
+      const written: string[] = [];
+      const done = serveMcp(depsFor(site, store), o, { input, write: (t) => void written.push(t), log: () => {} });
+      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
+      input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "places" } })}\n`);
+      await done;
+      const places = JSON.parse(written[1]) as Answer;
+      expect(places.result.isError, JSON.stringify(o)).toBe(true);
+      expect(places.result.content[0].text).toContain("The assistant bridge is not signed in to");
+      expect(places.result.content[0].text).toContain("mgm login --agent --url");
+    }
+    expect(site.state.requests).toEqual([]);
+  });
+
   it("refuses an operator token copied into the agent file, before sending it", async () => {
     await login(depsFor(site, store), { url: ORIGIN });
     const operator = (await store.readToken(operatorPath()))!;
@@ -728,7 +746,7 @@ describe("the guard: the bridge reads only through the pinned tools (#301, ADR-0
 
   it("never names the operator token, and takes every token from the agent sign-in", () => {
     expect(source).not.toMatch(/["']operator["']/);
-    expect(source.match(/signedInFile\([^)]*\)/g)).toEqual(["signedInFile(deps, o.url, AGENT)"]);
+    expect(source.match(/signedInFile\([^)]*\)/g)).toEqual(["signedInFile(deps, o.url, AGENT, { discover: false })"]);
     expect(source).toContain('const AGENT: ClientKind = "agent";');
     // The only request it sends: hostGet, a GET, on the tool's own route.
     expect(source.split("hostGet(").length - 1).toBe(1);
