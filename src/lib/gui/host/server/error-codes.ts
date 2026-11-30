@@ -24,6 +24,9 @@ import "server-only";
  *   which every action's route that takes JSON parses its body with
  *   (gui-surface.test.ts, check 2), and of a route whose action takes a
  *   file, for the file (the same check).
+ * - MIDDLEWARE_CODES: middleware's refusal of a write sent without a bearer
+ *   token from a page that is not one of MGM's own (src/middleware.ts),
+ *   before any route runs, which the document names on every write route.
  * - PREPARE_AGAIN: what each code an action lists in `prepareAgainOn`
  *   (ActionDef in ../../surface.ts) means. Those codes are its route's own,
  *   and listedCodes takes them from the actions the document describes.
@@ -38,13 +41,14 @@ import "server-only";
  * Codes the kit makes on the client for an interface (`cancelled`,
  * `gui_bad_action`, `gui_bad_href`, and the file checks of
  * ../shared/file-input.ts: `gui_file_missing`, `gui_file_type`,
- * `gui_file_too_large`) are never an HTTP answer, so they are not here. Middleware's own refusals, a 401 with no code for a request with no
+ * `gui_file_too_large`) are never an HTTP answer, so they are not here. Middleware's other refusals, a 401 with no code for a request with no
  * session and a plain-text 404 for a path not released, come before any
  * route and carry no code (src/middleware.ts); the document describes them
  * as responses.
  */
 import type { MgmPluginName } from "@/lib/plugins/bundled";
 import { codePrefix } from "@/lib/runtime/gate";
+import { CROSS_SITE_REFUSAL } from "@/lib/security/cross-site";
 import type { AvailabilityCheck } from "../../contract";
 import { TENANT_UNIT_PARAM } from "../shared/tenant-units";
 import { REFUSAL_STATUSES } from "./prepare";
@@ -232,6 +236,23 @@ export const BODY_CODES = {
 } as const satisfies Record<string, CodeEntry>;
 
 /**
+ * Middleware's refusal of a write under /api that carries no bearer token
+ * and that the browser says came from a page of another site or origin
+ * (ownPagesOnlyRefusal in src/lib/security/cross-site.ts), as
+ * `{ error, code }`. The code and status are that module's, so the two
+ * cannot differ. The webhook and worker routes it exempts are not
+ * described here; if an action's route is ever exempted, the document's
+ * 403 for it must leave the code out (writeRefusal in ./openapi.ts).
+ */
+export const MIDDLEWARE_CODES = {
+  [CROSS_SITE_REFUSAL.code]: {
+    status: [CROSS_SITE_REFUSAL.status],
+    meaning:
+      "A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.",
+  },
+} as const satisfies Record<string, CodeEntry>;
+
+/**
  * A code an action lists in `prepareAgainOn` (ActionDef in ../../surface.ts):
  * its route's own refusal when what the person confirmed has changed since
  * prepare. The host prepares the action again on such a code only at 409
@@ -248,7 +269,7 @@ export const PREPARE_AGAIN = {
 export type ListedCode = CodeEntry & { code: string };
 
 /**
- * Every host, assistant and body code above, the gate's code for each plugin and
+ * Every host, assistant, body and middleware code above, the gate's code for each plugin and
  * refusal in `gates`, and each code in `prepareAgain`, each once, sorted by
  * code: the list the OpenAPI document publishes, given the gate refusals its
  * routes answer and its actions' `prepareAgainOn` codes. Throws if a
@@ -268,10 +289,11 @@ export function listedCodes(gates: Iterable<readonly [MgmPluginName, GateRefusal
     ...Object.entries(ASSISTANT_CODES).map(([code, e]) => entry(code, e)),
     ...gate.values(),
     ...Object.entries(BODY_CODES).map(([code, e]) => entry(code, e)),
+    ...Object.entries(MIDDLEWARE_CODES).map(([code, e]) => entry(code, e)),
   ];
   const taken = new Set(others.map((c) => c.code));
   const again = [...new Set(prepareAgain)].map((code) => {
-    if (taken.has(code)) throw new Error(`listedCodes: ${code} is an action's prepareAgainOn code and also the host's, the gate's or parseJsonBody's`);
+    if (taken.has(code)) throw new Error(`listedCodes: ${code} is an action's prepareAgainOn code and also the host's, the gate's, parseJsonBody's or middleware's`);
     return entry(code, PREPARE_AGAIN);
   });
   return [...others, ...again].sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
