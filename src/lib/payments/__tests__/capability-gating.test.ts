@@ -93,6 +93,16 @@ const CAPABILITY_FILE = path.resolve(__dirname, "..", "capability.ts");
 const ROLLOUT_RULE =
   "Plugin disablement blocks new checkout while keeping history and verification available.";
 
+/**
+ * The rule merchant setup and community overrides rest on, quoted from
+ * docs/payments-rollout.md: a manager sets up and tests a merchant account,
+ * and a community's choice of account, before Payments is turned on.
+ */
+const SETUP_RULES = [
+  "configure and test a Pesapal sandbox merchant first. Enable Payments and Pesapal in plugin settings.",
+  "A community inherits the organization default unless its Payment accounts page selects an override.",
+];
+
 /** What the `payments_disabled` message promises the manager. */
 const DISABLED_PROMISE = "history is preserved, and verification and reconciliation stay available";
 
@@ -100,7 +110,7 @@ type Gating =
   | { gate: "refuses-when-disabled" }
   | {
       gate: "available-while-disabled";
-      kind: "read" | "verification" | "reconciliation";
+      kind: "read" | "verification" | "reconciliation" | "configuration";
       reason: string;
       /** What would make `reason` wrong. */
       invalidatedBy: string;
@@ -186,6 +196,25 @@ const GATING = {
       "the payments_disabled message no longer promising reconciliation, or reconcile contacting the provider",
     reaches: { writes: ["reconcileAttempt"], provider: [] },
   },
+  saveMerchantAccount: {
+    gate: "available-while-disabled",
+    kind: "configuration",
+    reason:
+      "The rollout tests a sandbox merchant before Payments and Pesapal are enabled (SETUP_RULES), so setup must run while they are off. It asks the provider only to test candidate credentials and register the notification URL, and saves the tested account; it creates no checkout.",
+    invalidatedBy:
+      "the rollout no longer setting up the merchant before enabling Payments, or setup creating a checkout or asking the provider about one",
+    // The test of the candidate credentials, then the save of what passed.
+    reaches: { writes: ["saveMerchantAccount"], provider: ["testConfiguration"] },
+  },
+  setCommunityOverride: {
+    gate: "available-while-disabled",
+    kind: "configuration",
+    reason:
+      "A community's choice of merchant account is set up with the merchant, before Payments is enabled (SETUP_RULES). It records which account the community uses and never contacts the provider.",
+    invalidatedBy:
+      "the rollout no longer setting up accounts before enabling Payments, or the override contacting the provider",
+    reaches: { writes: ["clearCommunityOverride", "saveCommunityOverride"], provider: [] },
+  },
 } as const satisfies Record<keyof PaymentsCapabilityContract, Gating>;
 
 type Method = keyof typeof GATING;
@@ -237,6 +266,15 @@ const REPOSITORY_ACCESS = {
   findAttemptByTracking: "read",
   applyBillPayment: "write",
   reconcileAttempt: "write",
+  findSetupAccount: "read",
+  findOverrideAccounts: "read",
+  readSetupSecret: "read",
+  saveMerchantAccount: "write",
+  getCommunityOrganization: "read",
+  getMerchantAccountOrganization: "read",
+  getCommunityOverride: "read",
+  saveCommunityOverride: "write",
+  clearCommunityOverride: "write",
 } as const satisfies Record<keyof PaymentsRepository, "read" | "write">;
 
 type RepositoryMethod = keyof PaymentsRepository;
@@ -269,10 +307,14 @@ const PROVIDER_OPERATIONS = {
   parseNotification: true,
 } as const satisfies Record<ProviderOperation, true>;
 
-/** A step toward a provider: obtaining a client for an account, or an operation on it. */
+/**
+ * A step toward a provider: testing candidate credentials, obtaining a
+ * client for an account, or an operation on it.
+ */
 type ProviderStep = keyof ProviderFactory | ProviderOperation;
 
 const PROVIDER_STEPS = {
+  testConfiguration: true,
   forAccount: true,
   ...PROVIDER_OPERATIONS,
 } as const satisfies Record<ProviderStep, true>;
@@ -287,9 +329,16 @@ type Reach = { writes: readonly RepositoryMethod[]; provider: readonly ProviderS
  */
 const NEW_CHECKOUT: Reach = { writes: ["createAttempt"], provider: ["createCheckout"] };
 
-/** Wraps a provider factory so the operations its providers perform are recorded. */
+/**
+ * Wraps a provider factory so the operations its providers perform, and its
+ * tests of candidate credentials, are recorded.
+ */
 function recordingProviders(factory: ProviderFactory) {
-  const called: ProviderOperation[] = [];
+  const called: (ProviderOperation | "testConfiguration")[] = [];
+  const testConfiguration: ProviderFactory["testConfiguration"] = (input) => {
+    called.push("testConfiguration");
+    return factory.testConfiguration(input);
+  };
   const forAccount = vi.fn<ProviderFactory["forAccount"]>(async (account) => {
     const result = await factory.forAccount(account);
     if (!result.ok) return result;
@@ -306,7 +355,7 @@ function recordingProviders(factory: ProviderFactory) {
     return { ...result, provider: { ...client, ...recorded } };
   });
   const operations = () => [...new Set(called)].sort();
-  return { factory: { forAccount }, forAccount, operations };
+  return { factory: { forAccount, testConfiguration }, forAccount, operations };
 }
 
 /** How one plugin's state read answers. */
@@ -428,7 +477,11 @@ function gateDecision({ plugin, read, status }: Refusal) {
   });
 }
 
-type Work = { provider: ProviderOperation[]; writes: RepositoryMethod[] };
+/** The provider steps a run takes, but for obtaining a client (forAccount), which `obtains` below follows from. */
+type Work = { provider: (ProviderOperation | "testConfiguration")[]; writes: RepositoryMethod[] };
+
+/** Whether a run doing `work` obtains a provider client: only an operation on one needs it. */
+const obtains = (work: Work) => work.provider.some((step) => has(PROVIDER_OPERATIONS, step));
 
 /** A sandbox merchant account that has passed its connection test. */
 const READY_ACCOUNT: MerchantAccountPublic = {
@@ -525,6 +578,18 @@ const AVAILABLE_CALLS: Record<
     repo: { getAttempt: async () => attempt("needs_reconciliation") },
     call: (cap) => cap.reconcile(ATTEMPT, { action: "accept_exact" }),
     does: { provider: [], writes: ["reconcileAttempt"] },
+  },
+  // The organization's first account: tested, then saved.
+  saveMerchantAccount: {
+    call: (cap) => cap.saveMerchantAccount({ consumerKey: "key", consumerSecret: "secret", sandbox: true }),
+    does: { provider: ["testConfiguration"], writes: ["saveMerchantAccount"] },
+    result: { data: { changed: true } },
+  },
+  // A community with no override is given one.
+  setCommunityOverride: {
+    call: (cap) => cap.setCommunityOverride(COMMUNITY, { action: "set", merchantAccountId: "55555555-5555-4555-8555-555555555555" }),
+    does: { provider: [], writes: ["saveCommunityOverride"] },
+    result: { data: { changed: true } },
   },
 };
 
@@ -744,6 +809,9 @@ describe("Payments capability classification", () => {
   it("rests on rules that still hold", async () => {
     const rollout = readFileSync(path.join(REPO_ROOT, "docs", "payments-rollout.md"), "utf8");
     expect(rollout, "docs/payments-rollout.md changed: review GATING").toContain(ROLLOUT_RULE);
+    for (const rule of SETUP_RULES) {
+      expect(rollout, "docs/payments-rollout.md changed: review GATING's configuration methods").toContain(rule);
+    }
 
     const { repo } = recordingRepo({ isPaymentsEnabled: async () => false });
     const refused = await capability(repo, verifiedProvider().factory).ensureCheckout(LINE_ITEM);
@@ -962,6 +1030,11 @@ describe.each(Object.keys(AVAILABLE_CALLS) as Available[])("%s stays available w
       expect(scenario.does.provider).toEqual([]);
       expect(reaches.provider).toEqual([]);
     }
+    // Configuration asks the provider at most to test candidate credentials,
+    // never about an attempt or a checkout.
+    if (gating.kind === "configuration") {
+      expect(reaches.provider.filter((step) => step !== "testConfiguration")).toEqual([]);
+    }
     if (gating.kind !== "read") expect(scenario.does).not.toEqual({ provider: [], writes: [] });
     // The path run below is one of the paths `reaches` covers.
     expect(scenario.does.writes.filter((write) => !reaches.writes.includes(write))).toEqual([]);
@@ -973,7 +1046,7 @@ describe.each(Object.keys(AVAILABLE_CALLS) as Available[])("%s stays available w
     const provider = recordingProviders(verifiedProvider().factory);
     const result = await scenario.call(capability(repo, provider.factory));
     expect(result).toMatchObject({ ok: true, ...scenario.result });
-    expect(provider.forAccount.mock.calls.length > 0).toBe(scenario.does.provider.length > 0);
+    expect(provider.forAccount.mock.calls.length > 0).toBe(obtains(scenario.does));
     expect(provider.operations()).toEqual([...scenario.does.provider].sort());
     expect(writes()).toEqual([...scenario.does.writes].sort());
   });
@@ -988,7 +1061,7 @@ describe.each(Object.keys(AVAILABLE_CALLS) as Available[])("%s stays available w
     const provider = recordingProviders(verifiedProvider().factory);
     const result = await scenario.call(capability(repo, provider.factory));
     expect(result).toMatchObject(scenario.resultWhenUnreadable ?? { ok: true, ...scenario.result });
-    expect(provider.forAccount.mock.calls.length > 0).toBe(scenario.does.provider.length > 0);
+    expect(provider.forAccount.mock.calls.length > 0).toBe(obtains(scenario.does));
     expect(provider.operations()).toEqual([...scenario.does.provider].sort());
     expect(writes()).toEqual([...scenario.does.writes].sort());
   });
@@ -999,7 +1072,7 @@ describe.each(Object.keys(AVAILABLE_CALLS) as Available[])("%s stays available w
     const provider = recordingProviders(verifiedProvider().factory);
     const result = await scenario.call(capability(repo, provider.factory));
     expect(result).toMatchObject({ ok: true, ...(scenario.resultWhenOn ?? scenario.result) });
-    expect(provider.forAccount.mock.calls.length > 0).toBe(scenario.does.provider.length > 0);
+    expect(provider.forAccount.mock.calls.length > 0).toBe(obtains(scenario.does));
     expect(provider.operations()).toEqual([...scenario.does.provider].sort());
     expect(writes()).toEqual([...scenario.does.writes].sort());
   });

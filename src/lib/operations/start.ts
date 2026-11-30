@@ -1,0 +1,116 @@
+/**
+ * Starting an investigation from the person's own session (#133 A2-13;
+ * docs/investigation-evidence.md § 3, § 6, ADR-007 decision 2): create the
+ * operation, capture the day through metering, run the deterministic
+ * investigator on what was stored and write its result, each step through
+ * the capability, so every step checks the gate, the person's access and the
+ * database's own rules again.
+ *
+ * The steps run in one request here because the investigator is a pure
+ * function and the capture is one read; each step still rebuilds everything
+ * from the database (the capability keeps nothing between steps), so a step
+ * that fails leaves a state a later step, in this or another process, can
+ * continue from. Failures are recorded as the evidence document says:
+ *
+ *  - Metering refusing the person ends the operation `failed` with
+ *    `access_refused` (the capture step records it); the answer is that
+ *    ended investigation, not an error: the operation exists and says why.
+ *  - The capture function's own `window_changed`, `evidence_too_large` and
+ *    `evidence_budget_full` end it `failed` the same way.
+ *  - A day that has not ended when it is read (`waiting`) stores nothing and
+ *    leaves the operation running; nothing here waits for it.
+ *  - A refused read is evidence like any other: it is stored, and the
+ *    investigator answers from it (its `refusal` finding, § 7). One attempt
+ *    is made; the person starts another for a day the source could not give.
+ *  - Anything else a step refuses (a database fault, a result the database
+ *    will not take, evidence that is not a stored snapshot) leaves the
+ *    operation running and unchanged, as § 3 says of each, and is returned
+ *    with the operation's id, so the person finds it in the list and cancels
+ *    it. Nothing here cancels on the person's behalf. If the person should
+ *    never be left with a running investigation after a failed start,
+ *    cancel it here instead and revisit.
+ *
+ * No clock, no database and no framework import of its own: it takes the
+ * capability and runs the investigator, whose own purity test holds.
+ */
+import { investigate, InvalidEvidenceError, type EvidenceRecord } from "./investigator";
+import {
+  operationsFailure,
+  type OperationsCapabilityContract,
+  type OperationsFailure,
+} from "./repository";
+import type { Investigation } from "./types";
+
+export type StartedInvestigation = {
+  investigation: Investigation;
+  /**
+   * `completed`: a result was written. `failed`: the operation ended, with
+   * the code on `investigation.failureCode`. `waiting`: the day had not
+   * ended when it was read; the operation is running with nothing stored.
+   */
+  outcome: "completed" | "failed" | "waiting";
+};
+
+export type StartResult =
+  | { ok: true; data: StartedInvestigation }
+  | { ok: false; failure: OperationsFailure; investigationId: string | null };
+
+const evidenceUnusable = (): OperationsFailure =>
+  operationsFailure({
+    status: 500,
+    code: "operations_evidence_unusable",
+    message: "What was captured could not be read back as site-day evidence. The investigation is unchanged.",
+    reason: "calculation_failed",
+  });
+
+export async function startInvestigation(
+  operations: OperationsCapabilityContract,
+  query: { microgrid_id: string; date: string }
+): Promise<StartResult> {
+  const created = await operations.createInvestigation(query);
+  if (!created.ok) return { ok: false, failure: created, investigationId: null };
+  const id = created.data.id;
+  const stopped = (failure: OperationsFailure): StartResult => ({ ok: false, failure, investigationId: id });
+
+  const captured = await operations.captureEvidence(id);
+  if (!captured.ok) return stopped(captured);
+  if (captured.data.disposition === "operation_failed") {
+    return finished(operations, id, "failed");
+  }
+  if (captured.data.disposition === "waiting") {
+    return finished(operations, id, "waiting");
+  }
+
+  // `stored` or `repeated`: at least one record now, read back through the
+  // capability, which parses each snapshot through its schema (E7).
+  const detail = await operations.getInvestigation(id);
+  if (!detail.ok) return stopped(detail);
+  const records: EvidenceRecord[] = [];
+  for (const record of detail.data.evidence) {
+    if (record.snapshot === null) return stopped(evidenceUnusable());
+    records.push({ id: record.id, snapshot: record.snapshot });
+  }
+  let result;
+  try {
+    result = investigate(records);
+  } catch (error) {
+    // Evidence a result cannot rest on, or none at all: a defect in what was
+    // stored, not the site's. The class is logged, never its message.
+    if (error instanceof InvalidEvidenceError) return stopped(evidenceUnusable());
+    throw error;
+  }
+  const written = await operations.writeResult(id, result);
+  if (!written.ok) return stopped(written);
+  return { ok: true, data: { investigation: written.data, outcome: "completed" } };
+}
+
+/** The operation as it stands after a step that ended or paused it. */
+async function finished(
+  operations: OperationsCapabilityContract,
+  id: string,
+  outcome: "failed" | "waiting"
+): Promise<StartResult> {
+  const detail = await operations.getInvestigation(id);
+  if (!detail.ok) return { ok: false, failure: detail, investigationId: id };
+  return { ok: true, data: { investigation: detail.data.investigation, outcome } };
+}

@@ -11,9 +11,11 @@ import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import {
   CORE_ENTITY_KINDS,
   MGM_BUNDLED_PLUGINS,
+  OPERATION_ENTITY_KIND,
   getRouteOwner,
   matchCatalogPage,
-  type CoreEntityKind,
+  type BundledPlugin,
+  type CatalogEntityKind,
   type MgmPluginName,
 } from "../bundled";
 
@@ -51,16 +53,50 @@ const UNRELEASED_PAGES: Record<string, string> = {};
 /**
  * The entity kind of each bracketed segment, by its name, or by the segment
  * before it and its name. A page with a bracket name missing here fails until
- * the name is added.
+ * the name is added. A kind that is not a core one is its plugin's own, which
+ * only that plugin's pages may name (the test below, and OWN_KINDS).
  */
-const SEGMENT_KINDS: Record<string, CoreEntityKind> = {
+const SEGMENT_KINDS: Record<string, CatalogEntityKind> = {
   "organizations/[id]": "organization",
   "communities/[id]": "community",
   "microgrids/[id]": "microgrid",
   "[edgeId]": "edge",
   "[tenantId]": "tenant",
   "[periodId]": "billingPeriod",
+  "[operationId]": OPERATION_ENTITY_KIND,
 };
+
+/**
+ * The plugin kinds a catalog page may name, each with the one plugin that
+ * owns it. A plugin's kind is declared in its surface `entities` and
+ * resolved through its own `organizationOf` (ADR-007 decision 9); a second
+ * plugin wanting a kind of its own adds its entry here, in its own
+ * code-owned change, and the page rule below holds each to its owner. If a
+ * kind comes to be shared by two plugins, this table and the rule need a
+ * decision first: only the owner's pages and contribution are allowed today.
+ */
+const OWN_KINDS: Record<string, MgmPluginName> = {
+  [OPERATION_ENTITY_KIND]: "operations",
+};
+
+/**
+ * The pages of `plugins` that name a plugin kind their plugin does not own:
+ * its alias must be the kind's prefix, and OWN_KINDS must give the kind to
+ * that plugin.
+ */
+function foreignKindPages(plugins: readonly BundledPlugin[], owners: Readonly<Record<string, MgmPluginName>>): string[] {
+  const problems: string[] = [];
+  for (const plugin of plugins) {
+    for (const page of plugin.pages) {
+      for (const [name, kind] of Object.entries(page.params)) {
+        if ((CORE_ENTITY_KINDS as readonly string[]).includes(kind)) continue;
+        if (!kind.startsWith(`${plugin.alias}.`)) problems.push(`${page.path} [${name}]: ${kind} is not in ${plugin.name}'s namespace`);
+        else if (owners[kind] !== plugin.name) problems.push(`${page.path} [${name}]: ${kind} is not ${plugin.name}'s in OWN_KINDS`);
+      }
+    }
+  }
+  return problems;
+}
 
 /** The plugin that owns each page. Moving a page changes this table too. */
 const PAGE_OWNERS: Record<string, MgmPluginName> = {
@@ -90,6 +126,7 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/microgrids/[id]/billing/[periodId]/not-billed": "billing",
   "/microgrids/[id]/setup/rates": "billing",
   "/communities/[id]/invoice": "billing",
+  "/communities/[id]/invoice/settings": "billing",
   "/billing": "billing",
   "/organizations/[id]/email": "organization-directory",
   "/organizations/[id]/payments": "payments",
@@ -99,6 +136,8 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/my": "tenant-app",
   "/my/usage": "tenant-app",
   "/my/usage/day": "tenant-app",
+  "/microgrids/[id]/investigations": "operations",
+  "/microgrids/[id]/investigations/[operationId]": "operations",
 };
 
 /** URL paths of every page file under src/app, outside api and tests. */
@@ -184,9 +223,47 @@ describe("catalog pages", () => {
     for (const { page } of catalog) {
       expect(Object.keys(page.params), page.path).toEqual(bracketNames(page.path));
       for (const kind of Object.values(page.params)) {
-        expect(CORE_ENTITY_KINDS, page.path).toContain(kind);
+        // A core kind, or the plugin's own (the test on plugin kinds below).
+        expect(
+          (CORE_ENTITY_KINDS as readonly string[]).includes(kind) || /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(kind),
+          `${page.path}: ${kind}`
+        ).toBe(true);
       }
     }
+  });
+
+  it("lets a plugin kind be named only by the page of the plugin that owns it", () => {
+    expect(foreignKindPages(MGM_BUNDLED_PLUGINS, OWN_KINDS)).toEqual([]);
+    // Every kind OWN_KINDS lists is named by a page of its owner, so the
+    // table cannot hold a kind nothing uses.
+    for (const [kind, owner] of Object.entries(OWN_KINDS)) {
+      const named = MGM_BUNDLED_PLUGINS.filter((p) => p.pages.some((page) => Object.values(page.params).includes(kind as CatalogEntityKind)));
+      expect(named.map((p) => p.name), kind).toEqual([owner]);
+    }
+  });
+
+  it("refuses a page of another plugin that names the operations kind, or a kind in another namespace", () => {
+    const billing = MGM_BUNDLED_PLUGINS.find((p) => p.name === "billing") as BundledPlugin;
+    const borrowed: BundledPlugin = {
+      ...billing,
+      pages: [
+        { path: "/microgrids/[id]/billing/[operationId]", params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND } },
+        { path: "/microgrids/[id]/billing/[x]", params: { id: "microgrid", x: "sms-reminders.send" } },
+      ],
+    };
+    expect(foreignKindPages([borrowed], OWN_KINDS)).toEqual([
+      `/microgrids/[id]/billing/[operationId] [operationId]: ${OPERATION_ENTITY_KIND} is not in billing's namespace`,
+      "/microgrids/[id]/billing/[x] [x]: sms-reminders.send is not in billing's namespace",
+    ]);
+    // Even inside a plugin's own namespace, a kind OWN_KINDS does not give it is refused.
+    const operations = MGM_BUNDLED_PLUGINS.find((p) => p.name === "operations") as BundledPlugin;
+    const unlisted: BundledPlugin = {
+      ...operations,
+      pages: [{ path: "/microgrids/[id]/investigations/[x]", params: { id: "microgrid", x: "operations.other" } }],
+    };
+    expect(foreignKindPages([unlisted], OWN_KINDS)).toEqual([
+      "/microgrids/[id]/investigations/[x] [x]: operations.other is not operations's in OWN_KINDS",
+    ]);
   });
 
   it("gives each bracketed segment the kind its name stands for", () => {

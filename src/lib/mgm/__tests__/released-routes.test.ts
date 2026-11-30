@@ -111,6 +111,11 @@ describe("isReleasedRoute", () => {
     "/my",
     "/my/usage",
     "/my/usage/day",
+    // Investigations: the list, one investigation, start and cancel.
+    "/microgrids/abc/investigations",
+    "/microgrids/abc/investigations/op-1",
+    "/api/microgrids/abc/investigations",
+    "/api/microgrids/abc/investigations/op-1/cancel",
   ])("allows released route %s", (path) => {
     expect(isReleasedRoute(path)).toBe(true);
   });
@@ -178,6 +183,12 @@ describe("isReleasedRoute", () => {
     "/my/usage/day/extra",
     "/My",
     "/myx",
+    // An investigation is read through its page, never an API route of its
+    // own, and takes one id and at most the cancel step.
+    "/microgrids/abc/investigations/op-1/extra",
+    "/api/microgrids/abc/investigations/op-1",
+    "/api/microgrids/abc/investigations/op-1/cancel/extra",
+    "/api/microgrids/abc/investigations/op-1/start",
   ])("blocks unreleased route %s", (path) => {
     expect(isReleasedRoute(path)).toBe(false);
   });
@@ -196,5 +207,7 @@ describe("isReleasedRoute", () => {
     expect(isReleasedRoute("/api/tenants/t-1/access/a-1/")).toBe(true);
     expect(isReleasedRoute("/my/")).toBe(true);
     expect(isReleasedRoute("/my/usage/day/")).toBe(true);
+    expect(isReleasedRoute("/microgrids/abc/investigations/")).toBe(true);
+    expect(isReleasedRoute("/api/microgrids/abc/investigations/")).toBe(true);
   });
 });

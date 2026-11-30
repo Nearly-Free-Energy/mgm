@@ -179,8 +179,40 @@ client, and a second composer on the same operation (a second tab, or a process
 after a restart) meets the functions' lock and gets their typed refusal.
 `src/lib/operations/__tests__/operations.db.test.ts` runs both exits against a
 database. The composer refuses while the plugin is off, reads included; stored
-investigations stay readable in the database (evidence § 10), and a reader that
-must work with the plugin off needs a composer that does not ask the gate.
+investigations stay readable in the database (evidence § 10), so a reader that
+must work with the plugin off composes `composeOperationsReader` instead
+(#133 A2-13). It runs `authorizeOrganization` first, as the writing composer
+does (a tenant-only account and another organization's manager are refused),
+but asks no plugin gate, and what it hands out is the capability's two read
+steps, `getInvestigation` and `listInvestigations`, on a type with no write
+member (`OperationsReaderContract`) and an object built from those two methods
+alone, so there is no write step on it to call, plugin on or off. It loads no
+scope and no plugin, and reads only through the caller's own client. It is kept
+out of `COMPOSERS` in `route-surface.test.ts` on purpose, since that map lists
+the composers whose call gates a write route, and a write route never composes
+it. The investigation views' loaders use it and nothing else
+(`surface/__tests__/loaders.test.ts` mocks the module with that one export).
+
+The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
+registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
+`operations.investigations` list, attached to a microgrid as a tab, and the
+`operations.investigation` view at
+`/microgrids/[id]/investigations/[operationId]`, both read from the database
+through the reader composer (so they load while the plugin is off, under the
+gate's notice, with their actions disabled), and two actions on two routes,
+`operations.start-investigation` (`POST /api/microgrids/[id]/investigations`,
+repeat "unsafe": the create function takes no request key, so a second send
+makes a second running investigation, bounded at 10 per microgrid) and
+`operations.cancel-investigation` (`POST …/[operationId]/cancel`, repeat
+"safe"). Both routes compose `composeOperations`, so the gate refuses them
+while the plugin is off (409). Starting runs `startInvestigation`
+(`src/lib/operations/start.ts`): create, capture through metering's
+`captureSiteDay`, the investigator, the result, each through the capability,
+and records a failure as the evidence document says. Neither view is marked
+`agent: "read"`; A3 lists the investigation view (ADR-007 decision 9). Their
+pages and routes are released (`released-routes.ts`) because an action's route
+must be, and the plugin is off for every organization until a manager turns it
+on.
 
 The deterministic investigator (`investigate` in
 `src/lib/operations/investigator/`, #133 A2-12) is not part of the composer:
@@ -581,7 +613,12 @@ confirmation with another name, or none typed, answers 428
 page and the tenants list send the name their dialogs ask for; no page
 deletes a microgrid, which only the GUI host's typed step does. Community management's access removal is a
 ceremony with nothing to tick or type, so its route has nothing in it to
-check.
+check. Billing's grid tariff delete
+(`DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]`) asks for the
+version's start date (`gridTariffLabel`) and answers 428
+`grid_tariff_delete_confirmation_required` or
+`grid_tariff_delete_name_mismatch`. The Rates page sends the date its
+dialog asks for.
 
 Metering's edge delete (`DELETE /api/edges/[id]`) does the same: a request
 with no body, an empty one or a body with no confirmation answers 428
@@ -770,6 +807,11 @@ see, a person whose rows are all tenant rows, a super admin and an account
 with no role row all resolve to nothing, so the host answers 404 for them.
 The user actions therefore do not reach super admins through the host; the
 Users page still does.
+Billing's `billing.grid-tariff`, a grid tariff version by id, resolves
+through `grid_tariffs`, then `microgrids`, then `communities`, with the
+caller's own client (`gridTariffOrganization`). A version the caller cannot
+see, or an id that is not a UUID, resolves to nothing, so the host answers
+404.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler
@@ -780,8 +822,12 @@ it; it writes nothing, since a `POST` that only reads, such as the OpenEMS
 connection test, is not an action; or it must refuse every caller but the
 person's own cookie session on one of MGM's pages, as the consent page's
 `POST /api/auth/oauth/approvals` does, while an action is offered to any
-signed-in caller, a client's bearer token included), or as not yet
-described, with the issue in `DESCRIBING_ISSUES` that will describe it.
+signed-in caller, a client's bearer token included); as a deployment tool,
+sent only by an account the deployment's own settings name and never by a
+role an organization grants, as `POST /api/billing-review/preview` is (the
+catalog does not offer one); or as not yet described, with the issue in
+`DESCRIBING_ISSUES` that will describe it. A permanent or deployment-tool
+entry says what would make it wrong ("Wrong once …").
 Unlike the gate rule (§ "The gate"), it covers core plugins. It finds
 handlers with the TypeScript AST and checks that the gate rule's handler
 finder sees each of them.
@@ -1134,9 +1180,13 @@ when it cannot read the state, as `isPluginEnabledForOrg` does; a repository
 that reads a failure as `false` answers `409` instead.
 
 The payments composers do not count as gating. Their write routes (the
-stable link, refresh, reconcile, the IPN webhook and the notification worker)
-reach capability methods that only read or keep running while Payments is
-off. So each is listed in `UNGATED_WRITES`
+stable link, refresh, reconcile, the IPN webhook, the notification worker,
+merchant setup and the community override) reach capability methods that
+only read or keep running while Payments is off. Merchant setup
+(`saveMerchantAccount`) and the community override (`setCommunityOverride`)
+are configuration, which `docs/payments-rollout.md` does before Payments is
+turned on. Setup tests candidate credentials through the provider registry's
+`testConfiguration`, never a checkout. So each is listed in `UNGATED_WRITES`
 (`src/lib/runtime/__tests__/route-rules.ts`) as a `PaymentExemption` naming
 the one method it reaches. route-surface reads the whole route file, not
 only the handler, since helpers, code that runs when the module loads and
@@ -1155,8 +1205,10 @@ import name or module path. A new payments write route fails the build until
 it calls `checkGate`/`gateRoute` itself or carries a `PaymentExemption`.
 For the same reason the GUI host keeps `payments.refresh-attempt`,
 `payments.record-adjustment` and `payments.accept-receipts`, whose routes are
-the refresh and reconcile exemptions, enabled and preparable while Payments
-is off, and still lists the period review's Payments tab
+the refresh and reconcile exemptions, and `payments.save-merchant-account`,
+`payments.set-community-account` and `payments.clear-community-account`,
+whose routes are the merchant setup and override exemptions, enabled and
+preparable while Payments is off, and still lists the period review's Payments tab
 (`payments.bill-attempts`), through the `whilePluginOff` fields described
 under "GUI surface".
 
@@ -1174,9 +1226,10 @@ table, calls a database function, invokes an Edge Function, makes a Supabase
 Auth call other than a read, reaches `fetch`, or imports a package outside
 the allowlist `ROUTE_PACKAGES`. A write counts however its `from` or `rpc` is
 spelled, with element access or through `.call`, `.apply` or `.bind`. Each
-exception states why it is allowed while Payments is off: merchant setup,
-community overrides, manual payment recording under Billing, the webhook's
-and worker's notification queue, and each allowed package. If either test is
+exception states why it is allowed while Payments is off: manual payment
+recording under Billing, the webhook's and worker's notification queue, and
+each allowed package. Merchant setup and community overrides need none: they
+write through the capability. If either test is
 dropped, the payment exemptions lose their footing, and the payments write
 routes must gate themselves with `checkGate`/`gateRoute`.
 
@@ -1204,9 +1257,17 @@ or that entry goes, revisit this.
 
 Each plugin in `src/lib/plugins/bundled.ts` lists the signed-in pages it owns
 in `pages`. A page is its path as spelled under `src/app`, with route-group
-folders left out, and the entity kind (one of `CORE_ENTITY_KINDS`) of each
-bracketed segment: `/microgrids/[id]/billing/[periodId]` is a microgrid and a
-billing period. A page carries `servedBy: "view"` once a contributed GUI view
+folders left out, and the entity kind of each bracketed segment, one of
+`CORE_ENTITY_KINDS` or the owning plugin's own: `/microgrids/[id]/billing/[periodId]`
+is a microgrid and a billing period, and
+`/microgrids/[id]/investigations/[operationId]` is a microgrid and an
+`operations.operation`. A plugin's own kind is namespaced by its alias, is
+declared in the plugin's contribution (`entities`, with the `organizationOf`
+that resolves it to an organization through the caller's own client) and may
+be named only by that plugin's pages (`OWN_KINDS` in
+`catalog-pages.test.ts`); today that is the operations plugin's alone (ADR-007
+decision 9). A second plugin wanting a kind of its own adds it there, in a
+code-owned change. A page carries `servedBy: "view"` once a contributed GUI view
 serves it instead of a `page.tsx`. A page that switches to a view deletes its
 `page.tsx` in the same commit (`catalog-pages.test.ts` fails otherwise), and
 the host's catch-all (`src/app/(gui)/[[...path]]/page.tsx`) then serves it

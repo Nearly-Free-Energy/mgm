@@ -61,7 +61,7 @@ function totalsChanged(review: CloseReview | undefined) {
   };
 }
 
-/** The gate's copy for billing off (DISABLED_MESSAGES in src/lib/runtime/gate.ts); if that changes, change this. */
+/** The gate's copy for billing off (DISABLED_MESSAGES in src/lib/runtime/disabled-messages.ts); if that changes, change this. */
 const BILLING_DISABLED_MESSAGE =
   "Billing is disabled for this organization. Enable it in Settings → Plugins; tariffs, periods, bills, and payment history are preserved.";
 

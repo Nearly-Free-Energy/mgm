@@ -220,7 +220,11 @@ comes back:
     SELECT vault.create_secret('<PAYMENTS_WORKER_SECRET>', 'payments_worker_secret');
     ```
 
-  Then run **Test connection** on one microgrid and one payment account.
+  Then run **Test connection** on one microgrid, and **Save and test
+  changes** with the secret blank on one payment account. With nothing
+  changed, that save contacts no provider. It only decrypts the saved
+  secret: a key that cannot decrypt it answers "Could not retrieve the
+  existing secret".
 - **Vault secret lost but the plaintext is in the password manager:**
   recreate it with the same value, from a psql session connected as
   `postgres`; paste the key at the prompt, as in step 2 of "Create the key":
@@ -272,7 +276,10 @@ psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/scripts/rehearse-credential-
 After committing, run **Test connection** on one microgrid and one payment
 account, send a test email from one organization's email settings (leave the
 password blank to use the saved one), then verify an existing payment
-attempt's status. Resume credential
+attempt's status. On a payment account, **Save and test changes** with the
+secret blank does not contact Pesapal when nothing changed, but it still
+decrypts the saved secret: a key that cannot decrypt it answers "Could not
+retrieve the existing secret". Resume credential
 writes after these checks. Retain the old key backup until verification is
 complete; replacing Vault names does not make a key backup obsolete immediately.
 

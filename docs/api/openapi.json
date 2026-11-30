@@ -29,6 +29,10 @@
       "description": "The routes of the actions Metering contributes."
     },
     {
+      "name": "operations",
+      "description": "The routes of the actions Investigations contributes."
+    },
+    {
       "name": "organization-directory",
       "description": "The routes of the actions Organization directory contributes."
     },
@@ -2397,6 +2401,542 @@
         ]
       }
     },
+    "/api/communities/{id}/invoice-config": {
+      "patch": {
+        "operationId": "patchCommunitiesIdInvoiceConfig",
+        "tags": [
+          "billing"
+        ],
+        "summary": "Save invoice settings",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the community the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "community"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "invoice_prefix": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Z0-9]{2,8}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Invoice prefix"
+                  },
+                  "invoice_config": {
+                    "title": "Invoice settings",
+                    "type": "object",
+                    "properties": {
+                      "seller": {
+                        "type": "object",
+                        "properties": {
+                          "legal_name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "trade_name": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "tax_ids": {
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 20
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "address_lines": {
+                            "maxItems": 6,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 200
+                            }
+                          },
+                          "contact_email": {
+                            "type": "string",
+                            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+                          },
+                          "contact_phone": {
+                            "type": "string",
+                            "maxLength": 40
+                          }
+                        },
+                        "required": [
+                          "legal_name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "branding": {
+                        "type": "object",
+                        "properties": {
+                          "logo_storage_path": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 500
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "tagline": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "primary_color": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "accent_color": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "whatsapp_number": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 40
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "document_title": {
+                            "type": "string",
+                            "maxLength": 40
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "payment": {
+                        "type": "object",
+                        "properties": {
+                          "due_days_after_issue": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 60
+                          }
+                        },
+                        "required": [
+                          "due_days_after_issue"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "tax": {
+                        "type": "object",
+                        "properties": {
+                          "show_section": {
+                            "type": "boolean"
+                          },
+                          "category_label": {
+                            "type": "string",
+                            "maxLength": 40
+                          },
+                          "rate_pct": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 30
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "notices": {
+                        "type": "object",
+                        "properties": {
+                          "vat_text": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 1000
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "payment_instructions_text": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 1000
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "signature_disclaimer": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 500
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "invoice_prefix",
+                  "invoice_config"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "billing.save-invoice-settings",
+            "title": "Save invoice settings",
+            "plugin": "billing",
+            "target": "community",
+            "method": "PATCH",
+            "path": "/api/communities/[id]/invoice-config",
+            "bind": {
+              "path": {
+                "id": "community"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "invoice_prefix": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Z0-9]{2,8}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Invoice prefix"
+                },
+                "invoice_config": {
+                  "title": "Invoice settings",
+                  "type": "object",
+                  "properties": {
+                    "seller": {
+                      "type": "object",
+                      "properties": {
+                        "legal_name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "trade_name": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "tax_ids": {
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 20
+                              },
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "address_lines": {
+                          "maxItems": 6,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 200
+                          }
+                        },
+                        "contact_email": {
+                          "type": "string",
+                          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+                        },
+                        "contact_phone": {
+                          "type": "string",
+                          "maxLength": 40
+                        }
+                      },
+                      "required": [
+                        "legal_name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "branding": {
+                      "type": "object",
+                      "properties": {
+                        "logo_storage_path": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tagline": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "primary_color": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "accent_color": {
+                          "type": "string",
+                          "pattern": "^#[0-9a-fA-F]{6}$"
+                        },
+                        "whatsapp_number": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 40
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "document_title": {
+                          "type": "string",
+                          "maxLength": 40
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "payment": {
+                      "type": "object",
+                      "properties": {
+                        "due_days_after_issue": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 60
+                        }
+                      },
+                      "required": [
+                        "due_days_after_issue"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "tax": {
+                      "type": "object",
+                      "properties": {
+                        "show_section": {
+                          "type": "boolean"
+                        },
+                        "category_label": {
+                          "type": "string",
+                          "maxLength": 40
+                        },
+                        "rate_pct": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 30
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "notices": {
+                      "type": "object",
+                      "properties": {
+                        "vat_text": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 1000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "payment_instructions_text": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 1000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signature_disclaimer": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "invoice_prefix",
+                "invoice_config"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 2,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
     "/api/communities/{id}/invoice-logo": {
       "post": {
         "operationId": "postCommunitiesIdInvoiceLogo",
@@ -2555,6 +3095,286 @@
             },
             "risk": "write",
             "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/communities/{id}/payment/override": {
+      "put": {
+        "operationId": "putCommunitiesIdPaymentOverride",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Choose the community's payment account",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the community the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "community"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "merchantAccountId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Merchant account"
+                  }
+                },
+                "required": [
+                  "merchantAccountId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "payments.set-community-account",
+            "title": "Choose the community's payment account",
+            "plugin": "payments",
+            "target": "community",
+            "method": "PUT",
+            "path": "/api/communities/[id]/payment/override",
+            "bind": {
+              "path": {
+                "id": "community"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "merchantAccountId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Merchant account"
+                }
+              },
+              "required": [
+                "merchantAccountId"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "money",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteCommunitiesIdPaymentOverride",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Use the organization's payment account",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the community the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "community"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "The route reads an empty body as `{}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "acknowledged": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "typed": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "payments.clear-community-account",
+            "title": "Use the organization's payment account",
+            "plugin": "payments",
+            "target": "community",
+            "method": "DELETE",
+            "path": "/api/communities/[id]/payment/override",
+            "bind": {
+              "path": {
+                "id": "community"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "money",
+            "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
@@ -3815,7 +4635,7 @@
             ]
           },
           "409": {
-            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_action_unavailable`: The action's own available() said no for this record; the message says why.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_action_unavailable`: The action's own available() said no for this record; the message says why.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3828,7 +4648,8 @@
               "community_management_disabled",
               "gui_action_refused",
               "gui_action_unavailable",
-              "metering_disabled"
+              "metering_disabled",
+              "operations_disabled"
             ]
           },
           "413": {
@@ -3860,7 +4681,7 @@
             ]
           },
           "503": {
-            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `community_management_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `payments_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
+            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `community_management_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `operations_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `payments_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3874,6 +4695,7 @@
               "gui_action_refused",
               "gui_unavailable",
               "metering_gate_unavailable",
+              "operations_gate_unavailable",
               "payments_gate_unavailable"
             ]
           }
@@ -5693,6 +6515,501 @@
         ]
       }
     },
+    "/api/microgrids/{id}/grid-tariffs/{tariffId}": {
+      "delete": {
+        "operationId": "deleteMicrogridsIdGridTariffsTariffId",
+        "tags": [
+          "billing"
+        ],
+        "summary": "Delete a grid tariff version",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the microgrid the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "microgrid"
+          },
+          {
+            "name": "tariffId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the billing.grid-tariff the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "billing.grid-tariff"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "The route reads an empty body as `{}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "acknowledged": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "typed": {
+                        "type": "string",
+                        "maxLength": 200
+                      }
+                    },
+                    "required": [
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "billing.grid-tariff-delete",
+            "title": "Delete a grid tariff version",
+            "plugin": "billing",
+            "target": "billing.grid-tariff",
+            "method": "DELETE",
+            "path": "/api/microgrids/[id]/grid-tariffs/[tariffId]",
+            "bind": {
+              "path": {
+                "id": "microgrid",
+                "tariffId": "billing.grid-tariff"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "destructive",
+            "confirm": "typed",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/microgrids/{id}/investigations": {
+      "post": {
+        "operationId": "postMicrogridsIdInvestigations",
+        "tags": [
+          "operations"
+        ],
+        "summary": "Start an investigation",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the microgrid the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "microgrid"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                    "title": "Day",
+                    "description": "A finished day in the microgrid's time zone, as YYYY-MM-DD"
+                  }
+                },
+                "required": [
+                  "date"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `operations_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "operations.start-investigation",
+            "title": "Start an investigation",
+            "plugin": "operations",
+            "target": "microgrid",
+            "method": "POST",
+            "path": "/api/microgrids/[id]/investigations",
+            "bind": {
+              "path": {
+                "id": "microgrid"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                  "title": "Day",
+                  "description": "A finished day in the microgrid's time zone, as YYYY-MM-DD"
+                }
+              },
+              "required": [
+                "date"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "unsafe"
+          }
+        ]
+      }
+    },
+    "/api/microgrids/{id}/investigations/{operationId}/cancel": {
+      "post": {
+        "operationId": "postMicrogridsIdInvestigationsOperationIdCancel",
+        "tags": [
+          "operations"
+        ],
+        "summary": "Cancel investigation",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the microgrid the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "microgrid"
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the operations.operation the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "operations.operation"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `operations_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "operations.cancel-investigation",
+            "title": "Cancel investigation",
+            "plugin": "operations",
+            "target": "operations.operation",
+            "method": "POST",
+            "path": "/api/microgrids/[id]/investigations/[operationId]/cancel",
+            "bind": {
+              "path": {
+                "id": "microgrid",
+                "operationId": "operations.operation"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
     "/api/microgrids/{id}/openems-backend": {
       "put": {
         "operationId": "putMicrogridsIdOpenemsBackend",
@@ -7128,6 +8445,202 @@
         ]
       }
     },
+    "/api/organizations/{id}/payment-accounts": {
+      "post": {
+        "operationId": "postOrganizationsIdPaymentAccounts",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Save and test merchant account",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the organization the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "organization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sandbox": {
+                    "type": "boolean",
+                    "title": "Sandbox",
+                    "description": "Test with Pesapal's sandbox, not live payments."
+                  },
+                  "consumerKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "title": "Consumer key"
+                  },
+                  "consumerSecret": {
+                    "title": "Consumer secret",
+                    "description": "Leave blank to keep the saved one.",
+                    "writeOnly": true,
+                    "type": "string"
+                  },
+                  "displayName": {
+                    "title": "Account name",
+                    "type": "string"
+                  },
+                  "createOverride": {
+                    "title": "New account",
+                    "description": "Create an optional account beside the organization default.",
+                    "type": "boolean"
+                  },
+                  "accountId": {
+                    "title": "Account",
+                    "description": "The account to configure; blank for the organization default.",
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
+                  },
+                  "retest": {
+                    "title": "Test again",
+                    "description": "Test the keys with Pesapal and register the notification URL again, even if nothing changed.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "sandbox",
+                  "consumerKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "payments.save-merchant-account",
+            "title": "Save and test merchant account",
+            "plugin": "payments",
+            "target": "organization",
+            "method": "POST",
+            "path": "/api/organizations/[id]/payment-accounts",
+            "bind": {
+              "path": {
+                "id": "organization"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "sandbox": {
+                  "type": "boolean",
+                  "title": "Sandbox",
+                  "description": "Test with Pesapal's sandbox, not live payments."
+                },
+                "consumerKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "title": "Consumer key"
+                },
+                "consumerSecret": {
+                  "title": "Consumer secret",
+                  "description": "Leave blank to keep the saved one.",
+                  "writeOnly": true,
+                  "type": "string"
+                },
+                "displayName": {
+                  "title": "Account name",
+                  "type": "string"
+                },
+                "createOverride": {
+                  "title": "New account",
+                  "description": "Create an optional account beside the organization default.",
+                  "type": "boolean"
+                },
+                "accountId": {
+                  "title": "Account",
+                  "description": "The account to configure; blank for the organization default.",
+                  "type": "string",
+                  "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
+                },
+                "retest": {
+                  "title": "Test again",
+                  "description": "Test the keys with Pesapal and register the notification URL again, even if nothing changed.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "sandbox",
+                "consumerKey"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "money",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
     "/api/organizations/{id}/plugins": {
       "patch": {
         "operationId": "patchOrganizationsIdPlugins",
@@ -7664,6 +9177,511 @@
             "inputVersion": 1,
             "risk": "write",
             "confirm": "none",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/rate-schedules": {
+      "post": {
+        "operationId": "postRateSchedules",
+        "tags": [
+          "billing"
+        ],
+        "summary": "Add a rate schedule",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "microgrid_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                  },
+                  "tiers": {
+                    "title": "Tiers",
+                    "description": "In order, each { label, min_kwh, max_kwh, rate_per_kwh } and no other key, the label optional: min_kwh and rate_per_kwh above 0, each min_kwh one more than the previous max_kwh, and max_kwh null only on the last tier.",
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "title": "Label",
+                          "type": "string"
+                        },
+                        "min_kwh": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "title": "From (kWh)"
+                        },
+                        "max_kwh": {
+                          "title": "To (kWh)",
+                          "description": "null only on the last tier: no upper limit.",
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "rate_per_kwh": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "title": "Rate per kWh"
+                        }
+                      },
+                      "required": [
+                        "min_kwh",
+                        "max_kwh",
+                        "rate_per_kwh"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "service_charge": {
+                    "type": "number",
+                    "minimum": 0,
+                    "title": "Service charge"
+                  },
+                  "tax_rate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "title": "Tax rate",
+                    "description": "A fraction: 0.18 is 18%."
+                  }
+                },
+                "required": [
+                  "microgrid_id",
+                  "tiers",
+                  "service_charge",
+                  "tax_rate"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "billing.create-rate-schedule",
+            "title": "Add a rate schedule",
+            "plugin": "billing",
+            "target": "microgrid",
+            "method": "POST",
+            "path": "/api/rate-schedules",
+            "bind": {
+              "path": {},
+              "body": {
+                "microgrid_id": "microgrid"
+              }
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "tiers": {
+                  "title": "Tiers",
+                  "description": "In order, each { label, min_kwh, max_kwh, rate_per_kwh } and no other key, the label optional: min_kwh and rate_per_kwh above 0, each min_kwh one more than the previous max_kwh, and max_kwh null only on the last tier.",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "title": "Label",
+                        "type": "string"
+                      },
+                      "min_kwh": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "title": "From (kWh)"
+                      },
+                      "max_kwh": {
+                        "title": "To (kWh)",
+                        "description": "null only on the last tier: no upper limit.",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "rate_per_kwh": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "title": "Rate per kWh"
+                      }
+                    },
+                    "required": [
+                      "min_kwh",
+                      "max_kwh",
+                      "rate_per_kwh"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "service_charge": {
+                  "type": "number",
+                  "minimum": 0,
+                  "title": "Service charge"
+                },
+                "tax_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Tax rate",
+                  "description": "A fraction: 0.18 is 18%."
+                }
+              },
+              "required": [
+                "tiers",
+                "service_charge",
+                "tax_rate"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 2,
+            "risk": "money",
+            "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/rate-schedules/{id}": {
+      "put": {
+        "operationId": "putRateSchedulesId",
+        "tags": [
+          "billing"
+        ],
+        "summary": "Save a new rate schedule version",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the rateSchedule the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "rateSchedule"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tiers": {
+                    "title": "Tiers",
+                    "description": "In order, each { label, min_kwh, max_kwh, rate_per_kwh } and no other key, the label optional: min_kwh and rate_per_kwh above 0, each min_kwh one more than the previous max_kwh, and max_kwh null only on the last tier.",
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "title": "Label",
+                          "type": "string"
+                        },
+                        "min_kwh": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "title": "From (kWh)"
+                        },
+                        "max_kwh": {
+                          "title": "To (kWh)",
+                          "description": "null only on the last tier: no upper limit.",
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "rate_per_kwh": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "title": "Rate per kWh"
+                        }
+                      },
+                      "required": [
+                        "min_kwh",
+                        "max_kwh",
+                        "rate_per_kwh"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "service_charge": {
+                    "type": "number",
+                    "minimum": 0,
+                    "title": "Service charge"
+                  },
+                  "tax_rate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "title": "Tax rate",
+                    "description": "A fraction: 0.18 is 18%."
+                  }
+                },
+                "required": [
+                  "tiers",
+                  "service_charge",
+                  "tax_rate"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "billing_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "billing.revise-rate-schedule",
+            "title": "Save a new rate schedule version",
+            "plugin": "billing",
+            "target": "rateSchedule",
+            "method": "PUT",
+            "path": "/api/rate-schedules/[id]",
+            "bind": {
+              "path": {
+                "id": "rateSchedule"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "tiers": {
+                  "title": "Tiers",
+                  "description": "In order, each { label, min_kwh, max_kwh, rate_per_kwh } and no other key, the label optional: min_kwh and rate_per_kwh above 0, each min_kwh one more than the previous max_kwh, and max_kwh null only on the last tier.",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "title": "Label",
+                        "type": "string"
+                      },
+                      "min_kwh": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "title": "From (kWh)"
+                      },
+                      "max_kwh": {
+                        "title": "To (kWh)",
+                        "description": "null only on the last tier: no upper limit.",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "rate_per_kwh": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "title": "Rate per kWh"
+                      }
+                    },
+                    "required": [
+                      "min_kwh",
+                      "max_kwh",
+                      "rate_per_kwh"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "service_charge": {
+                  "type": "number",
+                  "minimum": 0,
+                  "title": "Service charge"
+                },
+                "tax_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "title": "Tax rate",
+                  "description": "A fraction: 0.18 is 18%."
+                }
+              },
+              "required": [
+                "tiers",
+                "service_charge",
+                "tax_rate"
+              ],
+              "additionalProperties": false
+            },
+            "inputVersion": 2,
+            "risk": "money",
+            "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
@@ -15140,6 +17158,26 @@
     },
     {
       "code": "metering_gate_unavailable",
+      "status": [
+        503
+      ],
+      "reasons": [
+        "healthy"
+      ],
+      "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "operations_disabled",
+      "status": [
+        409
+      ],
+      "reasons": [
+        "enabled"
+      ],
+      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
+    },
+    {
+      "code": "operations_gate_unavailable",
       "status": [
         503
       ],

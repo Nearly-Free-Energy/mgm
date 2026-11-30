@@ -69,6 +69,7 @@ import {
   prepareEveryAction,
   repeatedCanaryIds,
   seedCanaries,
+  seedCanaryOperation,
   TENANT_METER_COMPONENT,
   type Canary,
   type CanaryIds,
@@ -95,8 +96,10 @@ const IDS: CanaryIds = {
   // The manager's invited colleague's account id, filled in beforeAll once it is created.
   staffUserId: "",
   rateScheduleId: "e7400000-0000-4000-8006-000000000001",
+  gridTariffId: "e7400000-0000-4000-800d-000000000001",
   edgeId: "e7400000-0000-4000-800c-000000000001",
   deviceId: "e7400000-0000-4000-800b-000000000001",
+  operationId: "e7400000-0000-4000-800e-000000000001",
   unitIds: [1, 2, 3, 4, 5, 6].map((n) => `e7400000-0000-4000-8003-00000000000${n}`),
 };
 const MICROGRIDS = canaryMicrogrids(IDS);
@@ -167,6 +170,7 @@ beforeAll(async () => {
   await cleanup();
   const svc = await serviceClient();
   canaries = await seedCanaries(svc, IDS);
+  seedCanaryOperation(IDS);
   manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: IDS.orgId });
   // An invitation not yet accepted, as the invite route makes one: an
   // account whose address is not confirmed, with its role.

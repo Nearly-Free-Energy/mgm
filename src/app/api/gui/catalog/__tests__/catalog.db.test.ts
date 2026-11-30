@@ -60,15 +60,19 @@ const ACTION_IDS = [
   "billing.cancel-payment-link",
   "billing.close-period",
   "billing.create-period",
+  "billing.create-rate-schedule",
   "billing.delete-period",
   "billing.generate-from-meters",
   "billing.grid-tariff-add",
+  "billing.grid-tariff-delete",
   "billing.mark-failed",
   "billing.mark-paid",
   "billing.mark-refunded",
   "billing.mark-unpaid",
   "billing.record-usage",
   "billing.regenerate-bill",
+  "billing.revise-rate-schedule",
+  "billing.save-invoice-settings",
   "billing.savings-settings",
   "billing.upload-invoice-logo",
   "community.create-community",
@@ -90,6 +94,8 @@ const ACTION_IDS = [
   "metering.register-edges",
   "metering.save-connection",
   "metering.save-devices",
+  "operations.cancel-investigation",
+  "operations.start-investigation",
   "org.change-role",
   "org.delete-organization",
   "org.invite-user",
@@ -101,11 +107,21 @@ const ACTION_IDS = [
   "org.update-organization",
   "org.update-profile",
   "payments.accept-receipts",
+  "payments.clear-community-account",
   "payments.record-adjustment",
   "payments.refresh-attempt",
+  "payments.save-merchant-account",
+  "payments.set-community-account",
 ];
 /** Payments actions whose routes take them while Payments is off (whilePluginOff: "enabled"). */
-const KEPT_WHILE_PAYMENTS_OFF = ["payments.accept-receipts", "payments.record-adjustment", "payments.refresh-attempt"];
+const KEPT_WHILE_PAYMENTS_OFF = [
+  "payments.accept-receipts",
+  "payments.clear-community-account",
+  "payments.record-adjustment",
+  "payments.refresh-attempt",
+  "payments.save-merchant-account",
+  "payments.set-community-account",
+];
 
 let manager: TestUser;
 let tenantUser: TestUser;
@@ -119,7 +135,7 @@ async function answer(query = ""): Promise<{ body: ActionCatalog; text: string }
 }
 const byId = (body: ActionCatalog) => new Map<string, CatalogEntry>(body.actions.map((a) => [a.id, a]));
 
-async function setPlugin(plugin: "billing" | "payments", enabled: boolean | null) {
+async function setPlugin(plugin: "billing" | "payments" | "operations", enabled: boolean | null) {
   const svc = await serviceClient();
   const { error } =
     enabled === null
@@ -224,6 +240,8 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
     caller = manager;
     await setPlugin("billing", null);
     await setPlugin("payments", null);
+    // Off until an organization turns it on (defaultEnabled: false), so its actions are listed unavailable otherwise.
+    await setPlugin("operations", true);
     const { body } = await answer(`?org=${ORG}`);
     expect(body).toMatchObject({ type: "catalog", org: ORG, entities: [] });
     expect(body.actions.map((a) => a.id).sort()).toEqual(ACTION_IDS);

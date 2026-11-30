@@ -403,6 +403,7 @@ describe("PaymentsCapability checkout start failures", () => {
   function failingProvider(error: unknown): ProviderFactory {
     const factory = providers();
     return {
+      testConfiguration: factory.testConfiguration,
       forAccount: async account => {
         const result = await factory.forAccount(account);
         return result.ok

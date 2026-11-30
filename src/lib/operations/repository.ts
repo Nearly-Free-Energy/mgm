@@ -138,3 +138,17 @@ export interface OperationsCapabilityContract {
     options?: { limit?: number }
   ): Promise<OperationsResult<Investigation[]>>;
 }
+
+/**
+ * What `composeOperationsReader` hands out: the two read steps of the
+ * capability and nothing else, so a caller that reads while the plugin is off
+ * (evidence § 10) holds no method that writes. A type of the capability's own
+ * members, so a read step's signature has one home; the object it is given is
+ * built from those two methods alone (compose.ts), so a cast cannot reach a
+ * write either. If a write step is ever added to this union, revisit
+ * `composeOperationsReader`, which asks no gate.
+ */
+export type OperationsReaderContract = Pick<
+  OperationsCapabilityContract,
+  "getInvestigation" | "listInvestigations"
+>;

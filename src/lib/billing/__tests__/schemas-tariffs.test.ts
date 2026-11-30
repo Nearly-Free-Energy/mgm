@@ -38,6 +38,8 @@ const CREATE = { microgrid_id: MICROGRID_ID, ...SCHEDULE };
  * (validatePayload in src/app/api/rate-schedules/route.ts), kept as the
  * oracle the schemas are compared with. It threw on a null tier and accepted
  * Infinity; the schemas refuse both, so the comparison leaves them out.
+ * Since #310 the schemas also check each tier's other keys after these
+ * checks; the oracle does too (the lines marked #310).
  */
 function legacyValidatePayload(tiers: unknown, service_charge: unknown, tax_rate: unknown): string | null {
   if (!Array.isArray(tiers) || tiers.length === 0) {
@@ -57,6 +59,10 @@ function legacyValidatePayload(tiers: unknown, service_charge: unknown, tax_rate
         return `Tier ${i + 1}: min_kwh must be ${prev.max_kwh + 1} (contiguous with tier ${i})`;
       }
     }
+    // #310: the last tier's max_kwh is a number or null.
+    if (tier.max_kwh !== null && typeof tier.max_kwh !== "number") {
+      return `Tier ${i + 1}: max_kwh must be a number, or null on the last tier`;
+    }
   }
   if (typeof service_charge !== "number" || service_charge < 0) return "service_charge must be a number >= 0";
   if (typeof tax_rate !== "number" || tax_rate < 0 || tax_rate > 1) {
@@ -69,7 +75,6 @@ describe("CreateRateScheduleBody", () => {
   it.each([
     ["a typical body", CREATE],
     ["one open-ended tier with no label", { ...CREATE, tiers: [{ min_kwh: 1, max_kwh: null, rate_per_kwh: 500 }] }],
-    ["tiers with keys the editor carries", { ...CREATE, tiers: [{ ...TIERS[0], note: "x" }, { ...TIERS[1], max_kwh: null }] }],
     ["a last tier with a max_kwh", { ...CREATE, tiers: [TIERS[0], { ...TIERS[1] }] }],
     ["fractional kWh", { ...CREATE, tiers: [{ min_kwh: 0.5, max_kwh: 10.5, rate_per_kwh: 1 }, { min_kwh: 11.5, max_kwh: null, rate_per_kwh: 1 }] }],
     ["a seed id without RFC version bits", { ...CREATE, microgrid_id: "00000000-0000-0000-0000-000000000001" }],
@@ -80,7 +85,7 @@ describe("CreateRateScheduleBody", () => {
   });
 
   it("keeps each tier as sent", () => {
-    const tiers = [{ min_kwh: 1, max_kwh: 5, rate_per_kwh: 1, extra: true }, { min_kwh: 6, max_kwh: "open", rate_per_kwh: 1 }];
+    const tiers = [{ min_kwh: 1, max_kwh: 5, rate_per_kwh: 1 }, { label: "Rest", min_kwh: 6, max_kwh: null, rate_per_kwh: 1 }];
     expect(CreateRateScheduleBody.parse({ ...CREATE, tiers }).tiers).toEqual(tiers);
   });
 
@@ -109,6 +114,13 @@ describe("CreateRateScheduleBody", () => {
     ["a gap before the last tier", [TIERS[0], TIERS[1], { ...TIERS[2], min_kwh: 150 }], "Tier 3: min_kwh must be 151 (contiguous with tier 2)"],
     // A contiguity fault in tier 2 is reported before a type fault in tier 3.
     ["two faults", [TIERS[0], { ...TIERS[1], min_kwh: 60 }, { ...TIERS[2], rate_per_kwh: "x" }], "Tier 2: min_kwh must be 51 (contiguous with tier 1)"],
+    // Since #310 a tier holds its four keys and nothing else.
+    ["a key the editor does not send", [{ ...TIERS[0], note: "x" }, TIERS[2]], "Tier 1: unknown field: note"],
+    ["a label that is not text", [TIERS[0], { ...TIERS[2], min_kwh: 51, label: 3 }], "Tier 2: label must be text"],
+    ["a last tier with no max_kwh", [{ min_kwh: 1, rate_per_kwh: 1 }], "Tier 1: max_kwh must be a number, or null on the last tier"],
+    ["a last tier whose max_kwh is text", [{ min_kwh: 1, max_kwh: "open", rate_per_kwh: 1 }], "Tier 1: max_kwh must be a number, or null on the last tier"],
+    // A contiguity fault in tier 2 is still reported before an unknown key in tier 3.
+    ["a gap before an unknown key", [TIERS[0], { ...TIERS[1], min_kwh: 60 }, { ...TIERS[2], note: "x" }], "Tier 2: min_kwh must be 51 (contiguous with tier 1)"],
   ])("refuses %s under tiers", (_label, tiers, message) => {
     expect(firstIssue(CreateRateScheduleBody, { ...CREATE, tiers })).toEqual({ field: "tiers", message });
   });
@@ -240,10 +252,6 @@ describe.each([
     expect(firstIssue(schema, { invoice_prefix: "ACME01", invoice_config: {} })).toBe("ok");
   });
 
-  it("drops unknown keys inside invoice_config's sections, as InvoiceConfigSchema does", () => {
-    const parsed = schema.parse({ ...SETTINGS, invoice_config: { ...CONFIG, payment: { due_days_after_issue: 8, extra: 1 } } });
-    expect(parsed.invoice_config.payment).toEqual({ due_days_after_issue: 8 });
-  });
 
   it.each(["nfe", "N", "NFE-01", "ABCDEFGHI", " NFE"])("refuses the prefix %j", (invoice_prefix) => {
     expect(firstIssue(schema, { ...SETTINGS, invoice_prefix })).toEqual({ field: "invoice_prefix", message: PREFIX_FORMAT });
@@ -270,6 +278,20 @@ describe.each([
     for (const body of [[SETTINGS], null, "text"]) {
       expect(firstIssue(schema, body)).toEqual({ field: undefined, message: "Request body must be an object" });
     }
+  });
+});
+
+describe("unknown keys inside invoice_config's sections", () => {
+  const extra = { ...SETTINGS, invoice_config: { ...CONFIG, payment: { due_days_after_issue: 8, extra: 1 } } };
+
+  it("are refused when saving (#310), with the route's one message", () => {
+    expect(firstIssue(SaveInvoiceSettingsBody, extra)).toEqual({ field: "invoice_config", message: SAVE_CONFIG });
+    const inTaxId = { ...SETTINGS, invoice_config: { ...CONFIG, seller: { legal_name: "Acme", tax_ids: [{ label: "TIN", value: "1", x: 1 }] } } };
+    expect(firstIssue(SaveInvoiceSettingsBody, inTaxId)).toEqual({ field: "invoice_config", message: SAVE_CONFIG });
+  });
+
+  it("are dropped by the preview, as InvoiceConfigSchema does", () => {
+    expect(PreviewInvoiceBody.parse(extra).invoice_config.payment).toEqual({ due_days_after_issue: 8 });
   });
 });
 
@@ -315,6 +337,29 @@ const SCHEDULE_PROPERTIES = {
   tax_rate: { type: "number", minimum: 0, maximum: 1, title: "Tax rate", description: "A fraction: 0.18 is 18%." },
 };
 
+/** Version 2 (#310): each tier described, with no other key. */
+const SCHEDULE_PROPERTIES_V2 = {
+  ...SCHEDULE_PROPERTIES,
+  tiers: {
+    minItems: 1,
+    type: "array",
+    items: {
+      type: "object",
+      properties: {
+        label: { title: "Label", type: "string" },
+        min_kwh: { type: "number", exclusiveMinimum: 0, title: "From (kWh)" },
+        max_kwh: { title: "To (kWh)", description: "null only on the last tier: no upper limit.", type: ["number", "null"] },
+        rate_per_kwh: { type: "number", exclusiveMinimum: 0, title: "Rate per kWh" },
+      },
+      required: ["min_kwh", "max_kwh", "rate_per_kwh"],
+      additionalProperties: false,
+    },
+    title: "Tiers",
+    description:
+      "In order, each { label, min_kwh, max_kwh, rate_per_kwh } and no other key, the label optional: min_kwh and rate_per_kwh above 0, each min_kwh one more than the previous max_kwh, and max_kwh null only on the last tier.",
+  },
+};
+
 const CREATE_RATE_SCHEDULE_SHAPES: Record<number, unknown> = {
   1: {
     $schema: SCHEMA,
@@ -330,6 +375,20 @@ const CREATE_RATE_SCHEDULE_SHAPES: Record<number, unknown> = {
     required: ["microgrid_id", "tiers", "service_charge", "tax_rate"],
     additionalProperties: false,
   },
+  2: {
+    $schema: SCHEMA,
+    type: "object",
+    properties: {
+      microgrid_id: {
+        type: "string",
+        format: "uuid",
+        pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+      },
+      ...SCHEDULE_PROPERTIES_V2,
+    },
+    required: ["microgrid_id", "tiers", "service_charge", "tax_rate"],
+    additionalProperties: false,
+  },
 };
 
 const REVISE_RATE_SCHEDULE_SHAPES: Record<number, unknown> = {
@@ -337,6 +396,13 @@ const REVISE_RATE_SCHEDULE_SHAPES: Record<number, unknown> = {
     $schema: SCHEMA,
     type: "object",
     properties: SCHEDULE_PROPERTIES,
+    required: ["tiers", "service_charge", "tax_rate"],
+    additionalProperties: false,
+  },
+  2: {
+    $schema: SCHEMA,
+    type: "object",
+    properties: SCHEDULE_PROPERTIES_V2,
     required: ["tiers", "service_charge", "tax_rate"],
     additionalProperties: false,
   },
@@ -509,18 +575,29 @@ const INVOICE_CONFIG_V1 = {
   additionalProperties: false,
 };
 
-const invoiceShape = (prefixPattern: string) => ({
+/** A JSON Schema with every object refusing other keys: StrictInvoiceConfigSchema's shape of INVOICE_CONFIG_V1 (#310). */
+function refusingEveryKey(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(refusingEveryKey);
+  if (node === null || typeof node !== "object") return node;
+  const out = Object.fromEntries(Object.entries(node).map(([key, value]) => [key, refusingEveryKey(value)]));
+  return out.type === "object" ? { ...out, additionalProperties: false } : out;
+}
+
+const invoiceShape = (prefixPattern: string, config: object = INVOICE_CONFIG_V1) => ({
   $schema: SCHEMA,
   type: "object",
   properties: {
     invoice_prefix: { anyOf: [{ type: "string", pattern: prefixPattern }, { type: "null" }], title: "Invoice prefix" },
-    invoice_config: { title: "Invoice settings", ...INVOICE_CONFIG_V1 },
+    invoice_config: { title: "Invoice settings", ...config },
   },
   required: ["invoice_prefix", "invoice_config"],
   additionalProperties: false,
 });
 
-const SAVE_INVOICE_SETTINGS_SHAPES: Record<number, unknown> = { 1: invoiceShape("^[A-Z0-9]{2,8}$") };
+const SAVE_INVOICE_SETTINGS_SHAPES: Record<number, unknown> = {
+  1: invoiceShape("^[A-Z0-9]{2,8}$"),
+  2: invoiceShape("^[A-Z0-9]{2,8}$", refusingEveryKey(INVOICE_CONFIG_V1) as object),
+};
 const PREVIEW_INVOICE_SHAPES: Record<number, unknown> = { 1: invoiceShape("^(?:[A-Z0-9]{2,8})?$") };
 
 describe("pinned input versions", () => {
@@ -536,10 +613,10 @@ describe("pinned input versions", () => {
     ).toEqual(shapes[version]);
   });
 
-  it("starts every version at 1", () => {
-    expect(CREATE_RATE_SCHEDULE_BODY_VERSION).toBe(1);
-    expect(REVISE_RATE_SCHEDULE_BODY_VERSION).toBe(1);
-    expect(SAVE_INVOICE_SETTINGS_BODY_VERSION).toBe(1);
+  it("moves each body that now refuses keys version 1 accepted to version 2, one step, and leaves the preview at 1", () => {
+    expect(CREATE_RATE_SCHEDULE_BODY_VERSION).toBe(2);
+    expect(REVISE_RATE_SCHEDULE_BODY_VERSION).toBe(2);
+    expect(SAVE_INVOICE_SETTINGS_BODY_VERSION).toBe(2);
     expect(PREVIEW_INVOICE_BODY_VERSION).toBe(1);
   });
 });

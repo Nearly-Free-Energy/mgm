@@ -594,8 +594,10 @@ function hostOperation(route: HostRoute, surface: DescribedSurface, gated: GateL
 export const EMPTY_BODY_ROUTES: ReadonlySet<string> = new Set([
   "DELETE /api/billing-periods/[periodId]",
   "DELETE /api/communities/[id]",
+  "DELETE /api/communities/[id]/payment/override",
   "DELETE /api/edges/[id]",
   "DELETE /api/microgrids/[id]",
+  "DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]",
   "DELETE /api/organizations/[id]",
   "DELETE /api/organizations/[id]/email-sender",
   "DELETE /api/tenants/[id]",

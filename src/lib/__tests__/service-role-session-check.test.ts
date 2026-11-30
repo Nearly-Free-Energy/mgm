@@ -142,6 +142,11 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
   },
+  "src/lib/operations/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
   "src/lib/metering/compose.ts": {
     privilegedExports: ["MeteringPlugin"],
     reason:
@@ -418,10 +423,6 @@ const ENTRIES: Record<string, Entry> = {
   "src/app/api/organizations/[id]/email-sender/route.ts": {
     kind: "session",
     reason: "currentUserCanAccessOrg answers 403 before the service client decrypts or writes the sender.",
-  },
-  "src/app/api/organizations/[id]/payment-accounts/route.ts": {
-    kind: "session",
-    reason: "currentUserCanAccessOrg answers 403 before the service client is used.",
   },
   "src/app/api/payments/attempts/[id]/refresh/route.ts": {
     kind: "session",
