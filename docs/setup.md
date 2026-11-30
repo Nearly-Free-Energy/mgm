@@ -603,7 +603,9 @@ its kind ("Command line", "Assistant") and its `mgm_clients` label, with
 the sessions of it not yet ended. Revoke there calls
 `DELETE /api/auth/connected-apps/<client id>`, which takes only the
 person's browser session from MGM's own pages and asks Supabase Auth's
-`DELETE /user/oauth/grants` with it. The access token the app already
+`DELETE /user/oauth/grants` with it. Everyone, tenants included, has the
+same list and Revoke at `/oauth/apps`, which the tenant app's Connected
+apps view (`/my/apps`) links to. The access token the app already
 holds keeps working at the database API until it expires. To stop every
 client at MGM's routes at once, turn client tokens off.
 

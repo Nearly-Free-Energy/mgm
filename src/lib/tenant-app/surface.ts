@@ -8,9 +8,11 @@ import "server-only";
  * use per day of a month and per hour of a day. Gridtop draws the usage
  * views with its own renderers (src/gui/gridtop/renderers/tenant-usage),
  * which read the exts; other GUIs, and Gridtop on an ext it cannot read,
- * draw them with the kit.
+ * draw them with the kit. `tenant.connected-apps` lists the apps that are
+ * not a browser the person has approved (#273), each row linking to
+ * /oauth/apps, the host page where they revoke one.
  *
- * Their pages, /my, /my/usage and /my/usage/day, are catalog pages and
+ * Their pages, /my, /my/usage, /my/usage/day and /my/apps, are catalog pages and
  * released routes (src/lib/mgm/released-routes.ts): the manifest offers the
  * entries, which it does for released pages only, and middleware serves the
  * pages. If a page stops being released, its entry leaves the manifest and
@@ -22,6 +24,9 @@ import "server-only";
  */
 import type { Contribution } from "@/lib/gui/surface";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import { loadTenantConnectedApps } from "./surface/connected-apps";
+import { TENANT_CONNECTED_APPS_EXAMPLES } from "./surface/connected-apps-examples";
+import { TENANT_CONNECTED_APPS_KEYS, TENANT_CONNECTED_APPS_PATH } from "./surface/connected-apps-model";
 import { TENANT_HOME_EXAMPLES } from "./surface/examples";
 import { loadTenantHome } from "./surface/home";
 import { TENANT_HOME_KEYS, TENANT_METER_PREFIX } from "./surface/home-model";
@@ -61,6 +66,15 @@ export const TENANT_APP_SURFACE: Contribution = {
       group: "operate",
       order: 81,
       view: "tenant.usage-month",
+      audience: "tenant",
+    },
+    {
+      id: "tenant.apps",
+      title: "Connected apps",
+      icon: "accounts",
+      group: "operate",
+      order: 82,
+      view: "tenant.connected-apps",
       audience: "tenant",
     },
   ],
@@ -107,6 +121,19 @@ export const TENANT_APP_SURFACE: Contribution = {
       ext: { schema: TENANT_USAGE_DAY_EXT_SCHEMA, zod: TenantUsageDayExt },
       examples: TENANT_USAGE_DAY_EXAMPLES,
       load: loadTenantUsageDay,
+    },
+    {
+      id: "tenant.connected-apps",
+      kind: "collection",
+      scope: "tenant",
+      path: TENANT_CONNECTED_APPS_PATH,
+      params: {},
+      // One read of the person's own list through the database
+      // (fn_client_grants_list), after composeTenantApp's.
+      cost: "db",
+      declares: { keys: TENANT_CONNECTED_APPS_KEYS },
+      examples: TENANT_CONNECTED_APPS_EXAMPLES,
+      load: loadTenantConnectedApps,
     },
   ],
 };

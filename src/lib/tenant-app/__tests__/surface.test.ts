@@ -6,7 +6,8 @@
  * by an assistant, with examples a GUI can be tested against; and the home's
  * loader, which reads through composeTenantApp and always disposes it. The
  * usage views' models and loaders have tests of their own
- * (usage-model.test.ts, usage-loader.test.ts).
+ * (usage-model.test.ts, usage-loader.test.ts), as does tenant.connected-apps
+ * at /my/apps (connected-apps.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
@@ -23,6 +24,9 @@ const composeTenantApp = vi.fn();
 vi.mock("../compose", () => ({ composeTenantApp: (...args: unknown[]) => composeTenantApp(...args) }));
 
 import { TENANT_APP_SURFACE } from "../surface";
+import { loadTenantConnectedApps } from "../surface/connected-apps";
+import { TENANT_CONNECTED_APPS_EXAMPLES } from "../surface/connected-apps-examples";
+import { TENANT_CONNECTED_APPS_KEYS } from "../surface/connected-apps-model";
 import { TENANT_HOME_EXAMPLES, TENANT_HOME_LOADED_EXAMPLES } from "../surface/examples";
 import { loadTenantHome, TENANT_HOME_REFUSALS, tenantHomeRefusal } from "../surface/home";
 import { buildTenantHomeModel, TENANT_HOME_KEYS, TENANT_METER_PREFIX } from "../surface/home-model";
@@ -85,7 +89,12 @@ describe("TENANT_APP_SURFACE", () => {
   it("contributes the tenant's home as a tenant record view at /my, read from the database and the metering source", () => {
     expect(TENANT_APP_SURFACE.plugin).toBe("tenant-app");
     // The home stays first: contribution-schema.test.ts edits views[0] and nav[0].
-    expect(TENANT_APP_SURFACE.views?.map((v) => v.id)).toEqual(["tenant.home", "tenant.usage-month", "tenant.usage-day"]);
+    expect(TENANT_APP_SURFACE.views?.map((v) => v.id)).toEqual([
+      "tenant.home",
+      "tenant.usage-month",
+      "tenant.usage-day",
+      "tenant.connected-apps",
+    ]);
     expect(view).toMatchObject({
       kind: "record",
       scope: "tenant",
@@ -119,12 +128,29 @@ describe("TENANT_APP_SURFACE", () => {
     for (const key of ["attach", "live", "agent", "entity"]) expect(viewById(id)).not.toHaveProperty(key);
   });
 
-  it("names the home and the month from tenant nav entries, on released catalog pages served by their views", () => {
+  it("contributes tenant.connected-apps as a tenant collection at /my/apps, read from the database", () => {
+    expect(viewById("tenant.connected-apps")).toMatchObject({
+      kind: "collection",
+      scope: "tenant",
+      path: "/my/apps",
+      params: {},
+      cost: "db",
+      declares: { keys: TENANT_CONNECTED_APPS_KEYS },
+      examples: TENANT_CONNECTED_APPS_EXAMPLES,
+      load: loadTenantConnectedApps,
+    });
+    for (const key of ["attach", "live", "agent", "entity", "query", "ext"]) {
+      expect(viewById("tenant.connected-apps")).not.toHaveProperty(key);
+    }
+  });
+
+  it("names the home, the month and the connected apps from tenant nav entries, on released catalog pages served by their views", () => {
     expect(TENANT_APP_SURFACE.nav).toEqual([
       { id: "tenant.home", title: "My home", icon: "tenants", group: "operate", order: 80, view: "tenant.home", audience: "tenant" },
       { id: "tenant.usage", title: "My usage", icon: "readings", group: "operate", order: 81, view: "tenant.usage-month", audience: "tenant" },
+      { id: "tenant.apps", title: "Connected apps", icon: "accounts", group: "operate", order: 82, view: "tenant.connected-apps", audience: "tenant" },
     ]);
-    for (const path of ["/my", "/my/usage", "/my/usage/day"]) {
+    for (const path of ["/my", "/my/usage", "/my/usage/day", "/my/apps"]) {
       expect(matchCatalogPage(path), path).toMatchObject({ plugin: { name: "tenant-app" }, page: { path, params: {}, servedBy: "view" } });
       expect(isReleasedRoute(path), path).toBe(true);
     }
@@ -141,8 +167,9 @@ describe("TENANT_APP_SURFACE", () => {
       ["tenant-app", "tenant.home"],
       ["tenant-app", "tenant.usage-month"],
       ["tenant-app", "tenant.usage-day"],
+      ["tenant-app", "tenant.connected-apps"],
     ]);
-    expect(registry.snapshot().nav.map((n) => n.def.id)).toEqual(["tenant.home", "tenant.usage"]);
+    expect(registry.snapshot().nav.map((n) => n.def.id)).toEqual(["tenant.home", "tenant.usage", "tenant.apps"]);
     remove();
     expect(registry.snapshot().views).toEqual([]);
     expect(registry.snapshot().nav).toEqual([]);

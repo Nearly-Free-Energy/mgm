@@ -45,7 +45,9 @@
  * releases them.
  * Connected apps (#273): Settings → Connected apps, where a person sees the
  * apps that are not a browser they have approved, and the route that revokes
- * one with their browser session.
+ * one with their browser session; /oauth/apps, the same list for everyone,
+ * tenant-only people included; and the tenant app's /my/apps, which lists a
+ * tenant's apps and links to /oauth/apps.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -193,9 +195,10 @@ const EMAIL_SENDER_API_ROUTES = [
   /^\/api\/auth\/sign-in-link$/,
 ];
 
-// The tenant home, the month and the day. The unit, month and date are query
-// parameters, never path segments, so each page is exactly one path.
-const TENANT_APP_PAGE_ROUTES = [/^\/my(?:\/usage(?:\/day)?)?$/];
+// The tenant home, the month, the day and the tenant's connected apps. The
+// unit, month and date are query parameters, never path segments, so each
+// page is exactly one path.
+const TENANT_APP_PAGE_ROUTES = [/^\/my(?:\/usage(?:\/day)?|\/apps)?$/];
 
 // Give access (POST) and remove one access by its id (DELETE).
 const TENANT_ACCESS_API_ROUTES = [/^\/api\/tenants\/[^/]+\/access(?:\/[^/]+)?$/];
@@ -208,9 +211,10 @@ const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/
 const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/(?:cancel|continue))?$/];
 
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
-// Supabase Auth sends a person to for consent, and the page that shows the
-// terminal its sign-in code.
-const CLIENT_SIGN_IN_PAGE_ROUTES = [/^\/oauth\/(?:consent|code)$/];
+// Supabase Auth sends a person to for consent, the page that shows the
+// terminal its sign-in code, and Connected apps for everyone, staff and
+// tenant-only people alike (#273).
+const CLIENT_SIGN_IN_PAGE_ROUTES = [/^\/oauth\/(?:consent|code|apps)$/];
 
 // What `mgm login` asks before anyone is signed in, the route that records
 // the person's approval on the consent page, `mgm logout`'s route, and the

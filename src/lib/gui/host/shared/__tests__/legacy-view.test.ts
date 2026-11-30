@@ -157,6 +157,7 @@ describe("legacyView on every catalog page", () => {
       "/my": ["tenant.home", null],
       "/my/usage": ["tenant.usage-month", null],
       "/my/usage/day": ["tenant.usage-day", null],
+      "/my/apps": ["tenant.connected-apps", null],
       // Investigations: reached from the microgrid's tab and the links between the two, with no entry of
       // their own, so they sit under the microgrid's.
       "/microgrids/[id]/investigations": ["operations.investigations", "community.microgrids"],
