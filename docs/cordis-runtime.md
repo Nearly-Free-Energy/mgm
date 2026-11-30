@@ -199,16 +199,21 @@ registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
 `operations.investigation` view at
 `/microgrids/[id]/investigations/[operationId]`, both read from the database
 through the reader composer (so they load while the plugin is off, under the
-gate's notice, with their actions disabled), and two actions on two routes,
+gate's notice, with their actions disabled), and three actions on three routes,
 `operations.start-investigation` (`POST /api/microgrids/[id]/investigations`,
 repeat "unsafe": the create function takes no request key, so a second send
 makes a second running investigation, bounded at 10 per microgrid) and
-`operations.cancel-investigation` (`POST …/[operationId]/cancel`, repeat
-"safe"). Both routes compose `composeOperations`, so the gate refuses them
-while the plugin is off (409). Starting runs `startInvestigation`
+`operations.continue-investigation` (`POST …/[operationId]/continue`, repeat
+"safe": it finishes a running investigation a failed or waiting start left, by
+capturing when nothing is stored and by writing the result from what is, never
+making a second record when one exists, and a second send after it completes
+the investigation is refused) and `operations.cancel-investigation`
+(`POST …/[operationId]/cancel`, repeat "safe"). All three routes compose
+`composeOperations`, so the gate refuses them while the plugin is off (409). Starting runs `startInvestigation`
 (`src/lib/operations/start.ts`): create, capture through metering's
 `captureSiteDay`, the investigator, the result, each through the capability,
-and records a failure as the evidence document says. Neither view is marked
+and records a failure as the evidence document says; `continueInvestigation`
+runs the steps after the creation from what the database holds. Neither view is marked
 `agent: "read"`; A3 lists the investigation view (ADR-007 decision 9). Their
 pages and routes are released (`released-routes.ts`) because an action's route
 must be, and the plugin is off for every organization until a manager turns it

@@ -447,6 +447,7 @@ describe("getRouteOwner", () => {
     ["/microgrids/[id]/investigations/[operationId]", OPERATIONS_PLUGIN_NAME],
     ["/api/microgrids/[id]/investigations", OPERATIONS_PLUGIN_NAME],
     ["/api/microgrids/[id]/investigations/[operationId]/cancel", OPERATIONS_PLUGIN_NAME],
+    ["/api/microgrids/[id]/investigations/[operationId]/continue", OPERATIONS_PLUGIN_NAME],
     ["/microgrids/[id]", COMMUNITY_MANAGEMENT_PLUGIN_NAME],
     ["/organizations/[id]/payments", PAYMENTS_PLUGIN_NAME],
     ["/communities/[id]/payment", PAYMENTS_PLUGIN_NAME],

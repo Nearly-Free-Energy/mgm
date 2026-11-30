@@ -9,8 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import { captureAllCases } from "../investigator/__tests__/case-evidence";
 import { operationsFailure, type OperationsCapabilityContract } from "../repository";
-import { failureAnswer, startedAnswer, cancelledAnswer } from "../responses";
-import { startInvestigation } from "../start";
+import { failureAnswer, startedAnswer, cancelledAnswer, continuedAnswer } from "../responses";
+import { continueInvestigation, startInvestigation } from "../start";
 import type { CaptureOutcome, Investigation, InvestigationDetail, InvestigationEvidence } from "../types";
 import { FAILURE_WORDS } from "../copy";
 
@@ -34,7 +34,7 @@ const inv = (over: Partial<Investigation> = {}): Investigation => ({
   ...over,
 });
 const ok = <T,>(data: T) => ({ ok: true as const, data });
-const refuse = (status: 400 | 409 | 422 | 500 | 503, code: string) => operationsFailure({ status, code, message: `${code} message` });
+const refuse = (status: 400 | 404 | 409 | 422 | 500 | 503, code: string) => operationsFailure({ status, code, message: `${code} message` });
 
 const stored = (evidence: InvestigationEvidence[]): CaptureOutcome => ({
   disposition: "stored",
@@ -183,6 +183,103 @@ describe("startInvestigation", () => {
   });
 });
 
+describe("continueInvestigation", () => {
+  it("writes the result from the records already stored, with no capture, and makes no second record", async () => {
+    const evidence = await realEvidence("C01");
+    const { capability, calls } = fake({ getInvestigation: ok({ investigation: inv(), evidence }) });
+    const continued = await continueInvestigation(capability, OP);
+    expect(continued).toMatchObject({ ok: true, data: { outcome: "completed", investigation: { status: "completed" } } });
+    expect(calls).toEqual(["get", "result"]);
+    expect((capability.writeResult as ReturnType<typeof vi.fn>).mock.calls[0][1]).toMatchObject({ schema: "site-day-result/1" });
+  });
+
+  it("does not read again after a refused read: a refusal is a record, and answers as one (C14)", async () => {
+    const evidence = await realEvidence("C14");
+    const { capability, calls } = fake({ getInvestigation: ok({ investigation: inv(), evidence }) });
+    expect(await continueInvestigation(capability, OP)).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    expect(calls).toEqual(["get", "result"]);
+    expect((capability.writeResult as ReturnType<typeof vi.fn>).mock.calls[0][1]).toMatchObject({ outcome: "evidence_limited" });
+  });
+
+  it("captures first when nothing is stored, then reads back and writes the result, as a start does after creating", async () => {
+    const evidence = await realEvidence("C01");
+    let reads = 0;
+    const { capability, calls } = fake({
+      captureEvidence: ok(stored(evidence)),
+      getInvestigation: () => ok({ investigation: inv(), evidence: ++reads === 1 ? [] : evidence }),
+    });
+    expect(await continueInvestigation(capability, OP)).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    expect(calls).toEqual(["get", "capture", "get", "result"]);
+    expect(capability.captureEvidence).toHaveBeenCalledWith(OP);
+  });
+
+  it("leaves a day that is still waiting running, with nothing stored and no result", async () => {
+    const { capability, calls } = fake({
+      captureEvidence: ok({ disposition: "waiting", investigation: { status: "running", failureCode: null } }),
+    });
+    expect(await continueInvestigation(capability, OP)).toMatchObject({ ok: true, data: { outcome: "waiting", investigation: { status: "running" } } });
+    expect(calls).toEqual(["get", "capture", "get"]);
+  });
+
+  it("records an access refusal found on the capture as the ended investigation, not an error", async () => {
+    const ended = inv({ status: "failed", failureCode: "access_refused", endedAt: "2026-11-25T06:00:02Z" });
+    let reads = 0;
+    const { capability, calls } = fake({
+      captureEvidence: ok({ disposition: "operation_failed", investigation: { status: "failed", failureCode: "access_refused" } }),
+      getInvestigation: () => ok({ investigation: ++reads === 1 ? inv() : ended, evidence: [] }),
+    });
+    expect(await continueInvestigation(capability, OP)).toEqual({ ok: true, data: { outcome: "failed", investigation: ended } });
+    expect(calls).toEqual(["get", "capture", "get"]);
+  });
+
+  it("refuses an ended investigation with no id, and goes no further", async () => {
+    for (const status of ["completed", "failed", "cancelled"] as const) {
+      const { capability, calls } = fake({ getInvestigation: ok({ investigation: inv({ status }), evidence: [] }) });
+      expect(await continueInvestigation(capability, OP)).toMatchObject({
+        ok: false,
+        failure: { status: 409, code: "operation_not_running" },
+        investigationId: null,
+      });
+      expect(calls).toEqual(["get"]);
+    }
+  });
+
+  it("refuses an investigation it cannot read with no id", async () => {
+    const { capability, calls } = fake({ getInvestigation: refuse(404, "operations_not_found") });
+    expect(await continueInvestigation(capability, OP)).toMatchObject({ ok: false, failure: { code: "operations_not_found" }, investigationId: null });
+    expect(calls).toEqual(["get"]);
+  });
+
+  it("returns a failed capture, unusable evidence and a refused result with the id, and cancels nothing", async () => {
+    const evidence = await realEvidence("C01");
+    const failedCapture = fake({ captureEvidence: refuse(500, "operations_capture_failed") });
+    expect(await continueInvestigation(failedCapture.capability, OP)).toMatchObject({
+      ok: false,
+      failure: { code: "operations_capture_failed" },
+      investigationId: OP,
+    });
+    expect(failedCapture.calls).toEqual(["get", "capture"]);
+
+    const unusable = fake({
+      getInvestigation: ok({ investigation: inv(), evidence: evidence.map((e) => ({ ...e, snapshot: null })) }),
+    });
+    expect(await continueInvestigation(unusable.capability, OP)).toMatchObject({
+      ok: false,
+      failure: { code: "operations_evidence_unusable" },
+      investigationId: OP,
+    });
+    expect(unusable.calls).toEqual(["get"]);
+
+    const refused = fake({
+      getInvestigation: ok({ investigation: inv(), evidence }),
+      writeResult: refuse(422, "result_too_large"),
+    });
+    expect(await continueInvestigation(refused.capability, OP)).toMatchObject({ ok: false, failure: { code: "result_too_large" }, investigationId: OP });
+    expect(refused.calls).toEqual(["get", "result"]);
+    expect(refused.calls).not.toContain("cancel");
+  });
+});
+
 describe("the routes' answers", () => {
   it("says what happened to a started investigation, with the page it opens", () => {
     const base = inv({ status: "completed" });
@@ -203,6 +300,34 @@ describe("the routes' answers", () => {
     expect(cancelledAnswer(inv({ status: "cancelled" }))).toMatchObject({ status: 200, body: { status: "cancelled", message: "Investigation cancelled." } });
   });
 
+  it("answers a continue in a start's words with 200, as nothing is created, and tells a waiting day to be continued later", () => {
+    const done = continuedAnswer({ investigation: inv({ status: "completed" }), outcome: "completed" });
+    expect(done).toEqual({
+      status: 200,
+      body: {
+        investigation_id: OP,
+        status: "completed",
+        failure_code: null,
+        outcome: "completed",
+        message: "Investigation finished.",
+        href: `/microgrids/${MICROGRID}/investigations/${OP}`,
+      },
+    });
+    const failed = continuedAnswer({ investigation: inv({ status: "failed", failureCode: "access_refused" }), outcome: "failed" });
+    expect(failed.body).toMatchObject({ failure_code: "access_refused", message: FAILURE_WORDS.access_refused });
+    for (const answer of [continuedAnswer({ investigation: inv(), outcome: "waiting" }), startedAnswer({ investigation: inv(), outcome: "waiting" })]) {
+      expect(answer.body.message).toContain("only just ended");
+      expect(answer.body.message).toContain("continue it a little later");
+    }
+  });
+
+  it("words a refusal after a continue as a running investigation, not a start", () => {
+    const failure = operationsFailure({ status: 500, code: "operations_capture_failed", message: "The day could not be read." });
+    const after = failureAnswer(failure, { investigationId: OP, microgridId: MICROGRID, continued: true });
+    expect(after.body.error).toBe("The day could not be read. The investigation is still running; open it to continue or cancel it.");
+    expect(after.body).toMatchObject({ investigation_id: OP, href: `/microgrids/${MICROGRID}/investigations/${OP}` });
+  });
+
   it("answers a refusal as { error, code, field?, reason? }, and names the investigation when one exists", () => {
     const failure = operationsFailure({ status: 422, code: "window_not_closed", message: "That day has not ended.", reason: "window_not_closed" });
     expect(failureAnswer(failure)).toEqual({
@@ -210,7 +335,7 @@ describe("the routes' answers", () => {
       body: { error: "That day has not ended.", code: "window_not_closed", reason: "window_not_closed" },
     });
     const after = failureAnswer(failure, { investigationId: OP, microgridId: MICROGRID });
-    expect(after.body.error).toBe("That day has not ended. The investigation was started and is still running; open it to cancel it.");
+    expect(after.body.error).toBe("That day has not ended. The investigation was started and is still running; open it to continue or cancel it.");
     expect(after.body).toMatchObject({ investigation_id: OP, href: `/microgrids/${MICROGRID}/investigations/${OP}` });
     expect(failureAnswer(operationsFailure({ status: 400, code: "operations_invalid_date", message: "m", field: "date" })).body).toMatchObject({ field: "date" });
   });
