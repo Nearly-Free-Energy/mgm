@@ -28,9 +28,12 @@ import { OperationsCapability, type SiteDayCapturer } from "./capability";
 import { operationsDisabled, operationsGateUnavailable } from "./errors";
 import { createSupabaseOperationsRepository } from "./infrastructure/supabase-repository";
 import "./scope";
+import { OperationsReader } from "./reader";
 import {
   operationsFailure,
   type OperationsCapabilityContract,
+  type OperationsFailure,
+  type OperationsReaderContract,
   type OperationsRepository,
   type OperationsResult,
   type OperationsScope,
@@ -43,6 +46,17 @@ export type OperationsComposition = {
 };
 
 export type { OperationsResult } from "./repository";
+
+/**
+ * What `composeOperationsReader` returns: the request's scope, the two read
+ * steps and nothing that writes (OperationsReaderContract), and the dispose
+ * that ends the composition.
+ */
+export type OperationsReaderComposition = {
+  scope: OperationsScope;
+  operations: OperationsReaderContract;
+  dispose(): Promise<void>;
+};
 
 export const OPERATIONS_PLUGIN_NAME = "operations";
 export { OPERATIONS_PLUGIN_VERSION };
@@ -86,34 +100,37 @@ export const OperationsPlugin = {
   },
 } satisfies Plugin.Object<OperationsPluginConfig>;
 
+/** What `authorizeOrganization` refused, in the operations capability's words; both composers answer it alike. */
+function accessFailure(reason: "invalid_org" | "unauthenticated" | "forbidden"): OperationsFailure {
+  if (reason === "invalid_org") {
+    return operationsFailure({
+      status: 400,
+      code: "operations_invalid_org",
+      message: "Invalid organization id — expected UUID.",
+      field: "org_id",
+    });
+  }
+  if (reason === "unauthenticated") {
+    return operationsFailure({
+      status: 401,
+      code: "operations_unauthenticated",
+      message: "Authentication required.",
+    });
+  }
+  return operationsFailure({
+    status: 403,
+    code: "operations_forbidden",
+    message: "Not authorized to act on this organization.",
+    reason: "forbidden",
+  });
+}
+
 export async function composeOperations(options: {
   supabase: SupabaseClient;
   organizationId: string;
 }): Promise<OperationsResult<OperationsComposition>> {
   const access = await authorizeOrganization(options.supabase, options.organizationId);
-  if (!access.ok) {
-    if (access.reason === "invalid_org") {
-      return operationsFailure({
-        status: 400,
-        code: "operations_invalid_org",
-        message: "Invalid organization id — expected UUID.",
-        field: "org_id",
-      });
-    }
-    if (access.reason === "unauthenticated") {
-      return operationsFailure({
-        status: 401,
-        code: "operations_unauthenticated",
-        message: "Authentication required.",
-      });
-    }
-    return operationsFailure({
-      status: 403,
-      code: "operations_forbidden",
-      message: "Not authorized to act on this organization.",
-      reason: "forbidden",
-    });
-  }
+  if (!access.ok) return accessFailure(access.reason);
 
   const repository = createSupabaseOperationsRepository(options.supabase);
   // Read through `isPluginEnabledForOrg`, as `MgmGate.check` does, not
@@ -125,8 +142,9 @@ export async function composeOperations(options: {
   // change, change them here and there too. The refusal covers reads as well
   // as writes, as composeMetering's does: a stored investigation stays
   // readable while the plugin is off in the database (evidence § 10), but not
-  // through this composer; a reader of stored evidence that must work while
-  // the plugin is off needs a composer of its own.
+  // through this composer; a caller that must read while the plugin is off
+  // composes `composeOperationsReader` below, which asks no gate and hands
+  // out no write.
   let enabled: boolean;
   try {
     enabled = await isPluginEnabledForOrg(
@@ -181,4 +199,64 @@ export async function composeOperations(options: {
       message: "Could not compose operations.",
     });
   }
+}
+
+/**
+ * The read-only composer (#133 A2-13; docs/investigation-evidence.md § 10): a
+ * stored investigation stays readable while the operations plugin is off, as
+ * the tables' `FOR SELECT` policies, which ask no gate, let it. It runs
+ * `authorizeOrganization` first, so a tenant-only account, another
+ * organization's manager and a missing session are refused exactly as
+ * `composeOperations` refuses them, but it does NOT ask the plugin gate: an
+ * organization with the plugin off still reads what it stored.
+ *
+ * What it hands out cannot write, by construction and not by a check: the
+ * type has the capability's two read members and no other
+ * (`OperationsReaderContract`), and the object is built from the reader's two
+ * methods alone, so no write step is on it to call, with the plugin on or off.
+ * It loads no scope and no plugin, since it provides no service and reads
+ * only through the caller's own client, whose policies decide what is seen;
+ * it reaches neither metering nor the service role.
+ *
+ * It is kept out of `COMPOSERS` in src/lib/runtime/__tests__/route-surface.test.ts
+ * on purpose: that map lists the composers whose call gates a write route,
+ * and this one offers no write and asks no gate. A write route must never
+ * compose it. If a write step is ever added to `OperationsReaderContract`, or
+ * this composer is handed a method that writes, revisit that test's comment,
+ * `composeOperationsReader`'s tests and every loader that calls it.
+ */
+export async function composeOperationsReader(options: {
+  supabase: SupabaseClient;
+  organizationId: string;
+}): Promise<OperationsResult<OperationsReaderComposition>> {
+  const access = await authorizeOrganization(options.supabase, options.organizationId);
+  if (!access.ok) return accessFailure(access.reason);
+
+  const scope: OperationsScope = {
+    organizationId: options.organizationId,
+    userId: access.user.id,
+    roles: access.roles,
+  };
+  let active = true;
+  const reader = new OperationsReader(
+    createSupabaseOperationsRepository(options.supabase),
+    scope,
+    () => active
+  );
+  // Two members, written out, so a method added to the reader class is not
+  // handed on by accident.
+  const operations: OperationsReaderContract = {
+    getInvestigation: (operationId) => reader.getInvestigation(operationId),
+    listInvestigations: (microgridId, listOptions) => reader.listInvestigations(microgridId, listOptions),
+  };
+  return {
+    ok: true,
+    data: {
+      scope,
+      operations,
+      dispose: async () => {
+        active = false;
+      },
+    },
+  };
 }
