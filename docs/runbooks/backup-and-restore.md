@@ -887,9 +887,10 @@ and before anyone renders a bill in the target (logical restore, step 11):
 
 ## Investigation records
 
-The operations plugin stores investigations in two tables in `public`,
-`operations` and `operation_evidence` (migrations `20261126190000` to
-`20261126210000`; the design is in
+The operations plugin stores investigations in three tables in `public`,
+`operations`, `operation_evidence` and, from `20261130100000`,
+`operation_agent_runs` (migrations `20261126190000` to `20261130100000`; the
+design is in
 [investigation-evidence.md](../investigation-evidence.md), § 9). They go into
 `data.sql` and the row-count check like every other table in `public`: no
 separate export step, no Storage bucket, Vault secret or scheduled job. An
@@ -906,6 +907,24 @@ the source, so the restored database has only that source's functions:
 `fn_operation_capture`. For such a target, check 6 lists fewer functions than
 it says, there is no retention pass, so rows past retention stay, and the
 statements below about retention, expiry and the running limit do not hold.
+
+**Assisted-run records.** `operation_agent_runs` holds at most one row per
+operation: the harness, its version and the model configuration (short
+tokens), counts of steps and tool calls, token and cost figures, the latency,
+an outcome, the person who started it (`started_by`) and a closed-kind trace
+of what the run did (kinds, step numbers, tool ids and evidence pointers). It
+holds no prompt, model text, tool answer or credential, so it needs nothing
+from the credential key. It is exported, restored and deleted with the rest
+(a run goes with its operation by `ON DELETE CASCADE`, as evidence does, and
+the retention pass needs no change for it). The table has the same grants as
+the other two and nothing new is granted to any role, so there is nothing new
+to re-grant after a restore. A source before `20261130100000` has no such
+table, and the check below that names it does not apply to it. A run restored
+as `running` was running at `data_dump_started_utc`: nothing finishes it (its
+figures were never written), and it is ended as `expired` by the next
+reservation in its organization, or read as expired once it is older than ten
+minutes; the operation it belongs to keeps its one run, so the run is not
+repeated for that operation. What is lost is only that run's figures.
 
 **What an export of them holds, and who may read it.** An operation records
 its microgrid, organization, window (a date and a time zone), status and, once
@@ -1059,21 +1078,23 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    GROUP BY microgrid_id HAVING count(*) >= 10;
    ```
 
-6. Privileges. The first statement lists exactly four rows: `SELECT` on both
-   tables for `authenticated` and for `service_role`. Any other row, whether
+6. Privileges. The first statement lists exactly four rows (six from
+   `20261130100000`, with `operation_agent_runs`): `SELECT` on each table for
+   `authenticated` and for `service_role`. Any other row, whether
    `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES` or `TRIGGER`, or a
    row for `anon` or `mgm_agent`, is a restore defect: stop. The second
    statement lists privileges on single columns, which the first does not
    report: it returns no row, since no role holds a column privilege on
-   these tables today. The third lists the four write functions, which only
-   `authenticated` may run, and no other role: a row for `service_role`,
-   `anon` or `mgm_agent` is a defect too. (A source at `20261126210000` or
-   later has all four functions; see the note at the start of this section.)
+   these tables today. The third lists the write functions (four, six from
+   `20261130100000`), which only `authenticated` may run, and no other role: a
+   row for `service_role`, `anon` or `mgm_agent` is a defect too. (A source at
+   `20261126210000` or later has the first four functions; see the note at the
+   start of this section.)
 
    ```sql
    SELECT r.rolname, c.relname, p.privilege
    FROM pg_roles r
-   JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence')
+   JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence', 'operation_agent_runs')
      AND c.relnamespace = 'public'::regnamespace
    CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) AS p(privilege)
    WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
@@ -1081,7 +1102,7 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    ORDER BY 1, 2, 3;
    SELECT r.rolname, c.relname, p.privilege
    FROM pg_roles r
-   JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence')
+   JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence', 'operation_agent_runs')
      AND c.relnamespace = 'public'::regnamespace
    CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) AS p(privilege)
    WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
@@ -1091,10 +1112,31 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    SELECT r.rolname, f.proname
    FROM pg_roles r
    JOIN pg_proc f ON f.pronamespace = 'public'::regnamespace
-     AND f.proname IN ('fn_operation_create', 'fn_operation_transition', 'fn_operation_capture', 'fn_operation_result')
+     AND f.proname IN ('fn_operation_create', 'fn_operation_transition', 'fn_operation_capture', 'fn_operation_result',
+                   'fn_operation_agent_run_reserve', 'fn_operation_agent_run_finish')
    WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
      AND has_function_privilege(r.oid, f.oid, 'EXECUTE')
    ORDER BY 2, 1;
+   ```
+
+7. Assisted runs (a source at `20261130100000` or later). The first statement
+   returns no row: a run without its operation (the load skips the foreign
+   keys), a run whose microgrid or organization differs from its operation's,
+   or a finished run with a trace over 16 KiB. The second counts runs by
+   status for the record; `running` rows older than ten minutes are runs that
+   were open at the export and read as expired (see "Assisted-run records").
+
+   ```sql
+   SELECT 'run without its operation' AS problem, r.id FROM public.operation_agent_runs r
+     LEFT JOIN public.operations o
+       ON (o.id, o.microgrid_id, o.org_id) = (r.operation_id, r.microgrid_id, r.org_id)
+     WHERE o.id IS NULL
+   UNION ALL
+   SELECT 'trace over 16 KiB', id FROM public.operation_agent_runs WHERE octet_length(trace::text) > 16384
+   ORDER BY 1, 2;
+   SELECT status, count(*) AS runs,
+          count(*) FILTER (WHERE status = 'running' AND started_at <= now() - interval '10 minutes') AS stale
+   FROM public.operation_agent_runs GROUP BY status ORDER BY status;
    ```
 
    The budget figure and the 128 KiB and 16 KiB bounds are the migrations'
