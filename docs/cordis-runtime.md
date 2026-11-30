@@ -522,13 +522,14 @@ policies and `RESTRICTIVE` policies on `tenants` and `tenant_devices` that
 leave a staff member's assistant no tenant row and no link but those of a
 unit the person rents, and none of a unit whose organization has the
 assistant or the tenant app off, and a `RESTRICTIVE` policy on `devices`
-(through `agent_can_read_device`) that leaves it no device of an
-organization where the assistant is off, nor a rented device where the
+(through `agent_can_read_device`) that leaves it no device but those of
+the person's own units, and none of those where the assistant or the
 tenant app is off, and runs `fn_tenant_shared_meter_days`, which refuses
 it a unit whose organization has the assistant off; no device name
-and no device config. The staff policy on `devices` alone would not hold
-the switch for a super admin, for whom `user_can_access_microgrid(NULL)`
-is true. A tenant-only person's assistant reads no
+and no device config. The staff policy on `devices` names no role, so
+`agent_can_read_device` has no staff branch: a staff member's assistant
+reads no `devices` row, and one who also rents a unit reads only that
+unit's meters. A tenant-only person's assistant reads no
 `tenants` row; one who is also staff of the unit's organization reads that
 unit's `id` and `microgrid_id` only. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in

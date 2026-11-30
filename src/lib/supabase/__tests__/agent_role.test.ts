@@ -25,12 +25,12 @@
  *    tenant.home's loader makes, for the tenant's own unit, by column and
  *    never a device's name; nothing of another unit; and, for a tenant-only
  *    person, no tenants row, its own included. A staff member's agent token
- *    gets no row from fn_tenant_home (section 2), and no tenant row and no
- *    tenant_devices row but those of a unit the person also rents, read by
- *    the granted columns only. Each of those reads, the staff path to a
- *    device included, returns nothing of an organization where the
- *    assistant is off, and the reads of a unit return nothing while the
- *    tenant app is off for its organization (20261130110000 §§ 4 and 5).
+ *    gets no row from fn_tenant_home (section 2), and no tenant row, no
+ *    tenant_devices row and no devices row but those of a unit the person
+ *    also rents, read by the granted columns only: no device it reaches as
+ *    staff, a super admin's included. The reads of a unit return nothing
+ *    while the assistant or the tenant app is off for its organization
+ *    (20261130110000 §§ 4 and 5).
  *
  * The hook that gives an agent client's token this role is tested in
  * auth_access_token_hook_clients.test.ts, end to end included.
@@ -146,9 +146,8 @@ const DEFINER_FUNCTIONS = [
  * community. On tenants and tenant_devices, a RESTRICTIVE read policy each
  * limits the role to the person's own units in organizations where the
  * assistant and the tenant app are both on (ADR-008 decision 8), on devices
- * a RESTRICTIVE read policy limits it to devices in organizations where the
- * assistant is on, and a rented device to one where the tenant app is on
- * too, and on tenant_devices and devices a twin of the tenant policy
+ * a RESTRICTIVE read policy limits it to the devices of those units, with
+ * no staff branch, and on tenant_devices and devices a twin of the tenant policy
  * tenant.home reads (20261130110000); tenants has no twin, so no agent token reads its own
  * tenant row (decided on #302). A table granted later gets a RESTRICTIVE policy only where
  * CLAUDE.md asks for one (tenants and tenant_devices, checked through
@@ -167,7 +166,7 @@ const POLICIES = [
   },
   {
     table: "devices",
-    name: "Agent tokens read only devices where the assistant is on",
+    name: "Agent tokens read only the caller's own units' devices",
     permissive: "RESTRICTIVE",
     cmd: "SELECT",
     qual: "agent_can_read_device(id)",
@@ -675,8 +674,9 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         ["public.organizations", `id IN ('${ORG}', '${OTHER_ORG}')`, 2, 1],
         ["public.user_roles", `user_id IN ('${manager.userId}', '${otherManager.userId}')`, 5, 2],
         ["public.communities", `id IN (${places})`, 3, 2],
-        // otherManager reaches both devices as staff; the assistant is off for OFF_DEVICE's organization.
-        ["public.devices", `id IN ('${METERS.own}', '${OFF_DEVICE}')`, 2, 1],
+        // otherManager reaches both devices as staff and rents neither, so its
+        // agent token reads none (20261130110000 § 5).
+        ["public.devices", `id IN ('${METERS.own}', '${OFF_DEVICE}')`, 2, 0],
       ];
       for (const [table, rows, browser, agent] of cases) {
         const claims = (role: string) => JSON.stringify({ sub: otherManager.userId, role });
@@ -1031,43 +1031,44 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       }
     });
 
-    // The staff policy on devices reads the edge's microgrid as the caller,
-    // under the RESTRICTIVE policy on edges, so for an edge where the
-    // assistant is off it calls user_can_access_microgrid(NULL), which is
-    // true for a super admin: only the RESTRICTIVE policy on devices
-    // (20261130110000 § 5) keeps a super admin's agent token from that
-    // organization's devices. The probe above checks it without the staff
-    // policy.
-    it("reads the devices of the places it reaches where the assistant is on, and none of an organization where it is off", async () => {
+    // The staff policy on devices names no role, so it applies to an agent
+    // token, and a super admin passes it for every device. Only the
+    // RESTRICTIVE policy on devices (20261130110000 § 5), which has no staff
+    // branch, keeps a staff member's agent token from the devices the person
+    // reaches as staff: tenant.home needs a tenant's own meters alone.
+    it("reads no device it reaches as staff, wherever the assistant is on", async () => {
       const all = [METERS.own, METERS.other, OFF_DEVICE];
-      for (const [who, user] of [
-        ["manager of all three", manager],
-        ["manager of two", otherManager],
-        ["super admin", superAdmin],
-      ] as const) {
-        const agent = await agentOf(user);
-        const { data, error } = await agent.from("devices").select("id, edge_id").in("id", all);
-        expect(error, who).toBeNull();
-        expect(data!.map((r) => r.id).sort(), who).toEqual([METERS.own, METERS.other].sort());
-        const off = await agent.from("devices").select("id").eq("id", OFF_DEVICE);
-        expect(off.data, who).toEqual([]);
-        const browser = await user.client.from("devices").select("id").in("id", all);
-        expect(browser.data!.map((r) => r.id).sort(), who).toEqual([...all].sort());
-      }
-
-      // Turning the assistant on for OFF_ORG opens its device to the agent token, and off again closes it.
       const svc = await serviceClient();
-      const agent = await agentOf(otherManager);
-      const read = async () => (await agent.from("devices").select("id").eq("id", OFF_DEVICE)).data;
       const { error: onError } = await svc.from("mgm_plugins").insert({ org_id: OFF_ORG, plugin_name: "assistant", version: "1", enabled: true });
       expect(onError).toBeNull();
       try {
-        expect(await read()).toEqual([{ id: OFF_DEVICE }]);
-        await svc.from("mgm_plugins").update({ enabled: false }).eq("org_id", OFF_ORG).eq("plugin_name", "assistant");
-        expect(await read()).toEqual([]);
+        for (const [who, user] of [
+          ["manager of all three", manager],
+          ["manager of two", otherManager],
+          ["super admin", superAdmin],
+        ] as const) {
+          const agent = await agentOf(user);
+          const { data, error } = await agent.from("devices").select("id, edge_id").in("id", all);
+          expect(error, who).toBeNull();
+          expect(data, who).toEqual([]);
+          const unfiltered = await agent.from("devices").select("id").limit(1);
+          expect(unfiltered.error, who).toBeNull();
+          expect(unfiltered.data, who).toEqual([]);
+          const browser = await user.client.from("devices").select("id").in("id", all);
+          expect(browser.data!.map((r) => r.id).sort(), who).toEqual([...all].sort());
+        }
       } finally {
         await svc.from("mgm_plugins").delete().eq("org_id", OFF_ORG).eq("plugin_name", "assistant");
       }
+    });
+
+    it("reads, for a staff member who also rents a unit, that unit's meters and no other device", async () => {
+      const agent = await agentOf(staffTenant);
+      const { data, error } = await agent.from("devices").select("id, edge_id").in("id", [METERS.own, METERS.other, OFF_DEVICE]);
+      expect(error).toBeNull();
+      expect(data).toEqual([{ id: METERS.own, edge_id: PLACES[OTHER_ORG].edge }]);
+      const browser = await staffTenant.client.from("devices").select("id").in("id", [METERS.own, METERS.other]);
+      expect(browser.data!.map((r) => r.id).sort()).toEqual([METERS.own, METERS.other].sort());
     });
   });
 
@@ -1126,6 +1127,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       expect(await devices(asTenant)).toEqual([METERS.own]);
       expect(await unit(asStaffTenant)).toEqual([{ id: UNITS.own }]);
       expect(await links(asStaffTenant)).toEqual(own);
+      expect(await devices(asStaffTenant)).toEqual([METERS.own]);
 
       for (const plugin of ["assistant", "tenant-app"]) {
         const off = await svc.from("mgm_plugins").update({ enabled: false }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
@@ -1135,11 +1137,8 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
           expect(await devices(asTenant), plugin).toEqual([]);
           expect(await unit(asStaffTenant), plugin).toEqual([]);
           expect(await links(asStaffTenant), plugin).toEqual([]);
-          // As a manager of OTHER_ORG, the person still reads its devices
-          // as staff while the assistant is on, and none once it is off.
-          expect(await devices(asStaffTenant), plugin).toEqual(
-            plugin === "assistant" ? [] : [METERS.own, METERS.other].sort()
-          );
+          // Being a manager of OTHER_ORG reads no device either.
+          expect(await devices(asStaffTenant), plugin).toEqual([]);
           // The tenant's own browser token reads as before.
           const browser = await tenant.client.from("tenant_devices").select("device_id").eq("tenant_id", UNITS.own);
           expect(browser.data, plugin).toEqual([{ device_id: METERS.own }]);
@@ -1153,6 +1152,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       expect(await devices(asTenant)).toEqual([METERS.own]);
       expect(await unit(asStaffTenant)).toEqual([{ id: UNITS.own }]);
       expect(await links(asStaffTenant)).toEqual(own);
+      expect(await devices(asStaffTenant)).toEqual([METERS.own]);
     });
 
     it("reads only its own role row, the one the host's units start from", async () => {
