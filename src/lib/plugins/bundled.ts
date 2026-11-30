@@ -182,6 +182,8 @@ export const ORGANIZATION_DIRECTORY_PLUGIN: BundledPlugin = {
     { path: "/settings/profile", params: {} },
     { path: "/settings/users", params: {} },
     { path: "/settings/plugins", params: {} },
+    // The person's own connected apps, with Revoke (#273).
+    { path: "/settings/connected-apps", params: {} },
   ],
   tables: ["organizations", "user_roles", "user_profiles", "mgm_plugins", "organization_email_senders"],
 };

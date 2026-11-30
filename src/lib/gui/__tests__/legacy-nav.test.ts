@@ -44,6 +44,7 @@ const ROWS: Record<string, [title: string, group: NavGroup, icon: Icon, order: n
   "org.plugins": ["Plugins", "system", "plugins", 10],
   "org.users": ["Users", "system", "users", 20],
   "org.profile": ["Profile", "system", "profile", 30],
+  "org.connected-apps": ["Connected apps", "system", "share", 35],
   "org.organizations": ["Organizations", "system", "organizations", 40],
 };
 

@@ -106,6 +106,7 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/settings/profile": "organization-directory",
   "/settings/users": "organization-directory",
   "/settings/plugins": "organization-directory",
+  "/settings/connected-apps": "organization-directory",
   "/communities": "community-management",
   "/communities/[id]": "community-management",
   "/microgrids": "community-management",

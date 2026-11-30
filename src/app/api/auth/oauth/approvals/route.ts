@@ -39,28 +39,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { getAppOrigin } from "@/lib/config/app-url";
+import { fromThisSite } from "@/lib/auth/same-site";
 import { CONSENT_PROBLEMS, isAuthorizationId, recordClientApproval } from "@/lib/auth/client-consent";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
 function answer(body: object, status: number): NextResponse {
   return NextResponse.json(body, { status, headers: NO_STORE });
-}
-
-/** True when the request comes from one of this site's own pages. */
-function fromThisSite(request: NextRequest): boolean {
-  const site = request.headers.get("sec-fetch-site");
-  if (site !== null) return site === "same-origin";
-  const origin = request.headers.get("origin");
-  if (origin === null) return false;
-  const allowed = new Set([request.nextUrl.origin]);
-  try {
-    allowed.add(getAppOrigin());
-  } catch {
-    // MGM_APP_URL unset or invalid: the request's own origin only.
-  }
-  return allowed.has(origin);
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

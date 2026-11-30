@@ -11,8 +11,8 @@
  *   - Longest-prefix active-tab match — future nested routes under
  *     /settings/<tab>/... keep the parent tab highlighted.
  *
- * Three tabs ship: Profile (self), Users (admin-side) and Plugins
- * (org-side). Profile and Users are visible for both MVP roles
+ * Four tabs ship: Profile (self), Users (admin-side), Plugins
+ * (org-side) and Connected apps (self, #273). Profile and Users are visible for both MVP roles
  * (super_admin + org_manager can both invite); plugin toggles are further
  * gated per organization by the plugin service. Future `microgrid_manager`
  * may need per-role visibility — not now.
@@ -43,6 +43,7 @@ const TABS: SubTab[] = [
   { label: "Profile", segment: "profile" },
   { label: "Users", segment: "users" },
   { label: "Plugins", segment: "plugins" },
+  { label: "Connected apps", segment: "connected-apps" },
 ];
 
 export function SettingsSubNav() {

@@ -2,7 +2,8 @@ import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages"
 import { SettingsSubNav } from "./settings-subnav";
 
 /**
- * /settings layout — Profile + Users sub-nav (UX5 / #79).
+ * /settings layout — the Settings sub-nav (UX5 / #79): Profile, Users,
+ * Plugins and Connected apps.
  *
  * The sub-nav is a tablist; `id="settings-panel"` on the content region
  * ties aria-controls from each tab to a single landmark (matching the
@@ -22,7 +23,7 @@ export default async function SettingsLayout({
       <div>
         <h1 className="text-2xl font-semibold text-foreground">Settings</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Manage your profile, organization members, and organization plugins.
+          Manage your profile, organization members, organization plugins, and the apps connected to your account.
         </p>
       </div>
       <SettingsSubNav />

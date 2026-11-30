@@ -174,6 +174,11 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
   // that writes nothing is here rather than an action: what it answers is a
   // read, and the twice-sent test (repeat.db.test.ts) can show no action
   // "safe" whose first send writes nothing.
+  "DELETE /api/auth/connected-apps/[id]": {
+    kind: "permanent",
+    reason:
+      "Revokes the person's own grant to a client through Supabase Auth's `DELETE /user/oauth/grants` with their browser session (ADR-008 decision 4), which Supabase Auth refuses for a client's token, and refuses every bearer caller and every request not from MGM's own pages, while an action is offered to any signed-in caller, a client included. Wrong once an action can be limited to the person's own cookie session on MGM's pages, refusing every bearer caller, or once the route revokes anything but the caller's own grant.",
+  },
   "POST /api/auth/logout": {
     kind: "permanent",
     reason:
