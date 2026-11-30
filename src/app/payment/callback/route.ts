@@ -32,9 +32,9 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { composePaymentsPublic } from "@/lib/payments/compose";
 import { pickPublicLanguage } from "@/lib/public-html/copy";
 import { MAX_LOGO_BYTES, publicHtmlResponse } from "@/lib/public-html/page";
+import { logoInCommunity } from "@/lib/billing/invoice-logo";
 import {
   logoDataUri,
-  logoInCommunity,
   RECEIPT_LOGO_CONTENT_TYPES,
   receiptBranding,
   renderReceipt,

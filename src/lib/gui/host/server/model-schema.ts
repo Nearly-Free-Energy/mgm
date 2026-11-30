@@ -158,6 +158,28 @@ export const actionLinkSchema = z.strictObject({
   provenance: provenanceSchema.optional(),
 });
 
+/**
+ * The largest file an action may declare, in bytes. Vercel refuses a
+ * function's request body over 4.5 MB before the route runs, so a larger
+ * file could never arrive; if MGM is hosted where that limit differs,
+ * revisit.
+ */
+export const MAX_FILE_INPUT_BYTES = 4 * 1024 * 1024;
+/** A media type as an action's file declares one: "image/png", "image/jpeg". */
+const MEDIA_TYPE_RE = /^[a-z]+\/[a-z0-9][a-z0-9.+-]*$/;
+
+/** The one file an action's route takes (FileInput in ../../contract.ts). */
+export const fileInputSchema = z.strictObject({
+  field: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "Expected a lower-case field name"),
+  label: z.string().min(1).max(80),
+  accept: z
+    .array(z.string().regex(MEDIA_TYPE_RE, "Expected a media type such as image/png"))
+    .min(1)
+    .max(16)
+    .refine((types) => new Set(types).size === types.length, "Each media type is listed once"),
+  maxBytes: z.int().positive().max(MAX_FILE_INPUT_BYTES),
+});
+
 export const actionSpecSchema = z.strictObject({
   type: z.literal("spec"),
   id: idSchema,
@@ -165,6 +187,7 @@ export const actionSpecSchema = z.strictObject({
   confirm: confirmSchema,
   inputVersion: z.int().positive(),
   input: jsonSchema,
+  file: fileInputSchema.optional(),
 });
 
 const actionFailureSchema = z.strictObject({
@@ -552,11 +575,13 @@ export const catalogEntrySchema = z.strictObject({
   params: z.record(z.string(), z.string()).optional(),
   input: jsonSchema,
   inputVersion: z.int().positive(),
+  file: fileInputSchema.optional(),
   risk: z.enum(["write", "money", "external", "destructive"]),
   confirm: confirmSchema,
   humanOnly: z.boolean(),
   targeted: z.boolean(),
   prepareAgainOn: z.array(z.string()).max(8),
+  prepareWithValues: z.boolean(),
   repeat: repeatSchema,
   installation: z.enum(["only", "also"]).optional(),
   availability: catalogAvailabilitySchema,

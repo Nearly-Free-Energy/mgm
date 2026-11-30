@@ -140,6 +140,12 @@ export type OperationWindowZone =
   Database["public"]["Enums"]["operation_window_zone"];
 export type OperationEvidenceOutcome =
   Database["public"]["Enums"]["operation_evidence_outcome"];
+/** What fn_operation_capture did (migration 20261126200000, header item 3). */
+export type OperationCaptureDisposition =
+  Database["public"]["Enums"]["operation_capture_disposition"];
+/** The answer of fn_operation_capture; the record's columns are null when the operation failed with no record. */
+export type OperationCaptureResult =
+  Database["public"]["CompositeTypes"]["operation_capture_result"];
 
 // ── Shared helper types ───────────────────────────────────────────────────────
 

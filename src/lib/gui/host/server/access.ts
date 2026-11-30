@@ -37,8 +37,12 @@ export type HostContext = Readonly<{
    * client acting as them. The host's routes take it from the client their
    * session was checked on (openHostRequest in ./http.ts), so it comes from
    * claims Supabase Auth accepted. An agent client is refused by every
-   * route but the catalog and the view route, and those give it less
-   * (buildActionCatalog in ./catalog.ts, dispatchView in ./view.ts).
+   * route but the four of AGENT_ROUTES (@/lib/runtime/agent-routes: the
+   * catalog, the view and signals routes, and the agent listing), and those
+   * give it less, after the assistant plugin's gate (./agent.ts): one
+   * organization's catalog (buildActionCatalog in ./catalog.ts), views and
+   * signals only through the assistant read interface (./agent-read.ts),
+   * and the listing (./agent-places.ts). If AGENT_ROUTES changes, revisit.
    */
   caller: Caller;
   newClient: ClientFactory;

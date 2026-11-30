@@ -80,7 +80,11 @@ says so.
    - An agent client (#259 § 2) is not a delegated identity: it is the
      signed-in person, with no worker and no service role. MGM's routes
      refuse it everything but the catalog and the view route for marked
-     views (#259 § 2).
+     views (#259 § 2). Amended by #259 D1: it may also call the signals
+     route and the agent listing, so four routes in all (`AGENT_ROUTES`
+     in `src/lib/runtime/agent-routes.ts`), each behind the assistant
+     plugin's gate (decision 5), with views and signals read only through
+     the assistant read interface.
      A marked view's loader may still read on the server after a
      `getUser()`-backed check, as it does for a browser session (decision
      8): that read belongs to the view, not to the agent client.
@@ -430,8 +434,39 @@ says so.
   ([comment](https://github.com/Nearly-Free-Energy/mgm/pull/255#issuecomment-7152066520)),
   and asked arindahills to confirm or object there.
 - How the read interface recognises a tenant, billing period or payment
-  reference (entity references, links, or both, and which core kinds) is
-  defined by the A1 pull request that builds it, under code-owner review.
+  reference was left to the A1 pull request that builds it. A1-1 settles
+  it in `src/lib/gui/host/server/assistant-references.ts`, applied by
+  `readForAssistant` (`assistant-read.ts`) to every model and signal it
+  gives out. It reads both entity references (`entity`, `related` and a
+  `ref` value) and hrefs (`href`, `link` and `next`). It refuses a
+  reference of the kinds the contribution check refuses in a path
+  (`ASSISTANT_REFUSED_KINDS`: tenant, device, rate schedule, billing
+  period, line item and payment attempt, and community management's
+  `community.tenant-access`, a tenant's access to its unit, whose label is
+  the person's address, and the organization directory's `org.user`, a
+  person) or of a plugin kind whose plugin
+  is unknown or refused; an href that leaves the origin, names no view or
+  catalog page, has a segment of a refused kind, names a view or catalog
+  page of a refused plugin or a tenant view (bare or with any search
+  parameter, since a refused plugin's `query` is never reviewed against
+  this decision and can name a tenant or a bill), carries a search
+  parameter its view does not declare or a fragment, or is any API route
+  (an assistant is given no action or download, and an API path can name
+  a tenant or device whatever plugin owns it); and a link's share or
+  download. A listed view that emits one is
+  refused whole, as a review failure. `ext.data` is not read by name:
+  the list's review and its pin cover it (decision 8).
+- That goes beyond decision 7's tenant, billing-period and payment
+  references on purpose. A device reference's label is the device's
+  name, which decision 6 keeps out of every staff view, and a rate
+  schedule or line item is billing's record, whose plugin decision 7
+  already refuses. Refusing them makes a future view that lists devices
+  unreadable to an assistant until it labels them by component id.
+- The action catalog (#293) stays out of the read interface. Decision 6
+  admits only what marked views and watchers emit, and a catalog reason is
+  an action's own copy, which a refused plugin's `available()` writes.
+  Giving an assistant the catalog needs a written reading of decision 6
+  and refused plugins' reasons turned into codes first.
 
 ## Consequences
 

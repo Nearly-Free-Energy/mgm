@@ -18,6 +18,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MgmPluginName } from "@/lib/plugins/bundled";
+import { DISABLED_MESSAGES } from "./disabled-messages";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { getMgmRuntime } from "./root";
 import type { MgmCatalog } from "./services";
@@ -58,34 +59,6 @@ export type GateDecision =
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-/**
- * Copy shown when a plugin is off. It is repeated, with the 409/503 policy
- * and the 503 wording in `check` below, by code that refuses without calling
- * the gate: the composers (`composeBilling`, `composeMetering`,
- * `composeCommunityManagement`), the capabilities' re-checks before a write
- * (`requirePlugin` in billing/ and metering/capability.ts,
- * `requireCommunityPlugin` in community-management/operations/shared.ts) and
- * the Payments checkout (`requirePlugins` in payments/capability.ts). If the
- * copy or the policy changes, change each of them too; the refusals are
- * compared with this gate's in runtime/__tests__/compose-fail-closed.test.ts
- * and payments/__tests__/capability-gating.test.ts.
- */
-const DISABLED_MESSAGES: Partial<Record<MgmPluginName, string>> = {
-  "community-management":
-    "Community management is disabled for this organization. Enable it in Settings → Plugins; existing records are preserved.",
-  metering:
-    "Metering is disabled for this organization. Enable it in Settings → Plugins; configuration, assignments, and readings are preserved.",
-  billing:
-    "Billing is disabled for this organization. Enable it in Settings → Plugins; tariffs, periods, bills, and payment history are preserved.",
-  payments:
-    "Payments are disabled for this organization. Enable them in Settings → Plugins; history is preserved, and verification and reconciliation stay available.",
-  pesapal:
-    "The Pesapal provider is disabled for this organization. Enable it in Settings → Plugins; history is preserved.",
-  // Read by tenants as well as staff (composeTenantApp), so it names who
-  // turns it on rather than telling the reader to.
-  "tenant-app":
-    "The tenant app is not turned on for this organization. An organization manager turns it on in Settings → Plugins; tenant access is preserved.",
-};
 
 /**
  * Error-code prefix per plugin: its name with hyphens as underscores, e.g.

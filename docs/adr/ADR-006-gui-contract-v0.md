@@ -118,11 +118,20 @@ read a stored credential, or to send data to another origin.
    - A1-5 on #133 moved the types that name React types to
      `contract-react.ts` (decision 1). No shape changed and interfaces are
      compiled in (decision 2), so `GUI_CONTRACT` stayed 0.2.1.
+   - 0.2.2 added an action's optional `file` (decision 12) to
+     `ActionSpec` and `CatalogEntry`: a patch, since it adds an optional
+     field and changes no shape.
    - #324 added the optional `installation` on an action and
-     `heldByInstallation` on a plugin's entity kind (decision 12). Both are
+     `heldByInstallation` on a plugin's entity kind (decision 13). Both are
      on the capability side. It also added `scope` to the action catalog
-     and `installation` to its entries, which no interface receives. No
-     shape an interface receives changed, so `GUI_CONTRACT` stayed 0.2.1.
+     and `installation` to its entries, which no interface receives: the
+     catalog's only reader outside the host is the command line, which
+     reads neither field and checks only the answer's `type` and `org`
+     (`packages/mgm-cli/src/reads.ts`), so it reads a catalog with or
+     without them. No shape an interface receives changed, so
+     `GUI_CONTRACT` stayed 0.2.2. If the command line comes to read
+     `scope`, or an interface the catalog, a change to it is versioned
+     like any other.
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.
@@ -319,6 +328,25 @@ read a stored credential, or to send data to another origin.
      again. The codes are declared per action, not inferred from the
      status: the plugin gate's own 409 must never prepare again. The route
      stays the authority and checks the confirmation again on every write.
+   - An action may declare `prepareWithValues` when its confirmation
+     depends on what the person enters: the usage typed readings come to,
+     and whether it is far above usual, for `billing.bill-from-readings`
+     (#287). Registration refuses it without `prepare` or at level none.
+     The first prepare, before the form, gets no values. Once the form is
+     submitted, the host keeps it on screen, busy, and prepares the same
+     ref again with the form's values, less secrets, and shows that
+     answer's step as a new flow; the values it sends are the ones
+     submitted. The same rule as above decides what may be swapped in: the
+     same action at no weaker level. A refusal shows the form again with
+     its message, and anything else ends the action and refreshes the view.
+     Such an action never gets the one-step footer, and after a
+     `prepareAgainOn` 409 the host goes straight to the new step with the
+     values sent rather than back to the form. An acknowledgement the step
+     asks for is checked again by the route, which refuses its absence
+     with one of the action's `prepareAgainOn` codes, so a client that
+     skips the second prepare is still asked. The catalog says which
+     actions do this (`prepareWithValues`), so a client other than an
+     interface prepares them with the body it will send.
 
 11. **What a repeat does.** Each action declares `repeat` (RFC #259 § 3),
    so a client that lost an answer knows whether it may send the write
@@ -349,7 +377,45 @@ read a stored credential, or to send data to another origin.
    - The field informs a client and changes nothing the host does: the kit
      never sends a write on its own (decision 10), and the routes decide
      what each send writes.
-12. **Actions no organization holds** (#324). An action is an
+12. **An action that takes a file** (#310). An action may declare one
+   `file` (`FileInput`): the multipart field it goes in, a label, the media
+   types the route accepts and the largest size, at most 4 MiB, which is
+   under what Vercel lets a request body carry.
+   - The route takes `multipart/form-data` with the file alone. Registration
+     refuses a file on an action with any other field a person enters, a
+     bound body field, a DELETE, or a typed or ceremony step, whose
+     confirmation travels in a JSON body. `gui-surface.test.ts` (check 2)
+     holds the route to reading the declared field from its form data.
+   - Prepare and the catalog serve the declaration. Only the kit's form
+     takes a file: it shows a file picker and hands the file to the host,
+     and the host never gives such an action to a GUI's bespoke form.
+     Before it sends, the host checks that there is a file, of an accepted
+     type and no larger than the limit, and shows a refusal at the field.
+     The route checks the type and size again and stays the authority.
+   - Multipart rather than base64 in JSON: the routes that take files
+     already read multipart, a file is not inflated by a third, and
+     nothing reads it into a string.
+   - The OpenAPI document describes such a route's body as
+     `multipart/form-data`, with the field's media types and size.
+   - The first is `billing.upload-invoice-logo`. Its route stores the image
+     and makes it the community's logo in the invoice settings
+     (`invoice_config.branding.logo_storage_path`) in the same request,
+     leaving the other settings as they were (Aaron's decision on #310,
+     29 Nov), so a send from the host or the CLI does the whole job and
+     its answer, which is all the host shows, says the logo is set.
+     It sets the path through `fn_set_invoice_logo`, with the caller's own
+     client: one UPDATE in the database, under the caller's row-level
+     security, that changes that key alone, so a settings save made at the
+     same time is not overwritten.
+   - It is repeat `"safe"`: the route names the object by the SHA-256 of
+     its bytes, so a second identical send finds it stored and the logo
+     already set, and writes nothing. `repeat.db.test.ts` sends a file
+     action's case as multipart and reads the community's stored objects
+     as well as its rows. A different image is a new object; the one it
+     replaces stays stored, as it does when the settings page removes a
+     logo, since nothing cleans up unused objects yet.
+
+13. **Actions no organization holds** (#324). An action is an
    organization's, the one its bound entities resolve to, unless it
    declares `installation`:
    - `"only"`: no organization holds it, as when creating one. It binds

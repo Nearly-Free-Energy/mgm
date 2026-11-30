@@ -110,6 +110,13 @@ export const METERING_SURFACE: Contribution = {
       // finished day does not change; today's partial day is refreshed by
       // the person, as on the page.
       cost: "vendor",
+      // On the assistant read list (src/lib/gui/assistant-reads.ts), whose
+      // entry pins these keys and the ext's paths, and names the links an
+      // assistant may be given. A new key or ext field makes the contribution
+      // check refuse this contribution, which stops the runtime, until that
+      // entry pins it; a new link is left out of what an assistant reads
+      // until the entry lists its id.
+      agent: "read",
       declares: { keys: SITE_DAY_KEYS },
       ext: { schema: SITE_DAY_EXT_SCHEMA, zod: SiteDayExt },
       examples: SITE_DAY_EXAMPLES,
@@ -266,7 +273,11 @@ export const METERING_SURFACE: Contribution = {
     },
   ],
   signals: [
-    { id: CONNECTION_SIGNAL, load: loadConnectionSignals, examples: CONNECTION_EXAMPLES },
+    // On the assistant read list (src/lib/gui/assistant-reads.ts), whose entry
+    // pins the id and says what the signals may carry: the microgrid's name,
+    // fixed copy, the check's time and the OpenEMS Backend page's path. Text
+    // the loader reads from a stored check or the vendor stays out of them.
+    { id: CONNECTION_SIGNAL, agent: "read", load: loadConnectionSignals, examples: CONNECTION_EXAMPLES },
     // A cached backend read within its own budget (ADR-006 decision 9).
     { id: EDGE_STATUS_SIGNAL, budgetMs: EDGE_STATUS_BUDGET_MS, load: loadEdgeStatusSignals, examples: EDGE_STATUS_EXAMPLES },
   ],

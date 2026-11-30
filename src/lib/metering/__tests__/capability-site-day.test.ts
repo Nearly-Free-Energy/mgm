@@ -209,6 +209,29 @@ describe("MeteringCapability.getSiteDay", () => {
       expect(getSiteSamples).not.toHaveBeenCalled();
     });
 
+    it("answers 503 metering_microgrid_unavailable, not 403, when the microgrid cannot be looked up", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const getManagedDevices = vi.fn(async () => SITE_DEVICES);
+      const { capability, getSiteSamples } = setup({
+        repo: {
+          getMicrogridOrganization: async () => {
+            throw new Error("Could not read the microgrid: timeout (57014)");
+          },
+          getManagedDevices,
+        },
+      });
+      const result = await capability.getSiteDay({ microgrid_id: MG_ID, date: "2026-11-01" });
+      expect(result).toEqual({
+        ok: false,
+        status: 503,
+        code: "metering_microgrid_unavailable",
+        message: "This microgrid could not be looked up. Try again shortly.",
+      });
+      expect(getManagedDevices).not.toHaveBeenCalled();
+      expect(getSiteSamples).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
+
     it("answers 403 metering_scope_mismatch for an unknown microgrid", async () => {
       const { capability } = setup();
       const result = await capability.getSiteDay({
@@ -1326,6 +1349,20 @@ describe("MeteringCapability.getSiteDays", () => {
       });
       const result = await capability.getSiteDays(range("2026-11-01", "2026-11-02"));
       expect(result).toMatchObject({ ok: false, status: 403, code: "metering_scope_mismatch" });
+      expect(getSiteSamples).not.toHaveBeenCalled();
+    });
+
+    it("answers 503 metering_microgrid_unavailable, not 403, when the microgrid cannot be looked up", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { capability, getSiteSamples } = setup({
+        repo: {
+          getMicrogridOrganization: async () => {
+            throw new Error("timeout");
+          },
+        },
+      });
+      const result = await capability.getSiteDays(range("2026-11-01", "2026-11-02"));
+      expect(result).toMatchObject({ ok: false, status: 503, code: "metering_microgrid_unavailable" });
       expect(getSiteSamples).not.toHaveBeenCalled();
     });
 

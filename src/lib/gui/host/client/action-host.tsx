@@ -26,7 +26,10 @@
  * slot. A form's `submit` only hands a copy of its values to the host.
  *
  * Without a bespoke form that reads the action's input version, the kit's
- * form (kit/action-form.tsx) is used. At level confirm with the kit's form,
+ * form (kit/action-form.tsx) is used. An action that takes a file (its
+ * spec's `file`, ADR-006 decision 12) always gets the kit's form, which
+ * hands the host the file the person picks; `send` passes it to invoke,
+ * which checks it and sends it alone as multipart/form-data. At level confirm with the kit's form,
  * the confirmation is that form's footer, one step (spec 9.2): the host
  * renders the footer, and its Confirm reaches `send` with the same checks as
  * the separate step's. A bespoke form, or a ceremony with facts, warnings or
@@ -53,6 +56,18 @@
  * action or a weaker level ends it with the route's 409, as does a second
  * prepare that throws, which is logged; each refreshes the view. Any other
  * failed write shows the same step again with the route's message.
+ *
+ * Preparing with the form's values: an action that declares
+ * `prepareWithValues` has a confirmation that depends on what the person
+ * entered (the usage typed readings come to, say). When its form submits,
+ * the host keeps the form on screen, busy, and prepares the same ref again
+ * with the values, less secrets. The same action at no weaker level comes on
+ * screen as a new flow at its confirmation step, holding the values as
+ * submitted; a refusal shows the form again with its message; another action
+ * or a weaker level ends the action and refreshes the view. Such an action
+ * never gets the one-step footer, and preparing it again after a 409 goes
+ * straight to the new confirmation step with the values sent. Nothing is
+ * sent until the person confirms that step.
  */
 import {
   createContext,
@@ -107,6 +122,10 @@ type Failure = ActionResult & { ok: false };
 const refusal = (code: string, message: string): Failure => ({ type: "result", ok: false, status: 0, code, message });
 const CANCELLED = refusal("cancelled", "Cancelled.");
 const BUSY = refusal("busy", "Another action is still open.");
+/** A prepare answer that says "prepared" but cannot be read; the code is invoke's for an action it cannot send. */
+const UNREADABLE = refusal("gui_bad_action", "This action could not be prepared.");
+/** Preparing with the form's values answered another action, or a weaker level. */
+const CHANGED = refusal("changed", "This action changed while it was open. Open it again.");
 
 /** One act() call, frozen when made; only `state` changes. */
 type Flow = Readonly<{
@@ -273,9 +292,13 @@ function flowOf(
   forms: GuiPlugin["forms"] | undefined,
   resolve: (result: ActionResult) => void,
 ): Flow {
-  const { any, writeOnly } = fieldsOf(prepared.spec.input);
+  const fields = fieldsOf(prepared.spec.input);
+  const { writeOnly } = fields;
+  // A file is a field too, and only the kit's form takes one (FormProps.submit carries no file).
+  const takesFile = prepared.spec.file !== undefined;
+  const any = fields.any || takesFile;
   const level = prepared.confirm;
-  const bespoke = forms?.[prepared.spec.id];
+  const bespoke = takesFile ? undefined : forms?.[prepared.spec.id];
   const Form =
     bespoke && bespoke.reads.includes(prepared.spec.inputVersion) && (level === "none" || level === "confirm")
       ? bespoke.Component
@@ -288,7 +311,8 @@ function flowOf(
     level,
     hasForm: any,
     Form,
-    oneStep: any && !Form && level === "confirm" && plain,
+    // Its step is built from the form's values, so it is never the form's footer.
+    oneStep: any && !Form && level === "confirm" && plain && prepared.prepareWithValues !== true,
     writeOnly: Object.freeze(writeOnly),
     state: { shown: false, sending: false },
     resolve,
@@ -341,6 +365,8 @@ export function ActionHost({
   /** Reads the kit form's values for a one-step confirm; set by the form. */
   const reader = useRef<(() => Json | null) | null>(null);
   const bind = useCallback((read: (() => Json | null) | null) => void (reader.current = read), []);
+  /** The file the kit's form last handed over, and the flow it was picked in; another flow's file is never sent. */
+  const picked = useRef<{ flow: Flow; file: File | null } | null>(null);
   const statementId = useId();
   /** Where a GUI-framed step is rendered; created in the browser only. */
   const [slot] = useState(() =>
@@ -400,8 +426,17 @@ export function ActionHost({
         const fresh = flowOf(current.ref, next, forms, current.resolve);
         fresh.state.shown = true;
         flow.current = fresh;
+        // Prepared with the values sent, its step already reflects them: shown
+        // at once, holding them as sent, secrets included, since it sends them.
+        const withValues = fresh.prepared.prepareWithValues === true;
         show(
-          { flow: fresh, step: fresh.hasForm ? "form" : "confirm", busy: false, error: { message: result.message }, values: again },
+          {
+            flow: fresh,
+            step: fresh.hasForm && !withValues ? "form" : "confirm",
+            busy: false,
+            error: { message: result.message },
+            values: withValues ? values : again,
+          },
           true,
         );
       } catch (error) {
@@ -410,6 +445,47 @@ export function ActionHost({
           finish(current, result);
           runtime.refresh();
         }
+      }
+    },
+    [runtime, finish, show, forms],
+  );
+
+  /**
+   * After the form of an action that prepares with the form's values
+   * submitted: prepares the same ref again with them, less secrets, and
+   * shows that answer's confirmation step as a new flow, or the form again
+   * with a refusal. The form stays busy meanwhile, and nothing is sent.
+   */
+  const prepareWithForm = useCallback(
+    async (current: Flow, values: Json) => {
+      const given = withoutKeys(values, current.writeOnly);
+      const again = (message: string, field?: string) =>
+        show({ flow: current, step: "form", busy: false, error: { message, ...(field ? { field } : {}) }, values: given });
+      // It runs unawaited, so a throw would leave the form busy for good:
+      // any throw is logged and shows the form again.
+      try {
+        const next = await prepare(runtime, current.ref, isObject(given) ? given : undefined);
+        // Cancelled or unmounted meanwhile: the late answer changes nothing.
+        if (flow.current !== current) return;
+        if (next.type !== "prepared") {
+          if (next.status === 401) {
+            finish(current, next);
+            window.location.assign("/login");
+          } else again(next.message, next.field);
+          return;
+        }
+        if (!sameAction(current.prepared, next)) {
+          finish(current, CHANGED);
+          runtime.refresh();
+          return;
+        }
+        const fresh = flowOf(current.ref, next, forms, current.resolve);
+        fresh.state.shown = true;
+        flow.current = fresh;
+        show({ flow: fresh, step: "confirm", busy: false, error: null, values }, true);
+      } catch (error) {
+        console.error("[gui] prepare with the form's values failed", error);
+        if (flow.current === current) again(UNREADABLE.message);
       }
     },
     [runtime, finish, show, forms],
@@ -439,10 +515,11 @@ export function ActionHost({
       current.state.sending = true;
       const now = step.current;
       if (now && now.flow === current) show({ ...now, busy: true, error: null });
+      const file = picked.current?.flow === current ? picked.current.file : null;
       const result = await invoke(
         current.prepared,
         values,
-        { level: current.level, confirmation, proposal: current.ref.provenance?.proposal },
+        { level: current.level, confirmation, proposal: current.ref.provenance?.proposal, file },
         runtime.fetch,
       );
       current.state.sending = false;
@@ -489,9 +566,22 @@ export function ActionHost({
         return prepared;
       }
       return new Promise<ActionResult>((resolve) => {
-        const current = flowOf(ref, prepared, forms, resolve);
-        const values = isObject(prepared.prefill) ? withoutKeys(prepared.prefill, current.writeOnly) : null;
-        flow.current = current;
+        let current: Flow;
+        let values: Json | null;
+        try {
+          current = flowOf(ref, prepared, forms, resolve);
+          values = isObject(prepared.prefill) ? withoutKeys(prepared.prefill, current.writeOnly) : null;
+          flow.current = current;
+        } catch (error) {
+          // A "prepared" answer the host cannot read (no spec, say): release
+          // the claim, or every later action answers busy until a reload,
+          // and resolve rather than throw, as the header promises. Everything
+          // up to holding the flow is inside; from then on the flow's own
+          // send and finish settle it.
+          console.error("[gui] prepared action could not be read", error);
+          claimed.current = false;
+          return resolve(UNREADABLE);
+        }
         if (!current.hasForm && !needsStep(current.level, activated)) {
           return void send(current, { kind: "gesture", values, activated });
         }
@@ -539,6 +629,9 @@ export function ActionHost({
     const activated = hasUserActivation();
     if (copy === undefined) {
       show({ ...step.current!, error: { message: "The form's values could not be read." } });
+    } else if (needsStep(level, activated) && current.prepared.prepareWithValues === true) {
+      show({ ...step.current!, busy: true, error: null });
+      void prepareWithForm(current, copy);
     } else if (needsStep(level, activated)) {
       show({ flow: current, step: "confirm", busy: false, error: null, values: copy });
     } else {
@@ -584,6 +677,10 @@ export function ActionHost({
     cancel,
   };
   const Bespoke = current.Form;
+  /** The kit's form hands over the file the person picked, or null when it holds none. */
+  const pickFile = (file: File | null) => {
+    if (flow.current === current && !current.state.sending) picked.current = { flow: current, file };
+  };
   const statement = current.prepared.ceremony?.statement;
   const footer = current.oneStep ? (
     <>
@@ -610,7 +707,7 @@ export function ActionHost({
         Bespoke ? (
           <Bespoke key={shown.round} {...formProps} />
         ) : (
-          <KitForm key={shown.round} {...formProps} footer={footer} bind={bind} />
+          <KitForm key={shown.round} {...formProps} footer={footer} bind={bind} pickFile={pickFile} />
         )
       ) : (
         <ConfirmStep

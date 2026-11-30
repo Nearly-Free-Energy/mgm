@@ -1,0 +1,250 @@
+/**
+ * The read commands' answers as text for a person (reads.ts holds the
+ * commands; --json prints their answers as they are). Values are printed
+ * by their `text`, which the installation formatted for the person's
+ * locale, currency and time zone; the typed values are in --json.
+ */
+import type { CatalogEntry, Inline, LinkRef, Rich, Signal, Value, ViewModel } from "../../../src/lib/gui/contract.ts";
+import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, type SignalsAnswer, type ViewAnswer, orgLabel } from "./reads.ts";
+
+/**
+ * `text` with every control character written as a visible escape: C0
+ * (newline and tab included), DEL and C1 as `\xNN`, and the bidirectional
+ * overrides and isolates (U+202A to U+202E, U+2066 to U+2069) as `\uNNNN`.
+ * Names people type into MGM reach the terminal through the text output,
+ * and an escape sequence in one could retitle the terminal, write the
+ * clipboard or forge a line. cli.ts passes every line it prints in text
+ * mode through this, and --json output through jsonSafe; if cli.ts comes to
+ * print text outside print(), printRead() or its error path, route it
+ * through one of them too. The result holds no control character, so
+ * applying it again changes nothing.
+ */
+export function terminalSafe(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => {
+    const n = c.charCodeAt(0);
+    return n <= 0xff ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
+  });
+}
+
+/**
+ * JSON text with the characters terminalSafe escapes and JSON.stringify
+ * leaves raw (DEL, C1 such as U+009B, and the bidirectional overrides and
+ * isolates) written as `\uNNNN`. JSON.stringify escapes only C0, `"` and
+ * `\`, so a name typed into MGM could otherwise still reach a terminal
+ * through `--json`. These characters can only stand inside a JSON string,
+ * so the result is valid JSON that decodes to the same value.
+ */
+export function jsonSafe(json: string): string {
+  return json.replace(/[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * `href` as one shell word, to paste after `mgm view` or `mgm open`: as it
+ * is when it holds only characters no shell reads specially, else in single
+ * quotes, so a query's `?` (a glob in zsh) or `&` stays part of the link.
+ */
+export function shellWord(href: string): string {
+  return /^[A-Za-z0-9/._:@%+=,-]+$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
+}
+
+/** A value's display text, with the marks the contract asks for. */
+export function valueText(value: Value): string {
+  const marks = [value.derived ? "derived" : null, value.synthetic ? "synthetic" : null].filter((m) => m !== null);
+  const text = value.t === "empty" && value.text === "" ? "-" : value.text;
+  return marks.length > 0 ? `${text} (${marks.join(", ")})` : text;
+}
+
+function inlineText(inline: Inline): string {
+  if (typeof inline === "string") return inline;
+  if ("value" in inline) return valueText(inline.value);
+  if ("link" in inline) return `${inline.text} (${inline.link})`;
+  return `${inline.unverified} (unverified)`;
+}
+
+function richText(rich: Rich): string[] {
+  return rich.map((block) => ("p" in block ? block.p.map(inlineText).join("") : `- ${block.li.map(inlineText).join("")}`));
+}
+
+/** Rows of cells padded into columns. */
+function table(cells: string[][], indent = "  "): string[] {
+  const rows = cells.map((row) => row.map(terminalSafe));
+  const widths: number[] = [];
+  for (const row of rows) row.forEach((cell, i) => (widths[i] = Math.max(widths[i] ?? 0, cell.length)));
+  return rows.map((row) => `${indent}${row.map((cell, i) => (i === row.length - 1 ? cell : cell.padEnd(widths[i]))).join("  ")}`.trimEnd());
+}
+
+function linkTarget(link: LinkRef, installation: string): string {
+  return link.href.startsWith("/") ? `${installation}${link.href}` : link.href;
+}
+
+function orgLine(org: ViewAnswer["org"]): string {
+  return org === null ? "Organization: none (this answer is not about one organization)" : `Organization: ${orgLabel(org)}`;
+}
+
+export function placesText(answer: PlacesAnswer): string[] {
+  if (answer.tenant_only) {
+    const lines = ["Your account reaches no organization. Your own units:"];
+    lines.push(...(answer.places.length > 0 ? table(answer.places.map((p) => [p.label, p.href ? shellWord(p.href) : ""])) : ["  (none)"]));
+    return lines;
+  }
+  const lines = [orgLine(answer.org), "", "Organizations you can see:"];
+  lines.push(...table(answer.orgs.map((o) => [o.id === answer.org?.id ? "*" : " ", o.name, o.id])));
+  lines.push("", `Places in ${answer.org?.name ?? answer.org?.id}:`);
+  if (answer.places.length === 0) lines.push("  (none)");
+  const communities = answer.places.filter((p) => p.kind === "community");
+  const microgrids = answer.places.filter((p) => p.kind !== "community");
+  const rows: string[][] = [];
+  for (const community of communities) {
+    rows.push([`community  ${community.label}`, community.id]);
+    for (const grid of microgrids.filter((m) => m.parent === community.id)) rows.push([`  ${grid.kind}  ${grid.label}`, grid.id]);
+  }
+  for (const grid of microgrids.filter((m) => !communities.some((c) => c.id === m.parent))) rows.push([`${grid.kind}  ${grid.label}`, grid.id]);
+  lines.push(...table(rows));
+  return lines;
+}
+
+function bodyText(model: ViewModel): string[] {
+  const lines: string[] = [];
+  switch (model.kind) {
+    case "collection": {
+      const body = model.body;
+      if (body.filters?.length) lines.push(`Filters: ${body.filters.map((f) => (f.current ? `[${f.label}]` : f.label)).join("  ")}`);
+      if (body.rows.length === 0) {
+        lines.push(body.empty.title);
+        if (body.empty.text) lines.push(body.empty.text);
+        break;
+      }
+      const header = body.columns.map((c) => c.label);
+      const rows = body.rows.map((row) => body.columns.map((c) => (row.cells[c.key] ? valueText(row.cells[c.key]) : "")));
+      const hasLink = body.rows.some((row) => row.href);
+      lines.push(...table(hasLink ? [[...header, ""], ...rows.map((r, i) => [...r, body.rows[i].href ? shellWord(body.rows[i].href!) : ""])] : [header, ...rows]));
+      if (body.totals) {
+        lines.push("", "Totals:");
+        lines.push(...table(Object.entries(body.totals).map(([key, value]) => [body.columns.find((c) => c.key === key)?.label ?? key, valueText(value)])));
+      }
+      if (body.next) lines.push("", `More: mgm view ${shellWord(body.next)}`);
+      break;
+    }
+    case "record":
+      for (const section of model.body.sections) {
+        if (section.title) lines.push(section.title);
+        lines.push(...table(section.fields.map((f) => [`${f.label}:`, valueText(f.value)])));
+        lines.push("");
+      }
+      if (lines[lines.length - 1] === "") lines.pop();
+      break;
+    case "metrics":
+      lines.push(...table(model.body.tiles.map((t) => [`${t.label}:`, valueText(t.value), t.status ? valueText(t.status) : "", t.hint ?? ""])));
+      for (const series of model.body.series ?? []) {
+        const points = series.points;
+        const last = [...points].reverse().find(([, v]) => v !== null);
+        lines.push(
+          `${series.label}: ${points.length} points${points.length > 0 ? `, ${points[0][0]} to ${points[points.length - 1][0]}` : ""}${last ? `; last ${last[1]} ${series.unit} at ${last[0]}` : ""} (mgm view --json has them all)`,
+        );
+      }
+      break;
+    case "feed":
+      for (const entry of model.body.entries) {
+        lines.push(`${entry.at}  ${entry.author.name}:`);
+        lines.push(...richText(entry.text).map((l) => `  ${l}`));
+        if (entry.embed?.type === "view") lines.push(`  View: ${shellWord(entry.embed.href)}`);
+        if (entry.embed?.type === "values") lines.push(`  ${entry.embed.values.map(valueText).join("  ")}`);
+      }
+      if (model.body.entries.length === 0) lines.push("(no entries)");
+      break;
+    case "flow":
+      lines.push(...table(model.body.steps.map((s) => [`[${s.state}]`, s.title, s.detail ?? "", s.href ? shellWord(s.href) : ""])));
+      break;
+  }
+  return lines;
+}
+
+export function viewText(answer: ViewAnswer): string[] {
+  const { model, installation } = answer;
+  const lines = [model.title];
+  if (model.subtitle) lines.push(model.subtitle);
+  lines.push(orgLine(answer.org));
+  if (model.trail.length > 0) lines.push(`Trail: ${model.trail.map((t) => t.label).join(" > ")}`);
+  if (model.notice) lines.push(`Note (${model.notice.tone}): ${model.notice.text}`);
+  lines.push("", ...bodyText(model));
+  if (model.signals) lines.push("", `Signals: ${model.signals.count} (mgm signals lists them)`);
+  if (model.links.length > 0) {
+    lines.push("", "Links:");
+    lines.push(...table(model.links.map((l) => [l.download ? `${l.label} (${l.download.filename})` : l.label, linkTarget(l, installation)])));
+  }
+  if (model.actions.length > 0) {
+    lines.push("", "Actions here (mgm actions lists them with their checks):");
+    lines.push(...table(model.actions.map((a) => [a.label, a.action, a.enabled ? "" : `not now: ${a.reason ?? "unavailable"}`])));
+  }
+  if (model.attached.length > 0) {
+    lines.push("", "Attached views:");
+    lines.push(...table(model.attached.map((a) => [a.title, shellWord(a.href)])));
+  }
+  return lines;
+}
+
+function actionLines(entry: CatalogEntry): string[] {
+  const starts = entry.humanOnly ? "only a person may start it" : "a client may start it too";
+  const facts = [`risk ${entry.risk}`, `confirm ${entry.confirm}`, starts, `repeat ${entry.repeat}`];
+  const lines = [`${entry.id}  ${entry.title}`, `  ${facts.join(" · ")}`];
+  const { availability } = entry;
+  if (availability.available) {
+    lines.push("  available: no check refused it");
+  } else {
+    lines.push("  unavailable:");
+    for (const reason of availability.reasons) lines.push(`    ${reason.check} (${reason.code}): ${reason.message}`);
+  }
+  if (availability.unchecked.length > 0) lines.push(`  not decided: ${availability.unchecked.join(", ")}`);
+  if (!entry.targeted) lines.push("  offered only from a view that links it");
+  return lines;
+}
+
+export function actionsText(answer: ActionsAnswer): string[] {
+  if (answer.tenant_only) {
+    return ["No actions. Your account reaches no organization, and the views of your own units offer none."];
+  }
+  const lines = [orgLine(answer.org)];
+  if (answer.entities.length > 0) lines.push(`On: ${answer.entities.map((e) => `${e.kind}:${e.id}`).join(", ")}`);
+  lines.push("");
+  if (answer.actions.length === 0) lines.push("No actions.");
+  for (const entry of answer.actions) lines.push(...actionLines(entry), "");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+function signalLine(signal: Signal): string[] {
+  const facts = signal.facts?.length ? `  ${signal.facts.map(valueText).join(" · ")}` : "";
+  return [`[${signal.severity}] ${signal.title}${facts}`, `  ${signal.kind} · ${signal.at} · mgm open ${shellWord(signal.href)}`];
+}
+
+export function signalsText(answer: SignalsAnswer): string[] {
+  const s = answer.signals;
+  const lines = [orgLine(answer.org)];
+  const attention = s.attention !== undefined ? `, ${s.attention} warn or critical` : "";
+  lines.push(`Signals: ${s.count}${attention}`, "");
+  for (const signal of s.top) lines.push(...signalLine(signal));
+  if (s.count > s.top.length) lines.push("", `Showing ${s.top.length} of ${s.count}. Open MGM to see the rest.`);
+  if (s.count === 0) {
+    if (s.checked.length === 0 && s.unchecked.length === 0) {
+      lines.push("No source was checked, so mgm cannot say whether anything needs you.");
+    } else {
+      lines.push(s.unchecked.length === 0 ? "Nothing needs you: every source answered." : "No signals from the sources that answered.");
+    }
+  }
+  if (s.unchecked.length > 0) {
+    lines.push("", `Not checked (did not answer in time), so this is not everything: ${s.unchecked.join(", ")}`);
+  }
+  return lines;
+}
+
+export function searchText(answer: SearchAnswer): string[] {
+  const where = answer.org === null ? "" : ` in ${orgLabel(answer.org)}`;
+  const lines = [`Search ${answer.prefix}${answer.query}${where}:`];
+  if (answer.hits.length === 0) lines.push("  No matches.");
+  lines.push(...table(answer.hits.map((h) => [h.kind, h.label, shellWord(h.href)])));
+  return lines;
+}
+
+export function openedText(answer: Opened): string[] {
+  return [answer.url];
+}

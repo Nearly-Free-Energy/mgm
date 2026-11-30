@@ -15,7 +15,9 @@
  * writes the same from the schema's output as from the body itself. A body
  * that is JSON but not an object is in the corpus too: null, on which a
  * create route failed with a 500, gets the answer that route gave every
- * other such body.
+ * other such body. Each answer in the corpus, the route's and the schema's,
+ * carries a `code` beside its status and its text, and is compared with it
+ * (#317).
  *
  * And each schema's JSON Schema, pinned for its input version.
  */
@@ -215,7 +217,10 @@ const ROUTES: Route[] = [
     pre: (b) =>
       typeof field(b, "community_id") === "string" && UUID.test(field(b, "community_id") as string)
         ? null
-        : { status: 400, body: { error: "Invalid community_id — expected UUID.", field: "community_id" } },
+        : {
+            status: 400,
+            body: { error: "Invalid community_id — expected UUID.", code: "microgrid_invalid_community", field: "community_id" },
+          },
     run: (repo, body) => createMicrogridOperation(repo, SCOPE, body),
     lenient: leniency(["community_id", "name", "currency", "timezone", "lat", "lng", ...ADDRESS_KEYS], ADDRESS_KEYS, ["lat", "lng"]),
   },
@@ -247,7 +252,7 @@ const ROUTES: Route[] = [
     pre: (b) =>
       typeof field(b, "microgrid_id") === "string" && (field(b, "microgrid_id") as string).trim()
         ? null
-        : { status: 422, body: { error: "microgrid_id is required.", field: "microgrid_id" } },
+        : { status: 422, body: { error: "microgrid_id is required.", code: "tenant_microgrid_required", field: "microgrid_id" } },
     run: (repo, body) => createTenantOperation(repo, SCOPE, body),
     lenient: leniency(
       [
@@ -362,6 +367,13 @@ describe("each described route's schema keeps the route's own answers", () => {
       const raw: Write[] = [];
       const before = await routeAnswer(body, raw);
       const { answer, data } = await schemaAnswer(route.schema, route.refusals, body);
+      // Whatever refuses it, with the route's own words or the generic 400, gives a code (#317).
+      if (answer !== "accepted" && typeof answer.body.code !== "string") {
+        problems.push(`${show}: the schema answers ${JSON.stringify(answer)}, which has no code`);
+      }
+      if (before !== "accepted" && typeof before.body.code !== "string") {
+        problems.push(`${show}: the route answered ${JSON.stringify(before)}, which has no code`);
+      }
       if (answer !== "accepted" && answer.body.code === "invalid_body") {
         // The generic 400: only for a body the route read more loosely.
         newlyRefused++;
@@ -394,15 +406,20 @@ describe("each described route's schema keeps the route's own answers", () => {
     else expect(newlyRefused).toBe(0);
   });
 
-  it("answers a body that is not JSON as each route did, with no code", async () => {
+  it("answers a body that is not JSON as each route did, with its entity's code", async () => {
+    const codes: Record<string, string> = { communities: "community", microgrids: "microgrid", tenants: "tenant" };
     for (const route of ROUTES) {
+      const entity = codes[route.name.split("/")[2]];
       const parsed = await parseJsonBody(
         new Request("http://localhost/api/x", { method: "POST", body: "{not json" }),
         route.schema,
         { refusals: route.refusals }
       );
       if (parsed.ok) throw new Error(route.name);
-      expect([parsed.response.status, await parsed.response.json()], route.name).toEqual([400, { error: "Invalid JSON body" }]);
+      expect([parsed.response.status, await parsed.response.json()], route.name).toEqual([
+        400,
+        { error: "Invalid JSON body", code: `${entity}_invalid_body` },
+      ]);
     }
   });
 

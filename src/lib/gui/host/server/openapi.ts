@@ -9,8 +9,10 @@ import "server-only";
  * - Each action route is one operation, however many actions are sent to it
  *   (OpenAPI takes one per method and path): its path parameters, each of
  *   the kind its actions bind; the body its route parses (describeBody in
- *   ./input-spec.ts); and under `x-mgm-actions`, each action as the action
- *   catalog describes it (describeAction in ./catalog.ts).
+ *   ./input-spec.ts), or for an action that takes a file the multipart
+ *   form that carries it (fileBody below); and under `x-mgm-actions`, each
+ *   action as the action catalog describes it (describeAction in
+ *   ./catalog.ts).
  * - Each host route is one operation, from HOST_ROUTES below. Its answer is
  *   described by the strict schema the host parses that answer with
  *   (./model-schema.ts), named after its type in ../../contract.ts.
@@ -35,7 +37,19 @@ import { GUI_CONTRACT, type EntityKind, type Json } from "../../contract";
 import { OWN_ID_RE, byCatalogOrder } from "../shared/merge-actions";
 import { TENANT_UNIT_PARAM } from "../shared/tenant-units";
 import { MAX_CATALOG_ENTITIES, describeAction } from "./catalog";
-import { BODY_CODES, GATE_CODES, HOST_CODES, PREPARE_AGAIN, gateCode, listedCodes, type GateRefusal, type HostCode } from "./error-codes";
+import { agentPlacesSchema, assistantSignalSchema, assistantSignalsSchema, assistantViewModelSchema, assistantViewSchema } from "./agent-schema";
+import {
+  ASSISTANT_CODES,
+  BODY_CODES,
+  GATE_CODES,
+  HOST_CODES,
+  PREPARE_AGAIN,
+  gateCode,
+  listedCodes,
+  type AssistantCode,
+  type GateRefusal,
+  type HostCode,
+} from "./error-codes";
 import { describeBody } from "./input-spec";
 import * as model from "./model-schema";
 import { MAX_PREPARE_BYTES, prepareBodySchema, preparedActionSchema } from "./prepare";
@@ -63,6 +77,11 @@ export type DescribedSurface = Pick<SurfaceSnapshot, "actions" | "views">;
  */
 export const HOST_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ActionCatalog: model.actionCatalogSchema,
+  AgentPlaces: agentPlacesSchema,
+  AssistantSignal: assistantSignalSchema,
+  AssistantSignals: assistantSignalsSchema,
+  AssistantView: assistantViewSchema,
+  AssistantViewModel: assistantViewModelSchema,
   ActionRef: model.actionRefSchema,
   ActionSpec: model.actionSpecSchema,
   AvailabilityCheck: model.availabilityCheckSchema,
@@ -74,6 +93,9 @@ export const HOST_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   EntityHit: model.entityHitSchema,
   EntityKind: model.entityKindSchema,
   EntityRef: model.entityRefSchema,
+  // Named because a feed's body holds a view model (an embed) and is shared
+  // by FeedModel and AssistantViewModel, so it is a part of itself.
+  FeedBody: model.bodySchemas.feed,
   FeedModel: model.modelSchemas.feed,
   FlowModel: model.modelSchemas.flow,
   HostFailureBody: model.hostFailureBodySchema,
@@ -201,7 +223,8 @@ type GateList = (readonly [MgmPluginName, GateRefusal])[];
 /** One code an operation's route answers, with its statuses and meaning. */
 type Coded = { code: string; status: readonly number[]; meaning: string };
 
-const hostCode = (code: HostCode): Coded => ({ code, ...HOST_CODES[code] });
+const hostCode = (code: HostCode | AssistantCode): Coded =>
+  code in ASSISTANT_CODES ? { code, ...ASSISTANT_CODES[code as AssistantCode] } : { code, ...HOST_CODES[code as HostCode] };
 const gateCoded = (plugin: MgmPluginName, refusal: GateRefusal): Coded => ({
   code: gateCode(plugin, refusal),
   status: GATE_CODES[refusal].status,
@@ -315,11 +338,25 @@ type HostRoute = {
   body?: string;
   /** The answer's schema, and what it is. */
   answer: { schema: JsonObject; description: string };
-  /** The host's codes the route refuses with. */
-  codes: readonly HostCode[];
+  /** The host's codes the route refuses with, and the assistant read interface's. */
+  codes: readonly (HostCode | AssistantCode)[];
   /** The gate refusals the route passes on, by plugin. */
   gate?(surface: DescribedSurface): Iterable<readonly [MgmPluginName, GateRefusal]>;
 };
+
+/**
+ * The assistant plugin's gate, which each route an agent client calls asks
+ * before anything else about one organization (assistantGate in ./agent.ts).
+ * If a route stops asking it, revisit its entry.
+ */
+function* assistantGate(): Iterable<readonly [MgmPluginName, GateRefusal]> {
+  yield ["assistant", "disabled"] as const;
+  yield ["assistant", "unavailable"] as const;
+}
+
+/** What each route an agent client calls says of it. */
+const FOR_AN_ASSISTANT =
+  "An assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`).";
 
 const ORG_HINT =
   "The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.";
@@ -341,6 +378,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       `Takes \`org\`, \`scope=installation\`, or up to ${MAX_CATALOG_ENTITIES} \`entity=<kind>:<id>\`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.`,
       "`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does. The answer's `scope` says which scope it is for. An action's `installation` says whether that scope holds it: `only` (listed only there) or `also`.",
       ORG_HINT,
+      `${FOR_AN_ASSISTANT} It gets one organization's catalog only: it must give \`org\` (\`gui_bad_request\` without it, so the hint is never used for it), \`entity=\` is refused (\`gui_agent_refused\`), and no action's \`available()\` is asked.`,
     ].join("\n\n"),
     query: [
       { name: "org", required: false, description: "The organization to answer for. One the person cannot see is a 404.", schema: { type: "string", format: "uuid" } },
@@ -361,6 +399,18 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     ],
     answer: { schema: schemaRef("ActionCatalog"), description: "The actions, each with its availability." },
     codes: ["gui_agent_refused", "gui_bad_request", "gui_no_access", "gui_not_found", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    gate: assistantGate,
+  },
+  {
+    method: "GET",
+    path: "/api/gui/agent/places",
+    summary: "Where an assistant may read: the person's organizations where the assistant is on",
+    description: [
+      "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.",
+      "It lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.",
+    ].join("\n\n"),
+    answer: { schema: schemaRef("AgentPlaces"), description: "The organizations and places." },
+    codes: ["gui_agent_only", "gui_bad_request", "gui_no_access", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
   },
   {
     method: "GET",
@@ -435,13 +485,24 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     method: "GET",
     path: "/api/gui/signals",
     summary: "What needs someone in one of the person's organizations",
-    description:
+    description: [
       "What the contributed watchers report, each only while its plugin is enabled and within its own time budget. `checked` and `unchecked` say which watchers answered, so nothing reported can be told from nothing checked.",
+      `${FOR_AN_ASSISTANT} It must name the organization with \`org\` (one the person cannot see is a 404), and gets AssistantSignals: only the signals of watchers an assistant's client may read, with no proposal's action, and \`off\` naming those skipped because their plugin is off.`,
+    ].join("\n\n"),
     query: [
-      { name: "org", required: false, description: "The organization to report on; one the person cannot see is ignored, and their first is used.", schema: { type: "string" } },
+      {
+        name: "org",
+        required: false,
+        description: "The organization to report on; one the person cannot see is ignored, and their first is used. An assistant's client must give it.",
+        schema: { type: "string" },
+      },
     ],
-    answer: { schema: schemaRef("Signals"), description: "The signals." },
-    codes: ["gui_agent_refused", "gui_no_access", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    answer: {
+      schema: { anyOf: [schemaRef("Signals"), schemaRef("AssistantSignals")] },
+      description: "The signals: Signals, or AssistantSignals for an assistant's client.",
+    },
+    codes: ["assistant_output_too_large", "gui_bad_request", "gui_no_access", "gui_not_found", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
+    gate: assistantGate,
   },
   {
     method: "GET",
@@ -450,13 +511,24 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     description: [
       `The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes \`${TENANT_UNIT_PARAM}=<tenant id>\` in that path's query when the person rents several units.`,
       ORG_HINT,
+      `${FOR_AN_ASSISTANT} It must name the organization with \`org\`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is \`gui_not_found\`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in \`withheld\`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (\`assistant_reference_refused\`).`,
     ].join("\n\n"),
     query: [
       { name: "href", required: true, description: "The page's path on this site, with its own query.", schema: { type: "string" } },
+      {
+        name: "org",
+        required: false,
+        description: "For an assistant's client only, which must give it: the organization to read the view in. One the person cannot see is a 404. Any other caller's is not read.",
+        schema: { type: "string", format: "uuid" },
+      },
     ],
-    answer: { schema: schemaRef("ViewModel"), description: "The view's model." },
+    answer: {
+      schema: { anyOf: [schemaRef("ViewModel"), schemaRef("AssistantView")] },
+      description: "The view's model: ViewModel, or AssistantView for an assistant's client.",
+    },
     codes: [
-      "gui_agent_refused",
+      "assistant_output_too_large",
+      "assistant_reference_refused",
       "gui_bad_request",
       "gui_no_access",
       "gui_not_found",
@@ -475,6 +547,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     // view has no organization to ask it for. If dispatchView changes which
     // views the gate refuses, revisit these codes.
     *gate(surface) {
+      yield* assistantGate();
       for (const { plugin, def } of surface.views) {
         if (def.cost !== "vendor" || def.scope === "tenant" || def.scope === "installation" || !NON_CORE.has(plugin)) continue;
         yield [plugin, "disabled"] as const;
@@ -519,8 +592,8 @@ function hostOperation(route: HostRoute, surface: DescribedSurface, gated: GateL
  *   microgrid and tenant routes).
  * - The edge delete and the connection check, and the organization
  *   directory's three typed deletes and the invitation resend, read nothing
- *   as `{}` through parseJsonBody's `whenEmpty` (the typed deletes then
- *   answer 428 for the name).
+ *   as `{}` through parseJsonBody's `whenEmpty` (the typed deletes, the
+ *   edge's among them, then answer 428 for the name).
  * - The access removal reads nothing as a removal with no confirmation.
  * openapi.test.ts fails while this list and the action route handlers that
  * read an empty body disagree.
@@ -530,6 +603,7 @@ export const EMPTY_BODY_ROUTES: ReadonlySet<string> = new Set([
   "DELETE /api/communities/[id]",
   "DELETE /api/edges/[id]",
   "DELETE /api/microgrids/[id]",
+  "DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]",
   "DELETE /api/organizations/[id]",
   "DELETE /api/organizations/[id]/email-sender",
   "DELETE /api/tenants/[id]",
@@ -561,6 +635,45 @@ function routeBody(actions: readonly RegisteredAction[]): JsonObject {
   return distinct.length === 1 ? distinct[0] : { anyOf: distinct };
 }
 
+/**
+ * The request body of a route whose actions take a file (ADR-006 decision
+ * 12): multipart/form-data with the file alone in its field, of the media
+ * types and size the action declares. Registration gives such an action no
+ * other field (contribution-schema.ts), and the actions sent to one route
+ * must declare the same file, or the document cannot say what it takes.
+ * The media types go only in the part's `encoding`, so no
+ * `contentMediaType` on the property can disagree with them.
+ */
+function fileBody(pattern: string, actions: readonly RegisteredAction[]): JsonObject | null {
+  const files = new Set(actions.map(({ def }) => (def.file ? JSON.stringify(def.file) : "")));
+  if (files.size !== 1) throw new Error(`OpenAPI: ${pattern}: the actions sent to it do not all take the same file`);
+  const file = actions[0].def.file;
+  if (!file) return null;
+  return {
+    required: true,
+    description: `The route takes multipart/form-data, not JSON: the file in \`${file.field}\` and nothing else.`,
+    content: {
+      "multipart/form-data": {
+        schema: {
+          type: "object",
+          properties: {
+            [file.field]: {
+              type: "string",
+              // OpenAPI 3.1's way to mark a multipart part as binary, not text.
+              contentMediaType: "application/octet-stream",
+              description: `${file.label}: ${file.accept.join(", ")}, at most ${file.maxBytes} bytes.`,
+              "x-mgm-max-bytes": file.maxBytes,
+            },
+          },
+          required: [file.field],
+          additionalProperties: false,
+        },
+        encoding: { [file.field]: { contentType: file.accept.join(", ") } },
+      },
+    },
+  };
+}
+
 /** The path parameters of a route, each of the kind its actions bind it to. */
 function pathParameters(pattern: string, actions: readonly RegisteredAction[]): JsonObject[] {
   return segments(pattern).map((name) => {
@@ -585,10 +698,13 @@ function pathParameters(pattern: string, actions: readonly RegisteredAction[]): 
  * refuses with the gate's codes unless its actions declare
  * `whilePluginOff: "enabled"`, which gui-surface.test.ts allows only on a
  * route that takes the action while the plugin is off and asks no gate.
- * Every action route parses its body with parseJsonBody (gui-surface.test.ts,
- * check 2), so every one answers invalid_body. If either check stops
- * holding, revisit the codes listed here; openapi.test.ts also holds the
- * gate's codes to UNGATED_WRITES.
+ * Every action route that takes JSON parses its body with parseJsonBody
+ * (gui-surface.test.ts, check 2), so it answers invalid_body; a route that
+ * takes a file reads its form data instead and answers invalid_body, at the
+ * file's field, for a file it refuses (the same check holds its route file
+ * to writing the code). If either check stops holding, revisit the codes
+ * listed here;
+ * openapi.test.ts also holds the gate's codes to UNGATED_WRITES.
  */
 function actionOperation(method: string, pattern: string, group: readonly RegisteredAction[], gated: GateList): [string, JsonObject] {
   const actions = [...group].sort(byCatalogOrder);
@@ -598,6 +714,7 @@ function actionOperation(method: string, pattern: string, group: readonly Regist
   const gates = NON_CORE.has(plugin) && actions.every(({ def }) => def.whilePluginOff !== "enabled");
   if (gates) gated.push([plugin, "disabled"], [plugin, "unavailable"]);
   const again = [...new Set(actions.flatMap(({ def }) => def.prepareAgainOn ?? []))].sort(byText);
+  const multipart = fileBody(pattern, actions);
   const coded: Coded[] = [
     BODY_REFUSAL,
     ...(gates ? [gateCoded(plugin, "disabled"), gateCoded(plugin, "unavailable")] : []),
@@ -617,7 +734,9 @@ function actionOperation(method: string, pattern: string, group: readonly Regist
       ...(isReleased ? [] : [NOT_RELEASED]),
     ].join("\n\n"),
     ...(segments(pattern).length > 0 ? { parameters: pathParameters(pattern, actions) } : {}),
-    requestBody: EMPTY_BODY_ROUTES.has(`${method} ${pattern}`)
+    requestBody: multipart
+      ? multipart
+      : EMPTY_BODY_ROUTES.has(`${method} ${pattern}`)
       ? { required: false, description: "The route reads an empty body as `{}`.", content: { "application/json": { schema: routeBody(actions) } } }
       : { required: true, content: { "application/json": { schema: routeBody(actions) } } },
     responses: responses(

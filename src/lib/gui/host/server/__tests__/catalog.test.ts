@@ -188,6 +188,7 @@ describe("buildActionCatalog for an organization", () => {
         "humanOnly",
         "targeted",
         "prepareAgainOn",
+        "prepareWithValues",
         "repeat",
         "availability",
       ]);
@@ -211,6 +212,7 @@ describe("buildActionCatalog for an organization", () => {
       humanOnly: true,
       targeted: false,
       prepareAgainOn: ["billing_period_totals_changed"],
+      prepareWithValues: false,
       repeat: "safe",
       availability: { available: true, reasons: [], unchecked: ["configured", "authorized", "state"] },
     });

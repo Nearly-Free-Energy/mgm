@@ -28,20 +28,43 @@ const billFromReadings = vi.fn<(periodId: string, tenantId: string, readings: un
 const dispose = vi.fn();
 const reads: string[] = [];
 const filters: Record<string, [string, unknown][]> = {};
+/** Each read's filters (eq and neq), by its key, as last sent. */
+const queries: Record<string, [string, string, unknown][]> = {};
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     from: (table: string) => {
+      // The tenant's bills in other periods are read with .neq, so they have
+      // a key of their own; a read awaited as a list (no maybeSingle), the
+      // period's first bill, has `${table}:list`.
+      let key = table;
+      const sent: [string, string, unknown][] = [];
       const chain = {
         select: () => chain,
         eq: (column: string, value: unknown) => {
           (filters[table] ??= []).push([column, value]);
+          sent.push(["eq", column, value]);
           return chain;
         },
+        neq: (column: string, value: unknown) => {
+          key = `${table}:earlier`;
+          sent.push(["neq", column, value]);
+          return chain;
+        },
+        order: () => chain,
+        limit: () => chain,
         maybeSingle: async () => {
-          reads.push(table);
-          const r = rows[table];
+          reads.push(key);
+          queries[key] = sent;
+          // Only the reads added for the usage check may be missing from a test's rows.
+          const r = rows[key] ?? (key === "billing_line_items:earlier" || key === "rate_schedules" ? { data: null, error: null } : rows[table]);
           return r.error ? { data: null, error: r.error } : r;
+        },
+        then: (resolve: (r: Read) => void) => {
+          const list = `${table}:list`;
+          reads.push(list);
+          queries[list] = sent;
+          resolve(rows[list] ?? { data: [], error: null });
         },
       };
       return chain;
@@ -61,6 +84,7 @@ vi.mock("@/lib/billing/compose", () => ({
 
 import { composeBilling } from "@/lib/billing/compose";
 import { BILL_FROM_READINGS_COPY } from "@/lib/billing/schemas";
+import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_UNACKNOWLEDGED_COPY, usageDigest } from "@/lib/billing/usage-check";
 import { POST } from "../route";
 
 const post = (body: unknown, ids: { period?: string; tenant?: string } = {}, headers: Record<string, string> = {}) => {
@@ -101,6 +125,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   reads.length = 0;
   for (const k of Object.keys(filters)) delete filters[k];
+  for (const k of Object.keys(queries)) delete queries[k];
   user = { id: "11111111-1111-4111-8111-111111111111" };
   rows = {
     billing_periods: { data: { id: PERIOD, microgrid_id: MICROGRID, status: "draft" }, error: null },
@@ -132,7 +157,7 @@ describe("POST /api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-read
     ["a string reading", { start_kwh: "1", end_kwh: 2 }, "start_kwh"],
     ["no end", { start_kwh: 1 }, "end_kwh"],
     ["an unknown key", { ...READINGS, tenantId: TENANT }, undefined],
-    ["a confirmation", { ...READINGS, confirmation: { acknowledged: [] } }, undefined],
+    ["a confirmation with a typed name", { ...READINGS, confirmation: { acknowledged: [], typed: "x" } }, "confirmation"],
     ["a reason over 500 characters", { ...READINGS, reason: "x".repeat(501) }, "reason"],
     ["an end below the start", { start_kwh: 10, end_kwh: 9.999 }, "end_kwh"],
   ])("refuses %s, before the session check", async (_label, body, field) => {
@@ -307,6 +332,88 @@ describe("POST /api/billing-periods/[periodId]/tenants/[tenantId]/bill-from-read
     expect((await res.json()).message.length).toBeLessThanOrEqual(300);
     expect(billFromReadings).toHaveBeenCalledWith(PERIOD, TENANT, { startKwh: 100.1234, endKwh: 150.5 });
   });
+
+  const TIERS = { data: { tiers: [{ label: "Lifeline", min_kwh: 1, max_kwh: 15, rate_per_kwh: 250 }, { label: "Standard", min_kwh: 16, max_kwh: null, rate_per_kwh: 750 }] }, error: null };
+  const SLIP = { start_kwh: 0, end_kwh: 1234567.89 };
+  const UNACKNOWLEDGED = { error: FAR_ABOVE_UNACKNOWLEDGED_COPY, code: "billing_usage_unacknowledged" };
+
+  it("refuses usage far above the pinned tariff's top tier without the acknowledgement, writing nothing", async () => {
+    rows.billing_periods = { data: { id: PERIOD, microgrid_id: MICROGRID, status: "draft", rate_schedule_id: "rs-1" }, error: null };
+    rows["billing_line_items:list"] = { data: [{ id: "another-tenants-bill" }], error: null };
+    rows.rate_schedules = TIERS;
+    const res = await post(SLIP);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(UNACKNOWLEDGED);
+    expect(filters.rate_schedules).toEqual([["id", "rs-1"]]);
+    expect(queries["billing_line_items:list"]).toEqual([["eq", "billing_period_id", PERIOD]]);
+    expect(billFromReadings).not.toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("measures an empty period against the microgrid's newest rate schedule, which its first bill pins", async () => {
+    rows.billing_periods = { data: { id: PERIOD, microgrid_id: MICROGRID, status: "draft", rate_schedule_id: "rs-old" }, error: null };
+    rows.rate_schedules = TIERS;
+    expect((await post(SLIP)).status).toBe(409);
+    expect(filters.rate_schedules).toEqual([["microgrid_id", MICROGRID]]);
+  });
+
+  const DIGEST = usageDigest({ periodId: PERIOD, tenantId: TENANT }, SLIP.end_kwh - SLIP.start_kwh);
+
+  it("bills far-above usage once acknowledged with the digest of these readings, passing the engine only the readings", async () => {
+    rows.rate_schedules = TIERS;
+    const res = await post({ ...SLIP, confirmation: { digest: DIGEST, acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
+    expect(res.status).toBe(201);
+    expect(billFromReadings).toHaveBeenCalledWith(PERIOD, TENANT, { startKwh: 0, endKwh: 1234567.89 });
+  });
+
+  it("does not take another acknowledgement for this one", async () => {
+    rows.rate_schedules = TIERS;
+    expect((await post({ ...SLIP, confirmation: { digest: DIGEST, acknowledged: ["paid_bill_regeneration"] } })).status).toBe(409);
+  });
+
+  it.each([
+    ["no digest", undefined],
+    ["the digest of other readings", usageDigest({ periodId: PERIOD, tenantId: TENANT }, 1234567.8)],
+    ["the digest of another tenant's", usageDigest({ periodId: PERIOD, tenantId: OTHER_MICROGRID }, SLIP.end_kwh - SLIP.start_kwh)],
+  ])("does not take the acknowledgement with %s, and writes nothing", async (_label, digest) => {
+    rows.rate_schedules = TIERS;
+    const res = await post({ ...SLIP, confirmation: { ...(digest ? { digest } : {}), acknowledged: [FAR_ABOVE_ACKNOWLEDGEMENT] } });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(UNACKNOWLEDGED);
+    expect(billFromReadings).not.toHaveBeenCalled();
+  });
+
+  it("asks for no digest when the usage is usual", async () => {
+    expect((await post({ ...READINGS, confirmation: { digest: "v1:stale", acknowledged: [] } })).status).toBe(201);
+  });
+
+  it("measures against the tenant's largest bill in another period first, without reading the tariff", async () => {
+    rows["billing_line_items:earlier"] = { data: { usage_kwh: "4.2" }, error: null };
+    rows.rate_schedules = TIERS;
+    expect(await (await post(READINGS)).json()).toEqual(UNACKNOWLEDGED);
+    expect(queries["billing_line_items:earlier"]).toEqual([
+      ["eq", "tenant_id", TENANT],
+      ["neq", "billing_period_id", PERIOD],
+    ]);
+    expect(reads).not.toContain("rate_schedules");
+  });
+
+  it("bills a tenant whose earlier bills are as large without asking, even far above the top tier's start", async () => {
+    rows.rate_schedules = TIERS;
+    rows["billing_line_items:earlier"] = { data: { usage_kwh: "300" }, error: null };
+    expect((await post({ start_kwh: 0, end_kwh: 320 })).status).toBe(201);
+  });
+
+  it.each(["billing_line_items:earlier", "rate_schedules", "billing_line_items:list"])(
+    "answers 500 with fixed copy, writing nothing, when the check's %s read fails",
+    async (key) => {
+      rows[key] = { data: null, error: { message: LEAK } };
+      const res = await post(READINGS);
+      expect(res.status).toBe(500);
+      expect(JSON.stringify(await res.json())).not.toContain("secret_table");
+      expect(billFromReadings).not.toHaveBeenCalled();
+    },
+  );
 
   it("disposes the composition when billing throws", async () => {
     billFromReadings.mockRejectedValueOnce(new Error("boom"));

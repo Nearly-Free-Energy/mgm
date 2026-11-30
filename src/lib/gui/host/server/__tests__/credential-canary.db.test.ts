@@ -101,6 +101,7 @@ const IDS: CanaryIds = {
   // seedCanaries, which runs first, refuses an id given twice.
   installationUserId: "-",
   rateScheduleId: "e7400000-0000-4000-8006-000000000001",
+  gridTariffId: "e7400000-0000-4000-800d-000000000001",
   edgeId: "e7400000-0000-4000-800c-000000000001",
   deviceId: "e7400000-0000-4000-800b-000000000001",
   unitIds: [1, 2, 3, 4, 5, 6].map((n) => `e7400000-0000-4000-8003-00000000000${n}`),

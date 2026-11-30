@@ -99,6 +99,12 @@ export type CanaryIds = {
   billingPeriodId: string;
   /** The period's pinned tariff. */
   rateScheduleId: string;
+  /**
+   * A grid tariff version on the Basic path's microgrid: the
+   * `billing.grid-tariff` entity the version delete's path names, so its
+   * prepare runs.
+   */
+  gridTariffId: string;
   /** A tenant of the Basic path's microgrid, with no meter. */
   tenantId: string;
   /** The period's one bill: the tenant's, unpaid, entered by hand, with a starting reading. */
@@ -273,6 +279,10 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
     },
   ]);
   site.push([
+    "grid_tariffs",
+    { id: ids.gridTariffId, microgrid_id: ids.microgridIds.basic, effective_from: "2026-06-01", bands: [{ from_hour: 0, to_hour: 24, rate: 400 }] },
+  ]);
+  site.push([
     "billing_periods",
     {
       id: ids.billingPeriodId,
@@ -439,6 +449,8 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     device: [ids.deviceId],
     "community.tenant-access": [ids.tenantAccessId],
     "org.user": [ids.staffUserId, ids.installationUserId],
+    rateSchedule: [ids.rateScheduleId],
+    "billing.grid-tariff": [ids.gridTariffId],
   };
   /** Each seeded row's parent, by the parent's kind. */
   const parentOf: Record<string, { kind: EntityKind; id: string }> = {
@@ -449,6 +461,8 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     [ids.edgeId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.deviceId]: { kind: "edge", id: ids.edgeId },
     [ids.tenantAccessId]: { kind: "tenant", id: ids.tenantId },
+    [ids.rateScheduleId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.gridTariffId]: { kind: "microgrid", id: ids.microgridIds.basic },
   };
   let combos: Record<string, string>[] = [{}];
   for (const [name, kind] of Object.entries(kinds)) {

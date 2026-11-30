@@ -202,8 +202,23 @@ function create(who: SupabaseClient, args: CreateArgs) {
   return who.rpc("fn_operation_create", args as any);
 }
 
-/** Creates a running operation on mgA for yesterday in Kampala, or throws. */
+let startedSincePurge = 0;
+
+/**
+ * Creates a running operation on mgA for yesterday in Kampala, or throws. A
+ * microgrid holds at most ten running operations (20261126210000) and these
+ * cases leave theirs running, so the fixtures' operations are removed before
+ * the ninth is started; no case uses an operation another case started.
+ */
 async function createOnA(who: TestUser = managerA, microgridId: string = F.mgA): Promise<Operation> {
+  if (startedSincePurge >= 8) {
+    const purged = runAsDatabaseOwner(
+      `DELETE FROM public.operations WHERE org_id IN ('${F.orgA}', '${F.orgB}', '${F.orgC}')`,
+    );
+    if (!purged.ok) throw new Error(`[operation_records] purge failed: ${purged.output}`);
+    startedSincePurge = 0;
+  }
+  startedSincePurge += 1;
   const { data, error } = await create(who.client, {
     _microgrid_id: microgridId,
     _window_date: yesterdayIn(ZONE.mgA),

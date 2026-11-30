@@ -1,15 +1,16 @@
 # mgm, MGM's command line
 
 `mgm` signs in to an MGM installation as you and acts as you from a terminal
-(RFC #259). This first part (#297) has three commands: `login`, `whoami` and
-`logout`. Read commands (#298), `mgm do` (#299) and the assistant bridge
-`mgm mcp` (#301) build on them.
+(RFC #259). It has `login`, `whoami` and `logout` (#297), and the read
+commands `places`, `view`, `actions`, `signals`, `search` and `open` (#298).
+`mgm do` (#299) and the assistant bridge `mgm mcp` (#301) build on them.
 
 **Not released yet.** An installation answers the routes `mgm` needs
-(`/api/auth/discovery`, `/api/auth/logout`, `/api/gui/manifest` and the
-consent and code pages) only from the release that ships the CLI (#300).
-Until then `mgm login` says the installation does not offer sign-in from the
-terminal.
+(`/api/auth/discovery`, `/api/auth/logout`, `/api/gui/manifest`,
+`/api/gui/catalog` and the consent and code pages) only from the release
+that ships the CLI (#300). Until then `mgm login` says the installation does
+not offer sign-in from the terminal, and `places`, `actions` and `search`
+report the installation's 404 for those routes.
 
 ## Running it
 
@@ -18,6 +19,7 @@ Node.js 24, on macOS or Linux. From a checkout of this repository:
 ```bash
 npm run mgm -- login --url http://127.0.0.1:3000
 npm run mgm -- whoami
+npm run mgm -- places
 npm run mgm -- logout
 ```
 
@@ -39,13 +41,21 @@ standard output. Prompts and progress always go to standard error.
 | `mgm login --url <address>` | Signs in to the installation you open at `<address>` | `--no-browser` prints the sign-in address without opening a browser |
 | `mgm whoami` | Says which installation and person this terminal is signed in as | `--url` picks the installation |
 | `mgm logout` | Ends this terminal's session and deletes its token file | `--url` picks the installation |
+| `mgm places` | Lists your organizations and one organization's communities and microgrids | `--org <id>` |
+| `mgm view <link>` | Shows a view, such as `/` (Today) or a link another command printed | `--org <id>` |
+| `mgm actions` | Lists the actions in an organization, or on records, and whether each is available | `--org <id>`, or `--entity <kind>:<id>` up to four times |
+| `mgm signals` | Shows what needs attention in an organization, and which sources did not answer | `--org <id>` |
+| `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
+| `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
 
-Without `--url`, `whoami` and `logout` use the installation `mgm login` last
-signed in to. With `--url`, every command finds the installation the same
-way: an address that redirects to the installation's own (see the token
-store below) leads to the same sign-in, whether or not `mgm login` was given
-that address. `mgm admin` is not a command: that name belongs to the
-installation tooling (#252).
+Without `--url`, every command uses the installation `mgm login` last signed
+in to (`login` needs `--url` the first time). With `--url`, every command
+finds the installation the same way: an address that redirects to the
+installation's own (see the token store below) leads to the same sign-in,
+whether or not `mgm login` was given that address. `open`, which sends no
+request, follows only the addresses `mgm login` was given, and leaves any
+other redirect to the browser. `mgm admin` is not a command: that name
+belongs to the installation tooling (#252).
 
 ### `mgm login`
 
@@ -75,7 +85,7 @@ installation tooling (#252).
    Signed in to https://mgm.example.org as person@example.org.
    Client:     operator (the MGM command line)
    Token file: /home/person/.config/mgm/installations/https+mgm.example.org/operator.json (readable only by you)
-   Contract:   0.2.1 (this mgm), 0.2.1 (installation)
+   Contract:   0.2.2 (this mgm), 0.2.2 (installation)
    ```
 
    The email comes from the installation's manifest (`GET /api/gui/manifest`)
@@ -96,8 +106,8 @@ Names the installation, the signed-in person, the client kind and the file
 that holds the token, refreshing the token first when it is about to expire.
 It also compares the GUI contract version this `mgm` was built with against
 the installation's (from its manifest) and says so when they differ; install
-the `mgm` from the installation's release then. This is the one place the
-CLI checks the version.
+the `mgm` from the installation's release then. The read commands make the
+same check (see below).
 
 ### `mgm logout`
 
@@ -134,6 +144,124 @@ still accepts a token MGM refused), `mgm` still deletes the token file,
 exits with status 1, and says to revoke the MGM command line from Connected
 apps in MGM, which ends every session of it at once.
 
+## The read commands
+
+The read commands read the GUI host's routes, the ones MGM's own pages use,
+as you: `places` reads `GET /api/gui/manifest`, `view` reads
+`GET /api/gui/view`, `actions` reads `GET /api/gui/catalog`, `signals` reads
+`GET /api/gui/signals` and `search` reads `GET /api/gui/search`. They send
+this terminal's token only to the installation its token file names, after
+refreshing it as `whoami` does. They hold no knowledge of MGM's records:
+what a view or an action is comes from the installation each time, so an
+action added in a new MGM release shows up without a new `mgm`.
+
+`places`, `view`, `actions`, `signals` and `search` each say which
+organization their answer is for. With `--json`, each of the five prints one
+JSON object with `installation`, `org` (`{ id, name }`, or null), `contract`
+and `contract_note`, and its own data: `orgs` and `places`, `model` (the
+view), `actions`, `signals` or `hits`. `open` reads nothing and names no
+organization; with `--json` it prints `{ installation, href, url, opened }`.
+
+### Which organization
+
+- Without `--org`, MGM answers for your first organization, and the command
+  says which one that is. A request from `mgm` carries no record of the
+  organization you last used in the browser.
+- `mgm` does not remember a last-used organization either. A remembered one
+  would be a hidden setting: a script would read another organization after
+  an unrelated command. Give `--org <id>` instead; `mgm places` lists the
+  ids.
+- MGM answers for another organization when you cannot see the one you
+  asked for, and a link's own records outrank `--org`. So `places`, `view`,
+  `signals` and `search` compare the organization the answer names with
+  `--org`. When they differ, the command says so and shows nothing of the
+  other organization. `actions` gets a 404 from MGM in that case, and says
+  that MGM answers so for an organization you cannot see.
+
+### The commands
+
+- `mgm places` lists the organizations you can see, marks the one shown, and
+  lists its communities and the microgrids in each.
+- `mgm view <link>` prints the view's title, the organization, and its
+  contents as text: a table's rows, a record's fields, metrics' tiles, a
+  feed's entries or a flow's steps. Figures are printed as MGM formatted
+  them. With `--json` the view's `model` carries each value's typed form
+  beside its text (numbers, money in minor units, energy, dates). An export
+  is printed as its full link. With `--org`, the link is given `?org=`; a
+  link that already names another organization is refused, and so is a
+  view about no organization, since `--org` could not apply to it.
+- `mgm actions` lists each action with its id, title, risk, confirmation
+  level, whether only a person may start it or a client may too, what a
+  repeat does, and whether it is available. An unavailable action is
+  listed with each check that refused it, its code and MGM's words.
+  Available means only that no check refused it: the checks MGM reports
+  in `unchecked` (always `configured` and `authorized`, and often `state`)
+  are listed as not decided.
+  Running an action is `mgm do` (#299).
+- `mgm signals` lists the signals, says when MGM counted more than it sent,
+  and names the sources that did not answer in time. "No signals" with a
+  source unchecked is not "nothing needs you", and it says so. When MGM
+  checked no source at all (no watcher, or every watcher's plugin off), it
+  says that nothing was checked.
+- `mgm search <query>` takes the page's prefixes: `@` for places and people,
+  `#` for records. Quote a `#` query (`mgm search "#INV-12"`), since some
+  shells read `#` as a comment. A search answer does not name its
+  organization, so `mgm` reads the manifest first, searches in the
+  organization it names, and says which. With `--org` it checks the
+  manifest's organization as `places` does. The search itself takes the
+  organization only as a hint and falls back to your first one, so if your
+  access changes between the two requests, the hits may be the first
+  organization's, labelled with the other's name; `mgm` cannot tell. MGM
+  refuses a query shorter than 2 or longer than 64 characters, and `mgm`
+  shows that refusal.
+- `mgm open <link>` takes any link `mgm` printed that starts with `/`: a
+  view's, a search hit's or a signal's. It prints the installation's full
+  address for it and opens it in your browser, as `login` does when there is
+  a browser (not over SSH, and on Linux only with a display). `--print` only
+  prints. It sends no request at all. The address is the installation
+  `--url` leads to, as `mgm login` recorded it, else `--url` as typed, or
+  without `--url` the current installation. The browser uses its own
+  sign-in.
+- Links printed for you to pass back to `mgm view` or `mgm open` are in
+  single quotes when they hold a character a shell reads, such as the `?`
+  of a query, so they paste as one argument.
+
+### A person with access only to their own unit
+
+Tenants sign in the same way. `places` lists their own units with each
+unit's link, and `view` shows the views of their units (`/my`, with
+`?unit=<id>` when they have several). `actions` shows an empty list,
+since those views offer no actions. `signals` and `search` are about an
+organization, so MGM refuses them with "Your account has no organization
+yet.", and `mgm` shows that. `--org` does not apply to them, and every
+command that takes it refuses it after reading the manifest. `actions`
+refuses `--entity` for them the same way. `actions --json` says
+`tenant_only: true` for them.
+
+### The contract version
+
+Each read command but `open`, which reads nothing, compares this `mgm`'s
+GUI contract version with the installation's, as `whoami` does, and says
+so on standard error when they differ (in `contract_note` with `--json`).
+The version comes from the catalog's answer for `actions`, and from the
+manifest for the others.
+
+`view`, `actions` and `signals` read the manifest first, for the version and
+the organization's name. While the installation's release does not answer
+the manifest, they go on without them: the organization is shown by its id.
+`view` and `signals` then say on standard error (and in `contract_note`)
+that the version could not be checked, so no note always means the
+versions match. `actions` takes the version from the catalog either way.
+
+An answer that lacks a field `mgm` reads to pick or check the organization
+(the manifest's `org.id` and `orgs`, or the `org` of a view, catalog or
+signals answer) is refused with `code` `bad_answer`, with the contract note
+when the versions differ, in text and `--json` alike. Any other field shaped
+otherwise than this `mgm` expects, as in an answer from another contract
+version, cannot always be shown as text. `mgm` then refuses it with `code`
+`bad_answer`, adds the contract note, and says that `--json` prints the
+answer as it came.
+
 ## The token store
 
 Where the files are:
@@ -152,8 +280,9 @@ Where the files are:
   redirects to it shares its files.
 - `config.json` names the installation commands use without `--url`, and
   the addresses `mgm login` was given that led to another installation
-  address (`aliases`). `whoami` and `logout` given an address with no
-  folder and no alias ask its discovery answer where it leads.
+  address (`aliases`). `whoami`, `logout` and the read commands but `open`,
+  given an address with no folder and no alias, ask its discovery answer
+  where it leads.
 
 A token file holds the installation, its Supabase URL, anon key and token
 endpoint, the client id and kind, the access and refresh tokens, when the
@@ -202,10 +331,26 @@ command says to run `mgm login` again.
 
 `mgm` prints `mgm: <what went wrong and what to do>` on standard error, or
 `{ "error", "code" }` with `--json`, and exits with status 1 (2 for a usage
-mistake). It reads MGM's refusals as `{ error, code }` where the route gives
-a code, `{ error }` where it does not, and plain text for a path the
-installation's release does not include, so it never depends on a code being
-there.
+mistake, such as an option the command does not take: `whoami` and
+`logout` refuse `--no-browser`, which only `login` takes). It reads MGM's
+refusals as `{ error, code }` where the route gives a code, `{ error }`
+where it does not, and plain text for a path the installation's release
+does not include, so it never depends on a code being there. A read
+command's refusal is shown by MGM's own words; with `--json` it is
+`{ "error", "code", "status" }`, where `code` is MGM's code or null. When
+MGM does not accept the token (401), it says to run `mgm login` if the
+sign-in has ended. A 5xx that carries MGM's own refusal, `{ error, code }`
+with both, such as `gui_unavailable`, is shown the same way; any other 5xx
+(a proxy's page, or JSON without a `code`), or no answer, is shown as the
+installation not answering, with `code` `unreachable`.
+
+Text the installation sends, such as a tenant's name, is printed with any
+control character written as a visible escape (`\x1b`), so it cannot move
+the cursor or change the terminal. The same goes for the characters that
+reorder or hide text: bidirectional overrides and isolates, zero-width
+marks, line and paragraph separators and the byte-order mark. `--json` writes the same characters, which
+JSON itself leaves as they are, as `\uNNNN` escapes; the JSON decodes to the
+text MGM sent.
 
 ## Development
 
@@ -218,6 +363,9 @@ there.
   can strip), so a contract change that breaks the CLI fails in the same
   pull request.
 - `npm test -- --project cli` runs the unit tests.
+  `src/__tests__/reads.test.ts` runs the read commands against the stand-in
+  installation in `src/__tests__/fake-installation.ts`, which answers the
+  GUI host's routes as the host does for the cases the commands depend on.
   `src/__tests__/cli.db.test.ts` runs `login`, `whoami` and `logout` against a
   local Supabase with the installation's routes in process; it runs in the
   `rls` project.

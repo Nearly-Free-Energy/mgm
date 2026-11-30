@@ -22,7 +22,8 @@ import "server-only";
 import type { Ceremony } from "@/lib/gui/contract";
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { meterCoverage, type MeterCoverage, type PrimaryMeterLink } from "../meter-coverage";
-import { BILL_FROM_READINGS_COPY } from "../schemas";
+import { BILL_FROM_READINGS_COPY, BillFromReadingsBody } from "../schemas";
+import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_USUAL_COPY, farAboveUsual, readUsualMarks, usageDigest } from "../usage-check";
 import { pageAfter, readAllPages, readAllPagesInOrder } from "./pages";
 import { PERIOD_REVIEW_REFUSALS } from "./period-review";
 import { PERIOD_REVIEW_MAX_ROWS, periodLabel } from "./period-review-model";
@@ -153,11 +154,12 @@ export const BILL_FROM_READINGS_WARNINGS = {
  * billing.bill-from-readings' confirmation: whose bill, which period and
  * what is known of the tenant's meter, with the route's refusals in the
  * route's order (a closed period, a tenant not found, a tenant of another
- * microgrid, a tenant with a bill). It runs once, before the form (the
- * action host, src/lib/gui/host/client/action-host.tsx, prepares and then
- * shows the form), so it cannot show the readings or the total; the route
- * answers with both in its message. If the host comes to prepare again with
- * the form's values, revisit. Reads only.
+ * microgrid, a tenant with a bill). It runs before the form with no
+ * readings, and again with the readings entered once the form is submitted
+ * (the action's prepareWithValues), when it adds the usage they come to and,
+ * if that is far above usual (../usage-check.ts), a warning and an
+ * acknowledgement the route requires. It does not price the bill, so it
+ * shows no total; the route answers with it in its message. Reads only.
  */
 export async function prepareBillFromReadings(
   req: SurfaceRequest,
@@ -192,6 +194,19 @@ export async function prepareBillFromReadings(
   if (billError) return R.unavailable;
   if (bill) return R.hasBill;
 
+  // Prepared again with the readings entered (prepareWithValues): their
+  // usage, and whether it is far above usual, as the route checks it. Before
+  // the form there are none. Readings that go backwards get no usage here;
+  // the route refuses them with the field, and the form shows it.
+  const readings = BillFromReadingsBody.safeParse(input.body ?? {});
+  const usageKwh = readings.success && readings.data.end_kwh >= readings.data.start_kwh ? readings.data.end_kwh - readings.data.start_kwh : null;
+  let farAbove = false;
+  if (usageKwh !== null) {
+    const marks = await readUsualMarks(req.supabase, { periodId: period.id, tenantId: tenant.id });
+    if (!marks) return R.unavailable;
+    farAbove = farAboveUsual(usageKwh, marks.tiers, marks.largestEarlierKwh);
+  }
+
   const coverage = meterCoverage(tenant.tenant_devices ?? [], period);
   return {
     ok: true,
@@ -202,9 +217,16 @@ export async function prepareBillFromReadings(
         { label: "Tenant", value: req.fmt.text(tenant.display_name) },
         { label: "Period", value: req.fmt.text(periodLabel(req.fmt, period.start_date, period.end_date)) },
         { label: "Meter", value: req.fmt.text(METER_FACT[coverage]) },
+        ...(usageKwh === null ? [] : [{ label: "Usage", value: req.fmt.energy(usageKwh * 1000, { digits: 3 }) }]),
       ],
-      warnings: [BILL_FROM_READINGS_WARNINGS.asEntered, ...(coverage === "metered" ? [BILL_FROM_READINGS_WARNINGS.metered] : [])],
-      acknowledgements: [],
+      warnings: [
+        ...(farAbove ? [FAR_ABOVE_USUAL_COPY] : []),
+        BILL_FROM_READINGS_WARNINGS.asEntered,
+        ...(coverage === "metered" ? [BILL_FROM_READINGS_WARNINGS.metered] : []),
+      ],
+      acknowledgements: farAbove ? [{ id: FAR_ABOVE_ACKNOWLEDGEMENT, label: FAR_ABOVE_ACKNOWLEDGEMENT_LABEL }] : [],
+      // Binds the tick to these readings: the route takes it only with this digest.
+      ...(farAbove && usageKwh !== null ? { digest: usageDigest({ periodId: period.id, tenantId: tenant.id }, usageKwh) } : {}),
     },
   };
 }

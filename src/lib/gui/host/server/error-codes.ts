@@ -9,6 +9,8 @@ import "server-only";
  * these under `x-mgm-error-codes`, and names on each operation the ones its
  * route answers.
  *
+ * - ASSISTANT_CODES: the assistant read interface's refusals, which the
+ *   view and signals routes answer an assistant's client with.
  * - HOST_CODES: what the GUI host's routes (src/app/api/gui/) refuse with,
  *   in a HostFailureBody (../../contract.ts), and the reasons the action
  *   catalog gives for an action it cannot offer. error-codes.test.ts fails
@@ -19,8 +21,9 @@ import "server-only";
  *   one code of each per non-core plugin, which a gated action route and the
  *   host answer with, and the catalog gives as reasons.
  * - BODY_CODES: the refusal of parseJsonBody (src/lib/validation/parse-body.ts),
- *   which every action's route parses its body with (gui-surface.test.ts,
- *   check 2).
+ *   which every action's route that takes JSON parses its body with
+ *   (gui-surface.test.ts, check 2), and of a route whose action takes a
+ *   file, for the file (the same check).
  * - PREPARE_AGAIN: what each code an action lists in `prepareAgainOn`
  *   (ActionDef in ../../surface.ts) means. Those codes are its route's own,
  *   and listedCodes takes them from the actions the document describes.
@@ -33,8 +36,9 @@ import "server-only";
  * comes to declare them, list them from there as `prepareAgainOn` is.
  *
  * Codes the kit makes on the client for an interface (`cancelled`,
- * `gui_bad_action`, `gui_bad_href`) are never an HTTP answer, so they are not
- * here. Middleware's own refusals, a 401 with no code for a request with no
+ * `gui_bad_action`, `gui_bad_href`, and the file checks of
+ * ../shared/file-input.ts: `gui_file_missing`, `gui_file_type`,
+ * `gui_file_too_large`) are never an HTTP answer, so they are not here. Middleware's own refusals, a 401 with no code for a request with no
  * session and a plain-text 404 for a path not released, come before any
  * route and carry no code (src/middleware.ts); the document describes them
  * as responses.
@@ -73,6 +77,10 @@ export const HOST_CODES = {
     status: [409],
     reasons: ["state"],
     meaning: "The action's own available() said no for this record; the message says why.",
+  },
+  gui_agent_only: {
+    status: [403],
+    meaning: "The route is only for an assistant (an agent client), and the caller is not one.",
   },
   gui_agent_refused: {
     status: [403],
@@ -156,6 +164,36 @@ export const HOST_CODES = {
 export type HostCode = keyof typeof HOST_CODES;
 
 /**
+ * The assistant read interface's own refusals (./assistant-read.ts and
+ * NOT_LISTED in ./view.ts). The view route and the signals route answer an
+ * agent client with them (./agent-read.ts), all but `assistant_not_listed`,
+ * which only an assistant in the person's own session gets: an agent client
+ * gets `gui_not_found` for a view it may not read. The assistant plugin's gate
+ * answers with GATE_CODES as every plugin's does (`assistant_disabled`,
+ * `assistant_gate_unavailable`). error-codes.test.ts fails while an
+ * `assistant_` code written in the host's server modules, other than the
+ * gate's, is missing here, or one here is written nowhere.
+ */
+export const ASSISTANT_CODES = {
+  assistant_not_listed: {
+    status: [403],
+    meaning:
+      "The view is not one an assistant may read: it is not marked for an assistant, or not on MGM's code-owned list of views an assistant's client may read.",
+  },
+  assistant_output_too_large: {
+    status: [500],
+    meaning: "The answer is larger than MGM gives an assistant in one read.",
+  },
+  assistant_reference_refused: {
+    status: [500],
+    meaning:
+      "What the view or watcher emitted names a record an assistant may never read, such as a tenant, a billing period or a payment, so none of it is sent.",
+  },
+} as const satisfies Record<`assistant_${string}`, CodeEntry>;
+
+export type AssistantCode = keyof typeof ASSISTANT_CODES;
+
+/**
  * The plugin gate's refusals of a write (and of a view that calls an outside
  * system), as `<plugin><suffix>`, the plugin's name with hyphens as
  * underscores (codePrefix in src/lib/runtime/gate.ts). error-codes.test.ts
@@ -184,12 +222,12 @@ export function gateCode(plugin: MgmPluginName, refusal: GateRefusal): string {
   return `${codePrefix(plugin)}${GATE_CODES[refusal].suffix}`;
 }
 
-/** parseJsonBody's refusal, which every action's route answers a body its input refuses with. */
+/** parseJsonBody's refusal, which every action's route answers a body its input refuses with, and a file route a file it refuses. */
 export const BODY_CODES = {
   invalid_body: {
     status: [400],
     meaning:
-      "The body is not JSON, or the action's input refuses it. `error` describes the first problem, and `field` names the top-level field it is in, when there is one.",
+      "The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.",
   },
 } as const satisfies Record<string, CodeEntry>;
 
@@ -210,7 +248,7 @@ export const PREPARE_AGAIN = {
 export type ListedCode = CodeEntry & { code: string };
 
 /**
- * Every host and body code above, the gate's code for each plugin and
+ * Every host, assistant and body code above, the gate's code for each plugin and
  * refusal in `gates`, and each code in `prepareAgain`, each once, sorted by
  * code: the list the OpenAPI document publishes, given the gate refusals its
  * routes answer and its actions' `prepareAgainOn` codes. Throws if a
@@ -227,6 +265,7 @@ export function listedCodes(gates: Iterable<readonly [MgmPluginName, GateRefusal
   const gate = new Map([...gates].map(([plugin, refusal]) => [gateCode(plugin, refusal), entry(gateCode(plugin, refusal), GATE_CODES[refusal])]));
   const others = [
     ...Object.entries(HOST_CODES).map(([code, e]) => entry(code, e)),
+    ...Object.entries(ASSISTANT_CODES).map(([code, e]) => entry(code, e)),
     ...gate.values(),
     ...Object.entries(BODY_CODES).map(([code, e]) => entry(code, e)),
   ];

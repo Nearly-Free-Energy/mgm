@@ -21,10 +21,11 @@
  *   4. User types name, clicks Confirm → ConfirmDialog's internal async
  *      confirm fires `DELETE /api/<kind>/<id>` with the name typed, as
  *      `{ confirmation: { acknowledged: [], typed } }`: the organization,
- *      community and microgrid routes refuse a delete without it (428), as
- *      the GUI host's typed step sends it. The dialog enables Confirm only
- *      once the input, trimmed, is the preview's name, so `typed` is that
- *      name. The edge route reads no body.
+ *      community, microgrid and edge routes refuse a delete without it
+ *      (428), as the GUI host's typed step sends it. The dialog enables
+ *      Confirm only once the input, trimmed, is the preview's name, so
+ *      `typed` is that name. If a route stops requiring it, a delete from
+ *      this button still sends it; if one starts refusing a body, revisit.
  *   5. DELETE 204 → `router.refresh()` then `router.push(<parent-path>)`
  *      with `?deleted=<kind>&name=<encoded-name>` so the parent page can
  *      render its success banner (AC-UI-7).

@@ -41,8 +41,13 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     # Raised from 10: the Supabase start adds ~85s to the job, and a cold run may
-    # spend minutes retrying throttled image pulls.
-    timeout-minutes: 25
+    # spend minutes retrying throttled image pulls. Raised again from 25 to 45:
+    # the database-backed operations suites (#133 A2) took `npm test` from about
+    # 14 to 17 minutes and a whole run to about 24, and each of those suites
+    # starts the Supabase CLI for its owner queries, so the next one passes 25.
+    # If the job nears 40 minutes, split the rls project into its own job
+    # rather than raising this again.
+    timeout-minutes: 45
     # Pull the Supabase service images from GHCR, not the CLI default
     # (public.ecr.aws), which rejects anonymous pulls from shared runner
     # IPs with "toomanyrequests: Data limit exceeded". The CLI reads

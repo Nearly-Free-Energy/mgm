@@ -28,6 +28,8 @@ import { NextRequest } from "next/server";
 let roleRows: unknown[] = [];
 let pluginEnabled = true;
 let currentUser: { id: string } | null = { id: "user-1" };
+/** False when the caller's client cannot read the tenant's microgrid, as a row-level policy hides it. */
+let microgridVisible = true;
 
 const ORG_ID = "660e8400-e29b-41d4-a716-446655440099";
 
@@ -116,10 +118,12 @@ const mockFrom = vi.fn((table: string) => {
       select: () => ({
         eq: () => ({
           maybeSingle: async () => ({
-            data: {
-              id: MG_UUID,
-              communities: { org_id: ORG_ID },
-            },
+            data: microgridVisible
+              ? {
+                  id: MG_UUID,
+                  communities: { org_id: ORG_ID },
+                }
+              : null,
             error: null,
           }),
         }),
@@ -172,6 +176,10 @@ const HH_UUID_B = "660e8400-e29b-41d4-a716-446655440002";
 const MG_UUID = "660e8400-e29b-41d4-a716-446655440099";
 const DEVICE_UUID = "660e8400-e29b-41d4-a716-44665544aaaa";
 const BAD_ID = "not-a-uuid";
+
+beforeEach(() => {
+  microgridVisible = true;
+});
 
 function makePatchRequest(id: string, body: unknown): NextRequest {
   return new NextRequest(`http://localhost/api/tenants/${id}`, {
@@ -249,6 +257,7 @@ describe("PATCH /api/tenants/[id]", () => {
       params: Promise.resolve({ id: BAD_ID }),
     });
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).code).toBe("tenant_invalid_id");
   });
 
   it("400: invalid JSON", async () => {
@@ -257,6 +266,7 @@ describe("PATCH /api/tenants/[id]", () => {
       params: Promise.resolve({ id: HH_UUID }),
     });
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).code).toBe("tenant_invalid_body");
   });
 
   it("400: empty diff", async () => {
@@ -411,6 +421,25 @@ describe("PATCH /api/tenants/[id]", () => {
     expect(res.status).toBe(403);
     const json = await res.json();
     expect(json.reason).toBe("forbidden");
+    expect(json.code).toBe("community_forbidden");
+  });
+
+  it("403: a microgrid the caller cannot read, with a code (#317)", async () => {
+    microgridVisible = false;
+    const { PATCH } = await import("../route");
+    const res = await PATCH(
+      makePatchRequest(HH_UUID, { display_name: "x" }),
+      { params: Promise.resolve({ id: HH_UUID }) }
+    );
+    expect([res.status, await res.json()]).toEqual([
+      403,
+      {
+        error: "You do not have permission to update this tenant.",
+        code: "community_forbidden",
+        reason: "forbidden",
+      },
+    ]);
+    expect(mockTenantsUpdateSingle).not.toHaveBeenCalled();
   });
 
   it("404: tenant not found", async () => {
@@ -424,6 +453,7 @@ describe("PATCH /api/tenants/[id]", () => {
       { params: Promise.resolve({ id: HH_UUID }) }
     );
     expect(res.status).toBe(404);
+    expect((await res.clone().json()).code).toBe("tenant_not_found");
   });
 
   it("409: device link conflict (Postgres 23505)", async () => {
@@ -620,6 +650,7 @@ describe("DELETE /api/tenants/[id]", () => {
       params: Promise.resolve({ id: BAD_ID }),
     });
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).code).toBe("tenant_invalid_id");
   });
 
   it("404: tenant not found", async () => {
@@ -632,6 +663,7 @@ describe("DELETE /api/tenants/[id]", () => {
       params: Promise.resolve({ id: HH_UUID }),
     });
     expect(res.status).toBe(404);
+    expect((await res.clone().json()).code).toBe("tenant_not_found");
   });
 
   it("403: caller has no role for the parent org", async () => {
@@ -641,6 +673,24 @@ describe("DELETE /api/tenants/[id]", () => {
       params: Promise.resolve({ id: HH_UUID }),
     });
     expect(res.status).toBe(403);
+    expect((await res.clone().json()).code).toBe("community_forbidden");
+  });
+
+  it("403: a microgrid the caller cannot read, with a code (#317)", async () => {
+    microgridVisible = false;
+    const { DELETE } = await import("../route");
+    const res = await DELETE(makeDeleteRequest(HH_UUID), {
+      params: Promise.resolve({ id: HH_UUID }),
+    });
+    expect([res.status, await res.json()]).toEqual([
+      403,
+      {
+        error: "You do not have permission to delete this tenant.",
+        code: "community_forbidden",
+        reason: "forbidden",
+      },
+    ]);
+    expect(mockTenantsDeleteSingle).not.toHaveBeenCalled();
   });
 
   it("409: community management disabled — records are preserved", async () => {
