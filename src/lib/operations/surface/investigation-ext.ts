@@ -25,7 +25,8 @@
  *    row's `status` and `/items/read/from/code` its `code`, absent when `code`
  *    is null. A field a stored item leaves out (a source's `device`, `edge` and
  *    `component` when it is not readable, a timestamps item's `dropped` or
- *    `reason`, a read's `code`) is null in its row and is not read.
+ *    `reason`, a read's `code`, a `decidedBy` entry's `v` for a gap after a
+ *    low-battery gap) is null in its row and is not read.
  *  - A meter is one row, joined on its device id, and is cited as
  *    `/items/meter_readings/<device>` (with `/start`, `/end` or `/component`)
  *    or `/items/meter_outcomes/<device>`, which its `component`, `start`,

@@ -291,6 +291,13 @@ export function readCitation(record: RecordExt, pointer: string): unknown {
   }
   if (MARKERS.has(rest[0]) || (row.row === "read" && (rest[0] === "status" || rest[0] === "code"))) return undefined;
   if (ABSENT_WHEN_NULL[row.row]?.includes(rest[0]) && (row as Record<string, unknown>)[rest[0]] === null) return undefined;
+  // An after-low-battery gap's `decidedBy` entry has a pointer and no `v`; its row holds `v: null` because a
+  // stored `v` is always a number (DecidingPointer, metering/site-day-evidence.ts). Read the entry as the
+  // snapshot holds it, or the citation reads null where the snapshot reads nothing. If a stored `v` may be
+  // null one day, this has to tell the two apart.
+  if (row.row === "dark" && rest[0] === "decidedBy") {
+    return walk({ decidedBy: row.decidedBy.map((d) => (d.v === null ? { ptr: d.ptr } : d)) }, rest);
+  }
   return walk(row, rest);
 }
 

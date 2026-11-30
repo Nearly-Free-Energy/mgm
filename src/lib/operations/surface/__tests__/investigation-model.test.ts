@@ -400,6 +400,30 @@ describe("reading a citation in the ext (the rules in the header of ../investiga
     expect(readCitation(record, "/items/src_pv/reason")).toBe("source_not_readable");
   });
 
+  it("reads an after-low-battery gap's deciding pointer as the snapshot holds it, with no value", () => {
+    const base = exampleReadSnapshot();
+    const items = {
+      ...base.items,
+      dark_after_lowbat: {
+        c: "calculated",
+        k: "dark",
+        cause: "after_low_battery",
+        ranges: [[96, 110]],
+        min: 14,
+        decidedBy: [{ ptr: "/items/dark_lowbat/ranges/0" }],
+      },
+    };
+    const snapshot = { ...base, items } as typeof base;
+    const record = extFor(snapshot);
+    const entry = "/items/dark_after_lowbat/decidedBy";
+    for (const pointer of [entry, `${entry}/0`, `${entry}/0/ptr`, `${entry}/0/v`, "/items/dark_cut/decidedBy/0/v", "/items/dark_cut/decidedBy/0"]) {
+      expect(readCitation(record, pointer), pointer).toEqual(resolveEvidencePointer(snapshot, pointer));
+    }
+    expect(readCitation(record, `${entry}/0/v`)).toBeUndefined();
+    expect(readCitation(record, `${entry}/0`)).toEqual({ ptr: "/items/dark_lowbat/ranges/0" });
+    expect(readCitation(record, "/items/dark_cut/decidedBy/0/v")).toBe(0);
+  });
+
   it("does not read what a row implies instead of repeating: an item's c and k and a dark item's cause", () => {
     const snapshot = exampleReadSnapshot();
     const record = extFor(snapshot);
