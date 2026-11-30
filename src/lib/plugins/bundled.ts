@@ -4,9 +4,9 @@
  * Client-safe: no server imports. Server routes and UI share these definitions
  * so Settings, navigation, and mutation gates cannot drift from each other.
  * Database state lives in `mgm_plugins`. A missing row means the plugin's
- * `defaultEnabled`, which is "enabled" for every plugin but the tenant app
- * and the operations plugin, so existing deployments keep working without a
- * backfill.
+ * `defaultEnabled`, which is "enabled" for every plugin but the tenant app,
+ * the operations plugin and the assistant, so existing deployments keep
+ * working without a backfill.
  */
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_NAME =
@@ -19,6 +19,7 @@ export const PAYMENTS_PLUGIN_NAME = "payments" as const;
 export const PESAPAL_PLUGIN_NAME = "pesapal" as const;
 export const TENANT_APP_PLUGIN_NAME = "tenant-app" as const;
 export const OPERATIONS_PLUGIN_NAME = "operations" as const;
+export const ASSISTANT_PLUGIN_NAME = "assistant" as const;
 
 export type MgmPluginName =
   | typeof ORGANIZATION_DIRECTORY_PLUGIN_NAME
@@ -28,7 +29,8 @@ export type MgmPluginName =
   | typeof PAYMENTS_PLUGIN_NAME
   | typeof PESAPAL_PLUGIN_NAME
   | typeof TENANT_APP_PLUGIN_NAME
-  | typeof OPERATIONS_PLUGIN_NAME;
+  | typeof OPERATIONS_PLUGIN_NAME
+  | typeof ASSISTANT_PLUGIN_NAME;
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_VERSION = "0.1.0";
 export const COMMUNITY_MANAGEMENT_PLUGIN_VERSION = "0.1.0";
@@ -38,6 +40,7 @@ export const PAYMENTS_PLUGIN_VERSION = "0.1.0";
 export const PESAPAL_PLUGIN_VERSION = "0.1.0";
 export const TENANT_APP_PLUGIN_VERSION = "0.1.0";
 export const OPERATIONS_PLUGIN_VERSION = "0.1.0";
+export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
 
 /**
  * The kinds of core record whose owning organization MGM can resolve. Kept
@@ -94,7 +97,8 @@ export interface BundledPlugin {
    * Whether the plugin is on for an organization that has no `mgm_plugins`
    * row for it. Absent means true. `false` makes the plugin off until an
    * operator turns it on for each organization (the tenant app, RFC
-   * mgm#197 § 3, and the operations plugin, #133). The database answers the
+   * mgm#197 § 3, the operations plugin, #133, and the assistant, ADR-007
+   * decision 5). The database answers the
    * same question in `mgm_plugin_enabled_for_org`, which lists these plugins
    * by name; the gate, the GUI host and the composers read plugin state
    * there, Settings → Plugins reads it here (resolvePluginStatuses). If a
@@ -485,6 +489,35 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   tables: ["operations", "operation_evidence"],
 };
 
+export const ASSISTANT_PLUGIN: BundledPlugin = {
+  name: ASSISTANT_PLUGIN_NAME,
+  // Its gate code is assistant_disabled. The GUI host asks this gate, as a
+  // write, before every step of an agent client about one organization
+  // (assistantGate in src/lib/gui/host/server/agent.ts, ADR-007 decision 5).
+  alias: "assistant",
+  version: ASSISTANT_PLUGIN_VERSION,
+  displayName: "Assistant",
+  description:
+    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. What it reads goes to that assistant's model provider. Off until an organization manager turns it on.",
+  // None. It reads only through the GUI host, which asks the gate of each
+  // view's and watcher's own plugin as for a page, and no other plugin
+  // depends on it (ADR-007 decision 5). If it comes to read a plugin's
+  // records itself, list that plugin here.
+  dependencies: [],
+  core: false,
+  // Off without a state row: sending an organization's data to a model
+  // provider is that organization's choice (ADR-007 decision 5).
+  defaultEnabled: false,
+  provides: [],
+  // Its route is the GUI host's (GET /api/gui/agent/places, under /api/gui,
+  // which the organization directory owns), and it has no page, view or
+  // table. MGM's own model provider, which ADR-007 decision 5 registers only
+  // when the installation's model credential is set, is not part of it yet.
+  routes: [],
+  pages: [],
+  tables: [],
+};
+
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   ORGANIZATION_DIRECTORY_PLUGIN,
   COMMUNITY_MANAGEMENT_PLUGIN,
@@ -494,6 +527,7 @@ export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   PESAPAL_PLUGIN,
   TENANT_APP_PLUGIN,
   OPERATIONS_PLUGIN,
+  ASSISTANT_PLUGIN,
 ] as const;
 
 /** Whether `plugin` is on for an organization with no `mgm_plugins` row for it. */
