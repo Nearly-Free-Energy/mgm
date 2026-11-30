@@ -4573,7 +4573,7 @@
           "gui-host"
         ],
         "summary": "Where an assistant may read: the person's organizations where the assistant is on",
-        "description": "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.\n\nIt lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.\n\nIt lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.",
         "responses": {
           "200": {
             "description": "The organizations and places.",
@@ -4632,16 +4632,6 @@
               "gui_no_access"
             ]
           },
-          "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "500": {
             "description": "- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.",
             "content": {
@@ -4669,7 +4659,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/catalog": {
@@ -4679,7 +4669,7 @@
           "gui-host"
         ],
         "summary": "The actions the person may see, and whether each can be sent now",
-        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, `scope=installation`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\n`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does. The answer's `scope` says which scope it is for. An action's `installation` says whether that scope holds it: `only` (listed only there) or `also`.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It gets one organization's catalog only: it must give `org` (`gui_bad_request` without it, so the hint is never used for it), `entity=` is refused (`gui_agent_refused`), and no action's `available()` is asked.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, `scope=installation`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\n`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does. The answer's `scope` says which scope it is for. An action's `installation` says whether that scope holds it: `only` (listed only there) or `also`.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It gets one organization's catalog only: it must give `org` (`gui_bad_request` without it, so the hint is never used for it), `entity=` is refused (`gui_agent_refused`), and no action's `available()` is asked.",
         "parameters": [
           {
             "name": "org",
@@ -4779,16 +4769,11 @@
             ]
           },
           "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.\n\n- `gui_not_found`: Nothing the person can see answers the request: an unknown view or action, or a record they cannot see. It does not say whether such a record exists.",
+            "description": "- `gui_not_found`: Nothing the person can see answers the request: an unknown view or action, or a record they cannot see. It does not say whether such a record exists.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HostFailureBody"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             },
@@ -4837,7 +4822,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/manifest": {
@@ -4847,7 +4832,7 @@
           "gui-host"
         ],
         "summary": "The person's manifest: places, navigation and the views it names",
-        "description": "The manifest the signed-in layout renders, with the interface the installation serves. Takes `path` and `org`, each at most once, and nothing else.\n\nThe organization asked for is `org`, else the `?org=` of `path`. The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "The manifest the signed-in layout renders, with the interface the installation serves. Takes `path` and `org`, each at most once, and nothing else.\n\nThe organization asked for is `org`, else the `?org=` of `path`. The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.",
         "parameters": [
           {
             "name": "path",
@@ -4927,16 +4912,6 @@
               "gui_no_access"
             ]
           },
-          "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "500": {
             "description": "- `gui_manifest_failed`: The manifest could not be built, also when MGM_GUI names no interface this build serves.",
             "content": {
@@ -4951,7 +4926,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/prepare": {

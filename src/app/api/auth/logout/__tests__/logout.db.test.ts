@@ -9,9 +9,8 @@
  * the headers middleware passes on, to the real route handler, whose
  * createClient builds the client from those headers and whose service client
  * runs fn_client_sessions_end on the real database. Only next/headers is
- * stood in for, with those headers, and the release allowlist, which does not
- * list the route until the CLI ships (C4, #300): without that stand-in
- * middleware answers 404 before the route.
+ * stood in for, with those headers. The route goes through the real release
+ * allowlist, which lists it (#300).
  *
  * Cases: a staff member's logout ends that one session (its refresh fails,
  * Supabase Auth and MGM refuse its token) while their other CLI session and
@@ -46,11 +45,6 @@ vi.mock("next/headers", () => ({
   headers: async () => forwarded,
   cookies: async () => ({ getAll: () => [], get: () => undefined, set: () => {} }),
 }));
-// The route is not released until the CLI ships (C4, #300).
-vi.mock("@/lib/mgm/released-routes", async (original) => {
-  const actual = await original<typeof import("@/lib/mgm/released-routes")>();
-  return { ...actual, isReleasedRoute: (path: string) => path === "/api/auth/logout" || actual.isReleasedRoute(path) };
-});
 
 const skip = shouldSkip();
 const APP = "http://127.0.0.1:3000";

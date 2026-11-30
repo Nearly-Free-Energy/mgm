@@ -98,6 +98,11 @@ describe("isReleasedRoute", () => {
     "/api/gui/prepare",
     "/api/gui/signals",
     "/api/gui/search",
+    // The GUI host's manifest and catalog, which the command line reads, and
+    // the agent listing, which `mgm mcp` reads (#300).
+    "/api/gui/manifest",
+    "/api/gui/catalog",
+    "/api/gui/agent/places",
     // Operations APIs: grid tariffs and savings settings.
     "/api/microgrids/mg-1/grid-tariffs",
     "/api/microgrids/mg-1/grid-tariffs/gt-1",
@@ -116,6 +121,12 @@ describe("isReleasedRoute", () => {
     "/microgrids/abc/investigations/op-1",
     "/api/microgrids/abc/investigations",
     "/api/microgrids/abc/investigations/op-1/cancel",
+    // Sign-in for clients that are not a browser and `mgm logout` (#271, #297, #300).
+    "/oauth/consent",
+    "/oauth/code",
+    "/api/auth/discovery",
+    "/api/auth/logout",
+    "/api/auth/oauth/approvals",
   ])("allows released route %s", (path) => {
     expect(isReleasedRoute(path)).toBe(true);
   });
@@ -155,11 +166,11 @@ describe("isReleasedRoute", () => {
     // The pre-#50 tenants URL has no page and no released route; it stays a
     // 404. Tenants live under setup/tenants.
     "/microgrids/abc/tenants",
-    // The GUI host releases one route at a time. The manifest and the
-    // catalog stay unreleased until the CLI ships (RFC #259 § 7).
+    // The GUI host releases one route at a time.
     "/api/gui",
-    "/api/gui/manifest",
-    "/api/gui/catalog",
+    "/api/gui/manifest/extra",
+    "/api/gui/catalog/x",
+    "/api/gui/catalogs",
     "/api/gui/view/extra",
     "/api/gui/prepare/x",
     "/api/gui/signals/x",
@@ -189,6 +200,20 @@ describe("isReleasedRoute", () => {
     "/api/microgrids/abc/investigations/op-1",
     "/api/microgrids/abc/investigations/op-1/cancel/extra",
     "/api/microgrids/abc/investigations/op-1/start",
+    // The client sign-in routes are exactly these paths.
+    "/oauth",
+    "/oauth/authorize",
+    "/oauth/consent/extra",
+    "/oauth/codes",
+    "/api/auth",
+    "/api/auth/oauth",
+    "/api/auth/oauth/approvals/x",
+    "/api/auth/discovery/extra",
+    "/api/auth/logouts",
+    // The agent listing is exactly its path.
+    "/api/gui/agent",
+    "/api/gui/agent/places/x",
+    "/api/gui/agent/other",
   ])("blocks unreleased route %s", (path) => {
     expect(isReleasedRoute(path)).toBe(false);
   });
@@ -209,5 +234,8 @@ describe("isReleasedRoute", () => {
     expect(isReleasedRoute("/my/usage/day/")).toBe(true);
     expect(isReleasedRoute("/microgrids/abc/investigations/")).toBe(true);
     expect(isReleasedRoute("/api/microgrids/abc/investigations/")).toBe(true);
+    expect(isReleasedRoute("/api/gui/catalog/")).toBe(true);
+    expect(isReleasedRoute("/oauth/code/")).toBe(true);
+    expect(isReleasedRoute("/api/gui/agent/places/")).toBe(true);
   });
 });

@@ -379,9 +379,8 @@ runs, after the release allowlist:
   `GET /api/gui/view`, `GET /api/gui/signals` and
   `GET /api/gui/agent/places`. Every other request, whatever its method,
   public paths included, is `403 agent_route_refused`. The catalog and the
-  agent listing are not released yet, so middleware answers them `404`
-  until the CLI ships. The manifest stays off the list: it carries the
-  person's email.
+  agent listing are released with the CLI (#300). The manifest stays off
+  the list: it carries the person's email.
 
 An accepted bearer request goes on with `x-mgm-credential` set to the
 token's mark (`credentialMark` in `src/lib/runtime/credential.ts`): an
@@ -583,11 +582,10 @@ capabilities, and a call made through it cannot be followed by import, so
 every file that names it is tracked.
 
 Two more host routes describe MGM to a client other than the page, such as
-the CLI (RFC #259 § 3). Both are GET, read only, and stay out of
-`GUI_HOST_API_ROUTES` (`src/lib/mgm/released-routes.ts`) until the CLI ships
-(RFC #259 § 7), so a released installation answers 404 for them; tests call
-the handlers directly. Each takes only the parameters below, and any other
-key is a 400.
+the CLI (RFC #259 § 3). Both are GET and read only. They are in
+`GUI_HOST_API_ROUTES` (`src/lib/mgm/released-routes.ts`) from the release
+that carries the CLI's archive (RFC #259 § 7, #300). Each takes only the
+parameters below, and any other key is a 400.
 
 - `GET /api/gui/manifest?path=<page>&org=<id>` answers the manifest the
   (gui) layout renders, from the same `buildManifest`, with the interface
@@ -1081,8 +1079,7 @@ generated from the runtime root's surface snapshot by `openApiDocument`
 - `x-mgm-error-codes`, the list from `error-codes.ts`, and on each
   response the codes it carries (`x-mgm-codes`);
 - `x-mgm-released` on each operation, false for a route middleware does
-  not serve in this build: the catalog and the manifest until the CLI
-  ships (RFC #259 § 7).
+  not serve in this build.
 
 `info.version` is `GUI_CONTRACT`, and the document says the API is
 experimental while that is 0.x; the generator throws once it is not, so
