@@ -163,8 +163,10 @@ export type HostCode = keyof typeof HOST_CODES;
 
 /**
  * The assistant read interface's own refusals (./assistant-read.ts and
- * NOT_LISTED in ./view.ts), which the view route and the signals route
- * answer an agent client with (./agent-read.ts). The assistant plugin's gate
+ * NOT_LISTED in ./view.ts). The view route and the signals route answer an
+ * agent client with them (./agent-read.ts), all but `assistant_not_listed`,
+ * which only an assistant in the person's own session gets: an agent client
+ * gets `gui_not_found` for a view it may not read. The assistant plugin's gate
  * answers with GATE_CODES as every plugin's does (`assistant_disabled`,
  * `assistant_gate_unavailable`). error-codes.test.ts fails while an
  * `assistant_` code written in the host's server modules, other than the

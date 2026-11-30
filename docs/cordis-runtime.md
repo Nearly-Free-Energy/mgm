@@ -892,7 +892,10 @@ a view or watcher another way, revisit this.
 - A view is read by its page href through `dispatchView`, only when it is
   marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`
   and about an organization (no `scope`, or `scope: "organization"`).
-  Anything else is refused as `assistant_not_listed` before its loader runs.
+  Anything else is refused before its loader runs: as `assistant_not_listed`
+  in the person's own session, and for an agent client as `gui_not_found`,
+  the answer a path that names no view gets, so asking does not tell it
+  which paths name a view it may not read.
   `dispatchView`'s optional `admit` refuses it again, and turns a feed's
   embed of such a view into a fixed "Withheld from the assistant" value
   without loading it. Left out, `admit` admits every view, so pages are
