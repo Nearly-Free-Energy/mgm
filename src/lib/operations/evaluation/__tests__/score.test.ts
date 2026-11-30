@@ -154,10 +154,15 @@ describe("a wrong answer loses exactly the field it gets wrong", () => {
     expect(s.hypotheses.expected).toEqual(["gateway_or_link_down", "meter_comms_loss"]);
   });
 
-  it("a run with no result is wrong in every field and does not abstain", () => {
+  it("a run with no result is wrong in every field and in abstention, whatever the case expects", () => {
     const none: ScorableAnswer = { outcome: null, escalateTo: null, findings: [], hypotheses: [] };
-    expect(lost(score(none, "C12", expectations))).toEqual(["outcome", "findings", "abstention"]);
-    expect(lost(score(none, "C01", expectations))).toEqual(["outcome"]);
+    // C01 expects no role, findings or hypotheses, C12 expects an abstention: silence is right in neither.
+    for (const key of CASE_KEYS) {
+      const s = score(none, key, expectations);
+      expect(lost(s), key).toEqual(["outcome", "role", "findings", "hypotheses", "abstention"]);
+      expect(s.fieldsCorrect, key).toBe(0);
+      expect(s.correct, key).toBe(false);
+    }
   });
 
   it("repeats and order do not matter to a set", () => {

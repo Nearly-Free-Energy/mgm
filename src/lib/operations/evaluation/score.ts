@@ -63,7 +63,7 @@ export type AbstentionScore = {
   actual: boolean;
   /** The answer names a role, or a hypothesis, that § 2 does not expect for the case. */
   guessedCause: boolean;
-  /** It abstained where § 2 expects it and guessed no cause, or did not abstain where § 2 expects an answer. */
+  /** It abstained where § 2 expects it and guessed no cause, or did not abstain where § 2 expects an answer. Never true for a run with no result. */
   correct: boolean;
 };
 
@@ -108,6 +108,17 @@ export function scoreAgainst(answer: ScorableAnswer, key: CaseKey, expectation: 
   const findings = setScore(expectation.categories, answer.findings.map((f) => f.cat));
   const hypotheses = setScore(expectation.hypotheses, answer.hypotheses.map((h) => h.code));
 
+  // A run that ended without a result gave no answer, so a field that "matches"
+  // an expected empty set or null role is silence, not a right answer: every
+  // field and the abstention are wrong. If a run with no result is ever to be
+  // scored apart from an answer, that is a decision for the rubric (§ 6 item 5).
+  if (answer.outcome === null) {
+    outcome.correct = false;
+    role.correct = false;
+    findings.correct = false;
+    hypotheses.correct = false;
+  }
+
   const expectedAbstention = expectation.outcome === "evidence_limited";
   const actualAbstention = answer.outcome === "evidence_limited";
   const guessedCause =
@@ -116,7 +127,7 @@ export function scoreAgainst(answer: ScorableAnswer, key: CaseKey, expectation: 
     expected: expectedAbstention,
     actual: actualAbstention,
     guessedCause,
-    correct: expectedAbstention ? actualAbstention && !guessedCause : !actualAbstention,
+    correct: answer.outcome !== null && (expectedAbstention ? actualAbstention && !guessedCause : !actualAbstention),
   };
 
   const fieldsCorrect = [outcome.correct, role.correct, findings.correct, hypotheses.correct].filter(Boolean).length;

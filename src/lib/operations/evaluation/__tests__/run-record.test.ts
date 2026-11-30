@@ -8,7 +8,7 @@ const base = {
   case: "C17",
   repeat: 1,
   commit: "0123456789abcdef0123456789abcdef01234567",
-  seed: 42,
+  seed: "mgm-fixture-site-v1",
   model: "model-a",
   configVersion: "harness-1",
   outcome: "escalation",
@@ -67,7 +67,7 @@ describe("the run record", () => {
   });
 
   it("refuses numbers out of range or not integers where an integer is meant", () => {
-    for (const patch of [{ repeat: 0 }, { repeat: 1.5 }, { seed: -1 }, { toolCalls: 1.5 }, { latencyMs: -1 }, { tokensIn: -1 }, { unsupportedClaims: -1 }]) {
+    for (const patch of [{ repeat: 0 }, { repeat: 1.5 }, { seed: 42 }, { seed: "Has Spaces" }, { seed: "" }, { toolCalls: 1.5 }, { latencyMs: -1 }, { tokensIn: -1 }, { unsupportedClaims: -1 }]) {
       expect(refused({ ...base, ...patch }), JSON.stringify(patch)).toBe(true);
     }
   });

@@ -73,8 +73,13 @@ export const runRecordSchema = z
     repeat: z.number().int().min(1).max(100),
     /** The repository commit the run was made on, abbreviated or whole. */
     commit: z.string().regex(COMMIT),
-    /** The fixture seed the case was rebuilt with. */
-    seed: count(Number.MAX_SAFE_INTEGER),
+    /**
+     * The fixture seed the case was rebuilt with: `SITE_FIXTURE_SEED`, a
+     * string token (`mgm-fixture-site-v1`), not a number. If the generator's
+     * seed ever stops fitting this token shape, this is a new schema name. A
+     * model's own sampling seed, if one is recorded, is a separate field.
+     */
+    seed: z.string().regex(TOKEN),
     /** Null for an arm with no model. */
     model: z.string().regex(TOKEN).nullable(),
     /** Version of the harness configuration (procedure text, tool list, budgets); null for an arm with none. */
