@@ -19,6 +19,7 @@ import type { InstallationRequest, SurfaceRequest } from "@/lib/gui/surface";
 import type { OperationsResult } from "../../repository";
 import type { InvestigationDetail } from "../../types";
 import { investigation as example, record } from "../examples";
+import { exampleRefusedSnapshot } from "../evidence-examples";
 
 const dispose = vi.fn(async () => {});
 const reader = {
@@ -127,28 +128,46 @@ describe("loadInvestigation", () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("reduces a stored snapshot to a refusal's closed reason before the model is built", async () => {
-    // A record's snapshot is reduced to its reason (evidenceShown), so its stored `from` never reaches the page.
-    const withRefusal: InvestigationDetail = {
-      investigation: example(1, { microgridId: MICROGRID, status: "running" }),
-      evidence: [
-        {
-          id: record(1).id,
-          attemptKey: "00000000-0000-4000-8000-0000000000aa",
-          schemaName: "site-day-evidence/1",
-          outcome: "refused",
-          size: 600,
-          capturedAt: "2026-11-25T06:00:04Z",
-          snapshot: {
-            items: { read: { c: "unavailable", k: "read", reason: "provider_unavailable", from: { status: 503, code: "SECRET-FROM-CODE" } } },
-          } as never,
-        },
-      ],
-    };
-    reader.getInvestigation.mockResolvedValue({ ok: true, data: withRefusal });
+  const refused = (snapshot: unknown): InvestigationDetail => ({
+    investigation: example(1, { microgridId: MICROGRID, status: "running" }),
+    evidence: [
+      {
+        id: record(1).id,
+        attemptKey: "00000000-0000-4000-8000-0000000000aa",
+        schemaName: "site-day-evidence/1",
+        outcome: "refused",
+        size: 600,
+        capturedAt: "2026-11-25T06:00:04Z",
+        snapshot: snapshot as never,
+      },
+    ],
+  });
+
+  it("reduces a stored snapshot to a refusal's closed reason on the page, and to closed codes in the ext", async () => {
+    // The page shows the reason in words: its sections carry neither the reason's code nor the stored `from`.
+    reader.getInvestigation.mockResolvedValue({ ok: true, data: refused(exampleRefusedSnapshot("provider_unavailable")) });
     const loaded = await loadInvestigation(request());
-    expect(JSON.stringify(loaded)).toContain("The metering source could not be reached.");
+    if (!loaded.ok) throw new Error("refused");
+    expect(JSON.stringify(loaded.model.body)).toContain("The metering source could not be reached.");
+    expect(JSON.stringify(loaded.model.body)).not.toMatch(/provider_unavailable|METERING_UNAVAILABLE|502/);
+    // The ext holds them as the closed codes they are, for a reader that cites the record's `read` item.
+    expect(loaded.model.ext?.data).toMatchObject({
+      records: [{ state: "stored", outcome: "refused", rows: [{ row: "read", ptr: "/items/read", reason: "provider_unavailable", code: "METERING_UNAVAILABLE", status: 502 }] }],
+    });
+  });
+
+  it("serves a snapshot that does not parse as unreadable, with none of its content, page or ext", async () => {
+    // A refusal whose stored code is none of §6's: parse-on-read refuses it, whoever handed it over.
+    reader.getInvestigation.mockResolvedValue({
+      ok: true,
+      data: refused({
+        items: { read: { c: "unavailable", k: "read", reason: "provider_unavailable", from: { status: 503, code: "SECRET-FROM-CODE" } } },
+      }),
+    });
+    const loaded = await loadInvestigation(request());
     expect(JSON.stringify(loaded)).not.toMatch(/SECRET-FROM-CODE|provider_unavailable/);
+    expect(JSON.stringify(loaded)).toContain("This record could not be read as site-day evidence");
+    expect(loaded.ok && loaded.model.ext?.data).toMatchObject({ records: [{ state: "unreadable", evidence: record(1).id }] });
   });
 });
 
