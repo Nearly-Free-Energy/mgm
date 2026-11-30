@@ -24,10 +24,12 @@ import "server-only";
  * watcher's examples against the signal schema; no
  * assistant reading of a view or watcher that is not on the list, of views
  * reached from configure or system navigation, of billing's, payments' or
- * Pesapal's views and watchers, of views whose path names a tenant, a
- * device or a billing or payment record, of views that take signals, or of
- * views that declare a key prefix; a marked view's declaration (a tenant
- * view's too) against the one its list entry pins;
+ * Pesapal's views and watchers, of the tenant app's watchers and of its
+ * views that are not tenant views (and no list entry for either), of views
+ * whose path names a tenant, a device or a billing or payment record, of
+ * views that take signals, or of views that declare a key prefix; a marked
+ * view's declaration (a tenant view's too) against the one its list entry
+ * pins;
  * tenant views without segments or attachments, reached only from tenant
  * navigation; `attach.whilePluginOff` only on a tab or tile
  * of cost "db"; `takesSignals` only on an organization's view that is not
@@ -46,7 +48,13 @@ import "server-only";
  * nor whether a "safe" one is (repeat.db.test.ts).
  */
 import { z } from "zod";
-import { CORE_ENTITY_KINDS, getRouteOwner, type CoreEntityKind, type MgmPluginName } from "@/lib/plugins/bundled";
+import {
+  CORE_ENTITY_KINDS,
+  getRouteOwner,
+  TENANT_APP_PLUGIN_NAME,
+  type CoreEntityKind,
+  type MgmPluginName,
+} from "@/lib/plugins/bundled";
 import type { MgmCatalog } from "@/lib/runtime/services";
 import { ASSISTANT_READS, type AssistantRead } from "../../assistant-reads";
 import type { Contribution } from "../../surface";
@@ -320,6 +328,12 @@ export function withholdMode(schema: z.ZodType, path: string): "null" | "omit" |
  *   is contributed as billing), payments and Pesapal carry bills, tenants
  *   and payment references; the operations plugin and the assistant
  *   contribute nothing yet;
+ * - every watcher of the tenant app, and every view of it whose scope is not
+ *   "tenant" (TENANT_VIEWS_ONLY): its records are about a tenant's unit, and
+ *   only a tenant view is served to the tenant's own agent client alone
+ *   (readableView in ./assistant-read.ts); a watcher's signals and any other
+ *   view would reach a staff member's assistant. A list entry for either is
+ *   refused too, marked or not, so none waits for a mark;
  * - a view whose path names a tenant, a device, a billing or payment
  *   record, a tenant's access to its unit (community management's
  *   `community.tenant-access`, whose label and step name the person's
@@ -373,6 +387,17 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // client's step asks (assistantGate in ./agent.ts), not a source of data.
   assistant: "refused",
 };
+
+/**
+ * The plugins ASSISTANT_READING reads "per view" whose views may be read
+ * only as tenant views, and whose watchers never: the tenant app, whose
+ * records are about a tenant's own unit (ADR-007 decision 10). "per view"
+ * lets its tenant views be listed; this keeps the plugin "refused" for
+ * everything else, as it was before tenant views could be read. If the
+ * tenant app gains a staff view or a watcher an assistant may read, or
+ * another plugin's views come to be about a tenant's unit, revisit.
+ */
+export const TENANT_VIEWS_ONLY: ReadonlySet<MgmPluginName> = new Set<MgmPluginName>([TENANT_APP_PLUGIN_NAME]);
 
 /**
  * The entity kinds whose records an assistant may never read: through a
@@ -761,6 +786,17 @@ function checkContribution(c: Shape, catalog: SurfaceCatalog, reads: readonly As
     if (!reads.some((r) => r.kind === kind && r.id === id))
       add(ctx, path, `"${id}" is not on the list of ${NOUN[kind]} an assistant may read (${READS_LIST})`);
   };
+  /**
+   * TENANT_VIEWS_ONLY: a watcher, or a view that is not a tenant view, of
+   * such a plugin is refused the mark and a list entry, each on its own.
+   */
+  const tenantOnly = TENANT_VIEWS_ONLY.has(c.plugin as MgmPluginName);
+  const tenantOnlyRefusal = (kind: AssistantRead["kind"], id: string, marked: boolean, path: Path) => {
+    const what = kind === "view" ? "view that is not a tenant view" : "watcher";
+    if (marked) add(ctx, path, `a ${c.plugin} ${what} cannot be read by an assistant`);
+    if (reads.some((r) => r.kind === kind && r.id === id))
+      add(ctx, path, `a ${c.plugin} ${what} cannot be on the list of ${NOUN[kind]} an assistant may read (${READS_LIST})`);
+  };
 
   const ids = (list: string[] = [], at: string, field = "id") => {
     const seen = new Set<string>();
@@ -798,6 +834,7 @@ function checkContribution(c: Shape, catalog: SurfaceCatalog, reads: readonly As
     if (typeof v.attach?.to === "string") kind(v.attach.to, ["views", i, "attach", "to"]);
     // A tenant view's mark too (ADR-007 decision 10): listed, pinned and of
     // a plugin whose views may be listed, like any view's.
+    if (tenantOnly && v.scope !== "tenant") tenantOnlyRefusal("view", v.id, v.agent === "read", ["views", i, "agent"]);
     if (v.agent === "read") {
       readable("view", v.id, ["views", i, "agent"]);
       const listed = reads.find((r): r is ViewEntry => r.kind === "view" && r.id === v.id);
@@ -846,6 +883,7 @@ function checkContribution(c: Shape, catalog: SurfaceCatalog, reads: readonly As
   });
   (c.search ?? []).forEach((s, i) => kind(s.entity, ["search", i, "entity"]));
   (c.signals ?? []).forEach((s, i) => {
+    if (tenantOnly) tenantOnlyRefusal("watcher", s.id, s.agent === "read", ["signals", i, "agent"]);
     if (s.agent === "read") readable("watcher", s.id, ["signals", i, "agent"]);
   });
 }
