@@ -118,13 +118,6 @@ describe("middleware PUBLIC_PATHS", () => {
   });
   it.each([
     "/api/openems/status",
-    // Sign-in for clients that are not a browser (#271), released with the CLI.
-    "/oauth/consent?authorization_id=Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z",
-    "/oauth/code?code=3f1d2c4b-5a6e-4f70-8a9b-0c1d2e3f4a5b&state=s",
-    "/api/auth/oauth/approvals",
-    "/api/auth/discovery",
-    // `mgm logout`'s route (#297), released with the CLI.
-    "/api/auth/logout",
   ])("returns 404 for unreleased route %s even when signed in", async (path) => {
     signedIn();
     const middleware = await loadMiddleware();
@@ -132,37 +125,11 @@ describe("middleware PUBLIC_PATHS", () => {
     expect(res.status).toBe(404);
   });
 
-  // The sign-in routes for clients that are not a browser (#271) are not
-  // released yet, so the 404 above answers before PUBLIC_PATHS is read.
-  // These pretend they are released, so the session check they will meet
-  // then is pinned now: the code page and discovery pass through signed
-  // out, the consent page, the approvals route and logout still ask for a
-  // session.
-  // Once released-routes.ts lists them, the doMock is redundant, not wrong.
-  describe("once the sign-in routes for other clients are released", () => {
-    const SIGN_IN_ROUTES = new Set([
-      "/oauth/consent",
-      "/oauth/code",
-      "/api/auth/oauth/approvals",
-      "/api/auth/discovery",
-      "/api/auth/logout",
-    ]);
-
-    beforeEach(() => {
-      vi.doMock("@/lib/mgm/released-routes", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/lib/mgm/released-routes")>();
-        return {
-          ...actual,
-          isReleasedRoute: (pathname: string) =>
-            SIGN_IN_ROUTES.has(pathname) || actual.isReleasedRoute(pathname),
-        };
-      });
-    });
-
-    afterEach(() => {
-      vi.doUnmock("@/lib/mgm/released-routes");
-    });
-
+  // The sign-in routes for clients that are not a browser (#271) and
+  // `mgm logout`'s route (#297) are released with the CLI (#300). The code
+  // page and discovery pass through signed out; the consent page, the
+  // approvals route and logout ask for a session.
+  describe("on the sign-in routes for other clients, signed out", () => {
     it.each([
       "/oauth/code?code=3f1d2c4b-5a6e-4f70-8a9b-0c1d2e3f4a5b&state=s",
       "/api/auth/discovery",
@@ -224,6 +191,9 @@ describe("middleware PUBLIC_PATHS", () => {
     "/microgrids/grid-1/billing/period-1",
     "/microgrids/grid-1/setup/rates",
     "/microgrids/grid-1/operations",
+    // The GUI host's manifest and catalog, released with the CLI (#300).
+    "/api/gui/manifest",
+    "/api/gui/catalog",
   ])("permits released management route %s", async (path) => {
     signedIn();
     const middleware = await loadMiddleware();
@@ -1434,13 +1404,30 @@ describe("middleware for a bearer token (RFC #259 § 2)", () => {
     },
   );
 
-  it("answers the agent listing with the release's 404 until it is released, for an agent client too", async () => {
+  // The agent listing is released with the CLI (#300), whose `mgm mcp`
+  // reads it. Middleware lets an agent client on to it; the route refuses
+  // anyone else (src/app/api/gui/__tests__/agent-client.test.ts).
+  it("lets an agent client on to the agent listing", async () => {
     const middleware = await loadMiddleware();
-    expect((await middleware(bearerRequest("/api/gui/agent/places", AGENT))).status).toBe(404);
+    const res = await middleware(bearerRequest("/api/gui/agent/places", AGENT));
+    expect(res.status).toBe(200);
+    expectMarked(res, AGENT);
+  });
+
+  // The catalog is released with the CLI (#300). Middleware lets an agent
+  // client on to it; the route refuses `entity=` and asks the assistant gate
+  // itself (src/app/api/gui/__tests__/agent-client.test.ts).
+  it.each(["/api/gui/catalog", "/api/gui/catalog?entity=microgrid:grid-1"])("lets an agent client on to the catalog (%s)", async (pathname) => {
+    const middleware = await loadMiddleware();
+    const res = await middleware(bearerRequest(pathname, AGENT));
+    expect(res.status).toBe(200);
+    expectMarked(res, AGENT);
   });
 
   it.each([
     ["POST", "/api/gui/view"],
+    ["POST", "/api/gui/catalog"],
+    ["GET", "/api/gui/manifest"],
     ["POST", "/api/gui/prepare"],
     ["GET", "/api/gui/search"],
     ["POST", "/api/gui/signals"],
@@ -1501,35 +1488,12 @@ describe("middleware for a bearer token (RFC #259 § 2)", () => {
   });
 
   // The sign-in routes for clients that are not a browser (#271), as they
-  // will meet a bearer token once released (the doMock is redundant, not
-  // wrong, once released-routes.ts lists them). Middleware answers first;
-  // the approvals route's own refusal of any Authorization header and of a
-  // client's token in the cookie stays as a second fence
+  // meet a bearer token. Middleware answers first; the approvals route's own
+  // refusal of any Authorization header and of a client's token in the
+  // cookie stays as a second fence
   // (src/app/api/auth/oauth/approvals/__tests__/route.test.ts).
-  describe("on the sign-in routes for other clients (#271), once released", () => {
-    const SIGN_IN_ROUTES = new Set([
-      "/oauth/consent",
-      "/oauth/code",
-      "/api/auth/oauth/approvals",
-      "/api/auth/discovery",
-      "/api/auth/logout",
-    ]);
+  describe("on the sign-in routes for other clients (#271)", () => {
     const APPROVALS = "/api/auth/oauth/approvals";
-
-    beforeEach(() => {
-      vi.doMock("@/lib/mgm/released-routes", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/lib/mgm/released-routes")>();
-        return {
-          ...actual,
-          isReleasedRoute: (pathname: string) =>
-            SIGN_IN_ROUTES.has(pathname) || actual.isReleasedRoute(pathname),
-        };
-      });
-    });
-
-    afterEach(() => {
-      vi.doUnmock("@/lib/mgm/released-routes");
-    });
 
     it("refuses an agent client's approval before the route runs", async () => {
       const middleware = await loadMiddleware();

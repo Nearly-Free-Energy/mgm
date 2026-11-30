@@ -508,9 +508,9 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   provides: ["investigations"],
   // Its tables arrive with migration 20261126190000 (#133 A2-8) and its
   // composers, composeOperations and composeOperationsReader
-  // (src/lib/operations/compose.ts), with A2-11 and A2-13. Its two write
-  // routes, start and cancel (POST, under this prefix), are the actions of
-  // its views (src/lib/operations/surface.ts).
+  // (src/lib/operations/compose.ts), with A2-11 and A2-13. Its three write
+  // routes, start, cancel and continue (POST, under this prefix), are the
+  // actions of its views (src/lib/operations/surface.ts).
   routes: ["/api/microgrids/[id]/investigations"],
   // Both pages are served by a view. The second's `operationId` is the
   // plugin's own kind, resolved through the `organizationOf` it contributes

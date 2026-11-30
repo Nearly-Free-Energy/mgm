@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build MGM's deployment asset: Vercel's prebuilt build output for one commit,
-# packed as a .tar.gz with a SHA-256 checksum file, and the third-party notices
-# for it, published beside it.
+# packed as a .tar.gz with a SHA-256 checksum file, the command line's archive
+# (mgm-cli-<version>.tgz, cli_archive.py) from the same commit with its own,
+# and the third-party notices for both, published beside them.
 #
 #   build-deploy-asset.sh --version <vX.Y.Z> --out <dir> [--ref <commit>]
 #                         [--preview] [--allow-foreign-platform]
@@ -38,6 +39,11 @@ readonly EXIT_PACKAGE=5
 # `vercel build` loads the framework builder (@vercel/next) from that tree; the
 # build info and the release notes record both versions. Change it
 # deliberately (docs/releasing.md, "Maintaining the release path").
+#
+# VERSION_RE is a release version. The same pattern is in cli_archive.py
+# (VERSION_RE) and in .github/workflows/release.yml (`re=` in "Choose the
+# version and commit"); scripts/tests/test_cli_archive.py fails while the
+# three differ.
 readonly VERSION_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'
 
 usage() {
@@ -54,9 +60,13 @@ usage() {
     "  mgm-vercel-output-<version>.build-info.json    commit, target, both files'" \
     "                                                 digests, and the tool and" \
     "                                                 runtime versions" \
+    "  mgm-cli-<version>.tgz                          the mgm command line, for" \
+    "                                                 npm install -g" \
+    "  mgm-cli-<version>.tgz.sha256                   its SHA-256" \
     "  mgm-third-party-notices-<version>.txt          each third-party package in" \
-    "                                                 the asset, with its licence" \
-    "                                                 and notice texts" \
+    "                                                 the asset and the command" \
+    "                                                 line, with its licence and" \
+    "                                                 notice texts" \
     "  mgm-third-party-notices-<version>.txt.sha256   its SHA-256" \
     "" \
     "  --version V              Release version, for example v0.0.1." \
@@ -89,8 +99,10 @@ usage() {
     "     credentials, the host is not Linux x86-64, an output file exists, the" \
     "     commit, a required program or the Vercel CLI's lockfile is missing, or" \
     "     Node.js is not the .nvmrc version" \
-    "  4  installing, building, or checking the build output failed, or a" \
-    "     package in it could not be identified for the notices" \
+    "  4  installing, building, or checking the build output failed, the" \
+    "     command line's archive failed its checks (a dependency, a native" \
+    "     module, a version not the release's, or an offline install that" \
+    "     failed), or a package could not be identified for the notices" \
     "  5  packing, writing the notices, checksumming, or moving the files into" \
     "     DIR failed" \
     "" \
@@ -258,6 +270,7 @@ else
 fi
 name="mgm-vercel-output-$variant"
 notices_name="mgm-third-party-notices-$variant.txt"
+cli_name="mgm-cli-$variant.tgz"
 
 mkdir -p -- "$out_dir" || die "$EXIT_PRECONDITION" "cannot create $out_dir"
 out_dir=$(cd -- "$out_dir" && pwd -P)
@@ -266,7 +279,9 @@ checksum="$asset.sha256"
 info="$out_dir/$name.build-info.json"
 notices="$out_dir/$notices_name"
 notices_checksum="$notices.sha256"
-for file in "$asset" "$checksum" "$info" "$notices" "$notices_checksum"; do
+cli_archive="$out_dir/$cli_name"
+cli_checksum="$cli_archive.sha256"
+for file in "$asset" "$checksum" "$info" "$notices" "$notices_checksum" "$cli_archive" "$cli_checksum"; do
   if [[ -e $file || -L $file ]]; then
     die "$EXIT_PRECONDITION" "$file already exists; an asset is never replaced." \
       "Use a new version, or remove the old files if they were never published."
@@ -388,18 +403,40 @@ sha=$(sha256_of "$work/$name.tar.gz") || die "$EXIT_PACKAGE" "computing the SHA-
 [[ $sha == "$packed_sha" ]] || die "$EXIT_PACKAGE" "the archive's SHA-256 does not match the packer's"
 printf '%s  %s\n' "$sha" "$name.tar.gz" >"$work/$name.tar.gz.sha256"
 
+# The command line, from the same exported tree: cli_archive.py compiles it
+# with the TypeScript npm ci installed above, refuses a dependency, a native
+# module or a version other than the release's, installs the archive with the
+# registry out of reach to run `mgm --version`, and records the archive in the
+# build info.
+note "building the command line's archive"
+status=0
+cli_sha=$(clean_env python3 -I "$script_dir/cli_archive.py" "$work/src" "$work/$cli_name" \
+  --version "$version" --mtime "$(git -C "$repo" log -1 --format=%ct "$commit")" \
+  --info "$work/$name.build-info.json") || status=$?
+case $status in
+  0) ;;
+  4) die "$EXIT_BUILD" "the command line's archive failed the checks above" ;;
+  *) die "$EXIT_PACKAGE" "building the command line's archive failed" ;;
+esac
+# An independent SHA-256 of the archive, compared with the packer's and with
+# the .sha256 file it wrote.
+cli_check=$(sha256_of "$work/$cli_name") || die "$EXIT_PACKAGE" "computing the command line archive's SHA-256 failed"
+[[ $cli_check == "$cli_sha" && $(<"$work/$cli_name.sha256") == "$cli_sha  $cli_name" ]] \
+  || die "$EXIT_PACKAGE" "the command line archive's SHA-256 does not match the packer's"
+
 # The notices go beside the asset, not into the output, which deploys as
 # Vercel built it. The build directory supplies what the output leaves out:
 # the packages' licence files and the source maps of the bundled code. The
-# writer adds the notices' name and SHA-256 to the build info.
+# same file lists the packages in the command line's archive. The writer adds
+# the notices' name and SHA-256 to the build info.
 note "writing the third-party notices"
 status=0
 notices_sha=$(python3 -I "$script_dir/third_party_notices.py" "$work/src/.vercel/output" "$work/$notices_name" \
   --project "$work/src" --asset "$name.tar.gz" --version "$version" --commit "$commit" \
-  --info "$work/$name.build-info.json") || status=$?
+  --info "$work/$name.build-info.json" --cli-archive "$work/$cli_name") || status=$?
 case $status in
   0) ;;
-  4) die "$EXIT_BUILD" "a package in the build output could not be identified for the notices" ;;
+  4) die "$EXIT_BUILD" "a package in the build output or the command line's archive could not be identified for the notices" ;;
   *) die "$EXIT_PACKAGE" "writing the third-party notices failed" ;;
 esac
 notices_check=$(sha256_of "$work/$notices_name") || die "$EXIT_PACKAGE" "computing the notices' SHA-256 failed"
@@ -412,8 +449,12 @@ mv -- "$work/$name.tar.gz.sha256" "$checksum" || die "$EXIT_PACKAGE" "moving the
 mv -- "$work/$notices_name" "$notices" || die "$EXIT_PACKAGE" "moving the notices into $out_dir failed"
 mv -- "$work/$notices_name.sha256" "$notices_checksum" \
   || die "$EXIT_PACKAGE" "moving the notices' checksum into $out_dir failed"
+mv -- "$work/$cli_name" "$cli_archive" || die "$EXIT_PACKAGE" "moving the command line's archive into $out_dir failed"
+mv -- "$work/$cli_name.sha256" "$cli_checksum" \
+  || die "$EXIT_PACKAGE" "moving the command line archive's checksum into $out_dir failed"
 
 note "asset:   $asset"
+note "cli:     $cli_archive"
 note "notices: $notices"
 note "sha256:  $sha"
 note "commit:  $commit ($target target, Vercel CLI $cli_version)"
