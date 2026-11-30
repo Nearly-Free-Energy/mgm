@@ -11,6 +11,9 @@
  *   src/app/api/gui with the methods it exports;
  * - its references resolve, its path parameters match its paths, and the
  *   gate's codes it names on an action route agree with UNGATED_WRITES;
+ * - every write it describes names middleware's cross_site_request at 403,
+ *   as middleware answers it on every write route not in
+ *   OWN_PAGES_EXEMPT_WRITES, and no read names it;
  * - generating it is deterministic, whatever order the registry holds
  *   things in.
  * The self-tests feed the generator actions the registry does not hold yet:
@@ -26,6 +29,7 @@ import type { ActionDef } from "@/lib/gui/surface";
 import { MGM_BUNDLED_PLUGINS } from "@/lib/plugins/bundled";
 import { getMgmRuntime, resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import { UNGATED_WRITES, apiRouteFiles, exemptionKey, handlerSources } from "@/lib/runtime/__tests__/route-rules";
+import { CROSS_SITE_REFUSAL, OWN_PAGES_EXEMPT_WRITES } from "@/lib/security/cross-site";
 import { describeAction } from "../catalog";
 import { HOST_CODES, PREPARE_AGAIN, listedCodes } from "../error-codes";
 import {
@@ -201,6 +205,21 @@ describe("the OpenAPI document", () => {
     }
   });
 
+  it("names middleware's cross_site_request at 403 on every write it describes, none of them exempt, and on no read", () => {
+    let writes = 0;
+    for (const { path: p, method, op } of operations(doc)) {
+      const at = `${method.toUpperCase()} ${p}`;
+      const named = ((op.responses["403"]?.["x-mgm-codes"] as string[] | undefined) ?? []).includes(CROSS_SITE_REFUSAL.code);
+      expect(named, at).toBe(method !== "get");
+      if (method === "get") continue;
+      writes += 1;
+      const route = (op["x-mgm-actions"]?.[0]?.path as string | undefined) ?? p;
+      expect(Object.hasOwn(OWN_PAGES_EXEMPT_WRITES, exemptionKey(method.toUpperCase(), route)), at).toBe(false);
+      expect(JSON.stringify(op.responses["403"].content), at).toContain("CrossSiteRefusal");
+    }
+    expect(writes).toBeGreaterThan(1);
+  });
+
   it("names only listed codes on the host's routes, and every host code a route answers", () => {
     const plugins = MGM_BUNDLED_PLUGINS.filter((p) => !p.core).map((p) => p.name);
     const listed = new Set(listedCodes(plugins.flatMap((p) => [[p, "disabled"] as const, [p, "unavailable"] as const]), []).map((c) => c.code));
@@ -304,14 +323,20 @@ describe("openApiDocument, on actions the registry does not hold yet", () => {
       "x-mgm-codes": [],
       "x-mgm-codes-complete": false,
     });
+    // Middleware's 403 for a write, beside any 403 of the route's own.
+    expect(op.responses["403"]).toMatchObject({
+      content: { "application/json": { schema: { anyOf: [{ $ref: "#/components/schemas/ActionRefusal" }, { $ref: "#/components/schemas/CrossSiteRefusal" }] } } },
+      "x-mgm-codes": ["cross_site_request"],
+      "x-mgm-codes-complete": false,
+    });
     // A JSON object lists integer-like keys first, whatever the order they were added in.
-    expect(Object.keys(op.responses)).toEqual(["400", "401", "409", "503", "2XX", "default"]);
+    expect(Object.keys(op.responses)).toEqual(["400", "401", "403", "409", "503", "2XX", "default"]);
   });
 
   it("names no gate code on a route its actions are sent to while their plugin is off", () => {
     const doc = generate(action("payments.zz", { whilePluginOff: "enabled" }, "payments"));
     const op = operationOf(doc, "/api/billing-line-items/{lineItemId}/usage");
-    expect(codesOf(op)).toEqual(["invalid_body"]);
+    expect(codesOf(op)).toEqual(["invalid_body", "cross_site_request"]);
     expect((doc["x-mgm-error-codes"] as Obj[]).map((c) => c.code)).not.toContain("payments_disabled");
     expect(op.tags).toEqual(["payments"]);
   });
