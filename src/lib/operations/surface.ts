@@ -1,0 +1,127 @@
+import "server-only";
+
+/**
+ * What the operations plugin contributes to GUIs (src/lib/gui/surface.ts), its
+ * first consumer (#133 A2-13; ADR-007 decisions 2 and 9): a microgrid's
+ * investigations as the `operations.investigations` view, one stored
+ * investigation as the `operations.investigation` view, the two actions that
+ * write (`operations.start-investigation`, `operations.cancel-investigation`)
+ * and the plugin's own entity kind, `operations.operation`, so a path can name
+ * an investigation and the host resolves it to its organization through
+ * `operationOrganization` (./surface/investigation.ts).
+ *
+ * Both views are read through `composeOperationsReader`, which asks no plugin
+ * gate, so a stored investigation stays readable while the plugin is off
+ * (docs/investigation-evidence.md § 10); the host shows the gate's notice and
+ * disables both actions then. Both are read only, from the database, and
+ * show what is stored: no metering source is asked to load them.
+ *
+ * Neither view is marked `agent: "read"`: no model reads an investigation
+ * until the pull request that lists the investigation view in
+ * src/lib/gui/assistant-reads.ts does (A3, ADR-007 decision 9), which pins
+ * the keys written out in ./surface/investigation-model.ts and decides
+ * whether the view keeps the unreadable-record and unreadable-result lines.
+ *
+ * The list is attached to the microgrid as a tab. A plugin that is off is
+ * left out of an entity's tabs, and this one is off for every organization
+ * until a manager turns it on, so no tab shows before then. There is no
+ * navigation entry: the tab and the links between the two views reach both.
+ *
+ * Its actions are its two write routes (RFC #259 § 3), both `humanOnly`, and
+ * `targeted: false`: another plugin's view of a microgrid is no place to
+ * start one, and the start form begins at the day the list's loader
+ * supplies as prefill.
+ *
+ * `repeat`: starting is "unsafe". The create function takes no request key
+ * (evidence E4), so a second identical send makes a second running
+ * investigation, which the database bounds at 10 per microgrid
+ * (`operation_running_limit`); a key on the route would make it "keyed" (no
+ * route takes one yet, #259). Cancelling is "safe": the second send is
+ * refused (409 `operation_not_running`) and writes nothing, as
+ * src/lib/gui/__tests__/repeat/operations.ts sends it to show.
+ */
+import type { Contribution } from "@/lib/gui/surface";
+import { OPERATION_ENTITY_KIND, OPERATIONS_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import {
+  CANCEL_INVESTIGATION_BODY_VERSION,
+  CancelInvestigationBody,
+  START_INVESTIGATION_BODY_VERSION,
+  StartInvestigationBody,
+} from "./schemas";
+import { INVESTIGATION_EXAMPLES } from "./surface/investigation-examples";
+import { loadInvestigation, operationOrganization } from "./surface/investigation";
+import { INVESTIGATION_KEYS } from "./surface/investigation-model";
+import { INVESTIGATIONS_EXAMPLES } from "./surface/investigations-examples";
+import { loadInvestigations } from "./surface/investigations";
+import { INVESTIGATIONS_KEYS } from "./surface/investigations-model";
+import {
+  CANCEL_INVESTIGATION_ACTION,
+  INVESTIGATION_VIEW,
+  INVESTIGATIONS_VIEW,
+  START_INVESTIGATION_ACTION,
+} from "./surface/names";
+
+export const OPERATIONS_SURFACE: Contribution = {
+  plugin: OPERATIONS_PLUGIN_NAME,
+  views: [
+    {
+      id: INVESTIGATIONS_VIEW,
+      kind: "collection",
+      path: "/microgrids/[id]/investigations",
+      params: { id: "microgrid" },
+      entity: "id",
+      // After Operations (metering.site-day, order 10), the other tab of a microgrid.
+      attach: { to: "microgrid", order: 90, hint: "tab" },
+      cost: "db",
+      declares: { keys: INVESTIGATIONS_KEYS },
+      examples: INVESTIGATIONS_EXAMPLES,
+      load: loadInvestigations,
+    },
+    {
+      id: INVESTIGATION_VIEW,
+      kind: "record",
+      path: "/microgrids/[id]/investigations/[operationId]",
+      params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
+      entity: "operationId",
+      cost: "db",
+      declares: { keys: INVESTIGATION_KEYS },
+      examples: INVESTIGATION_EXAMPLES,
+      load: loadInvestigation,
+    },
+  ],
+  actions: [
+    // No confirmation: the form is the day, which the route checks has ended,
+    // and starting writes only a new investigation, which Cancel ends.
+    {
+      ...START_INVESTIGATION_ACTION,
+      target: "microgrid",
+      input: StartInvestigationBody,
+      inputVersion: START_INVESTIGATION_BODY_VERSION,
+      method: "POST",
+      path: "/api/microgrids/[id]/investigations",
+      bind: { path: { id: "microgrid" } },
+      risk: "write",
+      confirm: "none",
+      humanOnly: true,
+      repeat: "unsafe",
+      targeted: false,
+    },
+    // One confirmation: cancelling ends the investigation for good, and its
+    // day needs a new one. Not destructive: what was captured is kept.
+    {
+      ...CANCEL_INVESTIGATION_ACTION,
+      target: OPERATION_ENTITY_KIND,
+      input: CancelInvestigationBody,
+      inputVersion: CANCEL_INVESTIGATION_BODY_VERSION,
+      method: "POST",
+      path: "/api/microgrids/[id]/investigations/[operationId]/cancel",
+      bind: { path: { id: "microgrid", operationId: OPERATION_ENTITY_KIND } },
+      risk: "write",
+      confirm: "confirm",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+    },
+  ],
+  entities: [{ kind: OPERATION_ENTITY_KIND, organizationOf: operationOrganization }],
+};

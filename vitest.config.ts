@@ -79,6 +79,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/operation_capture.test.ts",
             "src/lib/supabase/__tests__/operation_result.test.ts",
             "src/lib/operations/__tests__/operations.db.test.ts",
+            "src/lib/operations/__tests__/start.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             // Component tests of the interface kit and host run in the
             // "gui" project below, in jsdom. Without this line each would
@@ -165,6 +166,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/operation_capture.test.ts",
             "src/lib/supabase/__tests__/operation_result.test.ts",
             "src/lib/operations/__tests__/operations.db.test.ts",
+            "src/lib/operations/__tests__/start.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "packages/mgm-cli/src/__tests__/cli.db.test.ts",
             "src/app/api/users/[id]/resend-invite/__tests__/rls-route.test.ts",
@@ -175,6 +177,7 @@ export default defineConfig({
             "src/app/api/gui/view/__tests__/periods.db.test.ts",
             "src/app/api/gui/view/__tests__/period-review.db.test.ts",
             "src/app/api/gui/view/__tests__/period-history.db.test.ts",
+            "src/app/api/gui/view/__tests__/investigations.db.test.ts",
             "src/app/api/gui/view/__tests__/close-checklist.db.test.ts",
             "src/app/api/gui/view/__tests__/send-queue.db.test.ts",
             "src/app/api/gui/view/__tests__/bill-attempts.db.test.ts",
@@ -224,6 +227,7 @@ export default defineConfig({
             "src/app/api/gui/view/__tests__/periods.db.test.ts",
             "src/app/api/gui/view/__tests__/period-review.db.test.ts",
             "src/app/api/gui/view/__tests__/period-history.db.test.ts",
+            "src/app/api/gui/view/__tests__/investigations.db.test.ts",
             "src/app/api/gui/view/__tests__/close-checklist.db.test.ts",
             "src/app/api/gui/view/__tests__/send-queue.db.test.ts",
             "src/app/api/gui/view/__tests__/bill-attempts.db.test.ts",

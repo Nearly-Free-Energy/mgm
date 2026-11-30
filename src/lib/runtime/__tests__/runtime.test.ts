@@ -82,6 +82,7 @@ describe("MGM root runtime", () => {
       "billing-surface",
       "payments-surface",
       "tenant-app-surface",
+      "operations-surface",
       "metering-providers",
       "openems-metering",
       "fixture-metering",
@@ -111,6 +112,8 @@ describe("MGM root runtime", () => {
       "tenant-app tenant.home",
       "tenant-app tenant.usage-month",
       "tenant-app tenant.usage-day",
+      "operations operations.investigations",
+      "operations operations.investigation",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",

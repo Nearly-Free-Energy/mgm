@@ -84,6 +84,7 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   metering: "@/lib/metering/schemas",
   billing: "@/lib/billing/schemas",
   payments: "@/lib/payments/schemas",
+  operations: "@/lib/operations/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -100,6 +101,7 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   billing: "@/lib/billing/surface",
   payments: "@/lib/payments/surface",
   "tenant-app": "@/lib/tenant-app/surface",
+  operations: "@/lib/operations/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */
@@ -134,9 +136,11 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   MeteringCapabilityContract: ["getAssignmentHistory", "getConsumption", "getSiteDay", "getSiteDays"],
   // The metering.edge-status watcher's cached backend read (ADR-006 decision 9), handed out only for a composition.
   MeteringEdgeStatusCapabilityContract: ["getEdgeStatuses"],
-  // No contribution reads the operations capability yet. A2-13's investigation view will list the read steps its loader
-  // calls here (getInvestigation, listInvestigations), after deciding whether it reads while the plugin is off.
-  OperationsCapabilityContract: [],
+  // The investigation views' loaders read stored investigations through composeOperationsReader, which asks no plugin
+  // gate and hands out these two members alone (OperationsReaderContract), so they run while the plugin is off
+  // (evidence § 10). No other member is listed: a loader, prepare or available() step that creates, captures, writes a
+  // result or cancels is refused here, whatever composer it holds.
+  OperationsCapabilityContract: ["getInvestigation", "listInvestigations"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

@@ -52,6 +52,7 @@ import { COMMUNITY_MANAGEMENT_CASES } from "./repeat/community-management";
 import { ORGANIZATION_DIRECTORY_CASES } from "./repeat/organization-directory";
 import { absentIgnores, handlerFor, send, snapshot, without, type CaseModule, type Fixture } from "./repeat/harness";
 import { METERING_CASES } from "./repeat/metering";
+import { OPERATIONS_CASES } from "./repeat/operations";
 import { PAYMENTS_CASES } from "./repeat/payments";
 
 /** One module per plugin with "safe" actions. A plugin's first "safe" action adds its module here. */
@@ -61,6 +62,7 @@ const MODULES: Partial<Record<MgmPluginName, CaseModule>> = {
   billing: BILLING_CASES,
   payments: PAYMENTS_CASES,
   metering: METERING_CASES,
+  operations: OPERATIONS_CASES,
 };
 
 const modules = Object.entries(MODULES) as [MgmPluginName, CaseModule][];

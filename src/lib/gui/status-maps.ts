@@ -182,6 +182,43 @@ export const STATUS_MAPS = {
     warn:     { label: "Needs attention", tone: "warning", dot: true },
     info:     { label: "For information", tone: "neutral"            },
   },
+  // An investigation's status (operations.investigations, operations.investigation):
+  // the four values of `operation_status`. Running asks a person to finish
+  // or cancel it, so it carries a dot, as a draft billing period does; a
+  // failure carries one too, since each asks someone to look. Cancelled is a
+  // choice, so it is neutral.
+  investigationStatus: {
+    running:   { label: "Running",   tone: "warning", dot: true },
+    completed: { label: "Completed", tone: "success", dot: true },
+    failed:    { label: "Failed",    tone: "danger",  dot: true },
+    cancelled: { label: "Cancelled", tone: "neutral"            },
+  },
+  // Why a failed investigation ended: the codes of `operation_failure_code`
+  // (evidence § 6). Codes that mean the day could not be kept or read are
+  // warnings the person may fix by starting again; a refusal of the person is
+  // a danger, and an expiry is only a record.
+  investigationFailure: {
+    access_refused:       { label: "Access refused",          tone: "danger"  },
+    evidence_too_large:   { label: "Readings too large",      tone: "warning" },
+    evidence_budget_full: { label: "Evidence allowance full", tone: "warning" },
+    no_successful_read:   { label: "No successful read",      tone: "warning" },
+    window_changed:       { label: "Time zone changed",       tone: "warning" },
+    expired:              { label: "Expired",                 tone: "neutral" },
+  },
+  // What a completed investigation's result says (`site-day-result/1`
+  // outcome, evidence § 5): an answer is good news, an answer that cannot
+  // settle everything needs a look, and an escalation asks a person to act.
+  investigationOutcome: {
+    answered:         { label: "Answered",         tone: "success"            },
+    evidence_limited: { label: "Evidence limited", tone: "warning"            },
+    escalation:       { label: "Escalation",       tone: "danger",  dot: true },
+  },
+  // A stored evidence record's outcome (`operation_evidence_outcome`): the
+  // read that settles a day, or a refusal kept as the record of why not.
+  evidenceOutcome: {
+    read:    { label: "Read",    tone: "success" },
+    refused: { label: "Refused", tone: "warning" },
+  },
   // Operations day tile statuses: a grid cut, the battery at its discharge
   // floor, houses without power.
   siteDay: {

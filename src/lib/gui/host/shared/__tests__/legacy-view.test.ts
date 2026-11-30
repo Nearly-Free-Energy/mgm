@@ -4,7 +4,7 @@ import { COMMUNITY_MANAGEMENT_SURFACE } from "@/lib/community-management/surface
 import { METERING_SURFACE } from "@/lib/metering/surface";
 import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
 import { PAYMENTS_SURFACE } from "@/lib/payments/surface";
-import { MGM_BUNDLED_PLUGINS, type BundledPlugin, type CoreEntityKind } from "@/lib/plugins/bundled";
+import { MGM_BUNDLED_PLUGINS, type BundledPlugin } from "@/lib/plugins/bundled";
 import type { Id, Manifest } from "../../../contract";
 import { buildManifestModel, buildTenantManifestModel, type ManifestInput } from "../manifest-model";
 import { contributedView, entityFromPath, legacyView, resolveLegacyView, unloadedView } from "../legacy-view";
@@ -51,7 +51,8 @@ function manifest(superAdmin = true): Manifest {
 }
 
 const MANIFEST = manifest();
-const ID_OF: Partial<Record<CoreEntityKind, string>> = { organization: ORG, community: COMMUNITY, microgrid: MICROGRID };
+// By any catalog kind: a plugin's own kind has no fixture id.
+const ID_OF: Partial<Record<string, string>> = { organization: ORG, community: COMMUNITY, microgrid: MICROGRID };
 const ALL_PAGES = MGM_BUNDLED_PLUGINS.flatMap((p) => p.pages);
 /** The pages served outside the contract, the only ones legacyView describes. */
 const PAGES = ALL_PAGES.filter((p) => p.servedBy === undefined);
@@ -154,6 +155,10 @@ describe("legacyView on every catalog page", () => {
       "/my": ["tenant.home", null],
       "/my/usage": ["tenant.usage-month", null],
       "/my/usage/day": ["tenant.usage-day", null],
+      // Investigations: reached from the microgrid's tab and the links between the two, with no entry of
+      // their own, so they sit under the microgrid's.
+      "/microgrids/[id]/investigations": ["operations.investigations", "community.microgrids"],
+      "/microgrids/[id]/investigations/[operationId]": ["operations.investigation", "community.microgrids"],
     };
     const served = ALL_PAGES.filter((p) => p.servedBy === "view");
     expect(served.map((p) => p.path).sort()).toEqual(Object.keys(SERVED).sort());
