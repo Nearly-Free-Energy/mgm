@@ -1,16 +1,17 @@
 /**
- * What the host gives an agent client (RFC #259 § 2, ADR-007 decisions 4
- * and 5): the organization's catalog only, a view only when it is marked
- * `agent: "read"`, nothing to prepare, and each step behind the assistant
- * plugin's gate, which refuses every step while no assistant plugin is
- * bundled. The gate, the snapshot and the clients are fakes, as in
- * catalog.test.ts and view.test.ts. Each refusal is shown to come before
- * any read where the host can refuse without one.
+ * What the host gives an agent client (RFC #259 § 2 and D1, ADR-007
+ * decisions 4 and 5): the organization's catalog only, a view only through
+ * the assistant read interface (agent-read.test.ts), nothing to prepare,
+ * and each step behind the assistant plugin's gate. The gate, the snapshot
+ * and the clients are fakes, as in catalog.test.ts and view.test.ts. Each
+ * refusal is shown to come before any read where the host can refuse
+ * without one.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { MGM_BUNDLED_PLUGINS, type MgmPluginName } from "@/lib/plugins/bundled";
+import type { GateDecision } from "@/lib/runtime/gate";
 import type { ActionDef, ViewDef } from "../../../surface";
 import type { RegisteredAction, RegisteredView, SurfaceSnapshot } from "../surface-registry";
 
@@ -24,7 +25,7 @@ let snapshot: SurfaceSnapshot;
 const takeSnapshot = vi.fn(async () => snapshot);
 vi.mock("../snapshot", () => ({ surfaceSnapshot: () => takeSnapshot() }));
 
-import { ASSISTANT_NOT_INSTALLED, ASSISTANT_PLUGIN, assistantGate } from "../agent";
+import { ASSISTANT_PLUGIN, assistantGate } from "../agent";
 import { buildActionCatalog } from "../catalog";
 import { prepareAction } from "../prepare";
 import { dispatchView } from "../view";
@@ -93,9 +94,14 @@ function agentContext(roles = [managerOf(ORG_A)]) {
   return contextFor(roles, newClient, AGENT_CALLER);
 }
 
+const OFF: GateDecision = { ok: false, status: 409, code: "assistant_disabled", message: "The assistant is disabled for this organization." };
+/** Each plugin's decision; any plugin not named is on. */
+let gates: Map<string, GateDecision>;
+
 beforeEach(() => {
   clientsMade = 0;
-  checkGate.mockReset().mockResolvedValue({ ok: true, organizationId: ORG_A });
+  gates = new Map();
+  checkGate.mockReset().mockImplementation(async (_s: unknown, r: { plugin: string }) => gates.get(r.plugin) ?? { ok: true, organizationId: ORG_A });
   available.mockClear();
   takeSnapshot.mockClear();
   snapshot = {
@@ -122,11 +128,29 @@ describe("an agent client's catalog", () => {
     expect(clientsMade).toBe(0);
   });
 
-  it("asks the assistant plugin's gate for the organization, which refuses while none is installed, before any action's gate or available()", async () => {
-    const out = await buildActionCatalog(agentContext(), { org: ORG_A, preferred: null, entities: [] });
-    expect(out).toEqual(ASSISTANT_NOT_INSTALLED);
+  it("refuses a request that names no organization with 400, before anything is read, never choosing the first one", async () => {
+    const out = await buildActionCatalog(agentContext(), { org: null, preferred: ORG_A, entities: [] });
+    expect(out).toMatchObject({ ok: false, status: 400, code: "gui_bad_request" });
+    expect(takeSnapshot).not.toHaveBeenCalled();
     expect(checkGate).not.toHaveBeenCalled();
+    expect(clientsMade).toBe(0);
+  });
+
+  it("is refused while the assistant plugin is off for the organization, before any action's gate or available()", async () => {
+    gates.set(ASSISTANT_PLUGIN, OFF);
+    const out = await buildActionCatalog(agentContext(), { org: ORG_A, preferred: null, entities: [] });
+    expect(out).toEqual(OFF);
+    expect(checkGate.mock.calls.map(([, r]) => r.plugin)).toEqual([ASSISTANT_PLUGIN]);
     expect(available).not.toHaveBeenCalled();
+  });
+
+  it("gets the organization's catalog while the assistant is on, without asking any action's available()", async () => {
+    const out = await buildActionCatalog(agentContext(), { org: ORG_A, preferred: null, entities: [] });
+    expect(out).toMatchObject({ ok: true, value: { org: ORG_A, entities: [], actions: [{ id: "billing.create-period", availability: { unchecked: expect.arrayContaining(["state"]) } }] } });
+    expect(checkGate.mock.calls[0][1]).toMatchObject({ plugin: ASSISTANT_PLUGIN, target: { kind: "organization", id: ORG_A }, access: "write" });
+    expect(available).not.toHaveBeenCalled();
+    // Nothing in it names a tenant, an amount or a person.
+    expect(JSON.stringify(out)).not.toMatch(/tenant|UGX|@/i);
   });
 
   it("gives a person whose rows are all tenant rows a 404 rather than an empty catalog, reading nothing", async () => {
@@ -142,23 +166,27 @@ describe("an agent client's catalog", () => {
   });
 });
 
-describe("an agent client's views", () => {
+describe("an agent client's views, through dispatchView", () => {
+  const admitAll = () => true;
+
   it.each([
-    ["an unmarked view", "/billing?org=" + ORG_A, unmarked],
-    ["a tenant view", "/settings/profile", tenantView],
-    ["a marked installation view", `/microgrids/${MG}/setup/tenants`, installationView],
-  ] as const)("answers %s as a page that does not exist, before any read", async (_label, href, registered) => {
-    const out = await dispatchView(agentContext(), href);
+    ["a marked view, outside the read interface", `/organizations?org=${ORG_A}`, marked, undefined],
+    ["an unmarked view", "/billing?org=" + ORG_A, unmarked, admitAll],
+    ["a tenant view", "/settings/profile", tenantView, admitAll],
+    ["a marked installation view", `/microgrids/${MG}/setup/tenants`, installationView, admitAll],
+  ] as const)("answers %s as a page that does not exist, before any read", async (_label, href, registered, admit) => {
+    const out = await dispatchView(agentContext(), href, admit ? { admit } : {});
     expect(out).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
     expect(registered.def.load).not.toHaveBeenCalled();
     expect(clientsMade).toBe(0);
   });
 
   it("asks the assistant plugin's gate for a marked view's organization, before the view's own gate or loader", async () => {
-    const out = await dispatchView(agentContext(), `/organizations?org=${ORG_A}`);
-    expect(out).toEqual(ASSISTANT_NOT_INSTALLED);
+    gates.set(ASSISTANT_PLUGIN, OFF);
+    const out = await dispatchView(agentContext(), `/organizations?org=${ORG_A}`, { admit: admitAll });
+    expect(out).toEqual(OFF);
     expect(marked.def.load).not.toHaveBeenCalled();
-    expect(checkGate).not.toHaveBeenCalled();
+    expect(checkGate.mock.calls.map(([, r]) => r.plugin)).toEqual([ASSISTANT_PLUGIN]);
   });
 
   it("still loads an unmarked view for a browser session", async () => {
@@ -178,21 +206,11 @@ describe("an agent client and prepare", () => {
 });
 
 describe("the assistant plugin's gate", () => {
-  it("refuses every agent step while no assistant plugin is bundled", async () => {
-    expect(await assistantGate(agentContext(), ORG_A)).toEqual(ASSISTANT_NOT_INSTALLED);
-    expect(checkGate).not.toHaveBeenCalled();
-  });
-
-  // When this fails, an assistant plugin has been bundled and assistantGate
-  // now asks its gate (agent-gate.test.ts checks how). Before it lets an
-  // agent step through, settle what a marked view gives an agent client
-  // beyond its own model: its actions, the views attached to or embedded in
-  // it (ADR-007 decision 7; dispatchView in ../view.ts loads them for any
-  // caller today), and what its ASSISTANT_READS entry withholds or allows
-  // (`withhold.ext`, the kept `links`), which only readForAssistant applies
-  // (assistant-read.ts), not GET /api/gui/view. Then replace this test with
-  // ones for that.
-  it("is not yet bundled, so no agent step reaches a loader", () => {
-    expect(MGM_BUNDLED_PLUGINS.map((p) => p.name as string)).not.toContain(ASSISTANT_PLUGIN);
+  it("asks the bundled assistant plugin, off without a row (ADR-007 decision 5)", async () => {
+    expect(MGM_BUNDLED_PLUGINS.find((p) => p.name === ASSISTANT_PLUGIN)).toMatchObject({ core: false, defaultEnabled: false });
+    gates.set(ASSISTANT_PLUGIN, OFF);
+    expect(await assistantGate(agentContext(), ORG_A)).toEqual(OFF);
+    gates.delete(ASSISTANT_PLUGIN);
+    expect(await assistantGate(agentContext(), ORG_A)).toBeNull();
   });
 });

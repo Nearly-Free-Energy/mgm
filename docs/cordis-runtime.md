@@ -375,9 +375,13 @@ runs, after the release allowlist:
   client's outside its routes, count too. A browser session is never
   counted;
 - an agent client may call only `AGENT_ROUTES`
-  (`src/lib/runtime/agent-routes.ts`): `GET /api/gui/catalog` and
-  `GET /api/gui/view`. Every other request, whatever its method, public
-  paths included, is `403 agent_route_refused`.
+  (`src/lib/runtime/agent-routes.ts`): `GET /api/gui/catalog`,
+  `GET /api/gui/view`, `GET /api/gui/signals` and
+  `GET /api/gui/agent/places`. Every other request, whatever its method,
+  public paths included, is `403 agent_route_refused`. The catalog and the
+  agent listing are not released yet, so middleware answers them `404`
+  until the CLI ships. The manifest stays off the list: it carries the
+  person's email.
 
 An accepted bearer request goes on with `x-mgm-credential` set to the
 token's mark (`credentialMark` in `src/lib/runtime/credential.ts`): an
@@ -419,32 +423,57 @@ write the service role makes for the person passes
 client"). The GUI host's routes open their request
 with `openHostRequest` (`src/lib/gui/host/server/http.ts`), which puts it
 on the host context (`HostContext.caller`) and refuses an agent client
-(`403 gui_agent_refused`) on every route but the two that opt in. There an
+(`403 gui_agent_refused`) on every route but the four that opt in. There an
 agent client gets less (`src/lib/gui/host/server/agent.ts`):
 
-- the catalog gives it an organization's catalog only: any `entity=` is
-  refused, so no tenant, bill, payment, tenant access or person (`org.user`)
-  reaches it by id, and no action's `available()` is asked;
-- the view route gives it only an organization's view marked
-  `agent: "read"`, and answers any other view, tenant views included, as a
-  page that does not exist, before any read;
-- `prepareAction` refuses it, whatever route calls it;
-- each step first asks the assistant plugin's gate for the organization as
-  a write (ADR-007 decision 5, `assistantGate`). No `assistant` plugin is
-  bundled yet, so every agent step is refused (`409 assistant_disabled`);
-  `agent.test.ts` fails when one is bundled, so that what a marked view
-  gives an agent beyond its model (its actions, attached and embedded
-  views) is settled first.
+- **The assistant gate.** Each step about one organization first asks the
+  assistant plugin's gate for it, as a write (ADR-007 decision 5,
+  `assistantGate`), before any other gate, `available()`, loader or
+  watcher. The assistant plugin (`assistant`, RFC #259 D1) is non-core and
+  off until an organization's manager turns it on, so the step is refused
+  with `409 assistant_disabled` there. The switch holds at MGM's routes and
+  the bridge, not at the database: an agent token reads through the
+  database API what `mgm_agent` is granted, whatever the switch says. An
+  installation that wants no assistant at all removes the agent client from
+  `mgm_clients`.
+- The catalog gives it an organization's catalog only. It must name the
+  organization with `org` (`400` without it, so its first organization is
+  never chosen for it), and any `entity=` is refused, so no tenant, bill, payment, tenant access or person (`org.user`)
+  reaches it by id, and no action's `available()` is asked.
+- The view route and the signals route answer it only through the
+  assistant read interface (`agent-read.ts`, then `readForAssistant`, see
+  "Assistant reads" below). It must name the organization with `org`. It
+  gets an `AssistantView` or `AssistantSignals`, never the page's model:
+  only views and watchers listed on `ASSISTANT_READS` with `agentClient`,
+  with attached and embedded views it may not read withheld with a note,
+  each entry's withheld fields and links applied, and a model with a
+  tenant, billing-period or payment reference refused. `dispatchView`
+  refuses an agent client any view asked for outside that interface.
+- The agent listing, `GET /api/gui/agent/places` (`agent-places.ts`, only
+  for agent clients, `403 gui_agent_only` for anyone else), lists the
+  person's organizations where the assistant plugin is on. Each comes with
+  its communities, microgrids and edges by id and name, and the views (id
+  and path pattern) and watchers it may read there. An organization where
+  the assistant is off is left out. It carries no email, no user id and no
+  signal.
+- `prepareAction` refuses it, whatever route calls it.
 
-The host's own reads on these two routes run on the agent's client, whose
+The host's own reads on these routes run on the agent's client, whose
 token reaches the database as `mgm_agent` (`20261126160000`, CLAUDE.md):
 the person's role rows and the ids and names of their organizations, which
-the catalog and every organization view read before they ask the
-assistant's gate. The rows the host reads for a view's path (a
-community's, a microgrid's, an edge's, in `resolveSegments`) are not
-granted yet; they come with the first marked view whose path names one.
-`bearer-session.db.test.ts` sends a real agent token to the catalog and
-expects `409 assistant_disabled`.
+every agent step reads before it asks the assistant's gate, and, since
+`20261129100000`, the ids, names and parent ids of their communities,
+microgrids and edges in the organizations where the assistant plugin is
+on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
+each of the three tables asks the plugin for the row's organization, so a
+direct database read with the token finds no place where it is off. Other
+columns of those tables stay closed. A view's loader or a watcher reads under the role only
+what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
+the pull request that makes that true, with its grants and an agent-token
+test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
+connection watcher read columns the role is not granted.
+`bearer-session.db.test.ts` sends a real agent token to the catalog, the
+view route and the agent listing.
 
 A view whose `cost` is `vendor` calls an outside system on every load, so
 the host counts a client's loads of one again, per person and client, at a
@@ -584,7 +613,12 @@ confirmation with another name, or none typed, answers 428
 page and the tenants list send the name their dialogs ask for; no page
 deletes a microgrid, which only the GUI host's typed step does. Community management's access removal is a
 ceremony with nothing to tick or type, so its route has nothing in it to
-check.
+check. Billing's grid tariff delete
+(`DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]`) asks for the
+version's start date (`gridTariffLabel`) and answers 428
+`grid_tariff_delete_confirmation_required` or
+`grid_tariff_delete_name_mismatch`. The Rates page sends the date its
+dialog asks for.
 
 Metering's edge delete (`DELETE /api/edges/[id]`) does the same: a request
 with no body, an empty one or a body with no confirmation answers 428
@@ -773,6 +807,11 @@ see, a person whose rows are all tenant rows, a super admin and an account
 with no role row all resolve to nothing, so the host answers 404 for them.
 The user actions therefore do not reach super admins through the host; the
 Users page still does.
+Billing's `billing.grid-tariff`, a grid tariff version by id, resolves
+through `grid_tariffs`, then `microgrids`, then `communities`, with the
+caller's own client (`gridTariffOrganization`). A version the caller cannot
+see, or an id that is not a UUID, resolves to nothing, so the host answers
+404.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler
@@ -783,8 +822,12 @@ it; it writes nothing, since a `POST` that only reads, such as the OpenEMS
 connection test, is not an action; or it must refuse every caller but the
 person's own cookie session on one of MGM's pages, as the consent page's
 `POST /api/auth/oauth/approvals` does, while an action is offered to any
-signed-in caller, a client's bearer token included), or as not yet
-described, with the issue in `DESCRIBING_ISSUES` that will describe it.
+signed-in caller, a client's bearer token included); as a deployment tool,
+sent only by an account the deployment's own settings name and never by a
+role an organization grants, as `POST /api/billing-review/preview` is (the
+catalog does not offer one); or as not yet described, with the issue in
+`DESCRIBING_ISSUES` that will describe it. A permanent or deployment-tool
+entry says what would make it wrong ("Wrong once …").
 Unlike the gate rule (§ "The gate"), it covers core plugins. It finds
 handlers with the TypeScript AST and checks that the gate rule's handler
 finder sees each of them.
@@ -910,20 +953,20 @@ ADR-007 decisions 6 to 8) is the in-process read interface for an assistant in
 the operator's own session. It is a function on a `HostContext`, not a route or
 a Cordis service, and it opens no scope and never uses the service role.
 
-It is not the only way a marked view reaches a model once agent clients exist
-(#328, #329): `GET /api/gui/view` serves an agent caller any view marked
-`agent: "read"` through `dispatchView`, after the assistant plugin's gate, with
-no `admit` check and without a list entry's `withhold` or `links`, which
-`readForAssistant` applies. While no assistant plugin is bundled that gate
-refuses every agent step, so nothing is reachable; the pull request that
-bundles it must apply the entries on that path too, or serve marked views only
-through this interface (`agent.test.ts` pins it). If an agent route is ever
-added to a view's loader without the gate, revisit this.
+It is also how an agent client reads views and signals (RFC #259 D1):
+`GET /api/gui/view` and `GET /api/gui/signals` call it for one, after the
+assistant plugin's gate (`agent-read.ts`), and `dispatchView` refuses an agent
+client any view asked for without `admit`. For an agent client, only entries
+that set `agentClient` are listed. If an agent route is ever added that reads
+a view or watcher another way, revisit this.
 
 - A view is read by its page href through `dispatchView`, only when it is
   marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`
   and about an organization (no `scope`, or `scope: "organization"`).
-  Anything else is refused as `assistant_not_listed` before its loader runs.
+  Anything else is refused before its loader runs: as `assistant_not_listed`
+  in the person's own session, and for an agent client as `gui_not_found`,
+  the answer a path that names no view gets, so asking does not tell it
+  which paths name a view it may not read.
   `dispatchView`'s optional `admit` refuses it again, and turns a feed's
   embed of such a view into a fixed "Withheld from the assistant" value
   without loading it. Left out, `admit` admits every view, so pages are
@@ -968,8 +1011,8 @@ added to a view's loader without the gate, revisit this.
   loader runs (signals, before any watcher runs); an `org` that is not an
   organization id, as `gui_bad_request` (400).
 - The caller asks the assistant plugin's gate with `access: "write"`, for
-  the organization it passes as `org`, first (ADR-007 decision 5). Nothing
-  calls `readForAssistant` yet: rule 13 of
+  the organization it passes as `org`, first (ADR-007 decision 5). Its one
+  caller today is `agent-read.ts`: rule 13 of
   `gui-boundary.test.ts` lets only the files in its `ASSISTANT_READERS`
   import it, and keeps `dispatchView` and the signal collectors inside the
   host and its pages. The action catalog is not part of it.
@@ -1044,11 +1087,12 @@ composer's check, not the gate's.
 
 A missing `mgm_plugins` row means enabled, so existing organizations need no
 backfill, except for a plugin the catalog marks `defaultEnabled: false`, as
-it marks the tenant app and the operations plugin: that plugin is off for an
-organization until an operator turns it on there, so no organization's
-tenants get an app nobody switched on (RFC mgm#197 § 3), and no
+it marks the tenant app, the operations plugin and the assistant: that
+plugin is off for an organization until an operator turns it on there, so no
+organization's tenants get an app nobody switched on (RFC mgm#197 § 3), no
 organization's investigations share the installation-wide evidence budget
-without opting in (#133). `mgm_plugin_enabled_for_org` names those
+without opting in (#133), and no organization's data goes to an assistant's
+model provider without its choice (ADR-007 decision 5). `mgm_plugin_enabled_for_org` names those
 plugins in SQL, while Settings → Plugins reads `defaultEnabled`
 (`resolvePluginStatuses`, and `validatePluginToggle` for a plugin's
 dependents). `src/lib/plugins/__tests__/default-off-plugins.test.ts` reads

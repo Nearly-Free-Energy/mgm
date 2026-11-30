@@ -28,11 +28,13 @@
  * fails; a token whose claims were changed after signing is refused at
  * middleware; a request with both a session cookie and the token is refused; an
  * agent client's token is refused that route and, let on to the view route,
- * builds a client the route reads as that agent client and is refused by
- * the route's own agent check (404 for a view not marked for an
- * assistant); the same token at the catalog route reads the person's
- * organizations as `mgm_agent` and reaches the assistant's gate (409
- * `assistant_disabled`); a browser session's token is refused as a bearer;
+ * builds a client the route reads as that agent client; the same token at the view route, naming the organization,
+ * and at the catalog route reads the person's organizations as `mgm_agent`
+ * and reaches the assistant's gate (409 `assistant_disabled`); the agent
+ * listing lists no organization while the assistant is off, and the
+ * organization with its places, read as `mgm_agent`, once it is on, leaving
+ * out a second organization of the same person where it stays off, which the
+ * same token cannot read through the database API either; a browser session's token is refused as a bearer;
  * a live token with a mark set by hand, as on a route middleware skipped, is
  * refused by the route's createClient.
  *
@@ -71,7 +73,13 @@ const F = {
   org: "27200000-0000-4000-8000-000000000001",
   community: "27200000-0000-4000-8001-000000000001",
   microgrid: "27200000-0000-4000-8002-000000000001",
+  edge: "27200000-0000-4000-8003-000000000001",
   unit: "27200000-0000-4000-8005-000000000001",
+  /** A second organization the staff member manages, where the assistant stays off. */
+  offOrg: "27200000-0000-4000-8000-000000000002",
+  offCommunity: "27200000-0000-4000-8001-000000000002",
+  offMicrogrid: "27200000-0000-4000-8002-000000000002",
+  offEdge: "27200000-0000-4000-8003-000000000002",
 };
 const EMAIL = { staff: "bearer-session-staff@test.local", tenant: "bearer-session-tenant@test.local" };
 
@@ -205,12 +213,33 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
     // Keys the mark middleware passes on and the route checks (credentialMark).
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", await mintServiceRoleJwt());
     svc = await serviceClient();
-    await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    await cleanupTestData({ orgIds: [F.org, F.offOrg], userEmails: Object.values(EMAIL) });
 
     const inserts: [string, Record<string, unknown>[]][] = [
-      ["organizations", [{ id: F.org, name: "Bearer session org" }]],
-      ["communities", [{ id: F.community, org_id: F.org, name: "Bearer session community" }]],
-      ["microgrids", [{ id: F.microgrid, community_id: F.community, name: "Bearer session grid", currency: "UGX", timezone: "Africa/Kampala" }]],
+      ["organizations", [{ id: F.org, name: "Bearer session org" }, { id: F.offOrg, name: "Bearer session off org" }]],
+      [
+        "communities",
+        [
+          { id: F.community, org_id: F.org, name: "Bearer session community" },
+          { id: F.offCommunity, org_id: F.offOrg, name: "Bearer session off community" },
+        ],
+      ],
+      [
+        "microgrids",
+        [
+          { id: F.microgrid, community_id: F.community, name: "Bearer session grid", currency: "UGX", timezone: "Africa/Kampala" },
+          { id: F.offMicrogrid, community_id: F.offCommunity, name: "Bearer session off grid", currency: "UGX", timezone: "Africa/Kampala" },
+        ],
+      ],
+      // Listed by the agent listing, whose edges query embeds the edge's
+      // microgrid and community and filters on the community's org_id.
+      [
+        "edges",
+        [
+          { id: F.edge, microgrid_id: F.microgrid, name: "Bearer session edge", openems_edge_id: "bearer-session-edge0" },
+          { id: F.offEdge, microgrid_id: F.offMicrogrid, name: "Bearer session off edge", openems_edge_id: "bearer-session-edge1" },
+        ],
+      ],
       ["tenants", [{ id: F.unit, microgrid_id: F.microgrid, display_name: "Renter", unit_label: "A1", primary_phone: "+256700000272" }]],
       // Read back through row-level security, so the answer shows whose session read it.
       ["mgm_plugins", [{ org_id: F.org, plugin_name: "metering", enabled: false, version: "0.1.0" }]],
@@ -220,7 +249,12 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       if (error) throw new Error(`[fixture] ${table}: ${error.message}`);
     }
     const [staffUser, tenantUser] = await Promise.all([
-      createTestUser({ email: EMAIL.staff, role: "org_manager", scopeId: F.org }),
+      createTestUser({
+        email: EMAIL.staff,
+        role: "org_manager",
+        scopeId: F.org,
+        extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: F.offOrg }],
+      }),
       createTestUser({ email: EMAIL.tenant, role: "tenant", scopeId: F.unit }),
     ]);
     staff = await browserFor(staffUser.userId, EMAIL.staff);
@@ -252,7 +286,7 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       if (svc) await svc.from("mgm_clients").delete().eq("client_id", id);
       await admin("DELETE", `/admin/oauth/clients/${id}`);
     }
-    if (svc) await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    if (svc) await cleanupTestData({ orgIds: [F.org, F.offOrg], userEmails: Object.values(EMAIL) });
   }, 60_000);
 
   it("lets a staff member's operator token read their organization's plugins, under row-level security", async () => {
@@ -334,21 +368,92 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
     // The view route itself, on the same headers. openHostRequest checks the
     // session with getUser() on the agent's client and reads the person's
     // role rows on it, now as mgm_agent (#274), so the request reaches the
-    // route's own agent checks: no view is marked for an assistant yet
-    // (ASSISTANT_READS is empty), so the home view answers 404
-    // gui_not_found and no loader runs. The 409 assistant_disabled a marked
-    // view meets at the assistant gate is shown with a mark stood in
-    // (src/app/api/gui/__tests__/agent-client.test.ts); once a view is
-    // marked, this case can ask for it here too, with the grants for the
-    // rows its path names (a community's, a microgrid's or an edge's).
+    // route's own agent checks. An agent client names the organization; it
+    // gets 400 gui_bad_request without one. With it, the route reads the
+    // person's organizations as mgm_agent and asks the assistant's gate,
+    // which refuses: the assistant plugin is off for an organization without
+    // a row (20261129100000). No loader runs.
     const { GET } = await import("@/app/api/gui/view/route");
     const res2 = await GET(new NextRequest(viewUrl, { headers: headers! }));
-    expect(res2.status).toBe(404);
-    expect(await res2.json()).toMatchObject({ ok: false, code: "gui_not_found" });
-    expect(res2.headers.get("set-cookie")).toBeNull();
+    expect(res2.status).toBe(400);
+    expect(await res2.json()).toMatchObject({ ok: false, code: "gui_bad_request" });
+    const res3 = await GET(new NextRequest(`${viewUrl}&org=${F.org}`, { headers: headers! }));
+    expect(res3.status).toBe(409);
+    expect(await res3.json()).toMatchObject({ ok: false, code: "assistant_disabled" });
+    expect(res3.headers.get("set-cookie")).toBeNull();
   });
 
-  it("lets an agent client's token read the person's organizations at the catalog route, which the assistant's gate then refuses", async () => {
+  it("lists, for an agent client's token, only the organizations where the assistant is on, with their places read as mgm_agent", async () => {
+    const agentToken = (await signIn(staff, agentClientId)).access;
+    // Middleware answers 404 for the listing until it is released, so the
+    // route is called with the headers middleware passes on, as for the
+    // catalog below.
+    const headers = new Headers({ authorization: `Bearer ${agentToken}`, "x-mgm-credential": credentialMark(agentToken)! });
+    forwarded = headers;
+    const { GET } = await import("@/app/api/gui/agent/places/route");
+    const url = `${APP}/api/gui/agent/places`;
+
+    const off = await GET(new NextRequest(url, { headers }));
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ type: "agent-places", organizations: [] });
+
+    const { error } = await svc.from("mgm_plugins").insert({ org_id: F.org, plugin_name: "assistant", enabled: true, version: "0.1.0" });
+    expect(error).toBeNull();
+    try {
+      const on = await GET(new NextRequest(url, { headers }));
+      expect(on.status).toBe(200);
+      const body = await on.json();
+      expect(body).toEqual({
+        type: "agent-places",
+        organizations: [
+          {
+            id: F.org,
+            name: "Bearer session org",
+            communities: [
+              { id: F.community, name: "Bearer session community", microgrids: [{ id: F.microgrid, name: "Bearer session grid", edges: [{ id: F.edge, name: "Bearer session edge" }] }] },
+            ],
+            // No ASSISTANT_READS entry sets agentClient yet.
+            views: [],
+            watchers: [],
+            truncated: false,
+          },
+        ],
+      });
+      const text = JSON.stringify(body);
+      expect(text).not.toContain(EMAIL.staff);
+      expect(text).not.toContain(staff.userId);
+      // The organization where the assistant stays off is not named.
+      expect(text).not.toContain(F.offOrg);
+      expect(text).not.toContain("Bearer session off");
+
+      // The same token, at the database API directly, reads no place of that
+      // organization either: the RESTRICTIVE policies TO mgm_agent
+      // (20261129100000) hold without the route's filter. The person's
+      // browser token reads both.
+      const direct = (token: string) =>
+        createClient(LOCAL_SUPABASE_URL, testAnonKey()!, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: { headers: { Authorization: `Bearer ${token}` } },
+        });
+      const reads: [string, string, string, string][] = [
+        ["communities", "id, name, org_id", F.community, F.offCommunity],
+        ["microgrids", "id, name, community_id", F.microgrid, F.offMicrogrid],
+        ["edges", "id, name, microgrid_id", F.edge, F.offEdge],
+      ];
+      for (const [table, columns, on, offRow] of reads) {
+        const asAgent = await direct(agentToken).from(table).select(columns).in("id", [on, offRow]);
+        expect(asAgent.error, table).toBeNull();
+        expect((asAgent.data as unknown as { id: string }[]).map((r) => r.id), table).toEqual([on]);
+        const asBrowser = await direct(staff.browserToken).from(table).select("id").in("id", [on, offRow]);
+        expect(asBrowser.error, table).toBeNull();
+        expect((asBrowser.data as { id: string }[]).map((r) => r.id).sort(), table).toEqual([on, offRow].sort());
+      }
+    } finally {
+      await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", "assistant");
+    }
+  });
+
+  it("asks an agent client's catalog request for its organization, and the assistant's gate then refuses it", async () => {
     const agentToken = (await signIn(staff, agentClientId)).access;
     // Middleware answers 404 for the catalog until it is released (RFC #259
     // § 7), before it looks at the token, so the route is called directly
@@ -358,20 +463,21 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
     forwarded = headers;
     const url = `${APP}/api/gui/catalog`;
     const { GET } = await import("@/app/api/gui/catalog/route");
-    // Without entity=, the catalog picks the organization with
-    // visibleOrganizations, which reads organizations (id, name) on the
-    // agent's client as mgm_agent (20261126160000), and only then asks the
-    // assistant's gate. Without that grant the read fails and the answer is
-    // 503 gui_unavailable.
-    const res = await GET(new NextRequest(url, { headers }));
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ ok: false, code: "assistant_disabled" });
-    expect(res.headers.get("set-cookie")).toBeNull();
+    // An agent client names its organization with org (AGENT_NO_ORG in
+    // catalog.ts): without it the catalog answers 400 before it reads
+    // anything or asks a gate, so no organization is chosen for it.
+    const bare = await GET(new NextRequest(url, { headers }));
+    expect(bare.status).toBe(400);
+    expect(await bare.json()).toMatchObject({ ok: false, code: "gui_bad_request" });
+    expect(bare.headers.get("set-cookie")).toBeNull();
 
-    // Asked for this organization by id, the same: it is one the person reaches.
+    // Asked for an organization the person reaches, the catalog reads it on
+    // the agent's client as mgm_agent (20261126160000) and then asks the
+    // assistant's gate, which refuses while the plugin is off there.
     const named = await GET(new NextRequest(`${url}?org=${F.org}`, { headers }));
     expect(named.status).toBe(409);
-    expect(await named.json()).toMatchObject({ code: "assistant_disabled" });
+    expect(await named.json()).toMatchObject({ ok: false, code: "assistant_disabled" });
+    expect(named.headers.get("set-cookie")).toBeNull();
   });
 
   it("refuses, at middleware, a token whose claims were changed after Supabase Auth signed it", async () => {

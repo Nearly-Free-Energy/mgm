@@ -79,6 +79,7 @@ const BAD_REQUEST = fail(
   "gui_bad_request",
   "The catalog takes org, or up to four entity=<kind>:<id>, each of another kind, and nothing else.",
 );
+const AGENT_NO_ORG = fail(400, "gui_bad_request", "An assistant names the organization with org.");
 const NOT_FOUND = fail(404, "gui_not_found", "This could not be found.");
 const UNAVAILABLE = fail(503, "gui_unavailable", "The actions could not be listed right now.");
 const NO_ACCESS = fail(403, "gui_no_access", "Your account has no organization yet.");
@@ -256,11 +257,17 @@ function entryOf({ registered, params, reasons, unchecked }: Draft): CatalogEntr
  * The entities asked about are echoed by kind and id, never by label, and
  * each reason is the host's or the action's own copy.
  *
- * An agent client (RFC #259 § 2) gets the organization's catalog only: any
- * `entity=` is refused (403 `gui_agent_refused`) before anything is read,
- * so it is never told about a tenant, a bill, a payment, a tenant's access
- * or a person (`org.user`) by id, which #133's A0 data boundary keeps from
- * any model, whatever plugin kinds are added later. Without entities no
+ * An agent client (RFC #259 § 2) gets the organization's catalog only, as
+ * decided on #259 for D1: it must name the organization with `org` (400
+ * `gui_bad_request` without one, after the tenant-only 404 and before
+ * anything is read, so the person's first organization is never chosen for
+ * it), and any `entity=` is refused (403 `gui_agent_refused`)
+ * before anything is read, whatever its kind, so it is never told about a
+ * tenant, a bill, a payment, a tenant's access or a person (`org.user`) by
+ * id, which #133's A0 data boundary keeps from any model, whatever plugin
+ * kinds are added later. No list of allowed or refused kinds is kept: if an
+ * agent client is ever to ask about an entity, allow kinds by enumeration
+ * here, never tenant, billing period, line item or payment attempt. Without entities no
  * action's available() is asked (draftOf asks it only with every bound
  * field given), so none of their copy reaches it either. Once the
  * organization is resolved and checked, and before any action's gate or
@@ -284,6 +291,9 @@ export async function buildActionCatalog(ctx: HostContext, input: CatalogQuery):
   const agent = isAgentCaller(ctx);
   if (agent && entities.length > 0) return AGENT_REFUSED;
   if (!rolesIncludeStaff(ctx.access.roles)) return org !== null || entities.length > 0 || agent ? NOT_FOUND : none();
+  // An agent client names its organization; the person's first one is never
+  // chosen for it, as agent-read.ts refuses a view or signals without one.
+  if (agent && org === null) return AGENT_NO_ORG;
 
   const snapshot = await surfaceSnapshot();
   let organizationId: string | null;

@@ -106,6 +106,7 @@ describe("MGM root runtime", () => {
       "billing billing.close-checklist",
       "billing billing.send-queue",
       "billing billing.savings",
+      "billing billing.invoice-settings",
       "billing billing.current-periods",
       "payments payments.bill-attempts",
       "payments payments.payment-setup",

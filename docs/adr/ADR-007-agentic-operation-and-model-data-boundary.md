@@ -80,7 +80,11 @@ says so.
    - An agent client (#259 § 2) is not a delegated identity: it is the
      signed-in person, with no worker and no service role. MGM's routes
      refuse it everything but the catalog and the view route for marked
-     views (#259 § 2).
+     views (#259 § 2). Amended by #259 D1: it may also call the signals
+     route and the agent listing, so four routes in all (`AGENT_ROUTES`
+     in `src/lib/runtime/agent-routes.ts`), each behind the assistant
+     plugin's gate (decision 5), with views and signals read only through
+     the assistant read interface.
      A marked view's loader may still read on the server after a
      `getUser()`-backed check, as it does for a browser session (decision
      8): that read belongs to the view, not to the agent client.

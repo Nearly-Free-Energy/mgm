@@ -9,6 +9,8 @@ import {
   MGM_BUNDLED_PLUGINS,
   OPERATIONS_PLUGIN,
   OPERATIONS_PLUGIN_NAME,
+  ASSISTANT_PLUGIN,
+  ASSISTANT_PLUGIN_NAME,
   ORGANIZATION_DIRECTORY_PLUGIN_NAME,
   PAYMENTS_PLUGIN_NAME,
   PESAPAL_PLUGIN_NAME,
@@ -23,7 +25,7 @@ import {
 } from "../bundled";
 
 describe("MGM bundled plugins", () => {
-  it("defaults missing state rows to enabled, except the tenant app's and the operations plugin's", () => {
+  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's and the assistant's", () => {
     const statuses = resolvePluginStatuses();
     expect(
       statuses.map((status) => [status.plugin.name, status.enabled, status.ready])
@@ -36,11 +38,41 @@ describe("MGM bundled plugins", () => {
       [PESAPAL_PLUGIN_NAME, true, true],
       [TENANT_APP_PLUGIN_NAME, false, true],
       [OPERATIONS_PLUGIN_NAME, false, true],
+      [ASSISTANT_PLUGIN_NAME, false, true],
     ]);
   });
 
-  it("lists the tenant app and the operations plugin as the plugins off by default", () => {
-    expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([TENANT_APP_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME]);
+  it("lists the tenant app, the operations plugin and the assistant as the plugins off by default", () => {
+    expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([TENANT_APP_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, ASSISTANT_PLUGIN_NAME]);
+  });
+
+  it("registers the assistant as a non-core plugin that depends on nothing and owns nothing", () => {
+    expect(ASSISTANT_PLUGIN).toMatchObject({
+      core: false,
+      defaultEnabled: false,
+      displayName: "Assistant",
+      description: expect.stringContaining("model provider"),
+      dependencies: [],
+      provides: [],
+      routes: [],
+      pages: [],
+      tables: [],
+    });
+    // Turned on with every other non-core plugin off: no plugin depends on
+    // it, and it depends on none (ADR-007 decision 5).
+    expect(
+      validatePluginToggle({
+        pluginName: ASSISTANT_PLUGIN_NAME,
+        enabled: true,
+        states: {
+          [COMMUNITY_MANAGEMENT_PLUGIN_NAME]: { enabled: false },
+          [METERING_PLUGIN_NAME]: { enabled: false },
+          [BILLING_PLUGIN_NAME]: { enabled: false },
+          [PAYMENTS_PLUGIN_NAME]: { enabled: false },
+          [PESAPAL_PLUGIN_NAME]: { enabled: false },
+        },
+      })
+    ).toEqual({ ok: true });
   });
 
   it("turns the tenant app on only from a state row", () => {
@@ -465,6 +497,7 @@ describe("plugin aliases", () => {
       [PESAPAL_PLUGIN_NAME, "pesapal"],
       [TENANT_APP_PLUGIN_NAME, "tenant"],
       [OPERATIONS_PLUGIN_NAME, "operations"],
+      [ASSISTANT_PLUGIN_NAME, "assistant"],
     ]);
   });
 

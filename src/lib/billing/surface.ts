@@ -55,8 +55,12 @@ import {
   CLOSE_PERIOD_BODY_VERSION,
   ClosePeriodBody,
   CREATE_PERIOD_BODY_VERSION,
+  CREATE_RATE_SCHEDULE_BODY_VERSION,
+  DELETE_GRID_TARIFF_BODY_VERSION,
   CreatePeriodBody,
+  CreateRateScheduleBody,
   DELETE_PERIOD_BODY_VERSION,
+  DeleteGridTariffBody,
   DeletePeriodBody,
   GENERATE_FROM_METERS_BODY_VERSION,
   GenerateFromMetersBody,
@@ -65,8 +69,12 @@ import {
   LineItemPaymentStatusBody,
   LineItemUsageBody,
   REGENERATE_BILL_BODY_VERSION,
+  REVISE_RATE_SCHEDULE_BODY_VERSION,
   RegenerateBillBody,
+  ReviseRateScheduleBody,
+  SAVE_INVOICE_SETTINGS_BODY_VERSION,
   SAVE_SAVINGS_SETTINGS_BODY_VERSION,
+  SaveInvoiceSettingsBody,
   SaveSavingsSettingsBody,
   UPLOAD_INVOICE_LOGO_BODY_VERSION,
   UploadInvoiceLogoBody,
@@ -127,6 +135,15 @@ import {
 import { deletePeriodAvailable, loadPeriods, prepareDeletePeriod } from "./surface/periods";
 import { PERIODS_EXAMPLES } from "./surface/periods-examples";
 import { CREATE_PERIOD_ACTION, DELETE_PERIOD_ACTION, PERIODS_KEYS } from "./surface/periods-model";
+import {
+  GRID_TARIFF_DELETE_ACTION,
+  GRID_TARIFF_KIND,
+  gridTariffOrganization,
+  prepareDeleteGridTariff,
+} from "./surface/grid-tariffs";
+import { loadInvoiceSettings } from "./surface/invoice-settings";
+import { INVOICE_SETTINGS_EXAMPLES } from "./surface/invoice-settings-examples";
+import { INVOICE_SETTINGS_KEYS, INVOICE_SETTINGS_VIEW, SAVE_INVOICE_SETTINGS_ACTION } from "./surface/invoice-settings-model";
 import { loadSavings } from "./surface/savings";
 import { SavingsExt } from "./surface/savings-ext";
 import { GRID_TARIFF_ADD_ACTION, SAVINGS_EXT_SCHEMA, SAVINGS_KEYS, SAVINGS_SETTINGS_ACTION } from "./surface/savings-model";
@@ -305,6 +322,24 @@ export const BILLING_SURFACE: Contribution = {
       load: loadSavings,
     },
     {
+      id: INVOICE_SETTINGS_VIEW,
+      kind: "record",
+      path: "/communities/[id]/invoice/settings",
+      params: { id: "community" },
+      entity: "id",
+      // No `agent`: no assistant reads billing views. A page of its own,
+      // linked from nowhere yet: it exists so a catalog client can open
+      // billing.save-invoice-settings with the stored settings as its
+      // prefill (#310). The Invoice branding page keeps its own form.
+      // Read through the person's own client (./surface/invoice-settings.ts);
+      // loads while billing is off, with the gate's notice and the save
+      // disabled. No refresh: the settings change only when saved.
+      cost: "db",
+      declares: { keys: INVOICE_SETTINGS_KEYS },
+      examples: INVOICE_SETTINGS_EXAMPLES,
+      load: loadInvoiceSettings,
+    },
+    {
       id: CURRENT_PERIODS_VIEW,
       kind: "collection",
       path: "/billing",
@@ -321,11 +356,8 @@ export const BILLING_SURFACE: Contribution = {
       load: loadCurrentPeriods,
     },
   ],
-  // Both human-only: no assistant proposes them (decision 6 on #115).
-  // Deleting a tariff version is not contributed (decision 6): it stays on
-  // the Rates page. A DELETE would need typed or ceremony confirmation and a
-  // prepare step.
-  // Both `targeted: false`: offered only by the savings view, whose loader
+  // The savings writes below are human-only: no assistant proposes them
+  // (decision 6 on #115). Both `targeted: false`: offered only by the savings view, whose loader
   // prefills them with the stored settings and the newest tariff's bands
   // (savingsActions in ./surface/savings-model.ts). Appended to another
   // plugin's view of the microgrid they would open empty, and the settings
@@ -593,6 +625,32 @@ export const BILLING_SURFACE: Contribution = {
       repeat: "safe",
       targeted: false,
     },
+    // Saving a community's invoice settings (#310). The route replaces both
+    // invoice columns with what is sent, so `targeted: false`: offered only
+    // by billing.invoice-settings, whose loader prefills it with what is
+    // stored (./surface/invoice-settings-model.ts). Appended to another
+    // plugin's view of the community it would open empty, and saving would
+    // clear the settings. The Invoice branding page sends the same body with
+    // its own form. A write, with no confirmation step: it changes how
+    // invoices look, not what anyone owes. "Safe": the same settings again
+    // write the same two values (communities has no updated_at; if it gains
+    // one stamped on every write, list it with this action's case in
+    // repeat.db.test.ts's repeat/billing.ts). The logo is its own action,
+    // billing.upload-invoice-logo below, which sends the image as a file.
+    {
+      ...SAVE_INVOICE_SETTINGS_ACTION,
+      target: "community",
+      input: SaveInvoiceSettingsBody,
+      inputVersion: SAVE_INVOICE_SETTINGS_BODY_VERSION,
+      method: "PATCH",
+      path: "/api/communities/[id]/invoice-config",
+      bind: { path: { id: "community" } },
+      risk: "write",
+      confirm: "none",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+    },
     // The invoice logo, an image sent as a file (ADR-006 decision 12): the
     // route takes multipart/form-data with the image alone, and the host
     // checks its type and size against INVOICE_LOGO_FILE before it sends.
@@ -622,9 +680,80 @@ export const BILLING_SURFACE: Contribution = {
       repeat: "safe",
       targeted: false,
     },
+    // Deleting a grid tariff version (#310, which revisited decision 6 on
+    // #115): typed, the version's label, its start date
+    // (../grid-tariff-label.ts), which the route checks; the Rates page's
+    // dialog asks for it too. Destructive: the days it covered are valued
+    // with the version before it, or not at all. The version is billing's
+    // own entity kind (GRID_TARIFF_KIND, in `entities` below). No view lists
+    // versions yet, so `targeted: false`, reached through the catalog and
+    // prepare. "Safe": a second send finds no version, 404.
+    {
+      ...GRID_TARIFF_DELETE_ACTION,
+      target: GRID_TARIFF_KIND,
+      input: DeleteGridTariffBody,
+      inputVersion: DELETE_GRID_TARIFF_BODY_VERSION,
+      method: "DELETE",
+      path: "/api/microgrids/[id]/grid-tariffs/[tariffId]",
+      bind: { path: { id: "microgrid", tariffId: GRID_TARIFF_KIND } },
+      risk: "destructive",
+      confirm: "typed",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+      prepare: prepareDeleteGridTariff,
+    },
+    // ── Rate schedules (#310) ──
+    // The Rates page's TierEditor sends both with its own form. No view
+    // offers them yet, so each is `targeted: false`, reached through the
+    // catalog and prepare, as the organization directory's actions are
+    // (../organization-directory/surface.ts). Appended to another plugin's
+    // view of a microgrid or schedule they would open with no tiers. Money,
+    // as a version is what the next period bills with; confirm, as a new
+    // version leaves every period that pinned an older one as it was.
+    // "Safe": a send whose figures the microgrid's newest version already
+    // has stores nothing. Both routes save through
+    // fn_rate_schedule_save_version (migration 20261129130000), which
+    // compares under a per-microgrid advisory lock, so two copies sent at
+    // the same moment store one version too (actions.db.test.ts sends two
+    // at once). If a version comes to carry anything a copy would change,
+    // or the routes stop saving through that function, they are "unsafe"
+    // and need REPEAT_KEY_PENDING.
+    {
+      id: "billing.create-rate-schedule",
+      title: "Add a rate schedule",
+      target: "microgrid",
+      input: CreateRateScheduleBody,
+      inputVersion: CREATE_RATE_SCHEDULE_BODY_VERSION,
+      method: "POST",
+      path: "/api/rate-schedules",
+      bind: { body: { microgrid_id: "microgrid" } },
+      risk: "money",
+      confirm: "confirm",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+    },
+    // A new version from the schedule in the path, for its microgrid.
+    {
+      id: "billing.revise-rate-schedule",
+      title: "Save a new rate schedule version",
+      target: "rateSchedule",
+      input: ReviseRateScheduleBody,
+      inputVersion: REVISE_RATE_SCHEDULE_BODY_VERSION,
+      method: "PUT",
+      path: "/api/rate-schedules/[id]",
+      bind: { path: { id: "rateSchedule" } },
+      risk: "money",
+      confirm: "confirm",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+    },
   ],
   signals: [
     { id: PERIOD_DUE_SIGNAL, load: loadPeriodDue, examples: PERIOD_DUE_EXAMPLES },
     { id: PERIOD_MISSING_SIGNAL, budgetMs: PERIOD_MISSING_BUDGET_MS, load: loadPeriodMissing, examples: PERIOD_MISSING_EXAMPLES },
   ],
+  entities: [{ kind: GRID_TARIFF_KIND, organizationOf: gridTariffOrganization }],
 };
