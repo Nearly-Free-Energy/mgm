@@ -6,8 +6,10 @@
  * - A community whose invoice settings are at InvoiceConfigSchema's limits
  *   gets its logo set (200), every other setting kept.
  * - A second send of the same image answers that it is already the logo.
- * - A caller who cannot reach the community is refused before anything is
- *   stored.
+ * - A caller who cannot reach the community is refused by the route's own
+ *   lookup (404) before anything is stored, and by fn_set_invoice_logo
+ *   itself (42501) when that caller calls it directly through the database
+ *   API with a path in the community's own folder.
  *
  * The function's own cases are in set_invoice_logo.test.ts.
  *
@@ -134,7 +136,7 @@ describe.skipIf(shouldSkip())("POST /api/communities/[id]/invoice-logo (database
     expect(second.logo_storage_path).toBe(body.logo_storage_path);
   });
 
-  it("refuses a caller who cannot reach the community, before storing anything", async () => {
+  it("refuses a caller who cannot reach the community at the route's lookup, before storing anything", async () => {
     await setConfig({ branding: { logo_storage_path: OLD_LOGO } });
     const { data: before } = await (await serviceClient()).storage.from("invoice-logos").list(COMMUNITY, { limit: 1000 });
     caller = outsider;
@@ -143,5 +145,16 @@ describe.skipIf(shouldSkip())("POST /api/communities/[id]/invoice-logo (database
     expect(await storedConfig()).toEqual({ branding: { logo_storage_path: OLD_LOGO } });
     const { data: after } = await (await serviceClient()).storage.from("invoice-logos").list(COMMUNITY, { limit: 1000 });
     expect(after?.length ?? 0).toBe(before?.length ?? 0);
+  });
+
+  it("refuses, in the function itself, a manager of another organization calling it directly", async () => {
+    await setConfig({ branding: { logo_storage_path: OLD_LOGO } });
+    const { data, error } = await outsider.client.rpc("fn_set_invoice_logo", {
+      _community_id: COMMUNITY,
+      _path: `${COMMUNITY}/${"a".repeat(64)}.png`,
+    });
+    expect(data).toBeNull();
+    expect(error?.code, JSON.stringify(error)).toBe("42501");
+    expect(await storedConfig()).toEqual({ branding: { logo_storage_path: OLD_LOGO } });
   });
 });

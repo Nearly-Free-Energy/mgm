@@ -7,7 +7,12 @@
  *   InvoiceConfigSchema's limits too.
  * - Creates branding when it is missing or not an object.
  * - Answers false and writes nothing when the path is already the logo.
- * - Refuses (42501) a community the caller cannot reach, and anon.
+ * - Refuses (22023), called directly through the database API by a
+ *   manager of the community, a path outside the community's own folder or
+ *   not of the route's shape.
+ * - Refuses (42501) a community the caller cannot reach, and anon, and a
+ *   community the caller may read but not update, even when the path is
+ *   already its logo.
  * - Keeps a settings save that commits while it waits on the row.
  *
  * Self-fixturing. Requires a running local Supabase (same harness as
@@ -34,10 +39,12 @@ const OTHER_ORG = "e3110000-0000-4000-8000-000000000002";
 const COMMUNITY = "e3110000-0000-4000-8001-000000000001";
 const OTHER_COMMUNITY = "e3110000-0000-4000-8001-000000000002";
 const EMAIL = "set-invoice-logo-manager@test.local";
+const OUTSIDER_EMAIL = "set-invoice-logo-outsider@test.local";
 const OLD_LOGO = `${COMMUNITY}/${"0".repeat(64)}.png`;
 const NEW_LOGO = `${COMMUNITY}/${"1".repeat(64)}.png`;
 
 let manager: TestUser;
+let outsider: TestUser;
 
 async function setConfig(id: string, config: unknown) {
   const { error } = await (await serviceClient()).from("communities").update({ invoice_config: config }).eq("id", id);
@@ -63,7 +70,7 @@ const setLogo = (client: TestUser["client"], id: string, path: string) =>
 describe.skipIf(shouldSkip())("fn_set_invoice_logo", () => {
   beforeAll(async () => {
     await assertEnvironmentReady();
-    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL] });
+    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL, OUTSIDER_EMAIL] });
     const svc = await serviceClient();
     for (const [table, rows] of [
       ["organizations", [{ id: ORG, name: "Set Logo Org" }, { id: OTHER_ORG, name: "Set Logo Other Org" }]],
@@ -79,11 +86,12 @@ describe.skipIf(shouldSkip())("fn_set_invoice_logo", () => {
       if (error) throw new Error(`[set_invoice_logo] ${table}: ${error.message}`);
     }
     manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: ORG });
+    outsider = await createTestUser({ email: OUTSIDER_EMAIL, role: "org_manager", scopeId: OTHER_ORG });
   });
 
   afterAll(async () => {
     if (shouldSkip()) return;
-    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL] });
+    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL, OUTSIDER_EMAIL] });
   });
 
   it("sets the logo path and keeps every other key", async () => {
@@ -143,10 +151,85 @@ describe.skipIf(shouldSkip())("fn_set_invoice_logo", () => {
   it("refuses a community the caller cannot reach, and writes nothing", async () => {
     const config = { branding: { logo_storage_path: OLD_LOGO } };
     await setConfig(OTHER_COMMUNITY, config);
-    const { data, error } = await setLogo(manager.client, OTHER_COMMUNITY, NEW_LOGO);
+    // A path in that community's own folder, so the function's path check
+    // passes and its access check is what refuses.
+    const { data, error } = await setLogo(manager.client, OTHER_COMMUNITY, `${OTHER_COMMUNITY}/${"1".repeat(64)}.png`);
     expect(data).toBeNull();
     expect(error?.code).toBe("42501");
     expect(await storedConfig(OTHER_COMMUNITY)).toEqual(config);
+  });
+
+  it("refuses a path in another community's folder, and writes nothing", async () => {
+    const config = { branding: { logo_storage_path: OLD_LOGO } };
+    await setConfig(COMMUNITY, config);
+    const foreign = `${OTHER_COMMUNITY}/${"2".repeat(64)}.png`;
+    const { data, error } = await setLogo(manager.client, COMMUNITY, foreign);
+    expect(data).toBeNull();
+    expect(error?.code, JSON.stringify(error)).toBe("22023");
+    expect(await storedConfig(COMMUNITY)).toEqual(config);
+  });
+
+  it.each([
+    ["no folder", `${"2".repeat(64)}.png`],
+    ["a leading slash", `/${COMMUNITY}/${"2".repeat(64)}.png`],
+    ["a nested folder", `${COMMUNITY}/x/${"2".repeat(64)}.png`],
+    ["a parent folder", `${COMMUNITY}/../${OTHER_COMMUNITY}/${"2".repeat(64)}.png`],
+    ["a name that is not a digest", `${COMMUNITY}/logo.png`],
+    ["a short digest", `${COMMUNITY}/${"2".repeat(63)}.png`],
+    ["an uppercase digest", `${COMMUNITY}/${"A".repeat(64)}.png`],
+    ["an SVG", `${COMMUNITY}/${"2".repeat(64)}.svg`],
+    ["no extension", `${COMMUNITY}/${"2".repeat(64)}`],
+    ["something after the extension", `${COMMUNITY}/${"2".repeat(64)}.png.html`],
+    ["a trailing newline", `${COMMUNITY}/${"2".repeat(64)}.png\n`],
+    ["the empty path", ""],
+  ])("refuses a path with %s, and writes nothing", async (_name, path) => {
+    const config = { branding: { logo_storage_path: OLD_LOGO } };
+    await setConfig(COMMUNITY, config);
+    const { data, error } = await setLogo(manager.client, COMMUNITY, path);
+    expect(data).toBeNull();
+    expect(error?.code, JSON.stringify(error)).toBe("22023");
+    expect(await storedConfig(COMMUNITY)).toEqual(config);
+  });
+
+  it("takes a JPEG path in the community's own folder", async () => {
+    await setConfig(COMMUNITY, {});
+    const jpeg = `${COMMUNITY}/${"3".repeat(64)}.jpg`;
+    const { data, error } = await setLogo(manager.client, COMMUNITY, jpeg);
+    expect(error).toBeNull();
+    expect(data).toBe(true);
+    expect(await storedConfig(COMMUNITY)).toEqual({ branding: { logo_storage_path: jpeg } });
+  });
+
+  it("refuses a community the caller may read but not update, even when the path is already its logo", async () => {
+    // A policy that lets the other organization's manager read the community
+    // (and no more), created and dropped in one transaction that the probe's
+    // own exception rolls back, so no other test sees it.
+    await setConfig(COMMUNITY, { branding: { logo_storage_path: NEW_LOGO } });
+    const claims = JSON.stringify({ sub: outsider.userId, role: "authenticated" });
+    const result = runAsDatabaseOwner(
+      [
+        "DO $t$",
+        "DECLARE",
+        "  v_seen int;",
+        "  v_answer text;",
+        "BEGIN",
+        `  CREATE POLICY "set invoice logo probe: read only" ON public.communities FOR SELECT TO authenticated USING (id = '${COMMUNITY}');`,
+        `  PERFORM set_config('request.jwt.claims', '${claims}', true);`,
+        "  SET LOCAL ROLE authenticated;",
+        `  SELECT count(*) INTO v_seen FROM communities WHERE id = '${COMMUNITY}';`,
+        "  BEGIN",
+        `    v_answer := fn_set_invoice_logo('${COMMUNITY}', '${NEW_LOGO}')::text;`,
+        "  EXCEPTION WHEN OTHERS THEN",
+        "    v_answer := SQLSTATE;",
+        "  END;",
+        "  RAISE EXCEPTION 'read-only-probe seen=% answer=%', v_seen, v_answer;",
+        "END",
+        "$t$",
+      ].join("\n"),
+    );
+    expect(result.ok, result.output).toBe(false);
+    expect(result.output).toMatch(/read-only-probe seen=1 answer=42501\b/);
+    expect(await storedConfig(COMMUNITY)).toEqual({ branding: { logo_storage_path: NEW_LOGO } });
   });
 
   it("refuses anon", async () => {
