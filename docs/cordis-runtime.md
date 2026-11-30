@@ -496,13 +496,9 @@ microgrids and edges in the organizations where the assistant plugin is
 on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
 each of the three tables asks the plugin for the row's organization, so a
 direct database read with the token finds no place where it is off. Other
-columns of those tables stay closed. Since `20261130100000`, for a tenant's
-own assistant, it also reads the tenant's own meter assignments and the
-devices' ids, edges, types and component ids, under twins of the tenant
-policies and `RESTRICTIVE` policies on `tenants` and `tenant_devices` that
-leave a staff member's assistant no tenant row and no link, and runs
-`fn_tenant_home` and `fn_tenant_shared_meter_days`; no `tenants` row, no
-device name and no device config. A view's loader or a watcher reads under the role only
+columns of those tables stay closed. Since `20261130100000` it also runs
+`fn_tenant_home`, with which the agent listing reads a tenant's own units;
+it reads no row of `tenants`, `tenant_devices` or `devices`. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
 test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
