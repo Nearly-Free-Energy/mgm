@@ -6,14 +6,33 @@
  * words) and name a citation as a plain pointer. This ext carries what a
  * citation points at, so that a reader that writes citations (a later model,
  * ADR-007 decision 9) can see the value behind each one: the stored
- * snapshot's items, one row each, under the record's evidence id. A citation
- * is `<record's evidence id>#<row's ptr>`; a meter row has no `ptr` and is
- * cited as `#/items/meter_readings/<device>` (with `/start` or `/end` for one
- * side) or `#/items/meter_outcomes/<device>`, which is what its two optional
- * parts name. Every row keeps the stored item's own key names (`ranges`,
- * `decidedBy`, `ruledOut`, `start`, `end`, `min` …), so a pointer inside an
- * item (`/items/no_data/ruledOut/0`, `/items/series/gridV/119`) reads the same
- * place in the row.
+ * snapshot's items, one row each, under the record's evidence id.
+ *
+ * How a citation `<record's evidence id>#<pointer>` is read in the ext
+ * (`readCitation`, ./investigation-rows.ts, is the one implementation; a
+ * pointer the snapshot resolves is read here by these rules, and one it does
+ * not resolve is not read at all):
+ *  - A pointer to a fixed item (`/items/dark_cut`, `/items/read`) is the row
+ *    whose `ptr` it is; a pointer inside it (`/items/no_data/ruledOut/0`,
+ *    `/items/series/gridV/119`) reads the same place in that row, because a
+ *    row keeps the stored item's own key names (`ranges`, `decidedBy`,
+ *    `ruledOut`, `start`, `end`, `min` ...).
+ *  - What a row does not repeat is implied by its kind, and a pointer to it is
+ *    not read in the ext: the item's `c` and `k`, and a dark item's `cause`
+ *    (the `ptr` names it: `dark_cut` is `known_cut`, `dark_lowbat` is
+ *    `low_battery`, `dark_after_lowbat` is `after_low_battery`).
+ *  - A refused read's `from` is flat: `/items/read/from/status` is the `read`
+ *    row's `status` and `/items/read/from/code` its `code`, absent when `code`
+ *    is null. A field a stored item leaves out (a source's `device`, `edge` and
+ *    `component` when it is not readable, a timestamps item's `dropped` or
+ *    `reason`, a read's `code`) is null in its row and is not read.
+ *  - A meter is one row, joined on its device id, and is cited as
+ *    `/items/meter_readings/<device>` (with `/start`, `/end` or `/component`)
+ *    or `/items/meter_outcomes/<device>`, which its `component`, `start`,
+ *    `end` and `outcome` hold. The whole `/items/meter_readings` (what the
+ *    investigator cites when a list has more meters than a citation list
+ *    holds) is every meter row's readings, and the whole
+ *    `/items/meter_outcomes` every meter row's outcome, each by device id.
  *
  * Why flat rows and not the snapshot's own shape: the snapshot keys its
  * meters by device id, and a key an ext may name is a closed one (a record
@@ -31,8 +50,12 @@
  * `siteDayEvidenceSchema` (./investigation-rows.ts); a record that does not
  * parse is `unreadable`, an id and nothing else.
  *
- * Strict objects at every depth, every array capped, so the host's ext check
- * passes it. A new row or field is `@2`: these objects are strict, so a
+ * Strict objects at every depth, every array capped by what the database's
+ * size bound lets a stored snapshot hold (the caps below say how), so the
+ * host's ext check passes anything the capability's schema accepts and the
+ * database stores. If a snapshot ever got through that no cap here allows,
+ * the record is shown as `unreadable` (`recordExt`, ./investigation-rows.ts)
+ * and the page still renders. A new row or field is `@2`: these objects are strict, so a
  * reader that checks the shape would refuse a field it does not know. A
  * snapshot key that `site-day-evidence/1` does not have is
  * `site-day-evidence/2`, which this ext does not read.
@@ -54,11 +77,29 @@ export const INVESTIGATION_EXT_SCHEMA = "operations.investigation@1" as const;
 export const MAX_EVIDENCE_RECORDS = 3;
 /**
  * A day holds at most 300 bins (a 25-hour day at 5-minute bins; the database
- * holds a read's `bins` to 276 to 300, evidence E7), so a series has at most
- * that many values and at most half as many gaps.
+ * holds a read's `bins` to 276 to 300, evidence E7), and a series holds one
+ * value per bin, so a series has at most that many values.
  */
 export const MAX_BINS = 300;
-export const MAX_GAPS = MAX_BINS / 2;
+/**
+ * The most ranges, deciding readings or ruled-out readings one range item
+ * holds. The capability's schema caps none of them, so the bound is the
+ * database's size bound (`jsonb::text` of 128 KiB, evidence § 8): the shortest entry of the longest list, `ruledOut`'s
+ * `{"grid": null, "soc": null}` and its separator, is 29 bytes in stored
+ * text, so a snapshot of 128 KiB holds at most 4,519 of them, and `ranges` is
+ * as long as the list it is aligned with. 5,000 is over that, so the ext's
+ * check never refuses a snapshot the database stored. If the bound or an
+ * entry's shortest form changes, this changes with it
+ * (__tests__/investigation-size.test.ts builds the densest snapshot).
+ */
+export const MAX_GAPS = 5_000;
+/**
+ * The most sources a range item's `in` lists. The schema takes a list of at
+ * least one and caps none, and repeats are not refused; the shortest entry,
+ * `"src_pv"` and its separator, is 10 bytes in stored text, so 128 KiB holds
+ * at most 13,107. Same bound as MAX_GAPS, same reason.
+ */
+export const MAX_INPUTS = 13_200;
 /**
  * The most rows one record's ext holds. A snapshot is at most 128 KiB, and a
  * meter's smallest entries are about 50 bytes (`meters` lists one device id
@@ -187,7 +228,7 @@ const gapUnavailableRow = z.strictObject({
   row: z.literal("gap_unavailable"),
   ptr: z.enum(["/items/dark_cut", "/items/dark_lowbat", "/items/dark_after_lowbat", "/items/no_data"]),
   reason: z.literal("input_unavailable"),
-  in: z.array(sourceKey).min(1).max(4),
+  in: z.array(sourceKey).min(1).max(MAX_INPUTS),
 });
 
 /** The bins searched for a tenant meter's readings, inclusive; null when none was searched. */
@@ -262,7 +303,7 @@ const rowSchema = z.discriminatedUnion("row", [
 
 // ── Records ─────────────────────────────────────────────────────────────────
 
-const stored = z.strictObject({
+export const storedRecordSchema = z.strictObject({
   state: z.literal("stored"),
   /** The record's evidence id: the first part of every citation of a row in it. */
   evidence: guid,
@@ -281,10 +322,10 @@ const unreadable = z.strictObject({ state: z.literal("unreadable"), evidence: gu
 export const InvestigationExt = z.strictObject({
   units,
   /** Oldest first, as the page's "Record 1, 2 …" are. */
-  records: z.array(z.discriminatedUnion("state", [stored, unreadable])).max(MAX_EVIDENCE_RECORDS),
+  records: z.array(z.discriminatedUnion("state", [storedRecordSchema, unreadable])).max(MAX_EVIDENCE_RECORDS),
 });
 
 export type InvestigationExtData = z.infer<typeof InvestigationExt>;
 export type EvidenceRow = z.infer<typeof rowSchema>;
-export type StoredRecordExt = z.infer<typeof stored>;
+export type StoredRecordExt = z.infer<typeof storedRecordSchema>;
 export type RecordExt = StoredRecordExt | z.infer<typeof unreadable>;

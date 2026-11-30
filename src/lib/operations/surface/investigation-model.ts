@@ -71,7 +71,7 @@ import {
 import { RESULT_CATEGORIES, RESULT_HYPOTHESES, siteDayResultSchema, type SiteDayResult } from "../site-day-result";
 import type { Investigation, InvestigationEvidence } from "../types";
 import { INVESTIGATION_EXT_SCHEMA, type RecordExt } from "./investigation-ext";
-import { investigationExt, readableSnapshot, storedRecord } from "./investigation-rows";
+import { investigationExt, readableSnapshot, recordExt } from "./investigation-rows";
 import {
   CANCEL_INVESTIGATION_ACTION,
   INVESTIGATIONS_LINK,
@@ -165,18 +165,19 @@ export type EvidenceShown = {
  */
 export function evidenceShown(record: InvestigationEvidence): EvidenceShown {
   const snapshot = readableSnapshot(record.snapshot);
-  const refusal = snapshot !== null && "read" in snapshot.items ? snapshot.items.read.reason : null;
+  // A snapshot the ext cannot carry (recordExt) is shown as unreadable too, so the page renders whatever is stored.
+  const ext: RecordExt =
+    snapshot === null ? { state: "unreadable", evidence: record.id } : recordExt(record.id, record.outcome, snapshot);
+  const readable = ext.state === "stored";
+  const refusal = readable && snapshot !== null && "read" in snapshot.items ? snapshot.items.read.reason : null;
   return {
     id: record.id,
     outcome: record.outcome,
     size: record.size,
     capturedAt: record.capturedAt,
-    readable: snapshot !== null,
+    readable,
     refusal,
-    ext:
-      snapshot === null
-        ? { state: "unreadable", evidence: record.id }
-        : storedRecord(record.id, record.outcome, snapshot),
+    ext,
   };
 }
 

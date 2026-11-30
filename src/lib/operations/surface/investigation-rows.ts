@@ -35,6 +35,7 @@ import {
 } from "@/lib/metering/site-day-evidence";
 import {
   INVESTIGATION_EXT_SCHEMA,
+  storedRecordSchema,
   type EvidenceRow,
   type InvestigationExtData,
   type RecordExt,
@@ -217,6 +218,80 @@ export function storedRecord(evidence: string, outcome: "read" | "refused", snap
     omitted: 0,
     rows: snapshotRows(snapshot),
   };
+}
+
+/**
+ * A stored record's ext entry, or `unreadable` when what was built does not
+ * pass the ext's own schema. The ext's arrays are capped by the database's
+ * size bound (MAX_GAPS), which a snapshot that parses cannot pass, so this
+ * refuses nothing a database stored today; it is here so that a page's
+ * rendering never depends on that: a snapshot the caps do not allow costs
+ * its own record's content and nothing else, and the host's strict parse of
+ * the whole model still passes. If the caps and the bound ever disagree, the
+ * size test (__tests__/investigation-size.test.ts) fails first.
+ */
+export function recordExt(evidence: string, outcome: "read" | "refused", snapshot: SiteDayEvidence): RecordExt {
+  const built = storedRecord(evidence, outcome, snapshot);
+  return storedRecordSchema.safeParse(built).success ? built : { state: "unreadable", evidence };
+}
+
+const MARKERS = new Set(["row", "ptr"]);
+/** Per row kind, the fields a stored item leaves out and its row holds as null. */
+const ABSENT_WHEN_NULL: Record<string, readonly string[]> = {
+  source: ["device", "edge", "component", "reason"],
+  timestamps: ["dropped", "reason"],
+  read: ["code"],
+};
+
+const walk = (from: unknown, keys: readonly string[]): unknown =>
+  keys.reduce<unknown>((at, key) => {
+    if (Array.isArray(at)) return /^(0|[1-9][0-9]*)$/.test(key) ? at[Number(key)] : undefined;
+    if (at !== null && typeof at === "object" && Object.hasOwn(at, key)) return (at as Record<string, unknown>)[key];
+    return undefined;
+  }, from);
+
+/**
+ * What the citation's pointer reads in the ext's record, by the rules in the
+ * header of ./investigation-ext.ts, or undefined when the ext has nothing
+ * there (the pointer names no row, or names what a row does not repeat). A
+ * pointer into the snapshot that this reads to undefined while the snapshot
+ * resolves it is a bug here, or a snapshot key the ext has no rule for
+ * (`site-day-evidence/2`, `@2`).
+ */
+export function readCitation(record: RecordExt, pointer: string): unknown {
+  if (record.state !== "stored") return undefined;
+  const tokens = pointer.split("/").slice(1);
+  if (tokens[0] !== "items" || tokens.length < 2) return undefined;
+  const [, key, ...rest] = tokens;
+
+  if (key === "meter_readings" || key === "meter_outcomes") {
+    const held = (row: EvidenceRow & { row: "meter" }): unknown => {
+      if (key === "meter_outcomes") return row.outcome ?? undefined;
+      return row.component === null ? undefined : { component: row.component, start: row.start, end: row.end };
+    };
+    const meters = record.rows.filter((row): row is EvidenceRow & { row: "meter" } => row.row === "meter");
+    if (rest.length === 0) {
+      return Object.fromEntries(meters.flatMap((row) => (held(row) === undefined ? [] : [[row.device, held(row)]])));
+    }
+    const meter = meters.find((row) => row.device === rest[0]);
+    return meter ? walk(held(meter), rest.slice(1)) : undefined;
+  }
+
+  if (key === "series") {
+    const row = record.rows.find((r) => r.row === "series" && r.ptr === `/items/series/${rest[0]}`);
+    return row && row.row === "series" ? walk(row.values, rest.slice(1)) : undefined;
+  }
+
+  const row = record.rows.find((r) => "ptr" in r && r.ptr === `/items/${key}`);
+  if (!row) return undefined;
+  if (rest.length === 0) return row;
+  if (row.row === "read" && rest[0] === "from") {
+    const from = { status: row.status, ...(row.code === null ? {} : { code: row.code }) };
+    return walk(from, rest.slice(1));
+  }
+  if (MARKERS.has(rest[0]) || (row.row === "read" && (rest[0] === "status" || rest[0] === "code"))) return undefined;
+  if (ABSENT_WHEN_NULL[row.row]?.includes(rest[0]) && (row as Record<string, unknown>)[rest[0]] === null) return undefined;
+  return walk(row, rest);
 }
 
 /**

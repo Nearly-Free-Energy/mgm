@@ -17,7 +17,13 @@ import type { Value } from "@/lib/gui/contract";
 import { strictParseModel } from "@/lib/gui/host/server/parse";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import type { CaseId } from "@/lib/metering/__tests__/investigation-cases.pins";
-import { SITE_DAY_REFUSAL_REASONS, meterEntries, resolveEvidencePointer } from "@/lib/metering/site-day-evidence";
+import {
+  SITE_DAY_REFUSAL_REASONS,
+  meterEntries,
+  resolveEvidencePointer,
+  siteDayEvidenceSchema,
+  type SiteDayEvidence,
+} from "@/lib/metering/site-day-evidence";
 import { extKeyPaths, strictProblems } from "@/lib/gui/host/server/contribution-schema";
 import { z } from "zod";
 import { OPERATION_FAILURE_CODE_VALUES } from "@/lib/types/domain";
@@ -44,8 +50,8 @@ import {
 import type { Investigation, InvestigationEvidence } from "../../types";
 import { OPERATIONS_SURFACE } from "../../surface";
 import { InvestigationExt, type InvestigationExtData, type RecordExt } from "../investigation-ext";
-import { fitToBudget } from "../investigation-rows";
-import { exampleReadSnapshot } from "../evidence-examples";
+import { fitToBudget, readCitation, recordExt } from "../investigation-rows";
+import { exampleReadSnapshot, exampleRefusedSnapshot } from "../evidence-examples";
 import {
   buildInvestigationModel,
   evidenceShown,
@@ -300,31 +306,164 @@ describe("the investigation view's model, for investigations the cases do not re
 
 const extOf = (m: ReturnType<typeof model>): InvestigationExtData => InvestigationExt.parse(m.ext?.data);
 
-/**
- * What a citation reads in the ext: the row its pointer names and the value
- * inside it, found the way a reader of the ext would find them (the file
- * header of ../investigation-ext.ts), or undefined when the ext has no such
- * row.
- */
-function readInExt(record: RecordExt, pointer: string): unknown {
-  if (record.state !== "stored") return undefined;
-  const tokens = pointer.slice(1).split("/");
-  if (tokens[0] !== "items") return undefined;
-  if (tokens[1] === "meter_readings" || tokens[1] === "meter_outcomes") {
-    const meter = record.rows.find((row) => row.row === "meter" && row.device === tokens[2]);
-    if (!meter || meter.row !== "meter") return undefined;
-    if (tokens[1] === "meter_outcomes") return meter.outcome === null ? undefined : meter.outcome;
-    if (meter.component === null) return undefined;
-    const whole = { component: meter.component, start: meter.start, end: meter.end };
-    return tokens.slice(3).reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], whole);
+describe("reading a citation in the ext (the rules in the header of ../investigation-ext.ts)", () => {
+  const DEV = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+
+  /** A site whose tenant meters are many: `noStart` with no start reading and `backwards` with a counter that ran backwards. */
+  function manyMeters(noStart: number, backwards: number) {
+    const base = exampleReadSnapshot();
+    const readings: Record<string, unknown> = { c: "fact", k: "meter_readings" };
+    const outcomes: Record<string, unknown> = { c: "calculated", k: "meter_outcomes" };
+    for (let n = 0; n < noStart; n++) {
+      readings[DEV(100 + n)] = { component: `meterA${n}`, start: null, end: [287, 5000 + n] };
+      outcomes[DEV(100 + n)] = "no_start";
+    }
+    for (let n = 0; n < backwards; n++) {
+      readings[DEV(500 + n)] = { component: `meterB${n}`, start: [215, 9000 + n], end: [287, 100 + n] };
+      outcomes[DEV(500 + n)] = "backwards";
+    }
+    return { ...base, items: { ...base.items, meter_readings: readings, meter_outcomes: outcomes } } as typeof base;
   }
-  const series = tokens[1] === "series";
-  const row = record.rows.find((r) => "ptr" in r && r.ptr === (series ? `/items/series/${tokens[2]}` : `/items/${tokens[1]}`));
-  if (!row) return undefined;
-  const rest = tokens.slice(series ? 3 : 2);
-  const body: unknown = series ? (row as { values: unknown }).values : row;
-  return rest.reduce<unknown>((at, key) => (Array.isArray(at) ? at[Number(key)] : (at as Record<string, unknown> | undefined)?.[key]), body);
-}
+
+  const EV = "00000000-0000-4000-8000-0000000000e1";
+  const extFor = (snapshot: SiteDayEvidence) =>
+    extOf(
+      model({
+        investigation: investigation({ status: "running" }),
+        evidence: [
+          evidenceShown({
+            id: EV,
+            attemptKey: "00000000-0000-4000-8000-0000000000aa",
+            schemaName: "site-day-evidence/1",
+            outcome: "read" in snapshot.items ? "refused" : "read",
+            size: 1,
+            capturedAt: "2026-11-25T06:00:04Z",
+            snapshot,
+          }),
+        ],
+        fmt,
+      })
+    ).records[0];
+
+  it("reads every citation the investigator writes for a site with more meters than a citation list holds", () => {
+    const snapshot = manyMeters(25, 25);
+    const result = investigate([{ id: EV, snapshot }]);
+    const cites = [
+      ...result.findings.flatMap((f) => f.cites),
+      ...result.hypotheses.flatMap((h) => [...h.supports, ...h.against]),
+      ...result.unavailable.flatMap((u) => u.cites),
+    ];
+    // The whole items are cited: a list of 25 does not fit in 20.
+    expect(cites).toContain(`${EV}#/items/meter_outcomes`);
+    expect(cites).toContain(`${EV}#/items/meter_readings`);
+    const record = extFor(snapshot);
+    for (const cite of cites) {
+      const pointer = cite.split("#")[1];
+      expect(readCitation(record, pointer), cite).not.toBeUndefined();
+      // Whatever the snapshot resolves, the ext reads to the same value; a whole item is compared by the entries it holds.
+      if (pointer.split("/").length > 3) expect(readCitation(record, pointer), cite).toEqual(resolveEvidencePointer(snapshot, pointer));
+    }
+    // The whole outcomes item: one entry per device, the outcomes the snapshot holds.
+    const outcomes = readCitation(record, "/items/meter_outcomes") as Record<string, string>;
+    expect(Object.keys(outcomes)).toHaveLength(50);
+    expect(outcomes[DEV(100)]).toBe("no_start");
+    expect(outcomes[DEV(500)]).toBe("backwards");
+    const readings = readCitation(record, "/items/meter_readings") as Record<string, { component: string }>;
+    expect(Object.keys(readings)).toHaveLength(50);
+    expect(readings[DEV(500)].component).toBe("meterB0");
+  });
+
+  it("reads a refused read's `from` as the read row's status and code, and not what a row leaves out", () => {
+    const withCode = exampleRefusedSnapshot("metering_disabled");
+    const record = extFor(withCode);
+    const item = (withCode.items as { read: { from: { status: number; code?: string } } }).read;
+    expect(readCitation(record, "/items/read/from/status")).toBe(item.from.status);
+    expect(readCitation(record, "/items/read/from/status")).toBe(resolveEvidencePointer(withCode, "/items/read/from/status"));
+    expect(readCitation(record, "/items/read/from/code")).toBe(resolveEvidencePointer(withCode, "/items/read/from/code"));
+    expect(readCitation(record, "/items/read/reason")).toBe(resolveEvidencePointer(withCode, "/items/read/reason"));
+    // A flat field is not a place in the stored item, and a row's own markers are not keys of it.
+    expect(readCitation(record, "/items/read/status")).toBeUndefined();
+    expect(readCitation(record, "/items/read/ptr")).toBeUndefined();
+    expect(readCitation(record, "/items/read/row")).toBeUndefined();
+  });
+
+  it("reads a field a stored item leaves out as absent, though its row holds null", () => {
+    const snapshot = exampleReadSnapshot();
+    const record = extFor(snapshot);
+    // A readable source has ids and no `reason`; an unreadable one has a `reason` and no ids.
+    for (const pointer of ["/items/src_grid/device", "/items/src_grid/reason", "/items/src_pv/reason", "/items/src_pv/device", "/items/timestamps/dropped", "/items/timestamps/reason"]) {
+      expect(readCitation(record, pointer), pointer).toEqual(resolveEvidencePointer(snapshot, pointer));
+    }
+    expect(readCitation(record, "/items/src_grid/reason")).toBeUndefined();
+    expect(readCitation(record, "/items/src_pv/device")).toBeUndefined();
+    expect(readCitation(record, "/items/src_pv/reason")).toBe("source_not_readable");
+  });
+
+  it("does not read what a row implies instead of repeating: an item's c and k and a dark item's cause", () => {
+    const snapshot = exampleReadSnapshot();
+    const record = extFor(snapshot);
+    for (const pointer of ["/items/dark_cut/c", "/items/dark_cut/k", "/items/dark_cut/cause", "/items/src_grid/c", "/items/series/k"]) {
+      expect(resolveEvidencePointer(snapshot, pointer), pointer).not.toBeUndefined();
+      expect(readCitation(record, pointer), pointer).toBeUndefined();
+    }
+    // The row that the cause follows from names it by its pointer.
+    expect(readCitation(record, "/items/dark_cut")).toMatchObject({ ptr: "/items/dark_cut" });
+  });
+});
+
+describe("a snapshot the capability's schema accepts, whatever its size", () => {
+  const EV = "00000000-0000-4000-8000-0000000000e2";
+  const shown = (snapshot: unknown) =>
+    evidenceShown({
+      id: EV,
+      attemptKey: "00000000-0000-4000-8000-0000000000aa",
+      schemaName: "site-day-evidence/1",
+      outcome: "read",
+      size: 1,
+      capturedAt: "2026-11-25T06:00:04Z",
+      snapshot: snapshot as never,
+    });
+  const built = (record: ReturnType<typeof shown>) =>
+    model({ investigation: investigation({ status: "running" }), evidence: [record], fmt });
+
+  it("shows 200 ranges in one range item, and the page's strict parse passes", () => {
+    // The schema caps neither the ranges nor the readings that decided them, only that they line up.
+    const snapshot = exampleReadSnapshot();
+    const item = snapshot.items.dark_cut;
+    if (item?.c !== "calculated") throw new Error("the example has a cut");
+    snapshot.items.dark_cut = {
+      ...item,
+      ranges: Array.from({ length: 200 }, () => [0, 1] as [number, number]),
+      min: 200,
+      decidedBy: Array.from({ length: 200 }, () => ({ ptr: "/items/series/gridV/227", v: 0 })),
+    };
+    expect(siteDayEvidenceSchema.safeParse(snapshot).success).toBe(true);
+    const record = shown(snapshot);
+    expect(record.readable).toBe(true);
+    const page = built(record);
+    const parsed = strictParseModel(VIEW, page);
+    expect(parsed.ok, JSON.stringify(parsed)).toBe(true);
+    const data = extOf(page);
+    expect(data.records[0]).toMatchObject({ state: "stored", omitted: 0 });
+    expect(readCitation(data.records[0], "/items/dark_cut/ranges/199")).toEqual([0, 1]);
+  });
+
+  it("shows more sources in an unavailable item than the four a site has, since the schema does not refuse repeats", () => {
+    const snapshot = exampleReadSnapshot();
+    snapshot.items.dark_cut = { c: "unavailable", k: "dark", cause: "known_cut", reason: "input_unavailable", in: Array(6).fill("src_grid") } as never;
+    expect(siteDayEvidenceSchema.safeParse(snapshot).success).toBe(true);
+    const parsed = strictParseModel(VIEW, built(shown(snapshot)));
+    expect(parsed.ok, JSON.stringify(parsed)).toBe(true);
+  });
+
+  it("names a record unreadable, and the page still passes its strict parse, when what it builds is not one the ext holds", () => {
+    // A snapshot that passes the schema yet breaks a row's shape cannot be made by the builder; recordExt is the guard for one that can.
+    const snapshot = exampleReadSnapshot();
+    const bad = { ...snapshot, by: { ...snapshot.by, calc: 0.5 } } as never;
+    expect(recordExt(EV, "read", bad)).toEqual({ state: "unreadable", evidence: EV });
+    expect(recordExt(EV, "read", snapshot)).toMatchObject({ state: "stored", evidence: EV });
+  });
+});
 
 describe("the investigation view's ext, from the captured cases", () => {
   it.each(["C01", "C03", "C14", "C16", "C17", "C18", "C23"] as const)("carries rows that parse, under the record's evidence id (%s)", (id) => {
@@ -351,7 +490,7 @@ describe("the investigation view's ext, from the captured cases", () => {
         const [evidenceId, pointer] = cite.split("#");
         const record = data.records.find((r) => r.evidence === evidenceId);
         expect(record, `${id} ${cite}`).toBeDefined();
-        const read = readInExt(record!, pointer);
+        const read = readCitation(record!, pointer);
         expect(read, `${id} ${cite}`).not.toBeUndefined();
         // A whole item is a row that does not repeat the stored item's `c` and `k`, so it is read, not compared; any pointer inside one reads the value the snapshot holds.
         if (pointer.split("/").length > 3) {

@@ -36,7 +36,7 @@ import type { Investigation, InvestigationEvidence } from "../../types";
 import { OPERATIONS_SURFACE } from "../../surface";
 import { exampleReadSnapshot, exampleRefusedSnapshot } from "../evidence-examples";
 import { hostFields, IDS } from "../examples";
-import { InvestigationExt } from "../investigation-ext";
+import { InvestigationExt, MAX_GAPS, MAX_INPUTS } from "../investigation-ext";
 import { buildInvestigationModel, evidenceShown } from "../investigation-model";
 import { EXT_ROWS_BUDGET_CHARS } from "../investigation-rows";
 
@@ -132,6 +132,18 @@ function largestSnapshot(): { snapshot: SiteDayEvidenceRead; meters: number } {
     else high = mid - 1;
   }
   return { snapshot: snapshotWith(low), meters: low };
+}
+
+/** The most entries `fill` can put in one list of a snapshot before its stored text passes the bound. */
+function densest(fill: (n: number) => SiteDayEvidenceRead): { snapshot: SiteDayEvidenceRead; n: number } {
+  let low = 1;
+  let high = 40_000;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (storedBytes(fill(mid)) <= STORED_MAX_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  return { snapshot: fill(low), n: low };
 }
 
 // ── Building the answer ─────────────────────────────────────────────────────
@@ -266,6 +278,54 @@ describe("the investigation view's worst case", () => {
       const firstMeter = record.rows.findIndex((row) => row.row === "meter");
       if (firstMeter >= 0) expect(record.rows.slice(firstMeter).every((row) => row.row === "meter")).toBe(true);
     }
+    expect(chars).toBeLessThan(ASSISTANT_READ_MAX_CHARS);
+  });
+
+  it("serves the snapshot with the most gaps the database can store, whole, within the ext's caps", () => {
+    // The shortest entries a range item has: a range of one minute and a ruled-out pair of nothing. The schema caps neither the list nor the readings.
+    const withGaps = (n: number): SiteDayEvidenceRead => {
+      const base = exampleReadSnapshot();
+      return {
+        ...base,
+        items: {
+          ...base.items,
+          no_data: {
+            c: "calculated",
+            k: "no_data",
+            ranges: Array.from({ length: n }, () => [0, 1] as [number, number]),
+            min: n,
+            ruledOut: Array.from({ length: n }, () => ({ grid: null, soc: null })),
+          },
+        },
+      };
+    };
+    const { snapshot, n } = densest(withGaps);
+    expect(siteDayEvidenceSchema.safeParse(snapshot).success).toBe(true);
+    expect(storedBytes(withGaps(n + 1))).toBeGreaterThan(STORED_MAX_BYTES);
+    // More than the size test's other worst case holds, and under the ext's cap, which is derived from this.
+    expect(n).toBeGreaterThan(3_000);
+    expect(n).toBeLessThanOrEqual(MAX_GAPS);
+    const { built, chars } = answer([stored(1, snapshot)], largestResult(evidenceId(1)));
+    const data = InvestigationExt.parse(built.ext?.data);
+    expect(data.records[0]).toMatchObject({ state: "stored", omitted: 0 });
+    expect(chars).toBeLessThan(ASSISTANT_READ_MAX_CHARS);
+  });
+
+  it("serves the snapshot with the most sources listed in an unavailable item the database can store", () => {
+    const withInputs = (n: number): SiteDayEvidenceRead => {
+      const base = exampleReadSnapshot();
+      return {
+        ...base,
+        items: { ...base.items, dark_cut: { c: "unavailable", k: "dark", cause: "known_cut", reason: "input_unavailable", in: Array(n).fill("src_pv") } },
+      } as SiteDayEvidenceRead;
+    };
+    const { snapshot, n } = densest(withInputs);
+    expect(siteDayEvidenceSchema.safeParse(snapshot).success).toBe(true);
+    expect(n).toBeLessThanOrEqual(MAX_INPUTS);
+    // The page's strict parse passes. The row is larger than the rows' budget, so the record is cut at it and says so.
+    const { built, chars } = answer([stored(1, snapshot)], largestResult(evidenceId(1)));
+    const data = InvestigationExt.parse(built.ext?.data);
+    expect(data.records[0]).toMatchObject({ state: "stored" });
     expect(chars).toBeLessThan(ASSISTANT_READ_MAX_CHARS);
   });
 });
