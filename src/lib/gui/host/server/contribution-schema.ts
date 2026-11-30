@@ -31,7 +31,9 @@ import "server-only";
  * tenant views without segments, attachments or assistant reading, reached
  * only from tenant navigation; `attach.whilePluginOff` only on a tab or tile
  * of cost "db"; `takesSignals` only on an organization's view that is not
- * attached and does not poll; every action's `repeat`.
+ * attached and does not poll; every action's `repeat`; an action's file
+ * only on a write with no other field a person enters, no bound body field
+ * and no typed or ceremony step.
  *
  * Not checked here, because one contribution cannot show them: one
  * contribution per plugin, ids unique across plugins, an attach target in
@@ -51,6 +53,7 @@ import {
   confirmSchema,
   entityKindSchema,
   extSchemaName,
+  fileInputSchema,
   iconSchema,
   idSchema,
   modelSchema,
@@ -314,7 +317,7 @@ export function withholdMode(schema: z.ZodType, path: string): "null" | "omit" |
  *   (billing-review is a service of the billing plugin, so whatever it shows
  *   is contributed as billing), payments and Pesapal carry bills, tenants
  *   and payment references; the tenant app is about a tenant's own unit;
- *   the operations plugin contributes nothing yet;
+ *   the operations plugin and the assistant contribute nothing yet;
  * - a view whose path names a tenant, a device, a billing or payment
  *   record, a tenant's access to its unit (community management's
  *   `community.tenant-access`, whose label and step name the person's
@@ -360,6 +363,9 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // the investigation view decides it (ADR-007 decision 9), so a view
   // contributed before then cannot be marked by accident.
   operations: "refused",
+  // It contributes no views or watchers: it is the switch every agent
+  // client's step asks (assistantGate in ./agent.ts), not a source of data.
+  assistant: "refused",
 };
 
 /**
@@ -597,6 +603,7 @@ const actionSchema = z
     target: entityKindSchema,
     input: zodType,
     inputVersion: z.int().min(1),
+    file: fileInputSchema.optional(),
     path: routePattern,
     method: z.enum(["POST", "PUT", "PATCH", "DELETE"]),
     bind: z.strictObject({ path: kindMap.optional(), body: kindMap.optional() }),
@@ -658,6 +665,23 @@ const actionSchema = z
     }
     if (described !== undefined && !hasRootProperties(described)) {
       add(ctx, ["input"], `${a.id}: the input's root is not an object with properties; make it a z.strictObject`);
+    }
+    // A file goes as multipart/form-data with nothing beside it (ADR-006
+    // decision 12): the host sends no form values, bound body fields or
+    // confirmation with it (invoke in ../client/invoke.ts), so an action
+    // that needs any of them cannot take a file. If invoke comes to send
+    // them as form fields, revisit.
+    if (a.file) {
+      if (a.method === "DELETE") add(ctx, ["file"], "a DELETE action cannot take a file");
+      if (a.confirm === "typed" || a.confirm === "ceremony") {
+        add(ctx, ["file"], `a ${a.confirm} action cannot take a file: its confirmation is sent in a JSON body`);
+      }
+      if (Object.keys(a.bind.body ?? {}).length > 0) add(ctx, ["file"], "an action that takes a file cannot bind body fields");
+      const props = hasRootProperties(described) ? Object.keys((described as { properties: object }).properties) : [];
+      const entered = props.filter((k) => !Object.hasOwn(a.bind.path ?? {}, k));
+      if (entered.length > 0) {
+        add(ctx, ["file"], `${a.id}: an action that takes a file has no other field to enter, but its input has ${entered.join(", ")}`);
+      }
     }
   });
 

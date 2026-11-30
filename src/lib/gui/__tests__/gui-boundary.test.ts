@@ -103,13 +103,13 @@ const INSTALLED = "src/gui/installed.ts";
 const HOST_PAGES = "src/app/";
 
 /**
- * The files that may import readForAssistant (rule 13). Empty until A3's
- * harness adapter, which asks the assistant plugin's gate first, for the
- * organization it passes as the read's `org` (ADR-007 decision 5); a file
- * added here takes on that precondition, stated in
- * src/lib/gui/host/server/assistant-read.ts.
+ * The files that may import readForAssistant (rule 13): agent-read.ts, which
+ * serves an agent client after asking the assistant plugin's gate for the
+ * organization it passes as the read's `org` (ADR-007 decision 5), and later
+ * A3's harness adapter. A file added here takes on that precondition, stated
+ * in src/lib/gui/host/server/assistant-read.ts.
  */
-const ASSISTANT_READERS: readonly string[] = [];
+const ASSISTANT_READERS: readonly string[] = [`${HOST_SERVER}agent-read.ts`];
 
 /** The host's read entry points, by the module that exports them, and who may import each (rule 13). */
 const HOST_READS: readonly { module: string; names: readonly string[]; may: (file: string) => boolean; where: string }[] = [

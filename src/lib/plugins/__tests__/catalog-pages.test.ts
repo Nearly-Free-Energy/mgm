@@ -90,6 +90,7 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/microgrids/[id]/billing/[periodId]/not-billed": "billing",
   "/microgrids/[id]/setup/rates": "billing",
   "/communities/[id]/invoice": "billing",
+  "/communities/[id]/invoice/settings": "billing",
   "/billing": "billing",
   "/organizations/[id]/email": "organization-directory",
   "/organizations/[id]/payments": "payments",

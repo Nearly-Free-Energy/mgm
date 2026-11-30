@@ -63,59 +63,65 @@ const EmailFormat = z.string().regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, {
   message: "must look like an email address (no whitespace, contains @ and .)",
 });
 
-const TaxId = z.object({
-  label: z.string().min(1).max(20),
-  value: z.string().min(1).max(64),
-});
-
-// ── Sub-objects ──────────────────────────────────────────────────────────────
-
 /**
- * `seller` block. When the key is PRESENT, `legal_name` is required. When the
- * key is ABSENT entirely (the default `'{}'` shape post-migration), the
- * validator passes; PDF1b's renderer falls back to `organization.name` for
- * the legal name display.
+ * Each section's object: z.object, which drops keys it does not know, or
+ * z.strictObject, which refuses them. Both parse to the same output type.
  */
-const Seller = z.object({
-  legal_name: z.string().min(1).max(200),
-  trade_name: z.string().max(200).optional(),
-  tax_ids: z.array(TaxId).max(4).optional(),
-  address_lines: z.array(z.string().max(200)).max(6).optional(),
-  contact_email: EmailFormat.optional(),
-  contact_phone: z.string().max(40).optional(),
-});
+type SectionObject = <T extends z.ZodRawShape>(shape: T) => z.ZodObject<T>;
+const dropping: SectionObject = (shape) => z.object(shape);
+const refusing: SectionObject = (shape) =>
+  z.strictObject(shape) as unknown as z.ZodObject<typeof shape>;
 
-const Branding = z
-  .object({
+/** invoice_config, with each section built by `object`. */
+function invoiceConfigSchema(object: SectionObject) {
+  const TaxId = object({
+    label: z.string().min(1).max(20),
+    value: z.string().min(1).max(64),
+  });
+
+  // ── Sub-objects ──────────────────────────────────────────────────────────────
+
+  /**
+   * `seller` block. When the key is PRESENT, `legal_name` is required. When the
+   * key is ABSENT entirely (the default `'{}'` shape post-migration), the
+   * validator passes; PDF1b's renderer falls back to `organization.name` for
+   * the legal name display.
+   */
+  const Seller = object({
+    legal_name: z.string().min(1).max(200),
+    trade_name: z.string().max(200).optional(),
+    tax_ids: z.array(TaxId).max(4).optional(),
+    address_lines: z.array(z.string().max(200)).max(6).optional(),
+    contact_email: EmailFormat.optional(),
+    contact_phone: z.string().max(40).optional(),
+  });
+
+  const Branding = object({
     logo_storage_path: z.string().max(500).nullable().optional(),
     tagline: z.string().max(200).optional(),
     primary_color: HexColor.optional(),
     accent_color: HexColor.optional(),
     whatsapp_number: z.string().max(40).nullable().optional(),
     document_title: z.string().max(40).optional(),
-  })
-  .optional();
+  }).optional();
 
-const Payment = z
-  .object({
+  const Payment = object({
     due_days_after_issue: z
       .number()
       .int({ message: "must be an integer" })
       .min(1)
       .max(60),
-  })
-  .optional();
+  }).optional();
 
-/**
- * `tax` block. Cross-field rule: `tax.show_section === false OR tax.rate_pct > 0`.
- *
- *   - show: true,  rate > 0   → OK (the canonical "show VAT" case)
- *   - show: true,  rate === 0 → REJECTED (renders nonsense)
- *   - show: false, rate === 0 → OK (no VAT, hidden)
- *   - show: false, rate > 0   → OK (configured but hidden — admin's choice)
- */
-const Tax = z
-  .object({
+  /**
+   * `tax` block. Cross-field rule: `tax.show_section === false OR tax.rate_pct > 0`.
+   *
+   *   - show: true,  rate > 0   → OK (the canonical "show VAT" case)
+   *   - show: true,  rate === 0 → REJECTED (renders nonsense)
+   *   - show: false, rate === 0 → OK (no VAT, hidden)
+   *   - show: false, rate > 0   → OK (configured but hidden — admin's choice)
+   */
+  const Tax = object({
     show_section: z.boolean().optional(),
     category_label: z.string().max(40).optional(),
     rate_pct: z
@@ -125,35 +131,46 @@ const Tax = z
       .max(30)
       .optional(),
   })
-  .refine(
-    (t) => t.show_section === false || (t.rate_pct ?? 0) > 0,
-    {
+    .refine((t) => t.show_section === false || (t.rate_pct ?? 0) > 0, {
       message:
         "tax.show_section can only be true when tax.rate_pct > 0 (cannot show a 0% VAT section)",
       path: ["rate_pct"],
-    },
-  )
-  .optional();
+    })
+    .optional();
 
-const Notices = z
-  .object({
+  const Notices = object({
     vat_text: z.string().max(1000).nullable().optional(),
     payment_instructions_text: z.string().max(1000).nullable().optional(),
     signature_disclaimer: z.string().max(500).nullable().optional(),
-  })
-  .optional();
+  }).optional();
 
-// ── Top-level invoice_config ─────────────────────────────────────────────────
+  // ── Top-level invoice_config ─────────────────────────────────────────────────
 
-export const InvoiceConfigSchema = z
-  .object({
-    seller: Seller.optional(),
-    branding: Branding,
-    payment: Payment,
-    tax: Tax,
-    notices: Notices,
-  })
-  .strict();
+  return z
+    .object({
+      seller: Seller.optional(),
+      branding: Branding,
+      payment: Payment,
+      tax: Tax,
+      notices: Notices,
+    })
+    .strict();
+}
+
+/**
+ * The stored shape: unknown keys at the top level are refused, and unknown
+ * keys inside a section are dropped. The renderer and the invoice preview
+ * parse with it.
+ */
+export const InvoiceConfigSchema = invoiceConfigSchema(dropping);
+
+/**
+ * The same shape with unknown keys refused inside each section too (#310):
+ * what saving the settings takes (SaveInvoiceSettingsBody in
+ * src/lib/billing/schemas.ts), so a catalog client is told about a key
+ * instead of losing it. Its output is InvoiceConfig, as the other's is.
+ */
+export const StrictInvoiceConfigSchema = invoiceConfigSchema(refusing);
 
 export type InvoiceConfig = z.infer<typeof InvoiceConfigSchema>;
 
@@ -193,12 +210,10 @@ export function parseInvoicePrefix(input: unknown): string {
  */
 export const InvoiceUpdateSchema = z
   .object({
-    invoice_prefix: z
-      .string()
-      .regex(INVOICE_PREFIX_RE, {
-        message:
-          "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01).",
-      }),
+    invoice_prefix: z.string().regex(INVOICE_PREFIX_RE, {
+      message:
+        "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01).",
+    }),
     invoice_config: InvoiceConfigSchema,
   })
   .strict();

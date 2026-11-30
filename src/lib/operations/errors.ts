@@ -22,7 +22,7 @@ export const OPERATIONS_PLUGIN_DISPLAY_NAME = "Investigations";
 
 /**
  * The gate's copy for a disabled operations plugin (DISABLED_MESSAGES in
- * src/lib/runtime/gate.ts): compose-fail-closed.test.ts compares the
+ * src/lib/runtime/disabled-messages.ts): compose-fail-closed.test.ts compares the
  * composer's refusal with the gate's, so change both together.
  */
 export const OPERATIONS_DISABLED_MESSAGE =

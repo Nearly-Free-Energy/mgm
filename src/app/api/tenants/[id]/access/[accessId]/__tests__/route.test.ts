@@ -93,12 +93,12 @@ afterEach(() => {
 
 describe("DELETE /api/tenants/[id]/access/[accessId]", () => {
   it.each([
-    ["not-a-uuid", ACCESS_ID, "Invalid tenant ID — expected UUID"],
-    [TENANT_ID, "not-a-uuid", "Invalid access ID — expected UUID"],
-  ])("refuses %s / %s with 400", async (id, accessId, error) => {
+    ["not-a-uuid", ACCESS_ID, "Invalid tenant ID — expected UUID", "tenant_invalid_id"],
+    [TENANT_ID, "not-a-uuid", "Invalid access ID — expected UUID", "tenant_access_invalid_id"],
+  ])("refuses %s / %s with 400", async (id, accessId, error, code) => {
     const out = await call(id, accessId);
     expect(out.status).toBe(400);
-    expect(out.body).toEqual({ error });
+    expect(out.body).toEqual({ error, code });
     expect(rpcSpy).not.toHaveBeenCalled();
   });
 

@@ -25,6 +25,7 @@ import type {
   EntityHit,
   EntityKind,
   EntityRef,
+  FileInput,
   GuiMeta,
   Href,
   Icon,
@@ -227,6 +228,16 @@ type ActionBase = {
   /** The zod schema the route parses its body with. */
   input: ZodType;
   inputVersion: number;
+  /**
+   * The one file the route takes (FileInput in ./contract, ADR-006 decision
+   * 12). The route then reads multipart/form-data, with the file in
+   * `file.field`, instead of a JSON body, and `input` describes the fields
+   * it takes besides the file: none a person enters, since registration
+   * refuses a file with any, with a bound body field, with a DELETE and
+   * with a typed or ceremony step. gui-surface.test.ts (check 2) holds the
+   * route to reading the field from its form data.
+   */
+  file?: FileInput;
   /**
    * What a second identical send does (Repeat in ./contract). Required, so
    * every action says.

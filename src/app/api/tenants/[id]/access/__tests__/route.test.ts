@@ -206,7 +206,7 @@ describe("POST /api/tenants/[id]/access: input", () => {
   it("refuses a tenant id that is not a UUID", async () => {
     const out = await call(undefined, "not-a-uuid");
     expect(out.status).toBe(400);
-    expect(out.body).toEqual({ error: "Invalid tenant ID — expected UUID" });
+    expect(out.body).toEqual({ error: "Invalid tenant ID — expected UUID", code: "tenant_invalid_id" });
     expect(events).toEqual([]);
   });
 

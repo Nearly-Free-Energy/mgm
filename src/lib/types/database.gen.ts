@@ -2421,6 +2421,29 @@ export type Database = {
         Args: { _period_id: string }
         Returns: string
       }
+      fn_rate_schedule_save_version: {
+        Args: {
+          _microgrid_id: string
+          _service_charge: number
+          _tax_rate: number
+          _tiers: Json
+        }
+        Returns: {
+          created_at: string
+          id: string
+          microgrid_id: string
+          service_charge: number
+          service_charge_description: string | null
+          tax_rate: number
+          tiers: NonNullable<Json>
+        }
+        SetofOptions: {
+          from: "*"
+          to: "rate_schedules"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       fn_record_first_line_item_with_audit: {
         Args: {
           _actor_kind?: string
@@ -2588,6 +2611,10 @@ export type Database = {
           p_tenant_id: string
         }
         Returns: string
+      }
+      fn_set_invoice_logo: {
+        Args: { _community_id: string; _path: string }
+        Returns: boolean
       }
       fn_tenant_access_count: {
         Args: { _tenant_ids: string[] }

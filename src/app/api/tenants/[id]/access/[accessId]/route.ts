@@ -61,10 +61,16 @@ export async function DELETE(
 ): Promise<NextResponse> {
   const { id, accessId } = await params;
   if (!UUID_RE.test(id)) {
-    return NextResponse.json({ error: "Invalid tenant ID — expected UUID" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid tenant ID — expected UUID", code: "tenant_invalid_id" },
+      { status: 400 }
+    );
   }
   if (!UUID_RE.test(accessId)) {
-    return NextResponse.json({ error: "Invalid access ID — expected UUID" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid access ID — expected UUID", code: "tenant_access_invalid_id" },
+      { status: 400 }
+    );
   }
   if ((await request.clone().text()).trim() !== "") {
     const parsed = await parseJsonBody(request, RevokeTenantAccessBody);

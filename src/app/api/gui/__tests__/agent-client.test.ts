@@ -1,19 +1,17 @@
 /**
- * The GUI host's routes and an agent client (RFC #259 § 2): every route but
- * the catalog and the view route refuses it, after the session check and
- * before it reads its query, body or the GUI surface; those two take it in
- * and give it less (src/lib/gui/host/server/__tests__/agent.test.ts). This
- * is the host's own fence: middleware refuses the same requests first
- * (middleware.test.ts).
+ * The GUI host's routes and an agent client (RFC #259 § 2 and D1): every
+ * route but the four of AGENT_ROUTES refuses it, after the session check and
+ * before it reads its query, body or the GUI surface; the catalog, the view
+ * route, the signals route and the agent listing take it in and give it less
+ * (src/lib/gui/host/server/__tests__/agent.test.ts, agent-read.test.ts and
+ * agent-places.test.ts). This is the host's own fence: middleware refuses
+ * the same requests first (middleware.test.ts).
  *
  * The client is stood in, recorded as the caller each case names, as
- * createClient records a client built on a bearer token, and so is the GUI
- * surface, which marks a view for an assistant while ASSISTANT_READS lists
- * none. End to end, with a real agent token running as `mgm_agent`,
- * src/lib/runtime/__tests__/bearer-session.db.test.ts shows the view route's
- * 404 `gui_not_found` for a view not marked for an assistant and the
- * catalog's 409 `assistant_disabled`; a marked view's 409 waits there for
- * the first view on ASSISTANT_READS.
+ * createClient records a client built on a bearer token, and so are the GUI
+ * surface and the code-owned list. End to end, with a real agent token
+ * running as `mgm_agent`, src/lib/runtime/__tests__/bearer-session.db.test.ts
+ * calls the view route, the catalog and the agent listing.
  */
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,7 +30,7 @@ const client = () => {
     const chain: Record<string, unknown> = {
       then: (resolve: (r: unknown) => unknown) => Promise.resolve({ data: ROWS[table] ?? [], error: null }).then(resolve),
     };
-    for (const op of ["select", "eq", "returns", "order"]) chain[op] = () => chain;
+    for (const op of ["select", "eq", "in", "limit", "returns", "order"]) chain[op] = () => chain;
     return chain;
   };
   const made = {
@@ -48,6 +46,10 @@ const client = () => {
   return made;
 };
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => client() }));
+/** The code-owned list: the marked view, served to an agent client. */
+vi.mock("@/lib/gui/assistant-reads", () => ({
+  ASSISTANT_READS: [{ kind: "view", id: "metering.marked", declares: { keys: [], ext: null }, links: [], agentClient: true }],
+}));
 const surfaceSnapshot = vi.fn();
 vi.mock("@/lib/gui/host/server/snapshot", () => ({ surfaceSnapshot: () => surfaceSnapshot() }));
 // The plugin gate answers on for every plugin, so a view's own gate never
@@ -58,6 +60,7 @@ vi.mock("@/lib/runtime/gate", async (importOriginal) => ({
   checkGate: (...args: unknown[]) => checkGate(...args),
 }));
 
+import { GET as places } from "../agent/places/route";
 import { GET as catalog } from "../catalog/route";
 import { GET as manifest } from "../manifest/route";
 import { POST as prepare } from "../prepare/route";
@@ -111,7 +114,6 @@ describe("the GUI host's routes and an agent client", () => {
   it.each([
     ["POST /api/gui/prepare", () => prepare(at("/api/gui/prepare", { method: "POST", body: JSON.stringify({ action: "a.b", params: {} }) }))],
     ["GET /api/gui/search", () => search(at("/api/gui/search?q=ki"))],
-    ["GET /api/gui/signals", () => signals(at(`/api/gui/signals?org=${ORG}`))],
     ["GET /api/gui/manifest", () => manifest(at("/api/gui/manifest?path=%2F"))],
   ])("%s refuses it after the session check, before the surface is read", async (_label, call) => {
     const res = await call();
@@ -128,20 +130,65 @@ describe("the GUI host's routes and an agent client", () => {
     expect(surfaceSnapshot).not.toHaveBeenCalled();
   });
 
-  it("lets it into the view route, which answers a view not marked for an assistant as a page that does not exist", async () => {
-    const res = await view(at(`/api/gui/view?href=${encodeURIComponent(`/billing?org=${ORG}`)}`));
+  it("lets it into the view route, which answers a view not listed for an assistant as a path that names no view, without loading it", async () => {
+    const res = await view(at(`/api/gui/view?href=${encodeURIComponent(`/billing?org=${ORG}`)}&org=${ORG}`));
     expect(res.status).toBe(404);
-    expect(await res.json()).toMatchObject({ code: "gui_not_found" });
+    const body = await res.json();
+    expect(body).toMatchObject({ code: "gui_not_found" });
+    const nowhere = await view(at(`/api/gui/view?href=${encodeURIComponent(`/nowhere?org=${ORG}`)}&org=${ORG}`));
+    expect(nowhere.status).toBe(404);
+    expect(await nowhere.json()).toEqual(body);
     expect(unmarked.def.load).not.toHaveBeenCalled();
+  });
+
+  it("refuses it a view when it does not name the organization, before any gate", async () => {
+    const res = await view(at(`/api/gui/view?href=${encodeURIComponent(`/organizations?org=${ORG}`)}`));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "gui_bad_request" });
     expect(checkGate).not.toHaveBeenCalled();
   });
 
-  it("refuses it a marked view at the assistant gate, which refuses while no assistant plugin is installed, before the view's gate or loader", async () => {
-    const res = await view(at(`/api/gui/view?href=${encodeURIComponent(`/organizations?org=${ORG}`)}`));
+  it("refuses it a listed view at the assistant gate while the assistant is off, before the view's gate or loader", async () => {
+    checkGate.mockImplementation(async (_s: unknown, r: { plugin: string }) =>
+      r.plugin === "assistant" ? { ok: false, status: 409, code: "assistant_disabled", message: "Off." } : { ok: true, organizationId: ORG },
+    );
+    const res = await view(at(`/api/gui/view?href=${encodeURIComponent(`/organizations?org=${ORG}`)}&org=${ORG}`));
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ ok: false, status: 409, code: "assistant_disabled" });
     expect(marked.def.load).not.toHaveBeenCalled();
-    expect(checkGate).not.toHaveBeenCalled();
+    expect(checkGate.mock.calls.map(([, r]) => r.plugin)).toEqual(["assistant"]);
+  });
+
+  it("gives it a listed view, read for an assistant, while the assistant is on", async () => {
+    const res = await view(at(`/api/gui/view?href=${encodeURIComponent(`/organizations?org=${ORG}`)}&org=${ORG}`));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ type: "assistant-view", view: "metering.marked", org: ORG, withheld: [] });
+    expect(marked.def.load).toHaveBeenCalledOnce();
+  });
+
+  it("lets it into the signals route, which needs the organization and answers from the watchers it may read", async () => {
+    const missing = await signals(at("/api/gui/signals"));
+    expect(missing.status).toBe(400);
+    const res = await signals(at(`/api/gui/signals?org=${ORG}`));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ type: "assistant-signals", org: ORG, count: 0, checked: [], off: [] });
+  });
+
+  it("lets it into the agent listing, which carries no email", async () => {
+    const res = await places(at("/api/gui/agent/places"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ type: "agent-places", organizations: [{ id: ORG, name: "Org", views: [{ id: "metering.marked" }] }] });
+    expect(JSON.stringify(body)).not.toContain("m@test.local");
+    expect((await places(at("/api/gui/agent/places?org=x"))).status).toBe(400);
+  });
+
+  it("refuses the agent listing to anyone but an agent client", async () => {
+    caller = OPERATOR;
+    const res = await places(at("/api/gui/agent/places"));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "gui_agent_only" });
+    expect(surfaceSnapshot).not.toHaveBeenCalled();
   });
 
   it("loads the same views for an operator client, which holds the person's access", async () => {
@@ -156,11 +203,9 @@ describe("the GUI host's routes and an agent client", () => {
     }
   });
 
-  it("does not refuse an operator client, which holds the person's access", async () => {
+  it("gives an operator client, which holds the person's access, the person's signals", async () => {
     caller = OPERATOR;
     const res = await signals(at(`/api/gui/signals?org=${ORG}`));
-    expect(await res.json()).not.toMatchObject({ code: "gui_agent_refused" });
-    caller = AGENT;
-    expect(await (await signals(at(`/api/gui/signals?org=${ORG}`))).json()).toMatchObject({ code: "gui_agent_refused" });
+    expect(await res.json()).toMatchObject({ type: "signals", org: ORG });
   });
 });

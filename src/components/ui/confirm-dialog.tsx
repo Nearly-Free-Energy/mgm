@@ -52,7 +52,12 @@ export interface ConfirmDialogProps {
   body?: React.ReactNode;
   confirmLabel: string;
   tone: "destructive" | "neutral";
-  onConfirm: () => Promise<void>;
+  /**
+   * Called on Confirm with what was typed in the `requireTypedConfirmation`
+   * input, as typed (an empty string when there is no input), so a caller
+   * whose route checks the typed name sends the person's own typing.
+   */
+  onConfirm: (typed: string) => Promise<void>;
   /**
    * When supplied, renders a labelled input above the footer. The
    * Confirm button stays `disabled` until `input.value.trim() ===
@@ -127,7 +132,7 @@ export function ConfirmDialog({
     setState("loading");
     setErrorMsg(null);
     try {
-      await onConfirm();
+      await onConfirm(typedValue);
       onOpenChange(false);
     } catch (err) {
       setState("error");

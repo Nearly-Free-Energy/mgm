@@ -8,7 +8,10 @@ import "server-only";
  * - A view is served through dispatchView (./view.ts), only when it is
  *   marked `agent: "read"`, on the code-owned list
  *   (src/lib/gui/assistant-reads.ts) as a view, and about an organization.
- *   Any other is refused as `assistant_not_listed` before its loader runs.
+ *   Any other is refused before its loader runs: as `assistant_not_listed`
+ *   for an assistant in the person's own session, and as a page that does
+ *   not exist (`gui_not_found`) for an agent client, which so cannot tell a
+ *   view it may not read from a path that names no view.
  *   A feed's embed of a view that is not is withheld unloaded (dispatchView's
  *   `admit`); so is every view attached to it, listed in `withheld` from the
  *   surface whatever its plugin state, so the answer does not tell another
@@ -59,13 +62,18 @@ import "server-only";
  * Precondition: the caller has asked the assistant plugin's own gate, with
  * `access: "write"`, for the organization it passes as `org` (ADR-007
  * decision 5), and holds a HostContext, which hostContext issues only after
- * a getUser()-backed access read. Nothing calls this module yet: A3's
- * harness adapter will, in the operator's own session, and
+ * a getUser()-backed access read. Its one caller today is ./agent-read.ts
+ * (agentView and agentSignals, which ask assistantGate through admitted()
+ * before the read), which serves an agent client (the person's own assistant, through the assistant
+ * bridge, in the person's session as the database role mgm_agent) on GET
+ * /api/gui/view and GET /api/gui/signals, after that gate. For an agent
+ * client only entries that set `agentClient` are served (listed below). A3's
+ * harness adapter will call it too, in the operator's own session.
  * gui-boundary.test.ts lets only modules on its allow-list import it. If a
  * caller is added without that gate, asks it for another organization than
  * the `org` it passes, or runs in a session other than the person's,
- * revisit. It opens no Cordis scope, provides no service, has no route and
- * never uses the service role.
+ * revisit. It opens no Cordis scope, provides no service and never uses the
+ * service role.
  *
  * Scope disposal: a view's loader composes and disposes in its own
  * `finally`, and dispatchView awaits the loader, so its scope is disposed
@@ -167,19 +175,32 @@ const NOT_ORG = fail(404, "gui_not_found", "This organization could not be found
 
 export const WITHHELD_NOTE = "Withheld: an assistant may not read this.";
 
-const listed = (kind: "view" | "watcher", id: string) => ASSISTANT_READS.some((r) => r.kind === kind && r.id === id);
-
 /**
- * Whether an assistant may read `view`: marked, listed as a view, and about
- * an organization. A tenant view is never one: ADR-007 decision 10's
- * exception (a tenant view for an agent client signed in as that tenant) is
- * #259 D2's, and would be decided here.
+ * Whether `id` is on the code-owned list as `kind`, and, for an agent
+ * client, whether its entry may be served to one (`agentClient` on
+ * AssistantRead in ../../assistant-reads.ts): an agent client's token runs as
+ * mgm_agent, which reads only what is granted, so an entry is served to it
+ * only once its loader reads under that role only what is granted.
  */
-function readableView({ def }: RegisteredView): boolean {
-  return def.agent === "read" && listed("view", def.id) && (def.scope ?? "organization") === "organization";
+function listed(ctx: HostContext, kind: "view" | "watcher", id: string): boolean {
+  const agent = ctx.caller.kind === "agent";
+  return ASSISTANT_READS.some((r) => r.kind === kind && r.id === id && (!agent || r.agentClient === true));
 }
 
-const readableWatcher = (s: RegisteredSignal) => s.agent === "read" && listed("watcher", s.id);
+/**
+ * Whether an assistant may read `view`: marked, listed as a view (for
+ * `ctx`'s caller), and about an organization. A tenant view is never one:
+ * ADR-007 decision 10's exception (a tenant view for an agent client signed
+ * in as that tenant) is #259 D2's, and would be decided here.
+ */
+export function readableView(ctx: HostContext, { def }: RegisteredView): boolean {
+  return def.agent === "read" && listed(ctx, "view", def.id) && (def.scope ?? "organization") === "organization";
+}
+
+/** Whether an assistant may read `watcher`'s signals: marked, and listed as a watcher (for `ctx`'s caller). */
+export function readableWatcher(ctx: HostContext, watcher: RegisteredSignal): boolean {
+  return watcher.agent === "read" && listed(ctx, "watcher", watcher.id);
+}
 
 const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -450,7 +471,7 @@ async function readSignals(ctx: HostContext, org: string): Promise<AssistantOutc
   }
   if (selected === null) return fail(403, "gui_no_access", "Your account has no organization yet.");
   if (selected !== org) return NOT_ORG;
-  const out = await assistantSignals(ctx, org, readableWatcher);
+  const out = await assistantSignals(ctx, org, (watcher) => readableWatcher(ctx, watcher));
   if (!out.ok) return out;
   const { signals, off } = out.value;
   const top = signals.top.map((s): AssistantSignal => {
@@ -516,10 +537,12 @@ export async function readForAssistant(
   const snapshot = await surfaceSnapshot();
   const match = matchView(snapshot.views, parsed.path);
   if (!match) return NOT_FOUND;
-  const readable = new Set(snapshot.views.filter(readableView).map((v) => v.def.id));
+  const readable = new Set(snapshot.views.filter((v) => readableView(ctx, v)).map((v) => v.def.id));
   // Checked before dispatch, so an unlisted view's loader never runs;
-  // dispatchView's admit refuses it again.
-  if (!readable.has(match.view.def.id)) return NOT_LISTED;
+  // dispatchView's admit refuses it again. An agent client gets the answer
+  // a path that names no view gets, so it cannot learn by asking which
+  // paths name a view it may not read.
+  if (!readable.has(match.view.def.id)) return ctx.caller.kind === "agent" ? NOT_FOUND : NOT_LISTED;
   const out = await readView(ctx, snapshot, request.href, { within: org, depth: 0, admit: (id) => readable.has(id) });
   return out.ok ? bounded(out.value) : out;
 }

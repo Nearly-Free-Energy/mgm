@@ -169,8 +169,16 @@ export function TierEditor({
 
     setSaving(true);
 
+    // Each tier's four keys and nothing else: the routes refuse any other
+    // key (#310), and a tier loaded from an older version may carry one.
+    // A tier saved without a label is sent without one.
     const payload = {
-      tiers,
+      tiers: tiers.map(({ label, min_kwh, max_kwh, rate_per_kwh }) => ({
+        ...(typeof label === "string" ? { label } : {}),
+        min_kwh,
+        max_kwh: max_kwh ?? null,
+        rate_per_kwh,
+      })),
       service_charge: serviceCharge,
       tax_rate: taxRate,
     };
