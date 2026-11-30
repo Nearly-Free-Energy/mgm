@@ -110,9 +110,14 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   `createRequire`, `process`, `globalThis` or `global` handed on as a value
   or reached by a computed property; any member of `node:module` but
   `createRequire` and `isBuiltin`, or the module imported whole;
-  `getBuiltinModule`; `eval`, `Function` and `.constructor`; and
-  `node:vm`, `node:worker_threads`, `node:inspector` and `node:repl`, which
-  run code given as a string or a file named at run time. A literal path
+  `node:process` imported whole or as its `default` member;
+  `getBuiltinModule`, `eval` and `Function`, named as an identifier or a
+  string (`const { "getBuiltinModule": g } = process`); a function's
+  constructor reached by name (`.constructor`, the string `"constructor"`,
+  or `constructor` destructured), though not by a name built at run time
+  (`f["construct" + "or"]`); and `node:vm`, `node:worker_threads`,
+  `node:inspector` and `node:repl`, which run code given as a string or a
+  file named at run time. A literal path
   given to a function from `createRequire` is followed only when that
   function was made for `import.meta.url`, since the path resolves against
   the URL it was made for. Starting another program (`node:child_process`)
@@ -126,8 +131,10 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   bundle it: a lockfile for the package, its tree in the archive's
   `node_modules` with `bundleDependencies`, and its notices.
 - **No native module.** The build refuses a `.node` file, a `binding.gyp`, a
-  `gypfile`, any use of the name `dlopen` (as `process.dlopen` or imported
-  from `node:process`), and an install script (`preinstall`, `install`, `postinstall`)
+  `gypfile`, any use of the name `dlopen` (as `process.dlopen`, imported
+  from `node:process`, or written as a string such as
+  `const { "dlopen": d } = process`), `node:sqlite` (its `loadExtension`
+  loads a native library), and an install script (`preinstall`, `install`, `postinstall`)
   anywhere in the archive, and a `.node` file or `binding.gyp` anywhere in
   `packages/mgm-cli` outside `node_modules`, shipped or not. So the archive
   installs on any platform with Node.js 24. A credential store added later

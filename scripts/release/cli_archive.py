@@ -33,10 +33,11 @@ It refuses, with exit code 4, a package that:
     (import(), require(), module.require(), a function from createRequire,
     or their resolve()), which this build cannot follow, or could load one
     where the build cannot see it: createRequire or process handed on as a
-    value, node:module beyond its createRequire and isBuiltin, dlopen,
-    getBuiltinModule, eval, Function, .constructor, node:vm,
-    node:worker_threads, node:inspector or node:repl (cli_compile.mjs lists
-    the forms);
+    value, node:module beyond its createRequire and isBuiltin, node:process
+    whole or its default member, dlopen, getBuiltinModule, eval or Function
+    (as a name or a string), a function's constructor reached by name,
+    node:vm, node:worker_threads, node:inspector, node:repl or node:sqlite
+    (cli_compile.mjs lists the forms);
   - holds a native module: a .node file, a binding.gyp, a package.json with
     gypfile set, or an install script (preinstall, install, postinstall) in
     any package.json in the archive, since any of these builds or loads

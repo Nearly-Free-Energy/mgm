@@ -105,15 +105,22 @@ const isFile = (file) => {
 // - node:module imported whole (default or namespace), re-exported, loaded by
 //   import() or a loader, or any member of it but createRequire and
 //   isBuiltin (its other members load modules too: _load, Module, register);
-// - node:process imported whole; process, globalThis or global used other
-//   than through a property named in the source (`process.env`,
-//   `process["env"]`, `const { env } = process`) or with typeof; the name
-//   dlopen anywhere, which loads a
-//   native module; and getBuiltinModule, which hands out node:module and
-//   node:process whole;
-// - eval, Function and any `.constructor` (a function's constructor compiles
-//   a string), and node:vm, node:worker_threads, node:inspector and
-//   node:repl, which run code given as a string or a file named at run time.
+// - node:process imported whole, or its `default` member (the whole module
+//   by name); process, globalThis or global used other than through a
+//   property named in the source (`process.env`, `process["env"]`,
+//   `const { env } = process`) or with typeof; dlopen, which loads a native
+//   module, and getBuiltinModule, which hands out node:module and
+//   node:process whole, named anywhere, as an identifier or a string
+//   literal (`const { "dlopen": d } = process`, `import { "dlopen" as d }`);
+// - eval and Function, named the same ways, and a function's constructor
+//   (it compiles a string) reached by name: `.constructor`, the string
+//   "constructor" anywhere (`["constructor"]`, `Reflect.get(f,
+//   "constructor")`) or a destructured `constructor`. A name built at run
+//   time (`f["construct" + "or"]`) is not caught; only refusing every
+//   computed property would catch it;
+// - node:vm, node:worker_threads, node:inspector and node:repl, which run
+//   code given as a string or a file named at run time, and node:sqlite,
+//   whose loadExtension loads a native library.
 // Starting another program (node:child_process) loads nothing into the
 // command, so it is not refused. Scopes are not tracked: a name is judged the
 // same everywhere in the file, which can only refuse more. This is a check
@@ -122,7 +129,9 @@ const isFile = (file) => {
 const MODULE_SPECIFIERS = new Set(["module"]);
 const MODULE_MEMBERS = new Set(["createRequire", "isBuiltin"]);
 const CODE_RUNNERS = new Set(["vm", "worker_threads", "inspector", "inspector/promises", "repl"]);
+const NATIVE_LOADERS = new Set(["sqlite"]);
 const GLOBAL_OBJECTS = new Set(["process", "globalThis", "global"]);
+const CONSTRUCTOR_PROBLEM = "uses a function's constructor, which compiles code given as a string";
 const REFUSED_NAMES = new Map([
   ["dlopen", "uses dlopen, which loads a native module"],
   ["getBuiltinModule", "uses getBuiltinModule, which hands out node:module and node:process whole"],
@@ -142,6 +151,29 @@ const propertyName = (node) => {
     return node.argumentExpression.text;
   }
   return undefined;
+};
+// An object literal written as the target of a destructuring assignment:
+// `({ a: b } = x)`, `[{ a }] = x`, `for ({ a } of xs)`.
+const isAssignmentTarget = (node) => {
+  const self = outer(node);
+  const parent = self.parent;
+  if (ts.isBinaryExpression(parent)) return parent.left === self && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) return parent.initializer === self;
+  if (ts.isPropertyAssignment(parent) && parent.initializer === self) return isAssignmentTarget(parent.parent);
+  if (ts.isArrayLiteralExpression(parent)) return isAssignmentTarget(parent);
+  if (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)) return isAssignmentTarget(parent.parent);
+  return false;
+};
+// `constructor` taken out of a value by destructuring: `const { constructor:
+// F } = f`, `const { constructor } = f`, `({ constructor: F } = f)`.
+const destructuresConstructor = (node) => {
+  if (!ts.isIdentifier(node) || node.text !== "constructor") return false;
+  const parent = node.parent;
+  if (ts.isBindingElement(parent)) return (parent.propertyName ?? parent.name) === node;
+  if ((ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) && parent.name === node) {
+    return isAssignmentTarget(parent.parent);
+  }
+  return false;
 };
 const isNamed = (node, name) => ts.isIdentifier(node) && node.text === name;
 const isImportMeta = (node) => ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword;
@@ -165,6 +197,7 @@ const namesEachProperty = (pattern) => ts.isObjectBindingPattern(pattern) && pat
 const refusedSpecifier = (specifier) => {
   const name = bareName(specifier);
   if (CODE_RUNNERS.has(name)) return `loads ${specifier}, which runs code this build cannot follow`;
+  if (NATIVE_LOADERS.has(name)) return `loads ${specifier}, which can load a native library`;
   if (MODULE_SPECIFIERS.has(name)) return `loads ${specifier} whole; only its createRequire and isBuiltin may be imported, by name`;
   if (name === "process") return `loads ${specifier} whole, which reaches dlopen; import its members by name`;
   return undefined;
@@ -260,11 +293,17 @@ const moduleLoads = (text) => {
       const specifier = node.moduleSpecifier.text;
       const name = bareName(specifier);
       const clause = node.importClause;
-      if (CODE_RUNNERS.has(name)) {
+      if (CODE_RUNNERS.has(name) || NATIVE_LOADERS.has(name)) {
         refuse(node, refusedSpecifier(specifier));
       } else if ((MODULE_SPECIFIERS.has(name) || name === "process") && clause
           && (clause.name || (clause.namedBindings && !ts.isNamedImports(clause.namedBindings)))) {
         refuse(node, refusedSpecifier(specifier));
+      } else if (name === "process" && clause?.namedBindings) {
+        for (const element of clause.namedBindings.elements) {
+          if ((element.propertyName ?? element.name).text === "default") {
+            refuse(element, `imports default from ${specifier}, which is the module whole; import its members by name`);
+          }
+        }
       } else if (MODULE_SPECIFIERS.has(name) && clause?.namedBindings) {
         for (const element of clause.namedBindings.elements) {
           const member = (element.propertyName ?? element.name).text;
@@ -300,13 +339,15 @@ const moduleLoads = (text) => {
         if (resolver) literalOrProblem(node, resolver, false, false);
       }
     }
-    // Names refused wherever they appear, as an identifier or a property.
-    const named = ts.isIdentifier(node) ? node.text
-      : ts.isElementAccessExpression(node) ? propertyName(node) : undefined;
+    // Names refused wherever they appear, as an identifier or a string
+    // literal: a property (`.dlopen`, `["dlopen"]`), a binding or import
+    // specifier (`{ "dlopen": d }`, `import { "dlopen" as d }`), an argument.
+    const named = ts.isIdentifier(node) || ts.isStringLiteralLike(node) ? node.text : undefined;
     if (named !== undefined && REFUSED_NAMES.has(named)) refuse(node, REFUSED_NAMES.get(named));
-    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
-        && propertyName(node) === "constructor") {
-      refuse(node, "uses .constructor, which reaches a function's constructor, which compiles code given as a string");
+    if ((ts.isPropertyAccessExpression(node) && node.name.text === "constructor")
+        || (ts.isStringLiteralLike(node) && node.text === "constructor")
+        || destructuresConstructor(node)) {
+      refuse(node, CONSTRUCTOR_PROBLEM);
     }
     if (ts.isElementAccessExpression(node) && propertyName(node) === "createRequire") {
       refuse(node, "uses createRequire other than by calling it, so this build cannot follow what it loads");
