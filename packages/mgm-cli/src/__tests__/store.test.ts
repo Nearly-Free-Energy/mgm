@@ -231,3 +231,15 @@ describe.skipIf(process.platform === "win32")("one file and one lock per client"
     expect((await readdir(dirname(operator))).sort()).toEqual(["operator.json"]);
   });
 });
+
+describe.skipIf(process.platform === "win32")("config.json", () => {
+  it("keeps every change when logins write it at once, and leaves no lock behind", async () => {
+    const typed = Array.from({ length: 12 }, (_, i) => `https://alias-${i}.example.org`);
+    await Promise.all([
+      ...typed.map((address, i) => (i % 2 === 0 ? store.rememberAlias(ORIGIN, address) : store.setCurrentInstallation(ORIGIN, address))),
+    ]);
+    for (const address of typed) expect(await store.aliasOf(address)).toBe(ORIGIN);
+    expect(await store.currentInstallation()).toBe(ORIGIN);
+    expect((await readdir(store.base)).sort()).toEqual(["config.json"]);
+  });
+});

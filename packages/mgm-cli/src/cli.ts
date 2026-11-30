@@ -4,13 +4,25 @@
  * Prompts and progress go to stderr, so stdout carries only the answer.
  */
 import { parseArgs } from "node:util";
-import { type Deps, type LoggedOut, type SignedIn, login, logout, whoami } from "./commands.ts";
+import { type Deps, type LoggedOut, type SignedIn, type WhoAmI, login, logout, whoami } from "./commands.ts";
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { CLI_CONTRACT, kindLabel } from "./identity.ts";
+import { serveMcp, streamWriter } from "./mcp.ts";
 import { HostRefused, type ReadBase, actions, open, places, search, signals, view } from "./reads.ts";
 import { actionsText, jsonSafe, openedText, placesText, searchText, signalsText, terminalSafe, viewText } from "./reads-text.ts";
 
-export type Output = { out: (text: string) => void; err: (text: string) => void };
+export type Output = {
+  out: (text: string) => void;
+  err: (text: string) => void;
+  /** Standard input, which `mgm mcp` reads its messages from. */
+  input?: NodeJS.ReadableStream;
+  /**
+   * Standard output as a stream: `mgm mcp` writes to it through
+   * streamWriter, waiting out a full buffer, and its errors (the client
+   * gone) end the session.
+   */
+  outStream?: NodeJS.WritableStream;
+};
 
 export const USAGE = `Usage: mgm <command> [options]
 
@@ -24,6 +36,8 @@ Commands:
   signals          Show what needs attention in an organization, and which sources did not answer
   search <query>   Search: @<text> for places and people, "#<text>" for records
   open <link>      Print a link's full address and open it in your browser
+  mcp              Run the assistant bridge: a local MCP server on standard input and output,
+                   for your own assistant, with its own sign-in (mgm login --agent)
 
 Options:
   --url <address>        The address you open MGM at (login needs it the first time)
@@ -32,6 +46,8 @@ Options:
   --entity <kind>:<id>   A record to list actions on, up to four of different kinds (actions)
   --json                 Print the answer as JSON
   --no-browser           Print the sign-in address without opening a browser (login)
+  --agent                Sign in, say who is signed in, or sign out, as the assistant bridge
+                         (login, whoami, logout)
   --print                Print the address without opening a browser (open)
   -h, --help             Show this help
 
@@ -48,6 +64,19 @@ function signedInText(answer: SignedIn, opening: string): string[] {
   return lines;
 }
 
+/** whoami's lines: the sign-in, then the other token file, named. */
+function whoamiText(answer: WhoAmI): string[] {
+  const lines = signedInText(answer, "Signed in to");
+  const agent = answer.token_files.agent === answer.token_file;
+  if (!agent && answer.token_files.agent) {
+    lines.push(`Agent file: ${answer.token_files.agent} (the assistant bridge's own sign-in; mgm whoami --agent)`);
+  }
+  if (agent && answer.token_files.operator) {
+    lines.push(`Operator file: ${answer.token_files.operator} (the command line's sign-in; mgm whoami)`);
+  }
+  return lines;
+}
+
 function loggedOutText(answer: LoggedOut): string[] {
   switch (answer.session) {
     case "not_signed_in":
@@ -58,31 +87,36 @@ function loggedOutText(answer: LoggedOut): string[] {
       return [`Signed out of ${answer.installation}: the session had already ended. The token file is deleted.`];
     case "not_confirmed":
       return [`The token file for ${answer.installation} is deleted, but the session may still be signed in.`, answer.advice ?? ""];
+    case "left_live":
+      return [`The assistant bridge's token file for ${answer.installation} is deleted.`, answer.advice ?? ""];
   }
 }
 
 /** The options each command takes beyond --url, --json and --help, and how many arguments. */
 const COMMANDS: Record<string, { options: string[]; args: [min: number, max: number] }> = {
-  login: { options: ["no-browser"], args: [0, 0] },
-  whoami: { options: [], args: [0, 0] },
-  logout: { options: [], args: [0, 0] },
+  login: { options: ["no-browser", "agent"], args: [0, 0] },
+  whoami: { options: ["agent"], args: [0, 0] },
+  logout: { options: ["agent"], args: [0, 0] },
   places: { options: ["org"], args: [0, 0] },
   view: { options: ["org"], args: [1, 1] },
   actions: { options: ["org", "entity"], args: [0, 0] },
   signals: { options: ["org"], args: [0, 0] },
   search: { options: ["org"], args: [1, Infinity] },
   open: { options: ["print"], args: [1, 1] },
+  mcp: { options: [], args: [0, 0] },
 };
 
 /** Refuses an option a command does not take, and a missing or extra argument, as a usage mistake. */
 function checkArguments(command: string, extra: string[], values: Record<string, unknown>): void {
   const spec = COMMANDS[command];
   if (!spec) return; // run() answers an unknown command.
-  for (const name of ["org", "entity", "no-browser", "print"]) {
+  for (const name of ["org", "entity", "no-browser", "print", "agent"]) {
     const value = values[name];
     const given = Array.isArray(value) ? value.length > 0 : value !== undefined && value !== false;
     if (given && !spec.options.includes(name)) throw new CliError("usage", `mgm ${command} does not take --${name}.`, 2);
   }
+  // mgm mcp's standard output carries only MCP messages.
+  if (command === "mcp" && values.json === true) throw new CliError("usage", "mgm mcp does not take --json: its standard output carries only MCP messages.", 2);
   if (extra.length > spec.args[1]) throw new CliError("usage", `Unexpected argument: ${extra[spec.args[1]]}`, 2);
   if (extra.length < spec.args[0]) throw new CliError("usage", `mgm ${command} needs ${command === "search" ? "a query" : "a link"}. Run mgm --help.`, 2);
 }
@@ -102,6 +136,7 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
         json: { type: "boolean", default: false },
         "no-browser": { type: "boolean", default: false },
         print: { type: "boolean", default: false },
+        agent: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -115,7 +150,9 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
     output.out(`${USAGE}\n`);
     return command === undefined && !values.help ? 2 : 0;
   }
-  const json = values.json === true;
+  // mgm mcp refuses --json, and its errors go to standard error whatever
+  // was given: its standard output carries only MCP messages.
+  const json = values.json === true && command !== "mcp";
   /**
    * Prints the answer as JSON, or as the lines `lines` builds, which runs
    * only in text mode. Both carry names and links the installation sent, so
@@ -153,20 +190,21 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
     checkArguments(command, extra, values);
     const options = { url: values.url };
     const org = values.org;
+    const kind = values.agent === true ? ("agent" as const) : ("operator" as const);
     switch (command) {
       case "login": {
         const loginDeps = values["no-browser"] ? { ...deps, openBrowser: async () => false } : deps;
-        const answer = await login(loginDeps, options);
+        const answer = await login(loginDeps, { ...options, kind });
         print(answer, () => signedInText(answer, "Signed in to"));
         return 0;
       }
       case "whoami": {
-        const answer = await whoami(deps, options);
-        print(answer, () => signedInText(answer, "Signed in to"));
+        const answer = await whoami(deps, { ...options, kind });
+        print(answer, () => whoamiText(answer));
         return 0;
       }
       case "logout": {
-        const answer = await logout(deps, options);
+        const answer = await logout(deps, { ...options, kind });
         print(answer, () => loggedOutText(answer));
         return answer.session === "not_confirmed" ? 1 : 0;
       }
@@ -199,6 +237,12 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
         const answer = await open(deps, { ...options, href: extra[0], print: values.print === true });
         print(answer, () => openedText(answer));
         if (!json && !values.print) deps.note(answer.opened ? "Your browser should be showing it now." : "No browser to open here: open the address above on any device where you can sign in to MGM.");
+        return 0;
+      }
+      case "mcp": {
+        if (!output.input) throw new CliError("usage", "mgm mcp needs standard input.", 2);
+        const write = output.outStream ? streamWriter(output.outStream) : output.out;
+        await serveMcp(deps, options, { input: output.input, output: output.outStream, write, log: (line) => output.err(`${terminalSafe(line)}\n`) });
         return 0;
       }
       default:

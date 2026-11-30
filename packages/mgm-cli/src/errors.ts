@@ -13,9 +13,13 @@ export class CliError extends Error {
 
 /** A request that got no answer: the network failed, it timed out, or the server answered 5xx. */
 export class Unreachable extends Error {
-  constructor(message: string) {
+  /** The status the server answered, or null when there was no answer. */
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null = null) {
     super(message);
     this.name = "Unreachable";
+    this.status = status;
   }
 }
 
