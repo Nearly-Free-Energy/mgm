@@ -203,6 +203,10 @@ export async function runAssistedStep(deps: AssistedStepDeps, operationId: strin
   if (!current.ok) return stopped(current);
   if (current.data.investigation.status !== "running") return notRunning();
 
+  // The caller's abort may arrive while the gate or the read above is pending,
+  // after the harness has stopped observing it: an aborted step stores nothing.
+  if (signal.aborted) return stoppedAnswer("aborted", null);
+
   const written = await operations.writeResult(id, outcome.proposal);
   if (!written.ok) {
     // Another request completed or cancelled it between the read and the

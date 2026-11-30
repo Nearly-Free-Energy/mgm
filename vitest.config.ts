@@ -83,6 +83,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/operation_result.test.ts",
             "src/lib/operations/__tests__/operations.db.test.ts",
             "src/lib/operations/__tests__/start.db.test.ts",
+            "src/lib/operations/__tests__/assisted-step.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             // Component tests of the interface kit and host run in the
             // "gui" project below, in jsdom. Without this line each would
@@ -173,6 +174,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/operation_result.test.ts",
             "src/lib/operations/__tests__/operations.db.test.ts",
             "src/lib/operations/__tests__/start.db.test.ts",
+            "src/lib/operations/__tests__/assisted-step.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "packages/mgm-cli/src/__tests__/cli.db.test.ts",
             "src/app/api/users/[id]/resend-invite/__tests__/rls-route.test.ts",

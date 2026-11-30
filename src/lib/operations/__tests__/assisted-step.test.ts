@@ -202,6 +202,21 @@ describe("runAssistedStep", () => {
     expect(capability.writeResult).not.toHaveBeenCalled();
   });
 
+  it("stops as aborted when the caller aborts while the last gate check is pending, and writes nothing", async () => {
+    const { capability, calls } = fake();
+    const controller = new AbortController();
+    // The write's own ask is the step after the three model calls' checks.
+    const gate = vi.fn<GateCheck>((step) => {
+      if (step >= 4) controller.abort();
+      return "allow";
+    });
+    const answer = await runAssistedStep(deps(capability, { gate, signal: controller.signal }), OP);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "aborted", investigation: { status: "running" } } });
+    expect(gate.mock.calls.map(([step]) => step)).toContain(4);
+    expect(calls).not.toContain("result");
+    expect(capability.writeResult).not.toHaveBeenCalled();
+  });
+
   it("reads a gate that throws before the write as no", async () => {
     const { capability } = fake();
     const gate = vi.fn<GateCheck>((step) => {
