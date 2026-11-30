@@ -12,6 +12,8 @@
  * Rules the 24 cases do not reach (R6 and R3's edge, the caps, a read beside
  * refused records) are tested on snapshots edited from a case's.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import { CASES, type CaseId } from "@/lib/metering/__tests__/investigation-cases.pins";
@@ -416,7 +418,7 @@ describe("the escalation rules the cases leave out", () => {
     expect(investigate([at(120)])).toMatchObject({ outcome: "escalation", escalateTo: "field_technician" });
   });
 
-  it("R2 is a contested hypothesis's exception: a gap over only part of the end window leaves comms loss uncontested", () => {
+  it("R2 fires unless a gap covers the whole end window: a gap over only part of it leaves comms loss uncontradicted", () => {
     const record = (range: [number, number]): EvidenceRecord => {
       const snapshot = clone(cases.C16.snapshot) as SiteDayEvidenceRead;
       if (snapshot.items.no_data?.c !== "calculated") throw new Error("C16 has a no_data range");
@@ -515,3 +517,25 @@ describe("the lists and codes the investigator writes are the schema's", () => {
   });
 });
 
+
+describe("the documents state the outcome rule the investigator applies", () => {
+  const doc = (name: string) => readFileSync(path.resolve(__dirname, "../../../../../docs", name), "utf8");
+  const casesDoc = doc("investigation-cases.md");
+  const evidenceDoc = doc("investigation-evidence.md");
+
+  it("both say what limits an answer in terms of `against`, and that R2 takes precedence", () => {
+    // index.ts: `hypotheses.some((h) => h.against.length > 0)` limits the answer; R2 escalates before that.
+    expect(casesDoc).toContain("a hypothesis has an `against` citation or the zone fell back");
+    expect(evidenceDoc).toContain("a hypothesis has an `against` citation, or `window` has the `zone_fallback` caveat");
+    expect(casesDoc).toContain("R2 takes precedence");
+    expect(evidenceDoc).toContain("which takes precedence over `evidence_limited`");
+  });
+
+  it("the R2 row and its decision paragraph speak of covering a side, with no edit history", () => {
+    const row = casesDoc.split("\n").find((line) => line.startsWith("| R2 |")) ?? "";
+    expect(row).toContain("covers every bin of that side's narrowed search window");
+    const paragraph = casesDoc.split("\n").find((line) => line.startsWith("Decided by tushabe on 30 November 2026")) ?? "";
+    expect(paragraph).toContain("R2 is judged for each missing meter side, as its row says");
+    expect(paragraph).not.toMatch(/it said|before\)/);
+  });
+});

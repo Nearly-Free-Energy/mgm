@@ -133,7 +133,7 @@ These exercise the operation rather than an answer, so they are A2's database-ba
 
 ## 3. When a result escalates
 
-Evidence §5 sets the outcome: `escalation` when `escalateTo` names a role; else `evidence_limited` when an item limits the answer, a hypothesis is contested or the zone fell back; else `answered`. It leaves to this step which findings name a role. Decided by tushabe on 25 November 2026:
+Evidence §5 sets the outcome: `escalation` when `escalateTo` names a role; else `evidence_limited` when an item limits the answer, a hypothesis has an `against` citation or the zone fell back; else `answered`. It leaves to this step which findings name a role. Decided by tushabe on 25 November 2026:
 
 | Rule | When | `escalateTo` |
 |---|---|---|
@@ -146,7 +146,9 @@ Evidence §5 sets the outcome: `escalation` when `escalateTo` names a role; else
 
 When several rules apply, the result names one role, in this order: `mgm_maintainer`, `ems_vendor`, `field_technician`, since a defect in MGM or in the data path can produce what looks like a site fault. Nothing else escalates. A dark day, an unreadable source or meter, and the other refusals are configuration or explanation the operator acts on directly, so they are `answered` or `evidence_limited`.
 
-Decided by tushabe on 30 November 2026, answering the investigator's open questions (#369): R2 asks whether the hypothesis is contested for each missing meter side, as its row says now (it said "not contested" before); and a side where nothing was searched (the meter's own start reading leaves no bin for its end, or the read's window for that side is empty) is neither covered nor uncovered, so it never fires R2: its result is `evidence_limited` with no role, cited by the meter's start reading and the `meter_window` item. Wrong once a day shows an unsearched side that a site visit would have resolved, since the next step would then be to treat it as uncovered.
+Decided by tushabe on 30 November 2026, answering the investigator's open questions (#369): R2 is judged for each missing meter side, as its row says, and a side where nothing was searched (the meter's own start reading leaves no bin for its end, or the read's window for that side is empty) is neither covered nor uncovered, so it never fires R2: its result is `evidence_limited` with no role, cited by the meter's start reading and the `meter_window` item. Wrong once a day shows an unsearched side that a site visit would have resolved, since the next step would then be to treat it as uncovered.
+
+For the outcome, a hypothesis with any `against` citation limits the answer, whichever sides those citations cover; R2 takes precedence, so a hypothesis whose `against` covers one meter's side and leaves another's searched side uncovered still escalates (evidence §5, *Outcome*).
 
 ## 4. Example answers
 

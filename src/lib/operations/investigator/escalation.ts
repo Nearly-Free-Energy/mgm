@@ -18,8 +18,8 @@ export type EscalationFacts = {
   categories: ReadonlySet<ResultCategory>;
   /**
    * Whether any missing meter side was searched and no no-data or dark range
-   * covers its window (R2's "not contested", read per missing side: see the
-   * rule). One meter's gap does not excuse another's silence.
+   * covers its window (R2, judged per missing side: see the rule). One meter's
+   * gap does not excuse another's silence.
    */
   commsLossUncovered: boolean;
   /** `summary.noDataMin`, null when the summary has none. */
