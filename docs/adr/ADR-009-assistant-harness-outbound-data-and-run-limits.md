@@ -162,8 +162,9 @@ never left with a stopped run and no way to finish the investigation.
      else scores it. A maintainer other than the harness's author runs arms 2
      and 3, outside CI. Results go in one comment on #133 with the commit and
      the fixture seed.
-   - Only the five repeats, the pairing and the blocking rule are tushabe's
-     decision. The five repeats are his approved proposal, not a number from
+   - Only the five repeats, the pairing, the blocking rule and the
+     experimental-and-read-only fallback are tushabe's decision
+     (`docs/agent-evaluation.md` says the same). The five repeats are his approved proposal, not a number from
      the repository or from a measurement of the model's variance; the
      majority reading above is not. Wrong once the first evaluation shows five repeats cannot tell
      a stable answer from a lucky one, in which case the count changes before
@@ -210,7 +211,9 @@ never left with a stopped run and no way to finish the investigation.
      `readForAssistant` is called.
    - **Proposed: the calculation tool is `investigate()` over rows that came back
      through `readForAssistant` in the same run.** It takes no operation id
-     and reads no table. This reads ADR-007 decision 4 ("deterministic
+     and reads no table, and it takes no row arguments either: the harness
+     hands it the read the run already holds (the cached `readForAssistant`
+     answer), so a model cannot supply rows of its own. This reads ADR-007 decision 4 ("deterministic
      calculations use approved capabilities over authorized inputs and open no
      other read path") as follows: the investigator is an approved,
      deterministic calculation; its inputs are authorized because each came
@@ -483,6 +486,12 @@ never left with a stopped run and no way to finish the investigation.
   evaluation packet with the date. Owner: whoever signs off.
 - **Token ceiling, cost cap and the reservation's stale margin** (decision 6):
   set by A3-9 and A3-12 from the first runs.
+- **Whether a crashed run frees its operation** (decision 6, the reservation
+  row): the A3-9 migration (#386) keeps an expired reservation as the
+  operation's one run, so a crash neither leaks the cap nor retries silently,
+  and the operator starts a new investigation; the alternative lets an expired
+  run be replaced for the same operation. Owner: tushabe, with arindahills as
+  code owner.
 - **Manual baseline time** (decision 2): arindahills reports it once the
   manual arm is run, as `docs/investigation-cases.md` §5 describes.
 - **Row shape and size** of the investigation view (decision 3): measured in
@@ -504,14 +513,17 @@ never left with a stopped run and no way to finish the investigation.
 
 Better:
 
-- The agent adds no read path. It reads one stored investigation through the
-  interface ADR-007 built, and its one calculation takes only what that read
-  returned.
+- **Proposed (decision 3):** the agent adds no read path. It reads one stored
+  investigation through the interface ADR-007 built, and its one calculation
+  takes only what that read returned.
 - Every stop leaves a running operation, which a person can Cancel today and
   can Continue once #376 merges (A3-8 waits for it). No new failure code is
   added to an enum that cannot shrink.
-- The cap on assisted runs holds under concurrent requests, and a crash
-  neither leaks the cap nor blocks an operation forever.
+- **Proposed (decision 6, the reservation row):** the cap on assisted runs
+  holds under concurrent requests, and a crash does not leak the cap. Whether
+  a crashed run also frees its operation for another run is open: the
+  migration proposed for A3-9 keeps the operation's one run used, so the
+  operator starts a new investigation (see "Open, with owners").
 - What leaves the installation, to whom and under which terms is written
   down before any model runs, and an organization chooses it.
 
@@ -547,18 +559,20 @@ Worse, or to watch:
   needs neither.
 - **Showing the proposal for the operator to accept before it is stored.**
   Not chosen by D1, kept as the fallback reading of "read-only" (decision 1).
-- **A separate calculation read by operation id.** Refused (decision 3): it
-  would be a second read path outside the interface and its withholding.
+- **A separate calculation read by operation id.** Refused (proposed,
+  decision 3): it would be a second read path outside the interface and its
+  withholding.
 - **A model-supplied path or view id in the view-read tool.** Refused
-  (decision 3): it would let a model read any listed view in the organization.
+  (proposed, decision 3): it would let a model read any listed view in the
+  organization.
 - **Reading through `mgm mcp` and an `mgm_agent` migration in A3.** Deferred
   (decision 3, A3-16): in-process reading needs no grant and keeps A3 inside
   the operator's own session.
 - **The Claude Agent SDK, or an agent framework as a dependency.** Refused for
   A3 (decision 4); the Vercel AI SDK is the possible later second adapter.
 - **Requiring zero data retention.** Not required for A3 (decision 5).
-- **Counting the cap at the end of a run.** Refused (decision 6): concurrent
-  runs bypass it and a crash never records.
+- **Counting the cap at the end of a run.** Refused (proposed, decision 6, the
+  reservation row): concurrent runs bypass it and a crash never records.
 - **A background worker for the loop.** Refused here (ADR-007 decision 1:
   unattended work needs its own reviewed design).
 
