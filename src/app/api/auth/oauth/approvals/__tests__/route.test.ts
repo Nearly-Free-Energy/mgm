@@ -1,8 +1,10 @@
 /**
  * POST /api/auth/oauth/approvals (#271, ADR-008 decision 2): who may record
  * an approval, and what each refusal answers. Every refusal before getUser()
- * reads nothing; the record is written for the getUser() id only. Against a
- * real database: sign-in.db.test.ts beside this file.
+ * reads nothing; the record is written for the getUser() id only; the
+ * connected-app notice goes once per fresh record, through the deployment's
+ * sender, after the response. Against a real database: sign-in.db.test.ts
+ * beside this file.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -13,7 +15,15 @@ const mocks = vi.hoisted(() => ({
   getClaims: vi.fn(),
   createServiceClient: vi.fn(() => ({ service: true })),
   recordClientApproval: vi.fn(),
+  after: vi.fn(),
+  getMgmRuntime: vi.fn(),
+  sendNotice: vi.fn(),
 }));
+
+vi.mock("server-only", () => ({}));
+vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<object>()), after: mocks.after }));
+vi.mock("@/lib/runtime/root", () => ({ getMgmRuntime: mocks.getMgmRuntime }));
+vi.mock("@/lib/email/notices", () => ({ sendNotice: mocks.sendNotice }));
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.createClient }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceClient: mocks.createServiceClient }));
@@ -39,16 +49,28 @@ function readNothing() {
   expect(mocks.createClient).not.toHaveBeenCalled();
   expect(mocks.createServiceClient).not.toHaveBeenCalled();
   expect(mocks.recordClientApproval).not.toHaveBeenCalled();
+  expect(mocks.after).not.toHaveBeenCalled();
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("MGM_APP_URL", SITE);
   mocks.createClient.mockResolvedValue({ auth: { getUser: mocks.getUser, getClaims: mocks.getClaims } });
-  mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
+  mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1", email: "person@example.org" } } });
   mocks.getClaims.mockResolvedValue({ data: { claims: { sub: "user-1", role: "authenticated" } } });
-  mocks.recordClientApproval.mockResolvedValue({ outcome: "ok", client: { id: "c-1", kind: "operator", label: "MGM CLI" } });
+  mocks.recordClientApproval.mockResolvedValue({
+    outcome: "ok",
+    client: { id: "c-1", kind: "operator", label: "MGM CLI" },
+    recordedNow: true,
+  });
+  mocks.getMgmRuntime.mockResolvedValue({ mailTransports: { transports: true } });
+  mocks.sendNotice.mockResolvedValue({ ok: true, via: "deployment" });
 });
+
+/** Runs what the route left for after the response. */
+async function runAfter() {
+  for (const [task] of mocks.after.mock.calls) await task();
+}
 
 describe("POST /api/auth/oauth/approvals", () => {
   it("records the approval for the signed-in person, whoever they are, and answers 201", async () => {
@@ -141,5 +163,76 @@ describe("POST /api/auth/oauth/approvals", () => {
     const res = await POST(request());
     expect(res.status).toBe(status);
     expect((await res.json()).outcome).toBe(outcome);
+  });
+
+  describe("the connected-app notice", () => {
+    it("emails the person once, after the response, through the deployment's sender, for a fresh record", async () => {
+      const res = await POST(request());
+      expect(res.status).toBe(201);
+      expect(mocks.after).toHaveBeenCalledOnce();
+      expect(mocks.sendNotice).not.toHaveBeenCalled();
+
+      await runAfter();
+      expect(mocks.sendNotice).toHaveBeenCalledOnce();
+      const [input] = mocks.sendNotice.mock.calls[0];
+      expect(input.orgId).toBeNull();
+      expect(input.service).toEqual({ service: true });
+      expect(input.transports).toEqual({ transports: true });
+      expect(input.message.to).toBe("person@example.org");
+      expect(input.message.subject).toBe("An app was connected to your MGM account");
+      expect(input.message.text).toContain("MGM CLI (Command line) was approved to sign in to MGM as person@example.org on ");
+      expect(input.message.text).toContain(`${SITE}/oauth/apps`);
+    });
+
+    it("sends nothing for a repeat of the same sign-in, which the record did not write", async () => {
+      mocks.recordClientApproval.mockResolvedValue({
+        outcome: "ok",
+        client: { id: "c-1", kind: "operator", label: "MGM CLI" },
+        recordedNow: false,
+      });
+      const res = await POST(request());
+      expect(res.status).toBe(201);
+      expect(await res.json()).toEqual({ client_id: "c-1", kind: "operator" });
+      expect(mocks.after).not.toHaveBeenCalled();
+    });
+
+    it.each(["unknown", "expired", "answered", "unlisted"])("sends nothing for a refused sign-in (%s)", async (outcome) => {
+      mocks.recordClientApproval.mockResolvedValue({ outcome });
+      await POST(request());
+      expect(mocks.after).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing to an account with no address", async () => {
+      mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
+      expect((await POST(request())).status).toBe(201);
+      expect(mocks.after).not.toHaveBeenCalled();
+    });
+
+    it("answers 201 whatever the send does, and logs the outcome alone", async () => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        mocks.sendNotice.mockResolvedValueOnce({ ok: false, reason: "not_configured" });
+        expect((await POST(request())).status).toBe(201);
+        mocks.sendNotice.mockRejectedValueOnce(new TypeError("smtp exploded at person@example.org"));
+        expect((await POST(request())).status).toBe(201);
+        await expect(runAfter()).resolves.toBeUndefined();
+        // No application URL: the notice cannot be written, and is not sent.
+        mocks.after.mockClear();
+        mocks.sendNotice.mockClear();
+        expect((await POST(request())).status).toBe(201);
+        vi.stubEnv("MGM_APP_URL", "");
+        await expect(runAfter()).resolves.toBeUndefined();
+        expect(mocks.sendNotice).not.toHaveBeenCalled();
+        const logged = info.mock.calls.map(([line]) => JSON.parse(line as string));
+        expect(logged).toEqual([
+          { event: "auth.connected_app_notice", outcome: "not_sent_not_configured" },
+          { event: "auth.connected_app_notice", outcome: "error_TypeError" },
+          { event: "auth.connected_app_notice", outcome: "error_RuntimeConfigError" },
+        ]);
+        expect(JSON.stringify(logged)).not.toContain("person@example.org");
+      } finally {
+        info.mockRestore();
+      }
+    });
   });
 });

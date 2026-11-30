@@ -1,7 +1,8 @@
 /**
- * client_consent.test.ts — #271, ADR-008 decisions 2 and 3; migration
+ * client_consent.test.ts — #271, ADR-008 decisions 2 and 3; migrations
  * 20261126150000 (fn_client_authorization_read, fn_client_approval_record,
- * mgm_client_approvals.authorization_id).
+ * mgm_client_approvals.authorization_id) and 20261130140000 (the record's
+ * recorded_now, #273).
  *
  * Against the local Supabase, with real authorizations made by Supabase
  * Auth's own authorize endpoint (supabase/config.toml turns the OAuth server
@@ -13,8 +14,9 @@
  *      Supabase Auth version CI runs defines it. A change fails here first.
  *   3. Each answer: ok, unlisted, unknown (no such id, no user, or bound to
  *      someone else), expired, answered; only ok writes a record.
- *   4. One record per authorization: a second call writes nothing, and
- *      another person cannot record an authorization someone else recorded.
+ *   4. One record per authorization: a second call writes nothing and
+ *      answers recorded_now false, and another person cannot record an
+ *      authorization someone else recorded.
  *   5. A record takes its authorization's created_at, so the hook's ten
  *      minutes end with the sign-in it was written for.
  *
@@ -46,7 +48,14 @@ const EMAILS = ["client-consent-a@test.local", "client-consent-b@test.local"];
 const REDIRECT_URI = "http://127.0.0.1:3000/oauth/code";
 const FUNCTIONS = ["fn_client_authorization_read", "fn_client_approval_record"] as const;
 
-type Answer = { outcome: string; client_id: string | null; kind: string | null; label: string | null };
+type Answer = {
+  outcome: string;
+  client_id: string | null;
+  kind: string | null;
+  label: string | null;
+  /** The record's alone (20261130140000). */
+  recorded_now?: boolean;
+};
 
 function ownerRows<T>(sql: string): T[] {
   const result = runAsDatabaseOwner(sql);
@@ -117,7 +126,14 @@ function records(authorizationId: string): { user_id: string; client_id: string;
   );
 }
 
-const refused = (outcome: string): Answer => ({ outcome, client_id: null, kind: null, label: null });
+/** A refusal, as `fn` answers it: the record adds recorded_now, false. */
+const refusedBy = (fn: (typeof FUNCTIONS)[number], outcome: string): Answer => ({
+  outcome,
+  client_id: null,
+  kind: null,
+  label: null,
+  ...(fn === "fn_client_approval_record" ? { recorded_now: false } : {}),
+});
 
 let userA = "";
 let userB = "";
@@ -192,6 +208,19 @@ describe.skipIf(skip)("client consent: the consent page's read and record (#271)
     });
   });
 
+  it("keeps the record's comment and gives it recorded_now as its fifth column (20261130140000)", () => {
+    const [row] = ownerRows<{ result: string; comment: string | null }>(
+      `SELECT pg_get_function_result(p.oid) AS result, obj_description(p.oid, 'pg_proc') AS comment
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = 'fn_client_approval_record'`
+    );
+    expect(row.result).toBe(
+      "TABLE(outcome text, client_id uuid, kind text, label text, recorded_now boolean)"
+    );
+    expect(row.comment).toMatch(/^Records a person's approval of one client sign-in/);
+    expect(row.comment).toContain("recorded_now");
+  });
+
   it("refuses a signed-in user's token and the anon key through the database API", async () => {
     const id = await authorize(listed);
     const user = clientAs(await mintUserJwt(userA));
@@ -249,16 +278,16 @@ describe.skipIf(skip)("client consent: the consent page's read and record (#271)
 
   it("answers unlisted for a client mgm_clients does not list, and writes nothing", async () => {
     const id = await authorize(unlisted);
-    for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refused("unlisted"));
+    for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refusedBy(fn, "unlisted"));
     expect(records(id)).toEqual([]);
   }, 30_000);
 
   it("answers unknown for no such authorization, and for no person", async () => {
     const id = await authorize(listed);
     for (const fn of FUNCTIONS) {
-      expect(await call(fn, "A".repeat(32), userA)).toEqual(refused("unknown"));
-      expect(await call(fn, null, userA)).toEqual(refused("unknown"));
-      expect(await call(fn, id, null)).toEqual(refused("unknown"));
+      expect(await call(fn, "A".repeat(32), userA)).toEqual(refusedBy(fn, "unknown"));
+      expect(await call(fn, null, userA)).toEqual(refusedBy(fn, "unknown"));
+      expect(await call(fn, id, null)).toEqual(refusedBy(fn, "unknown"));
     }
     expect(records(id)).toEqual([]);
   }, 30_000);
@@ -266,7 +295,7 @@ describe.skipIf(skip)("client consent: the consent page's read and record (#271)
   it("answers unknown to a person other than the one Supabase Auth bound the sign-in to, and ok to that one", async () => {
     const id = await authorize(listed);
     await look(id, EMAILS[1]);
-    for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refused("unknown"));
+    for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refusedBy(fn, "unknown"));
     expect(records(id)).toEqual([]);
     expect((await call("fn_client_approval_record", id, userB)).outcome).toBe("ok");
     expect(records(id)).toEqual([{ user_id: userB, client_id: listed, used: false }]);
@@ -278,7 +307,7 @@ describe.skipIf(skip)("client consent: the consent page's read and record (#271)
     const marked = await authorize(listed);
     ownerRows(`UPDATE auth.oauth_authorizations SET status = 'expired' WHERE authorization_id = '${marked}' RETURNING 1 AS n`);
     for (const id of [late, marked]) {
-      for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refused("expired"));
+      for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refusedBy(fn, "expired"));
       expect(records(id)).toEqual([]);
     }
   }, 30_000);
@@ -287,7 +316,7 @@ describe.skipIf(skip)("client consent: the consent page's read and record (#271)
     for (const status of ["approved", "denied"]) {
       const id = await authorize(listed);
       ownerRows(`UPDATE auth.oauth_authorizations SET status = '${status}' WHERE authorization_id = '${id}' RETURNING 1 AS n`);
-      for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refused("answered"));
+      for (const fn of FUNCTIONS) expect(await call(fn, id, userA)).toEqual(refusedBy(fn, "answered"));
       expect(records(id)).toEqual([]);
     }
   }, 30_000);
@@ -297,20 +326,22 @@ describe.skipIf(skip)("client consent: the consent page's read and record (#271)
   it("writes one record per authorization, however often it is asked", async () => {
     const id = await authorize(listed);
     const ok = { outcome: "ok", client_id: listed, kind: "operator", label: "Test CLI" };
-    expect(await call("fn_client_approval_record", id, userA)).toEqual(ok);
-    expect(await call("fn_client_approval_record", id, userA)).toEqual(ok);
+    // Only the call that wrote the record says so; the approvals route emails
+    // the connected-app notice on it (#273).
+    expect(await call("fn_client_approval_record", id, userA)).toEqual({ ...ok, recorded_now: true });
+    expect(await call("fn_client_approval_record", id, userA)).toEqual({ ...ok, recorded_now: false });
     expect(records(id)).toEqual([{ user_id: userA, client_id: listed, used: false }]);
 
     // Two sign-ins of the same client by the same person each get their own.
     const second = await authorize(listed);
-    expect(await call("fn_client_approval_record", second, userA)).toEqual(ok);
+    expect(await call("fn_client_approval_record", second, userA)).toEqual({ ...ok, recorded_now: true });
     expect(records(second)).toEqual([{ user_id: userA, client_id: listed, used: false }]);
   }, 30_000);
 
   it("does not record, for a second person, a sign-in the first person recorded before Supabase Auth bound it", async () => {
     const id = await authorize(listed);
     expect((await call("fn_client_approval_record", id, userA)).outcome).toBe("ok");
-    expect(await call("fn_client_approval_record", id, userB)).toEqual(refused("unknown"));
+    expect(await call("fn_client_approval_record", id, userB)).toEqual(refusedBy("fn_client_approval_record", "unknown"));
     expect(records(id)).toEqual([{ user_id: userA, client_id: listed, used: false }]);
   }, 30_000);
 

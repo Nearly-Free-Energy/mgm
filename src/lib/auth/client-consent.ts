@@ -41,6 +41,14 @@ export type ConsentRead =
   | { outcome: Exclude<ConsentOutcome, "ok"> };
 
 /**
+ * The record's answer: the read's, and on ok whether this call wrote the
+ * record (20261130140000), which the approvals route emails the notice on.
+ */
+export type ConsentRecord =
+  | { outcome: "ok"; client: ConsentClient; recordedNow: boolean }
+  | { outcome: Exclude<ConsentOutcome, "ok"> };
+
+/**
  * What each kind of client is, and what it may do once connected. An
  * operator client's token is the person's own (ADR-008 decision 1). An agent
  * client's token runs as mgm_agent, which the token hook sets
@@ -111,18 +119,29 @@ export async function readClientAuthorization(
   return toRead(data as Row[] | null);
 }
 
-/** Records `userId`'s approval of the sign-in, once per authorization. */
+/**
+ * Records `userId`'s approval of the sign-in, once per authorization.
+ * `recordedNow` is true only for the call that wrote the record; a second
+ * click or a reload of the same sign-in answers ok with false.
+ */
 export async function recordClientApproval(
   service: SupabaseClient,
   authorizationId: string,
   userId: string,
-): Promise<ConsentRead> {
+): Promise<ConsentRecord> {
   const { data, error } = await service.rpc("fn_client_approval_record", {
     _authorization_id: authorizationId,
     _user_id: userId,
   });
   if (error) throw new Error(`fn_client_approval_record: ${error.message}`);
-  return toRead(data as Row[] | null);
+  const rows = data as (Row & { recorded_now?: unknown })[] | null;
+  const read = toRead(rows);
+  if (read.outcome !== "ok") return read;
+  const recordedNow = rows?.[0]?.recorded_now;
+  if (typeof recordedNow !== "boolean") {
+    throw new Error("Unexpected consent answer: no recorded_now");
+  }
+  return { ...read, recordedNow };
 }
 
 /**
