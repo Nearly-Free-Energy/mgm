@@ -18,7 +18,9 @@ import type { MerchantAccountPublic } from "@/lib/payments/repository";
  *
  * "Save and test changes" tests with Pesapal only when the send changes
  * something (PaymentsCapability.saveMerchantAccount); a send that changes
- * nothing answers with the message that it was not tested again.
+ * nothing answers with the message that it was not tested again. "Test
+ * again" sends `retest`, which tests the keys and registers the
+ * notification URL again anyway (docs/payments-rollout.md).
  */
 export function MerchantSettings({ orgId, communityId }: { orgId: string; communityId?: string }) {
   const [accounts, setAccounts] = useState<(MerchantAccountPublic & { is_default: boolean })[]>([]);
@@ -32,6 +34,7 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
   const [ready, setReady] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [createOverride, setCreateOverride] = useState(false);
+  const [retest, setRetest] = useState(false);
   const [communityName, setCommunityName] = useState("");
   const [hasOverride, setHasOverride] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -51,10 +54,10 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
   async function save() {
     setBusy(true); setMessage(""); setErrorMessage("");
     try {
-      const response = await fetch(`/api/organizations/${orgId}/payment-accounts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ consumerKey, consumerSecret, sandbox, createOverride, ...(accountId ? { accountId } : {}) }) });
+      const response = await fetch(`/api/organizations/${orgId}/payment-accounts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ consumerKey, consumerSecret, sandbox, createOverride, ...(accountId ? { accountId } : {}), ...(retest ? { retest } : {}) }) });
       const value = await response.json();
       if (!response.ok) throw new Error(value.error);
-      setSecret(""); setMessage(value.message); await load();
+      setSecret(""); setRetest(false); setMessage(value.message); await load();
     } catch (error) { setMessage(""); setErrorMessage(error instanceof Error ? error.message : "Configuration failed"); }
     finally { setBusy(false); }
   }
@@ -74,9 +77,13 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
     } catch (error) { setMessage(""); setErrorMessage(error instanceof Error ? error.message : "Override failed"); }
     finally { setBusy(false); }
   }
+  // A refusal is thrown, so the confirmation dialog stays open and shows it
+  // (ConfirmDialog renders the thrown message with a retry); a body that is
+  // not JSON, such as a platform error page, gets fixed copy.
   async function clearOverride() {
     const response = await fetch(`/api/communities/${communityId}/payment/override`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmation: { acknowledged: [], typed: communityName } }) });
-    const value = await response.json(); if (!response.ok) throw new Error(value.error ?? "Override failed");
+    const value = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    if (!response.ok) throw new Error(typeof value?.error === "string" && value.error ? value.error : "Could not change the community's payment account. Try again shortly.");
     setMessage("Community payment account updated."); await load();
   }
   return <section className="max-w-2xl space-y-4">
@@ -88,11 +95,12 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
     <ul>{accounts.map(account => <li key={account.id}>{account.display_name} · {account.is_default ? "Organization default" : "Optional override"} · {account.sandbox ? "Sandbox" : "Live"} · {account.disabled ? "Disabled" : account.last_test_status ?? "Not tested"}</li>)}</ul>
     {communityId && <div className="space-y-2"><label>Community account<select aria-label="Community account" value={selected} onChange={event => setSelected(event.target.value)} className="ml-2 rounded border p-2"><option value="">Inherit organization default</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.display_name} ({account.sandbox ? "Sandbox" : "Live"})</option>)}</select></label><button disabled={busy || !ready} onClick={setOverride} className="rounded border p-2">Save community selection</button></div>}
     <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <label className="block">Account to configure<select aria-label="Account to configure" className="ml-2 rounded border p-2" value={createOverride ? "new" : accountId} onChange={event => { const id = event.target.value; setCreateOverride(id === "new"); setAccountId(id === "new" ? "" : id); const account = accounts.find(a => a.id === id); setKey(account?.consumer_key ?? ""); setSandbox(account?.sandbox ?? true); setSecret(""); }}><option value="">Organization default</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.display_name}</option>)}<option value="new">Create optional override account</option></select></label>
+      <label className="block">Account to configure<select aria-label="Account to configure" className="ml-2 rounded border p-2" value={createOverride ? "new" : accountId} onChange={event => { const id = event.target.value; setCreateOverride(id === "new"); if (id === "new") setRetest(false); setAccountId(id === "new" ? "" : id); const account = accounts.find(a => a.id === id); setKey(account?.consumer_key ?? ""); setSandbox(account?.sandbox ?? true); setSecret(""); }}><option value="">Organization default</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.display_name}</option>)}<option value="new">Create optional override account</option></select></label>
       <label className="block">Consumer key<input required value={consumerKey} onChange={event => setKey(event.target.value)} className="block w-full rounded border p-2" /></label>
       <label className="block">Consumer secret<input type="password" autoComplete="new-password" value={consumerSecret} onChange={event => setSecret(event.target.value)} className="block w-full rounded border p-2" /></label>
-      <p>Leave the secret blank to preserve an existing account’s secret. Failed tests preserve its active configuration. A save that changes nothing is not tested again.</p>
+      <p>Leave the secret blank to preserve an existing account’s secret. Failed tests preserve its active configuration. A save that changes nothing is not tested again unless you tick Test again.</p>
       <label className="block"><input type="checkbox" checked={sandbox} onChange={event => setSandbox(event.target.checked)} /> Sandbox</label>
+      {!createOverride && <label className="block"><input type="checkbox" checked={retest} onChange={event => setRetest(event.target.checked)} /> Test again: check the keys with Pesapal and register the payment notification URL again, even if nothing changed</label>}
       <button disabled={busy || !ready} className="rounded bg-primary px-4 py-2 text-primary-foreground">{busy ? "Testing…" : "Save and test changes"}</button>
     </form>
     {communityId && <ConfirmDialog open={confirmClear} onOpenChange={setConfirmClear} tone="destructive" title="Use the organization's default account?" description="Payments for this community go to the organization's default merchant account from then on. Type the community's name to confirm." confirmLabel="Use default" requireTypedConfirmation={{ label: "Type the community's name to confirm", expected: communityName }} onConfirm={clearOverride} />}
