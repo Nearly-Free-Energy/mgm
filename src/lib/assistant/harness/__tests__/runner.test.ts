@@ -108,6 +108,14 @@ describe("budgets", () => {
     }
   });
 
+  it("refuses a cap that is left out, since a missing cap would be no limit", async () => {
+    for (const name of Object.keys(BUDGETS)) {
+      const rest = Object.fromEntries(Object.entries(BUDGETS).filter(([key]) => key !== name));
+      await expect(harness().run({ scope: SCOPE }, options({ budgets: rest as typeof BUDGETS })), name).rejects.toBeInstanceOf(RangeError);
+    }
+    await expect(harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, tokens: undefined } as unknown as typeof BUDGETS }))).rejects.toBeInstanceOf(RangeError);
+  });
+
   it("refuses a scope that is not two ids", async () => {
     await expect(harness().run({ scope: { ...SCOPE, operationId: "/api/x" } }, options())).rejects.toBeInstanceOf(TypeError);
   });
@@ -318,5 +326,100 @@ describe("the calculation", () => {
     expect(outcome.trace).toContainEqual({ kind: "tool_call", step: 1, tool: "investigate_stored", evidence: [CITATION] });
     expect(seen[1]).toEqual([{ tool: "investigate_stored", answer: CALC_ANSWER }]);
     for (const event of outcome.trace) expect(traceEventSchema.safeParse(event).success).toBe(true);
+  });
+});
+
+const hangs = <T>(): Promise<T> => new Promise<T>(() => {});
+
+describe("a port that ignores its signal", () => {
+  it("is cut short by the caller's abort, whichever port it is", async () => {
+    const never: ReadPort = { read: () => hangs() };
+    const cases: [string, Parameters<typeof createHarness>[0], GateCheck | undefined][] = [
+      ["model", { registry: registry(), reads: reads(), model: { next: () => hangs() } }, undefined],
+      ["read", { registry: registry(), reads: never, model: looping }, undefined],
+      ["calculation", { registry: registry([calcTool(() => hangs())]), reads: reads(), model: { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) } }, undefined],
+      ["gate", { registry: registry(), reads: reads(), model: looping }, () => hangs<"allow">()],
+    ];
+    for (const [name, deps, gate] of cases) {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 20);
+      const outcome = await createHarness(deps).run({ scope: SCOPE }, options({ signal: controller.signal, ...(gate ? { gate } : {}) }));
+      expect(stopped(outcome), name).toBe("aborted");
+    }
+  });
+
+  it("is cut short when the wall clock runs out, whichever port it is", async () => {
+    const cases: [string, Parameters<typeof createHarness>[0], GateCheck | undefined][] = [
+      ["model", { registry: registry(), reads: reads(), model: { next: () => hangs() } }, undefined],
+      ["read", { registry: registry(), reads: { read: () => hangs() }, model: looping }, undefined],
+      ["calculation", { registry: registry([calcTool(() => hangs())]), reads: reads(), model: { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) } }, undefined],
+      ["gate", { registry: registry(), reads: reads(), model: looping }, () => hangs<"allow">()],
+    ];
+    for (const [name, deps, gate] of cases) {
+      const outcome = await createHarness(deps).run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 40 }, ...(gate ? { gate } : {}) }));
+      expect(stopped(outcome), name).toBe("budget_wall_clock");
+      expect(outcome.trace.at(-1)).toMatchObject({ kind: "budget_stop", budget: "wall_clock" });
+    }
+  });
+
+  it("does not call a gate that cooperates a gate_denied when the caller aborted it", async () => {
+    const controller = new AbortController();
+    const gate: GateCheck = (_step, callSignal) =>
+      new Promise((_resolve, reject) => {
+        callSignal.addEventListener("abort", () => reject(new Error("cancelled")));
+        controller.abort();
+      });
+    const outcome = await createHarness({ registry: registry(), reads: reads(), model: looping }).run({ scope: SCOPE }, options({ signal: controller.signal, gate }));
+    expect(stopped(outcome)).toBe("aborted");
+  });
+
+  it("does not call a gate that cooperates a gate_denied when the wall clock ended it", async () => {
+    const gate: GateCheck = (_step, callSignal) =>
+      new Promise((_resolve, reject) => {
+        callSignal.addEventListener("abort", () => reject(new Error("timed out")));
+      });
+    const outcome = await createHarness({ registry: registry(), reads: reads(), model: looping }).run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 30 }, gate }));
+    expect(stopped(outcome)).toBe("budget_wall_clock");
+  });
+
+  it("still treats a gate that says no, or throws on its own, as a deny", async () => {
+    for (const gate of [(() => "deny") as GateCheck, (async () => { throw new Error("down"); }) as GateCheck]) {
+      const outcome = await createHarness({ registry: registry(), reads: reads(), model: looping }).run({ scope: SCOPE }, options({ gate }));
+      expect(stopped(outcome)).toBe("gate_denied");
+    }
+  });
+});
+
+describe("a port's answer that is not the shape it promises", () => {
+  const run = (reader: unknown) => createHarness({ registry: registry(), reads: { read: async () => reader } as unknown as ReadPort, model: looping }).run({ scope: SCOPE }, options());
+
+  it("stops a read answer that is missing, not an object, or has no rows, as adapter_failed", async () => {
+    for (const answer of [undefined, null, "ok", 7, [], {}, { ok: true }, { ok: true, evidenceIds: [] }, { ok: true, rows: "x", evidenceIds: [] }, { ok: true, rows: [1], evidenceIds: [] }, { ok: true, rows: [null], evidenceIds: [] }, { ok: true, rows: [[]], evidenceIds: [] }, { ok: true, rows: [ROW] }, { ok: true, rows: [ROW], evidenceIds: "x" }]) {
+      const outcome = await run(answer);
+      expect(stopped(outcome), JSON.stringify(answer)).toBe("adapter_failed");
+      expect(outcome.trace.at(-1)).toEqual({ kind: "adapter_failed", step: 1 });
+    }
+  });
+
+  it("stops a refusal whose code is not a closed code, and records no free text", async () => {
+    const outcome = await run({ ok: false, code: "customer Jane's meter is broken" });
+    expect(stopped(outcome)).toBe("adapter_failed");
+    expect(JSON.stringify(outcome)).not.toContain("Jane");
+    for (const event of outcome.trace) expect(traceEventSchema.safeParse(event).success).toBe(true);
+    expect(stopped(await run({ ok: false }))).toBe("adapter_failed");
+  });
+
+  it("stops a calculation answer that is missing or has no evidence ids", async () => {
+    const model: ModelPort = { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) };
+    for (const answer of [undefined, null, 3, {}, { output: 1 }, { output: 1, evidenceIds: "x" }]) {
+      const outcome = await createHarness({ registry: registry([calcTool(() => answer as never)]), reads: reads(), model }).run({ scope: SCOPE }, options());
+      expect(stopped(outcome), JSON.stringify(answer)).toBe("adapter_failed");
+    }
+  });
+
+  it("takes a very large rows array without overflowing the stack", async () => {
+    const rows = Array.from({ length: 300_000 }, () => ROW);
+    const outcome = await createHarness({ registry: registry(), reads: reads({ ok: true, rows, evidenceIds: [CITATION] }), model: looping }).run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, toolCalls: 1 } }));
+    expect(stopped(outcome)).toBe("budget_tool_calls");
   });
 });

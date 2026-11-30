@@ -34,12 +34,24 @@ function specifiers(source: string): string[] {
   ].map((match) => match[1]);
 }
 
-/** Every reason `source`, a file of src/lib/assistant/, breaks the boundary. */
-export function boundaryProblems(source: string): string[] {
+/** True when a relative `specifier`, written in `file`, resolves to a path inside src/lib/assistant/. */
+function staysInside(specifier: string, file: string): boolean {
+  const resolved = path.resolve(path.dirname(file), specifier);
+  return resolved === ROOT || resolved.startsWith(ROOT + path.sep);
+}
+
+/**
+ * Every reason `source`, the text of `file` (an absolute path inside
+ * src/lib/assistant/), breaks the boundary. A relative specifier is allowed
+ * only while it resolves inside this directory: `../../supabase/service`
+ * names no forbidden word and is still the service role.
+ */
+export function boundaryProblems(source: string, file: string): string[] {
   const code = stripComments(source);
-  const problems = specifiers(code)
-    .filter((specifier) => !specifier.startsWith(".") && !ALLOWED_IMPORTS.includes(specifier))
-    .map((specifier) => `imports ${specifier}`);
+  const problems = specifiers(code).flatMap((specifier) => {
+    if (specifier.startsWith(".")) return staysInside(specifier, file) ? [] : [`imports ${specifier}, outside src/lib/assistant/`];
+    return ALLOWED_IMPORTS.includes(specifier) ? [] : [`imports ${specifier}`];
+  });
   const name = FORBIDDEN_NAMES.exec(code);
   if (name) problems.push(`names ${name[0]}`);
   if (/\bimport\s*\(\s*[^"'\s)]/.test(code)) problems.push("imports a computed module");
@@ -62,12 +74,14 @@ describe("assistant import boundary", () => {
 
   it("no file reaches a database client, a composer, the service role or a host read", () => {
     const offenders = sourceFiles(ROOT).flatMap((file) =>
-      boundaryProblems(readFileSync(file, "utf8")).map((problem) => `${path.relative(ROOT, file)} ${problem}`),
+      boundaryProblems(readFileSync(file, "utf8"), file).map((problem) => `${path.relative(ROOT, file)} ${problem}`),
     );
     expect(offenders, `\nBoundary violations:\n  ${offenders.join("\n  ")}\nRead through a ReadPort instead.\n`).toEqual([]);
   });
 
   describe("the check itself", () => {
+    const FILE = path.join(ROOT, "harness", "probe.ts");
+
     it("refuses what it is about", () => {
       for (const source of [
         'import { createClient } from "@/lib/supabase/server";',
@@ -82,8 +96,30 @@ describe("assistant import boundary", () => {
         "const key = process.env.SERVICE_ROLE_KEY;",
         "const c = createServiceClient();",
       ]) {
-        expect(boundaryProblems(source), source).not.toEqual([]);
+        expect(boundaryProblems(source, FILE), source).not.toEqual([]);
       }
+    });
+
+    it("refuses a relative path that leaves this directory, even a namespace import that names nothing forbidden", () => {
+      for (const source of [
+        'import * as svc from "../../supabase/service";',
+        'import * as root from "../../runtime/root";',
+        'export * from "../../../lib/gui/host/server/view";',
+        'import "../../../app/page";',
+        'const m = require("../../supabase/service");',
+        'const m = await import("../../runtime/root");',
+        'import * as up from "../../assistant/../runtime/root";',
+        'import * as sib from "../__tests__x/../../../lib/supabase/server";',
+      ]) {
+        expect(boundaryProblems(source, FILE), source).not.toEqual([]);
+      }
+      // A file directly in src/lib/assistant/ reaches out with one fewer step.
+      expect(boundaryProblems('import * as svc from "../supabase/service";', path.join(ROOT, "top.ts"))).not.toEqual([]);
+    });
+
+    it("allows a relative path that stays inside this directory", () => {
+      expect(boundaryProblems('import { a } from "../harness/a"; import b from "./b"; import c from "../c"; import d from ".";', FILE)).toEqual([]);
+      expect(boundaryProblems('import { a } from "./a";', path.join(ROOT, "top.ts"))).toEqual([]);
     });
 
     it("allows relative modules, zod and the pure result schema, and ignores comments", () => {
@@ -97,6 +133,7 @@ describe("assistant import boundary", () => {
             "// readForAssistant and dispatchView are named here only to say they are not imported.",
             "/* createServiceClient */",
           ].join("\n"),
+          FILE,
         ),
       ).toEqual([]);
     });

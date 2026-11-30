@@ -12,7 +12,13 @@
  *   scope, so the port never sees a path, view id or href a model wrote.
  * - A calculation gets the rows this run's reads returned and nothing else.
  * - The proposal is checked against `siteDayResultSchema` before it leaves.
- * - Every stop has a closed reason and a trace event with no free text.
+ * - Every stop has a closed reason and a trace event with no free text. Each
+ *   event is parsed against `traceEventSchema` as it is recorded, and every
+ *   answer a port gives is shape-checked before use, so a port that answers
+ *   wrongly, or never, ends the run as a stop and not as an exception.
+ * - Every call to a port races the call's abort signal (the caller's, and the
+ *   wall clock still left), so a port that ignores its signal cannot hold the
+ *   run past either.
  *
  * A stopped run returns no proposal. Whoever starts a run decides what a stop
  * means for the operation; this module never touches one.
@@ -26,19 +32,21 @@ import type {
   Harness,
   HarnessOutcome,
   HarnessTask,
+  JsonValue,
   ModelPort,
   ModelStep,
   Observation,
   ReadAnswer,
   ReadPort,
+  ReadRefusalCode,
   ReadRow,
   ReadTarget,
   RunOptions,
   StopReason,
 } from "./ports";
-import { RUN_SCOPE_FIELDS } from "./ports";
+import { READ_REFUSALS, RUN_SCOPE_FIELDS } from "./ports";
 import type { ToolRegistry } from "./registry";
-import { EVIDENCE_POINTER_RE, TRACE_MAX_POINTERS, type TraceEvent } from "./trace";
+import { EVIDENCE_POINTER_RE, TRACE_MAX_POINTERS, traceEventSchema, type TraceEvent } from "./trace";
 
 export type HarnessDeps = { registry: ToolRegistry; reads: ReadPort; model: ModelPort };
 
@@ -58,7 +66,7 @@ function hasArguments(args: unknown): boolean {
   return !(typeof args === "object" && !Array.isArray(args) && Object.keys(args).length === 0);
 }
 
-const validPointers = (ids: readonly string[]) =>
+const validPointers = (ids: unknown): ids is readonly string[] =>
   Array.isArray(ids) && ids.length <= TRACE_MAX_POINTERS && ids.every((id) => typeof id === "string" && EVIDENCE_POINTER_RE.test(id));
 
 const validUsage = (value: unknown): value is { tokens: number; cost: number } => {
@@ -72,6 +80,38 @@ const validUsage = (value: unknown): value is { tokens: number; cost: number } =
     usage.cost >= 0
   );
 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A read answer's shape, apart from its evidence ids (`validPointers`). */
+const validReadSuccess = (read: Record<string, unknown>): read is Record<string, unknown> & { rows: Record<string, JsonValue>[] } =>
+  read.ok === true && Array.isArray(read.rows) && read.rows.every(isRecord);
+
+const validRefusal = (read: Record<string, unknown>) =>
+  read.ok === false && typeof read.code === "string" && (READ_REFUSALS as readonly string[]).includes(read.code);
+
+/**
+ * Waits for `work`, or rejects as soon as `signal` aborts, so that a port that
+ * ignores its signal cannot hold a run. If `work` loses the race its late
+ * answer or error is dropped; if it rejects while the race is still open the
+ * rejection is the race's.
+ */
+function raced<T>(work: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    let pending: Promise<T>;
+    try {
+      pending = Promise.resolve(work());
+    } catch (error) {
+      signal.removeEventListener("abort", onAbort);
+      return reject(error);
+    }
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
 
 export function createHarness(deps: HarnessDeps): Harness {
   return { run: (task, options) => runHarness(deps, task, options) };
@@ -94,8 +134,13 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
   const rows: ReadRow[] = [];
   const tools = deps.registry.describe();
 
+  /** Every event is parsed as it is recorded: the trace holds no free text whatever a port or model returned. */
+  const record = (event: TraceEvent) => {
+    trace.push(traceEventSchema.parse(event));
+  };
+
   const stop = (reason: StopReason, event: TraceEvent): HarnessOutcome => {
-    trace.push(event);
+    record(event);
     return { status: "stopped", reason, trace, usage: { ...usage } };
   };
   const budgetStop = (step: number, budget: BudgetKind) => stop(BUDGET_STOP[budget], { kind: "budget_stop", step, budget });
@@ -103,10 +148,13 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
   /** The signal a port gets: the caller's, and the wall clock still left. */
   const callSignal = () => AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, budgets.wallClockMs - elapsed()))]);
 
-  /** What a thrown error from a port means: the caller aborted, the time ran out, or the adapter broke. */
-  const failure = (step: number): HarnessOutcome => {
+  /**
+   * What a thrown error from a port means: the caller aborted, the time ran
+   * out (the call's own signal fired, or the clock says so), or the adapter broke.
+   */
+  const failure = (step: number, call?: AbortSignal): HarnessOutcome => {
     if (signal.aborted) return stop("aborted", { kind: "aborted", step });
-    if (elapsed() >= budgets.wallClockMs) return budgetStop(step, "wall_clock");
+    if (call?.aborted || elapsed() >= budgets.wallClockMs) return budgetStop(step, "wall_clock");
     return stop("adapter_failed", { kind: "adapter_failed", step });
   };
 
@@ -116,9 +164,13 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     if (before) return budgetStop(step, before);
 
     let decision: "allow" | "deny";
+    const gateSignal = callSignal();
     try {
-      decision = await gate(step, callSignal());
+      decision = await raced(() => gate(step, gateSignal), gateSignal);
     } catch {
+      // A check cut short by the caller's abort or the wall clock denied nothing.
+      if (signal.aborted) return stop("aborted", { kind: "aborted", step });
+      if (gateSignal.aborted || elapsed() >= budgets.wallClockMs) return budgetStop(step, "wall_clock");
       decision = "deny";
     }
     if (decision !== "allow") return stop("gate_denied", { kind: "gate_denied", step });
@@ -126,13 +178,14 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     const afterGate = exhaustedBudget(budgets, usage, elapsed(), "model_call");
     if (afterGate) return budgetStop(step, afterGate);
 
-    trace.push({ kind: "step_start", step });
+    record({ kind: "step_start", step });
     usage.modelCalls += 1;
     let response: ModelStep;
+    const modelSignal = callSignal();
     try {
-      response = await deps.model.next({ step, tools, observations: [...observations] }, callSignal());
+      response = await raced(() => deps.model.next({ step, tools, observations: [...observations] }, modelSignal), modelSignal);
     } catch {
-      return failure(step);
+      return failure(step, modelSignal);
     }
     // The step's output is discarded when the caller aborted while it ran.
     if (signal.aborted) return stop("aborted", { kind: "aborted", step });
@@ -145,7 +198,7 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     if (response.kind === "proposal") {
       const parsed = siteDayResultSchema.safeParse(response.result);
       if (!parsed.success) return stop("proposal_invalid", { kind: "proposal_invalid", step });
-      trace.push({ kind: "proposed_result", step });
+      record({ kind: "proposed_result", step });
       return { status: "proposed", proposal: parsed.data, trace, usage: { ...usage } };
     }
     if (response.kind !== "tool_calls" || !Array.isArray(response.calls)) {
@@ -163,30 +216,43 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
       usage.toolCalls += 1;
 
       let answer: ReadAnswer | CalculationAnswer;
+      const callSig = callSignal();
       if (tool.kind === "view-read") {
         const target: ReadTarget = {
           view: tool.view,
           params: Object.fromEntries(Object.entries(tool.params).map(([name, field]) => [name, task.scope[field]])),
         };
-        let read;
+        let read: unknown;
         try {
-          read = await deps.reads.read(target, callSignal());
+          read = await raced(() => deps.reads.read(target, callSig), callSig);
         } catch {
-          return failure(step);
+          return failure(step, callSig);
         }
-        if (!read.ok) return stop("read_refused", { kind: "read_refused", step, tool: tool.id, code: read.code });
-        rows.push(...read.rows);
-        answer = read;
+        if (signal.aborted) return stop("aborted", { kind: "aborted", step });
+        if (!isRecord(read)) return stop("adapter_failed", { kind: "adapter_failed", step });
+        if (read.ok === false) {
+          if (!validRefusal(read)) return stop("adapter_failed", { kind: "adapter_failed", step });
+          return stop("read_refused", { kind: "read_refused", step, tool: tool.id, code: read.code as ReadRefusalCode });
+        }
+        if (!validReadSuccess(read) || !validPointers(read.evidenceIds)) {
+          return stop("adapter_failed", { kind: "adapter_failed", step });
+        }
+        for (const row of read.rows) rows.push(row);
+        answer = { ok: true, rows: read.rows, evidenceIds: read.evidenceIds };
       } else {
+        let calculated: unknown;
         try {
-          answer = await tool.run([...rows]);
+          calculated = await raced(() => tool.run([...rows]), callSig);
         } catch {
-          return failure(step);
+          return failure(step, callSig);
         }
+        if (signal.aborted) return stop("aborted", { kind: "aborted", step });
+        if (!isRecord(calculated) || !validPointers(calculated.evidenceIds)) {
+          return stop("adapter_failed", { kind: "adapter_failed", step });
+        }
+        answer = calculated as CalculationAnswer;
       }
-      if (signal.aborted) return stop("aborted", { kind: "aborted", step });
-      if (!validPointers(answer.evidenceIds)) return stop("adapter_failed", { kind: "adapter_failed", step });
-      trace.push({ kind: "tool_call", step, tool: tool.id, evidence: [...answer.evidenceIds] });
+      record({ kind: "tool_call", step, tool: tool.id, evidence: [...answer.evidenceIds] });
       observations.push({ tool: tool.id, answer });
     }
   }

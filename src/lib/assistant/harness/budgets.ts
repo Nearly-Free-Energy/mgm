@@ -24,9 +24,18 @@ export type Usage = { modelCalls: number; toolCalls: number; tokens: number; cos
 
 export const emptyUsage = (): Usage => ({ modelCalls: 0, toolCalls: 0, tokens: 0, cost: 0 });
 
-/** Refuses a cap that is not a finite number of at least zero, or a count cap that is not whole. */
+/** Every cap a run needs: a missing one would read as no limit, so `assertBudgets` asks for each by name. */
+export const BUDGET_FIELDS = ["modelCalls", "toolCalls", "wallClockMs", "tokens", "cost"] as const satisfies readonly (keyof Budgets)[];
+
+/**
+ * Refuses a cap that is missing, not a finite number of at least zero, or, for
+ * a count cap, not whole. If `Budgets` gains a field, add it to `BUDGET_FIELDS`:
+ * the `satisfies` there checks only that each name exists.
+ */
 export function assertBudgets(budgets: Budgets): void {
-  for (const [name, value] of Object.entries(budgets)) {
+  if (typeof budgets !== "object" || budgets === null) throw new RangeError("budgets must be an object");
+  for (const name of BUDGET_FIELDS) {
+    const value: unknown = budgets[name];
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
       throw new RangeError(`budget ${name} must be a finite number of at least 0`);
     }
