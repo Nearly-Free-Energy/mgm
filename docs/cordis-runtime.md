@@ -447,10 +447,16 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   watcher. The assistant plugin (`assistant`, RFC #259 D1) is non-core and
   off until an organization's manager turns it on, so the step is refused
   with `409 assistant_disabled` there. The switch holds at MGM's routes and
-  the bridge, not at the database: an agent token reads through the
-  database API what `mgm_agent` is granted, whatever the switch says. An
-  installation that wants no assistant at all removes the agent client from
-  `mgm_clients`.
+  the bridge, and the database holds it for every row that belongs to a
+  place: an agent token reads through the database API no community,
+  microgrid, edge, device, unit or meter assignment of an organization
+  where the assistant is off, and `fn_tenant_home` answers it nothing
+  there (`RESTRICTIVE` policies `TO mgm_agent`, `20261129100000`,
+  `20261130100000` and `20261130110000`). What it still reads there is the
+  person's own role rows, the organization's id and name, the plugin
+  gate's answers and, while the tenant app is on, `fn_tenant_shared_meter_days`'s
+  answer about the person's own unit. An installation that wants no
+  assistant at all removes the agent client from `mgm_clients`.
 - The catalog gives it an organization's catalog only. It must name the
   organization with `org` (`400` without it, so its first organization is
   never chosen for it), and any `entity=` is refused, so no tenant, bill, payment, tenant access or person (`org.user`)
@@ -505,8 +511,14 @@ token finds no unit where either is off. Since `20261130110000`, for
 devices' ids, edges, types and component ids, under twins of the tenant
 policies and `RESTRICTIVE` policies on `tenants` and `tenant_devices` that
 leave a staff member's assistant no tenant row and no link but those of a
-unit the person rents, and runs `fn_tenant_shared_meter_days`; no device
-name and no device config. A tenant-only person's assistant reads no
+unit the person rents, and none of a unit whose organization has the
+assistant or the tenant app off, and a `RESTRICTIVE` policy on `devices`
+(through `agent_can_read_device`) that leaves it no device of an
+organization where the assistant is off, nor a rented device where the
+tenant app is off, and runs `fn_tenant_shared_meter_days`; no device name
+and no device config. The staff policy on `devices` alone would not hold
+the switch for a super admin, for whom `user_can_access_microgrid(NULL)`
+is true. A tenant-only person's assistant reads no
 `tenants` row; one who is also staff of the unit's organization reads that
 unit's `id` and `microgrid_id` only. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
