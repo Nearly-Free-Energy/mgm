@@ -42,6 +42,7 @@ import { RESULT_CATEGORIES, RESULT_HYPOTHESES, siteDayResultSchema, type SiteDay
 import type { Investigation, InvestigationEvidence } from "../types";
 import {
   CANCEL_INVESTIGATION_ACTION,
+  CONTINUE_INVESTIGATION_ACTION,
   INVESTIGATIONS_LINK,
   investigationHref,
   investigationsHref,
@@ -276,12 +277,15 @@ export function buildInvestigationModel({
     title,
     entity: { kind: OPERATION_ENTITY_KIND, id: inv.id, label: title, href: investigationHref(inv.microgridId, inv.id) },
     links: [back],
-    // Only a running investigation can be cancelled; the route refuses an
-    // ended one (409 operation_not_running) and the host shows the action
-    // for the person's role and the plugin's state.
+    // Only a running investigation can be continued or cancelled; the routes
+    // refuse an ended one (409 operation_not_running) and the host shows the
+    // actions for the person's role and the plugin's state.
     actions:
       inv.status === "running"
-        ? [{ action: CANCEL_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } }]
+        ? [
+            { action: CONTINUE_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
+            { action: CANCEL_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
+          ]
         : [],
     body: { sections },
   };

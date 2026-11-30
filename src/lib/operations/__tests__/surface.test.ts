@@ -28,6 +28,8 @@ import { OPERATIONS_SURFACE } from "../surface";
 import {
   CANCEL_INVESTIGATION_BODY_VERSION,
   CancelInvestigationBody,
+  CONTINUE_INVESTIGATION_BODY_VERSION,
+  ContinueInvestigationBody,
   START_INVESTIGATION_BODY_VERSION,
   StartInvestigationBody,
 } from "../schemas";
@@ -63,17 +65,18 @@ describe("OPERATIONS_SURFACE", () => {
     expect(parseContribution(OPERATIONS_SURFACE, CATALOG)).toMatchObject({ plugin: "operations", alias: "operations" });
   });
 
-  it("contributes the two views, the two actions and the plugin's one entity kind", () => {
+  it("contributes the two views, the three actions and the plugin's one entity kind", () => {
     expect(OPERATIONS_SURFACE.views?.map((v) => [v.id, v.kind, v.path])).toEqual([
       ["operations.investigations", "collection", "/microgrids/[id]/investigations"],
       ["operations.investigation", "record", "/microgrids/[id]/investigations/[operationId]"],
     ]);
     expect(OPERATIONS_SURFACE.actions?.map((a) => [a.id, a.method, a.path, a.repeat, a.humanOnly, a.targeted])).toEqual([
       ["operations.start-investigation", "POST", "/api/microgrids/[id]/investigations", "unsafe", true, false],
+      ["operations.continue-investigation", "POST", "/api/microgrids/[id]/investigations/[operationId]/continue", "safe", true, false],
       ["operations.cancel-investigation", "POST", "/api/microgrids/[id]/investigations/[operationId]/cancel", "safe", true, false],
     ]);
     expect(OPERATIONS_SURFACE.entities?.map((e) => e.kind)).toEqual([OPERATION_ENTITY_KIND]);
-    // Neither action leaves its default while the plugin is off: both are disabled then.
+    // No action leaves its default while the plugin is off: all three are disabled then.
     expect(OPERATIONS_SURFACE.actions?.every((a) => a.whilePluginOff === undefined)).toBe(true);
     // No navigation entry: the microgrid's tab and the links between the views reach both.
     expect(OPERATIONS_SURFACE.nav).toBeUndefined();
@@ -117,8 +120,8 @@ describe("the operations.operation entity kind is the operations plugin's alone"
   it("is refused to a view or action of the plugin that does not declare it", () => {
     const own = `"${OPERATION_ENTITY_KIND}" is neither a core entity kind nor one operations declares in entities`;
     const without = refused(OPERATIONS_SURFACE, (c) => delete c.entities);
-    // The investigation view's segment, the cancel action's target and its bound segment.
-    expect(without.filter((m) => m === own)).toHaveLength(3);
+    // The investigation view's segment, and the target and bound segment of the continue and cancel actions.
+    expect(without.filter((m) => m === own)).toHaveLength(5);
   });
 
   it("is refused to another plugin's view, target and binding", () => {
@@ -172,5 +175,12 @@ describe("the action input schemas", () => {
     expect(CancelInvestigationBody.safeParse({}).success).toBe(true);
     expect(CancelInvestigationBody.safeParse({ confirmation: { acknowledged: [] } }).success).toBe(false);
     expect(CancelInvestigationBody.safeParse(null).success).toBe(false);
+  });
+
+  it("pins ContinueInvestigationBody at version 1: an empty object", () => {
+    expect(CONTINUE_INVESTIGATION_BODY_VERSION).toBe(1);
+    expect(ContinueInvestigationBody.safeParse({}).success).toBe(true);
+    expect(ContinueInvestigationBody.safeParse({ date: "2026-09-04" }).success).toBe(false);
+    expect(ContinueInvestigationBody.safeParse(null).success).toBe(false);
   });
 });

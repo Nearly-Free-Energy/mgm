@@ -16,9 +16,9 @@
  *     and pastes the code page's string (encodePastedCode);
  *   - its token store is in a temporary directory.
  * Only next/headers is stood in for (with the headers middleware passed
- * on), the approvals route's cookie client (the person's browser session),
- * and the release allowlist, which lists none of these routes until the CLI
- * ships (C4, #300).
+ * on), and the approvals route's cookie client (the person's browser
+ * session). The routes go through the real release allowlist, which lists
+ * them (#300).
  *
  * Cases: a staff member signs in, is named by whoami (with the
  * installation's contract from its manifest), refreshes without a second
@@ -67,12 +67,6 @@ let cookieClient: SupabaseClient | null = null;
 vi.mock("@/lib/supabase/server", async (original) => {
   const actual = await original<typeof import("@/lib/supabase/server")>();
   return { createClient: async () => cookieClient ?? actual.createClient() };
-});
-// None of these routes is released until the CLI ships (C4, #300).
-const ROUTES = ["/api/auth/discovery", "/api/auth/logout", "/api/gui/manifest"];
-vi.mock("@/lib/mgm/released-routes", async (original) => {
-  const actual = await original<typeof import("@/lib/mgm/released-routes")>();
-  return { ...actual, isReleasedRoute: (path: string) => ROUTES.includes(path) || actual.isReleasedRoute(path) };
 });
 
 const skip = shouldSkip();

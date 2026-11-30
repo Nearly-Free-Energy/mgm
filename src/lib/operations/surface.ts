@@ -4,9 +4,9 @@ import "server-only";
  * What the operations plugin contributes to GUIs (src/lib/gui/surface.ts), its
  * first consumer (#133 A2-13; ADR-007 decisions 2 and 9): a microgrid's
  * investigations as the `operations.investigations` view, one stored
- * investigation as the `operations.investigation` view, the two actions that
- * write (`operations.start-investigation`, `operations.cancel-investigation`)
- * and the plugin's own entity kind, `operations.operation`, so a path can name
+ * investigation as the `operations.investigation` view, the three actions that
+ * write (`operations.start-investigation`, `operations.continue-investigation`,
+ * `operations.cancel-investigation`) and the plugin's own entity kind, `operations.operation`, so a path can name
  * an investigation and the host resolves it to its organization through
  * `operationOrganization` (./surface/investigation.ts).
  *
@@ -27,7 +27,7 @@ import "server-only";
  * until a manager turns it on, so no tab shows before then. There is no
  * navigation entry: the tab and the links between the two views reach both.
  *
- * Its actions are its two write routes (RFC #259 § 3), both `humanOnly`, and
+ * Its actions are its three write routes (RFC #259 § 3), all `humanOnly`, and
  * `targeted: false`: another plugin's view of a microgrid is no place to
  * start one, and the start form begins at the day the list's loader
  * supplies as prefill.
@@ -38,13 +38,19 @@ import "server-only";
  * (`operation_running_limit`); a key on the route would make it "keyed" (no
  * route takes one yet, #259). Cancelling is "safe": the second send is
  * refused (409 `operation_not_running`) and writes nothing, as
- * src/lib/gui/__tests__/repeat/operations.ts sends it to show.
+ * src/lib/gui/__tests__/repeat/operations.ts sends it to show. Continuing is
+ * "safe" for the same reason once it has finished the investigation, and
+ * before that it makes a record only when none is stored (a second send
+ * after a waiting day reads again and stores nothing), so no second send
+ * writes a second of anything.
  */
 import type { Contribution } from "@/lib/gui/surface";
 import { OPERATION_ENTITY_KIND, OPERATIONS_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import {
   CANCEL_INVESTIGATION_BODY_VERSION,
   CancelInvestigationBody,
+  CONTINUE_INVESTIGATION_BODY_VERSION,
+  ContinueInvestigationBody,
   START_INVESTIGATION_BODY_VERSION,
   StartInvestigationBody,
 } from "./schemas";
@@ -56,6 +62,7 @@ import { loadInvestigations } from "./surface/investigations";
 import { INVESTIGATIONS_KEYS } from "./surface/investigations-model";
 import {
   CANCEL_INVESTIGATION_ACTION,
+  CONTINUE_INVESTIGATION_ACTION,
   INVESTIGATION_VIEW,
   INVESTIGATIONS_VIEW,
   START_INVESTIGATION_ACTION,
@@ -104,6 +111,22 @@ export const OPERATIONS_SURFACE: Contribution = {
       confirm: "none",
       humanOnly: true,
       repeat: "unsafe",
+      targeted: false,
+    },
+    // No confirmation: it finishes what the person already started, from what
+    // is stored, and writes nothing a Cancel does not end.
+    {
+      ...CONTINUE_INVESTIGATION_ACTION,
+      target: OPERATION_ENTITY_KIND,
+      input: ContinueInvestigationBody,
+      inputVersion: CONTINUE_INVESTIGATION_BODY_VERSION,
+      method: "POST",
+      path: "/api/microgrids/[id]/investigations/[operationId]/continue",
+      bind: { path: { id: "microgrid", operationId: OPERATION_ENTITY_KIND } },
+      risk: "write",
+      confirm: "none",
+      humanOnly: true,
+      repeat: "safe",
       targeted: false,
     },
     // One confirmation: cancelling ends the investigation for good, and its

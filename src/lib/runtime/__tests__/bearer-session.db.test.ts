@@ -389,13 +389,14 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
 
   it("lists, for an agent client's token, only the organizations where the assistant is on, with their places read as mgm_agent", async () => {
     const agentToken = (await signIn(staff, agentClientId)).access;
-    // Middleware answers 404 for the listing until it is released, so the
-    // route is called with the headers middleware passes on, as for the
-    // catalog below.
-    const headers = new Headers({ authorization: `Bearer ${agentToken}`, "x-mgm-credential": credentialMark(agentToken)! });
+    // The listing is released (#300) and on AGENT_ROUTES, so middleware lets
+    // the agent's token on, with its mark, as for the catalog below.
+    const url = `${APP}/api/gui/agent/places`;
+    const { middleware } = await import("@/middleware");
+    const headers = passedOn(await middleware(new NextRequest(url, { headers: { authorization: `Bearer ${agentToken}` } })))!;
+    expect(headers.get("x-mgm-credential")).toBe(credentialMark(agentToken));
     forwarded = headers;
     const { GET } = await import("@/app/api/gui/agent/places/route");
-    const url = `${APP}/api/gui/agent/places`;
 
     const off = await GET(new NextRequest(url, { headers }));
     expect(off.status).toBe(200);
@@ -528,13 +529,13 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
 
   it("asks an agent client's catalog request for its organization, and the assistant's gate then refuses it", async () => {
     const agentToken = (await signIn(staff, agentClientId)).access;
-    // Middleware answers 404 for the catalog until it is released (RFC #259
-    // § 7), before it looks at the token, so the route is called directly
-    // with the headers middleware passes on to an accepted agent request:
-    // the token and its mark (GET /api/gui/view above shows both).
-    const headers = new Headers({ authorization: `Bearer ${agentToken}`, "x-mgm-credential": credentialMark(agentToken)! });
-    forwarded = headers;
+    // The catalog is released (#300) and on AGENT_ROUTES, so middleware
+    // lets the agent's token on, with its mark, as for the view route above.
     const url = `${APP}/api/gui/catalog`;
+    const { middleware } = await import("@/middleware");
+    const headers = passedOn(await middleware(new NextRequest(url, { headers: { authorization: `Bearer ${agentToken}` } })))!;
+    expect(headers.get("x-mgm-credential")).toBe(credentialMark(agentToken));
+    forwarded = headers;
     const { GET } = await import("@/app/api/gui/catalog/route");
     // An agent client names its organization with org (AGENT_NO_ORG in
     // catalog.ts): without it the catalog answers 400 before it reads
