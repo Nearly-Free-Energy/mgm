@@ -94,6 +94,8 @@ const ACTION_IDS = [
   "metering.register-edges",
   "metering.save-connection",
   "metering.save-devices",
+  "operations.cancel-investigation",
+  "operations.start-investigation",
   "org.change-role",
   "org.delete-organization",
   "org.invite-user",
@@ -133,7 +135,7 @@ async function answer(query = ""): Promise<{ body: ActionCatalog; text: string }
 }
 const byId = (body: ActionCatalog) => new Map<string, CatalogEntry>(body.actions.map((a) => [a.id, a]));
 
-async function setPlugin(plugin: "billing" | "payments", enabled: boolean | null) {
+async function setPlugin(plugin: "billing" | "payments" | "operations", enabled: boolean | null) {
   const svc = await serviceClient();
   const { error } =
     enabled === null
@@ -238,6 +240,8 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
     caller = manager;
     await setPlugin("billing", null);
     await setPlugin("payments", null);
+    // Off until an organization turns it on (defaultEnabled: false), so its actions are listed unavailable otherwise.
+    await setPlugin("operations", true);
     const { body } = await answer(`?org=${ORG}`);
     expect(body).toMatchObject({ type: "catalog", org: ORG, entities: [] });
     expect(body.actions.map((a) => a.id).sort()).toEqual(ACTION_IDS);

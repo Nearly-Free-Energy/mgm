@@ -1,0 +1,288 @@
+/**
+ * investigation-model.ts — one stored investigation, as a `record` view
+ * model (`operations.investigation`, #133 A2-13; ADR-007 decision 9).
+ *
+ * Pure: no server-only import, no clock, no I/O. Every string a renderer
+ * shows is built here, and every one is either a Value from the format
+ * primitives, a status from STATUS_MAPS, or a fixed line chosen by a closed
+ * code (../copy.ts). What a stored record held but this view must not show
+ * is never read: not the capturer or the operation's actors (the capability
+ * leaves them in the database), not a device's name, a tenant, or any
+ * message text. A snapshot holds none (evidence E7), and the view reads only
+ * its refusal's closed reason.
+ *
+ * It serves what is stored and reads nothing live: the operation, the
+ * records (`snapshot` parsed through `siteDayEvidenceSchema`; one that does
+ * not parse is named as unreadable, never served raw) and the result, parsed
+ * through `siteDayResultSchema`. A citation is shown as a plain pointer
+ * ("Record 1: /items/dark_lowbat"): the page has no anchor for an item to
+ * link to, so it is text, and a record is named by its place in the list,
+ * never by its id. If the page comes to show a snapshot's items, a citation
+ * becomes a link to its item.
+ */
+import { OPERATION_ENTITY_KIND } from "@/lib/plugins/bundled";
+import type { LinkRef } from "@/lib/gui/contract";
+import type { Fmt, LoadedModel } from "@/lib/gui/surface";
+import type { OperationEvidenceOutcome } from "@/lib/types/domain";
+import { isSupportedTimezone } from "@/lib/validation/timezone";
+import {
+  CONFIRM_BY_LABELS,
+  ESCALATE_LABELS,
+  FAILURE_WORDS,
+  FINDING_LABELS,
+  HYPOTHESIS_LABELS,
+  OUTCOME_NOTES,
+  REFUSAL_WORDS,
+  UNKNOWN_FAILURE_WORDS,
+  UNKNOWN_REFUSAL_WORDS,
+  ZONE_FALLBACK_NOTE,
+  wordsFor,
+} from "../copy";
+import { RESULT_CATEGORIES, RESULT_HYPOTHESES, siteDayResultSchema, type SiteDayResult } from "../site-day-result";
+import type { Investigation, InvestigationEvidence } from "../types";
+import {
+  CANCEL_INVESTIGATION_ACTION,
+  INVESTIGATIONS_LINK,
+  investigationHref,
+  investigationsHref,
+} from "./names";
+
+/**
+ * Every field key the view emits. A section's keys are unique (the kit keys
+ * a field by it), and a result holds at most one finding of a category and
+ * one hypothesis of a code (evidence § 5), so each is keyed by its code,
+ * from the document's closed lists; the entries that limit the answer are
+ * one field. Written out, not a prefix: a view an assistant may read names
+ * its keys (contribution-schema.ts).
+ */
+export const INVESTIGATION_KEYS = [
+  "status",
+  "failure",
+  "failure_note",
+  "day",
+  "zone",
+  "zone_note",
+  "started",
+  "ended",
+  "evidence_note",
+  "evidence_outcome",
+  "evidence_reason",
+  "evidence_size",
+  "evidence_captured",
+  "result_note",
+  "result_outcome",
+  "escalation",
+  "finding_none",
+  ...RESULT_CATEGORIES.map((category) => `finding_${category}`),
+  ...RESULT_HYPOTHESES.map((code) => `hypothesis_${code}`),
+  "unavailable",
+] as const;
+
+type Section = LoadedModel<"record">["body"]["sections"][number];
+type Field = Section["fields"][number];
+
+export const UNREADABLE_RECORD = "This record could not be read as site-day evidence, so nothing in it is shown.";
+export const UNREADABLE_RESULT = "The stored result could not be read as a site-day result, so it is not shown.";
+
+/** The zone to show times in: the window's own, or UTC for one this installation cannot format. */
+const zoneOf = (tz: string) => (isSupportedTimezone(tz) ? tz : "UTC");
+
+/** A citation as a plain pointer: the record's place in the list and the path inside it. */
+function pointer(cite: string, ordinals: ReadonlyMap<string, number>): string {
+  const hash = cite.indexOf("#");
+  const ordinal = ordinals.get(cite.slice(0, hash).toLowerCase());
+  return `${ordinal === undefined ? "A record not in this investigation" : `Record ${ordinal}`}: ${cite.slice(hash + 1)}`;
+}
+
+const pointers = (cites: readonly string[], ordinals: ReadonlyMap<string, number>) =>
+  cites.map((cite) => pointer(cite, ordinals)).join("; ");
+
+/**
+ * What the view takes of a stored record, and all it takes: the record's id
+ * (to order citations by), its outcome, size and capture time, whether it
+ * reads as site-day evidence, and, for a refused read, the closed reason.
+ * Nothing else of the snapshot's own fields is shown: no figure, device or
+ * edge in a record's content. A citation's path is shown as written, though,
+ * and for a meter it ends in the device's id (`/items/meter_outcomes/<id>`),
+ * which ADR-007 decision 6 allows in what a model receives (a device id, never
+ * `devices.name`). If that boundary comes to refuse device ids, strip the id
+ * from `pointer` above.
+ */
+export type EvidenceShown = {
+  id: string;
+  outcome: OperationEvidenceOutcome;
+  size: number;
+  capturedAt: string;
+  /** False when the stored content did not parse as `site-day-evidence/1`. */
+  readable: boolean;
+  /** The refused read's closed reason; null for a read, or a record that does not parse. */
+  refusal: string | null;
+};
+
+/** The record as the view shows it. `snapshot` is already parsed through the schema (the capability does it). */
+export function evidenceShown(record: InvestigationEvidence): EvidenceShown {
+  const refusal =
+    record.snapshot !== null && "read" in record.snapshot.items ? record.snapshot.items.read.reason : null;
+  return {
+    id: record.id,
+    outcome: record.outcome,
+    size: record.size,
+    capturedAt: record.capturedAt,
+    readable: record.snapshot !== null,
+    refusal,
+  };
+}
+
+function evidenceSection(record: EvidenceShown, ordinal: number, tz: string, fmt: Fmt): Section {
+  const fields: Field[] = [
+    { key: "evidence_outcome", label: "Outcome", value: fmt.status("evidenceOutcome", record.outcome) },
+  ];
+  if (!record.readable) {
+    fields.push({ key: "evidence_reason", label: "Note", value: fmt.text(UNREADABLE_RECORD) });
+  } else if (record.refusal !== null) {
+    // A refused read: its closed reason, in the evidence document's words.
+    fields.push({
+      key: "evidence_reason",
+      label: "Why it was refused",
+      value: fmt.text(wordsFor(REFUSAL_WORDS, record.refusal, UNKNOWN_REFUSAL_WORDS)),
+    });
+  }
+  fields.push(
+    { key: "evidence_size", label: "Size", value: fmt.number(record.size, "bytes") },
+    { key: "evidence_captured", label: "Captured", value: fmt.datetime(record.capturedAt, tz) }
+  );
+  return { title: `Record ${ordinal}`, fields };
+}
+
+function resultSections(result: SiteDayResult, ordinals: ReadonlyMap<string, number>, fmt: Fmt): Section[] {
+  const head: Field[] = [
+    { key: "result_outcome", label: "Outcome", value: fmt.status("investigationOutcome", result.outcome) },
+    { key: "result_note", label: "What it means", value: fmt.text(OUTCOME_NOTES[result.outcome]) },
+  ];
+  if (result.escalateTo !== null) {
+    head.push({ key: "escalation", label: "Next step", value: fmt.text(ESCALATE_LABELS[result.escalateTo]) });
+  }
+  const sections: Section[] = [{ title: "Result", fields: head }];
+
+  sections.push({
+    title: "Findings",
+    fields:
+      result.findings.length === 0
+        ? [{ key: "finding_none", label: "None", value: fmt.text("The stored readings show nothing to explain.") }]
+        : result.findings.map((finding) => ({
+            key: `finding_${finding.cat}`,
+            label: FINDING_LABELS[finding.cat],
+            value: fmt.text(pointers(finding.cites, ordinals)),
+          })),
+  });
+
+  if (result.hypotheses.length > 0) {
+    sections.push({
+      title: "Possible causes",
+      fields: result.hypotheses.map((hypothesis) => {
+        const explains = FINDING_LABELS[result.findings[hypothesis.finding].cat];
+        const against =
+          hypothesis.against.length > 0 ? ` Contradicted by ${pointers(hypothesis.against, ordinals)}.` : "";
+        return {
+          key: `hypothesis_${hypothesis.code}`,
+          label: HYPOTHESIS_LABELS[hypothesis.code],
+          value: fmt.text(
+            `Explains: ${explains}. Supported by ${pointers(hypothesis.supports, ordinals)}.${against} ` +
+              `To confirm: ${CONFIRM_BY_LABELS[hypothesis.confirmBy]}.`
+          ),
+        };
+      }),
+    });
+  }
+
+  if (result.unavailable.length > 0) {
+    sections.push({
+      title: "What limits the answer",
+      fields: [
+        {
+          key: "unavailable",
+          label: "Not available",
+          value: fmt.text(pointers(result.unavailable.flatMap((entry) => entry.cites), ordinals)),
+        },
+      ],
+    });
+  }
+  return sections;
+}
+
+export function buildInvestigationModel({
+  investigation: inv,
+  evidence,
+  fmt,
+}: {
+  investigation: Investigation;
+  /** Oldest first, as `getInvestigation` returns them (evidenceShown). */
+  evidence: readonly EvidenceShown[];
+  fmt: Fmt;
+}): LoadedModel<"record"> {
+  const tz = zoneOf(inv.windowTz);
+  const title = `Investigation of ${fmt.date(inv.windowDate).text}`;
+  const ordinals = new Map(evidence.map((record, index) => [record.id.toLowerCase(), index + 1] as const));
+
+  const summary: Field[] = [{ key: "status", label: "Status", value: fmt.status("investigationStatus", inv.status) }];
+  if (inv.failureCode !== null) {
+    summary.push(
+      { key: "failure", label: "Why it failed", value: fmt.status("investigationFailure", inv.failureCode) },
+      {
+        key: "failure_note",
+        label: "What happened",
+        value: fmt.text(wordsFor(FAILURE_WORDS, inv.failureCode, UNKNOWN_FAILURE_WORDS)),
+      }
+    );
+  }
+  summary.push(
+    { key: "day", label: "Day", value: fmt.date(inv.windowDate) },
+    { key: "zone", label: "Time zone", value: fmt.text(inv.windowTz) }
+  );
+  if (inv.windowZone === "fallback") {
+    summary.push({ key: "zone_note", label: "Time zone note", value: fmt.text(ZONE_FALLBACK_NOTE) });
+  }
+  summary.push({ key: "started", label: "Started", value: fmt.datetime(inv.createdAt, tz) });
+  if (inv.endedAt !== null) summary.push({ key: "ended", label: "Ended", value: fmt.datetime(inv.endedAt, tz) });
+
+  const sections: Section[] = [{ title: "Investigation", fields: summary }];
+  if (evidence.length === 0) {
+    sections.push({
+      title: "Evidence",
+      fields: [
+        {
+          key: "evidence_note",
+          label: "Records",
+          value: fmt.text(inv.status === "running" ? "Nothing has been captured yet." : "Nothing was captured."),
+        },
+      ],
+    });
+  } else {
+    evidence.forEach((record, index) => sections.push(evidenceSection(record, index + 1, tz, fmt)));
+  }
+
+  if (inv.status === "completed") {
+    const parsed = siteDayResultSchema.safeParse(inv.result);
+    if (parsed.success) sections.push(...resultSections(parsed.data, ordinals, fmt));
+    else sections.push({ title: "Result", fields: [{ key: "result_note", label: "Result", value: fmt.text(UNREADABLE_RESULT) }] });
+  } else {
+    const note =
+      inv.status === "running" ? "Not written yet." : "None: the investigation ended without a result.";
+    sections.push({ title: "Result", fields: [{ key: "result_note", label: "Result", value: fmt.text(note) }] });
+  }
+
+  const back: LinkRef = { id: INVESTIGATIONS_LINK, label: "All investigations", href: investigationsHref(inv.microgridId) };
+  return {
+    title,
+    entity: { kind: OPERATION_ENTITY_KIND, id: inv.id, label: title, href: investigationHref(inv.microgridId, inv.id) },
+    links: [back],
+    // Only a running investigation can be cancelled; the route refuses an
+    // ended one (409 operation_not_running) and the host shows the action
+    // for the person's role and the plugin's state.
+    actions:
+      inv.status === "running"
+        ? [{ action: CANCEL_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } }]
+        : [],
+    body: { sections },
+  };
+}

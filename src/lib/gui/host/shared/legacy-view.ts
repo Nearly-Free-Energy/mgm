@@ -11,7 +11,13 @@
  * manifest does not list sets `unplaced` and yields no label. Callers that
  * act on the path re-check membership on the server.
  */
-import { MGM_BUNDLED_PLUGINS, matchCatalogPage, type BundledPlugin, type CoreEntityKind } from "@/lib/plugins/bundled";
+import {
+  MGM_BUNDLED_PLUGINS,
+  matchCatalogPage,
+  type BundledPlugin,
+  type CatalogEntityKind,
+  type CoreEntityKind,
+} from "@/lib/plugins/bundled";
 import type { EntityRef, Href, Id, InitialView, NavEntry, OrgManifest, Trail, ViewModel } from "../../contract";
 
 export interface LegacyView extends InitialView {
@@ -23,10 +29,10 @@ export interface LegacyView extends InitialView {
 }
 
 type PlaceKind = "organization" | "community" | "microgrid";
-const PLACE_KINDS: readonly CoreEntityKind[] = ["organization", "community", "microgrid"];
+const PLACE_KINDS: readonly CatalogEntityKind[] = ["organization", "community", "microgrid"];
 
 /** The catalog page's segments, with each bracketed one's kind and decoded value. */
-type ParsedPath = { segments: string[]; kinds: (CoreEntityKind | null)[]; ids: (string | null)[] };
+type ParsedPath = { segments: string[]; kinds: (CatalogEntityKind | null)[]; ids: (string | null)[] };
 
 function decode(value: string): string | null {
   try {
