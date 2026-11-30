@@ -290,7 +290,9 @@ Where the files are:
   the addresses `mgm login` was given that led to another installation
   address (`aliases`). `whoami`, `logout` and the read commands but `open`,
   given an address with no folder and no alias, ask its discovery answer
-  where it leads.
+  where it leads; `mgm mcp` never asks. `mgm login` and `mgm login --agent`
+  change it under its own lock, `config.json.lock`, so two at once both
+  keep what they wrote.
 
 A token file holds the installation, its Supabase URL, anon key and token
 endpoint, the client id and kind, the access and refresh tokens, when the

@@ -9,6 +9,7 @@
  * - `<base>/config.json` names the installation a command uses when it is
  *   given no `--url`, and the addresses `mgm login` was given that redirect
  *   to an installation's own (`aliases`), so `--url <alias>` finds its file.
+ *   It is changed under its own lock, as a token file is refreshed.
  * - Every directory mgm makes is 0700 and every file 0600. A file is
  *   written to a new temporary file, checked, and renamed over the old one,
  *   so a reader never sees half a file. The check refuses a file the file
@@ -203,7 +204,7 @@ export class Store {
     }
   }
 
-  /** Runs `fn` holding the lock of the token file at `path` (lock.ts), in its private directory. */
+  /** Runs `fn` holding the lock of the file at `path` (a token file or config.json; lock.ts), in its private directory. */
   async withLock<T>(path: string, fn: () => Promise<T>, options?: LockOptions): Promise<T> {
     await this.privateDirectory(dirname(path));
     return withFileLock(path, fn, options);
@@ -301,11 +302,22 @@ export class Store {
     await this.writeConfig(origin, typed, false);
   }
 
+  /**
+   * Reads, changes and rewrites config.json under its own lock
+   * (`config.json.lock`, lock.ts), so two logins at once, such as
+   * `mgm login` and `mgm login --agent`, both keep what they wrote.
+   */
   private async writeConfig(origin: string, typed: string | undefined, makeCurrent: boolean): Promise<void> {
-    const config = await this.readConfig().catch((): Config => ({ current: null, aliases: {} }));
-    if (makeCurrent) config.current = origin;
-    if (typed !== undefined && typed !== origin) config.aliases[typed] = origin;
-    else if (typed !== undefined) delete config.aliases[typed];
-    await this.writePrivate(configFilePath(this.base), `${JSON.stringify({ v: 1, ...config }, null, 2)}\n`);
+    const path = configFilePath(this.base);
+    await this.withLock(
+      path,
+      async () => {
+        const config = await this.readConfig().catch((): Config => ({ current: null, aliases: {} }));
+        if (makeCurrent) config.current = origin;
+        if (typed !== undefined && typed !== origin) config.aliases[typed] = origin;
+        else if (typed !== undefined) delete config.aliases[typed];
+        await this.writePrivate(path, `${JSON.stringify({ v: 1, ...config }, null, 2)}\n`);
+      },
+    );
   }
 }
