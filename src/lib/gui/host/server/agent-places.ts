@@ -32,7 +32,8 @@ import "server-only";
  * It carries no email, no user id and no signal, and no other column of
  * these tables. Every read runs on the agent's own client, as the database
  * role mgm_agent, which migration 20261129100000 grants exactly the columns
- * read here; row-level security limits the rows to the person's own, and
+ * read here (and 20261130100000 fn_tenant_home, which the units are read
+ * with); row-level security limits the rows to the person's own, and
  * its RESTRICTIVE policies TO mgm_agent to the organizations where the
  * assistant plugin is on, as the filter below does. The
  * rows are also grouped by the parents read here, so a row whose parent is
