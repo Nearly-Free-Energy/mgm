@@ -613,7 +613,7 @@ describe("pinned input versions", () => {
     ).toEqual(shapes[version]);
   });
 
-  it("starts every version at 1, and moves it one at a time", () => {
+  it("moves each body that now refuses keys version 1 accepted to version 2, one step, and leaves the preview at 1", () => {
     expect(CREATE_RATE_SCHEDULE_BODY_VERSION).toBe(2);
     expect(REVISE_RATE_SCHEDULE_BODY_VERSION).toBe(2);
     expect(SAVE_INVOICE_SETTINGS_BODY_VERSION).toBe(2);
