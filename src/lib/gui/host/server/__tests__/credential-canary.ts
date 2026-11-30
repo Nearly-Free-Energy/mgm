@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { vi } from "vitest";
+import { runAsDatabaseOwner } from "@/lib/supabase/__tests__/rls.helpers";
 import { SYNTHETIC_EDGE_ID_PREFIX } from "@/lib/metering/fixture-provider";
 import { TENANT_APP_PLUGIN_NAME, TENANT_APP_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import type { EntityKind } from "../../../contract";
@@ -99,6 +100,12 @@ export type CanaryIds = {
   billingPeriodId: string;
   /** The period's pinned tariff. */
   rateScheduleId: string;
+  /**
+   * A grid tariff version on the Basic path's microgrid: the
+   * `billing.grid-tariff` entity the version delete's path names, so its
+   * prepare runs.
+   */
+  gridTariffId: string;
   /** A tenant of the Basic path's microgrid, with no meter. */
   tenantId: string;
   /** The period's one bill: the tenant's, unpaid, entered by hand, with a starting reading. */
@@ -120,6 +127,14 @@ export type CanaryIds = {
   edgeId: string;
   deviceId: string;
   /**
+   * A running investigation of the Basic path's microgrid, which is the
+   * operations plugin's own `operations.operation` entity the investigation
+   * view's and the cancel action's paths name. seedCanaryOperation inserts
+   * it as the database owner: no API role, the service role included, holds
+   * a write on the operations tables, so seedCanaries cannot.
+   */
+  operationId: string;
+  /**
    * A person's access to `tenantId`'s pages: the id of their tenant role
    * row, which is the `community.tenant-access` entity the access removal's
    * path names, so its prepare runs. The test creates the person and the
@@ -138,6 +153,14 @@ export type CanaryIds = {
    * since seedCanaries creates none.
    */
   staffUserId: string;
+  /**
+   * Another super admin, invited and not yet signed in: an `org.user` no
+   * organization holds, which the installation scope holds for a super
+   * admin caller (#324). The org manager is answered 404 for it, and the
+   * super admin's pass builds each user action's step for it in full. The
+   * test fills it in once it creates the account.
+   */
+  installationUserId: string;
   /**
    * One tenant unit per seeded microgrid, in canaryMicrogrids order: tenant
    * views are dispatched as a tenant holding every one of them. Each unit
@@ -177,6 +200,20 @@ export function repeatedCanaryIds(ids: CanaryIds): string[] {
   };
   walk(ids);
   return [...new Set(all.filter((id, i) => all.indexOf(id) !== i))];
+}
+
+/**
+ * Inserts the running investigation `ids.operationId` of the Basic path's
+ * microgrid, as the database owner. Call it after seedCanaries. Deleting the
+ * organization removes it with the microgrid. If an API role is ever given a
+ * write on the operations tables, seed it in seedCanaries instead.
+ */
+export function seedCanaryOperation(ids: CanaryIds): void {
+  const result = runAsDatabaseOwner(
+    `INSERT INTO public.operations (id, microgrid_id, org_id, window_date, window_tz, window_zone)
+     VALUES ('${ids.operationId}', '${ids.microgridIds.basic}', '${ids.orgId}', '2026-10-15', 'Africa/Kampala', 'microgrid')`,
+  );
+  if (!result.ok) throw new Error(`[canary] could not seed the investigation: ${result.output}`);
 }
 
 /**
@@ -263,6 +300,10 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
       service_charge: 0,
       tax_rate: 0,
     },
+  ]);
+  site.push([
+    "grid_tariffs",
+    { id: ids.gridTariffId, microgrid_id: ids.microgridIds.basic, effective_from: "2026-06-01", bands: [{ from_hour: 0, to_hour: 24, rate: 400 }] },
   ]);
   site.push([
     "billing_periods",
@@ -430,7 +471,10 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     edge: [ids.edgeId],
     device: [ids.deviceId],
     "community.tenant-access": [ids.tenantAccessId],
-    "org.user": [ids.staffUserId],
+    "org.user": [ids.staffUserId, ids.installationUserId],
+    "operations.operation": [ids.operationId],
+    rateSchedule: [ids.rateScheduleId],
+    "billing.grid-tariff": [ids.gridTariffId],
   };
   /** Each seeded row's parent, by the parent's kind. */
   const parentOf: Record<string, { kind: EntityKind; id: string }> = {
@@ -441,6 +485,9 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     [ids.edgeId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.deviceId]: { kind: "edge", id: ids.edgeId },
     [ids.tenantAccessId]: { kind: "tenant", id: ids.tenantId },
+    [ids.operationId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.rateScheduleId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.gridTariffId]: { kind: "microgrid", id: ids.microgridIds.basic },
   };
   let combos: Record<string, string>[] = [{}];
   for (const [name, kind] of Object.entries(kinds)) {

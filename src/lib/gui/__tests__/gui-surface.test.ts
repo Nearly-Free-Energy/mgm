@@ -7,7 +7,11 @@
  * Actions: 1. the route file exists and exports the method; 2. the handler
  * parses its body with parseJsonBody(request, S), S imported from the plugin's
  * schemas module, and S is the action's `input` itself, or a discriminated
- * union with it as one option; 3. the route is gated
+ * union with it as one option, or, for an action that takes a file
+ * (ADR-006 decision 12), the handler reads request.formData() and gets the
+ * declared field by its literal name, parses no JSON body, and its route
+ * file writes "invalid_body" (its refusal of the file, which the OpenAPI
+ * document lists as the route's); 3. the route is gated
  * or composes, or carries a PaymentExemption, and an action declaring
  * `whilePluginOff` is one WHILE_OFF_ACTIONS pins to its own
  * `METHOD /api/route`, on a route its Payments or Pesapal plugin owns, which
@@ -84,6 +88,7 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   metering: "@/lib/metering/schemas",
   billing: "@/lib/billing/schemas",
   payments: "@/lib/payments/schemas",
+  operations: "@/lib/operations/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -100,6 +105,7 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   billing: "@/lib/billing/surface",
   payments: "@/lib/payments/surface",
   "tenant-app": "@/lib/tenant-app/surface",
+  operations: "@/lib/operations/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */
@@ -134,6 +140,11 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   MeteringCapabilityContract: ["getAssignmentHistory", "getConsumption", "getSiteDay", "getSiteDays"],
   // The metering.edge-status watcher's cached backend read (ADR-006 decision 9), handed out only for a composition.
   MeteringEdgeStatusCapabilityContract: ["getEdgeStatuses"],
+  // The investigation views' loaders read stored investigations through composeOperationsReader, which asks no plugin
+  // gate and hands out these two members alone (OperationsReaderContract), so they run while the plugin is off
+  // (evidence § 10). No other member is listed: a loader, prepare or available() step that creates, captures, writes a
+  // result or cancels is refused here, whatever composer it holds.
+  OperationsCapabilityContract: ["getInvestigation", "listInvestigations"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };
@@ -155,6 +166,11 @@ const WHILE_OFF_ACTIONS: Readonly<Record<string, string>> = {
   // Reconciliation: a manager resolves a held attempt; nothing reaches the provider.
   "payments.record-adjustment": "POST /api/payments/attempts/[id]/reconcile",
   "payments.accept-receipts": "POST /api/payments/attempts/[id]/reconcile",
+  // Configuration: docs/payments-rollout.md sets up and tests the merchant,
+  // and a community's choice of account, before Payments is turned on.
+  "payments.save-merchant-account": "POST /api/organizations/[id]/payment-accounts",
+  "payments.set-community-account": "PUT /api/communities/[id]/payment/override",
+  "payments.clear-community-account": "DELETE /api/communities/[id]/payment/override",
 };
 
 type Problems = string[];
@@ -252,7 +268,15 @@ function actionProblems(plugin: MgmPluginName, a: ActionDef, facts: Facts): Prob
   const handler = text === undefined ? undefined : handlerSources(text).get(a.method);
   if (text === undefined) problems.push(`no route file at src/app${a.path}/route.ts`);
   else if (handler === undefined) problems.push(`the route exports no ${a.method}`);
-  else {
+  else if (a.file) {
+    // Check 2 for a file: the host sends multipart/form-data with the file
+    // alone (invoke in src/lib/gui/host/client/invoke.ts), so the route reads
+    // its form data and gets the declared field, and parses no JSON body.
+    if (!/\.formData\(\)/.test(handler)) problems.push("takes a file but does not read request.formData()");
+    if (!handler.includes(`.get("${a.file.field}")`)) problems.push(`takes a file but does not get "${a.file.field}" from its form data`);
+    if (parsedSchemas(text, handler).schemas.length > 0) problems.push(`takes a file but parses a JSON body with ${PARSE_BODY.name}`);
+    if (!text.includes('"invalid_body"')) problems.push('takes a file but never refuses it with "invalid_body"');
+  } else {
     const parsed = parsedSchemas(text, handler);
     problems.push(...parsed.problems);
     const used = unique(parsed.schemas.map((s) => `${s.module} ${s.name}`));
@@ -849,6 +873,24 @@ describe("the GUI surface guard", () => {
     expect(check(file(PARSE, IMPORTS.replace("{ parseJsonBody }", "{ other as parseJsonBody }")))).toEqual(["calls a parseJsonBody that is not @/lib/validation/parse-body's"]);
     expect(check(file(`${PARSE} await parseJsonBody(request, Other);`, `${IMPORTS}import { Other } from "@/lib/billing/schemas";\n`)))
       .toEqual(["parses with several schemas: @/lib/billing/schemas Body, @/lib/billing/schemas Other"]);
+  });
+
+  it("holds an action that takes a file to a route that reads that field from its form data", () => {
+    const declared = { field: "file", label: "Logo", accept: ["image/png"], maxBytes: 1024 };
+    const route = "/api/communities/[id]/invoice-logo";
+    const check = (body: string, imports = "") =>
+      actionProblems("billing", { ...createPeriod, path: route, file: declared } as ActionDef, {
+        apiRoutes: [{ route, text: `${imports}export async function POST(request: Request) { ${body} }` }],
+        schemas: () => undefined,
+        released: () => true,
+      }).map((p) => p.replace(/^.*?\): /, ""));
+    const READ = 'const form = await request.formData(); form.get("file"); refuse("invalid_body");';
+    expect(check(READ)).toEqual([]);
+    expect(check('await request.json(); form.get("file"); refuse("invalid_body");')).toEqual(["takes a file but does not read request.formData()"]);
+    expect(check('const form = await request.formData(); form.get("logo"); refuse("invalid_body");')).toEqual(['takes a file but does not get "file" from its form data']);
+    expect(check('const form = await request.formData(); form.get("file");')).toEqual(['takes a file but never refuses it with "invalid_body"']);
+    expect(check(`${READ} await parseJsonBody(request, Body);`, 'import { parseJsonBody } from "@/lib/validation/parse-body";\nimport { Body } from "@/lib/billing/schemas";\n'))
+      .toEqual(["takes a file but parses a JSON body with parseJsonBody"]);
   });
 
   it("allows whilePluginOff only on an action WHILE_OFF_ACTIONS pins to its own Payments route, which carries a PaymentExemption", () => {

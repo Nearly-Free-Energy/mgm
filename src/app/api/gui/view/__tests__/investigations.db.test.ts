@@ -1,0 +1,269 @@
+/**
+ * GET /api/gui/view serves a microgrid's investigations and one stored
+ * investigation, `operations.investigations` and `operations.investigation`
+ * (#133 A2-13): the proof that a plugin's own entity kind works as a catalog
+ * page's segment. The route checks the session, the host resolves the
+ * microgrid through the person's own client and the investigation through
+ * the `organizationOf` the operations plugin contributes (its own `operations`
+ * policy, no plugin gate), and the loaders read through the read-only
+ * composer.
+ *
+ * It holds that a stored investigation is served while the plugin is off,
+ * with the gate's notice and its Cancel disabled (evidence § 10); that an
+ * investigation under another microgrid's path, another organization's
+ * manager's request, a tenant's, an unknown id and a malformed one are all a
+ * plain 404; that Cancel is offered on a running investigation only; and that
+ * the list is a tab on the microgrid's other views only while the plugin is on.
+ *
+ * Requires a running local Supabase (same harness as rls.test.ts).
+ */
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  assertEnvironmentReady,
+  cleanupTestData,
+  createTestUser,
+  serviceClient,
+  shouldSkip,
+  type TestUser,
+} from "@/lib/supabase/__tests__/rls.helpers";
+
+let caller: TestUser | null = null;
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => {
+    if (!caller) throw new Error("[investigations.db] no caller");
+    return caller.client;
+  },
+}));
+
+import { OPERATIONS_DISABLED_MESSAGE } from "@/lib/operations/errors";
+import { GET } from "../route";
+
+const ORG = "e7b00000-0000-4000-8000-000000000001";
+const OTHER_ORG = "e7b00000-0000-4000-8000-000000000002";
+const COMMUNITY = "e7b00000-0000-4000-8001-000000000001";
+const OTHER_COMMUNITY = "e7b00000-0000-4000-8001-000000000002";
+const MG = "e7b00000-0000-4000-8002-000000000001";
+const MG_OTHER = "e7b00000-0000-4000-8002-000000000002";
+const OTHER_MG = "e7b00000-0000-4000-8002-000000000003";
+const TENANT = "e7b00000-0000-4000-8004-000000000001";
+const EMAIL = "gui-inv-manager@test.local";
+const OTHER_EMAIL = "gui-inv-other@test.local";
+const TENANT_EMAIL = "gui-inv-tenant@test.local";
+
+let manager: TestUser;
+let other: TestUser;
+let tenantUser: TestUser;
+let operation: string;
+let otherMicrogridOperation: string;
+
+type Model = {
+  type: string;
+  view: string;
+  org: string;
+  title: string;
+  notice?: { tone: string; text: string };
+  entity?: { kind: string; id: string };
+  trail: { label: string; href: string }[];
+  actions: { action: string; enabled: boolean; reason?: string; params: Record<string, string>; prefill?: unknown }[];
+  attached: { view: string; hint: string; href: string }[];
+  links: { id: string; href: string }[];
+  body: { sections?: { title?: string; fields: { key: string; value: { text: string } }[] }[]; rows?: { id: string; actions: unknown[] }[] };
+};
+
+const view = (href: string) => GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}`));
+const as = async (user: TestUser | null, href: string) => {
+  caller = user;
+  return view(href);
+};
+const investigationHref = (op = operation, microgrid = MG) => `/microgrids/${microgrid}/investigations/${op}`;
+
+async function setOperations(enabled: boolean | null) {
+  const svc = await serviceClient();
+  if (enabled === null) {
+    await svc.from("mgm_plugins").delete().eq("org_id", ORG).eq("plugin_name", "operations");
+    return;
+  }
+  const { error } = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: ORG, plugin_name: "operations", version: "0.1.0", enabled }, { onConflict: "org_id,plugin_name" });
+  if (error) throw new Error(`[investigations.db] mgm_plugins: ${error.message}`);
+}
+
+async function cleanup() {
+  const svc = await serviceClient();
+  await svc.from("mgm_plugins").delete().in("org_id", [ORG, OTHER_ORG]);
+  await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL, OTHER_EMAIL, TENANT_EMAIL] });
+}
+
+/** A running investigation, created the way a person creates one: through the write function, with their own client. */
+async function create(user: TestUser, microgrid: string): Promise<string> {
+  const made = await user.client.rpc("fn_operation_create", {
+    _microgrid_id: microgrid,
+    _window_date: "2026-09-01",
+    _window_tz: "Africa/Kampala",
+    _window_zone: "microgrid",
+  });
+  if (made.error || !made.data) throw new Error(`[investigations.db] create: ${made.error?.message ?? "no row"}`);
+  return (made.data as { id: string }).id;
+}
+
+beforeAll(async () => {
+  if (shouldSkip()) return;
+  await assertEnvironmentReady();
+  await cleanup();
+  const svc = await serviceClient();
+  const insert = async (table: string, rows: Record<string, unknown> | Record<string, unknown>[]) => {
+    const { error } = await svc.from(table).insert(rows as never);
+    if (error) throw new Error(`[investigations.db] ${table}: ${error.message}`);
+  };
+  await insert("organizations", [
+    { id: ORG, name: "GUI Investigations Org" },
+    { id: OTHER_ORG, name: "GUI Investigations Other Org" },
+  ]);
+  await insert("communities", [
+    { id: COMMUNITY, org_id: ORG, name: "Community" },
+    { id: OTHER_COMMUNITY, org_id: OTHER_ORG, name: "Other community" },
+  ]);
+  await insert("microgrids", [
+    { id: MG, community_id: COMMUNITY, name: "Investigated site", currency: "UGX", timezone: "Africa/Kampala" },
+    { id: MG_OTHER, community_id: COMMUNITY, name: "Second site", currency: "UGX", timezone: "Africa/Kampala" },
+    { id: OTHER_MG, community_id: OTHER_COMMUNITY, name: "Other organization's site", currency: "UGX", timezone: "Africa/Kampala" },
+  ]);
+  await insert("tenants", { id: TENANT, microgrid_id: MG, display_name: "Unit T", primary_phone: "+000000000001" });
+  await setOperations(true);
+  manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: ORG });
+  other = await createTestUser({ email: OTHER_EMAIL, role: "org_manager", scopeId: OTHER_ORG });
+  tenantUser = await createTestUser({ email: TENANT_EMAIL, role: "tenant", scopeId: TENANT });
+  operation = await create(manager, MG);
+  otherMicrogridOperation = await create(manager, MG_OTHER);
+}, 120_000);
+
+afterAll(async () => {
+  if (shouldSkip()) return;
+  caller = null;
+  await cleanup();
+}, 120_000);
+
+const desc = describe.skipIf(shouldSkip());
+
+desc("the investigation view through the host", () => {
+  it("serves a stored investigation at its own path: the organization, the microgrid's trail, its entity and its Cancel", async () => {
+    const res = await as(manager, investigationHref());
+    expect(res.status).toBe(200);
+    const model = (await res.json()) as Model;
+    expect(model).toMatchObject({
+      type: "view",
+      view: "operations.investigation",
+      org: ORG,
+      entity: { kind: "operations.operation", id: operation },
+    });
+    expect(model.notice).toBeUndefined();
+    expect(model.trail.map((t) => t.label)).toEqual(["Investigated site"]);
+    // A running investigation is cancelled by the action its route describes, bound to the microgrid and the investigation.
+    expect(model.actions).toEqual([
+      expect.objectContaining({
+        action: "operations.cancel-investigation",
+        enabled: true,
+        params: { id: MG, operationId: operation },
+      }),
+    ]);
+    expect(model.links).toEqual([expect.objectContaining({ id: "operations.investigations-list", href: `/microgrids/${MG}/investigations` })]);
+    const fields = model.body.sections!.flatMap((s) => s.fields);
+    expect(fields.find((f) => f.key === "status")?.value.text).toBe("Running");
+    // Plugin-kind segments are not lowercased by the host; a lowercase uuid is the same page.
+    expect((await as(manager, investigationHref(operation.toUpperCase()))).status).toBe(200);
+  });
+
+  it("serves it while the plugin is off, under the gate's notice with Cancel disabled", async () => {
+    await setOperations(false);
+    try {
+      const res = await as(manager, investigationHref());
+      expect(res.status).toBe(200);
+      const model = (await res.json()) as Model;
+      expect(model.notice?.text).toBe(OPERATIONS_DISABLED_MESSAGE);
+      expect(model.actions).toEqual([
+        expect.objectContaining({ action: "operations.cancel-investigation", enabled: false, reason: OPERATIONS_DISABLED_MESSAGE }),
+      ]);
+      expect(model.body.sections!.flatMap((s) => s.fields).find((f) => f.key === "status")?.value.text).toBe("Running");
+    } finally {
+      await setOperations(true);
+    }
+  });
+
+  it("serves it the same where the plugin has no state row at all, which is off, and offers Cancel to nobody", async () => {
+    await setOperations(null);
+    try {
+      const model = (await (await as(manager, investigationHref())).json()) as Model;
+      expect(model.notice?.text).toBe(OPERATIONS_DISABLED_MESSAGE);
+      expect(model.actions.every((a) => !a.enabled)).toBe(true);
+    } finally {
+      await setOperations(true);
+    }
+  });
+
+  it.each([
+    ["an investigation under another microgrid's path", "manager", () => investigationHref(otherMicrogridOperation, MG)],
+    ["another organization's manager", "other", () => investigationHref()],
+    ["a tenant", "tenant", () => investigationHref()],
+    ["an id no investigation has", "manager", () => investigationHref("e7b00000-0000-4000-8006-0000000000ff")],
+    ["an id that is not a uuid", "manager", () => investigationHref("not-a-uuid")],
+    ["another organization's microgrid in the path", "manager", () => investigationHref(operation, OTHER_MG)],
+  ] as const)("is a plain 404 for %s", async (_name, who, href) => {
+    const user = { manager, other, tenant: tenantUser }[who];
+    expect((await as(user, href())).status).toBe(404);
+  });
+});
+
+desc("the investigations list through the host", () => {
+  it("lists the microgrid's investigations only, with Cancel on the running ones and the start action at yesterday", async () => {
+    const res = await as(manager, `/microgrids/${MG}/investigations`);
+    expect(res.status).toBe(200);
+    const model = (await res.json()) as Model;
+    expect(model).toMatchObject({ view: "operations.investigations", org: ORG });
+    expect(model.body.rows!.map((r) => r.id)).toEqual([operation]);
+    expect(model.body.rows![0].actions).toHaveLength(1);
+    expect(model.actions).toEqual([
+      expect.objectContaining({
+        action: "operations.start-investigation",
+        enabled: true,
+        params: { id: MG },
+        prefill: { date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
+      }),
+    ]);
+    // The other microgrid's investigation is on its own list.
+    const second = (await (await as(manager, `/microgrids/${MG_OTHER}/investigations`)).json()) as Model;
+    expect(second.body.rows!.map((r) => r.id)).toEqual([otherMicrogridOperation]);
+  });
+
+  it("lists while the plugin is off, with the start action and Cancel disabled", async () => {
+    await setOperations(false);
+    try {
+      const model = (await (await as(manager, `/microgrids/${MG}/investigations`)).json()) as Model;
+      expect(model.notice?.text).toBe(OPERATIONS_DISABLED_MESSAGE);
+      expect(model.body.rows!.map((r) => r.id)).toEqual([operation]);
+      expect(model.actions.every((a) => !a.enabled)).toBe(true);
+    } finally {
+      await setOperations(true);
+    }
+  });
+
+  it("is a 404 for another organization's manager and a tenant", async () => {
+    expect((await as(other, `/microgrids/${MG}/investigations`)).status).toBe(404);
+    expect((await as(tenantUser, `/microgrids/${MG}/investigations`)).status).toBe(404);
+  });
+
+  it("is a tab on the microgrid's other views while the plugin is on, and not while it is off", async () => {
+    const tabs = async () =>
+      ((await (await as(manager, `/microgrids/${MG}/billing`)).json()) as Model).attached
+        .filter((a) => a.view === "operations.investigations")
+        .map((a) => [a.hint, a.href]);
+    expect(await tabs()).toEqual([["tab", `/microgrids/${MG}/investigations`]]);
+    await setOperations(false);
+    try {
+      expect(await tabs()).toEqual([]);
+    } finally {
+      await setOperations(true);
+    }
+  });
+});

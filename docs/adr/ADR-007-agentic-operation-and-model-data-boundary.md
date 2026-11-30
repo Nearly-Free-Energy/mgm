@@ -80,7 +80,11 @@ says so.
    - An agent client (#259 § 2) is not a delegated identity: it is the
      signed-in person, with no worker and no service role. MGM's routes
      refuse it everything but the catalog and the view route for marked
-     views (#259 § 2).
+     views (#259 § 2). Amended by #259 D1: it may also call the signals
+     route and the agent listing, so four routes in all (`AGENT_ROUTES`
+     in `src/lib/runtime/agent-routes.ts`), each behind the assistant
+     plugin's gate (decision 5), with views and signals read only through
+     the assistant read interface.
      A marked view's loader may still read on the server after a
      `getUser()`-backed check, as it does for a browser session (decision
      8): that read belongs to the view, not to the agent client.
@@ -491,10 +495,26 @@ Worse, or to watch:
 - The meter name a tenant sees in the GUI may differ from what their
   assistant is given (decision 10). If a tenant view is ever readable by
   anyone but its tenant, revisit decisions 6 and 10.
-- The investigation view's path has a segment of a plugin's own kind, and
-  catalog pages take only core kinds today (`bundled.ts:61-72`); every
-  microgrid page is spelled `/microgrids/[id]/…`. Its catalog entry (A3's,
-  #255 § 12) needs both settled, under code-owner review.
+- The investigation view's path has a segment of a plugin's own kind. The
+  catalog took only core kinds when this was written (`bundled.ts:61-72`);
+  #133 A2-13 settled it as the smallest change that lets a plugin-owned kind
+  work: a catalog page's bracketed segment may be a core kind or the owning
+  plugin's own, namespaced by its alias (`operations.operation`,
+  `OPERATION_ENTITY_KIND` in `bundled.ts`), which that plugin declares in its
+  contribution's `entities` and resolves through its own `organizationOf`
+  (`operationOrganization`: a read of `operations.org_id` through the
+  caller's own client, so the table's policy decides what is visible and no
+  plugin gate is asked). `catalog-pages.test.ts` holds each such kind to its
+  owner (`OWN_KINDS`: only the owning plugin's pages may name it, and the
+  contribution check already refuses a kind another plugin did not declare
+  with its own alias). The page is spelled
+  `/microgrids/[id]/investigations/[operationId]`, as every microgrid page
+  spells its microgrid. The view and its page exist since A2-13, unmarked;
+  A3 lists and marks the investigation view. If a second plugin wants a kind
+  of its own, or one kind is to be shared, revisit `OWN_KINDS` and the
+  loader's check that the investigation sits under the microgrid in the path
+  (the host checks an organization for a plugin kind, not that it sits under
+  the segment above it).
 
 ## Alternatives considered
 

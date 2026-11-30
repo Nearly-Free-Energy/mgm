@@ -3,6 +3,7 @@ import { PesapalPaymentProvider, baseUrlForSandbox } from "../providers/pesapal/
 import { PesapalClient } from "../pesapal/client";
 import { appUrl } from "@/lib/config/app-url";
 import { RuntimeConfigError } from "@/lib/config/public-runtime-config";
+import { PAYMENT_NOTIFICATION_PATH } from "../repository";
 
 export async function testMerchantConfiguration(input: { consumerKey: string; consumerSecret: string; sandbox: boolean }) {
   const baseUrl = baseUrlForSandbox(input.sandbox);
@@ -12,7 +13,7 @@ export async function testMerchantConfiguration(input: { consumerKey: string; co
   // Notification target from the server-only MGM_APP_URL (#46).
   let ipnUrl: string;
   try {
-    ipnUrl = appUrl("/api/payments/ipn");
+    ipnUrl = appUrl(PAYMENT_NOTIFICATION_PATH);
   } catch (error) {
     // RuntimeConfigError messages name the variable and never its value.
     const message = error instanceof RuntimeConfigError ? error.message : "Application URL is not configured.";

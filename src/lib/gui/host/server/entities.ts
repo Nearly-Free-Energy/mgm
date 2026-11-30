@@ -15,9 +15,16 @@ import "server-only";
  * Every read goes through a client of the caller's own session (row-level
  * security). Core kinds resolve through the plugin gate's resolver; a
  * plugin's own kind through the organizationOf it contributed.
+ *
+ * Asked for it (`installation`, which only prepare and the catalog pass),
+ * segments may also resolve to the installation scope (#324): when the
+ * caller is a super admin, and every segment is of a plugin kind whose
+ * organizationOf answers null and whose heldByInstallation answers true. A
+ * core kind always has an organization. Segments of which some resolve to
+ * an organization and some to the installation are the same 404.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { rolesCanAccessOrg, rolesIncludeStaff } from "@/lib/auth/access";
+import { rolesCanAccessOrg, rolesIncludeStaff, rolesIncludeSuperAdmin } from "@/lib/auth/access";
 import { microgridHref } from "@/lib/microgrid-links";
 import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import { CORE_ENTITY_KINDS, type CoreEntityKind } from "@/lib/plugins/bundled";
@@ -32,7 +39,8 @@ import type { SurfaceSnapshot } from "./surface-registry";
 export type Segment = { name: string; kind: EntityKind; id: string };
 export type Scope = Partial<Record<CoreEntityKind, EntityRef>>;
 export type Resolution =
-  | { ok: true; organizationId: string | null; scope: Scope; trail: Trail }
+  /** `installation`: the segments resolved to the installation scope, so `organizationId` is null. */
+  | { ok: true; organizationId: string | null; installation?: true; scope: Scope; trail: Trail }
   | { ok: false; status: 404 | 503 };
 
 type Row = Record<string, string | null>;
@@ -158,6 +166,7 @@ export async function resolveSegments(
   ctx: HostContext,
   snapshot: Pick<SurfaceSnapshot, "entities">,
   pathSegments: readonly Segment[],
+  o: { installation?: boolean } = {},
 ): Promise<Resolution> {
   requireIssued(ctx);
   if (pathSegments.length === 0) return { ok: true, organizationId: null, scope: {}, trail: [] };
@@ -172,6 +181,7 @@ export async function resolveSegments(
   const params = Object.fromEntries(segments.map((s) => [s.name, s.id]));
   const idsByKind = new Map<EntityKind, Set<string>>();
   for (const s of segments) idsByKind.set(s.kind, (idsByKind.get(s.kind) ?? new Set()).add(s.id));
+  const installation = o.installation === true && rolesIncludeSuperAdmin([...ctx.access.roles]);
 
   try {
     const supabase = await ctx.newClient();
@@ -180,7 +190,9 @@ export async function resolveSegments(
         if (!isCore(s.kind)) {
           const entity = snapshot.entities.get(s.kind)!;
           const req = await installationRequest(ctx, params, new URLSearchParams());
-          return { segment: s, organizationId: await entity.organizationOf(req, s.id), row: null };
+          const organizationId = await entity.organizationOf(req, s.id);
+          const held = organizationId === null && installation && (await entity.heldByInstallation?.(req, s.id)) === true;
+          return { segment: s, organizationId, row: null, held };
         }
         const [organizationId, row] = await Promise.all([
           resolveTargetOrganization(supabase, { kind: s.kind, id: s.id }),
@@ -188,9 +200,10 @@ export async function resolveSegments(
         ]);
         // The resolver returns an organization target's id unchecked (gate.ts), so the
         // visible row is what counts; if it starts checking visibility, this is redundant.
-        return { segment: s, organizationId: row ? organizationId : null, row };
+        return { segment: s, organizationId: row ? organizationId : null, row, held: false };
       }),
     );
+    if (resolved.every((r) => r.held)) return { ok: true, organizationId: null, installation: true, scope: {}, trail: [] };
 
     const organizationId = resolved[0].organizationId;
     if (!organizationId) return { ok: false, status: 404 };

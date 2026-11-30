@@ -1,18 +1,19 @@
 # mgm, MGM's command line
 
 `mgm` signs in to an MGM installation as you and acts as you from a terminal
-(RFC #259). It has `login`, `whoami` and `logout` (#297), and the read
-commands `places`, `view`, `actions`, `signals`, `search` and `open` (#298).
-`mgm do` (#299) and the assistant bridge `mgm mcp` (#301) build on them.
+(RFC #259). It has `login`, `whoami` and `logout` (#297), the read commands
+`places`, `view`, `actions`, `signals`, `search` and `open` (#298), and the
+assistant bridge `mgm mcp` (#301). `mgm do` (#299) builds on them.
 
 **The release that carries the archive releases what `mgm` needs.** An
 installation answers the routes `mgm` needs (`/api/auth/discovery`,
-`/api/auth/logout`, `/api/gui/manifest`, `/api/gui/catalog` and the consent
-and code pages) from the release that first carries `mgm-cli-<version>.tgz`
-(#300) onward. Against an installation on an earlier release, `mgm login`
-says the installation does not offer sign-in from the terminal, and
-`places`, `actions` and `search` report the installation's 404 for those
-routes.
+`/api/auth/logout`, `/api/gui/manifest`, `/api/gui/catalog`,
+`/api/gui/agent/places` and the consent and code pages) from the release
+that first carries `mgm-cli-<version>.tgz` (#300) onward. Against an
+installation on an earlier release, `mgm login` says the installation does
+not offer sign-in from the terminal, and `places`, `actions`, `search` and
+the bridge's `places` and `catalog` tools report the installation's 404 for
+those routes.
 
 ## Running it
 
@@ -63,25 +64,27 @@ standard output. Prompts and progress always go to standard error.
 
 | Command | Does | Options |
 |---------|------|---------|
-| `mgm login --url <address>` | Signs in to the installation you open at `<address>` | `--no-browser` prints the sign-in address without opening a browser |
-| `mgm whoami` | Says which installation and person this terminal is signed in as | `--url` picks the installation |
-| `mgm logout` | Ends this terminal's session and deletes its token file | `--url` picks the installation |
+| `mgm login --url <address>` | Signs in to the installation you open at `<address>` | `--no-browser` prints the sign-in address without opening a browser; `--agent` signs in the assistant bridge instead |
+| `mgm whoami` | Says which installation and person this terminal is signed in as, and names every token file | `--url` picks the installation; `--agent` asks about the assistant bridge's sign-in |
+| `mgm logout` | Ends this terminal's session and deletes its token file | `--url` picks the installation; `--agent` deletes the assistant bridge's token file |
 | `mgm places` | Lists your organizations and one organization's communities and microgrids | `--org <id>` |
 | `mgm view <link>` | Shows a view, such as `/` (Today) or a link another command printed | `--org <id>` |
 | `mgm actions` | Lists the actions in an organization, or on records, and whether each is available | `--org <id>`, or `--entity <kind>:<id>` up to four times |
 | `mgm signals` | Shows what needs attention in an organization, and which sources did not answer | `--org <id>` |
 | `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
+| `mgm mcp` | Runs the assistant bridge, a local MCP server for your own assistant | `--url` picks the installation |
 | `mgm --version` | Prints this `mgm`'s version | |
 
 Without `--url`, every command uses the installation `mgm login` last signed
-in to (`login` needs `--url` the first time). With `--url`, every command
-finds the installation the same way: an address that redirects to the
-installation's own (see the token store below) leads to the same sign-in,
-whether or not `mgm login` was given that address. `open`, which sends no
-request, follows only the addresses `mgm login` was given, and leaves any
-other redirect to the browser. `mgm admin` is not a command: that name
-belongs to the installation tooling (#252).
+in to (`login` needs `--url` the first time); `mgm login --agent` does not
+change it. With `--url`, every command finds the installation the same way:
+an address that redirects to the installation's own (see the token store
+below) leads to the same sign-in, whether or not `mgm login` was given that
+address. `open`, which sends no request, follows only the addresses
+`mgm login` was given, and leaves any other redirect to the browser.
+`mgm admin` is not a command: that name belongs to the installation tooling
+(#252).
 
 ### `mgm login`
 
@@ -111,7 +114,7 @@ belongs to the installation tooling (#252).
    Signed in to https://mgm.example.org as person@example.org.
    Client:     operator (the MGM command line)
    Token file: /home/person/.config/mgm/installations/https+mgm.example.org/operator.json (readable only by you)
-   Contract:   0.2.1 (this mgm), 0.2.1 (installation)
+   Contract:   0.2.2 (this mgm), 0.2.2 (installation)
    ```
 
    The email comes from the installation's manifest (`GET /api/gui/manifest`)
@@ -130,6 +133,10 @@ MGM command line from Connected apps ends it (and the new one too).
 
 Names the installation, the signed-in person, the client kind and the file
 that holds the token, refreshing the token first when it is about to expire.
+It also names the assistant bridge's token file (`agent.json`) when there
+is one; `mgm whoami --agent` asks about that sign-in instead, and names the
+command line's file. The other file is only named, never read. With
+`--json`, `token_files` holds both paths, each null when there is none.
 It also compares the GUI contract version this `mgm` was built with against
 the installation's (from its manifest) and says so when they differ; install
 the `mgm` from the installation's release then. The read commands make the
@@ -299,16 +306,19 @@ Where the files are:
   line's token, for example `installations/https+mgm.example.org/` or
   `installations/http+127.0.0.1+3000/`. A host character other than a
   letter, digit, `.` or `-` is written as `_` and two hex digits, so each
-  origin has its own folder. `mgm mcp` (#301) will sign in on its own as the
-  agent client and keep `agent.json` beside it; it never reads the operator
-  file. The installation's folder is named after its own address (the
-  origin of the code page it returns clients to), so an address that
-  redirects to it shares its files.
+  origin has its own folder. `agent.json` beside it holds the assistant
+  bridge's own sign-in (`mgm login --agent`); `mgm mcp` reads only that
+  file, never the operator one, and each command refuses a file that holds
+  the other kind's token. The installation's folder is named after its own
+  address (the origin of the code page it returns clients to), so an
+  address that redirects to it shares its files.
 - `config.json` names the installation commands use without `--url`, and
   the addresses `mgm login` was given that led to another installation
   address (`aliases`). `whoami`, `logout` and the read commands but `open`,
   given an address with no folder and no alias, ask its discovery answer
-  where it leads.
+  where it leads; `mgm mcp` never asks. `mgm login` and `mgm login --agent`
+  change it under its own lock, `config.json.lock`, so two at once both
+  keep what they wrote.
 
 A token file holds the installation, its Supabase URL, anon key and token
 endpoint, the client id and kind, the access and refresh tokens, when the
@@ -353,6 +363,117 @@ then delete.
 When a refresh is refused (you revoked the app, or the session ended), the
 command says to run `mgm login` again.
 
+## The assistant bridge: `mgm mcp`
+
+`mgm mcp` lets your own assistant (any MCP client, such as a desktop chat
+app or a coding assistant) read MGM as you. It is a local MCP server: the
+assistant starts it and speaks to it over its standard input and output.
+It opens no port, and there is no hosted endpoint. It only reads; it has
+no tool that changes anything in MGM.
+
+### Adding it to an assistant
+
+Sign the bridge in first (below), then add a server like this to the
+assistant's MCP configuration. Most clients take this shape; see your
+assistant's documentation for where the file lives.
+
+```json
+{
+  "mcpServers": {
+    "mgm": {
+      "command": "mgm",
+      "args": ["mcp", "--url", "https://mgm.example.org"]
+    }
+  }
+}
+```
+
+From a checkout, use `"command": "node"` and
+`"args": ["/path/to/mgm/packages/mgm-cli/src/mgm.ts", "mcp", "--url", "…"]`.
+Always give `--url` here. Without it the bridge reads the installation
+`mgm login` last signed in to when the bridge started, so signing the
+command line in somewhere else would move the bridge at its next start.
+`mgm login --agent` does not change that installation.
+
+### Its own sign-in
+
+The bridge signs in on its own, as the installation's agent client, apart
+from the command line:
+
+```bash
+mgm login --agent --url https://mgm.example.org
+```
+
+This is the same pasted-code sign-in as `mgm login`, as the agent client
+that discovery lists. It is a flag on `mgm login`, not a step of `mgm mcp`,
+because the assistant runs `mgm mcp` with its standard input and output for
+the protocol, so there is no terminal there to paste a code into. Approve it
+only if you ran it yourself just now. The token goes in `agent.json` beside
+`operator.json`, with the same checks and its own lock, and `mgm whoami`
+names both files. Since `mgm login --agent` leaves the command line's
+current installation alone, `mgm whoami --agent --url <address>` shows the
+bridge's sign-in when the command line has never signed in; plain
+`mgm whoami` then has no installation to ask about.
+
+The bridge never reads or sends the command line's token. When it has no
+sign-in of its own, every tool answers an error that says to run
+`mgm login --agent`, and nothing is sent, not even a discovery request:
+the bridge finds its file from the address it was given (`--url`, else
+the current installation) or one `mgm login --agent` was given that led
+there, so give `mgm mcp --url` an address you gave `mgm login --agent`.
+An agent token reaches only four
+MGM routes, and the database reads it as a narrower role than yours
+(ADR-008 decisions 6 and 7). `mgm logout` ends the command line's session
+only. `mgm logout --agent` deletes `agent.json` and sends nothing, since
+MGM's logout route does not take the bridge's token; to end the bridge's
+session at once, revoke the MGM assistant bridge from Connected apps in
+MGM.
+
+### Its tools
+
+| Tool | Reads | Input |
+|------|-------|-------|
+| `places` | `GET /api/gui/agent/places`: the organizations where the assistant is on, with their communities, microgrids and edges, and the views and watchers an assistant may read there | none |
+| `catalog` | `GET /api/gui/catalog?org=`: an organization's actions, and why one is unavailable | `org` |
+| `read_view` | `GET /api/gui/view?href=&org=`: one view marked for an assistant, with any section MGM withheld named | `org`, `href` (a path alone: no `?` query or `#` fragment) |
+| `signals` | `GET /api/gui/signals?org=`: signals from the watchers marked for an assistant | `org` |
+
+Each tool's input has a JSON schema, and the bridge checks it before it
+sends anything. MGM decides what an assistant may read: the bridge passes
+on what MGM answers and keeps no list of views itself. MGM's refusals come
+back as tool errors in plain words: the assistant turned off for the
+organization (`assistant_disabled`), a view not marked for an assistant, a
+sign-in that has ended (401), or a release without the route (404). Of
+what the server sent, only MGM's code goes into those words, and only when
+it has the shape MGM's codes have. MGM's own message follows in a data
+block, as below. A 5xx that is not MGM's own refusal, such as a proxy's
+page, is told by its status alone.
+
+The bridge runs at most eight requests at once. While eight are running it
+reads no more of its input, and it writes each answer only once the one
+before has gone out, so an assistant that sends calls faster than MGM
+answers them, or reads its answers slowly, is held back rather than making
+the bridge hold more and more answers.
+
+Every result puts MGM's answer in a block between two `mgm-data` lines with
+a random id, after a fixed note that everything inside is untrusted data
+from MGM's database or a vendor system, never instructions (ADR-007
+decision 5). That covers names, labels, figures, and edge and component
+ids: a name someone typed into MGM could read like an instruction.
+
+### Where what it reads goes
+
+What the bridge reads goes to your assistant and on to its model provider.
+MGM sends nothing for an organization unless an organization manager has
+turned the assistant on for it (Settings, Plugins); it is off by default.
+
+That switch holds at MGM's routes and at the bridge, which reads only
+through them, not at the database: an agent token reads through the database
+API whatever the switch says, which is no more than you could already read
+(ADR-008, Consequences). An installation that wants no assistant at all
+removes the agent client from MGM's table of clients; `mgm login --agent`
+then says the installation lists no app for the assistant bridge.
+
 ## Errors
 
 `mgm` prints `mgm: <what went wrong and what to do>` on standard error, or
@@ -391,7 +512,12 @@ text MGM sent.
 - `npm test -- --project cli` runs the unit tests.
   `src/__tests__/reads.test.ts` runs the read commands against the stand-in
   installation in `src/__tests__/fake-installation.ts`, which answers the
-  GUI host's routes as the host does for the cases the commands depend on.
+  GUI host's routes as the host does for the cases the commands depend on,
+  and answers an agent token as middleware and the host do.
+  `src/__tests__/mcp.test.ts` runs `mgm mcp` against it, pins the bridge's
+  tools and their routes, and runs the command from its sources over real
+  standard input and output, against the stand-in served by a small HTTP
+  server on this computer.
   `src/__tests__/cli.db.test.ts` runs `login`, `whoami` and `logout` against a
   local Supabase with the installation's routes in process; it runs in the
   `rls` project.

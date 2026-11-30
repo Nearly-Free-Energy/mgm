@@ -14,7 +14,7 @@ import "server-only";
  * queries behind getUser(), one client would do.
  */
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { rolesCanAccessOrg, rolesIncludeStaff, type CurrentUserAccess } from "@/lib/auth/access";
+import { rolesCanAccessOrg, rolesIncludeStaff, rolesIncludeSuperAdmin, type CurrentUserAccess } from "@/lib/auth/access";
 import { formatLocale } from "@/lib/locale";
 import type { Caller } from "@/lib/runtime/caller";
 import type { UserRoleRecord } from "@/lib/types/domain";
@@ -37,8 +37,12 @@ export type HostContext = Readonly<{
    * client acting as them. The host's routes take it from the client their
    * session was checked on (openHostRequest in ./http.ts), so it comes from
    * claims Supabase Auth accepted. An agent client is refused by every
-   * route but the catalog and the view route, and those give it less
-   * (buildActionCatalog in ./catalog.ts, dispatchView in ./view.ts).
+   * route but the four of AGENT_ROUTES (@/lib/runtime/agent-routes: the
+   * catalog, the view and signals routes, and the agent listing), and those
+   * give it less, after the assistant plugin's gate (./agent.ts): one
+   * organization's catalog (buildActionCatalog in ./catalog.ts), views and
+   * signals only through the assistant read interface (./agent-read.ts),
+   * and the listing (./agent-places.ts). If AGENT_ROUTES changes, revisit.
    */
   caller: Caller;
   newClient: ClientFactory;
@@ -184,6 +188,24 @@ export async function installationRequest(
     throw new Error("GUI host: installation request from a caller with no staff role");
   }
   return { ...(await baseRequest(ctx, params, search)), organizationId: null };
+}
+
+/**
+ * A request for an action in the installation scope (#324): an action no
+ * organization holds, prepared or asked available() by prepareAction and
+ * the catalog. Throws unless the caller is a super admin: both refuse
+ * anyone else before they build one, so this only fails on a host bug.
+ * Its client is the caller's own, as every request's is.
+ */
+export async function installationActionRequest(
+  ctx: HostContext,
+  params: Record<string, string>,
+): Promise<InstallationRequest> {
+  requireIssued(ctx);
+  if (!rolesIncludeSuperAdmin([...ctx.access.roles])) {
+    throw new Error("GUI host: installation action request from a caller who is not a super admin");
+  }
+  return { ...(await baseRequest(ctx, params, new URLSearchParams())), organizationId: null };
 }
 
 /**

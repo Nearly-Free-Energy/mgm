@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { OPERATIONS_PLUGIN_NAME, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import { ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
 
 type PluginView = {
   name: string;
@@ -39,6 +39,13 @@ function offNote(name: string): string {
     // deletes expired investigations whatever the plugin's state (ADR-007
     // decision 3).
     return "Turning it on or off changes nothing yet.";
+  }
+  if (name === ASSISTANT_PLUGIN_NAME) {
+    // The GUI host refuses every assistant step about an organization whose
+    // assistant plugin is off (assistantGate in
+    // src/lib/gui/host/server/agent.ts). The switch holds at MGM's routes,
+    // not at the database (ADR-007 decision 5), so this says "through MGM".
+    return "While it is off, no assistant can read this organization through MGM.";
   }
   return "Disabled plugins keep existing records; community, microgrid, and tenant writes fail closed until the plugin is re-enabled.";
 }

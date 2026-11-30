@@ -2169,6 +2169,21 @@ export type Database = {
         Args: { p_community_id: string; p_year: number }
         Returns: number
       }
+      fn_operation_capture: {
+        Args: {
+          _attempt_key: string
+          _content: Json
+          _operation_id: string
+          _outcome: Database["public"]["Enums"]["operation_evidence_outcome"]
+        }
+        Returns: Database["public"]["CompositeTypes"]["operation_capture_result"]
+        SetofOptions: {
+          from: "*"
+          to: "operation_capture_result"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       fn_operation_create: {
         Args: {
           _microgrid_id: string
@@ -2199,6 +2214,55 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      fn_operation_evidence_shape_error: {
+        Args: {
+          _content: Json
+          _outcome: Database["public"]["Enums"]["operation_evidence_outcome"]
+        }
+        Returns: string
+      }
+      fn_operation_evidence_value_ok: {
+        Args: { _kind: string; _v: Json }
+        Returns: boolean
+      }
+      fn_operation_pointer_target: {
+        Args: { _content: Json; _ptr: string }
+        Returns: Json
+      }
+      fn_operation_result: {
+        Args: { _operation_id: string; _result: Json }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          ended_at: string | null
+          ended_by: string | null
+          failure_code:
+            Database["public"]["Enums"]["operation_failure_code"] | null
+          id: string
+          microgrid_id: string
+          org_id: string
+          result: Json | null
+          result_size: number | null
+          status: Database["public"]["Enums"]["operation_status"]
+          window_date: string
+          window_tz: string
+          window_zone: Database["public"]["Enums"]["operation_window_zone"]
+        }
+        SetofOptions: {
+          from: "*"
+          to: "operations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_operation_result_cites_ok: {
+        Args: { _list: Json; _required: boolean }
+        Returns: boolean
+      }
+      fn_operation_result_shape_error: {
+        Args: { _result: Json }
+        Returns: string
       }
       fn_operation_transition: {
         Args: {
@@ -2356,6 +2420,29 @@ export type Database = {
       fn_pin_billing_period_rate_schedule: {
         Args: { _period_id: string }
         Returns: string
+      }
+      fn_rate_schedule_save_version: {
+        Args: {
+          _microgrid_id: string
+          _service_charge: number
+          _tax_rate: number
+          _tiers: Json
+        }
+        Returns: {
+          created_at: string
+          id: string
+          microgrid_id: string
+          service_charge: number
+          service_charge_description: string | null
+          tax_rate: number
+          tiers: NonNullable<Json>
+        }
+        SetofOptions: {
+          from: "*"
+          to: "rate_schedules"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       fn_record_first_line_item_with_audit: {
         Args: {
@@ -2525,6 +2612,10 @@ export type Database = {
         }
         Returns: string
       }
+      fn_set_invoice_logo: {
+        Args: { _community_id: string; _path: string }
+        Returns: boolean
+      }
       fn_tenant_access_count: {
         Args: { _tenant_ids: string[] }
         Returns: number
@@ -2614,6 +2705,7 @@ export type Database = {
         | "ev_charger"
         | "other"
       microgrid_ems_type: "cloud_aws" | "direct_url"
+      operation_capture_disposition: "stored" | "repeated" | "operation_failed"
       operation_evidence_outcome: "read" | "refused"
       operation_failure_code:
         | "access_refused"
@@ -2636,7 +2728,17 @@ export type Database = {
       user_role: "super_admin" | "org_manager" | "ems_operator" | "tenant"
     }
     CompositeTypes: {
-      [_ in never]: never
+      operation_capture_result: {
+        disposition:
+          Database["public"]["Enums"]["operation_capture_disposition"] | null
+        evidence_id: string | null
+        evidence_outcome:
+          Database["public"]["Enums"]["operation_evidence_outcome"] | null
+        evidence_size: number | null
+        operation_status: Database["public"]["Enums"]["operation_status"] | null
+        failure_code:
+          Database["public"]["Enums"]["operation_failure_code"] | null
+      }
     }
   }
 }
@@ -2791,6 +2893,7 @@ export const Constants = {
         "other",
       ],
       microgrid_ems_type: ["cloud_aws", "direct_url"],
+      operation_capture_disposition: ["stored", "repeated", "operation_failed"],
       operation_evidence_outcome: ["read", "refused"],
       operation_failure_code: [
         "access_refused",

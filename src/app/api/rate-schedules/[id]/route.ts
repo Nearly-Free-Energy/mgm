@@ -18,15 +18,24 @@ import type { TierConfig } from "@/lib/types/domain";
  *   tax_rate: number;        // [0, 1]
  * }
  *
- * Parsed with `ReviseRateScheduleBody` (`@/lib/billing/schemas`); unknown
- * top-level keys, a microgrid_id among them, are refused. The microgrid is the
- * existing schedule's. The body is checked before the plugin gate and the
- * lookup, so a malformed body answers 400 whatever the caller's access.
+ * Parsed with `ReviseRateScheduleBody` (`@/lib/billing/schemas`), as the
+ * `billing.revise-rate-schedule` action: unknown top-level keys, a
+ * microgrid_id among them, are refused, and so is any key of a tier but
+ * label, min_kwh, max_kwh and rate_per_kwh. The microgrid is the existing
+ * schedule's. The body is checked before the plugin gate and the lookup, so
+ * a malformed body answers 400 whatever the caller's access.
+ *
+ * Saved through fn_rate_schedule_save_version (migration 20261129130000),
+ * as the caller: when the microgrid's newest version already has exactly
+ * these figures, nothing is stored and that version is answered, so an
+ * identical second send writes nothing, whichever version the path names,
+ * and the function's per-microgrid lock makes two copies sent at the same
+ * moment store one version.
  *
  * RLS: rate_schedules FOR ALL policy (00002_rls.sql:161) enforces microgrid access
- * via user_can_access_microgrid(). No additional handler-side check needed.
+ * via user_can_access_microgrid(), which the function also checks first.
  *
- * Returns the new RateSchedule row on success (200).
+ * Returns the new RateSchedule row, or the newest one it matched, on success (200).
  */
 export async function PUT(
   request: NextRequest,
@@ -64,14 +73,12 @@ export async function PUT(
   }
 
   const { data, error } = await supabase
-    .from("rate_schedules")
-    .insert({
-      microgrid_id: existing.microgrid_id,
-      tiers,
-      service_charge,
-      tax_rate,
+    .rpc("fn_rate_schedule_save_version", {
+      _microgrid_id: existing.microgrid_id,
+      _tiers: tiers,
+      _service_charge: service_charge,
+      _tax_rate: tax_rate,
     })
-    .select("*")
     .single();
 
   if (error) {

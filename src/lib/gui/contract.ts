@@ -30,7 +30,7 @@
 import type { CoreEntityKind, MgmPluginName } from "@/lib/plugins/bundled";
 
 /** The contract version (semver). A GUI declares the range it supports, such as "^0.1". */
-export const GUI_CONTRACT = "0.2.1";
+export const GUI_CONTRACT = "0.2.2";
 
 // ── Vocabulary ──────────────────────────────────────────────────────────────
 
@@ -60,7 +60,9 @@ export type Confirm = "none" | "confirm" | "typed" | "ceremony";
  * "safe": the second send writes nothing. It may answer unlike the first (a
  * 404 once a delete has run, a 409 once a create has, a 400 `no_op`, a 200
  * that says nothing changed), so a client that lost the first answer reads
- * the view rather than trusting the second. "keyed": the route takes a
+ * the view rather than trusting the second. Safety is judged one send
+ * after another; two copies sent at once rest on each route's own locks
+ * (ADR-006 decision 11, "Consequences"). "keyed": the route takes a
  * repeat key and answers a repeat with the first result. "unsafe": a repeat
  * may write twice.
  *
@@ -157,6 +159,23 @@ export interface ActionRef {
   /** Present when something other than a person proposed it: render it as proposed. */
   provenance?: { by: "assistant" | "watcher"; proposal?: string; at: string };
 }
+/**
+ * The one file an action's route takes (ADR-006 decision 12). The route reads
+ * multipart/form-data with the file in `field` and nothing else: an action
+ * that takes a file has no other field a person enters, no bound body field
+ * and no typed or ceremony step, whose confirmation travels in a JSON body
+ * (contribution-schema.ts refuses the rest). The host checks the type and
+ * size before it sends, and the route checks both again.
+ */
+export interface FileInput {
+  /** The multipart field the file is sent in. */
+  field: string;
+  label: string;
+  /** The media types the route accepts, such as "image/png". */
+  accept: string[];
+  /** The largest file the route accepts, in bytes. */
+  maxBytes: number;
+}
 /** What a bespoke form needs. Fetched when the form opens, never shipped in the manifest. */
 export interface ActionSpec {
   type: "spec";
@@ -167,6 +186,11 @@ export interface ActionSpec {
   inputVersion: number;
   /** JSON Schema of the fields a person enters: bound fields removed, secrets marked writeOnly. */
   input: Json;
+  /**
+   * The file the action sends, added in 0.2.2. Only the kit's form takes a
+   * file: the host never hands such an action to a GUI's bespoke form.
+   */
+  file?: FileInput;
 }
 /** `signals`: the route says the write may have changed the signals, and the host fetches them again. */
 export type ActionResult =
@@ -518,6 +542,8 @@ export interface CatalogEntry {
   /** JSON Schema of the fields a person enters, as prepare serves it (ActionSpec.input). */
   input: Json;
   inputVersion: number;
+  /** The file the route takes as multipart/form-data, in place of a JSON body (FileInput). Added in 0.2.2. */
+  file?: FileInput;
   risk: "write" | "money" | "external" | "destructive";
   confirm: Confirm;
   /** Only a person may start it; it is never proposed. */
@@ -529,14 +555,40 @@ export interface CatalogEntry {
   targeted: boolean;
   /** The route's 409 codes on which the action is prepared again. */
   prepareAgainOn: string[];
+  /**
+   * true: the confirmation depends on the values entered. Prepare again with
+   * the body you will send, and confirm that answer's step.
+   */
+  prepareWithValues: boolean;
   repeat: Repeat;
+  /**
+   * Whether no organization may hold it. Absent: an organization always
+   * does. "only": only the installation scope holds it, so it is listed
+   * only by `GET /api/gui/catalog?scope=installation`, to a super admin.
+   * "also": an organization holds it, and the installation scope does for
+   * entities that belong to no organization.
+   */
+  installation?: "only" | "also";
   availability: CatalogAvailability;
 }
-/** The actions the signed-in person may see, in one organization, optionally on given entities. */
+/**
+ * The actions the signed-in person may see, in one organization or in the
+ * installation scope, optionally on given entities.
+ */
 export interface ActionCatalog {
   type: "catalog";
   contract: string;
-  /** The organization the answer is for, or null for a person who reaches none. */
+  /**
+   * "installation": the actions no organization holds, listed to a super
+   * admin who asked with `scope=installation` or whose entities resolved
+   * there (such as their own `org.user`). Otherwise "organization".
+   */
+  scope: "organization" | "installation";
+  /**
+   * The organization the answer is for. Null in the installation scope, and
+   * for a person who reaches no organization, whose answer has scope
+   * "organization" and no actions.
+   */
   org: string | null;
   /** The entities asked about, by kind and id only. */
   entities: { kind: EntityKind; id: string }[];

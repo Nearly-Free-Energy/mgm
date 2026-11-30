@@ -1,0 +1,210 @@
+/**
+ * The investigation views' loaders and the `operations.operation` entity's
+ * lookup (#133 A2-13), with the capability and the database replaced:
+ *
+ *  - they compose the read-only composer and nothing else (the mock of
+ *    ../../compose offers no other export, so a loader reaching the writing
+ *    composer fails here), and dispose in every outcome;
+ *  - a refusal carries the loader's fixed copy by status and code, never the
+ *    capability's message;
+ *  - an investigation under another microgrid's path is not found;
+ *  - the lookup selects `org_id` alone, through the caller's own client.
+ *
+ * The database-backed half, with the real policies and the plugin off, is
+ * ../../__tests__/start.db.test.ts.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createFmt } from "@/lib/gui/fmt";
+import type { InstallationRequest, SurfaceRequest } from "@/lib/gui/surface";
+import type { OperationsResult } from "../../repository";
+import type { InvestigationDetail } from "../../types";
+import { investigation as example, record } from "../examples";
+
+const dispose = vi.fn(async () => {});
+const reader = {
+  getInvestigation: vi.fn<(id: string) => Promise<OperationsResult<InvestigationDetail>>>(),
+  listInvestigations: vi.fn(),
+};
+const compose = vi.fn();
+vi.mock("../../compose", () => ({
+  // The one composer a loader may use. Any other export is absent on purpose.
+  composeOperationsReader: (options: unknown) => compose(options),
+}));
+
+import { loadInvestigation, operationOrganization } from "../investigation";
+import { loadInvestigations } from "../investigations";
+import { INVESTIGATION_REFUSALS } from "../refusals";
+
+const ORG = "00000000-0000-4000-8000-0000000000a0";
+const MICROGRID = "00000000-0000-4000-8000-0000000000a1";
+const OP = "00000000-0000-4000-8000-0000000000c1";
+const failure = (status: 400 | 401 | 403 | 404 | 500 | 503, code: string) => ({
+  ok: false as const,
+  status,
+  code,
+  message: "RAW-MESSAGE-FROM-THE-DATABASE",
+});
+
+function client(microgrid: unknown, error: unknown = null) {
+  const calls: unknown[][] = [];
+  const chain = {
+    select: (...args: unknown[]) => (calls.push(["select", ...args]), chain),
+    eq: (...args: unknown[]) => (calls.push(["eq", ...args]), chain),
+    maybeSingle: async () => ({ data: microgrid, error }),
+  };
+  return { from: (table: string) => (calls.push(["from", table]), chain), calls } as never;
+}
+
+const request = (over: Partial<SurfaceRequest> = {}): SurfaceRequest => ({
+  supabase: client({ id: MICROGRID, timezone: "Africa/Kampala" }),
+  user: { id: "u" } as never,
+  roles: [],
+  organizationId: ORG,
+  params: { id: MICROGRID, operationId: OP },
+  search: new URLSearchParams(),
+  locale: "en-GB",
+  now: new Date("2026-11-25T09:00:00+03:00"),
+  fmt: createFmt({ locale: "en-GB" }),
+  ...over,
+});
+
+const detail = (microgridId = MICROGRID): InvestigationDetail => ({
+  investigation: example(1, { microgridId, status: "running" }),
+  evidence: [],
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  compose.mockResolvedValue({ ok: true, data: { operations: reader, scope: {}, dispose } });
+  reader.getInvestigation.mockResolvedValue({ ok: true, data: detail() });
+  reader.listInvestigations.mockResolvedValue({ ok: true, data: [example(1)] });
+});
+
+describe("loadInvestigation", () => {
+  it("reads the stored investigation through the read-only composer for the request's organization, and disposes", async () => {
+    const loaded = await loadInvestigation(request());
+    expect(loaded).toMatchObject({ ok: true, model: { title: expect.stringContaining("Investigation of") } });
+    expect(compose).toHaveBeenCalledWith({ supabase: expect.anything(), organizationId: ORG });
+    expect(reader.getInvestigation).toHaveBeenCalledWith(OP);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not find an investigation under another microgrid's path, however it is spelled", async () => {
+    reader.getInvestigation.mockResolvedValue({ ok: true, data: detail("00000000-0000-4000-8000-0000000000a2") });
+    expect(await loadInvestigation(request())).toEqual(INVESTIGATION_REFUSALS.notFound);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    // The host lowercases a core id; the capability's is lowercase, so an uppercase path still matches.
+    reader.getInvestigation.mockResolvedValue({ ok: true, data: detail() });
+    expect(await loadInvestigation(request({ params: { id: MICROGRID.toUpperCase(), operationId: OP } }))).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    [failure(401, "operations_unauthenticated"), 403],
+    [failure(403, "operations_forbidden"), 403],
+    [failure(403, "operations_scope_mismatch"), 404],
+    [failure(404, "operations_not_found"), 404],
+    [failure(400, "operations_invalid_operation_id"), 404],
+    [failure(500, "operations_unavailable"), 500],
+    [failure(503, "operations_unavailable"), 503],
+  ])("answers a capability refusal with fixed copy: %j is %i", async (refusal, status) => {
+    reader.getInvestigation.mockResolvedValue(refusal);
+    const loaded = await loadInvestigation(request());
+    expect(loaded).toMatchObject({ ok: false, status });
+    expect(JSON.stringify(loaded)).not.toContain("RAW-MESSAGE");
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a refused composition with fixed copy and has nothing to dispose", async () => {
+    compose.mockResolvedValue(failure(403, "operations_forbidden"));
+    expect(await loadInvestigation(request())).toEqual(INVESTIGATION_REFUSALS.forbidden);
+    expect(reader.getInvestigation).not.toHaveBeenCalled();
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
+  it("disposes when the read throws", async () => {
+    reader.getInvestigation.mockRejectedValue(new Error("boom"));
+    await expect(loadInvestigation(request())).rejects.toThrow("boom");
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("reduces a stored snapshot to a refusal's closed reason before the model is built", async () => {
+    // A record's snapshot is reduced to its reason (evidenceShown), so its stored `from` never reaches the page.
+    const withRefusal: InvestigationDetail = {
+      investigation: example(1, { microgridId: MICROGRID, status: "running" }),
+      evidence: [
+        {
+          id: record(1).id,
+          attemptKey: "00000000-0000-4000-8000-0000000000aa",
+          schemaName: "site-day-evidence/1",
+          outcome: "refused",
+          size: 600,
+          capturedAt: "2026-11-25T06:00:04Z",
+          snapshot: {
+            items: { read: { c: "unavailable", k: "read", reason: "provider_unavailable", from: { status: 503, code: "SECRET-FROM-CODE" } } },
+          } as never,
+        },
+      ],
+    };
+    reader.getInvestigation.mockResolvedValue({ ok: true, data: withRefusal });
+    const loaded = await loadInvestigation(request());
+    expect(JSON.stringify(loaded)).toContain("The metering source could not be reached.");
+    expect(JSON.stringify(loaded)).not.toMatch(/SECRET-FROM-CODE|provider_unavailable/);
+  });
+});
+
+describe("loadInvestigations", () => {
+  it("lists the microgrid's investigations through the read-only composer, and starts at yesterday in the microgrid's zone", async () => {
+    const loaded = await loadInvestigations(request());
+    expect(loaded).toMatchObject({
+      ok: true,
+      model: { actions: [{ action: "operations.start-investigation", prefill: { date: "2026-11-24" } }] },
+    });
+    expect(reader.listInvestigations).toHaveBeenCalledWith(MICROGRID, { limit: 200 });
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts at yesterday in UTC for a microgrid whose stored zone this installation cannot use", async () => {
+    // 22:30 UTC on the 24th is the 25th in Kampala, but still the 24th in UTC.
+    const loaded = await loadInvestigations(
+      request({ supabase: client({ id: MICROGRID, timezone: "Not/AZone" }), now: new Date("2026-11-24T22:30:00Z") })
+    );
+    expect(loaded).toMatchObject({ ok: true, model: { actions: [{ prefill: { date: "2026-11-23" } }] } });
+  });
+
+  it("refuses a microgrid it cannot read, and one that is not there, before composing anything", async () => {
+    expect(await loadInvestigations(request({ supabase: client(null, { message: "RAW" }) }))).toEqual(INVESTIGATION_REFUSALS.unavailable);
+    expect(await loadInvestigations(request({ supabase: client(null) }))).toEqual(INVESTIGATION_REFUSALS.microgridNotFound);
+    expect(compose).not.toHaveBeenCalled();
+  });
+
+  it("answers a refused list with fixed copy and disposes", async () => {
+    reader.listInvestigations.mockResolvedValue(failure(503, "operations_unavailable"));
+    expect(await loadInvestigations(request())).toEqual(INVESTIGATION_REFUSALS.unavailable);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the operations.operation entity's organization lookup", () => {
+  const as = (supabase: unknown) => ({ ...request(), organizationId: null, supabase }) as unknown as InstallationRequest;
+
+  it("reads org_id alone, through the caller's own client, and answers it", async () => {
+    const supabase = client({ org_id: ORG });
+    expect(await operationOrganization(as(supabase), OP)).toBe(ORG);
+    expect((supabase as unknown as { calls: unknown[][] }).calls).toEqual([
+      ["from", "operations"],
+      ["select", "org_id"],
+      ["eq", "id", OP],
+    ]);
+  });
+
+  it("answers null for an investigation the caller's policy hides, and for an id that is not a uuid, reading nothing", async () => {
+    expect(await operationOrganization(as(client(null)), OP)).toBeNull();
+    const untouched = client({ org_id: ORG });
+    expect(await operationOrganization(as(untouched), "not-a-uuid")).toBeNull();
+    expect((untouched as unknown as { calls: unknown[][] }).calls).toEqual([]);
+  });
+
+  it("throws when the read fails, which the host answers as unavailable and not as a missing page", async () => {
+    await expect(operationOrganization(as(client(null, { message: "down" })), OP)).rejects.toThrow("down");
+  });
+});

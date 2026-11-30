@@ -31,6 +31,8 @@ const mockRpc = vi.fn();
 let roleRows: unknown[] = [];
 let pluginEnabled = true;
 let currentUser: { id: string } | null = { id: "user-1" };
+/** False when the caller's client cannot read the microgrid, as a row-level policy hides it. */
+let microgridVisible = true;
 
 const ORG_ID = "660e8400-e29b-41d4-a716-446655440099";
 
@@ -40,11 +42,13 @@ const mockFrom = vi.fn((table: string) => {
       select: () => ({
         eq: () => ({
           maybeSingle: async () => ({
-            data: {
-              id: MG_UUID,
-              community_id: COMMUNITY_ID,
-              communities: { org_id: ORG_ID },
-            },
+            data: microgridVisible
+              ? {
+                  id: MG_UUID,
+                  community_id: COMMUNITY_ID,
+                  communities: { org_id: ORG_ID },
+                }
+              : null,
             error: null,
           }),
         }),
@@ -117,6 +121,7 @@ describe("POST /api/tenants/with-meter", () => {
       },
     ];
     pluginEnabled = true;
+    microgridVisible = true;
     mockRpc.mockResolvedValue({ data: NEW_HH_UUID, error: null });
   });
 
@@ -124,6 +129,7 @@ describe("POST /api/tenants/with-meter", () => {
     const { POST } = await import("../route");
     const res = await POST(makePostRequest("{not json"));
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).code).toBe("tenant_invalid_body");
   });
 
   it("422: missing microgrid_id", async () => {
@@ -132,6 +138,7 @@ describe("POST /api/tenants/with-meter", () => {
       makePostRequest({ ...VALID_BODY, microgrid_id: "" })
     );
     expect(res.status).toBe(422);
+    expect((await res.clone().json()).code).toBe("tenant_microgrid_required");
     const json = await res.json();
     expect(json.field).toBe("microgrid_id");
   });
@@ -151,6 +158,18 @@ describe("POST /api/tenants/with-meter", () => {
     const { POST } = await import("../route");
     const res = await POST(makePostRequest(VALID_BODY));
     expect(res.status).toBe(403);
+    expect((await res.clone().json()).code).toBe("community_forbidden");
+    expect(mockRpc).not.toHaveBeenCalled();
+  });
+
+  it("403: a microgrid the caller cannot read, with a code (#317)", async () => {
+    microgridVisible = false;
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(VALID_BODY));
+    expect([res.status, await res.json()]).toEqual([
+      403,
+      { error: "Not authorized to create a tenant on this microgrid.", code: "community_forbidden" },
+    ]);
     expect(mockRpc).not.toHaveBeenCalled();
   });
 

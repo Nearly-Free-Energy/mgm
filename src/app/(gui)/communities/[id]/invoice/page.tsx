@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { logoInCommunity } from "@/lib/billing/invoice-logo";
 import {
   currentUserCanAccessCommunity,
   currentUserCanAccessOrg,
@@ -69,11 +70,12 @@ export default async function InvoicePage({
       ? (community.invoice_config as InvoiceConfig)
       : {};
 
-  // Generate a 5-minute signed thumbnail URL when a logo is persisted.
+  // Generate a 5-minute signed thumbnail URL when a logo is persisted in
+  // the community's own folder (logoInCommunity).
   let signedThumbnailUrl: string | null = null;
   const persistedLogoPath =
     persistedConfig.branding?.logo_storage_path ?? null;
-  if (persistedLogoPath) {
+  if (persistedLogoPath && logoInCommunity(persistedLogoPath, community.id)) {
     try {
       const service = createServiceClient();
       const { data: signed } = await service.storage

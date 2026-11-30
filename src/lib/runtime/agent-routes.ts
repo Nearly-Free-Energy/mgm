@@ -1,31 +1,42 @@
 /**
- * The only routes an agent client may call (RFC #259 § 2, ADR-008 decision
- * 6, ADR-007 decisions 1 and 4): the action catalog and the view route, each
- * read with GET. Middleware refuses an agent client every other request,
- * whatever its method, before any route runs (403 `agent_route_refused`),
- * and the GUI host's routes refuse it again unless they opt in
- * (openHostRequest in src/lib/gui/host/server/http.ts).
+ * The only routes an agent client may call (RFC #259 § 2 and D1, ADR-008
+ * decision 6, ADR-007 decisions 1 and 4 to 7), each read with GET:
  *
- * What an agent may read through these two is narrower still: the catalog
- * gives it an organization's catalog only, never one for `entity=`, and the
- * view route only a view marked `agent: "read"`; both ask the assistant
- * plugin's gate once the organization is known, before any action's gate,
- * available() or view loader (assistantGate in
- * src/lib/gui/host/server/agent.ts).
+ * - the action catalog, for one organization's catalog only (`entity=` is
+ *   refused, decided on #259 for D1);
+ * - the view route, only through the assistant read interface: views on
+ *   ASSISTANT_READS that an agent client may read, with what the interface
+ *   withholds;
+ * - the signals route, only from watchers on ASSISTANT_READS that an agent
+ *   client may read;
+ * - the agent listing, the organizations where the assistant plugin is on
+ *   with their places and the views and watchers it may read there, and no
+ *   email or user id.
  *
- * `GET /api/gui/catalog` is released with the CLI (#300), already narrowed
- * to an organization's catalog and behind the assistant gate;
- * middleware.test.ts lets an agent client through on it, and
- * src/app/api/gui/__tests__/agent-client.test.ts shows the host refusing
- * `entity=`. If the catalog stops being ready for an assistant, take it off
- * this list first.
+ * Each asks the assistant plugin's gate for the organization before any
+ * other gate, available(), loader or watcher; the listing leaves out the
+ * organizations where it refuses (src/lib/gui/host/server/agent.ts).
+ * Middleware refuses an agent client every other request, whatever its
+ * method, before any route runs (403 `agent_route_refused`), and the GUI
+ * host's routes refuse it again unless they opt in (openHostRequest in
+ * src/lib/gui/host/server/http.ts). The manifest stays off the list: it
+ * carries the person's email.
+ *
+ * All four are released: the view and signals routes first, then the
+ * catalog and the agent listing with the CLI (#300). middleware.test.ts lets
+ * an agent client through on each, and
+ * src/app/api/gui/__tests__/agent-client.test.ts shows the host refusing the
+ * catalog's `entity=` and anyone but an agent client the listing. If a route
+ * stops being ready for an assistant, take it off this list first.
  *
  * agent-routes.test.ts pins this list. Adding a route widens what an
  * assistant can reach on the person's behalf: it needs the same review as a
  * change to the data boundary (ADR-007 decision 6).
  */
 export const AGENT_ROUTES: readonly Readonly<{ method: "GET"; path: string }>[] = Object.freeze([
+  Object.freeze({ method: "GET", path: "/api/gui/agent/places" }),
   Object.freeze({ method: "GET", path: "/api/gui/catalog" }),
+  Object.freeze({ method: "GET", path: "/api/gui/signals" }),
   Object.freeze({ method: "GET", path: "/api/gui/view" }),
 ]);
 

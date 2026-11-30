@@ -21,12 +21,14 @@ import "server-only";
  *
  * A person resolves to an organization only through an organization manager
  * row, its organization (userOrganization). A super admin, whose row names
- * none, and an account with no row are not found, so these actions do not
- * reach them through the host; the Users page still does. If the host comes
- * to take actions with no organization, revisit userOrganization.
+ * none, and an account with no row resolve to no organization; to a super
+ * admin caller alone they are held by the installation scope instead
+ * (userInInstallation, #324), so a super admin reaches them, themselves
+ * included, through the host as on the Users page. Anyone else is not
+ * offered them: the host answers 404.
  */
 import type { Ceremony } from "@/lib/gui/contract";
-import type { InstallationRequest, Loaded, SurfaceRequest } from "@/lib/gui/surface";
+import type { ActionRequest, InstallationRequest, Loaded, SurfaceRequest } from "@/lib/gui/surface";
 import { rolesIncludeSuperAdmin } from "@/lib/auth/access";
 import { ORG_MANAGER, SCOPE_ORG, SUPER_ADMIN, TENANT } from "@/lib/roles";
 
@@ -50,21 +52,28 @@ type Listed = {
 };
 
 /**
- * The person as fn_list_visible_users lists them to the caller, or null when
- * it does not: not found, not visible, or (read as not listed, as the
- * resend route reads it) a tenant role, which the function does not return.
+ * Every row fn_list_visible_users lists the caller for the person, one per
+ * role row they hold, or one with no role for an account with none; empty
+ * when it lists none: not found or not visible. A tenant role, which the
+ * function does not return, is left out, as the resend route reads it.
  * Throws when the list cannot be read.
  */
-async function listedPerson(req: Pick<SurfaceRequest, "supabase">, id: string): Promise<Listed | null> {
-  if (!UUID_RE.test(id)) return null;
+async function listedRows(req: Pick<ActionRequest, "supabase">, id: string): Promise<Listed[]> {
+  if (!UUID_RE.test(id)) return [];
   const { data, error } = await req.supabase.rpc("fn_list_visible_users", { _target_user_ids: [id] });
   if (error) throw new Error(error.message);
-  const row = ((data ?? []) as Listed[]).find((r) => r.user_id === id);
-  return row && row.role !== TENANT ? row : null;
+  return ((data ?? []) as Listed[]).filter((r) => r.user_id === id && r.role !== TENANT);
 }
 
+/** The person's first listed row, as the user routes read them, or null when they are not listed. Throws as listedRows does. */
+async function listedPerson(req: Pick<ActionRequest, "supabase">, id: string): Promise<Listed | null> {
+  return (await listedRows(req, id))[0] ?? null;
+}
+
+const managerRow = (row: Listed) => row.role === ORG_MANAGER && row.scope_type === SCOPE_ORG && !!row.scope_id;
+
 /** The person's listing, or a refusal: 503 when the list cannot be read, 404 when they are not on it. */
-async function person(req: SurfaceRequest, id: string): Promise<Listed | Refusal> {
+async function person(req: ActionRequest, id: string): Promise<Listed | Refusal> {
   try {
     return (await listedPerson(req, id)) ?? NOT_FOUND;
   } catch {
@@ -83,23 +92,41 @@ const refused = (x: Listed | Refusal): x is Refusal => "ok" in x;
  * person the caller cannot see, a super admin (whose row names no
  * organization), an account with no row and an account whose rows are all
  * tenant rows are all null, which the host answers with the same 404 as an
- * id that names no one.
+ * id that names no one, unless userInInstallation holds the person.
  *
  * The function lists at most one organization row per person, which
  * fn_change_user_role and fn_finalize_user_invitation keep true; if a person
- * can hold two, this resolves only the one it lists.
+ * can hold two, this resolves only the first it lists.
  */
 export async function userOrganization(req: InstallationRequest, userId: string): Promise<string | null> {
-  const row = await listedPerson(req, userId);
-  if (!row || row.role !== ORG_MANAGER || row.scope_type !== SCOPE_ORG || !row.scope_id) return null;
-  return row.scope_id;
+  const row = (await listedRows(req, userId)).find(managerRow);
+  return row?.scope_id ?? null;
+}
+
+/**
+ * Whether the installation scope holds one person, for the `org.user`
+ * kind's heldByInstallation (#324): a person with no organization manager
+ * row whom fn_list_visible_users lists to a super admin caller as a super
+ * admin or as an account with no role row. The host asks only for a super
+ * admin; anyone else is refused here too, before the list is read. A
+ * person with an organization manager row resolves to that organization
+ * (userOrganization) instead; a person whose rows are all tenant rows,
+ * whom the function never lists, and one listed with any other role are
+ * held by neither, so the host answers 404. Reads only through the
+ * caller's own client and the list the Users page shows, so it tells no
+ * one an address or role the Users page would not show them.
+ */
+export async function userInInstallation(req: InstallationRequest, userId: string): Promise<boolean> {
+  if (!rolesIncludeSuperAdmin(req.roles)) return false;
+  const rows = await listedRows(req, userId);
+  return rows.length > 0 && rows.every((r) => r.role === SUPER_ADMIN || r.role === null);
 }
 
 const roleLabel = (role: string | null) =>
   role === SUPER_ADMIN ? "Super admin" : role === ORG_MANAGER ? "Org manager" : "No role";
 const nameOf = (row: Listed) => [row.first_name, row.last_name].filter((part) => part?.trim()).join(" ");
 
-async function organizationName(req: SurfaceRequest, id: string): Promise<string | null | "unavailable"> {
+async function organizationName(req: Pick<ActionRequest, "supabase">, id: string): Promise<string | null | "unavailable"> {
   const { data, error } = await req.supabase
     .from("organizations")
     .select("id, name")
@@ -110,7 +137,7 @@ async function organizationName(req: SurfaceRequest, id: string): Promise<string
 }
 
 /** Facts naming a person: their name when they have one, and their address. */
-function personFacts(req: SurfaceRequest, row: Listed): Ceremony["facts"] {
+function personFacts(req: ActionRequest, row: Listed): Ceremony["facts"] {
   const name = nameOf(row);
   return [
     ...(name ? [{ label: "Name", value: req.fmt.text(name) }] : []),
@@ -155,9 +182,10 @@ const ACCEPTED: Refusal = { ok: false, status: 409, message: "User has already a
 /**
  * org.resend-invite's step: the address the invitation goes to again, which
  * the caller already sees on the Users page. Refused once the person has
- * signed in, as the route refuses it.
+ * signed in, as the route refuses it. In the installation scope too (a
+ * super admin or an account with no role row, for a super admin caller).
  */
-export async function prepareResendInvite(req: SurfaceRequest, input: Input): Promise<Loaded<Ceremony>> {
+export async function prepareResendInvite(req: ActionRequest, input: Input): Promise<Loaded<Ceremony>> {
   const row = await person(req, input.params.id);
   if (refused(row)) return row;
   if (!row.email) return NOT_FOUND;
@@ -186,16 +214,14 @@ const SELF: Refusal = { ok: false, status: 403, message: "Cannot revoke your own
  * form starts from one, the role asked for. Refused to anyone but a super
  * admin before the person is read, as fn_change_user_role refuses them, so
  * no one else learns anything from it; and refused for the caller
- * themselves, which the function also refuses. Everything the change does
- * is the function's: this step changes no rule (CLAUDE.md, "Role
- * constants").
+ * themselves, which the function also refuses: a super admin's own id is
+ * held by the installation scope (userInInstallation), so it reaches this.
+ * Everything the change does is the function's: this step changes no rule
+ * (CLAUDE.md, "Role constants").
  */
-export async function prepareChangeRole(req: SurfaceRequest, input: Input): Promise<Loaded<Ceremony>> {
+export async function prepareChangeRole(req: ActionRequest, input: Input): Promise<Loaded<Ceremony>> {
   if (!rolesIncludeSuperAdmin(req.roles)) return NOT_SUPER_ADMIN;
   const id = input.params.id;
-  // Defensive: a super admin's own id does not resolve (userOrganization),
-  // so the host answers 404 before this runs. Kept so the step still
-  // refuses as fn_change_user_role does if super admins come to resolve.
   if (id.toLowerCase() === req.user.id.toLowerCase()) return SELF;
   const row = await person(req, id);
   if (refused(row)) return row;
@@ -245,7 +271,7 @@ export const PROFILE_NOT_YOURS = "Not authorized to update this profile.";
  * caller's id and the roles the host checked with getUser() for this
  * request; nothing about the person is read.
  */
-export async function updateProfileAvailable(req: SurfaceRequest, ids: string[]): Promise<Record<string, true | string>> {
+export async function updateProfileAvailable(req: ActionRequest, ids: string[]): Promise<Record<string, true | string>> {
   const superAdmin = rolesIncludeSuperAdmin(req.roles);
   const self = req.user.id.toLowerCase();
   return Object.fromEntries(ids.map((id) => [id, superAdmin || id.toLowerCase() === self ? true : PROFILE_NOT_YOURS]));
@@ -269,18 +295,21 @@ const NOT_REVOKED: Refusal = { ok: false, status: 403, message: "No roles revoke
  * matches no colleague's row and the route answers every manager 403. If an
  * org manager is ever given a SELECT policy on colleagues' rows, revisit
  * this refusal. Then refused for the caller themselves, as the delete guard
- * refuses it; that check is defensive while a super admin does not resolve
- * (userOrganization), since the host answers a super admin's own id 404
- * before this runs. The last super admin, which the guard also refuses,
- * cannot be reached here for the same reason.
+ * refuses it: a super admin's own id is held by the installation scope
+ * (userInInstallation), so it reaches this. The last super admin, which
+ * the guard also refuses, is never another person than the caller, so that
+ * check covers it. An account with no role row, which the installation
+ * scope also holds, has no staff row to remove, so it gets the route's 403
+ * before its address is asked for.
  */
-export async function prepareRemoveUser(req: SurfaceRequest, input: Input): Promise<Loaded<Ceremony>> {
+export async function prepareRemoveUser(req: ActionRequest, input: Input): Promise<Loaded<Ceremony>> {
   if (!rolesIncludeSuperAdmin(req.roles)) return NOT_REVOKED;
   const id = input.params.id;
   if (id.toLowerCase() === req.user.id.toLowerCase()) return SELF;
   const row = await person(req, id);
   if (refused(row)) return row;
   if (!row.email) return NOT_FOUND;
+  if (row.role === null) return NOT_REVOKED;
   const organization = row.scope_id ? await organizationName(req, row.scope_id) : null;
   if (organization === "unavailable") return UNAVAILABLE;
   return {

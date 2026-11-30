@@ -59,15 +59,15 @@ export type MgmRequest = {
    * createClient did not make, such as the public payment surfaces' service
    * client, reads as a browser session. Nothing grants anything by it: an
    * operator client holds the person's access. An agent client reaches a
-   * scope only through the view route (GET /api/gui/view, one of
-   * AGENT_ROUTES in ./agent-routes.ts), whose loader opens one for a view
-   * marked `agent: "read"`, and only after assistantGate
-   * (src/lib/gui/host/server/agent.ts), which refuses every agent step
-   * while no assistant plugin is bundled. So today no scope carries an
-   * agent caller. If assistantGate starts letting steps through (an
-   * assistant plugin is bundled) or AGENT_ROUTES gains a route, capability
-   * plugins in the scope see caller.kind === "agent"; revisit whether
-   * scopes or plugins must read it.
+   * scope through two of AGENT_ROUTES (./agent-routes.ts): the view route
+   * (GET /api/gui/view, a view's loader) and the signals route (GET
+   * /api/gui/signals, watchers), and only for ASSISTANT_READS entries
+   * (src/lib/gui/assistant-reads.ts) that set `agentClient`, after
+   * assistantGate (src/lib/gui/host/server/agent.ts) has let the step
+   * through for that organization. No entry sets `agentClient` yet, so
+   * today no scope carries an agent caller. When an entry sets it,
+   * capability plugins in the scope see caller.kind === "agent"; revisit
+   * whether scopes or plugins must read it.
    */
   caller: Caller;
 };
@@ -171,6 +171,14 @@ export class PaymentProviderRegistry implements ProviderFactory {
   names(): string[] {
     return [...this.factories.keys()];
   }
+
+  testConfiguration: ProviderFactory["testConfiguration"] = async (input) => {
+    const factory = this.factories.get(input.provider);
+    if (!factory) {
+      return { ok: false, reason: "payments_unknown_provider", message: `Unknown provider: ${input.provider}` };
+    }
+    return factory.testConfiguration(input);
+  };
 
   forAccount: ProviderFactory["forAccount"] = async (account) => {
     const factory = this.factories.get(account.provider);

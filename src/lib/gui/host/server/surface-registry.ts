@@ -36,6 +36,8 @@ export type RegisteredSearch = Entry<"search"> & { plugin: MgmPluginName };
 export type RegisteredEntity = {
   plugin: MgmPluginName;
   organizationOf(req: InstallationRequest, id: string): Promise<string | null>;
+  /** Contribution.entities' heldByInstallation, when the kind has one. */
+  heldByInstallation?(req: InstallationRequest, id: string): Promise<boolean>;
 };
 
 /** What the host reads: every registered definition with the plugin that contributed it. */
@@ -167,7 +169,10 @@ export class SurfaceRegistry implements MgmSurface {
       for (const s of c.signals ?? []) signals.push({ ...s, plugin });
       for (const s of c.status ?? []) status.push({ ...s, plugin });
       for (const s of c.search ?? []) search.push({ ...s, plugin });
-      for (const e of c.entities ?? []) entities.set(e.kind, { plugin, organizationOf: e.organizationOf });
+      for (const e of c.entities ?? []) {
+        const held = e.heldByInstallation ? { heldByInstallation: e.heldByInstallation } : {};
+        entities.set(e.kind, { plugin, organizationOf: e.organizationOf, ...held });
+      }
     }
     this.cached = Object.freeze({
       views: Object.freeze(views),

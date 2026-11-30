@@ -31,7 +31,11 @@ import "server-only";
  * tenant views without segments, attachments or assistant reading, reached
  * only from tenant navigation; `attach.whilePluginOff` only on a tab or tile
  * of cost "db"; `takesSignals` only on an organization's view that is not
- * attached and does not poll; every action's `repeat`.
+ * attached and does not poll; every action's `repeat`; an action's file
+ * only on a write with no other field a person enters, no bound body field
+ * and no typed or ceremony step; `installation` only on a core plugin's
+ * action, an "only" one binding nothing and untargeted, an "also" one
+ * binding only its own kinds with `heldByInstallation`.
  *
  * Not checked here, because one contribution cannot show them: one
  * contribution per plugin, ids unique across plugins, an attach target in
@@ -51,6 +55,7 @@ import {
   confirmSchema,
   entityKindSchema,
   extSchemaName,
+  fileInputSchema,
   iconSchema,
   idSchema,
   modelSchema,
@@ -314,7 +319,7 @@ export function withholdMode(schema: z.ZodType, path: string): "null" | "omit" |
  *   (billing-review is a service of the billing plugin, so whatever it shows
  *   is contributed as billing), payments and Pesapal carry bills, tenants
  *   and payment references; the tenant app is about a tenant's own unit;
- *   the operations plugin contributes nothing yet;
+ *   the operations plugin and the assistant contribute nothing yet;
  * - a view whose path names a tenant, a device, a billing or payment
  *   record, a tenant's access to its unit (community management's
  *   `community.tenant-access`, whose label and step name the person's
@@ -360,6 +365,9 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // the investigation view decides it (ADR-007 decision 9), so a view
   // contributed before then cannot be marked by accident.
   operations: "refused",
+  // It contributes no views or watchers: it is the switch every agent
+  // client's step asks (assistantGate in ./agent.ts), not a source of data.
+  assistant: "refused",
 };
 
 /**
@@ -597,6 +605,7 @@ const actionSchema = z
     target: entityKindSchema,
     input: zodType,
     inputVersion: z.int().min(1),
+    file: fileInputSchema.optional(),
     path: routePattern,
     method: z.enum(["POST", "PUT", "PATCH", "DELETE"]),
     bind: z.strictObject({ path: kindMap.optional(), body: kindMap.optional() }),
@@ -615,6 +624,7 @@ const actionSchema = z
       .max(8)
       .readonly()
       .optional(),
+    prepareWithValues: z.literal(true).optional(),
     risk: z.enum(["write", "money", "external", "destructive"]),
     confirm: confirmSchema,
     humanOnly: z.boolean(),
@@ -626,6 +636,9 @@ const actionSchema = z
     // revisit this and the header, which say where they are.
     repeat: repeatSchema,
     prepare: fn.optional(),
+    // Which plugins and kinds may declare it needs the catalog and the
+    // contribution's entities, so that is in checkContribution.
+    installation: z.enum(["only", "also"]).optional(),
   })
   .superRefine((a, ctx) => {
     const prepared = a.confirm === "typed" || a.confirm === "ceremony";
@@ -641,7 +654,18 @@ const actionSchema = z
       if (a.confirm === "none") add(ctx, ["prepareAgainOn"], "an action that prepares again needs a confirmation step");
       if (new Set(a.prepareAgainOn).size !== a.prepareAgainOn.length) add(ctx, ["prepareAgainOn"], "a code is listed twice");
     }
+    if (a.prepareWithValues) {
+      if (!a.prepare) add(ctx, ["prepareWithValues"], "an action that prepares with the form's values needs prepare");
+      if (a.confirm === "none") add(ctx, ["prepareWithValues"], "an action that prepares with the form's values needs a confirmation step");
+    }
     checkSegments(ctx, a.path, Object.keys(a.bind.path ?? {}), ["bind", "path"], "bind.path");
+    // No organization holds an "only" action, so nothing binds it to one and
+    // no view of a record offers it.
+    if (a.installation === "only") {
+      if (Object.keys({ ...a.bind.path, ...a.bind.body }).length > 0)
+        add(ctx, ["bind"], "an action no organization holds (installation: only) binds nothing");
+      if (a.targeted !== false) add(ctx, ["targeted"], "an action no organization holds (installation: only) is targeted: false");
+    }
     let described: unknown;
     try {
       described = z.toJSONSchema(a.input, { io: "input" });
@@ -653,6 +677,23 @@ const actionSchema = z
     }
     if (described !== undefined && !hasRootProperties(described)) {
       add(ctx, ["input"], `${a.id}: the input's root is not an object with properties; make it a z.strictObject`);
+    }
+    // A file goes as multipart/form-data with nothing beside it (ADR-006
+    // decision 12): the host sends no form values, bound body fields or
+    // confirmation with it (invoke in ../client/invoke.ts), so an action
+    // that needs any of them cannot take a file. If invoke comes to send
+    // them as form fields, revisit.
+    if (a.file) {
+      if (a.method === "DELETE") add(ctx, ["file"], "a DELETE action cannot take a file");
+      if (a.confirm === "typed" || a.confirm === "ceremony") {
+        add(ctx, ["file"], `a ${a.confirm} action cannot take a file: its confirmation is sent in a JSON body`);
+      }
+      if (Object.keys(a.bind.body ?? {}).length > 0) add(ctx, ["file"], "an action that takes a file cannot bind body fields");
+      const props = hasRootProperties(described) ? Object.keys((described as { properties: object }).properties) : [];
+      const entered = props.filter((k) => !Object.hasOwn(a.bind.path ?? {}, k));
+      if (entered.length > 0) {
+        add(ctx, ["file"], `${a.id}: an action that takes a file has no other field to enter, but its input has ${entered.join(", ")}`);
+      }
     }
   });
 
@@ -701,7 +742,7 @@ export const contributionSchema = z.strictObject({
   signals: z.array(signalDefSchema).optional(),
   status: z.array(z.strictObject({ id: idSchema, load: fn })).optional(),
   search: z.array(z.strictObject({ prefix: z.enum(["@", "#"]), entity: entityKindSchema, find: fn })).optional(),
-  entities: z.array(z.strictObject({ kind: idSchema, organizationOf: fn })).optional(),
+  entities: z.array(z.strictObject({ kind: idSchema, organizationOf: fn, heldByInstallation: fn.optional() })).optional(),
 });
 type Shape = z.output<typeof contributionSchema>;
 
@@ -784,11 +825,22 @@ function checkContribution(c: Shape, catalog: SurfaceCatalog, reads: readonly As
     if ((n.group === "configure" || n.group === "system") && views[j].agent === "read")
       add(ctx, ["views", j, "agent"], `a view reached from ${n.group} navigation cannot be read by an assistant`);
   });
+  // The kinds of this contribution that the installation scope may hold.
+  const heldKinds = new Set<string>((c.entities ?? []).filter((e) => e.heldByInstallation).map((e) => e.kind));
   (c.actions ?? []).forEach((a, i) => {
     owned(a.path, ["actions", i, "path"]);
     kind(a.target, ["actions", i, "target"]);
     for (const side of ["path", "body"] as const)
       for (const [key, k] of Object.entries(a.bind[side] ?? {})) kind(k, ["actions", i, "bind", side, key]);
+    // The installation scope asks no plugin gate (prepare.ts, catalog.ts),
+    // which only a core plugin can do without: the gate never turns it off.
+    if (a.installation !== undefined && !entry.core)
+      add(ctx, ["actions", i, "installation"], `${c.plugin} is not core, so its actions are held by an organization`);
+    if (a.installation === "also") {
+      const bound = Object.values({ ...a.bind.path, ...a.bind.body });
+      if (bound.length === 0 || !bound.every((k) => heldKinds.has(k)))
+        add(ctx, ["actions", i, "installation"], "an action the installation also holds binds only kinds of its own with heldByInstallation");
+    }
   });
   (c.search ?? []).forEach((s, i) => kind(s.entity, ["search", i, "entity"]));
   (c.signals ?? []).forEach((s, i) => {

@@ -52,6 +52,7 @@ import { COMMUNITY_MANAGEMENT_CASES } from "./repeat/community-management";
 import { ORGANIZATION_DIRECTORY_CASES } from "./repeat/organization-directory";
 import { absentIgnores, handlerFor, send, snapshot, without, type CaseModule, type Fixture } from "./repeat/harness";
 import { METERING_CASES } from "./repeat/metering";
+import { OPERATIONS_CASES } from "./repeat/operations";
 import { PAYMENTS_CASES } from "./repeat/payments";
 
 /** One module per plugin with "safe" actions. A plugin's first "safe" action adds its module here. */
@@ -61,6 +62,7 @@ const MODULES: Partial<Record<MgmPluginName, CaseModule>> = {
   billing: BILLING_CASES,
   payments: PAYMENTS_CASES,
   metering: METERING_CASES,
+  operations: OPERATIONS_CASES,
 };
 
 const modules = Object.entries(MODULES) as [MgmPluginName, CaseModule][];
@@ -90,7 +92,7 @@ describe("the twice-sent cases", () => {
     expect((await registered()).filter((a) => a.def.repeat === "keyed").map((a) => a.def.id)).toEqual([]);
   });
 
-  it("send each case to its action's own route, with the action's path segments", async () => {
+  it("send each case to its action's own route, with the action's path segments and its file", async () => {
     const actions = new Map((await registered()).map((a) => [a.def.id as string, a.def]));
     const problems = await Promise.all(
       allCases.map(async ({ id, c, name }) => {
@@ -100,6 +102,8 @@ describe("the twice-sent cases", () => {
         const handler = await handlerFor(def).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
         if (typeof handler === "string") out.push(`${name}: no route file for ${def.path}: ${handler}`);
         else if (!handler) out.push(`${name}: src/app${def.path}/route.ts exports no ${def.method}`);
+        if (def.file && !c.file) out.push(`${name}: the action takes a file, and the case gives none`);
+        if (!def.file && c.file) out.push(`${name}: the case gives a file, and the action takes none`);
         const segments = Object.keys(def.bind.path ?? {}).sort();
         if (JSON.stringify(Object.keys(c.params).sort()) !== JSON.stringify(segments)) {
           out.push(`${name}: params ${Object.keys(c.params).join(", ")} are not bind.path's ${segments.join(", ")}`);
@@ -187,8 +191,9 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
     expect(parsed.error?.issues ?? [], "the body must be one the action's input accepts").toEqual([]);
 
     const orgs = [fixture.orgId, ...(fixture.otherOrgIds ?? [])];
+    const file = c.file?.();
     const before = await snapshot(orgs);
-    const first = await send(handler, def, c.params, body);
+    const first = await send(handler, def, c.params, body, file);
     expect(first.status, first.text).toBe(c.first);
     if (c.firstAnswer) expect(JSON.parse(first.text), "the first answer").toMatchObject(c.firstAnswer);
     const once = await snapshot(orgs);
@@ -196,7 +201,7 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
     // ignored column does not count as having written.
     expect(without(once, c.ignore), "the first send must write, or the case shows nothing").not.toEqual(without(before, c.ignore));
 
-    const second = await send(handler, def, c.params, body);
+    const second = await send(handler, def, c.params, body, file);
     expect(second.status, second.text).toBe(c.second);
     const twice = await snapshot(orgs);
     expect(absentIgnores(twice, c.ignore), "each ignored column must be one of a row the snapshot reads").toEqual([]);

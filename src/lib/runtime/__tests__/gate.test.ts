@@ -241,6 +241,7 @@ describe("MgmGate", () => {
       pesapal: "pesapal_disabled",
       "tenant-app": "tenant_app_disabled",
       operations: "operations_disabled",
+      assistant: "assistant_disabled",
     });
   });
 

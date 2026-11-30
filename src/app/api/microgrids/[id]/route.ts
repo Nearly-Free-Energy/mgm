@@ -11,12 +11,12 @@ import {
   UPDATE_MICROGRID_REFUSALS,
   UpdateMicrogridBody,
 } from "@/lib/community-management/schemas";
+import { deleteFailureCode } from "@/lib/community-management/delete-codes";
 import { countEntityDescendants } from "@/lib/entity-descendants";
 import { gateRoute } from "@/lib/runtime/gate";
 import { parseJsonBody } from "@/lib/validation/parse-body";
 import { typedNameMatches } from "@/lib/validation/typed-name";
 import {
-  errorBody,
   mapPgError,
   resolveActorRole,
   UUID_RE,
@@ -72,7 +72,7 @@ export async function PATCH(
 
   if (!UUID_RE.test(id)) {
     return NextResponse.json(
-      { error: "Invalid microgrid id — expected UUID." },
+      { error: "Invalid microgrid id — expected UUID.", code: "microgrid_invalid_id" },
       { status: 400 }
     );
   }
@@ -93,7 +93,7 @@ export async function PATCH(
     }>();
   if (!microgrid) {
     return NextResponse.json(
-      { error: "Not authorized to update this microgrid." },
+      { error: "Not authorized to update this microgrid.", code: "community_forbidden" },
       { status: 403 }
     );
   }
@@ -163,7 +163,7 @@ export async function DELETE(
 
   if (!UUID_RE.test(id)) {
     return NextResponse.json(
-      errorBody("Invalid microgrid id — expected UUID."),
+      { error: "Invalid microgrid id — expected UUID.", code: "microgrid_invalid_id" },
       { status: 400 }
     );
   }
@@ -179,7 +179,7 @@ export async function DELETE(
 
   if (!(await currentUserCanAccessMicrogrid(supabase, id))) {
     return NextResponse.json(
-      errorBody("You do not have permission to delete this microgrid."),
+      { error: "You do not have permission to delete this microgrid.", code: "community_forbidden" },
       { status: 403 }
     );
   }
@@ -192,10 +192,16 @@ export async function DELETE(
 
   if (fetchErr) {
     const mapped = mapPgError(fetchErr, "microgrid");
-    return NextResponse.json(errorBody(mapped.message), { status: mapped.status });
+    return NextResponse.json(
+      { error: mapped.message, code: deleteFailureCode("microgrid", mapped.failure) },
+      { status: mapped.status }
+    );
   }
   if (!microgrid) {
-    return NextResponse.json(errorBody("Microgrid not found."), { status: 404 });
+    return NextResponse.json(
+      { error: "Microgrid not found.", code: "microgrid_not_found" },
+      { status: 404 }
+    );
   }
   const { data: parent } = await supabase
     .from("communities")
@@ -212,7 +218,7 @@ export async function DELETE(
   }
   if (!microgrid.name || !microgrid.name.trim()) {
     return NextResponse.json(
-      errorBody("Unnamed entity cannot be typed-to-confirm."),
+      { error: "Unnamed entity cannot be typed-to-confirm.", code: "microgrid_unnamed" },
       { status: 409 }
     );
   }
@@ -239,7 +245,7 @@ export async function DELETE(
   const actorRole = await resolveActorRole(supabase);
   if (!user || !actorRole) {
     return NextResponse.json(
-      errorBody("You do not have permission to delete this microgrid."),
+      { error: "You do not have permission to delete this microgrid.", code: "community_forbidden" },
       { status: 403 }
     );
   }
@@ -251,10 +257,16 @@ export async function DELETE(
 
   if (delErr) {
     const mapped = mapPgError(delErr, "microgrid");
-    return NextResponse.json(errorBody(mapped.message), { status: mapped.status });
+    return NextResponse.json(
+      { error: mapped.message, code: deleteFailureCode("microgrid", mapped.failure) },
+      { status: mapped.status }
+    );
   }
   if ((rowsDeleted ?? 0) === 0) {
-    return NextResponse.json(errorBody("Microgrid not found."), { status: 404 });
+    return NextResponse.json(
+      { error: "Microgrid not found.", code: "microgrid_not_found" },
+      { status: 404 }
+    );
   }
 
   const payload: EntityDeleteLogPayload = {

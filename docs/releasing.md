@@ -12,7 +12,8 @@ attaches them when a maintainer publishes a GitHub release. A release runs
 the workflow file of its tagged commit, so releases from before the archive
 was added (#300) carry no `mgm-cli` archive. The release that first carries
 it also releases the routes the command line needs (sign-in from the
-terminal, logout, and the GUI host's manifest and catalog), so an
+terminal, logout, the GUI host's manifest and catalog, and the agent
+listing `mgm mcp` reads), so an
 installation answers `mgm` from that release on. Before deploying that
 release to a hosted project, check the project's Supabase Auth version by
 hand as ADR-008 decision 9 says: the shapes of `auth.sessions`,

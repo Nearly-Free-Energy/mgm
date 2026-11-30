@@ -142,10 +142,20 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
   },
+  "src/lib/operations/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
   "src/lib/metering/compose.ts": {
     privilegedExports: ["MeteringPlugin"],
     reason:
       "composeMetering runs authorizeOrganization (getUser) before it opens a scope; MeteringPlugin builds providers in whatever scope loads it.",
+  },
+  "src/lib/operations/compose.ts": {
+    privilegedExports: [],
+    reason:
+      "composeOperations runs authorizeOrganization (getUser) before it loads MeteringPlugin, whose providers it reaches only through the scope it opened after that check; OperationsPlugin builds nothing privileged, it is handed metering's capability. Its other exports pass nothing on. If OperationsPlugin comes to build a provider or read a credential itself, list it here.",
   },
   "src/lib/billing/compose.ts": {
     privilegedExports: ["BillingPlugin"],
@@ -199,6 +209,16 @@ const MODULES: Record<string, Module> = {
     privilegedExports: ["collectSignals", "assistantSignals"],
     reason:
       "Reads the snapshot and runs contributed watchers from it. collectSignals and assistantSignals take a HostContext, which hostContext issues only from a getUser()-backed access read. collectStatus runs only the status entries its caller passes.",
+  },
+  "src/lib/gui/host/server/agent-read.ts": {
+    privilegedExports: ["agentView", "agentSignals"],
+    reason:
+      "Reads through readForAssistant for an agent client. agentView and agentSignals take a HostContext, which hostContext issues only from a getUser()-backed access read, and ask the assistant plugin's gate first.",
+  },
+  "src/lib/gui/host/server/agent-places.ts": {
+    privilegedExports: ["agentPlaces"],
+    reason:
+      "Reads the snapshot and the places on the agent's own client. agentPlaces takes a HostContext, which hostContext issues only from a getUser()-backed access read.",
   },
   "src/lib/gui/host/server/assistant-read.ts": {
     privilegedExports: ["readForAssistant"],
@@ -255,6 +275,7 @@ const SESSION_CHECKS = new Set([
   "composeBilling",
   "composeCommunityManagement",
   "composeMetering",
+  "composeOperations",
   "composePayments",
   "composeTenantApp",
   // src/lib/auth/access.ts: getUser() and the caller's role rows.
@@ -403,10 +424,6 @@ const ENTRIES: Record<string, Entry> = {
     kind: "session",
     reason: "currentUserCanAccessOrg answers 403 before the service client decrypts or writes the sender.",
   },
-  "src/app/api/organizations/[id]/payment-accounts/route.ts": {
-    kind: "session",
-    reason: "currentUserCanAccessOrg answers 403 before the service client is used.",
-  },
   "src/app/api/payments/attempts/[id]/refresh/route.ts": {
     kind: "session",
     reason: "getUser() answers 401 before the service-role attempt lookup.",
@@ -438,6 +455,11 @@ const ENTRIES: Record<string, Entry> = {
     kind: "session",
     reason:
       "openHostRequest (getCurrentUserAccess, getUser) answers 401 or 403 before the query is read, the snapshot is read or any status loader runs.",
+  },
+  "src/app/api/gui/agent/places/route.ts": {
+    kind: "session",
+    reason:
+      "openHostRequest (getCurrentUserAccess, getUser) answers 401 or 403 before the snapshot is read or any place is read.",
   },
   "src/app/api/gui/catalog/route.ts": {
     kind: "session",

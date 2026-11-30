@@ -6,7 +6,14 @@ import "server-only";
  * entities are resolved to one organization the person can see
  * (./entities.ts), its plugin is checked with the plugin gate
  * (./gate-state.ts), refusing while it is off unless the action declares
- * `whilePluginOff: "enabled"`, and its own available() is asked. The answer
+ * `whilePluginOff: "enabled"`, and its own available() is asked.
+ *
+ * An action that declares `installation` (#324) may instead be held by the
+ * installation scope, which only a super admin is offered: an "only" action
+ * always, with nothing bound, and an "also" action when its bound entities
+ * resolve there. No plugin gate is asked in that scope, since the gate
+ * needs an organization and only a core plugin's action declares
+ * `installation`; its available() and prepare get an InstallationRequest. The answer
  * is what the kit needs to run the form, the host-owned confirmation step and
  * the write: the JSON Schema of the fields a person enters, a cleaned
  * prefill, the confirmation (from the action's prepare, strictly parsed) and
@@ -16,13 +23,14 @@ import "server-only";
  * sent later to that route, which runs its own gate and checks.
  */
 import { z } from "zod";
+import { rolesIncludeSuperAdmin } from "@/lib/auth/access";
 import { CORE_ENTITY_KINDS } from "@/lib/plugins/bundled";
 import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import type { ActionRef, Ceremony, EntityKind, Json } from "../../contract";
-import type { ActionDef, Loaded } from "../../surface";
+import type { ActionDef, ActionRequest, Loaded } from "../../surface";
 import { isApiPath } from "../shared/href";
 import { actionTone, fillPath, idFits } from "../shared/merge-actions";
-import { requireIssued, surfaceRequest, type HostContext } from "./access";
+import { installationActionRequest, requireIssued, surfaceRequest, type HostContext } from "./access";
 import { AGENT_REFUSED, isAgentCaller } from "./agent";
 import { gateRefusal } from "./availability";
 import { resolveSegments, type Segment } from "./entities";
@@ -75,6 +83,8 @@ export const preparedActionSchema = z.strictObject({
   tone: z.enum(["neutral", "danger"]),
   /** The action's `prepareAgainOn`, or empty: the write's 409 codes on which the host prepares it again. */
   prepareAgainOn: z.array(z.string()).max(8),
+  /** The action's `prepareWithValues`: the host prepares it again with the form's values before its confirmation step. */
+  prepareWithValues: z.literal(true).optional(),
   prefill: jsonSchema.optional(),
 });
 export type PreparedAction = z.output<typeof preparedActionSchema>;
@@ -192,23 +202,39 @@ export async function prepareAction(ctx: HostContext, input: unknown): Promise<H
   }
 
   // The bound entities decide the organization. An action with none has no
-  // organization to check its plugin and roles against, so it is not offered.
-  const resolved = await resolveSegments(ctx, snapshot, segments);
-  if (!resolved.ok) return resolved.status === 404 ? NOT_FOUND : UNAVAILABLE;
-  const organizationId = resolved.organizationId;
-  if (organizationId === null) return NOT_FOUND;
+  // organization to check its plugin and roles against, so it is not
+  // offered, unless no organization holds it ("only"): then it is offered
+  // to a super admin alone, in the installation scope. An "also" action's
+  // entities may resolve to that scope too, for a super admin alone
+  // (resolveSegments). Null below is the installation scope.
+  let organizationId: string | null;
+  if (def.installation === "only") {
+    if (!rolesIncludeSuperAdmin([...ctx.access.roles])) return NOT_FOUND;
+    organizationId = null;
+  } else {
+    const resolved = await resolveSegments(ctx, snapshot, segments, { installation: def.installation === "also" });
+    if (!resolved.ok) return resolved.status === 404 ? NOT_FOUND : UNAVAILABLE;
+    if (resolved.organizationId === null && !resolved.installation) return NOT_FOUND;
+    organizationId = resolved.organizationId;
+  }
+  const held = organizationId;
+  const requestFor = (p: Record<string, string>): Promise<ActionRequest> =>
+    held === null ? installationActionRequest(ctx, p) : surfaceRequest(ctx, held, p, new URLSearchParams());
 
   // The gate asked as a write, as the action's route will ask it. An action
   // declaring whilePluginOff: "enabled" passes its 409 (gateRefusal says
-  // why); its availability and its own prepare still run.
-  const refused = gateRefusal(await pluginGate(ctx, organizationId)(plugin).catch(() => null), def, plugin);
-  if (refused) return fail(refused.status, refused.code, refused.message);
+  // why); its availability and its own prepare still run. The installation
+  // scope has no organization to ask about.
+  if (held !== null) {
+    const refused = gateRefusal(await pluginGate(ctx, held)(plugin).catch(() => null), def, plugin);
+    if (refused) return fail(refused.status, refused.code, refused.message);
+  }
 
   const ref: ActionRef = { action, params, label: def.title, enabled: true };
   const [checked] = (
     await checkAvailability(
       { kind: "record", body: { sections: [] }, actions: [ref] },
-      { actions: snapshot.actions, request: () => surfaceRequest(ctx, organizationId, {}, new URLSearchParams()) },
+      { actions: snapshot.actions, request: () => requestFor({}) },
     )
   ).actions;
   if (!checked.enabled) return fail(409, "gui_action_unavailable", checked.reason ?? "This action is not available.");
@@ -224,7 +250,7 @@ export async function prepareAction(ctx: HostContext, input: unknown): Promise<H
 
   // The action's prepare gets the cleaned values: never a writeOnly field.
   const ceremony = await ceremonyOf(def, async () =>
-    def.prepare!(await surfaceRequest(ctx, organizationId, params, new URLSearchParams()), {
+    def.prepare!(await requestFor(params), {
       params: { ...params },
       body: structuredClone(prefill ?? {}),
     }),
@@ -233,7 +259,15 @@ export async function prepareAction(ctx: HostContext, input: unknown): Promise<H
 
   const out = {
     type: "prepared",
-    spec: { type: "spec", id: def.id, title: def.title, confirm: def.confirm, inputVersion: def.inputVersion, input: spec },
+    spec: {
+      type: "spec",
+      id: def.id,
+      title: def.title,
+      confirm: def.confirm,
+      inputVersion: def.inputVersion,
+      input: spec,
+      ...(def.file ? { file: { ...def.file, accept: [...def.file.accept] } } : {}),
+    },
     // The host owns every confirmation step (decision 5 on #115). A proposal
     // is not the person's own gesture, so this host gives it at least a
     // confirm step; a stronger level stays as it is.
@@ -244,6 +278,7 @@ export async function prepareAction(ctx: HostContext, input: unknown): Promise<H
     ceremony: ceremony.value,
     tone: actionTone(def),
     prepareAgainOn: [...(def.prepareAgainOn ?? [])],
+    ...(def.prepareWithValues ? { prepareWithValues: true } : {}),
     ...(prefill === undefined ? {} : { prefill }),
   };
   const parsed = parseOrFail(preparedActionSchema, out, `action ${def.id}`);

@@ -6,6 +6,7 @@
  *   (a) Warn banner renders with exact title + children copy
  *   (b) Editing a tier price updates the sample preview total
  *   (c) Clicking Save fires PUT with correct body shape
+ *   (c2) A tier loaded with another key, or no label, is sent as the route's schema takes it (#310)
  *   (d) Validation rejects a gap (tier1.max=15, tier2.min=17)
  *   (e) Preview renders without crashing when tiers=[]
  */
@@ -15,6 +16,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { TierEditor } from "../TierEditor";
 import { LocaleProvider } from "../format/locale-context";
 import type { RateSchedule } from "@/lib/types/domain";
+import { ReviseRateScheduleBody } from "@/lib/billing/schemas";
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -164,6 +166,30 @@ describe("TierEditor", () => {
 
     // microgrid_id should NOT be in PUT body
     expect(body.microgrid_id).toBeUndefined();
+  });
+
+  it("(c2) sends each tier's four keys only, and a tier saved without a label without one", async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify(INITIAL_SCHEDULE), { status: 200, headers: { "Content-Type": "application/json" } })
+    );
+    // An older version may hold a tier with another key, or with no label.
+    const loaded = {
+      ...INITIAL_SCHEDULE,
+      tiers: [
+        { label: "Tier 1", min_kwh: 1, max_kwh: 50, rate_per_kwh: 500, note: "kept" },
+        { min_kwh: 51, max_kwh: null, rate_per_kwh: 800 },
+      ],
+    } as unknown as RateSchedule;
+    renderEditor(loaded);
+    fireEvent.click(screen.getByRole("button", { name: /Save Rate Schedule/i }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+
+    const body = JSON.parse((fetchSpy.mock.calls[0][1] as RequestInit).body as string);
+    expect(body.tiers).toEqual([
+      { label: "Tier 1", min_kwh: 1, max_kwh: 50, rate_per_kwh: 500 },
+      { min_kwh: 51, max_kwh: null, rate_per_kwh: 800 },
+    ]);
+    expect(ReviseRateScheduleBody.safeParse(body).success).toBe(true);
   });
 
   // (d) Validation rejects a gap (tier1.max=15, tier2.min=17)

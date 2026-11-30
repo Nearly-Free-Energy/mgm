@@ -25,6 +25,7 @@ import type {
   EntityHit,
   EntityKind,
   EntityRef,
+  FileInput,
   GuiMeta,
   Href,
   Icon,
@@ -93,6 +94,12 @@ export interface SurfaceRequest {
 }
 /** Installation-wide views, such as the super admin's organization list, get no organization. */
 export type InstallationRequest = Omit<SurfaceRequest, "organizationId"> & { organizationId: null };
+/**
+ * What an action's prepare and available() get: an organization's request,
+ * or, for an action that declares `installation`, the installation's, which
+ * the host builds only for a super admin (#324).
+ */
+export type ActionRequest = SurfaceRequest | InstallationRequest;
 /**
  * A tenant view's request (RFC mgm#197 § 4): about one unit the caller rents,
  * never about an organization's records. The host chose `tenantId` among the
@@ -214,11 +221,19 @@ export type ViewDefOf<K extends ViewKind> = ViewDefBase<K> & (
 );
 export type ViewDef = { [K in ViewKind]: ViewDefOf<K> }[ViewKind];
 
-/** Builds the confirmation step a person sees before a write, without writing. */
-export type Prepare = (
-  req: SurfaceRequest,
-  input: { params: Record<string, string>; body: unknown },
-) => Promise<Loaded<Ceremony>>;
+/**
+ * Builds the confirmation step a person sees before a write, without
+ * writing. It gets an InstallationRequest in the installation scope
+ * (`installation` on the action), so an action that declares `installation`
+ * reads no `organizationId` here. Written as a method's type, so its
+ * parameter is checked as available()'s is, not strictly: the host passes
+ * the installation's request only to an action that declares
+ * `installation`, and an organization's action keeps taking a
+ * SurfaceRequest.
+ */
+export type Prepare = {
+  prepare(req: ActionRequest, input: { params: Record<string, string>; body: unknown }): Promise<Loaded<Ceremony>>;
+}["prepare"];
 type ActionBase = {
   id: Id;
   title: string;
@@ -227,6 +242,16 @@ type ActionBase = {
   /** The zod schema the route parses its body with. */
   input: ZodType;
   inputVersion: number;
+  /**
+   * The one file the route takes (FileInput in ./contract, ADR-006 decision
+   * 12). The route then reads multipart/form-data, with the file in
+   * `file.field`, instead of a JSON body, and `input` describes the fields
+   * it takes besides the file: none a person enters, since registration
+   * refuses a file with any, with a bound body field, with a DELETE and
+   * with a typed or ceremony step. gui-surface.test.ts (check 2) holds the
+   * route to reading the field from its form data.
+   */
+  file?: FileInput;
   /**
    * What a second identical send does (Repeat in ./contract). Required, so
    * every action says.
@@ -244,8 +269,33 @@ type ActionBase = {
   path: string;
   /** Filled from the entity and hidden in forms. */
   bind: { path?: Record<string, EntityKind>; body?: Record<string, EntityKind> };
-  /** true, or the reason the action is not available for that id. */
-  available?(req: SurfaceRequest, ids: string[]): Promise<Record<string, true | string>>;
+  /**
+   * true, or the reason the action is not available for that id. Gets an
+   * InstallationRequest in the installation scope (`installation`), so an
+   * action that declares `installation` reads no `organizationId` here. A
+   * method, so its parameter is not checked strictly: the host passes the
+   * installation's request only to an action that declares `installation`.
+   */
+  available?(req: ActionRequest, ids: string[]): Promise<Record<string, true | string>>;
+  /**
+   * Whether no organization may hold the action (#324). Absent: an
+   * organization always holds it, the one its bound entities resolve to.
+   * Otherwise the host also prepares it in the installation scope, which it
+   * offers only to super admins (rolesIncludeSuperAdmin) and in which it
+   * asks no plugin gate, and lists it in the installation catalog
+   * (`GET /api/gui/catalog?scope=installation`):
+   * - "only": no organization holds it, as when creating one. It binds
+   *   nothing, is `targeted: false`, is left out of every organization's
+   *   catalog and of every view (actionRef in host/shared/merge-actions.ts).
+   * - "also": the organization its bound entities resolve to holds it, and
+   *   the installation does when they resolve to no organization and their
+   *   kind's `heldByInstallation` answers true (Contribution.entities). Each
+   *   kind it binds is such a kind of its own plugin.
+   * Only a core plugin's action declares it, since the plugin gate needs an
+   * organization (contribution-schema.ts checks both rules). Its prepare
+   * and available() then get an InstallationRequest in that scope.
+   */
+  installation?: "only" | "also";
   /**
    * false: never appended to another plugin's view of the target by
    * appendTargetedActions; offered only where a loader links it. The host
@@ -288,6 +338,18 @@ type ActionBase = {
    * again on every write.
    */
   prepareAgainOn?: readonly string[];
+  /**
+   * The confirmation depends on what the person enters, such as the usage
+   * typed readings come to and whether it is far above usual. Once the form
+   * is submitted, the host prepares the action again with the form's values,
+   * less secrets, and shows that answer's step instead of the one-step
+   * footer; it never sends on its own (ADR-006, decision 10). The first
+   * prepare, before the form, gets no values, so `prepare` answers both.
+   * Needs `prepare` and a confirmation step. The route stays the authority:
+   * an acknowledgement the step asks for is checked again by the route,
+   * which refuses its absence with a `prepareAgainOn` code.
+   */
+  prepareWithValues?: true;
 };
 type WriteMethod = "POST" | "PUT" | "PATCH";
 type LightLevel =
@@ -407,6 +469,16 @@ export interface Contribution {
   entities?: {
     kind: `${string}.${string}`;
     organizationOf(req: InstallationRequest, id: string): Promise<string | null>;
+    /**
+     * Whether a record organizationOf answers null for is one the caller
+     * reaches in the installation scope (`installation: "also"` on an
+     * action), as a super admin, who has no organization row, is a person.
+     * The host asks it only for a super admin caller, and only to prepare
+     * an action or list the catalog. It reads through `req.supabase`, as
+     * organizationOf does, so it tells no one about a record they cannot
+     * read. Absent: no record of the kind is held by the installation.
+     */
+    heldByInstallation?(req: InstallationRequest, id: string): Promise<boolean>;
   }[];
 }
 

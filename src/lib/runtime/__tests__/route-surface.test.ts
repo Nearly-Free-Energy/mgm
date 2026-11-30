@@ -50,6 +50,7 @@ const HOST_READ_ROUTES: Record<string, string> = {
   "GET /api/gui/view": "Loads one contributed view for the caller's organization.",
   "POST /api/gui/prepare": "Builds an action's form and confirmation; writes nothing. If prepare ever writes, it leaves this list.",
   "GET /api/gui/signals": "Collects contributed watchers' signals for the caller's organization.",
+  "GET /api/gui/agent/places": "Lists an agent client's organizations where the assistant is on, with their places and the views and watchers it may read.",
   "GET /api/gui/search": "Runs contributed searches for the caller's organization.",
   "GET /api/gui/manifest": "Serves the caller's manifest, as the (gui) layout renders it.",
   "GET /api/gui/catalog": "Describes contributed actions and asks their available(); writes nothing, and never prepares or sends one.",
@@ -83,7 +84,16 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
   composeMetering: ["metering"],
   composeBilling: ["billing"],
   composeTenantApp: ["tenant-app"],
+  composeOperations: ["operations"],
 };
+// `composeOperationsReader` (#133 A2-13) is left out on purpose: it asks no
+// plugin gate, so that a stored investigation stays readable while the
+// plugin is off (docs/investigation-evidence.md § 10), and it hands out no
+// write step, only the capability's two reads (OperationsReaderContract), so
+// a route holding it has nothing to write with. A write route must compose
+// `composeOperations` (above) or gate itself. If the reader composer comes to
+// hand out a write step, it must not stay out of this map's reach: revisit
+// both.
 // Only composers that refuse a disabled plugin belong above, because a call
 // to one counts as gating the route. This is the rule in
 // docs/cordis-runtime.md. `composeBillingReview` opens a scope without

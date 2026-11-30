@@ -22,7 +22,7 @@
  *
  *    This file covers the behaviour that enumeration produces.
  *
- * Opt-out: SKIP_RLS_TESTS=1, for running without a local Supabase. Since #324
+ * Opt-out: SKIP_RLS_TESTS=1, for running without a local Supabase. Since legacy#324
  * the merge gate does NOT set that flag — these assertions run in CI against a
  * Supabase started on the runner.
  */

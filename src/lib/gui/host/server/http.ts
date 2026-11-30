@@ -30,14 +30,15 @@ export const NO_STORE = "no-store, private";
  * createClient (see hostContext).
  *
  * An agent client is refused (403 `gui_agent_refused`) unless the route
- * names itself in `agent`: only the catalog and the view route do, the two
- * routes of AGENT_ROUTES (@/lib/runtime/agent-routes), which middleware
- * already limits an agent client to. This is the second fence: a route
- * added to that list without opting in here still refuses.
+ * names itself in `agent`: only the catalog, the view route, the signals
+ * route and the agent listing do, the four routes of AGENT_ROUTES
+ * (@/lib/runtime/agent-routes), which middleware already limits an agent
+ * client to. This is the second fence: a route added to that list without
+ * opting in here still refuses.
  */
 export async function openHostRequest(
   headers: Headers,
-  opts: { agent?: "catalog" | "view" } = {},
+  opts: { agent?: "catalog" | "view" | "signals" | "places" } = {},
 ): Promise<{ ok: true; ctx: HostContext } | { ok: false; response: NextResponse }> {
   const supabase = await createClient();
   const caller = callerOf(supabase);

@@ -5,13 +5,13 @@
  * found; cli.ts prints it.
  */
 import { decodePastedCode } from "../../../src/lib/auth/pasted-code.ts";
-import { canonicalOrigin, fetchDiscovery, installationOrigin, operatorClient } from "./discovery.ts";
+import { canonicalOrigin, clientFor, fetchDiscovery, installationOrigin } from "./discovery.ts";
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { type Fetch, readRefusal, send } from "./http.ts";
-import { CLI_CONTRACT, type Identity, authUser, contractNote, whoIs } from "./identity.ts";
+import { CLI_CONTRACT, type Identity, appName, authUser, contractNote, whoIs } from "./identity.ts";
 import { TokenRefused, authorizeAddress, challengeFor, claimsOf, exchangeCode, newState, newVerifier, refreshTokens } from "./oauth.ts";
-import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, freshTokenFile, refreshedUnderLock } from "./session.ts";
-import { type Store, type TokenFile, assertSupportedPlatform, tokenFilePath } from "./store.ts";
+import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, freshTokenFile, loginCommand, refreshedUnderLock } from "./session.ts";
+import { type ClientKind, type Store, type TokenFile, assertSupportedPlatform, tokenFilePath } from "./store.ts";
 
 export type Deps = SessionDeps & {
   fetch: Fetch;
@@ -59,23 +59,31 @@ export async function knownInstallation(deps: Deps, url: string | undefined): Pr
 }
 
 /**
- * The installation whose token file `whoami`, `logout` and the read
- * commands (reads.ts) use, and that file's path. Token files are named
+ * The installation whose token file of `kind` `whoami`, `logout`, the read
+ * commands (reads.ts) and `mgm mcp` (mcp.ts, the agent's) use, and that
+ * file's path. Token files are named
  * after an installation's own origin (`mgm login` saves under the origin of
  * its code page), so `--url` given an address that redirects there is
  * resolved the way `mgm login` resolved it: from the aliases login
  * remembered, else, when there is no file for the address as typed, by
  * asking its discovery answer. When that cannot be asked, the address is
- * used as typed.
+ * used as typed. With `discover: false` it is never asked, so nothing is
+ * sent: `mgm mcp` finds its file from the aliases `mgm login --agent`
+ * remembered, and with no file there says to sign in without a request.
  */
-export async function installationFor(deps: Deps, url: string | undefined): Promise<{ installation: string; path: string }> {
+export async function installationFor(
+  deps: Deps,
+  url: string | undefined,
+  kind: ClientKind = "operator",
+  { discover = true }: { discover?: boolean } = {},
+): Promise<{ installation: string; path: string }> {
   const typed = await typedInstallation(deps, url);
-  const at = (installation: string) => ({ installation, path: tokenFilePath(deps.store.base, installation, "operator") });
+  const at = (installation: string) => ({ installation, path: tokenFilePath(deps.store.base, installation, kind) });
   if (url === undefined) return at(typed);
   const alias = await deps.store.aliasOf(typed);
   if (alias) return at(alias);
   const asTyped = at(typed);
-  if (await deps.store.readToken(asTyped.path)) return asTyped;
+  if (!discover || (await deps.store.readToken(asTyped.path))) return asTyped;
   let own: string;
   try {
     own = canonicalOrigin(await fetchDiscovery(deps.fetch, typed));
@@ -104,13 +112,21 @@ function signedIn(file: TokenFile, path: string, identity: Identity): SignedIn {
  * `<state>.<code>`, refuses a state that is not its own, exchanges the code,
  * and saves the operator client's token file. Nothing is written before the
  * exchange succeeds.
+ *
+ * With `--agent` (`kind: "agent"`) it does the same as the installation's
+ * agent client, the assistant bridge's own sign-in (#301), and saves the
+ * agent token file beside the operator one; it neither reads nor replaces
+ * the operator file. The bridge cannot sign in from `mgm mcp` itself: an
+ * assistant runs that with its standard input and output for the protocol,
+ * so there is no terminal to paste a code into.
  */
-export async function login(deps: Deps, o: { url?: string }): Promise<SignedIn> {
+export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }): Promise<SignedIn> {
   assertSupportedPlatform(deps.platform);
+  const kind = o.kind ?? "operator";
   const typed = await typedInstallation(deps, o.url);
   const discovery = await fetchDiscovery(deps.fetch, typed);
   const installation = canonicalOrigin(discovery);
-  const clientId = operatorClient(discovery, installation);
+  const clientId = clientFor(discovery, installation, kind);
   if (installation !== typed) deps.note(`${typed} leads to ${installation}; signing in there.`);
 
   const verifier = newVerifier();
@@ -126,7 +142,9 @@ export async function login(deps: Deps, o: { url?: string }): Promise<SignedIn> 
   deps.note(`  ${address}`);
   deps.note("");
   deps.note((await deps.openBrowser(address)) ? "Your browser should be showing it now." : "Open it on any device where you can sign in to MGM.");
-  deps.note("Approve the sign-in only if you ran mgm login yourself just now. The page then shows a sign-in code.");
+  deps.note(
+    `Approve the sign-in${kind === "agent" ? " of the assistant bridge" : ""} only if you ran ${kind === "agent" ? "mgm login --agent" : "mgm login"} yourself just now. The page then shows a sign-in code.`,
+  );
 
   const pasted = decodePastedCode(await deps.prompt("Paste the sign-in code: "));
   if (!pasted) {
@@ -165,7 +183,7 @@ export async function login(deps: Deps, o: { url?: string }): Promise<SignedIn> 
     anon_key: discovery.supabase_anon_key,
     token_url: discovery.token_url,
     client_id: clientId,
-    kind: "operator",
+    kind,
     access_token: tokens.accessToken,
     refresh_token: tokens.refreshToken,
     expires_at: tokens.expiresAt,
@@ -180,12 +198,12 @@ export async function login(deps: Deps, o: { url?: string }): Promise<SignedIn> 
     identity = await whoIs(deps.fetch, file);
   } catch (error) {
     if (!(error instanceof Unreachable)) throw error;
-    identity = { userId: file.user.id, email: file.user.email, kind: String(claims.mgm_client_kind ?? "operator"), contract: null, source: "auth" };
+    identity = { userId: file.user.id, email: file.user.email, kind: String(claims.mgm_client_kind ?? kind), contract: null, source: "auth" };
   }
   if (!identity) throw new CliError("code_refused", "The new sign-in was refused at once. Run mgm login again.");
   file.user = { id: identity.userId, email: identity.email };
 
-  const path = tokenFilePath(deps.store.base, installation, "operator");
+  const path = tokenFilePath(deps.store.base, installation, kind);
   // The file this replaces, read and replaced under its lock, so no other
   // command refreshes with its refresh token from here on.
   const previous = await deps.store.withLock(
@@ -197,7 +215,11 @@ export async function login(deps: Deps, o: { url?: string }): Promise<SignedIn> 
     },
     deps.lock,
   );
-  await deps.store.setCurrentInstallation(installation, typed);
+  // The bridge's sign-in does not move the command line's current
+  // installation, which plain mgm places and mgm whoami use; mgm mcp is
+  // given --url in an assistant's configuration (README).
+  if (kind === "agent") await deps.store.rememberAlias(installation, typed);
+  else await deps.store.setCurrentInstallation(installation, typed);
   if (previous) await endReplaced(deps, previous, installation);
   return signedIn(file, path, identity);
 }
@@ -207,8 +229,12 @@ export async function login(deps: Deps, o: { url?: string }): Promise<SignedIn> 
  * happened to it: its tokens are no longer in any file, so nothing else will.
  */
 async function endReplaced(deps: Deps, old: TokenFile, installation: string): Promise<void> {
-  const kept = `This terminal's earlier sign-in to ${installation} was replaced and may still be live until it expires. Revoking the MGM command line from Connected apps in MGM ends it, and this new sign-in too.`;
-  if (old.installation !== installation) {
+  const whose = old.kind === "agent" ? "The assistant bridge's" : "This terminal's";
+  const kept = `${whose} earlier sign-in to ${installation} was replaced and may still be live until it expires. Revoking ${appName(old.kind)} from Connected apps in MGM ends it, and this new sign-in too.`;
+  // MGM's logout route refuses an agent client (AGENT_ROUTES in
+  // src/lib/runtime/agent-routes.ts), so the bridge's earlier session is
+  // not sent there. If the route comes to take agent clients, end it too.
+  if (old.installation !== installation || old.kind === "agent") {
     deps.note(kept);
     return;
   }
@@ -229,18 +255,49 @@ async function endReplaced(deps: Deps, old: TokenFile, installation: string): Pr
     return;
   }
   const outcome = await endSession(deps, current).catch((error: unknown) => ({ session: "not_confirmed" as const, why: messageOf(error) }));
-  if (outcome.session === "ended") deps.note(`This terminal's earlier sign-in to ${installation} is ended.`);
+  if (outcome.session === "ended") deps.note(`${whose} earlier sign-in to ${installation} is ended.`);
   else if (outcome.session === "not_confirmed") deps.note(kept);
 }
 
-/** `mgm whoami`: the installation, the signed-in person, the client kind and the token file. */
-export async function whoami(deps: Deps, o: { url?: string }): Promise<SignedIn> {
+/** `mgm whoami`'s answer: who one sign-in is, and every token file this mgm keeps for the installation. */
+export type WhoAmI = SignedIn & {
+  /** The operator's and the agent's token files, each null when there is none. */
+  token_files: Record<ClientKind, string | null>;
+};
+
+/**
+ * `mgm whoami`: the installation, the signed-in person, the client kind and
+ * the token file, for the command line's sign-in, or with `--agent` for the
+ * assistant bridge's (`mgm mcp`). Either way it names both token files when
+ * they are there, so the person sees every sign-in this mgm keeps; the other
+ * file is only named, never read.
+ */
+export async function whoami(deps: Deps, o: { url?: string; kind?: ClientKind }): Promise<WhoAmI> {
   assertSupportedPlatform(deps.platform);
-  const { installation, path } = await installationFor(deps, o.url);
-  const file = await freshTokenFile(deps, path, installation);
+  const kind = o.kind ?? "operator";
+  const other: ClientKind = kind === "agent" ? "operator" : "agent";
+  const { installation, path } = await installationFor(deps, o.url, kind);
+  const otherPath = tokenFilePath(deps.store.base, installation, other);
+  const otherPresent = await deps.store.exists(otherPath);
+  let file: TokenFile;
+  try {
+    file = await freshTokenFile(deps, path, installation, kind);
+  } catch (error) {
+    if (error instanceof CliError && error.code === "not_signed_in" && otherPresent) {
+      const named =
+        other === "agent"
+          ? `The assistant bridge's own sign-in is in ${otherPath}; mgm whoami --agent names it.`
+          : `The command line's sign-in is in ${otherPath}; mgm whoami names it.`;
+      throw new CliError(error.code, `${error.message} ${named}`, error.exitCode);
+    }
+    throw error;
+  }
   const identity = await whoIs(deps.fetch, file);
-  if (!identity) throw new SignedOut(installation, "the installation no longer accepts its token");
-  return signedIn(file, path, identity);
+  if (!identity) throw new SignedOut(installation, "the installation no longer accepts its token", kind);
+  return {
+    ...signedIn(file, path, identity),
+    token_files: { operator: kind === "operator" ? path : otherPresent ? otherPath : null, agent: kind === "agent" ? path : otherPresent ? otherPath : null },
+  };
 }
 
 export type LoggedOut = {
@@ -250,15 +307,20 @@ export type LoggedOut = {
    * `ended`: MGM ended the session. `already_ended`: it had ended before
    * (the refresh was refused, or MGM and Supabase Auth both refused the
    * token). `not_confirmed`: the session may still be live until it is
-   * revoked or expires. `not_signed_in`: there was no file.
+   * revoked or expires. `not_signed_in`: there was no file. `left_live`
+   * (`--agent` only): the bridge's file was deleted and nothing was sent,
+   * since MGM's logout route does not take an agent client's token.
    */
-  session: "ended" | "already_ended" | "not_confirmed" | "not_signed_in";
+  session: "ended" | "already_ended" | "not_confirmed" | "not_signed_in" | "left_live";
   /** What to do next, when the session may still be live. */
   advice: string | null;
 };
 
 const REVOKE_ADVICE =
   "To end that session now, open MGM in a browser and revoke the MGM command line from Connected apps.";
+
+const AGENT_REVOKE_ADVICE =
+  "MGM does not end the assistant bridge's session from here: it stays live until it expires. To end it now, open MGM in a browser and revoke the MGM assistant bridge from Connected apps.";
 
 type Ending = { session: "ended" | "already_ended" } | { session: "not_confirmed"; why: string };
 
@@ -301,10 +363,18 @@ async function endSession(deps: Deps, file: TokenFile): Promise<Ending> {
  * about to expire, asks MGM to end this session (endSession), and deletes
  * the file. The file is deleted whatever MGM answers; unless the session is
  * known to have ended, it says to revoke the app from Connected apps.
+ *
+ * With `--agent` it deletes the assistant bridge's file (agent.json) under
+ * its lock and sends nothing: MGM's logout route refuses an agent client
+ * (AGENT_ROUTES in src/lib/runtime/agent-routes.ts), so it says to revoke
+ * the bridge from Connected apps instead. If the route comes to take agent
+ * clients, end the bridge's session there too. Either way a file holding
+ * the other kind's token is refused before anything is sent.
  */
-export async function logout(deps: Deps, o: { url?: string }): Promise<LoggedOut> {
+export async function logout(deps: Deps, o: { url?: string; kind?: ClientKind }): Promise<LoggedOut> {
   assertSupportedPlatform(deps.platform);
-  const { installation, path } = await installationFor(deps, o.url);
+  const kind = o.kind ?? "operator";
+  const { installation, path } = await installationFor(deps, o.url, kind);
   const answer = (session: LoggedOut["session"], advice: string | null = null): LoggedOut => ({
     installation,
     token_file: path,
@@ -323,6 +393,16 @@ export async function logout(deps: Deps, o: { url?: string }): Promise<LoggedOut
           "bad_token_file",
           `${path} holds a sign-in to ${stored.installation}, not ${installation}, so mgm will not send its token. Delete the file and run mgm login again.`,
         );
+      }
+      if (stored.kind !== kind) {
+        throw new CliError(
+          "bad_token_file",
+          `${path} holds a sign-in of the ${stored.kind} kind, not ${kind}, so mgm will not send its token. Delete the file and run: ${loginCommand(installation, kind)}`,
+        );
+      }
+      if (kind === "agent") {
+        await deps.store.remove(path);
+        return answer("left_live", AGENT_REVOKE_ADVICE);
       }
       try {
         let file: TokenFile;

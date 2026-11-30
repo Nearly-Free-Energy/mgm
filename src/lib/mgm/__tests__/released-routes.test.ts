@@ -98,9 +98,11 @@ describe("isReleasedRoute", () => {
     "/api/gui/prepare",
     "/api/gui/signals",
     "/api/gui/search",
-    // The GUI host's manifest and catalog, which the command line reads (#300).
+    // The GUI host's manifest and catalog, which the command line reads, and
+    // the agent listing, which `mgm mcp` reads (#300).
     "/api/gui/manifest",
     "/api/gui/catalog",
+    "/api/gui/agent/places",
     // Operations APIs: grid tariffs and savings settings.
     "/api/microgrids/mg-1/grid-tariffs",
     "/api/microgrids/mg-1/grid-tariffs/gt-1",
@@ -114,6 +116,11 @@ describe("isReleasedRoute", () => {
     "/my",
     "/my/usage",
     "/my/usage/day",
+    // Investigations: the list, one investigation, start and cancel.
+    "/microgrids/abc/investigations",
+    "/microgrids/abc/investigations/op-1",
+    "/api/microgrids/abc/investigations",
+    "/api/microgrids/abc/investigations/op-1/cancel",
     // Sign-in for clients that are not a browser and `mgm logout` (#271, #297, #300).
     "/oauth/consent",
     "/oauth/code",
@@ -187,6 +194,12 @@ describe("isReleasedRoute", () => {
     "/my/usage/day/extra",
     "/My",
     "/myx",
+    // An investigation is read through its page, never an API route of its
+    // own, and takes one id and at most the cancel step.
+    "/microgrids/abc/investigations/op-1/extra",
+    "/api/microgrids/abc/investigations/op-1",
+    "/api/microgrids/abc/investigations/op-1/cancel/extra",
+    "/api/microgrids/abc/investigations/op-1/start",
     // The client sign-in routes are exactly these paths.
     "/oauth",
     "/oauth/authorize",
@@ -197,6 +210,10 @@ describe("isReleasedRoute", () => {
     "/api/auth/oauth/approvals/x",
     "/api/auth/discovery/extra",
     "/api/auth/logouts",
+    // The agent listing is exactly its path.
+    "/api/gui/agent",
+    "/api/gui/agent/places/x",
+    "/api/gui/agent/other",
   ])("blocks unreleased route %s", (path) => {
     expect(isReleasedRoute(path)).toBe(false);
   });
@@ -215,7 +232,10 @@ describe("isReleasedRoute", () => {
     expect(isReleasedRoute("/api/tenants/t-1/access/a-1/")).toBe(true);
     expect(isReleasedRoute("/my/")).toBe(true);
     expect(isReleasedRoute("/my/usage/day/")).toBe(true);
+    expect(isReleasedRoute("/microgrids/abc/investigations/")).toBe(true);
+    expect(isReleasedRoute("/api/microgrids/abc/investigations/")).toBe(true);
     expect(isReleasedRoute("/api/gui/catalog/")).toBe(true);
     expect(isReleasedRoute("/oauth/code/")).toBe(true);
+    expect(isReleasedRoute("/api/gui/agent/places/")).toBe(true);
   });
 });

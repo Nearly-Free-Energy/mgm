@@ -20,7 +20,7 @@ import { z } from "zod";
 import { MGM_BUNDLED_PLUGINS, getBundledPlugin } from "@/lib/plugins/bundled";
 import { MgmGate } from "@/lib/runtime/gate";
 import { parseJsonBody } from "@/lib/validation/parse-body";
-import { BODY_CODES, GATE_CODES, HOST_CODES, PREPARE_AGAIN, gateCode, listedCodes, type HostCode } from "../error-codes";
+import { ASSISTANT_CODES, BODY_CODES, GATE_CODES, HOST_CODES, PREPARE_AGAIN, gateCode, listedCodes, type HostCode } from "../error-codes";
 
 const REPO = path.resolve(__dirname, "../../../../../..");
 const HOST_SERVER = "src/lib/gui/host/server";
@@ -94,6 +94,26 @@ function listProblems(
   }
   return problems.sort();
 }
+
+describe("the assistant read interface's codes", () => {
+  it("lists every assistant_ code the host writes, other than the assistant plugin's gate codes, at its status, and only those", () => {
+    const sources = answering(hostSources());
+    const gate = new Set(Object.values(GATE_CODES).map((g) => `assistant${g.suffix}`));
+    const written = new Map<string, string[]>();
+    for (const [file, text] of sources) {
+      for (const [, code] of text.matchAll(/"(assistant_[a-z_]+)"/g)) {
+        if (!gate.has(code)) written.set(code, [...(written.get(code) ?? []), file]);
+      }
+    }
+    expect([...written.keys()].sort()).toEqual(Object.keys(ASSISTANT_CODES).sort());
+    for (const [file, text] of sources) {
+      for (const [, status, code] of text.matchAll(/\b(\d{3}),\s*"(assistant_[a-z_]+)"/g)) {
+        if (gate.has(code)) continue;
+        expect((ASSISTANT_CODES as Record<string, { status: readonly number[] }>)[code]?.status, `${file}: ${code}`).toContain(Number(status));
+      }
+    }
+  });
+});
 
 describe("the host's codes", () => {
   it("lists every gui_ code the host writes, at each status written beside it, and only those", () => {
@@ -191,7 +211,11 @@ describe("listedCodes", () => {
     expect(new Set(codes).size).toBe(codes.length);
     expect(codes.filter((c) => !Object.hasOwn(HOST_CODES, c))).toEqual([
       "aa_changed",
+      "assistant_not_listed",
+      "assistant_output_too_large",
+      "assistant_reference_refused",
       "billing_disabled",
+      "cross_site_request",
       "invalid_body",
       "payments_gate_unavailable",
       "zz_changed",
@@ -201,7 +225,7 @@ describe("listedCodes", () => {
   });
 
   it("refuses a prepare-again code that is also the host's, the gate's or the body's", () => {
-    for (const code of ["gui_not_found", "billing_disabled", "invalid_body"]) {
+    for (const code of ["gui_not_found", "billing_disabled", "invalid_body", "cross_site_request"]) {
       expect(() => listedCodes([["billing", "disabled"]], [code]), code).toThrow(code);
     }
   });

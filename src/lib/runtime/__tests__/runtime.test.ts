@@ -82,6 +82,7 @@ describe("MGM root runtime", () => {
       "billing-surface",
       "payments-surface",
       "tenant-app-surface",
+      "operations-surface",
       "metering-providers",
       "openems-metering",
       "fixture-metering",
@@ -105,12 +106,15 @@ describe("MGM root runtime", () => {
       "billing billing.close-checklist",
       "billing billing.send-queue",
       "billing billing.savings",
+      "billing billing.invoice-settings",
       "billing billing.current-periods",
       "payments payments.bill-attempts",
       "payments payments.payment-setup",
       "tenant-app tenant.home",
       "tenant-app tenant.usage-month",
       "tenant-app tenant.usage-day",
+      "operations operations.investigations",
+      "operations operations.investigation",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",
@@ -509,9 +513,25 @@ describe("PaymentProviderRegistry", () => {
     ).resolves.toMatchObject({ ok: false, code: "payments_unknown_provider" });
   });
 
+  it("answers payments_unknown_provider to a configuration test for an unregistered provider", async () => {
+    const registry = new PaymentProviderRegistry();
+    await expect(
+      registry.testConfiguration({ provider: "pesapal", consumerKey: "k", consumerSecret: "s", sandbox: true })
+    ).resolves.toMatchObject({ ok: false, reason: "payments_unknown_provider" });
+  });
+
+  it("hands a configuration test to the provider's factory", async () => {
+    const registry = new PaymentProviderRegistry();
+    const testConfiguration = vi.fn(async () => ({ ok: true as const, baseUrl: "b", ipnId: "i", ipnUrl: "u" }));
+    registry.register("pesapal", { forAccount: vi.fn(), testConfiguration });
+    const input = { provider: "pesapal" as const, consumerKey: "k", consumerSecret: "s", sandbox: true };
+    await expect(registry.testConfiguration(input)).resolves.toMatchObject({ ok: true, ipnId: "i" });
+    expect(testConfiguration).toHaveBeenCalledWith(input);
+  });
+
   it("rejects duplicate registration", () => {
     const registry = new PaymentProviderRegistry();
-    const factory = { forAccount: vi.fn() };
+    const factory = { forAccount: vi.fn(), testConfiguration: vi.fn() };
     registry.register("pesapal", factory);
     expect(() => registry.register("pesapal", factory)).toThrow("already registered");
   });

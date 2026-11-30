@@ -6,6 +6,7 @@ import { BILLING_SURFACE } from "../../../__tests__/fixtures/billing-surface";
 import { TENANT_APP_SURFACE } from "@/lib/tenant-app/surface";
 import { METERING_SURFACE } from "@/lib/metering/surface";
 import { PAYMENTS_SURFACE } from "@/lib/payments/surface";
+import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
 import { ASSISTANT_READS, type AssistantRead } from "../../../assistant-reads";
 import {
   ASSISTANT_READING,
@@ -61,6 +62,8 @@ function refusal(
 }
 
 const fn = async () => null;
+/** A file an action may take (FileInput). */
+const LOGO = { field: "file", label: "Logo", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 };
 /** The id of the fixture watcher's one example. */
 const PERIOD_ID = "00000000-0000-4000-8000-0000000000c1";
 const TEXT = { t: "text", text: "a" };
@@ -120,6 +123,15 @@ describe("parseContribution", () => {
   it("accepts a strict object at the input's root, with its bound field among the properties", () => {
     const c = copy(BILLING_SURFACE) as Draft;
     c.actions[0].input = z.strictObject({ microgrid_id: z.uuid(), name: z.string() });
+    expect(() => parseContribution(c, CATALOG)).not.toThrow();
+  });
+
+  it("accepts a file on a write whose input has no field but its bound path segments", () => {
+    const c = copy(BILLING_SURFACE) as Draft;
+    c.actions[1].file = LOGO;
+    expect(parseContribution(c, CATALOG).contribution.actions?.[1].file).toEqual(LOGO);
+    // The bound segment may be among the input's properties, as the form never shows it.
+    c.actions[1].input = z.strictObject({ periodId: z.uuid().optional() });
     expect(() => parseContribution(c, CATALOG)).not.toThrow();
   });
 
@@ -289,7 +301,22 @@ describe("parseContribution", () => {
     ["a prepareAgainOn code listed twice", (c) => (c.actions[2].prepareAgainOn = ["billing_changed", "billing_changed"]), ["actions", 2, "prepareAgainOn"], "a code is listed twice"],
     ["a prepareAgainOn code that is not lower-case", (c) => (c.actions[2].prepareAgainOn = ["Billing-Changed"]), ["actions", 2, "prepareAgainOn", 0], "Expected a lower-case code"],
     ["an empty prepareAgainOn", (c) => (c.actions[2].prepareAgainOn = []), ["actions", 2, "prepareAgainOn"]],
+    ["prepareWithValues without prepare", (c) => (c.actions[0].prepareWithValues = true), ["actions", 0, "prepareWithValues"], "an action that prepares with the form's values needs prepare"],
+    ["prepareWithValues at level none", (c) => Object.assign(c.actions[0], { confirm: "none", prepare: fn, prepareWithValues: true }), ["actions", 0, "prepareWithValues"], "an action that prepares with the form's values needs a confirmation step"],
+    ["prepareWithValues that is not true", (c) => (c.actions[2].prepareWithValues = false), ["actions", 2, "prepareWithValues"]],
     ["more than eight prepareAgainOn codes", (c) => (c.actions[2].prepareAgainOn = Array.from({ length: 9 }, (_, i) => `billing_changed_${i}`)), ["actions", 2, "prepareAgainOn"]],
+    // A file
+    ["a file beside fields a person enters", (c) => (c.actions[0].file = LOGO), ["actions", 0, "file"], "billing.create-period: an action that takes a file has no other field to enter, but its input has microgrid_id, start_date, end_date"],
+    ["a file beside a bound body field", (c) => (c.actions[0].file = LOGO), ["actions", 0, "file"], "an action that takes a file cannot bind body fields"],
+    ["a file on a ceremony action", (c) => (c.actions[2].file = LOGO), ["actions", 2, "file"], "a ceremony action cannot take a file: its confirmation is sent in a JSON body"],
+    ["a file on a DELETE", (c) => Object.assign(c.actions[1], { file: LOGO, method: "DELETE", confirm: "typed", prepare: fn }), ["actions", 1, "file"], "a DELETE action cannot take a file"],
+    ["a file field that is not lower-case", (c) => (c.actions[1].file = { ...LOGO, field: "Logo-File" }), ["actions", 1, "file", "field"], "Expected a lower-case field name"],
+    ["a file with no media type", (c) => (c.actions[1].file = { ...LOGO, accept: [] }), ["actions", 1, "file", "accept"]],
+    ["a file media type that is not one", (c) => (c.actions[1].file = { ...LOGO, accept: ["png"] }), ["actions", 1, "file", "accept", 0], "Expected a media type such as image/png"],
+    ["a file media type listed twice", (c) => (c.actions[1].file = { ...LOGO, accept: ["image/png", "image/png"] }), ["actions", 1, "file", "accept"], "Each media type is listed once"],
+    ["a file larger than a request can carry", (c) => (c.actions[1].file = { ...LOGO, maxBytes: 5 * 1024 * 1024 }), ["actions", 1, "file", "maxBytes"]],
+    ["a file of no size", (c) => (c.actions[1].file = { ...LOGO, maxBytes: 0 }), ["actions", 1, "file", "maxBytes"]],
+    ["an unknown file key", (c) => (c.actions[1].file = { ...LOGO, name: "logo.png" }), ["actions", 1, "file"], 'Unrecognized key: "name"'],
     // Segments and kinds
     ["a segment without a param", (c) => (c.views[0].params = {}), ["views", 0, "params"], 'params has no kind for the segment "id"'],
     ["a param that is not a segment", (c) => (c.views[0].params.periodId = "billingPeriod"), ["views", 0, "params", "periodId"], '"periodId" is not a segment of the path'],
@@ -359,6 +386,55 @@ describe("parseContribution", () => {
     const isSms = path[0] === "entities";
     const error = refusal(change, CATALOG, isSms ? SMS_SURFACE : BILLING_SURFACE);
     expect(error.issues).toContainEqual(expect.objectContaining(message === undefined ? { path } : { path, message }));
+  });
+});
+
+describe("actions held by the installation scope (#324)", () => {
+  const at = (c: Draft, id: string) => c.actions.findIndex((a: Draft) => a.id === id);
+  const refusedAt = (change: (c: Draft) => void, base: object = ORGANIZATION_DIRECTORY_SURFACE) => refusal(change, CATALOG, base).issues;
+
+  it("accepts the organization directory's, an only action and actions the installation also holds", () => {
+    expect(() => parseContribution(ORGANIZATION_DIRECTORY_SURFACE, CATALOG)).not.toThrow();
+  });
+
+  it.each<[string, (c: Draft) => void, string, string]>([
+    [
+      "an only action that binds an entity",
+      (c) => (c.actions[at(c, "org.create-organization")].bind = { path: { id: "organization" } }),
+      "bind",
+      "an action no organization holds (installation: only) binds nothing",
+    ],
+    [
+      "an only action that is targeted",
+      (c) => delete c.actions[at(c, "org.create-organization")].targeted,
+      "targeted",
+      "an action no organization holds (installation: only) is targeted: false",
+    ],
+    [
+      "an also action bound to a core kind",
+      (c) => (c.actions[at(c, "org.update-organization")].installation = "also"),
+      "installation",
+      "an action the installation also holds binds only kinds of its own with heldByInstallation",
+    ],
+    [
+      "an also action bound to a kind with no heldByInstallation",
+      (c) => delete c.entities[0].heldByInstallation,
+      "installation",
+      "an action the installation also holds binds only kinds of its own with heldByInstallation",
+    ],
+    ["an also action that binds nothing", (c) => (c.actions[at(c, "org.create-organization")].installation = "also"), "installation", "an action the installation also holds binds only kinds of its own with heldByInstallation"],
+  ])("refuses %s", (_rule, change, field, message) => {
+    expect(refusedAt(change)).toContainEqual(expect.objectContaining({ path: expect.arrayContaining([field]), message }));
+  });
+
+  it("refuses installation on a plugin that is not core", () => {
+    const issues = refusedAt((c) => {
+      c.actions[0].installation = "also";
+      c.entities[0].heldByInstallation = fn;
+    }, SMS_SURFACE);
+    expect(issues).toContainEqual(
+      expect.objectContaining({ path: ["actions", 0, "installation"], message: "sms-reminders is not core, so its actions are held by an organization" }),
+    );
   });
 });
 

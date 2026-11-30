@@ -14,7 +14,7 @@
  * `runGenerationFor` takes the client as a parameter so no module patching is
  * needed for it.
  *
- * Opt-out: SKIP_RLS_TESTS=1 for running without a local Supabase. Since #324
+ * Opt-out: SKIP_RLS_TESTS=1 for running without a local Supabase. Since legacy#324
  * the merge gate does NOT set that flag — these run on every PR.
  */
 

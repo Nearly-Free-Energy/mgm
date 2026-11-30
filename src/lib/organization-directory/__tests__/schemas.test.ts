@@ -19,7 +19,10 @@ import { parseJsonBody, type BodyRefusals } from "@/lib/validation/parse-body";
 import {
   CHANGE_ROLE_BODY_VERSION,
   CHANGE_ROLE_REFUSALS,
+  CREATE_ORGANIZATION_BODY_VERSION,
+  CREATE_ORGANIZATION_REFUSALS,
   ChangeRoleBody,
+  CreateOrganizationBody,
   DELETE_ORGANIZATION_BODY_VERSION,
   DeleteOrganizationBody,
   INVITE_USER_BODY_VERSION,
@@ -55,6 +58,40 @@ async function answer(raw: string, schema: z.ZodType, refusals?: BodyRefusals): 
 }
 const json = (body: unknown) => JSON.stringify(body);
 const generic = (error: string, field?: string) => ({ status: 400, body: { error, code: "invalid_body", ...(field ? { field } : {}) } });
+
+describe("CreateOrganizationBody (POST /api/organizations)", () => {
+  const route = (raw: string) => answer(raw, CreateOrganizationBody, CREATE_ORGANIZATION_REFUSALS);
+  const good = { name: "Acme", address_city: "Kampala", address_country: "Uganda" };
+  it.each([
+    ["not JSON", "{", { status: 400, body: { error: "Invalid JSON body" } }],
+    ["no name", json({ address_city: "Kampala", address_country: "Uganda" }), { status: 422, body: { error: "Name is required.", field: "name" } }],
+    ["a blank name", json({ ...good, name: "  " }), { status: 422, body: { error: "Name is required.", field: "name" } }],
+    ["a name that is not text", json({ ...good, name: 3 }), { status: 422, body: { error: "Name is required.", field: "name" } }],
+    ["no city", json({ name: "Acme", address_country: "Uganda" }), { status: 422, body: { error: "City is required.", field: "address_city" } }],
+    ["a null country", json({ ...good, address_country: null }), { status: 422, body: { error: "Country is required.", field: "address_country" } }],
+    // The route checked the name, then the city, then the country.
+    ["no name, city or country", json({}), { status: 422, body: { error: "Name is required.", field: "name" } }],
+    ["a blank city and country", json({ name: "Acme", address_country: "", address_city: "" }), { status: 422, body: { error: "City is required.", field: "address_city" } }],
+    // It read an optional field of another type as null, and went on to the city.
+    ["an address line that is not text and no city", json({ name: "Acme", address_line1: 5, address_country: "Uganda" }), { status: 422, body: { error: "City is required.", field: "address_city" } }],
+    // It read any other body as one with no name.
+    ["an array", json([]), { status: 422, body: { error: "Name is required.", field: "name" } }],
+    ["null, on which the route failed", "null", { status: 422, body: { error: "Name is required.", field: "name" } }],
+  ])("answers %s as the route did", async (_what, raw, expected) => {
+    expect(await route(raw)).toEqual(expected);
+  });
+
+  it("takes the fields the page sends, trimming the required ones, and leaves the rest to the route", async () => {
+    expect(await route(json({ name: " Acme ", address_city: " Kampala", address_country: "Uganda ", address_line1: "", address_region: null }))).toEqual({
+      ok: { name: "Acme", address_city: "Kampala", address_country: "Uganda", address_line1: "", address_region: null },
+    });
+  });
+
+  it("refuses what the route ignored or read as null with the generic 400", async () => {
+    expect(await route(json({ ...good, org_id: "x" }))).toEqual(generic("Unknown field: org_id"));
+    expect(await route(json({ ...good, address_postal_code: 5 }))).toEqual(generic("address_postal_code must be text or null", "address_postal_code"));
+  });
+});
 
 describe("UpdateOrganizationBody (PATCH /api/organizations/[id])", () => {
   const route = (raw: string) => answer(raw, UpdateOrganizationBody, UPDATE_ORGANIZATION_REFUSALS);
@@ -301,6 +338,23 @@ const SCOPE = {
 const EMAIL_PATTERN = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
 
 const SHAPES: Record<string, Record<number, unknown>> = {
+  CreateOrganizationBody: {
+    1: {
+      $schema: SCHEMA,
+      type: "object",
+      properties: {
+        name: required("Name"),
+        address_line1: nullableText("Address line 1"),
+        address_line2: nullableText("Address line 2"),
+        address_city: required("City"),
+        address_region: nullableText("Region"),
+        address_country: required("Country"),
+        address_postal_code: nullableText("Postal code"),
+      },
+      required: ["name", "address_city", "address_country"],
+      additionalProperties: false,
+    },
+  },
   UpdateOrganizationBody: {
     1: {
       $schema: SCHEMA,
@@ -392,6 +446,7 @@ const SHAPES: Record<string, Record<number, unknown>> = {
 
 describe("pinned input versions", () => {
   it.each([
+    ["CreateOrganizationBody", CreateOrganizationBody, CREATE_ORGANIZATION_BODY_VERSION, "CREATE_ORGANIZATION_BODY_VERSION"],
     ["UpdateOrganizationBody", UpdateOrganizationBody, UPDATE_ORGANIZATION_BODY_VERSION, "UPDATE_ORGANIZATION_BODY_VERSION"],
     ["DeleteOrganizationBody", DeleteOrganizationBody, DELETE_ORGANIZATION_BODY_VERSION, "DELETE_ORGANIZATION_BODY_VERSION"],
     ["SaveEmailSenderBody", SaveEmailSenderBody, SAVE_EMAIL_SENDER_BODY_VERSION, "SAVE_EMAIL_SENDER_BODY_VERSION"],

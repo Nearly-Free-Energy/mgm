@@ -19,6 +19,7 @@ import { isAgentRoute } from "@/lib/runtime/agent-routes";
 import { verifyBearer } from "@/lib/runtime/bearer";
 import { callerFromClaims } from "@/lib/runtime/caller";
 import { checkClientRequest } from "@/lib/runtime/client-limits";
+import { CROSS_SITE_REFUSAL, ownPagesOnlyRefusal } from "@/lib/security/cross-site";
 import {
   CREDENTIAL_HEADER,
   bearerCredential,
@@ -205,6 +206,15 @@ export async function middleware(request: NextRequest) {
 
   const bearer = bearerCredential(request.headers.get("authorization"));
   if (bearer !== null) return bearerRequest(request, bearer.ok ? bearer.token : null, settings);
+
+  // A write under /api without a bearer token is taken from MGM's own pages
+  // only, as the browser marks them (ownPagesOnlyRefusal in
+  // src/lib/security/cross-site.ts): 403 `cross_site_request` before any
+  // route runs, signed in or not. The webhook and worker routes listed in
+  // OWN_PAGES_EXEMPT_WRITES are not held to it.
+  if (ownPagesOnlyRefusal(request)) {
+    return apiRefusal(CROSS_SITE_REFUSAL.status, CROSS_SITE_REFUSAL.code, CROSS_SITE_REFUSAL.error);
+  }
 
   // Pages get the request path and a content security policy with a fresh
   // nonce; API requests get neither.

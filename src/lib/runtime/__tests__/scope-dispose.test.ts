@@ -49,6 +49,7 @@ const COMPOSER_MODULES = new Map<string, readonly string[]>([
   [inSrc("lib/payments/compose.ts"), ["composePayments", "composePaymentsPublic"]],
   [inSrc("lib/cordis/billing-review.ts"), ["composeBillingReview"]],
   [inSrc("lib/tenant-app/compose.ts"), ["composeTenantApp"]],
+  [inSrc("lib/operations/compose.ts"), ["composeOperations", "composeOperationsReader"]],
 ]);
 
 const OPENER = "openOrganizationScope";

@@ -27,7 +27,7 @@ vi.mock("../snapshot", () => ({ surfaceSnapshot: () => takeSnapshot() }));
 
 import { buildActionCatalog, readCatalogQuery, type CatalogQuery } from "../catalog";
 import { AVAILABILITY_BUDGET_MS, UNCHECKED_REASON } from "../merge";
-import { ORG_A, ORG_B, contextFor, managerOf, tableClient, tenantOf } from "./host-fakes";
+import { AGENT_CALLER, ORG_A, ORG_B, contextFor, managerOf, superAdmin, tableClient, tenantOf } from "./host-fakes";
 
 const PERIOD = "e7100000-0000-4000-8006-0000000000a1";
 const MG = "e7100000-0000-4000-8002-0000000000a1";
@@ -188,6 +188,7 @@ describe("buildActionCatalog for an organization", () => {
         "humanOnly",
         "targeted",
         "prepareAgainOn",
+        "prepareWithValues",
         "repeat",
         "availability",
       ]);
@@ -211,6 +212,7 @@ describe("buildActionCatalog for an organization", () => {
       humanOnly: true,
       targeted: false,
       prepareAgainOn: ["billing_period_totals_changed"],
+      prepareWithValues: false,
       repeat: "safe",
       availability: { available: true, reasons: [], unchecked: ["configured", "authorized", "state"] },
     });
@@ -404,7 +406,7 @@ describe("buildActionCatalog on entities", () => {
 describe("buildActionCatalog for a person who reaches no organization", () => {
   it("gives a person whose rows are all tenant rows no actions, reading nothing and asking no gate", async () => {
     roles = [tenantOf(HOUSE)];
-    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, org: null, entities: [], actions: [] } });
+    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, scope: "organization", org: null, entities: [], actions: [] } });
     expect(newClient).not.toHaveBeenCalled();
     expect(checkGate).not.toHaveBeenCalled();
     expect(takeSnapshot).not.toHaveBeenCalled();
@@ -420,7 +422,7 @@ describe("buildActionCatalog for a person who reaches no organization", () => {
   it("gives staff who see no organization but hold a unit no actions, as the manifest gives them the tenant one", async () => {
     roles = [managerOf(ORG_B), tenantOf(HOUSE)];
     tables.organizations = { data: [] };
-    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, org: null, entities: [], actions: [] } });
+    expect(await catalog()).toEqual({ ok: true, value: { type: "catalog", contract: GUI_CONTRACT, scope: "organization", org: null, entities: [], actions: [] } });
     expect(checkGate).not.toHaveBeenCalled();
   });
 
@@ -435,12 +437,124 @@ describe("buildActionCatalog for a person who reaches no organization", () => {
   });
 });
 
+describe("buildActionCatalog in the installation scope (#324)", () => {
+  /** A super admin, whom no organization holds, and anyone else's id. */
+  const SUPER_ID = "e7100000-0000-4000-800b-0000000000d1";
+  const MANAGER_ID = "e7100000-0000-4000-800b-0000000000d2";
+  const createOrganization = action("organization-directory", {
+    id: "org.create-organization",
+    title: "Create organization",
+    target: "organization",
+    path: "/api/organizations",
+    bind: {},
+    input: z.strictObject({ name: z.string() }),
+    risk: "write",
+    confirm: "none",
+    targeted: false,
+    repeat: "unsafe",
+    installation: "only",
+  });
+  const changeRole = (available?: Available) =>
+    action("organization-directory", {
+      id: "org.change-role",
+      title: "Change role",
+      target: "org.user",
+      path: "/api/users/[id]/role",
+      bind: { path: { id: "org.user" } },
+      input: z.strictObject({ role: z.string() }),
+      risk: "write",
+      confirm: "ceremony",
+      targeted: false,
+      installation: "also",
+      ...(available ? { available } : {}),
+    });
+  const organizationOf = vi.fn(async (_req: unknown, id: string) => (id === MANAGER_ID ? ORG_A : null));
+  const heldByInstallation = vi.fn(async (_req: unknown, id: string) => id === SUPER_ID);
+  const useInstallation = (...actions: RegisteredAction[]) => {
+    use(...actions);
+    snapshot = { ...snapshot, entities: new Map([["org.user", { plugin: "organization-directory", organizationOf, heldByInstallation }]]) };
+  };
+
+  beforeEach(() => {
+    organizationOf.mockClear();
+    heldByInstallation.mockClear();
+    roles = [superAdmin()];
+    useInstallation(createOrganization, changeRole(), create);
+  });
+
+  it("lists to a super admin only the actions that declare installation, with no organization and no gate asked", async () => {
+    const out = await ok({ scope: "installation" });
+    expect(out).toMatchObject({ type: "catalog", scope: "installation", org: null, entities: [] });
+    expect(out.actions.map((a) => a.id)).toEqual(["org.change-role", "org.create-organization"]);
+    expect(entry(out.actions, "org.change-role").installation).toBe("also");
+    expect(entry(out.actions, "org.create-organization")).toMatchObject({
+      installation: "only",
+      method: "POST",
+      path: "/api/organizations",
+      bind: { path: {}, body: {} },
+      repeat: "unsafe",
+      availability: { available: true, reasons: [], unchecked: ["configured", "authorized", "state"] },
+    });
+    expect(checkGate).not.toHaveBeenCalled();
+    expect(newClient).not.toHaveBeenCalled();
+  });
+
+  it("leaves an action no organization holds out of an organization's catalog, and keeps one the installation also holds", async () => {
+    const out = await ok({ org: ORG_A });
+    expect(out.scope).toBe("organization");
+    expect(out.actions.map((a) => a.id)).toEqual(["org.change-role", "billing.create-period"]);
+    expect(entry(out.actions, "org.change-role").installation).toBe("also");
+    expect("installation" in entry(out.actions, "billing.create-period")).toBe(false);
+  });
+
+  it("refuses staff who are not super admins with 403, a tenant-only person with 404, and an agent client, reading nothing", async () => {
+    roles = [managerOf(ORG_A)];
+    expect(await catalog({ scope: "installation" })).toMatchObject({ ok: false, status: 403, code: "gui_no_access" });
+    roles = [tenantOf(HOUSE)];
+    expect(await catalog({ scope: "installation" })).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    roles = [superAdmin()];
+    const agent = await buildActionCatalog(contextFor(roles, newClient as unknown as () => Promise<SupabaseClient>, AGENT_CALLER), { scope: "installation" });
+    expect(agent).toMatchObject({ ok: false, status: 403, code: "gui_agent_refused" });
+    expect(newClient).not.toHaveBeenCalled();
+    expect(takeSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("resolves a person the installation holds for a super admin, asking available() with no organization", async () => {
+    const available = vi.fn<Available>(async (_req, ids) => Object.fromEntries(ids.map((id) => [id, true as const])));
+    useInstallation(createOrganization, changeRole(available), create);
+    const out = await ok({ entities: [{ kind: "org.user", id: SUPER_ID }] });
+    expect(out).toMatchObject({ scope: "installation", org: null, entities: [{ kind: "org.user", id: SUPER_ID }] });
+    expect(out.actions.map((a) => [a.id, a.params, a.availability.available])).toEqual([["org.change-role", { id: SUPER_ID }, true]]);
+    expect(available.mock.calls[0][0].organizationId).toBeNull();
+    expect(heldByInstallation).toHaveBeenCalledWith(expect.objectContaining({ organizationId: null }), SUPER_ID);
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  it("resolves a person an organization holds to it, as before", async () => {
+    const out = await ok({ entities: [{ kind: "org.user", id: MANAGER_ID }] });
+    expect(out).toMatchObject({ scope: "organization", org: ORG_A });
+    expect(heldByInstallation).not.toHaveBeenCalled();
+  });
+
+  it("never asks an org manager or a tenant-only person whether the installation holds a person, and answers 404", async () => {
+    roles = [managerOf(ORG_A)];
+    expect(await catalog({ entities: [{ kind: "org.user", id: SUPER_ID }] })).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(heldByInstallation).not.toHaveBeenCalled();
+    organizationOf.mockClear();
+    roles = [tenantOf(HOUSE)];
+    expect(await catalog({ entities: [{ kind: "org.user", id: SUPER_ID }] })).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(heldByInstallation).not.toHaveBeenCalled();
+    expect(organizationOf).not.toHaveBeenCalled();
+  });
+});
+
 describe("the catalog's query", () => {
   const read = (search: string, preferred: string | null = null) => readCatalogQuery(new URLSearchParams(search), preferred);
 
-  it("reads org, or repeated entity=<kind>:<id>, and the last used organization", () => {
-    expect(read("")).toEqual({ ok: true, value: { org: null, preferred: null, entities: [] } });
-    expect(read(`org=${ORG_A.toUpperCase()}`, ORG_B)).toEqual({ ok: true, value: { org: ORG_A, preferred: ORG_B, entities: [] } });
+  it("reads org, scope=installation, or repeated entity=<kind>:<id>, and the last used organization", () => {
+    expect(read("")).toEqual({ ok: true, value: { org: null, preferred: null, entities: [], scope: null } });
+    expect(read(`org=${ORG_A.toUpperCase()}`, ORG_B)).toEqual({ ok: true, value: { org: ORG_A, preferred: ORG_B, entities: [], scope: null } });
+    expect(read("scope=installation", ORG_B)).toEqual({ ok: true, value: { org: null, preferred: ORG_B, entities: [], scope: "installation" } });
     expect(read(`entity=billingPeriod:${PERIOD}&entity=tenant:${HOUSE}&entity=sms.reminder:r-1`)).toEqual({
       ok: true,
       value: {
@@ -451,6 +565,7 @@ describe("the catalog's query", () => {
           { kind: "tenant", id: HOUSE },
           { kind: "sms.reminder", id: "r-1" },
         ],
+        scope: null,
       },
     });
   });
@@ -468,6 +583,11 @@ describe("the catalog's query", () => {
     ["a plugin id with a colon", "entity=sms.reminder:r:1"],
     ["a kind given twice", `entity=billingPeriod:${PERIOD}&entity=billingPeriod:${PERIOD}`],
     ["five entities", ["billingPeriod", "tenant", "lineItem", "microgrid", "paymentAttempt"].map((k) => `entity=${k}:${PERIOD}`).join("&")],
+    ["another scope", "scope=organization"],
+    ["an empty scope", "scope="],
+    ["two scopes", "scope=installation&scope=installation"],
+    ["the installation scope with org", `scope=installation&org=${ORG_A}`],
+    ["the installation scope with an entity", `scope=installation&entity=billingPeriod:${PERIOD}`],
   ])("refuses %s with 400", (_name, search) => {
     expect(read(search)).toMatchObject({ ok: false, status: 400, code: "gui_bad_request" });
   });

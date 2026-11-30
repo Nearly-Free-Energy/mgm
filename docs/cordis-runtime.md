@@ -113,6 +113,7 @@ its composer does not:
 |---|---|---|
 | `composeCommunityManagement`, `composeMetering` | yes (`authorizeOrganization`) | yes: `409`, or `503` when plugin state cannot be read |
 | `composeBilling` | yes | yes: `409`, or `503` when plugin state cannot be read |
+| `composeOperations` | yes | yes, reads included: `409 operations_disabled`, or `503` when plugin state cannot be read |
 | `composePayments` | yes | new checkouts only, in the Payments capability (see "Payments" below) |
 | `composePaymentsPublic` | no — no user session; see below | new checkouts only, in the Payments capability |
 | `composeBillingReview` | no | no |
@@ -126,7 +127,8 @@ The composers that refuse a disabled plugin check access first, so a caller
 without it gets `401`/`403` and learns nothing about the plugin. A code's
 prefix is the plugin's name with hyphens as underscores (`codePrefix` in
 `gate.ts`): `community_management_…`, `tenant_app_…`.
-`composeCommunityManagement`, `composeMetering` and `composeBilling` then
+`composeCommunityManagement`, `composeMetering`, `composeBilling` and
+`composeOperations` then
 read plugin state with `isPluginEnabledForOrg`, the read the gate makes,
 and refuse with the gate's codes and copy before opening any scope:
 `409 <plugin>_disabled` while the plugin is off, `503 <plugin>_gate_unavailable`
@@ -140,7 +142,9 @@ The plugin can be turned off between composition and a write, so the
 capabilities behind those composers read its state again before they
 act: `requirePlugin` in `src/lib/billing/capability.ts` before each billing
 write, `requirePlugin` in `src/lib/metering/capability.ts` before each
-metering write or provider call, and `requireCommunityPlugin` in
+metering write or provider call, `requirePlugin` in
+`src/lib/operations/capability.ts` before each investigation write (create,
+capture, result, cancel; its reads ask nothing), and `requireCommunityPlugin` in
 `src/lib/community-management/operations/shared.ts` before each community
 write. They read through their Supabase repository, which also uses
 `isPluginEnabledForOrg` and rejects when the state cannot be read, and refuse
@@ -153,6 +157,76 @@ acts; the tables are kept by hand, so a new gated method is covered only once
 it has a row there. `compose-fail-closed.test.ts` also writes through each
 composed capability with the plugin turned off after composition, or its
 state unreadable at the re-check, and compares the refusal with the gate's.
+
+**Investigations.** `composeOperations({ supabase, organizationId })` composes
+the operations capability (`src/lib/operations/`, #133 A2-11, ADR-007
+decisions 2 and 3) for a signed-in member of the organization's staff. It runs
+`authorizeOrganization` first, so a tenant-only account, another
+organization's manager and a missing session are refused before the plugin is
+asked, reads the gate's state with `isPluginEnabledForOrg` (`409
+operations_disabled`, or `503 operations_gate_unavailable` when it cannot be
+read, never a 409 for an unreadable state) and opens one scope in which it
+loads `MeteringPlugin` and then `OperationsPlugin`, whatever the organization's
+metering state: the capability's capture step reads a site day through
+metering's `captureSiteDay`, whose refusal while metering is off is stored as
+evidence, not a refusal to compose (docs/investigation-cases.md, C14). The
+plugin calls `requireOrganizationAudience` first and provides
+`operationsScope` and `operations`, both in `REQUEST_SERVICES`. Nothing outlives
+the request: an investigation lives in the database, each step reads it again
+and writes only through `fn_operation_create`, `fn_operation_capture`,
+`fn_operation_result` and `fn_operation_transition` with the caller's own
+client, and a second composer on the same operation (a second tab, or a process
+after a restart) meets the functions' lock and gets their typed refusal.
+`src/lib/operations/__tests__/operations.db.test.ts` runs both exits against a
+database. The composer refuses while the plugin is off, reads included; stored
+investigations stay readable in the database (evidence § 10), so a reader that
+must work with the plugin off composes `composeOperationsReader` instead
+(#133 A2-13). It runs `authorizeOrganization` first, as the writing composer
+does (a tenant-only account and another organization's manager are refused),
+but asks no plugin gate, and what it hands out is the capability's two read
+steps, `getInvestigation` and `listInvestigations`, on a type with no write
+member (`OperationsReaderContract`) and an object built from those two methods
+alone, so there is no write step on it to call, plugin on or off. It loads no
+scope and no plugin, and reads only through the caller's own client. It is kept
+out of `COMPOSERS` in `route-surface.test.ts` on purpose, since that map lists
+the composers whose call gates a write route, and a write route never composes
+it. The investigation views' loaders use it and nothing else
+(`surface/__tests__/loaders.test.ts` mocks the module with that one export).
+
+The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
+registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
+`operations.investigations` list, attached to a microgrid as a tab, and the
+`operations.investigation` view at
+`/microgrids/[id]/investigations/[operationId]`, both read from the database
+through the reader composer (so they load while the plugin is off, under the
+gate's notice, with their actions disabled), and two actions on two routes,
+`operations.start-investigation` (`POST /api/microgrids/[id]/investigations`,
+repeat "unsafe": the create function takes no request key, so a second send
+makes a second running investigation, bounded at 10 per microgrid) and
+`operations.cancel-investigation` (`POST …/[operationId]/cancel`, repeat
+"safe"). Both routes compose `composeOperations`, so the gate refuses them
+while the plugin is off (409). Starting runs `startInvestigation`
+(`src/lib/operations/start.ts`): create, capture through metering's
+`captureSiteDay`, the investigator, the result, each through the capability,
+and records a failure as the evidence document says. Neither view is marked
+`agent: "read"`; A3 lists the investigation view (ADR-007 decision 9). Their
+pages and routes are released (`released-routes.ts`) because an action's route
+must be, and the plugin is off for every organization until a manager turns it
+on.
+
+The deterministic investigator (`investigate` in
+`src/lib/operations/investigator/`, #133 A2-12) is not part of the composer:
+it is a pure function from the stored evidence records of one investigation to
+a `site-day-result/1` document (`src/lib/operations/site-day-result.ts`), with
+no clock, database, model or request in it, so whatever runs a step passes it
+the records `getInvestigation` returns and sends the result through
+`writeResult`. It parses each snapshot itself and throws
+`InvalidEvidenceError` for a record that is not a stored snapshot (one that
+`getInvestigation` returns as `snapshot: null`) and for no records at all, so
+the step fails the investigation rather than send a result. `cases.db.test.ts` does that for every case in
+`docs/investigation-cases.md`. The result schema's closed lists are the
+database function's, and `site-day-result-sql.test.ts` reads them out of the
+migration to keep them so.
 
 **The tenant app.** `composeTenantApp({ supabase, tenantId })` composes the
 tenant app for a signed-in tenant's request about one unit they rent (RFC
@@ -301,9 +375,12 @@ runs, after the release allowlist:
   client's outside its routes, count too. A browser session is never
   counted;
 - an agent client may call only `AGENT_ROUTES`
-  (`src/lib/runtime/agent-routes.ts`): `GET /api/gui/catalog` and
-  `GET /api/gui/view`. Every other request, whatever its method, public
-  paths included, is `403 agent_route_refused`.
+  (`src/lib/runtime/agent-routes.ts`): `GET /api/gui/catalog`,
+  `GET /api/gui/view`, `GET /api/gui/signals` and
+  `GET /api/gui/agent/places`. Every other request, whatever its method,
+  public paths included, is `403 agent_route_refused`. The catalog and the
+  agent listing are released with the CLI (#300). The manifest stays off
+  the list: it carries the person's email.
 
 An accepted bearer request goes on with `x-mgm-credential` set to the
 token's mark (`credentialMark` in `src/lib/runtime/credential.ts`): an
@@ -316,6 +393,21 @@ cookie counts as signed out. Every `/api` refusal middleware makes is
 `{ error, code }`, the unauthenticated `401` included
 (`code: "unauthenticated"`); only the release allowlist's `404` stays plain
 text.
+
+A request without a bearer token that writes under `/api` (`POST`, `PUT`,
+`PATCH` or `DELETE`) is taken from MGM's own pages only (#374): middleware
+accepts it when the browser sends `Sec-Fetch-Site: same-origin` or `none`,
+or, without `Sec-Fetch-Site`, no `Origin` or the request's own or
+`MGM_APP_URL`'s, and answers any other `403 cross_site_request` before the
+route runs, signed in or not (`ownPagesOnlyRefusal` in
+`src/lib/security/cross-site.ts`). A bearer request is decided above and
+is not held to it. The routes a server calls with an authentication of
+its own, the Pesapal IPN and the payments worker, are listed with their
+reasons in `OWN_PAGES_EXEMPT_WRITES` there; a new webhook or worker route
+goes there too. `cross-site-writes.test.ts`
+(`src/lib/security/__tests__`) fails for a write handler under
+`src/app/api` that is neither held to the check nor listed, and the
+OpenAPI document names the code at `403` on every write it describes.
 
 On the route side, `createClient` (`@/lib/supabase/server`) asks
 `bearerClientFor` (`src/lib/runtime/request-session.ts`) first. With the
@@ -345,32 +437,57 @@ write the service role makes for the person passes
 client"). The GUI host's routes open their request
 with `openHostRequest` (`src/lib/gui/host/server/http.ts`), which puts it
 on the host context (`HostContext.caller`) and refuses an agent client
-(`403 gui_agent_refused`) on every route but the two that opt in. There an
+(`403 gui_agent_refused`) on every route but the four that opt in. There an
 agent client gets less (`src/lib/gui/host/server/agent.ts`):
 
-- the catalog gives it an organization's catalog only: any `entity=` is
-  refused, so no tenant, bill, payment, tenant access or person (`org.user`)
-  reaches it by id, and no action's `available()` is asked;
-- the view route gives it only an organization's view marked
-  `agent: "read"`, and answers any other view, tenant views included, as a
-  page that does not exist, before any read;
-- `prepareAction` refuses it, whatever route calls it;
-- each step first asks the assistant plugin's gate for the organization as
-  a write (ADR-007 decision 5, `assistantGate`). No `assistant` plugin is
-  bundled yet, so every agent step is refused (`409 assistant_disabled`);
-  `agent.test.ts` fails when one is bundled, so that what a marked view
-  gives an agent beyond its model (its actions, attached and embedded
-  views) is settled first.
+- **The assistant gate.** Each step about one organization first asks the
+  assistant plugin's gate for it, as a write (ADR-007 decision 5,
+  `assistantGate`), before any other gate, `available()`, loader or
+  watcher. The assistant plugin (`assistant`, RFC #259 D1) is non-core and
+  off until an organization's manager turns it on, so the step is refused
+  with `409 assistant_disabled` there. The switch holds at MGM's routes and
+  the bridge, not at the database: an agent token reads through the
+  database API what `mgm_agent` is granted, whatever the switch says. An
+  installation that wants no assistant at all removes the agent client from
+  `mgm_clients`.
+- The catalog gives it an organization's catalog only. It must name the
+  organization with `org` (`400` without it, so its first organization is
+  never chosen for it), and any `entity=` is refused, so no tenant, bill, payment, tenant access or person (`org.user`)
+  reaches it by id, and no action's `available()` is asked.
+- The view route and the signals route answer it only through the
+  assistant read interface (`agent-read.ts`, then `readForAssistant`, see
+  "Assistant reads" below). It must name the organization with `org`. It
+  gets an `AssistantView` or `AssistantSignals`, never the page's model:
+  only views and watchers listed on `ASSISTANT_READS` with `agentClient`,
+  with attached and embedded views it may not read withheld with a note,
+  each entry's withheld fields and links applied, and a model with a
+  tenant, billing-period or payment reference refused. `dispatchView`
+  refuses an agent client any view asked for outside that interface.
+- The agent listing, `GET /api/gui/agent/places` (`agent-places.ts`, only
+  for agent clients, `403 gui_agent_only` for anyone else), lists the
+  person's organizations where the assistant plugin is on. Each comes with
+  its communities, microgrids and edges by id and name, and the views (id
+  and path pattern) and watchers it may read there. An organization where
+  the assistant is off is left out. It carries no email, no user id and no
+  signal.
+- `prepareAction` refuses it, whatever route calls it.
 
-The host's own reads on these two routes run on the agent's client, whose
+The host's own reads on these routes run on the agent's client, whose
 token reaches the database as `mgm_agent` (`20261126160000`, CLAUDE.md):
 the person's role rows and the ids and names of their organizations, which
-the catalog and every organization view read before they ask the
-assistant's gate. The rows the host reads for a view's path (a
-community's, a microgrid's, an edge's, in `resolveSegments`) are not
-granted yet; they come with the first marked view whose path names one.
-`bearer-session.db.test.ts` sends a real agent token to the catalog and
-expects `409 assistant_disabled`.
+every agent step reads before it asks the assistant's gate, and, since
+`20261129100000`, the ids, names and parent ids of their communities,
+microgrids and edges in the organizations where the assistant plugin is
+on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
+each of the three tables asks the plugin for the row's organization, so a
+direct database read with the token finds no place where it is off. Other
+columns of those tables stay closed. A view's loader or a watcher reads under the role only
+what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
+the pull request that makes that true, with its grants and an agent-token
+test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
+connection watcher read columns the role is not granted.
+`bearer-session.db.test.ts` sends a real agent token to the catalog, the
+view route and the agent listing.
 
 A view whose `cost` is `vendor` calls an outside system on every load, so
 the host counts a client's loads of one again, per person and client, at a
@@ -494,6 +611,15 @@ parameters below, and any other key is a 400.
   each filled and asked its own `available()`. A person who reaches no
   organization but holds a unit, or whose rows are all tenant rows, gets no
   actions, since every action is a staff route.
+- `GET /api/gui/catalog?scope=installation` answers the installation's
+  catalog, with `scope: "installation"` and `org` null, to a super admin
+  only (#324). Every other answer has `scope: "organization"`. It lists the
+  actions that declare `installation`: those no organization holds, such
+  as `org.create-organization`, and those the installation also holds,
+  such as the actions on people. Anyone else with a staff role gets a 403
+  `gui_no_access`, a tenant-only person a 404, and an agent client a 403
+  `gui_agent_refused`. An organization's catalog leaves out the actions
+  no organization holds. Each entry carries its action's `installation`.
 
 An entry's `confirm` is the level of the step the GUI host shows before it
 sends, and the host sends the confirmation that step asks for. The route
@@ -509,7 +635,21 @@ confirmation with another name, or none typed, answers 428
 page and the tenants list send the name their dialogs ask for; no page
 deletes a microgrid, which only the GUI host's typed step does. Community management's access removal is a
 ceremony with nothing to tick or type, so its route has nothing in it to
-check.
+check. Billing's grid tariff delete
+(`DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]`) asks for the
+version's start date (`gridTariffLabel`) and answers 428
+`grid_tariff_delete_confirmation_required` or
+`grid_tariff_delete_name_mismatch`. The Rates page sends the date its
+dialog asks for.
+
+Metering's edge delete (`DELETE /api/edges/[id]`) does the same: a request
+with no body, an empty one or a body with no confirmation answers 428
+`metering_edge_confirmation_required`, and another name answers 428
+`metering_edge_name_mismatch`, so a client that reads `confirm: "typed"` from
+the catalog cannot delete an edge with a bare `DELETE`. The route reads an
+empty body as `{}` for that, and the edge has nothing to tick, so the typed
+name is the whole confirmation. The Edges page's delete dialog
+(`DeleteEntityButton`) sends it.
 
 The organization directory's three typed deletes work the same way.
 `DELETE /api/organizations/[id]` asks for the organization's name (428
@@ -573,7 +713,8 @@ The described API's error codes are listed in one place,
 statuses it comes with: the host's `gui_` codes, the catalog's reasons
 among them; the gate's two refusals, `<plugin>_disabled` (409) and
 `<plugin>_gate_unavailable` (503); `invalid_body` (400), which
-`parseJsonBody` answers on every action route; and each code an action
+`parseJsonBody` answers on every action route but one that takes a file,
+which reads form data instead (ADR-006 decision 12); and each code an action
 lists in `prepareAgainOn` (409), its route's own, on which the host
 prepares the action again (`PREPARE_AGAIN`). An action route's other codes
 are its own too and are not listed yet, since no field of an action names
@@ -644,7 +785,9 @@ What a contribution names is checked in CI by
 `src/lib/gui/__tests__/gui-surface.test.ts`, against the snapshot of the root
 it boots: each action's route file, method, gate and release, and that the
 route parses its body with the action's own `input` from the plugin's
-`schemas.ts`; each view's examples, declared names and links; each watcher's
+`schemas.ts`, or, for an action that takes a file, reads
+`request.formData()` and gets its declared field (ADR-006 decision 12);
+each view's examples, declared names and links; each watcher's
 examples' links. It also reads
 every module a contributing plugin's surface module loads, and refuses any
 capability method outside its `LOADER_READS`, so a new contributing plugin
@@ -659,7 +802,20 @@ replace its generic 400 for each issue the route answered itself.
 Community management's routes do (the `*_REFUSALS` in
 `src/lib/community-management/schemas.ts`, which its `schemas.test.ts`
 holds to the capability's own answers); a new route answers the generic
-400. A path segment that names a plugin's own entity
+400. Every refusal of those routes, and of the access routes beside them,
+carries a `code` of the plugin's (`community_…`, `microgrid_…`, `tenant_…`)
+next to its unchanged status and text, so a client has something stable to
+branch on: the same condition has the same code whether the route or the
+capability finds it (`community_forbidden` for access denied,
+`tenant_not_found`, `microgrid_invalid_community`). Four codes of the
+access routes written before that rule (`forbidden`, `rate_limited`,
+`already_has_access`, `access_not_found`) stay as they are.
+`route-codes.test.ts` in that plugin reads each route file of its actions
+and fails for a refusal written without a code or with one outside the
+namespace; a route it cannot read (one built in an imported function) is
+not seen by it.
+
+A path segment that names a plugin's own entity
 kind resolves through the `organizationOf` the plugin contributes.
 Community management's `community.tenant-access`, a tenant's access to its
 unit, is the first: an org manager cannot read the role row it names, so
@@ -668,11 +824,31 @@ it resolves only beside the tenant whose access list holds it
 The organization directory's `org.user`, a person by account id, resolves
 through `fn_list_visible_users` with the caller's own client, the list the
 Users page shows. It resolves to the organization of the person's
-organization manager row (`userOrganization`). A person the caller cannot
-see, a person whose rows are all tenant rows, a super admin and an account
-with no role row all resolve to nothing, so the host answers 404 for them.
-The user actions therefore do not reach super admins through the host; the
-Users page still does.
+organization manager row (`userOrganization`). For a super admin caller
+only, a super admin and an account with no role row resolve to the
+installation scope instead (`userInInstallation`, the kind's
+`heldByInstallation`), so the user actions reach them through the host as
+they do on the Users page. A person the caller cannot see and a person
+whose rows are all tenant rows resolve to nothing, so the host answers 404
+for them. It also answers 404 to anyone but a super admin who names a
+person no organization holds.
+Billing's `billing.grid-tariff`, a grid tariff version by id, resolves
+through `grid_tariffs`, then `microgrids`, then `communities`, with the
+caller's own client (`gridTariffOrganization`). A version the caller cannot
+see, or an id that is not a UUID, resolves to nothing, so the host answers
+404.
+
+The installation scope is where the host prepares an action no
+organization holds (#324, ADR-006 decision 13). An action declares
+`installation: "only"` when no organization ever holds it, and
+`installation: "also"` when its bound entities may resolve there.
+`prepareAction` and the catalog offer that scope to super admins only
+(`rolesIncludeSuperAdmin`), ask no plugin gate in it, and give the
+action's `available()` and `prepare` an `InstallationRequest`
+(`installationActionRequest`). Only a core plugin's action may declare
+`installation`, since the gate needs an organization; the registration
+check refuses it elsewhere. No view offers an action no organization
+holds.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler
@@ -683,8 +859,12 @@ it; it writes nothing, since a `POST` that only reads, such as the OpenEMS
 connection test, is not an action; or it must refuse every caller but the
 person's own cookie session on one of MGM's pages, as the consent page's
 `POST /api/auth/oauth/approvals` does, while an action is offered to any
-signed-in caller, a client's bearer token included), or as not yet
-described, with the issue in `DESCRIBING_ISSUES` that will describe it.
+signed-in caller, a client's bearer token included); as a deployment tool,
+sent only by an account the deployment's own settings name and never by a
+role an organization grants, as `POST /api/billing-review/preview` is (the
+catalog does not offer one); or as not yet described, with the issue in
+`DESCRIBING_ISSUES` that will describe it. A permanent or deployment-tool
+entry says what would make it wrong ("Wrong once …").
 Unlike the gate rule (§ "The gate"), it covers core plugins. It finds
 handlers with the TypeScript AST and checks that the gate rule's handler
 finder sees each of them.
@@ -810,20 +990,20 @@ ADR-007 decisions 6 to 8) is the in-process read interface for an assistant in
 the operator's own session. It is a function on a `HostContext`, not a route or
 a Cordis service, and it opens no scope and never uses the service role.
 
-It is not the only way a marked view reaches a model once agent clients exist
-(#328, #329): `GET /api/gui/view` serves an agent caller any view marked
-`agent: "read"` through `dispatchView`, after the assistant plugin's gate, with
-no `admit` check and without a list entry's `withhold` or `links`, which
-`readForAssistant` applies. While no assistant plugin is bundled that gate
-refuses every agent step, so nothing is reachable; the pull request that
-bundles it must apply the entries on that path too, or serve marked views only
-through this interface (`agent.test.ts` pins it). If an agent route is ever
-added to a view's loader without the gate, revisit this.
+It is also how an agent client reads views and signals (RFC #259 D1):
+`GET /api/gui/view` and `GET /api/gui/signals` call it for one, after the
+assistant plugin's gate (`agent-read.ts`), and `dispatchView` refuses an agent
+client any view asked for without `admit`. For an agent client, only entries
+that set `agentClient` are listed. If an agent route is ever added that reads
+a view or watcher another way, revisit this.
 
 - A view is read by its page href through `dispatchView`, only when it is
   marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`
   and about an organization (no `scope`, or `scope: "organization"`).
-  Anything else is refused as `assistant_not_listed` before its loader runs.
+  Anything else is refused before its loader runs: as `assistant_not_listed`
+  in the person's own session, and for an agent client as `gui_not_found`,
+  the answer a path that names no view gets, so asking does not tell it
+  which paths name a view it may not read.
   `dispatchView`'s optional `admit` refuses it again, and turns a feed's
   embed of such a view into a fixed "Withheld from the assistant" value
   without loading it. Left out, `admit` admits every view, so pages are
@@ -868,8 +1048,8 @@ added to a view's loader without the gate, revisit this.
   loader runs (signals, before any watcher runs); an `org` that is not an
   organization id, as `gui_bad_request` (400).
 - The caller asks the assistant plugin's gate with `access: "write"`, for
-  the organization it passes as `org`, first (ADR-007 decision 5). Nothing
-  calls `readForAssistant` yet: rule 13 of
+  the organization it passes as `org`, first (ADR-007 decision 5). Its one
+  caller today is `agent-read.ts`: rule 13 of
   `gui-boundary.test.ts` lets only the files in its `ASSISTANT_READERS`
   import it, and keeps `dispatchView` and the signal collectors inside the
   host and its pages. The action catalog is not part of it.
@@ -886,7 +1066,8 @@ generated from the runtime root's surface snapshot by `openApiDocument`
   included), required unless the route reads an empty body as `{}`
   (`EMPTY_BODY_ROUTES`); the codes it refuses with, `invalid_body`, the gate's two
   unless its actions declare `whilePluginOff`, and its `prepareAgainOn`
-  codes; and under `x-mgm-actions` each action as the catalog describes it
+  codes. An action that takes a file has a `multipart/form-data` body
+  from `fileBody` instead, and no `invalid_body` (ADR-006 decision 12); and under `x-mgm-actions` each action as the catalog describes it
   (`describeAction`), so the two cannot disagree. Each of its refusal
   responses says its list is partial (`x-mgm-codes-complete: false`), and
   its 401 is middleware's or the route's own, for a session Supabase Auth
@@ -942,11 +1123,12 @@ composer's check, not the gate's.
 
 A missing `mgm_plugins` row means enabled, so existing organizations need no
 backfill, except for a plugin the catalog marks `defaultEnabled: false`, as
-it marks the tenant app and the operations plugin: that plugin is off for an
-organization until an operator turns it on there, so no organization's
-tenants get an app nobody switched on (RFC mgm#197 § 3), and no
+it marks the tenant app, the operations plugin and the assistant: that
+plugin is off for an organization until an operator turns it on there, so no
+organization's tenants get an app nobody switched on (RFC mgm#197 § 3), no
 organization's investigations share the installation-wide evidence budget
-without opting in (#133). `mgm_plugin_enabled_for_org` names those
+without opting in (#133), and no organization's data goes to an assistant's
+model provider without its choice (ADR-007 decision 5). `mgm_plugin_enabled_for_org` names those
 plugins in SQL, while Settings → Plugins reads `defaultEnabled`
 (`resolvePluginStatuses`, and `validatePluginToggle` for a plugin's
 dependents). `src/lib/plugins/__tests__/default-off-plugins.test.ts` reads
@@ -1034,9 +1216,13 @@ when it cannot read the state, as `isPluginEnabledForOrg` does; a repository
 that reads a failure as `false` answers `409` instead.
 
 The payments composers do not count as gating. Their write routes (the
-stable link, refresh, reconcile, the IPN webhook and the notification worker)
-reach capability methods that only read or keep running while Payments is
-off. So each is listed in `UNGATED_WRITES`
+stable link, refresh, reconcile, the IPN webhook, the notification worker,
+merchant setup and the community override) reach capability methods that
+only read or keep running while Payments is off. Merchant setup
+(`saveMerchantAccount`) and the community override (`setCommunityOverride`)
+are configuration, which `docs/payments-rollout.md` does before Payments is
+turned on. Setup tests candidate credentials through the provider registry's
+`testConfiguration`, never a checkout. So each is listed in `UNGATED_WRITES`
 (`src/lib/runtime/__tests__/route-rules.ts`) as a `PaymentExemption` naming
 the one method it reaches. route-surface reads the whole route file, not
 only the handler, since helpers, code that runs when the module loads and
@@ -1055,8 +1241,10 @@ import name or module path. A new payments write route fails the build until
 it calls `checkGate`/`gateRoute` itself or carries a `PaymentExemption`.
 For the same reason the GUI host keeps `payments.refresh-attempt`,
 `payments.record-adjustment` and `payments.accept-receipts`, whose routes are
-the refresh and reconcile exemptions, enabled and preparable while Payments
-is off, and still lists the period review's Payments tab
+the refresh and reconcile exemptions, and `payments.save-merchant-account`,
+`payments.set-community-account` and `payments.clear-community-account`,
+whose routes are the merchant setup and override exemptions, enabled and
+preparable while Payments is off, and still lists the period review's Payments tab
 (`payments.bill-attempts`), through the `whilePluginOff` fields described
 under "GUI surface".
 
@@ -1074,9 +1262,10 @@ table, calls a database function, invokes an Edge Function, makes a Supabase
 Auth call other than a read, reaches `fetch`, or imports a package outside
 the allowlist `ROUTE_PACKAGES`. A write counts however its `from` or `rpc` is
 spelled, with element access or through `.call`, `.apply` or `.bind`. Each
-exception states why it is allowed while Payments is off: merchant setup,
-community overrides, manual payment recording under Billing, the webhook's
-and worker's notification queue, and each allowed package. If either test is
+exception states why it is allowed while Payments is off: manual payment
+recording under Billing, the webhook's and worker's notification queue, and
+each allowed package. Merchant setup and community overrides need none: they
+write through the capability. If either test is
 dropped, the payment exemptions lose their footing, and the payments write
 routes must gate themselves with `checkGate`/`gateRoute`.
 
@@ -1104,9 +1293,17 @@ or that entry goes, revisit this.
 
 Each plugin in `src/lib/plugins/bundled.ts` lists the signed-in pages it owns
 in `pages`. A page is its path as spelled under `src/app`, with route-group
-folders left out, and the entity kind (one of `CORE_ENTITY_KINDS`) of each
-bracketed segment: `/microgrids/[id]/billing/[periodId]` is a microgrid and a
-billing period. A page carries `servedBy: "view"` once a contributed GUI view
+folders left out, and the entity kind of each bracketed segment, one of
+`CORE_ENTITY_KINDS` or the owning plugin's own: `/microgrids/[id]/billing/[periodId]`
+is a microgrid and a billing period, and
+`/microgrids/[id]/investigations/[operationId]` is a microgrid and an
+`operations.operation`. A plugin's own kind is namespaced by its alias, is
+declared in the plugin's contribution (`entities`, with the `organizationOf`
+that resolves it to an organization through the caller's own client) and may
+be named only by that plugin's pages (`OWN_KINDS` in
+`catalog-pages.test.ts`); today that is the operations plugin's alone (ADR-007
+decision 9). A second plugin wanting a kind of its own adds it there, in a
+code-owned change. A page carries `servedBy: "view"` once a contributed GUI view
 serves it instead of a `page.tsx`. A page that switches to a view deletes its
 `page.tsx` in the same commit (`catalog-pages.test.ts` fails otherwise), and
 the host's catch-all (`src/app/(gui)/[[...path]]/page.tsx`) then serves it

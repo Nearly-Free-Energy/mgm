@@ -53,6 +53,13 @@ export interface Case {
   params: Readonly<Record<string, string>>;
   /** The body, built once just before the first send and sent unchanged both times. */
   body: (caller: TestUser) => unknown;
+  /**
+   * For an action that declares a file (ADR-006 decision 12): the file,
+   * built once and sent both times as multipart/form-data in the declared
+   * field, alone, as the host's invoke sends it; the body is then only
+   * checked against the action's input, not sent.
+   */
+  file?: () => File;
   /** The status the first send answers; it must also change the snapshot, beyond the columns in `ignore`. */
   first: number;
   /** Fields the first send's JSON answer must hold, for a case whose first answer says more than its status. */
@@ -108,21 +115,33 @@ export function fillPath(path: string, params: Readonly<Record<string, string>>)
   });
 }
 
-/** Sends `body` to the action's route as Next.js would route it, and reads the answer. */
+/**
+ * Sends `body` to the action's route as Next.js would route it, and reads the
+ * answer. An action that declares a file is sent `file` alone, as
+ * multipart/form-data in its declared field.
+ */
 export async function send(
   handler: Handler,
-  def: Pick<ActionDef, "method" | "path">,
+  def: Pick<ActionDef, "method" | "path" | "file">,
   params: Readonly<Record<string, string>>,
   body: unknown,
+  file?: File,
 ): Promise<{ status: number; text: string }> {
-  const res = await handler(
-    new NextRequest(`http://localhost${fillPath(def.path, params)}`, {
+  const url = `http://localhost${fillPath(def.path, params)}`;
+  let request: NextRequest;
+  if (def.file) {
+    if (!file) throw new Error(`[repeat] ${def.path} takes a file, and the case gives none`);
+    const form = new FormData();
+    form.append(def.file.field, file);
+    request = new NextRequest(url, { method: def.method, headers: { "accept-language": "en" }, body: form });
+  } else {
+    request = new NextRequest(url, {
       method: def.method,
       headers: { "content-type": "application/json", "accept-language": "en" },
       body: JSON.stringify(body),
-    }),
-    { params: Promise.resolve({ ...params }) as Promise<never> },
-  );
+    });
+  }
+  const res = await handler(request, { params: Promise.resolve({ ...params }) as Promise<never> });
   return { status: res.status, text: await res.text() };
 }
 
@@ -152,9 +171,17 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   payment_attempts: ["id"],
   payment_receipts: ["id"],
   payment_notifications: ["id"],
+  payment_merchant_accounts: ["id"],
+  payment_merchant_versions: ["account_id", "version"],
+  community_payment_overrides: ["id"],
   edges: ["id"],
   devices: ["id"],
   meter_readings: ["id"],
+  operations: ["id"],
+  operation_evidence: ["id"],
+  // Not a table: the objects of the invoice-logos bucket under each
+  // community's folder, read through the Storage API (logoObjects).
+  "storage.invoice-logos": ["name"],
 };
 
 /**
@@ -170,17 +197,25 @@ const COLUMNS: Readonly<Record<string, string>> = { microgrids: MICROGRID_PUBLIC
  * (the start of its SHA-256), so a send that rewrites one still changes the
  * snapshot and a failing case's diff prints no secret. Today those are
  * communities.payment_provider_secret_encrypted, the retired community-level
- * Pesapal secret, and organization_email_senders.password_encrypted, the
- * organization's mail server password; no other table read here stores
- * one. If a table read here gains a secret column, add it.
+ * Pesapal secret, organization_email_senders.password_encrypted, the
+ * organization's mail server password, payment_merchant_accounts.secret_encrypted,
+ * a merchant account's Pesapal secret, and payment_merchant_versions.configuration,
+ * each saved version of an account, secret included (fn_payment_snapshot_account
+ * stores the whole row); no other table read here stores one. If a table
+ * read here gains a secret column, add it.
  */
 const SECRETS: Readonly<Record<string, readonly string[]>> = {
   communities: ["payment_provider_secret_encrypted"],
   organization_email_senders: ["password_encrypted"],
+  payment_merchant_accounts: ["secret_encrypted"],
+  payment_merchant_versions: ["configuration"],
 };
 
+/** A JSON value (a version's configuration) is fingerprinted whole, as its JSON text. */
 const fingerprint = (value: unknown) =>
-  value === null || value === undefined ? value : `sha256:${createHash("sha256").update(String(value)).digest("hex").slice(0, 16)}`;
+  value === null || value === undefined
+    ? value
+    : `sha256:${createHash("sha256").update(typeof value === "object" ? JSON.stringify(value) : String(value)).digest("hex").slice(0, 16)}`;
 
 async function rows(
   svc: SupabaseClient,
@@ -204,13 +239,16 @@ async function rows(
 
 /**
  * Every row of the organizations' in each table an organization directory,
- * community management, billing, payments or metering write route reaches,
+ * community management, billing, payments, metering or operations write route reaches,
  * read with the service role: the organizations themselves, their plugin
  * states and plugin audit log, their mail senders, their communities,
  * microgrids, tenants, edges and devices, the meter links of their tenants
  * and of their devices, the role rows scoped to them or to their tenants, the
- * profiles of the people holding those rows, their devices' readings, and
- * their billing and payments rows. A new "safe" action whose route writes
+ * profiles of the people holding those rows, their devices' readings,
+ * their billing and payments rows, merchant accounts, their saved versions
+ * and the communities' choices of account included, their communities'
+ * stored invoice logos, and their microgrids' investigations and the
+ * evidence they hold. A new "safe" action whose route writes
  * another table adds that table here, or the test cannot see its writes.
  */
 export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
@@ -243,11 +281,45 @@ export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
   out.billing_line_items = await rows(svc, "billing_line_items", [["billing_period_id", periods]]);
   out.billing_audit_log = await rows(svc, "billing_audit_log", [["billing_period_id", periods], ["org_id", orgIds]]);
   out.payment_events = await rows(svc, "payment_events", [["line_item_id", ids(out.billing_line_items)]]);
-  for (const table of ["payment_attempts", "payment_receipts", "payment_notifications"]) {
+  for (const table of [
+    "payment_attempts",
+    "payment_receipts",
+    "payment_notifications",
+    "payment_merchant_accounts",
+    "payment_merchant_versions",
+    "community_payment_overrides",
+  ]) {
     out[table] = await rows(svc, table, [["org_id", orgIds]]);
   }
   out.meter_readings = await rows(svc, "meter_readings", [["device_id", ids(out.devices)]]);
+  // The investigations of the microgrids, and what they captured: the
+  // operations plugin's routes write them, and only through database
+  // functions (the service role holds no write on either table).
+  out.operations = await rows(svc, "operations", [["microgrid_id", mg]]);
+  out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
+  out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
   return out;
+}
+
+/**
+ * The invoice-logos bucket's objects in each community's folder, where the
+ * invoice logo upload stores them (POST /api/communities/[id]/invoice-logo):
+ * each object's full name, id, times, size and ETag, so a second upload that
+ * stored or rewrote an object changes the snapshot. last_accessed_at is left
+ * out, since reading an object moves it. If the route comes to store
+ * anywhere else, read that too.
+ */
+async function logoObjects(svc: SupabaseClient, communityIds: readonly string[]): Promise<Row[]> {
+  const out: Row[] = [];
+  for (const community of communityIds) {
+    const { data, error } = await svc.storage.from("invoice-logos").list(community, { limit: 1000 });
+    if (error) throw new Error(`[repeat] invoice-logos ${community}: ${error.message}`);
+    for (const o of data ?? []) {
+      const meta = (o.metadata ?? {}) as Record<string, unknown>;
+      out.push({ name: `${community}/${o.name}`, id: o.id, created_at: o.created_at, updated_at: o.updated_at, size: meta.size, eTag: meta.eTag });
+    }
+  }
+  return out.sort((a, b) => (String(a.name) < String(b.name) ? -1 : 1));
 }
 
 /** Whether `row` of `table` is the one `key` names by its table's whole primary key. */

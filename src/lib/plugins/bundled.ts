@@ -4,9 +4,9 @@
  * Client-safe: no server imports. Server routes and UI share these definitions
  * so Settings, navigation, and mutation gates cannot drift from each other.
  * Database state lives in `mgm_plugins`. A missing row means the plugin's
- * `defaultEnabled`, which is "enabled" for every plugin but the tenant app
- * and the operations plugin, so existing deployments keep working without a
- * backfill.
+ * `defaultEnabled`, which is "enabled" for every plugin but the tenant app,
+ * the operations plugin and the assistant, so existing deployments keep
+ * working without a backfill.
  */
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_NAME =
@@ -19,6 +19,7 @@ export const PAYMENTS_PLUGIN_NAME = "payments" as const;
 export const PESAPAL_PLUGIN_NAME = "pesapal" as const;
 export const TENANT_APP_PLUGIN_NAME = "tenant-app" as const;
 export const OPERATIONS_PLUGIN_NAME = "operations" as const;
+export const ASSISTANT_PLUGIN_NAME = "assistant" as const;
 
 export type MgmPluginName =
   | typeof ORGANIZATION_DIRECTORY_PLUGIN_NAME
@@ -28,7 +29,8 @@ export type MgmPluginName =
   | typeof PAYMENTS_PLUGIN_NAME
   | typeof PESAPAL_PLUGIN_NAME
   | typeof TENANT_APP_PLUGIN_NAME
-  | typeof OPERATIONS_PLUGIN_NAME;
+  | typeof OPERATIONS_PLUGIN_NAME
+  | typeof ASSISTANT_PLUGIN_NAME;
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_VERSION = "0.1.0";
 export const COMMUNITY_MANAGEMENT_PLUGIN_VERSION = "0.1.0";
@@ -38,6 +40,7 @@ export const PAYMENTS_PLUGIN_VERSION = "0.1.0";
 export const PESAPAL_PLUGIN_VERSION = "0.1.0";
 export const TENANT_APP_PLUGIN_VERSION = "0.1.0";
 export const OPERATIONS_PLUGIN_VERSION = "0.1.0";
+export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
 
 /**
  * The kinds of core record whose owning organization MGM can resolve. Kept
@@ -61,12 +64,38 @@ export const CORE_ENTITY_KINDS = [
 
 export type CoreEntityKind = (typeof CORE_ENTITY_KINDS)[number];
 
+/**
+ * The entity kind the operations plugin declares: one investigation, by its
+ * id (#133 A2-13, ADR-007 decision 9). It is a plugin's own kind, not a core
+ * one, so a record outside the plugin gate's resolver: the host resolves it
+ * through the `organizationOf` the plugin contributes (surface `entities`).
+ * Written here, in a file with no imports, because the catalog's pages name
+ * it and the surface module that contributes it is server-only.
+ */
+export const OPERATION_ENTITY_KIND = "operations.operation" as const;
+
+/**
+ * A plugin's own entity kind, namespaced by its alias ("operations.operation").
+ * A catalog page may name one only when its owner's alias is the namespace
+ * (catalog-pages.test.ts), and only a plugin that declares it in its
+ * contribution's `entities` resolves a segment of it (contribution-schema.ts
+ * accepts a kind a plugin declares nowhere but its own alias).
+ */
+export type PluginEntityKind = `${string}.${string}`;
+
+/** What a catalog page's bracketed segment may be: a core kind or its plugin's own. */
+export type CatalogEntityKind = CoreEntityKind | PluginEntityKind;
+
 /** A signed-in page a plugin owns, with the entity kind of each segment. */
 export interface CatalogPage {
   /** The route as spelled under src/app, with route-group folders left out. */
   path: string;
-  /** The kind of every bracketed segment, keyed by its name, in path order. */
-  params: Readonly<Record<string, CoreEntityKind>>;
+  /**
+   * The kind of every bracketed segment, keyed by its name, in path order. A
+   * kind that is not a core one is the owning plugin's own (its alias is its
+   * prefix), declared in that plugin's surface `entities`.
+   */
+  params: Readonly<Record<string, CatalogEntityKind>>;
   /**
    * "view" when a contributed GUI view serves the path and no page.tsx
    * exists; absent when a page.tsx serves it. catalog-pages.test.ts checks
@@ -94,7 +123,8 @@ export interface BundledPlugin {
    * Whether the plugin is on for an organization that has no `mgm_plugins`
    * row for it. Absent means true. `false` makes the plugin off until an
    * operator turns it on for each organization (the tenant app, RFC
-   * mgm#197 § 3, and the operations plugin, #133). The database answers the
+   * mgm#197 § 3, the operations plugin, #133, and the assistant, ADR-007
+   * decision 5). The database answers the
    * same question in `mgm_plugin_enabled_for_org`, which lists these plugins
    * by name; the gate, the GUI host and the composers read plugin state
    * there, Settings → Plugins reads it here (resolvePluginStatuses). If a
@@ -318,6 +348,13 @@ export const BILLING_PLUGIN: BundledPlugin = {
     },
     { path: "/microgrids/[id]/setup/rates", params: { id: "microgrid" } },
     { path: "/communities/[id]/invoice", params: { id: "community" } },
+    // A community's stored invoice settings, with the save prefilled from
+    // them, as the billing.invoice-settings view (#310).
+    {
+      path: "/communities/[id]/invoice/settings",
+      params: { id: "community" },
+      servedBy: "view",
+    },
     // The savings under the Operations day, as the billing.savings view.
     {
       path: "/microgrids/[id]/operations/savings",
@@ -452,7 +489,7 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   version: OPERATIONS_PLUGIN_VERSION,
   displayName: "Investigations",
   description:
-    "Investigations of a site's day. Nothing uses this plugin yet; it is off until an organization manager turns it on.",
+    "Investigations of a site's day: read a finished day from the metering source, keep what was read, and answer from it with citations. Off until an organization manager turns it on; stored investigations stay readable while it is off.",
   // Community management only, not metering: an investigation of a site
   // whose organization has metering off records metering's refusal as
   // evidence (docs/investigation-cases.md, case C14), and
@@ -469,12 +506,55 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   // at its default.
   defaultEnabled: false,
   provides: ["investigations"],
-  // Its tables arrive with migration 20261126190000 (#133 A2-8); its
-  // composer, routes and views arrive with their first consumer (ADR-007
-  // decision 2).
+  // Its tables arrive with migration 20261126190000 (#133 A2-8) and its
+  // composers, composeOperations and composeOperationsReader
+  // (src/lib/operations/compose.ts), with A2-11 and A2-13. Its two write
+  // routes, start and cancel (POST, under this prefix), are the actions of
+  // its views (src/lib/operations/surface.ts).
+  routes: ["/api/microgrids/[id]/investigations"],
+  // Both pages are served by a view. The second's `operationId` is the
+  // plugin's own kind, resolved through the `organizationOf` it contributes
+  // (ADR-007 decision 9; docs/cordis-runtime.md § "Catalog pages").
+  pages: [
+    // The microgrid's investigations, newest first, as the operations.investigations view.
+    { path: "/microgrids/[id]/investigations", params: { id: "microgrid" }, servedBy: "view" },
+    // One stored investigation, as the operations.investigation view.
+    {
+      path: "/microgrids/[id]/investigations/[operationId]",
+      params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
+      servedBy: "view",
+    },
+  ],
+  tables: ["operations", "operation_evidence"],
+};
+
+export const ASSISTANT_PLUGIN: BundledPlugin = {
+  name: ASSISTANT_PLUGIN_NAME,
+  // Its gate code is assistant_disabled. The GUI host asks this gate, as a
+  // write, before every step of an agent client about one organization
+  // (assistantGate in src/lib/gui/host/server/agent.ts, ADR-007 decision 5).
+  alias: "assistant",
+  version: ASSISTANT_PLUGIN_VERSION,
+  displayName: "Assistant",
+  description:
+    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. What it reads goes to that assistant's model provider. Off until an organization manager turns it on.",
+  // None. It reads only through the GUI host, which asks the gate of each
+  // view's and watcher's own plugin as for a page, and no other plugin
+  // depends on it (ADR-007 decision 5). If it comes to read a plugin's
+  // records itself, list that plugin here.
+  dependencies: [],
+  core: false,
+  // Off without a state row: sending an organization's data to a model
+  // provider is that organization's choice (ADR-007 decision 5).
+  defaultEnabled: false,
+  provides: [],
+  // Its route is the GUI host's (GET /api/gui/agent/places, under /api/gui,
+  // which the organization directory owns), and it has no page, view or
+  // table. MGM's own model provider, which ADR-007 decision 5 registers only
+  // when the installation's model credential is set, is not part of it yet.
   routes: [],
   pages: [],
-  tables: ["operations", "operation_evidence"],
+  tables: [],
 };
 
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
@@ -486,6 +566,7 @@ export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   PESAPAL_PLUGIN,
   TENANT_APP_PLUGIN,
   OPERATIONS_PLUGIN,
+  ASSISTANT_PLUGIN,
 ] as const;
 
 /** Whether `plugin` is on for an organization with no `mgm_plugins` row for it. */

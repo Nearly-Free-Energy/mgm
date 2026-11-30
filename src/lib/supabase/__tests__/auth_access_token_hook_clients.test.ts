@@ -267,7 +267,8 @@ async function expectAgentToken(token: string, userId: string) {
   expect(orgs.error).toBeNull();
   expect(orgs.data).toEqual([]); // and so reach no organization
   expect((await db.from("organizations").select("address_city")).error?.code).toBe("42501");
-  expect((await db.from("communities").select("id")).error?.code).toBe("42501");
+  // Its ids and names are granted for the agent listing (20261129100000); the whole row is not.
+  expect((await db.from("communities").select("*")).error?.code).toBe("42501");
   const write = await db.from("user_roles").insert({ user_id: userId, role: "super_admin", scope_type: "org" });
   expect(write.error?.code).toBe("42501");
 }

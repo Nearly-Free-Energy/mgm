@@ -64,20 +64,15 @@ const FORBIDDEN: Record<string, string> = {
   "src/lib/payments/factory.ts": "the legacy provider factory",
 };
 
-const MERCHANT_SETUP =
-  "Merchant setup precedes enabling Payments (docs/payments-rollout.md: configure and test a sandbox merchant, then enable Payments and Pesapal) and creates no checkout; route-surface.test.ts exempts the route for the same reason. Wrong once merchant setup requires Payments to be enabled.";
-
 const MANUAL_RECORDING =
   "Manual payment recording belongs to Billing and stays independent of the Payments plugin (docs/payments-rollout.md: \"Manual payment recording remains independent\"); Billing's gate covers it. Wrong once manual recording moves into Payments.";
 
-/** Entry point → forbidden module → name it may import → why. */
-const ALLOWED_IMPORTS: Record<string, Record<string, Record<string, string>>> = {
-  "src/app/api/organizations/[id]/payment-accounts/route.ts": {
-    "src/lib/payments/infrastructure/merchant-configuration.ts": {
-      testMerchantConfiguration: `Tests merchant credentials and registers the notification URL with the provider. ${MERCHANT_SETUP}`,
-    },
-  },
-};
+/**
+ * Entry point → forbidden module → name it may import → why. Empty: merchant
+ * setup, the last entry, now tests credentials through the capability
+ * (saveMerchantAccount).
+ */
+const ALLOWED_IMPORTS: Record<string, Record<string, Record<string, string>>> = {};
 
 /** Module → table or database function it may write or call → why (checks 3 and 4). */
 const ALLOWED_DIRECT_ACCESS: Record<string, Record<string, string>> = {
@@ -86,14 +81,6 @@ const ALLOWED_DIRECT_ACCESS: Record<string, Record<string, string>> = {
   },
   "src/lib/billing/infrastructure/supabase-repository.ts": {
     fn_apply_payment_event: MANUAL_RECORDING,
-  },
-  "src/app/api/communities/[id]/payment/override/route.ts": {
-    community_payment_overrides:
-      "Chooses which merchant account a community uses and contacts no provider; payment configuration is allowed while Payments is off (route-surface.test.ts exempts the route). Wrong once configuration requires Payments to be enabled.",
-  },
-  "src/app/api/organizations/[id]/payment-accounts/route.ts": {
-    fn_get_payment_merchant_secret: `Re-tests a saved account when no new secret is given. ${MERCHANT_SETUP}`,
-    fn_payment_save_account: `Saves the tested account. ${MERCHANT_SETUP}`,
   },
   "src/app/api/payments/ipn/route.ts": {
     payment_notifications:

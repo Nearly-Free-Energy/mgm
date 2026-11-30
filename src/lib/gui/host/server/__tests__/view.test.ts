@@ -22,7 +22,7 @@ vi.mock("../snapshot", () => ({ surfaceSnapshot: () => surfaceSnapshot() }));
 
 import { MODEL_CAPS } from "../parse";
 import { NOT_LISTED, SYNTHETIC_NOTICE, WITHHELD_EMBED, dispatchView, matchView, shownNotice } from "../view";
-import { ORG_A, ORG_B, contextFor, managerOf, tableClient } from "./host-fakes";
+import { AGENT_CALLER, ORG_A, ORG_B, contextFor, managerOf, tableClient } from "./host-fakes";
 
 const MG = "e7100000-0000-4000-8002-0000000000a1";
 const MG2 = "e7100000-0000-4000-8002-0000000000a2";
@@ -625,6 +625,21 @@ describe("dispatchView with admit", () => {
     const out = await dispatchView(contextFor(roles, newClient), `/microgrids/${MG}/operations`, { admit });
     expect(out).toEqual(NOT_LISTED);
     expect(admit).toHaveBeenCalledWith("metering.site-day");
+    expect(newClient).not.toHaveBeenCalled();
+    expect(checkGate).not.toHaveBeenCalled();
+    expect(loadOf(siteDay)).not.toHaveBeenCalled();
+  });
+
+  // An assistant in the person's own session is told the view is not one it
+  // may read; an agent client gets the answer a path naming no view gets,
+  // so it cannot learn by asking which paths name a view.
+  it("answers an agent client a view it does not admit as a path that names no view, before anything is read", async () => {
+    const admit = vi.fn((id: string) => id !== "metering.site-day");
+    const newClient = vi.fn();
+    const agent = contextFor(roles, newClient, AGENT_CALLER);
+    const out = await dispatchView(agent, `/microgrids/${MG}/operations`, { admit });
+    expect(out).toEqual(await dispatchView(agent, "/nowhere", { admit }));
+    expect(out).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
     expect(newClient).not.toHaveBeenCalled();
     expect(checkGate).not.toHaveBeenCalled();
     expect(loadOf(siteDay)).not.toHaveBeenCalled();

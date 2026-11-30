@@ -19,7 +19,7 @@ import { z } from "zod";
 import { isCalendarDateKey } from "@/lib/timezone/day-key";
 import { validateGridTariffBands } from "./site-savings";
 import type { PaymentStatus } from "@/lib/payments/state";
-import { INVOICE_PREFIX_RE, InvoiceConfigSchema } from "@/lib/invoices/config-schema";
+import { INVOICE_PREFIX_RE, InvoiceConfigSchema, StrictInvoiceConfigSchema } from "@/lib/invoices/config-schema";
 
 const bodyError = (issue: { code: string; keys?: string[] }) =>
   issue.code === "unrecognized_keys"
@@ -81,6 +81,41 @@ export const AddGridTariffBody = z.strictObject(
   { error: bodyError }
 );
 export const ADD_GRID_TARIFF_BODY_VERSION = 1;
+
+const DELETE_GRID_TARIFF_CONFIRMATION = "confirmation needs the version's start date, typed";
+
+/**
+ * DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]. The microgrid and the
+ * version come from the path. `confirmation` is the host's Confirmation
+ * (src/lib/gui/contract.ts) for a typed action: the version's label, its
+ * start date (gridTariffLabel in ./grid-tariff-label.ts). Optional here, as
+ * DeletePeriodBody's is, so a request without one is answered by the route
+ * with 428 and the label to type rather than a 400. No digest:
+ * billing.grid-tariff-delete's prepare returns none. If it ever does, add
+ * `digest` here and bump the version.
+ */
+export const DeleteGridTariffBody = z.strictObject(
+  {
+    confirmation: z
+      .strictObject(
+        {
+          acknowledged: z
+            .array(z.string({ error: DELETE_GRID_TARIFF_CONFIRMATION }).max(64, { error: DELETE_GRID_TARIFF_CONFIRMATION }), {
+              error: DELETE_GRID_TARIFF_CONFIRMATION,
+            })
+            .max(20, { error: DELETE_GRID_TARIFF_CONFIRMATION }),
+          typed: z
+            .string({ error: DELETE_GRID_TARIFF_CONFIRMATION })
+            .max(200, { error: DELETE_GRID_TARIFF_CONFIRMATION })
+            .optional(),
+        },
+        { error: DELETE_GRID_TARIFF_CONFIRMATION }
+      )
+      .optional(),
+  },
+  { error: bodyError }
+);
+export const DELETE_GRID_TARIFF_BODY_VERSION = 1;
 
 const EFFICIENCY = "round_trip_efficiency must be a number greater than 0 and at most 1";
 
@@ -591,6 +626,17 @@ export const GenerateFromMetersBody = z.strictObject({}, { error: bodyError });
 export const GENERATE_FROM_METERS_BODY_VERSION = 1;
 
 /**
+ * POST /api/communities/[id]/invoice-logo, as the billing.upload-invoice-logo
+ * action describes it: no field besides the image, which the route reads
+ * from multipart/form-data (INVOICE_LOGO_FILE in ./invoice-logo.ts) rather
+ * than from a JSON body, so the route has no JSON body to parse with this.
+ * The action's input must still be a strict object (contribution-schema.ts),
+ * and an action that takes a file may have no other field to enter.
+ */
+export const UploadInvoiceLogoBody = z.strictObject({}, { error: bodyError });
+export const UPLOAD_INVOICE_LOGO_BODY_VERSION = 1;
+
+/**
  * POST /api/billing-line-items/[lineItemId]/regenerate. Flat, so the kit
  * form can render it, and an object of fields, so the GUI host can check the
  * period review's prefills against it field by field (cleanPrefill in
@@ -634,11 +680,17 @@ export const REGENERATE_BILL_BODY_VERSION = 2;
  * end_kwh is not below start_kwh. Flat and without an object-level
  * refinement, so the kit renders it and the GUI host can check a prefill
  * (cleanPrefill in src/lib/gui/host/server/merge.ts); if a refinement is
- * added, a prefill is dropped: revisit. No confirmation: a confirm-level
- * action is sent none (sendsConfirmation in
- * src/lib/gui/host/client/invoke.ts), so one is refused as an unknown key;
- * if invoke.ts comes to send a confirmation at confirm level, add it here,
- * or every submit from the GUI is refused.
+ * added, a prefill is dropped: revisit.
+ *
+ * confirmation: billing.bill-from-readings is a ceremony, so the host sends
+ * the acknowledgements ticked (sendsConfirmation in
+ * src/lib/gui/host/client/invoke.ts); its step asks for
+ * FAR_ABOVE_ACKNOWLEDGEMENT when the usage is far above usual, and the route
+ * refuses such usage without it (src/lib/billing/usage-check.ts). Version 2
+ * added it. Version 3 added `digest`, the step's usage digest, which the
+ * route requires with the acknowledgement so it counts only for the
+ * readings it was given for. It takes no typed name: the ceremony asks for
+ * none.
  */
 export const BillFromReadingsBody = z.strictObject(
   {
@@ -650,10 +702,27 @@ export const BillFromReadingsBody = z.strictObject(
       .max(500, { error: "reason must be 500 characters or fewer" })
       .optional()
       .meta({ title: "Reason" }),
+    confirmation: z
+      .strictObject(
+        {
+          digest: z
+            .string({ error: ACKNOWLEDGED_CONFIRMATION_ERROR })
+            .min(1, { error: ACKNOWLEDGED_CONFIRMATION_ERROR })
+            .max(200, { error: ACKNOWLEDGED_CONFIRMATION_ERROR })
+            .optional(),
+          acknowledged: z
+            .array(z.string({ error: ACKNOWLEDGED_CONFIRMATION_ERROR }).max(64, { error: ACKNOWLEDGED_CONFIRMATION_ERROR }), {
+              error: ACKNOWLEDGED_CONFIRMATION_ERROR,
+            })
+            .max(20, { error: ACKNOWLEDGED_CONFIRMATION_ERROR }),
+        },
+        { error: ACKNOWLEDGED_CONFIRMATION_ERROR }
+      )
+      .optional(),
   },
   { error: bodyError }
 );
-export const BILL_FROM_READINGS_BODY_VERSION = 1;
+export const BILL_FROM_READINGS_BODY_VERSION = 3;
 // ── Tariffs and invoice settings ──
 
 const TARIFFS_TIERS = "tiers must be a non-empty array (at least 1 tier required)";
@@ -663,13 +732,17 @@ const TARIFFS_TAX_RATE = "tax_rate must be a number between 0 and 1 (inclusive)"
 const tariffsNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
+/** The keys a tier may have: what TierEditor sends, and TierConfig in @/lib/types/domain. */
+const TARIFFS_TIER_KEYS: ReadonlySet<string> = new Set(["label", "min_kwh", "max_kwh", "rate_per_kwh"]);
+
 /**
- * The first fault in a rate schedule's tiers, or null. The checks and their
- * order are the ones the rate-schedule routes have always made, tier by tier:
+ * The first fault in a rate schedule's tiers, or null. Tier by tier, the
+ * checks the rate-schedule routes have always made, in their order:
  * min_kwh, rate_per_kwh, a number max_kwh on every tier but the last, then
- * contiguity with the tier before. A tier's label, the last tier's max_kwh and
- * any other keys are not checked, and are stored as sent: TierEditor sends
- * back what it loaded, including tiers saved without a label.
+ * contiguity with the tier before. Then, since #310, the tier's other keys:
+ * the last tier's max_kwh is a number or null, a label is text, and no other
+ * key is allowed. A label may be left out: TierEditor sends back tiers saved
+ * without one.
  */
 function tariffsTierFault(tiers: unknown[]): string | null {
   const at = (i: number): Record<string, unknown> => {
@@ -691,26 +764,49 @@ function tariffsTierFault(tiers: unknown[]): string | null {
     if (typeof previousMax === "number" && tier.min_kwh !== previousMax + 1) {
       return `Tier ${i + 1}: min_kwh must be ${previousMax + 1} (contiguous with tier ${i})`;
     }
+    if (tier.max_kwh !== null && !tariffsNumber(tier.max_kwh)) {
+      return `Tier ${i + 1}: max_kwh must be a number, or null on the last tier`;
+    }
+    if (Object.hasOwn(tier, "label") && typeof tier.label !== "string") {
+      return `Tier ${i + 1}: label must be text`;
+    }
+    const unknown = Object.keys(tier).filter((key) => !TARIFFS_TIER_KEYS.has(key));
+    if (unknown.length > 0) return `Tier ${i + 1}: unknown field: ${unknown.join(", ")}`;
   }
   return null;
 }
 
-// A tier is z.unknown() and the whole list is checked by one refine, so that
-// the first fault reported, and its "Tier N:" message, are the ones above;
-// per-tier schemas would report a type fault in a later tier before a
-// contiguity fault in an earlier one.
+/**
+ * One tier, as the JSON Schema describes it. tariffsTierFault has refused
+ * everything this would refuse before the pipe below reaches it, so this
+ * never answers with its own message. If the two disagree, a body passes
+ * the fault check and is refused here with zod's message; keep them in step.
+ */
+const TariffsTier = z.strictObject({
+  label: z.string().optional().meta({ title: "Label" }),
+  min_kwh: z.number().positive().meta({ title: "From (kWh)" }),
+  max_kwh: z.number().nullable().meta({ title: "To (kWh)", description: "null only on the last tier: no upper limit." }),
+  rate_per_kwh: z.number().positive().meta({ title: "Rate per kWh" }),
+});
+
+// The whole list is checked by one transform, so that the first fault
+// reported, and its "Tier N:" message, are the ones above; per-tier schemas
+// would report a type fault in a later tier before a contiguity fault in an
+// earlier one. The transform only reports; the pipe's strict tiers parse
+// after it, and are what the JSON Schema describes, as tariffsInvoiceConfig's
+// pipe below is (a pipe from a transform is described by its output).
 const tariffsScheduleShape = {
   tiers: z
-    .array(z.unknown(), { error: TARIFFS_TIERS })
-    .min(1, { error: TARIFFS_TIERS })
-    .superRefine((tiers, ctx) => {
-      const fault = tariffsTierFault(tiers);
-      if (fault) ctx.addIssue({ code: "custom", message: fault });
+    .transform((tiers: unknown, ctx) => {
+      const fault = !Array.isArray(tiers) || tiers.length === 0 ? TARIFFS_TIERS : tariffsTierFault(tiers);
+      if (fault) ctx.issues.push({ code: "custom", message: fault, input: tiers });
+      return tiers;
     })
+    .pipe(z.array(TariffsTier).min(1))
     .meta({
       title: "Tiers",
       description:
-        "In order, each { label, min_kwh, max_kwh, rate_per_kwh }: min_kwh and rate_per_kwh above 0, each min_kwh one more than the previous max_kwh, and max_kwh null only on the last tier.",
+        "In order, each { label, min_kwh, max_kwh, rate_per_kwh } and no other key, the label optional: min_kwh and rate_per_kwh above 0, each min_kwh one more than the previous max_kwh, and max_kwh null only on the last tier.",
     }),
   service_charge: z
     .number({ error: TARIFFS_SERVICE_CHARGE })
@@ -724,8 +820,9 @@ const tariffsScheduleShape = {
 };
 
 /**
- * POST /api/rate-schedules. Each tier is stored as sent, with whatever keys it
- * has (see tariffsTierFault).
+ * POST /api/rate-schedules. Each tier is { label?, min_kwh, max_kwh,
+ * rate_per_kwh } and nothing else (see tariffsTierFault). Version 2 refused
+ * a tier's other keys, which version 1 stored as sent.
  */
 export const CreateRateScheduleBody = z.strictObject(
   {
@@ -734,42 +831,48 @@ export const CreateRateScheduleBody = z.strictObject(
   },
   { error: bodyError }
 );
-export const CREATE_RATE_SCHEDULE_BODY_VERSION = 1;
+export const CREATE_RATE_SCHEDULE_BODY_VERSION = 2;
 
 /**
  * PUT /api/rate-schedules/[id]: a new version of the schedule in the path, for
  * the same microgrid. A microgrid_id in the body is refused as unknown.
+ * Version 2, as CreateRateScheduleBody's.
  */
 export const ReviseRateScheduleBody = z.strictObject(tariffsScheduleShape, { error: bodyError });
-export const REVISE_RATE_SCHEDULE_BODY_VERSION = 1;
+export const REVISE_RATE_SCHEDULE_BODY_VERSION = 2;
 
 const TARIFFS_PREFIX_TYPE = "invoice_prefix must be a string or null.";
 const TARIFFS_PREFIX_FORMAT = "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01).";
 
 /**
- * invoice_config, parsed by InvoiceConfigSchema (src/lib/invoices/config-schema.ts),
- * whose output is what is stored: unknown keys at its top level are refused
- * and unknown keys inside its sections are dropped. Any fault in it answers
- * with `message` alone, as these routes always have, rather than the first
- * zod message, which often does not name the setting. The transform only
- * reports the fault; the pipe's InvoiceConfigSchema parses, and is what the
- * JSON Schema describes.
+ * invoice_config, parsed by `schema` (src/lib/invoices/config-schema.ts),
+ * whose output is what is stored or previewed: InvoiceConfigSchema refuses
+ * unknown keys at its top level and drops them inside its sections;
+ * StrictInvoiceConfigSchema refuses them inside its sections too. Any fault
+ * in it answers with `message` alone, as these routes always have, rather
+ * than the first zod message, which often does not name the setting. The
+ * transform only reports the fault; the pipe's schema parses, and is what
+ * the JSON Schema describes.
  */
-const tariffsInvoiceConfig = (message: string) =>
+const tariffsInvoiceConfig = (message: string, schema: typeof InvoiceConfigSchema) =>
   z
     .transform((value: unknown, ctx) => {
-      if (!InvoiceConfigSchema.safeParse(value).success) {
+      if (!schema.safeParse(value).success) {
         ctx.issues.push({ code: "custom", message, input: value });
       }
       return value;
     })
-    .pipe(InvoiceConfigSchema)
+    .pipe(schema)
     .meta({ title: "Invoice settings" });
 
 /**
  * PATCH /api/communities/[id]/invoice-config. The community comes from the
  * path. invoice_prefix is INVOICE_PREFIX_RE, the regex of the column's CHECK
- * (migration 00033), or null to clear it.
+ * (migration 00033), or null to clear it. Saving replaces both columns, so
+ * the form starts from what is stored: the billing.invoice-settings view
+ * links the action with the stored settings as its prefill. Version 2
+ * (#310) refused unknown keys inside invoice_config's sections, which
+ * version 1 dropped.
  */
 export const SaveInvoiceSettingsBody = z.strictObject(
   {
@@ -778,11 +881,11 @@ export const SaveInvoiceSettingsBody = z.strictObject(
       .regex(INVOICE_PREFIX_RE, { error: TARIFFS_PREFIX_FORMAT })
       .nullable()
       .meta({ title: "Invoice prefix" }),
-    invoice_config: tariffsInvoiceConfig("Invoice configuration is invalid. See the highlighted fields."),
+    invoice_config: tariffsInvoiceConfig("Invoice configuration is invalid. See the highlighted fields.", StrictInvoiceConfigSchema),
   },
   { error: bodyError }
 );
-export const SAVE_INVOICE_SETTINGS_BODY_VERSION = 1;
+export const SAVE_INVOICE_SETTINGS_BODY_VERSION = 2;
 
 /**
  * INVOICE_PREFIX_RE or the empty string, which the preview reads as no
@@ -807,7 +910,8 @@ export const PreviewInvoiceBody = z.strictObject(
     // the PATCH route (one message, like this one) nor the settings form
     // does; it is kept as it was. Reword it when one of them changes.
     invoice_config: tariffsInvoiceConfig(
-      "Invoice configuration is invalid. Save your changes to see the field errors."
+      "Invoice configuration is invalid. Save your changes to see the field errors.",
+      InvoiceConfigSchema
     ),
   },
   { error: bodyError }

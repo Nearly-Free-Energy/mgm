@@ -32,10 +32,16 @@
  * tenant pages.
  * Tenant app (RFC mgm#197): a tenant's home and their unit's use by month and
  * by day, served by the tenant app's views through the GUI host.
+ * Investigations (#133 A2-13): a microgrid's investigations and one stored
+ * investigation, served by the operations plugin's views through the GUI
+ * host, and the two routes that start and cancel one. The plugin is off for
+ * every organization until a manager turns it on, so releasing these gives
+ * nobody a page or a write by itself.
  * Command line (RFC #259, #300): sign-in from the terminal (discovery, the
  * consent and code pages, the route that records the person's approval, and
- * logout) and the GUI host's manifest and action catalog, which the `mgm`
- * command line reads. The release that carries the command line's archive
+ * logout), the GUI host's manifest and action catalog, which the `mgm`
+ * command line reads, and the agent listing, which `mgm mcp` reads with an
+ * agent client's token. The release that carries the command line's archive
  * releases them.
  */
 const RELEASE_1_PAGE_ROUTES = [
@@ -97,6 +103,8 @@ const RELEASE_3_PAGE_ROUTES = [
   /^\/microgrids\/[^/]+\/setup\/rates$/,
   // Invoice branding for PDF exports.
   /^\/communities\/[^/]+\/invoice$/,
+  // A community's stored invoice settings, as the billing.invoice-settings view (#310).
+  /^\/communities\/[^/]+\/invoice\/settings$/,
 ];
 
 const RELEASE_3_API_ROUTES = [
@@ -158,7 +166,7 @@ const GUI_HOST_PAGE_ROUTES = [/^\/go\/[^/]+$/];
 
 // The GUI host (src/app/api/gui/). Each name here is a release decision in the
 // pull request that adds its route.
-const GUI_HOST_API_ROUTES = [/^\/api\/gui\/(?:view|prepare|signals|search|manifest|catalog)$/];
+const GUI_HOST_API_ROUTES = [/^\/api\/gui\/(?:view|prepare|signals|search|manifest|catalog|agent\/places)$/];
 
 // Install metadata browsers fetch on their own: the web app manifest
 // (src/app/manifest.ts). The icons it and the root layout name are static
@@ -189,6 +197,13 @@ const TENANT_APP_PAGE_ROUTES = [/^\/my(?:\/usage(?:\/day)?)?$/];
 // Give access (POST) and remove one access by its id (DELETE).
 const TENANT_ACCESS_API_ROUTES = [/^\/api\/tenants\/[^/]+\/access(?:\/[^/]+)?$/];
 
+// The list of a microgrid's investigations and one investigation by its id,
+// both served by views of the operations plugin.
+const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/]+)?$/];
+
+// Start one (POST on the collection) and cancel a running one.
+const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/cancel)?$/];
+
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, and the page that shows the
 // terminal its sign-in code.
@@ -209,6 +224,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...GUI_HOST_PAGE_ROUTES,
     ...EMAIL_SENDER_PAGE_ROUTES,
     ...TENANT_APP_PAGE_ROUTES,
+    ...INVESTIGATION_PAGE_ROUTES,
     ...CLIENT_SIGN_IN_PAGE_ROUTES,
     ...PUBLIC_METADATA_ROUTES,
     ...RELEASE_1_API_ROUTES,
@@ -219,6 +235,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...OPERATIONS_API_ROUTES,
     ...EMAIL_SENDER_API_ROUTES,
     ...TENANT_ACCESS_API_ROUTES,
+    ...INVESTIGATION_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
   ].some((pattern) => pattern.test(path));
 }

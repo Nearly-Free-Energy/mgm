@@ -4,7 +4,7 @@
  * tier's start; nothing flagged with neither.
  */
 import { describe, expect, it } from "vitest";
-import { FAR_ABOVE_FACTOR, farAboveUsual, topTierStart } from "../usage-check";
+import { FAR_ABOVE_FACTOR, farAboveUsual, topTierStart, usageDigest } from "../usage-check";
 
 const TIERS = [
   { min_kwh: 1, max_kwh: 15 },
@@ -44,5 +44,16 @@ describe("farAboveUsual", () => {
     expect(farAboveUsual(1_000_000, [], null)).toBe(false);
     expect(farAboveUsual(1_000_000, [{ min_kwh: 0, max_kwh: null }], 0)).toBe(false);
     expect(farAboveUsual(Number.NaN, TIERS, 10)).toBe(false);
+  });
+});
+
+describe("usageDigest", () => {
+  const ids = { periodId: "p1", tenantId: "t1" };
+  it("is the same for the same period, tenant and usage to 3 places, and differs otherwise", () => {
+    expect(usageDigest(ids, 2000)).toMatch(/^v1:[0-9a-f]{64}$/);
+    expect(usageDigest(ids, 2000)).toBe(usageDigest(ids, 2000.0004));
+    expect(usageDigest(ids, 2000)).not.toBe(usageDigest(ids, 2000.001));
+    expect(usageDigest(ids, 2000)).not.toBe(usageDigest({ ...ids, tenantId: "t2" }, 2000));
+    expect(usageDigest(ids, 2000)).not.toBe(usageDigest({ ...ids, periodId: "p2" }, 2000));
   });
 });

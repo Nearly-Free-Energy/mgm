@@ -22,9 +22,11 @@ function routeFiles(dir: string): string[] {
 }
 
 describe("AGENT_ROUTES", () => {
-  it("is the catalog and the view route, read with GET, and nothing else", () => {
+  it("is the agent listing, the catalog, the signals route and the view route, read with GET, and nothing else", () => {
     expect(AGENT_ROUTES).toEqual([
+      { method: "GET", path: "/api/gui/agent/places" },
       { method: "GET", path: "/api/gui/catalog" },
+      { method: "GET", path: "/api/gui/signals" },
       { method: "GET", path: "/api/gui/view" },
     ]);
     expect(Object.isFrozen(AGENT_ROUTES)).toBe(true);
@@ -33,6 +35,8 @@ describe("AGENT_ROUTES", () => {
   it("matches only the exact method and path", () => {
     expect(isAgentRoute("GET", "/api/gui/view")).toBe(true);
     expect(isAgentRoute("GET", "/api/gui/catalog")).toBe(true);
+    expect(isAgentRoute("GET", "/api/gui/signals")).toBe(true);
+    expect(isAgentRoute("GET", "/api/gui/agent/places")).toBe(true);
     for (const [method, pathname] of [
       ["HEAD", "/api/gui/view"],
       ["POST", "/api/gui/view"],
@@ -43,7 +47,10 @@ describe("AGENT_ROUTES", () => {
       ["POST", "/api/gui/prepare"],
       ["GET", "/api/gui/manifest"],
       ["GET", "/api/gui/search"],
-      ["GET", "/api/gui/signals"],
+      ["POST", "/api/gui/signals"],
+      ["GET", "/api/gui/agent"],
+      ["GET", "/api/gui/agent/places/"],
+      ["GET", "/api/gui/agent/places/x"],
       ["GET", "/api/mgm/health"],
     ]) {
       expect(isAgentRoute(method, pathname), `${method} ${pathname}`).toBe(false);
