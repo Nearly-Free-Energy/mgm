@@ -51,7 +51,7 @@ export async function PATCH(
 
   if (!UUID_RE.test(id)) {
     return NextResponse.json(
-      { error: "Invalid tenant ID — expected UUID" },
+      { error: "Invalid tenant ID — expected UUID", code: "tenant_invalid_id" },
       { status: 400 }
     );
   }
@@ -67,7 +67,7 @@ export async function PATCH(
     .eq("id", id)
     .maybeSingle<{ id: string; microgrid_id: string }>();
   if (!tenant) {
-    return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
+    return NextResponse.json({ error: "Tenant not found", code: "tenant_not_found" }, { status: 404 });
   }
 
   const { data: microgrid } = await supabase
@@ -82,6 +82,7 @@ export async function PATCH(
     return NextResponse.json(
       {
         error: "You do not have permission to update this tenant.",
+        code: "community_forbidden",
         reason: "forbidden",
       },
       { status: 403 }
@@ -136,7 +137,7 @@ export async function DELETE(
 
   if (!UUID_RE.test(id)) {
     return NextResponse.json(
-      { error: "Invalid tenant ID — expected UUID" },
+      { error: "Invalid tenant ID — expected UUID", code: "tenant_invalid_id" },
       { status: 400 }
     );
   }
@@ -155,7 +156,7 @@ export async function DELETE(
     .eq("id", id)
     .maybeSingle<{ id: string; microgrid_id: string; display_name: string | null }>();
   if (!tenant) {
-    return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
+    return NextResponse.json({ error: "Tenant not found", code: "tenant_not_found" }, { status: 404 });
   }
 
   const { data: microgrid } = await supabase
@@ -170,6 +171,7 @@ export async function DELETE(
     return NextResponse.json(
       {
         error: "You do not have permission to delete this tenant.",
+        code: "community_forbidden",
         reason: "forbidden",
       },
       { status: 403 }

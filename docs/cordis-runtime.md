@@ -554,6 +554,15 @@ deletes a microgrid, which only the GUI host's typed step does. Community manage
 ceremony with nothing to tick or type, so its route has nothing in it to
 check.
 
+Metering's edge delete (`DELETE /api/edges/[id]`) does the same: a request
+with no body, an empty one or a body with no confirmation answers 428
+`metering_edge_confirmation_required`, and another name answers 428
+`metering_edge_name_mismatch`, so a client that reads `confirm: "typed"` from
+the catalog cannot delete an edge with a bare `DELETE`. The route reads an
+empty body as `{}` for that, and the edge has nothing to tick, so the typed
+name is the whole confirmation. The Edges page's delete dialog
+(`DeleteEntityButton`) sends it.
+
 The organization directory's three typed deletes work the same way.
 `DELETE /api/organizations/[id]` asks for the organization's name (428
 `organization_delete_confirmation_required` or
@@ -702,7 +711,20 @@ replace its generic 400 for each issue the route answered itself.
 Community management's routes do (the `*_REFUSALS` in
 `src/lib/community-management/schemas.ts`, which its `schemas.test.ts`
 holds to the capability's own answers); a new route answers the generic
-400. A path segment that names a plugin's own entity
+400. Every refusal of those routes, and of the access routes beside them,
+carries a `code` of the plugin's (`community_…`, `microgrid_…`, `tenant_…`)
+next to its unchanged status and text, so a client has something stable to
+branch on: the same condition has the same code whether the route or the
+capability finds it (`community_forbidden` for access denied,
+`tenant_not_found`, `microgrid_invalid_community`). Four codes of the
+access routes written before that rule (`forbidden`, `rate_limited`,
+`already_has_access`, `access_not_found`) stay as they are.
+`route-codes.test.ts` in that plugin reads each route file of its actions
+and fails for a refusal written without a code or with one outside the
+namespace; a route it cannot read (one built in an imported function) is
+not seen by it.
+
+A path segment that names a plugin's own entity
 kind resolves through the `organizationOf` the plugin contributes.
 Community management's `community.tenant-access`, a tenant's access to its
 unit, is the first: an org manager cannot read the role row it names, so
