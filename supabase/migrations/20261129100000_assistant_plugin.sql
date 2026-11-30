@@ -13,26 +13,31 @@
 --     (ADR-007 decision 5). Every other plugin keeps its answer.
 --  3. mgm_agent, the role an agent client's token runs as (20261126160000),
 --     reads the ids and names of the communities, microgrids and edges the
---     person reaches, with the column that links each to its parent. The GUI
---     host's agent listing (GET /api/gui/agent/places) reads them with the
---     agent's own client. Place names are inside ADR-007 decision 6, and
---     ADR-008 decision 7 grants them; every other column of these tables
---     stays closed (the microgrid's address, coordinates and connection
---     settings, the edge's OpenEMS id and role). The three tables' policies
---     name no role, so they apply to the role as they apply to the person:
+--     person reaches in the organizations where the assistant plugin is on,
+--     with the column that links each to its parent. The GUI host's agent
+--     listing (GET /api/gui/agent/places) reads them with the agent's own
+--     client. Place names are inside ADR-007 decision 6, and ADR-008
+--     decision 7 grants them; every other column of these tables stays
+--     closed (the microgrid's address, coordinates and connection settings,
+--     the edge's OpenEMS id and role). The three tables' policies name no
+--     role, so they apply to the role as they apply to the person:
 --     communities through user_can_access_org(org_id), microgrids through
 --     user_can_access_community(community_id) (00057) and edges through
 --     user_can_access_microgrid(microgrid_id). The role already runs
 --     user_can_access_org; it gains EXECUTE on the other two, which answer
---     only for the caller. No policy is added: the RESTRICTIVE policies
---     20261126160000 gives organizations and user_roles are for the tables
---     every agent call reads, and ADR-008 decision 8 asks for one elsewhere
---     only on tenant data. If a policy that names no role is added to one of
---     these tables, an agent token reads what it allows, as the person
---     would; revisit then.
+--     only for the caller. A RESTRICTIVE policy TO mgm_agent on each table
+--     adds the assistant plugin's answer for the row's organization
+--     (mgm_plugin_enabled_for_org, which the role already runs), reached
+--     through the row's community for a microgrid and through its microgrid
+--     and community for an edge, so an agent token reads no place of an
+--     organization that has not turned the assistant on (ADR-007 decision
+--     5), whatever route or direct database API call reads it, and a policy
+--     added later that names no role cannot widen that. Those joins read
+--     only the parent columns granted here, under the parents' own policies.
 --
 -- No helper body changes (user_can_access_org, user_can_access_microgrid,
--- user_can_access_community), and no existing policy is edited.
+-- user_can_access_community), and no existing policy is edited; section 3
+-- adds three policies that name mgm_agent alone.
 --
 -- Running release: the release before this one bundles no assistant plugin
 -- and never asks about it. Until this file runs, mgm_plugin_enabled_for_org
@@ -40,7 +45,8 @@
 -- assistant being off before it: the release that bundles the plugin ships
 -- with this migration, which runs before that release serves a request.
 --
--- Idempotent: DROP ... IF EXISTS, CREATE OR REPLACE and GRANT throughout, so
+-- Idempotent: DROP ... IF EXISTS, CREATE OR REPLACE, DROP POLICY IF EXISTS
+-- before each CREATE POLICY, and GRANT throughout, so
 -- a re-run converges on the same state.
 
 -- ── 1. The plugin name ──────────────────────────────────────────────────
@@ -222,3 +228,46 @@ GRANT SELECT (id, name, microgrid_id) ON public.edges TO mgm_agent;
 -- of either as mgm_agent fails without them. Each answers only for the caller.
 GRANT EXECUTE ON FUNCTION public.user_can_access_community(UUID) TO mgm_agent;
 GRANT EXECUTE ON FUNCTION public.user_can_access_microgrid(UUID) TO mgm_agent;
+
+-- Only the organizations where the assistant is on. RESTRICTIVE, so it is
+-- ANDed with the access policies above rather than ORed; FOR SELECT, since
+-- the role holds no write. The microgrid's and edge's parents are read as
+-- mgm_agent, under their own policies, this one included.
+DROP POLICY IF EXISTS "Agent tokens read only communities where the assistant is on" ON public.communities;
+CREATE POLICY "Agent tokens read only communities where the assistant is on"
+  ON public.communities
+  AS RESTRICTIVE
+  FOR SELECT
+  TO mgm_agent
+  USING (mgm_plugin_enabled_for_org(org_id, 'assistant'));
+
+DROP POLICY IF EXISTS "Agent tokens read only microgrids where the assistant is on" ON public.microgrids;
+CREATE POLICY "Agent tokens read only microgrids where the assistant is on"
+  ON public.microgrids
+  AS RESTRICTIVE
+  FOR SELECT
+  TO mgm_agent
+  USING (
+    EXISTS (
+      SELECT 1
+        FROM public.communities c
+       WHERE c.id = microgrids.community_id
+         AND mgm_plugin_enabled_for_org(c.org_id, 'assistant')
+    )
+  );
+
+DROP POLICY IF EXISTS "Agent tokens read only edges where the assistant is on" ON public.edges;
+CREATE POLICY "Agent tokens read only edges where the assistant is on"
+  ON public.edges
+  AS RESTRICTIVE
+  FOR SELECT
+  TO mgm_agent
+  USING (
+    EXISTS (
+      SELECT 1
+        FROM public.microgrids m
+        JOIN public.communities c ON c.id = m.community_id
+       WHERE m.id = edges.microgrid_id
+         AND mgm_plugin_enabled_for_org(c.org_id, 'assistant')
+    )
+  );

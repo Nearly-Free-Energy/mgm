@@ -32,7 +32,9 @@
  * and at the catalog route reads the person's organizations as `mgm_agent`
  * and reaches the assistant's gate (409 `assistant_disabled`); the agent
  * listing lists no organization while the assistant is off, and the
- * organization with its places, read as `mgm_agent`, once it is on; a browser session's token is refused as a bearer;
+ * organization with its places, read as `mgm_agent`, once it is on, leaving
+ * out a second organization of the same person where it stays off, which the
+ * same token cannot read through the database API either; a browser session's token is refused as a bearer;
  * a live token with a mark set by hand, as on a route middleware skipped, is
  * refused by the route's createClient.
  *
@@ -73,6 +75,11 @@ const F = {
   microgrid: "27200000-0000-4000-8002-000000000001",
   edge: "27200000-0000-4000-8003-000000000001",
   unit: "27200000-0000-4000-8005-000000000001",
+  /** A second organization the staff member manages, where the assistant stays off. */
+  offOrg: "27200000-0000-4000-8000-000000000002",
+  offCommunity: "27200000-0000-4000-8001-000000000002",
+  offMicrogrid: "27200000-0000-4000-8002-000000000002",
+  offEdge: "27200000-0000-4000-8003-000000000002",
 };
 const EMAIL = { staff: "bearer-session-staff@test.local", tenant: "bearer-session-tenant@test.local" };
 
@@ -206,15 +213,33 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
     // Keys the mark middleware passes on and the route checks (credentialMark).
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", await mintServiceRoleJwt());
     svc = await serviceClient();
-    await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    await cleanupTestData({ orgIds: [F.org, F.offOrg], userEmails: Object.values(EMAIL) });
 
     const inserts: [string, Record<string, unknown>[]][] = [
-      ["organizations", [{ id: F.org, name: "Bearer session org" }]],
-      ["communities", [{ id: F.community, org_id: F.org, name: "Bearer session community" }]],
-      ["microgrids", [{ id: F.microgrid, community_id: F.community, name: "Bearer session grid", currency: "UGX", timezone: "Africa/Kampala" }]],
+      ["organizations", [{ id: F.org, name: "Bearer session org" }, { id: F.offOrg, name: "Bearer session off org" }]],
+      [
+        "communities",
+        [
+          { id: F.community, org_id: F.org, name: "Bearer session community" },
+          { id: F.offCommunity, org_id: F.offOrg, name: "Bearer session off community" },
+        ],
+      ],
+      [
+        "microgrids",
+        [
+          { id: F.microgrid, community_id: F.community, name: "Bearer session grid", currency: "UGX", timezone: "Africa/Kampala" },
+          { id: F.offMicrogrid, community_id: F.offCommunity, name: "Bearer session off grid", currency: "UGX", timezone: "Africa/Kampala" },
+        ],
+      ],
       // Listed by the agent listing, whose edges query embeds the edge's
       // microgrid and community and filters on the community's org_id.
-      ["edges", [{ id: F.edge, microgrid_id: F.microgrid, name: "Bearer session edge", openems_edge_id: "bearer-session-edge0" }]],
+      [
+        "edges",
+        [
+          { id: F.edge, microgrid_id: F.microgrid, name: "Bearer session edge", openems_edge_id: "bearer-session-edge0" },
+          { id: F.offEdge, microgrid_id: F.offMicrogrid, name: "Bearer session off edge", openems_edge_id: "bearer-session-edge1" },
+        ],
+      ],
       ["tenants", [{ id: F.unit, microgrid_id: F.microgrid, display_name: "Renter", unit_label: "A1", primary_phone: "+256700000272" }]],
       // Read back through row-level security, so the answer shows whose session read it.
       ["mgm_plugins", [{ org_id: F.org, plugin_name: "metering", enabled: false, version: "0.1.0" }]],
@@ -224,7 +249,12 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       if (error) throw new Error(`[fixture] ${table}: ${error.message}`);
     }
     const [staffUser, tenantUser] = await Promise.all([
-      createTestUser({ email: EMAIL.staff, role: "org_manager", scopeId: F.org }),
+      createTestUser({
+        email: EMAIL.staff,
+        role: "org_manager",
+        scopeId: F.org,
+        extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: F.offOrg }],
+      }),
       createTestUser({ email: EMAIL.tenant, role: "tenant", scopeId: F.unit }),
     ]);
     staff = await browserFor(staffUser.userId, EMAIL.staff);
@@ -256,7 +286,7 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       if (svc) await svc.from("mgm_clients").delete().eq("client_id", id);
       await admin("DELETE", `/admin/oauth/clients/${id}`);
     }
-    if (svc) await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    if (svc) await cleanupTestData({ orgIds: [F.org, F.offOrg], userEmails: Object.values(EMAIL) });
   }, 60_000);
 
   it("lets a staff member's operator token read their organization's plugins, under row-level security", async () => {
@@ -392,6 +422,32 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       const text = JSON.stringify(body);
       expect(text).not.toContain(EMAIL.staff);
       expect(text).not.toContain(staff.userId);
+      // The organization where the assistant stays off is not named.
+      expect(text).not.toContain(F.offOrg);
+      expect(text).not.toContain("Bearer session off");
+
+      // The same token, at the database API directly, reads no place of that
+      // organization either: the RESTRICTIVE policies TO mgm_agent
+      // (20261129100000) hold without the route's filter. The person's
+      // browser token reads both.
+      const direct = (token: string) =>
+        createClient(LOCAL_SUPABASE_URL, testAnonKey()!, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: { headers: { Authorization: `Bearer ${token}` } },
+        });
+      const reads: [string, string, string, string][] = [
+        ["communities", "id, name, org_id", F.community, F.offCommunity],
+        ["microgrids", "id, name, community_id", F.microgrid, F.offMicrogrid],
+        ["edges", "id, name, microgrid_id", F.edge, F.offEdge],
+      ];
+      for (const [table, columns, on, offRow] of reads) {
+        const asAgent = await direct(agentToken).from(table).select(columns).in("id", [on, offRow]);
+        expect(asAgent.error, table).toBeNull();
+        expect((asAgent.data as unknown as { id: string }[]).map((r) => r.id), table).toEqual([on]);
+        const asBrowser = await direct(staff.browserToken).from(table).select("id").in("id", [on, offRow]);
+        expect(asBrowser.error, table).toBeNull();
+        expect((asBrowser.data as { id: string }[]).map((r) => r.id).sort(), table).toEqual([on, offRow].sort());
+      }
     } finally {
       await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", "assistant");
     }

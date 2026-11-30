@@ -431,8 +431,11 @@ token reaches the database as `mgm_agent` (`20261126160000`, CLAUDE.md):
 the person's role rows and the ids and names of their organizations, which
 every agent step reads before it asks the assistant's gate, and, since
 `20261129100000`, the ids, names and parent ids of their communities,
-microgrids and edges, which the agent listing reads. Other columns of those
-tables stay closed. A view's loader or a watcher reads under the role only
+microgrids and edges in the organizations where the assistant plugin is
+on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
+each of the three tables asks the plugin for the row's organization, so a
+direct database read with the token finds no place where it is off. Other
+columns of those tables stay closed. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
 test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
