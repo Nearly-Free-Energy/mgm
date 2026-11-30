@@ -10,7 +10,7 @@ import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import { captureAllCases } from "../investigator/__tests__/case-evidence";
 import { operationsFailure, type OperationsCapabilityContract } from "../repository";
 import { failureAnswer, startedAnswer, cancelledAnswer, continuedAnswer } from "../responses";
-import { continueInvestigation, startInvestigation } from "../start";
+import { continueAttemptKey, continueInvestigation, startInvestigation } from "../start";
 import type { CaptureOutcome, Investigation, InvestigationDetail, InvestigationEvidence } from "../types";
 import { FAILURE_WORDS } from "../copy";
 
@@ -91,7 +91,7 @@ describe("startInvestigation", () => {
     expect(started).toMatchObject({ ok: true, data: { outcome: "completed", investigation: { status: "completed" } } });
     expect(calls).toEqual(["create", "capture", "get", "result"]);
     expect(capability.createInvestigation).toHaveBeenCalledWith(query);
-    expect(capability.captureEvidence).toHaveBeenCalledWith(OP);
+    expect(capability.captureEvidence).toHaveBeenCalledWith(OP, undefined);
     // The result is the investigator's, citing the stored record, as the function will check.
     const result = (capability.writeResult as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(result[0]).toBe(OP);
@@ -210,7 +210,16 @@ describe("continueInvestigation", () => {
     });
     expect(await continueInvestigation(capability, OP)).toMatchObject({ ok: true, data: { outcome: "completed" } });
     expect(calls).toEqual(["get", "capture", "get", "result"]);
-    expect(capability.captureEvidence).toHaveBeenCalledWith(OP);
+    // The key is the investigation's own, so two overlapping continues make one record (the capture function returns the first's).
+    expect(capability.captureEvidence).toHaveBeenCalledWith(OP, { attemptKey: continueAttemptKey(OP) });
+  });
+
+  it("keys a capture by its investigation: stable, a uuid, and different for another investigation", () => {
+    const key = continueAttemptKey(OP);
+    expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(continueAttemptKey(OP)).toBe(key);
+    expect(continueAttemptKey(OP.toUpperCase())).toBe(key);
+    expect(continueAttemptKey("00000000-0000-4000-8000-0000000000c2")).not.toBe(key);
   });
 
   it("leaves a day that is still waiting running, with nothing stored and no result", async () => {

@@ -444,6 +444,18 @@ desc("the continue action's route", () => {
     expect((await continueOn(id)).json).toMatchObject({ status: "completed" });
   }, 120_000);
 
+  it("makes one record when two continues overlap on an empty investigation and both reads are refused", async () => {
+    // Metering off: its refusal is evidence, so each continue stores a refused record.
+    await setPlugin(ORG_A, false, "metering");
+    const id = await running();
+    const answers = await Promise.all([continueOn(id), continueOn(id), continueOn(id)]);
+    // One writes the result; the others get the stored record and are refused a second result, or finish it first.
+    expect(answers.filter((a) => a.status === 200).length).toBeGreaterThanOrEqual(1);
+    for (const a of answers) expect([200, 409]).toContain(a.status);
+    expect(evidenceOf(id)).toEqual([{ outcome: "refused", captured_by: managerA.userId }]);
+    expect(operationsOf(MG)[0]).toMatchObject({ id, status: "completed", failure_code: null });
+  }, 120_000);
+
   it("ends an investigation failed with access_refused when metering refuses the person, as a start does", async () => {
     const id = await running();
     vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValueOnce({

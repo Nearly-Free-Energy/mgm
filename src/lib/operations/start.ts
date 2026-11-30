@@ -41,9 +41,22 @@
  * function ever accepts a new read after a refused one without a new
  * investigation, revisit.
  *
+ * Two continues of one investigation at once both see no record and both
+ * capture, and the check and the capture are two requests, not one
+ * transaction. The capture of a continue therefore carries a key that is the
+ * investigation's own (`continueAttemptKey`), so the capture function's
+ * repeated-key rule (E4), decided under the operation's lock, gives the
+ * second the first's record and the two make one, not two refusals that
+ * could reach the third and end the investigation `no_successful_read`. A
+ * start's capture keeps its random key: a start creates its investigation,
+ * so nothing else holds it. If a continue is ever offered for an
+ * investigation that already holds records of other keys and is meant to
+ * capture again, this key must change with it.
+ *
  * No clock, no database and no framework import of its own: it takes the
  * capability and runs the investigator, whose own purity test holds.
  */
+import { createHash } from "node:crypto";
 import { refusal } from "./errors";
 import { investigate, InvalidEvidenceError, type EvidenceRecord } from "./investigator";
 import {
@@ -101,14 +114,32 @@ export async function continueInvestigation(
   if (investigation.status !== "running") {
     return { ok: false, failure: refusal("operation_not_running"), investigationId: null };
   }
-  if (evidence.length === 0) return captureAndFinish(operations, investigation.id);
+  if (evidence.length === 0) {
+    return captureAndFinish(operations, investigation.id, continueAttemptKey(investigation.id));
+  }
   return resultFrom(operations, investigation.id, evidence);
 }
 
+/**
+ * The attempt key of a continue's capture: a version 5 style uuid of the
+ * investigation's id, so every continue of one investigation sends the same
+ * key. A capture that stored nothing (a waiting day, a failure) leaves the
+ * key unused, so a later continue with it reads again.
+ */
+export function continueAttemptKey(operationId: string): string {
+  const h = createHash("sha256").update(`mgm.operation-continue:${operationId.toLowerCase()}`).digest("hex");
+  const variant = ((parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16).padStart(2, "0");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(18, 20)}-${h.slice(20, 32)}`;
+}
+
 /** The capture step, then the result from what it stored: a start's second half, and a continue's when nothing is stored. */
-async function captureAndFinish(operations: OperationsCapabilityContract, id: string): Promise<StartResult> {
+async function captureAndFinish(
+  operations: OperationsCapabilityContract,
+  id: string,
+  attemptKey?: string
+): Promise<StartResult> {
   const stopped = (failure: OperationsFailure): StartResult => ({ ok: false, failure, investigationId: id });
-  const captured = await operations.captureEvidence(id);
+  const captured = await operations.captureEvidence(id, attemptKey === undefined ? undefined : { attemptKey });
   if (!captured.ok) return stopped(captured);
   if (captured.data.disposition === "operation_failed") {
     return finished(operations, id, "failed");
