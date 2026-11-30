@@ -811,9 +811,8 @@ describe("the command, run by Node.js from its sources", () => {
         });
         res.writeHead(answer.status, Object.fromEntries(answer.headers));
         res.end(await answer.text());
-      })().catch((error: unknown) => {
-        // The error goes to the test's log, not into the answer.
-        console.error(error);
+      })().catch(() => {
+        // A failure shows as the bridge's own error in the assertions below.
         res.writeHead(500, { "content-type": "text/plain" });
         res.end("stand-in failed");
       });
