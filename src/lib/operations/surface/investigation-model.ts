@@ -101,8 +101,12 @@ const pointers = (cites: readonly string[], ordinals: ReadonlyMap<string, number
  * What the view takes of a stored record, and all it takes: the record's id
  * (to order citations by), its outcome, size and capture time, whether it
  * reads as site-day evidence, and, for a refused read, the closed reason.
- * Nothing else of the snapshot reaches the model, so a figure, a device id
- * or an edge id in it is never shown here.
+ * Nothing else of the snapshot's own fields is shown: no figure, device or
+ * edge in a record's content. A citation's path is shown as written, though,
+ * and for a meter it ends in the device's id (`/items/meter_outcomes/<id>`),
+ * which ADR-007 decision 6 allows in what a model receives (a device id, never
+ * `devices.name`). If that boundary comes to refuse device ids, strip the id
+ * from `pointer` above.
  */
 export type EvidenceShown = {
   id: string;
