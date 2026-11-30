@@ -329,8 +329,14 @@ CREATE TABLE IF NOT EXISTS public.operation_agent_runs (
   -- Header item 9: 12 and 8 are ADR-009 decision 6's starting limits.
   CONSTRAINT operation_agent_runs_steps_bounded CHECK (steps BETWEEN 0 AND 12),
   CONSTRAINT operation_agent_runs_tool_calls_bounded CHECK (tool_calls BETWEEN 0 AND 8),
+  -- One flat AND, not two BETWEENs joined by AND: Postgres stores the second
+  -- as a nested AND and a dump restores it flattened, so the restored schema
+  -- would differ from this one (scripts/tests/test_export_restore_e2e.py
+  -- compares them). Write a CHECK that joins BETWEENs with AND the same way
+  -- if the restore test ever stops comparing definitions.
   CONSTRAINT operation_agent_runs_tokens_bounded
-    CHECK (input_tokens BETWEEN 0 AND 1000000000 AND output_tokens BETWEEN 0 AND 1000000000),
+    CHECK (input_tokens >= 0 AND input_tokens <= 1000000000
+           AND output_tokens >= 0 AND output_tokens <= 1000000000),
   CONSTRAINT operation_agent_runs_cost_bounded CHECK (cost_micro BETWEEN 0 AND 1000000000),
   CONSTRAINT operation_agent_runs_latency_bounded CHECK (latency_ms BETWEEN 0 AND 300000),
   CONSTRAINT operation_agent_runs_ended_when_not_running CHECK ((status = 'running') = (ended_at IS NULL)),
