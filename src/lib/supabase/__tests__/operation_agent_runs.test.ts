@@ -1,5 +1,5 @@
 /**
- * operation_agent_runs.test.ts (migration 20261130100000)
+ * operation_agent_runs.test.ts (migration 20261130110000)
  *
  * The agent run record (#133 A3-9; ADR-009 decisions 5 and 6;
  * docs/investigation-evidence.md § 9 and § 10), against a live local
@@ -404,7 +404,7 @@ async function cleanupFixtures(): Promise<void> {
   await cleanupTestData({ orgIds: [F.orgA, F.orgB, F.orgC], userEmails: Object.values(EMAIL) });
 }
 
-desc("20261130100000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
+desc("20261130110000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
   beforeAll(async () => {
     if (skip) return;
     await assertEnvironmentReady();

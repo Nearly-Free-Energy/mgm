@@ -62,7 +62,7 @@ export type Operation = Database["public"]["Tables"]["operations"]["Row"];
 /** One captured read of an operation's day: a site-day-evidence/1 snapshot. Immutable. */
 export type OperationEvidence =
   Database["public"]["Tables"]["operation_evidence"]["Row"];
-/** The closed-column record of one assisted run of an operation (migration 20261130100000). */
+/** The closed-column record of one assisted run of an operation (migration 20261130110000). */
 export type OperationAgentRun =
   Database["public"]["Tables"]["operation_agent_runs"]["Row"];
 

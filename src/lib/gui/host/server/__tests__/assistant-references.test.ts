@@ -252,7 +252,37 @@ describe("findRefusedReference", () => {
     expect(refused({ ...signal(), facts: [value("device")] })).toEqual({ path: "facts.0.ref", kind: "device" });
   });
 
-  it("refuses a plugin kind whose alias names no plugin, or a plugin whose reading is refused", () => {
+  // ADR-007 decisions 6, 7 and 10: in a tenant view read by an agent client
+  // signed in as that tenant, the model's own entity may name that tenant,
+  // and nothing else about any tenant may appear.
+  it("lets through only the reader's own tenant, as the model's entity, when `own` is given", () => {
+    const own = { tenant: ID.toUpperCase() };
+    const m = model();
+    m.entity = ref("tenant");
+    expect(findRefusedReference(m, VIEWS, own)).toBeNull();
+    expect(findRefusedReference(m, VIEWS)).toEqual({ path: "entity", kind: "tenant" });
+    expect(findRefusedReference(m, VIEWS, { tenant: MG })).toEqual({ path: "entity", kind: "tenant" });
+    // Anywhere else, the same tenant is still refused: a row's entity, a related ref, a Value.
+    const row = model();
+    row.entity = ref("tenant");
+    row.body.rows[0].entity = ref("tenant");
+    expect(findRefusedReference(row, VIEWS, own)).toEqual({ path: "body.rows.0.entity", kind: "tenant" });
+    const related = model();
+    related.body.rows[0].related = [ref("tenant")];
+    expect(findRefusedReference(related, VIEWS, own)).toEqual({ path: "body.rows.0.related.0", kind: "tenant" });
+    const cell = model();
+    cell.body.rows[0].cells.a = value("tenant");
+    expect(findRefusedReference(cell, VIEWS, own)).toEqual({ path: "body.rows.0.cells.a.ref", kind: "tenant" });
+    // A signal's entity is not a tenant view's entity.
+    expect(findRefusedReference({ wrap: signal(ref("tenant")) }, VIEWS, own)).toEqual({ path: "wrap.entity", kind: "tenant" });
+    // And a tenant view's path stays refused.
+    const linked = model();
+    linked.entity = ref("tenant");
+    linked.links[0].href = "/my/day";
+    expect(findRefusedReference(linked, VIEWS, own)).toEqual({ path: "links.0.href", kind: "tenant view" });
+  });
+
+  it("refuses a plugin kind whose alias names no plugin, a plugin whose reading is refused, or the tenant app", () => {
     for (const kind of ["nope.thing", "billing.x", "pesapal.x", "tenant.unit", "metering"]) {
       const m = model();
       m.entity = ref(kind);
@@ -317,7 +347,7 @@ describe("hrefRefusal", () => {
     ["a per-view plugin's view with its declared parameter", `/microgrids/${MG}/roster?sort=name&org=${ID}`, null],
     ["a per-view plugin's view with an undeclared parameter", `/microgrids/${MG}/roster?period=${ID}`, "search parameter"],
     ["a refused plugin's catalog page no view serves", `/microgrids/${MG}/setup/rates`, "refused plugin"],
-    ["the tenant app's catalog page no view serves", "/my/usage", "refused plugin"],
+    ["the tenant app's catalog page no view serves", "/my/usage", "tenant page"],
   ])("answers %s", (_name, href, why) => {
     expect(hrefRefusal(href, VIEWS)).toBe(why);
   });
