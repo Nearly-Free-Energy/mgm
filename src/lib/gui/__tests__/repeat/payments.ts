@@ -4,14 +4,21 @@
  * default Pesapal merchant account with an encrypted secret (so the attempts'
  * account version decrypts), and an attempt on each bill.
  *
+ * For payment configuration: a second community with an override naming
+ * that account, to clear, and the first community, with none, to give one.
+ *
  * The provider is a stub: the root payment-provider registry's forAccount is
- * replaced for this merchant account only, which works because Payments asks
- * the registry on each call (PaymentsPlugin in src/lib/payments/compose.ts);
- * if Payments comes to keep a provider between calls, revisit. Its base URL
- * is unresolvable, and the test refuses any request that leaves the local
- * Supabase.
+ * replaced for this merchant account only, and its testConfiguration (merchant
+ * setup's test of candidate credentials) for this test's consumer keys only,
+ * which works because Payments asks the registry on each call
+ * (PaymentsPlugin in src/lib/payments/compose.ts); if Payments comes to keep
+ * a provider between calls, revisit. Its base URL is unresolvable, and the
+ * test refuses any request that leaves the local Supabase. Merchant setup
+ * compares the notification URL it would register with the saved one, so
+ * seed() sets MGM_APP_URL, which ../repeat.db.test.ts unstubs after.
  */
 import { vi, type MockInstance } from "vitest";
+import { appUrl } from "@/lib/config/app-url";
 import type { PaymentProviderClient, TransactionSnapshot } from "@/lib/payments/providers/types";
 import type { MgmRuntime } from "@/lib/runtime/root";
 import type { PaymentProviderRegistry } from "@/lib/runtime/services";
@@ -20,6 +27,9 @@ import type { CaseModule, Fixture } from "./harness";
 
 const ORG = "e2761000-0000-4000-8000-000000000001";
 const COMMUNITY = "e2761000-0000-4000-8001-000000000001";
+/** A community whose override names the merchant account, to clear. */
+const OVERRIDDEN = "e2761000-0000-4000-8001-000000000002";
+const OVERRIDDEN_NAME = "Repeat Payments Overridden";
 const MG = "e2761000-0000-4000-8002-000000000001";
 const SCHEDULE = "e2761000-0000-4000-8006-000000000001";
 const PERIOD = "e2761000-0000-4000-8003-000000000001";
@@ -71,6 +81,10 @@ const stub: PaymentProviderClient = {
 };
 
 let spy: MockInstance<PaymentProviderRegistry["forAccount"]> | null = null;
+let setupSpy: MockInstance<PaymentProviderRegistry["testConfiguration"]> | null = null;
+
+/** The consumer keys merchant setup's cases send; the stub tests only these. */
+const SETUP_KEYS = new Set(["repeat-db-key", "repeat-override-key"]);
 
 export const PAYMENTS_CASES: CaseModule = {
   cases: {
@@ -118,11 +132,55 @@ export const PAYMENTS_CASES: CaseModule = {
       },
     ],
     "payments.accept-receipts": [{ as: "manager", params: { id: EXACT }, body: () => ({ action: "accept_exact" }), first: 200, second: 409 }],
+    "payments.save-merchant-account": [
+      // The default account, its secret kept: the first send registers the
+      // notification URL it lacked and saves a new version; the second
+      // finds the account as the send would leave it: 200, changed false,
+      // and no test with Pesapal.
+      {
+        label: "the default account, keeping its secret",
+        as: "manager",
+        params: { id: ORG },
+        body: () => ({ consumerKey: "repeat-db-key", sandbox: true }),
+        first: 200,
+        firstAnswer: { changed: true },
+        second: 200,
+      },
+      // A new optional account: the second send finds the account the first
+      // made, with the same key, environment, name and secret: 200, and no
+      // second account.
+      {
+        label: "a new optional account",
+        as: "manager",
+        params: { id: ORG },
+        body: () => ({ consumerKey: "repeat-override-key", consumerSecret: "repeat-override-secret", sandbox: true, createOverride: true }),
+        first: 200,
+        firstAnswer: { changed: true },
+        second: 200,
+      },
+    ],
+    // The community uses the account already: 200, and no second write
+    // (an upsert would stamp updated_at).
+    "payments.set-community-account": [
+      { as: "manager", params: { id: COMMUNITY }, body: () => ({ merchantAccountId: MERCHANT }), first: 200, second: 200 },
+    ],
+    // No override is left to clear: 200, deleting nothing.
+    "payments.clear-community-account": [
+      {
+        as: "manager",
+        params: { id: OVERRIDDEN },
+        body: () => ({ confirmation: { acknowledged: [], typed: OVERRIDDEN_NAME } }),
+        first: 200,
+        second: 200,
+      },
+    ],
   },
 
   async cleanup() {
     spy?.mockRestore();
     spy = null;
+    setupSpy?.mockRestore();
+    setupSpy = null;
     // payment_merchant_versions references organizations without ON DELETE
     // CASCADE, so its rows go first; the closed and paid billing is purged
     // as the database owner by cleanupTestData.
@@ -140,7 +198,10 @@ export const PAYMENTS_CASES: CaseModule = {
     };
     const totals = [15000, 15000, 5000, 3000];
     await insert("organizations", { id: ORG, name: "Repeat Payments Org" });
-    await insert("communities", { id: COMMUNITY, org_id: ORG, name: "Repeat Payments Community" });
+    await insert("communities", [
+      { id: COMMUNITY, org_id: ORG, name: "Repeat Payments Community" },
+      { id: OVERRIDDEN, org_id: ORG, name: OVERRIDDEN_NAME },
+    ]);
     await insert("microgrids", { id: MG, community_id: COMMUNITY, name: "Repeat Payments site", currency: "UGX", timezone: "Africa/Kampala" });
     await insert("rate_schedules", {
       id: SCHEDULE,
@@ -190,6 +251,7 @@ export const PAYMENTS_CASES: CaseModule = {
       ipn_id: "ipn-repeat",
       last_test_status: "success",
     });
+    await insert("community_payment_overrides", { org_id: ORG, community_id: OVERRIDDEN, merchant_account_id: MERCHANT });
     // Each checkout carries its bill's revision, so a verified receipt that
     // matches settles the bill rather than waiting for reconciliation.
     const revisions = await svc.from("billing_line_items").select("id, updated_at").eq("billing_period_id", PERIOD);
@@ -233,6 +295,13 @@ export const PAYMENTS_CASES: CaseModule = {
     const original = registry.forAccount;
     spy = vi.spyOn(registry, "forAccount").mockImplementation(async (account) =>
       account.id === MERCHANT ? { ok: true, provider: stub } : original(account),
+    );
+    vi.stubEnv("MGM_APP_URL", "https://mgm.test");
+    const originalSetup = registry.testConfiguration;
+    setupSpy = vi.spyOn(registry, "testConfiguration").mockImplementation(async (input) =>
+      SETUP_KEYS.has(input.consumerKey)
+        ? { ok: true, baseUrl: "https://pesapal.invalid", ipnId: "ipn-repeat-registered", ipnUrl: appUrl("/api/payments/ipn") }
+        : originalSetup(input),
     );
     return {
       orgId: ORG,

@@ -12,11 +12,19 @@ import type { Json } from "@/lib/gui/contract";
 import {
   ACCEPT_RECEIPTS_BODY_VERSION,
   AcceptReceiptsBody,
+  CLEAR_COMMUNITY_OVERRIDE_BODY_VERSION,
+  ClearCommunityOverrideBody,
   RECORD_ADJUSTMENT_BODY_VERSION,
   REFRESH_ATTEMPT_BODY_VERSION,
   ReconcileAttemptBody,
   RecordAdjustmentBody,
   RefreshAttemptBody,
+  SAVE_MERCHANT_ACCOUNT_BODY_VERSION,
+  SAVE_MERCHANT_ACCOUNT_REFUSALS,
+  SET_COMMUNITY_OVERRIDE_BODY_VERSION,
+  SET_COMMUNITY_OVERRIDE_REFUSALS,
+  SaveMerchantAccountBody,
+  SetCommunityOverrideBody,
 } from "../schemas";
 
 /** The first issue as the route answers it: its top-level key and message. */
@@ -185,6 +193,139 @@ describe("ReconcileAttemptBody, which the route parses", () => {
       expect(option).toBeInstanceOf(z.ZodObject);
       expect(() => z.object(option.shape).omit({ confirmation: true }).partial().parse({ notes: "n" })).not.toThrow();
     }
+  });
+});
+
+const UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+const ID = "22222222-2222-4222-8222-222222222222";
+
+/** The answer a schema's refusals give a body, as parseJsonBody picks it: the first issue they answer. */
+function refusal(schema: z.ZodType, refusals: typeof SAVE_MERCHANT_ACCOUNT_REFUSALS, body: unknown) {
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return "ok";
+  for (const issue of parsed.error.issues) {
+    const answer = refusals.issue(issue);
+    if (answer) return answer;
+  }
+  return "generic";
+}
+
+describe("SaveMerchantAccountBody", () => {
+  it(`is version ${SAVE_MERCHANT_ACCOUNT_BODY_VERSION}: the environment and key required, the secret write-only`, () => {
+    expect(SAVE_MERCHANT_ACCOUNT_BODY_VERSION).toBe(1);
+    expect(json(SaveMerchantAccountBody)).toEqual({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        sandbox: { type: "boolean", title: "Sandbox", description: "Test with Pesapal's sandbox, not live payments." },
+        consumerKey: { type: "string", minLength: 1, title: "Consumer key" },
+        consumerSecret: { type: "string", title: "Consumer secret", description: "Leave blank to keep the saved one.", writeOnly: true },
+        displayName: { type: "string", title: "Account name" },
+        createOverride: { type: "boolean", title: "New account", description: "Create an optional account beside the organization default." },
+        accountId: {
+          type: "string",
+          pattern: "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$",
+          title: "Account",
+          description: "The account to configure; blank for the organization default.",
+        },
+        retest: {
+          type: "boolean",
+          title: "Test again",
+          description: "Test the keys with Pesapal and register the notification URL again, even if nothing changed.",
+        },
+      },
+      required: ["sandbox", "consumerKey"],
+      additionalProperties: false,
+    });
+  });
+
+  it("takes what the Payment accounts page sends, and trims the key", () => {
+    expect(SaveMerchantAccountBody.parse({ consumerKey: " key ", consumerSecret: "", sandbox: true, createOverride: false })).toEqual({
+      consumerKey: "key",
+      consumerSecret: "",
+      sandbox: true,
+      createOverride: false,
+    });
+    expect(firstIssue(SaveMerchantAccountBody, { consumerKey: "k", sandbox: false, accountId: ID })).toBe("ok");
+  });
+
+  it("reads a blank account id as absent: the organization default, as the route read it", () => {
+    expect(SaveMerchantAccountBody.parse({ consumerKey: "k", sandbox: true, accountId: "" })).toEqual({ consumerKey: "k", sandbox: true });
+    expect(refusal(SaveMerchantAccountBody, SAVE_MERCHANT_ACCOUNT_REFUSALS, { consumerKey: "k", sandbox: true, accountId: " " })).toEqual({
+      status: 400,
+      body: { error: "Invalid account id" },
+    });
+  });
+
+  it("refuses with the route's own answers, the environment first, as the route checked it", () => {
+    const answer = (body: unknown) => refusal(SaveMerchantAccountBody, SAVE_MERCHANT_ACCOUNT_REFUSALS, body);
+    expect(SAVE_MERCHANT_ACCOUNT_REFUSALS.json).toEqual({ status: 400, body: { error: "Body must be an object." } });
+    expect(answer(null)).toEqual({ status: 400, body: { error: "Body must be an object." } });
+    expect(answer({ consumerKey: "" })).toEqual({ status: 400, body: { error: "sandbox must be boolean" } });
+    expect(answer({ consumerKey: "", sandbox: true })).toEqual({
+      status: 400,
+      body: { error: "consumerKey must be a non-empty string.", reason: "invalid_config" },
+    });
+    expect(answer({ consumerKey: 7, sandbox: true })).toEqual({
+      status: 400,
+      body: { error: "consumerKey must be a non-empty string.", reason: "invalid_config" },
+    });
+    expect(answer({ consumerKey: "k", sandbox: true, accountId: "nope" })).toEqual({ status: 400, body: { error: "Invalid account id" } });
+    // What the route ignored gets the generic 400.
+    expect(answer({ consumerKey: "k", sandbox: true, accountId: 7 })).toBe("generic");
+    expect(answer({ consumerKey: "k", sandbox: true, createOverride: "yes" })).toBe("generic");
+    expect(answer({ consumerKey: "k", sandbox: true, retest: "yes" })).toBe("generic");
+    expect(answer({ consumerKey: "k", sandbox: true, baseUrl: "https://elsewhere.example.com" })).toBe("generic");
+  });
+
+  it("is drawn by the kit as a form, its secret as a secret field", () => {
+    const fields = fieldsOf(json(SaveMerchantAccountBody) as Json);
+    expect(fields?.find((f) => f.key === "consumerSecret")?.kind).toBe("secret");
+    expect(fields?.map((f) => f.key)).toEqual(["sandbox", "consumerKey", "consumerSecret", "displayName", "createOverride", "accountId", "retest"]);
+  });
+});
+
+describe("SetCommunityOverrideBody", () => {
+  it(`is version ${SET_COMMUNITY_OVERRIDE_BODY_VERSION}: an account id, or null`, () => {
+    expect(SET_COMMUNITY_OVERRIDE_BODY_VERSION).toBe(1);
+    expect(json(SetCommunityOverrideBody)).toEqual({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        merchantAccountId: { anyOf: [{ type: "string", pattern: UUID_PATTERN }, { type: "null" }], title: "Merchant account" },
+      },
+      required: ["merchantAccountId"],
+      additionalProperties: false,
+    });
+  });
+
+  it("answers every body without a usable account id as the route did, and an unknown key generically", () => {
+    const answer = (body: unknown) => refusal(SetCommunityOverrideBody, SET_COMMUNITY_OVERRIDE_REFUSALS, body);
+    const refused = { status: 400, body: { error: "merchantAccountId must be a UUID string or null." } };
+    expect(SET_COMMUNITY_OVERRIDE_REFUSALS.json).toEqual(refused);
+    for (const body of [null, [], {}, { merchantAccountId: "nope" }, { merchantAccountId: 7 }]) expect(answer(body)).toEqual(refused);
+    expect(answer({ merchantAccountId: ID })).toBe("ok");
+    expect(answer({ merchantAccountId: null })).toBe("ok");
+    expect(answer({ merchantAccountId: ID, extra: true })).toBe("generic");
+  });
+});
+
+describe("ClearCommunityOverrideBody", () => {
+  it(`is version ${CLEAR_COMMUNITY_OVERRIDE_BODY_VERSION}: only the typed confirmation, optional so the route answers 428`, () => {
+    expect(CLEAR_COMMUNITY_OVERRIDE_BODY_VERSION).toBe(1);
+    expect(json(ClearCommunityOverrideBody)).toEqual({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: { confirmation: CONFIRMATION_JSON },
+      additionalProperties: false,
+    });
+    expect(firstIssue(ClearCommunityOverrideBody, {})).toBe("ok");
+    expect(firstIssue(ClearCommunityOverrideBody, { confirmation: { acknowledged: [], typed: "Kasenge" } })).toBe("ok");
+    expect(firstIssue(ClearCommunityOverrideBody, { reason: "x" })).toEqual({ field: undefined, message: "Unknown field: reason" });
+  });
+
+  it("has nothing for a person to fill but the name typed in the host's step", () => {
+    expect(fieldsOf(personInput(ClearCommunityOverrideBody))).toEqual([]);
   });
 });
 

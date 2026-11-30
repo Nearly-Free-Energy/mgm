@@ -643,9 +643,9 @@ export holds no Vault secrets for the key to unlock.
      production replacement creates them at the cutover, once it is
      verified.
    - Check the key with the checklist's decryption checks, not with
-     **Test connection**: **Save and test connection** on a payment account
-     registers a notification with the payment provider using live
-     credentials and re-enables the account, and a microgrid's connection
+     **Test connection**: **Save and test changes** on a payment account
+     with anything changed registers a notification with the payment
+     provider using live credentials and re-enables the account, and a microgrid's connection
      test connects to its energy management system with production
      credentials. On a production replacement, the connection tests dek.md
      asks for come after the cutover.

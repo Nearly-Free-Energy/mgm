@@ -112,15 +112,25 @@ const ACTION_IDS = [
   "org.update-organization",
   "org.update-profile",
   "payments.accept-receipts",
+  "payments.clear-community-account",
   "payments.record-adjustment",
   "payments.refresh-attempt",
+  "payments.save-merchant-account",
+  "payments.set-community-account",
 ];
 /** The actions no organization holds (installation: "only"), listed only in the installation's catalog. */
 const INSTALLATION_ONLY_IDS = ["org.create-organization"];
 /** The actions on people, which the installation also holds (installation: "also"). */
 const PERSON_ACTION_IDS = ["org.change-role", "org.remove-user", "org.resend-invite", "org.update-profile"];
 /** Payments actions whose routes take them while Payments is off (whilePluginOff: "enabled"). */
-const KEPT_WHILE_PAYMENTS_OFF = ["payments.accept-receipts", "payments.record-adjustment", "payments.refresh-attempt"];
+const KEPT_WHILE_PAYMENTS_OFF = [
+  "payments.accept-receipts",
+  "payments.clear-community-account",
+  "payments.record-adjustment",
+  "payments.refresh-attempt",
+  "payments.save-merchant-account",
+  "payments.set-community-account",
+];
 
 let manager: TestUser;
 let tenantUser: TestUser;
