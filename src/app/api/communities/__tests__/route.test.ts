@@ -121,6 +121,7 @@ describe("POST /api/communities", () => {
       makePost({ org_id: "not-a-uuid", name: "C1" })
     );
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).code).toBe("community_invalid_org");
     const json = await res.json();
     expect(json.field).toBe("org_id");
   });
@@ -129,6 +130,7 @@ describe("POST /api/communities", () => {
     const { POST } = await import("../route");
     const res = await POST(makePost({ org_id: VALID_ORG }));
     expect(res.status).toBe(422);
+    expect((await res.clone().json()).code).toBe("community_name_required");
     const json = await res.json();
     expect(json.field).toBe("name");
   });
@@ -140,6 +142,19 @@ describe("POST /api/communities", () => {
       makePost({ org_id: VALID_ORG, name: "Unauthorized C" })
     );
     expect(res.status).toBe(403);
+  });
+
+  it("refuses a body that is not JSON with a code (#317)", async () => {
+    const { POST } = await import("../route");
+    const res = await POST(
+      new NextRequest("http://localhost/api/communities", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{not json",
+      })
+    );
+    expect([res.status, await res.json()]).toEqual([400, { error: "Invalid JSON body", code: "community_invalid_body" }]);
+    expect(mockInsert).not.toHaveBeenCalled();
   });
 
   it("returns 409 when community management is disabled for the org", async () => {
@@ -228,6 +243,28 @@ describe("PATCH /api/communities/[id]", () => {
       { params: Promise.resolve({ id: VALID_COMMUNITY }) }
     );
     expect(res.status).toBe(403);
+    expect((await res.clone().json()).code).toBe("community_forbidden");
+  });
+
+  it("refuses an id that is not a UUID, and a community the caller cannot read, with a code (#317)", async () => {
+    const { PATCH } = await import("../[id]/route");
+    const malformed = await PATCH(makePatch("not-a-uuid", { name: "X" }), {
+      params: Promise.resolve({ id: "not-a-uuid" }),
+    });
+    expect([malformed.status, await malformed.json()]).toEqual([
+      400,
+      { error: "Invalid community id — expected UUID.", code: "community_invalid_id" },
+    ]);
+
+    mockParentMaybeSingle.mockReset().mockResolvedValue({ data: null, error: null });
+    const hidden = await PATCH(makePatch(VALID_COMMUNITY, { name: "X" }), {
+      params: Promise.resolve({ id: VALID_COMMUNITY }),
+    });
+    expect([hidden.status, await hidden.json()]).toEqual([
+      403,
+      { error: "Not authorized to update this community.", code: "community_forbidden" },
+    ]);
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 
   it("returns 400 when no fields to update", async () => {

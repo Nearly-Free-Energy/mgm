@@ -166,9 +166,17 @@ function keptBillingRefusalMessage(entityLabel: string, details?: string | null)
 }
 
 /**
+ * Why a delete's Postgres error is refused, for a route that gives each
+ * refusal a `code` of its own: a plugin names its codes, this helper does
+ * not (community management's, in `deleteFailureCode`).
+ */
+export type PgDeleteFailure = "billing_kept" | "forbidden" | "conflict" | "failed";
+
+/**
  * Map a Postgres error surfaced by supabase-js into an HTTP status code
  * and human-readable message. Used by the DELETE routes for their
- * terminal Postgres error branch (AC-ROUTE-2 step 6).
+ * terminal Postgres error branch (AC-ROUTE-2 step 6). `failure` says which
+ * refusal it is, to name its code from.
  *
  * Safe-by-default: unknown errors map to 500 with a generic message —
  * we do NOT leak raw SQLSTATEs or stack traces to the client.
@@ -176,7 +184,7 @@ function keptBillingRefusalMessage(entityLabel: string, details?: string | null)
 export function mapPgError(
   err: { code?: string; message?: string; details?: string | null },
   entityLabel: string
-): { status: number; message: string } {
+): { status: number; message: string; failure: PgDeleteFailure } {
   const code = err.code;
   const msg = err.message ?? "";
 
@@ -184,13 +192,14 @@ export function mapPgError(
   // an organization, community or microgrid that holds closed billing or
   // billing with recorded payments.
   if (isPeriodKeptError(err)) {
-    return { status: 409, message: keptBillingRefusalMessage(entityLabel, err.details) };
+    return { status: 409, message: keptBillingRefusalMessage(entityLabel, err.details), failure: "billing_kept" };
   }
 
   if (code === "42501" || msg.includes("row-level security")) {
     return {
       status: 403,
       message: `You do not have permission to delete this ${entityLabel}.`,
+      failure: "forbidden",
     };
   }
   // 40000 is reserved for the last-super_admin guard — in the #89 flow
@@ -198,11 +207,11 @@ export function mapPgError(
   // bypass with the cascade GUC. Preserve the mapping for defensive
   // coverage in case the bypass is ever disabled.
   if (code === "40000") {
-    return { status: 409, message: msg || "Conflict." };
+    return { status: 409, message: msg || "Conflict.", failure: "conflict" };
   }
   // Filter obviously-SQL-internal shapes from the payload.
   if (msg && !/ERROR|SQLSTATE|syntax|relation/i.test(msg)) {
-    return { status: 500, message: msg };
+    return { status: 500, message: msg, failure: "failed" };
   }
-  return { status: 500, message: "Unexpected database error." };
+  return { status: 500, message: "Unexpected database error.", failure: "failed" };
 }
