@@ -102,13 +102,18 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   (`import { type X }`) stays as a bare import, so its module is shipped.
 - **No dependency.** The CLI uses only Node.js's built-in modules, so
   `npm install -g` fetches nothing else. The build refuses a `package.json`
-  that declares a dependency, code that imports an npm package, and an
-  `import()` whose module is not a string literal, which it cannot follow.
+  that declares a dependency, code that imports or `require`s an npm
+  package, and code that loads a module by a name that is not a string
+  literal, which it cannot follow: through `import()`, `require()`,
+  `module.require()`, a function from `createRequire`, or their `resolve()`.
+  The archive's `package.json` carries only the fields the installed command
+  needs (`STAGED_FIELDS` in `cli_archive.py`), so a `scripts` or
+  `devDependencies` field stays behind.
   It does not bundle dependencies. Adding one means first making the build
   bundle it: a lockfile for the package, its tree in the archive's
   `node_modules` with `bundleDependencies`, and its notices.
 - **No native module.** The build refuses a `.node` file, a `binding.gyp`, a
-  `gypfile`, and an install script (`preinstall`, `install`, `postinstall`)
+  `gypfile`, a use of `process.dlopen`, and an install script (`preinstall`, `install`, `postinstall`)
   anywhere in the archive, and a `.node` file or `binding.gyp` anywhere in
   `packages/mgm-cli` outside `node_modules`, shipped or not. So the archive
   installs on any platform with Node.js 24. A credential store added later

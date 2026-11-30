@@ -10,9 +10,10 @@ ARCHIVE.sha256 (`<sha256>  <name>`, for sha256sum -c), and replaces neither.
 
 What goes into the archive, an npm package tarball (entries under package/):
 
-  - package.json: packages/mgm-cli/package.json with its version replaced by
-    the release's (without the leading v) and its bin pointed at the
-    compiled command.
+  - package.json: the fields of packages/mgm-cli/package.json listed in
+    STAGED_FIELDS, with its version replaced by the release's (without the
+    leading v) and its bin pointed at the compiled command. Any other field
+    (scripts, devDependencies, workspaces…) is left out.
   - dist/: the command and every module it loads, compiled to JavaScript by
     cli_compile.mjs, at the same paths relative to dist/ as the sources'
     relative to SOURCE, so their relative imports resolve unchanged. That
@@ -28,8 +29,10 @@ It refuses, with exit code 4, a package that:
     docs/releasing.md says;
   - loads a module that is neither its own nor a node: built-in (an npm
     package or a bare built-in name), which the archive does not carry, or
-    a .node file, or loads one through an import() whose module is not a
-    string literal, which this build cannot follow;
+    a .node file, or loads one by a name that is not a string literal
+    (import(), require(), module.require(), a function from createRequire,
+    or their resolve()), which this build cannot follow, or uses
+    process.dlopen;
   - holds a native module: a .node file, a binding.gyp, a package.json with
     gypfile set, or an install script (preinstall, install, postinstall) in
     any package.json in the archive, since any of these builds or loads
@@ -216,11 +219,22 @@ def tree_problems(root):
     return problems
 
 
+# The fields of packages/mgm-cli/package.json the archive's package.json
+# carries, in this order; any other field stays behind. npm reads name,
+# version and bin to install the command, engines to warn on another Node.js,
+# and type so Node.js loads the compiled files as ES modules; private keeps the
+# archive from being published to a registry by mistake. A field the
+# installed command comes to need goes here, with a test in
+# test_cli_archive.py.
+STAGED_FIELDS = ("name", "version", "private", "description", "license", "type", "bin", "engines")
+
+
 def staged_package(source_data, version, bin_path):
-    data = dict(source_data)
+    """The archive's package.json: STAGED_FIELDS from the source's, with the release's version and bin."""
+    data = {field: source_data[field] for field in STAGED_FIELDS if field in source_data}
     data["version"] = version
     data["bin"] = {COMMAND: bin_path}
-    return data
+    return {field: data[field] for field in STAGED_FIELDS if field in data}
 
 
 def pack(root, archive, mtime, executables):

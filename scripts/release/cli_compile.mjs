@@ -29,9 +29,12 @@
 // cli_archive.py decides what to do with them. "problems" lists a relative
 // import of a .node file, one that names no .ts file inside SOURCE, a module
 // reached through a symlink (its target, perhaps outside SOURCE, would ship as
-// a regular file) or named in a case the file does not have, an import() whose
-// module is not a string literal (it would be neither followed nor checked),
-// and any syntax error.
+// a regular file) or named in a case the file does not have, a module loaded
+// by a name that is not a string literal (through import(), require(),
+// module.require(), a function from createRequire, or their resolve()),
+// which would be neither followed nor checked, a use of process.dlopen, and
+// any syntax error. A module named literally through a function from
+// createRequire is followed and checked as an import is.
 // Exit codes: 0 the JSON was printed (whatever it holds), 2 usage error or
 // TypeScript could not be loaded.
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -75,20 +78,159 @@ const isFile = (file) => {
   }
 };
 
-// The offsets of every import() call whose argument is not a plain string:
-// preProcessFile finds only literal specifiers, so such a module would be
-// neither followed nor checked.
-const computedImports = (text) => {
-  const found = [];
+// Where a compiled file loads a module by a call that ts.preProcessFile does
+// not follow: preProcessFile finds only a literal specifier in import(), in
+// a call of an identifier named `require`, and in import and export
+// declarations. Returns {problems: [{position, text}], specifiers: [string]}:
+// a problem for each such call whose module is not a string literal, for any
+// use of process.dlopen, and for a function from createRequire kept where
+// this walk cannot follow it; and the literal specifier of each load (and
+// import()) it finds, which the caller checks as it checks an import.
+//
+// A loader is `require`, `module.require`, a call of createRequire's result
+// (`createRequire(u)(x)`), or an identifier bound to that result
+// (`const load = createRequire(u)`). createRequire is the name node:module
+// exports, any alias an import of node:module gives it, or a property of
+// that name on any object (`mod.createRequire`). `.resolve` on a loader, and
+// import.meta.resolve, only resolve, so a literal argument passes whatever it
+// names; a computed one is refused all the same. Scopes are not tracked: an
+// identifier bound to createRequire's result anywhere in the file is a loader
+// everywhere in it, which can only refuse more.
+const MODULE_SPECIFIERS = new Set(["node:module", "module"]);
+const unwrap = (node) => (ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node);
+const propertyName = (node) => {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return node.argumentExpression.text;
+  }
+  return undefined;
+};
+const isNamed = (node, name) => ts.isIdentifier(node) && node.text === name;
+
+const moduleLoads = (text) => {
+  const file = ts.createSourceFile("out.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const problems = [];
+  const specifiers = [];
+  const createRequireNames = new Set(["createRequire"]);
+  const loaders = new Set();
+
+  const isCreateRequire = (callee) => {
+    const node = unwrap(callee);
+    return (ts.isIdentifier(node) && createRequireNames.has(node.text)) || propertyName(node) === "createRequire";
+  };
+  const isCreateRequireCall = (node) => ts.isCallExpression(node) && isCreateRequire(node.expression);
+  // What a loader callee is, for the message; undefined when it is none.
+  const loaderName = (callee) => {
+    const node = unwrap(callee);
+    if (isNamed(node, "require")) return "require()";
+    if (ts.isIdentifier(node) && loaders.has(node.text)) return `${node.text}(), a function from createRequire,`;
+    if (isCreateRequireCall(node)) return "the function createRequire returns";
+    if (propertyName(node) === "require" && isNamed(unwrap(node.expression), "module")) return "module.require()";
+    return undefined;
+  };
+  const isProcess = (node) => {
+    const inner = unwrap(node);
+    return isNamed(inner, "process") || propertyName(inner) === "process";
+  };
+
+  // First pass: the names createRequire goes by, and what its result is bound to.
+  const bind = (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)
+        && MODULE_SPECIFIERS.has(node.moduleSpecifier.text)) {
+      const named = node.importClause?.namedBindings;
+      if (named && ts.isNamedImports(named)) {
+        for (const element of named.elements) {
+          if ((element.propertyName ?? element.name).text === "createRequire") createRequireNames.add(element.name.text);
+        }
+      }
+    }
+    ts.forEachChild(node, bind);
+  };
+  bind(file);
+  const bindLoaders = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
+        && isCreateRequireCall(unwrap(node.initializer))) {
+      loaders.add(node.name.text);
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        && ts.isIdentifier(node.left) && isCreateRequireCall(unwrap(node.right))) {
+      loaders.add(node.left.text);
+    }
+    ts.forEachChild(node, bindLoaders);
+  };
+  bindLoaders(file);
+
+  const literalOrProblem = (call, what, load) => {
+    const [argument] = call.arguments;
+    if (argument && ts.isStringLiteralLike(argument)) {
+      if (load) specifiers.push(argument.text);
+      return;
+    }
+    problems.push({
+      position: call.getStart(),
+      text: `loads a module through ${what} whose name is not a string literal`,
+    });
+  };
+
   const visit = (node) => {
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const [argument] = node.arguments;
-      if (!argument || !ts.isStringLiteralLike(argument)) found.push(node.getStart());
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression);
+      const loader = loaderName(callee);
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const [argument] = node.arguments;
+        if (argument && ts.isStringLiteralLike(argument)) specifiers.push(argument.text);
+        else problems.push({ position: node.getStart(), text: "has an import() whose module is not a string literal" });
+      } else if (loader) {
+        literalOrProblem(node, loader, true);
+      } else if (propertyName(callee) === "resolve") {
+        const target = unwrap(callee.expression);
+        const resolver = ts.isMetaProperty(target) && target.keywordToken === ts.SyntaxKind.ImportKeyword
+          ? "import.meta.resolve()"
+          : loaderName(target) && `the resolve() of ${loaderName(target).replace(/,$/, "")}`;
+        if (resolver) literalOrProblem(node, resolver, false);
+      }
+    }
+    // process.dlopen loads a native module, whatever it is given.
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+        && propertyName(node) === "dlopen" && isProcess(node.expression)) {
+      problems.push({ position: node.getStart(), text: "uses process.dlopen, which loads a native module" });
+    }
+    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer
+        && isProcess(node.initializer)) {
+      for (const element of node.name.elements) {
+        const name = element.propertyName ?? element.name;
+        if ((ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && name.text === "dlopen") {
+          problems.push({ position: element.getStart(), text: "uses process.dlopen, which loads a native module" });
+        }
+      }
+    }
+    // createRequire's result kept anywhere but a plain binding or a direct
+    // call, or a bound loader handed on as a value: this walk could not see
+    // what it loads.
+    if (isCreateRequireCall(node)) {
+      const parent = node.parent.kind === ts.SyntaxKind.ParenthesizedExpression ? node.parent.parent : node.parent;
+      const bound = (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name))
+        || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          && ts.isIdentifier(parent.left));
+      const called = ts.isCallExpression(parent) && unwrap(parent.expression) === node;
+      if (!bound && !called) {
+        problems.push({ position: node.getStart(), text: "keeps the function createRequire returns where this build cannot follow what it loads" });
+      }
+    }
+    if (ts.isIdentifier(node) && loaders.has(node.text)) {
+      const parent = node.parent;
+      const declared = (ts.isVariableDeclaration(parent) && parent.name === node)
+        || (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+      const used = (ts.isCallExpression(parent) && parent.expression === node)
+        || (ts.isPropertyAccessExpression(parent) && parent.expression === node && parent.name.text === "resolve");
+      if (!declared && !used) {
+        problems.push({ position: node.getStart(), text: `hands on ${node.text}, a function from createRequire, where this build cannot follow what it loads` });
+      }
     }
     ts.forEachChild(node, visit);
   };
-  visit(ts.createSourceFile("out.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS));
-  return found;
+  visit(file);
+  return { problems, specifiers };
 };
 
 const problems = [];
@@ -123,10 +265,15 @@ while (queue.length > 0) {
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(target, result.outputText);
 
-  for (const position of computedImports(result.outputText)) {
-    problems.push(`${rel} has an import() whose module is not a string literal (offset ${position}); the archive carries only modules named literally, which this build can follow`);
+  const loads = moduleLoads(result.outputText);
+  for (const { position, text: problem } of loads.problems) {
+    problems.push(`${rel} ${problem} (offset ${position}); the archive carries only modules named literally, which this build can follow, and no native module`);
   }
-  for (const { fileName: specifier } of ts.preProcessFile(result.outputText, true, true).importedFiles) {
+  const specifiers = new Set([
+    ...ts.preProcessFile(result.outputText, true, true).importedFiles.map(({ fileName }) => fileName),
+    ...loads.specifiers,
+  ]);
+  for (const specifier of specifiers) {
     if (specifier.startsWith("node:")) continue;
     if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
       packages.push({ file: rel, specifier, builtin: isBuiltin(specifier) });

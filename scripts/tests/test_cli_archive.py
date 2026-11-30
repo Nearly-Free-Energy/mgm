@@ -218,6 +218,101 @@ class BuilderTest(unittest.TestCase):
         self.assert_refused("has an import() whose module is not a string literal")
 
     @needs_builder_tools
+    def test_refuses_a_module_loaded_by_a_computed_name(self):
+        cr = 'import { createRequire } from "node:module";\n'
+        cases = [
+            ("require", 'const name = process.env.X ?? "left-pad";\nrequire(name);\n',
+             "loads a module through require() whose name"),
+            ("bound createRequire", cr + 'const load = createRequire(import.meta.url);\n'
+                                         'load(process.env.X ?? "mgm-keychain");\n',
+             "loads a module through load(), a function from createRequire, whose name"),
+            ("assigned createRequire", cr + 'let load;\nload = createRequire(import.meta.url);\n'
+                                            'load(process.env.X);\n',
+             "loads a module through load(), a function from createRequire, whose name"),
+            ("direct createRequire", cr + 'createRequire(import.meta.url)(process.env.X);\n',
+             "loads a module through the function createRequire returns whose name"),
+            ("aliased createRequire", 'import { createRequire as cr } from "node:module";\n'
+                                      'cr(import.meta.url)(process.env.X);\n',
+             "loads a module through the function createRequire returns whose name"),
+            ("namespace createRequire", 'import * as m from "node:module";\n'
+                                        'const load = m.createRequire(import.meta.url);\nload(process.env.X);\n',
+             "loads a module through load(), a function from createRequire, whose name"),
+            ("module.require", 'module.require(process.env.X);\n',
+             "loads a module through module.require() whose name"),
+            ("require.resolve", 'require.resolve(process.env.X);\n',
+             "loads a module through the resolve() of require() whose name"),
+            ("import.meta.resolve", 'import.meta.resolve(process.env.X);\n',
+             "loads a module through import.meta.resolve() whose name"),
+            ("createRequire kept elsewhere", cr + 'const loaders = { load: createRequire(import.meta.url) };\n'
+                                                  'loaders.load(process.env.X);\n',
+             "keeps the function createRequire returns where this build cannot follow"),
+            ("loader handed on", cr + 'const load = createRequire(import.meta.url);\nconst again = load;\n'
+                                      'again(process.env.X);\n',
+             "hands on load, a function from createRequire"),
+            ("process.dlopen", 'process.dlopen({ exports: {} }, "/tmp/addon.node");\n',
+             "uses process.dlopen, which loads a native module"),
+            ("process['dlopen']", 'process["dlopen"]({ exports: {} }, "/tmp/addon.node");\n',
+             "uses process.dlopen, which loads a native module"),
+            ("destructured dlopen", 'const { dlopen } = process;\ndlopen({ exports: {} }, "x");\n',
+             "uses process.dlopen, which loads a native module"),
+        ]
+        for name, mgm, message in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.source, ignore_errors=True)
+                make_source(self.source, mgm=mgm)
+                self.assert_refused(message)
+
+    @needs_builder_tools
+    def test_refuses_a_package_named_literally_through_a_function_from_create_require(self):
+        make_source(self.source, mgm='import { createRequire } from "node:module";\n'
+                                     'const load = createRequire(import.meta.url);\nload("left-pad");\n')
+        self.assert_refused("imports 'left-pad', a package the archive does not carry")
+
+    @needs_builder_tools
+    def test_ships_a_module_of_its_own_required_literally(self):
+        # A function from createRequire given a literal relative path inside
+        # the tree is followed and shipped like an import, and runs installed.
+        mgm = MGM_TS.replace(
+            'import type { Answer }',
+            'import { createRequire } from "node:module";\n'
+            'const load = createRequire(import.meta.url);\n'
+            'const shared = load("../../../src/lib/required.js");\n'
+            'import type { Answer }',
+        ).replace("{ text: GREETING }", "{ text: GREETING + shared.SUFFIX }")
+        make_source(self.source, mgm=mgm)
+        write(self.source / "src" / "lib" / "required.ts", 'export const SUFFIX: string = "!";\n')
+        result, archive = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with tarfile.open(archive) as tar:
+            self.assertIn("package/dist/src/lib/required.js", tar.getnames())
+
+    def test_stages_only_the_listed_package_fields(self):
+        builder = load_builder()
+        source = {
+            "name": "mgm-cli", "version": "0.0.0-dev", "private": True, "description": "d",
+            "license": "EPL-2.0", "type": "module", "bin": {"mgm": "src/mgm.ts"},
+            "engines": {"node": ">=24 <25"},
+            "scripts": {"test": "vitest"}, "devDependencies": {"vitest": "1"}, "workspaces": ["x"],
+            "files": ["src"], "main": "src/other.ts", "exports": "./src/other.ts",
+        }
+        staged = builder.staged_package(source, "0.0.99", "dist/packages/mgm-cli/src/mgm.js")
+        self.assertEqual(staged, {
+            "name": "mgm-cli", "version": "0.0.99", "private": True, "description": "d",
+            "license": "EPL-2.0", "type": "module", "bin": {"mgm": "dist/packages/mgm-cli/src/mgm.js"},
+            "engines": {"node": ">=24 <25"},
+        })
+
+    @needs_builder_tools
+    def test_the_archive_ships_no_stray_package_field(self):
+        make_source(self.source, package={"scripts": {"test": "vitest"}, "devDependencies": {"vitest": "1"},
+                                          "workspaces": ["x"]})
+        result, archive = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with tarfile.open(archive) as tar:
+            package = json.load(tar.extractfile("package/package.json"))
+        self.assertEqual(sorted(package), sorted(["name", "version", "private", "license", "type", "bin", "engines"]))
+
+    @needs_builder_tools
     def test_refuses_a_module_named_in_the_wrong_case(self):
         make_source(self.source)
         probe = self.source / "CASE-PROBE"
