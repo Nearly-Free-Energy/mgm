@@ -901,7 +901,8 @@ The section describes a source database at `20261126210000` or later, the
 migration that adds `fn_operation_result`, the retention pass, the limit of ten
 running operations and the earliest allowed window date. A source at
 `20261126190000` or `20261126200000` (a development or rehearsal database, or
-an earlier release) restores the same two tables, but `schema.sql` comes from
+an earlier release) restores the same two tables (`operations` and
+`operation_evidence`; the assisted-run table does not exist yet), but `schema.sql` comes from
 the source, so the restored database has only that source's functions:
 `fn_operation_create` and `fn_operation_transition`, and from `20261126200000`
 `fn_operation_capture`. For such a target, check 6 lists fewer functions than
@@ -931,7 +932,8 @@ its microgrid, organization, window (a date and a time zone), status and, once
 completed, a result made of closed codes and citations. Its evidence records
 hold the site's telemetry for that day: readings by device id, and the OpenEMS
 edge and component ids. They hold no tenant name, contact detail or payment
-data. Staff user ids appear in `created_by`, `ended_by` and `captured_by`. A
+data. Staff user ids appear in `created_by`, `ended_by` and `captured_by`, and
+in `started_by` of an assisted-run record. A
 device id can be joined to a tenant through `tenant_devices`, which is in the
 same export. Treat these rows as confidential like the rest of the export
 ([Recovery inputs](#recovery-inputs)). No column of them holds a credential,
@@ -979,17 +981,20 @@ do not improvise one with SQL; whether to add one is open, for the code
 owners. How long old export files, which keep every row they held,
 stay on disk is the operator's decision, outside this runbook.
 
-**Deletion.** Deleting a microgrid deletes its operations and their evidence
-(`ON DELETE CASCADE`, which runs as the tables' owner), and deleting a
+**Deletion.** Deleting a microgrid deletes its operations, their evidence and
+their assisted-run records (`ON DELETE CASCADE`, which runs as the tables'
+owner), and deleting a
 community or organization does so through its microgrids. Deleting a device
 changes no evidence, and deleting a user sets `created_by`, `ended_by`
-and `captured_by` to NULL. The cascade is the migration's; the decision to
+and `captured_by` to NULL, and `started_by` of an assisted-run record
+likewise. The cascade is the migration's; the decision to
 keep it, rather than refuse the deletion as billing does, is recorded in
 [investigation-evidence.md](../investigation-evidence.md), § 13 (Q7).
 
 **Roles.** The tables' grants are in `schema.sql`, and the roles are in
-`roles.sql`. Today `authenticated` and `service_role` may read both tables and
-write neither, `anon` holds nothing, and `mgm_agent` holds nothing on them. The
+`roles.sql`. Today `authenticated` and `service_role` may read all three tables
+(`operations`, `operation_evidence` and `operation_agent_runs`) and write
+none of them, `anon` holds nothing, and `mgm_agent` holds nothing on them. The
 grant of `mgm_agent` to `authenticator`, which makes the role usable, is
 re-made by `restore-managed-schema-objects.sql`
 ([Recovery inputs](#recovery-inputs)); it is not a grant on these tables. When

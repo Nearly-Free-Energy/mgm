@@ -863,14 +863,17 @@ desc("20261130100000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
   });
 
   it("stale reservations expire: they stop counting toward the cap, and an expired run still holds its operation", async () => {
-    // 10 stale reservations (operations 1 to 10 of C, ten minutes old) and 40 fresh ones make the cap
-    // only once the stale ones are read as expired.
+    // 10 stale reservations (operations 1 to 10 of C, ten minutes old), 10 just inside the margin
+    // (operations 11 to 20, nine minutes 50 seconds old: still alive, so a margin shorter than ten
+    // minutes fails here) and 30 fresh ones make the cap only once the stale ones are read as expired.
     ownerBlock(
       `DELETE FROM public.operation_agent_runs WHERE org_id = '${F.orgC}';
        INSERT INTO public.operation_agent_runs
          (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_at)
        SELECT ('a39a0000-0000-4000-9000-c' || lpad(n::text, 11, '0'))::uuid, '${F.mgC}', '${F.orgC}', 'h', '1.0', 'm',
-              CASE WHEN n <= 10 THEN now() - interval '10 minutes 1 second' ELSE now() END
+              CASE WHEN n <= 10 THEN now() - interval '10 minutes 1 second'
+                   WHEN n <= 20 THEN now() - interval '9 minutes 50 seconds'
+                   ELSE now() END
          FROM generate_series(1, 50) AS n`,
     );
     const before = ownerRows<{ n: number }>(`SELECT count(*)::int AS n FROM public.operation_agent_runs WHERE org_id = '${F.orgC}' AND status = 'running'`);
@@ -883,6 +886,12 @@ desc("20261130100000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
       `SELECT * FROM public.operation_agent_runs WHERE org_id = '${F.orgC}' AND status = 'expired' ORDER BY operation_id`,
     );
     expect(stale).toHaveLength(10);
+    // The ones inside the margin were not swept, and still count.
+    expect(
+      ownerRows<{ n: number }>(
+        `SELECT count(*)::int AS n FROM public.operation_agent_runs WHERE org_id = '${F.orgC}' AND status = 'running' AND started_at < now() - interval '9 minutes'`,
+      ),
+    ).toEqual([{ n: 10 }]);
     for (const row of stale) {
       expect(row).toMatchObject({ steps: 0, tool_calls: 0, input_tokens: 0, output_tokens: 0, cost_micro: 0, latency_ms: 0, trace: [] });
       expect(row.ended_at).not.toBeNull();
@@ -921,6 +930,18 @@ desc("20261130100000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
          FROM generate_series(1, 50) AS n`,
     );
     expect((await reserve(superAdmin.client, opId("c", 71))).error).toBeNull();
+  });
+
+  it("runs that started less than 24 hours ago count toward the cap, however long ago they ended", async () => {
+    ownerBlock(
+      `DELETE FROM public.operation_agent_runs WHERE org_id = '${F.orgC}';
+       INSERT INTO public.operation_agent_runs
+         (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, status, started_at, ended_at)
+       SELECT ('a39a0000-0000-4000-9000-c' || lpad(n::text, 11, '0'))::uuid, '${F.mgC}', '${F.orgC}', 'h', '1.0', 'm',
+              'completed', now() - interval '23 hours 50 minutes', now() - interval '23 hours 49 minutes'
+         FROM generate_series(1, 50) AS n`,
+    );
+    expectRefusal((await reserve(superAdmin.client, opId("c", 72))).error, "54000", "agent_run_cap_reached");
   });
 
   // ── finish ─────────────────────────────────────────────────────────────
@@ -1031,6 +1052,17 @@ desc("20261130100000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
       `UPDATE public.operations SET status = 'failed', failure_code = 'expired', ended_at = now() WHERE id = '${other.operation_id}'`,
     );
     expect((await finish(managerA.client, other.id, { _status: "error" })).error).toBeNull();
+  });
+
+  it("finish accepts a reservation just inside the stale margin", async () => {
+    const op = freshA();
+    ownerRun(
+      `INSERT INTO public.operation_agent_runs
+         (id, operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_at)
+       VALUES ('a39a0000-0000-4000-a000-000000000005', '${op}', '${F.mgA}', '${F.orgA}', 'h', '1.0', 'm', now() - interval '9 minutes 50 seconds')`,
+    );
+    expect((await finish(managerA.client, "a39a0000-0000-4000-a000-000000000005")).error).toBeNull();
+    expect(runRow("a39a0000-0000-4000-a000-000000000005")?.status).toBe("completed");
   });
 
   it("finish refuses a stale reservation whether or not it was swept", async () => {

@@ -115,6 +115,15 @@
 --     starts a new investigation. If a retry of an expired run is wanted, that
 --     is a change to ADR-009 decision 6's "one assisted run per operation",
 --     and to the UNIQUE constraint here.
+--     This differs from ADR-009 as proposed in PR #380, which says a crash
+--     "neither leaks the cap nor blocks an operation forever" (its
+--     Consequences) and lists the record's columns as counts, tokens,
+--     milliseconds, cost, the model and configuration version and an outcome
+--     (decision 6): here an expired run still blocks its operation, and the
+--     row also holds a trace (item 7) and started_by (item 3). Those two
+--     choices are this migration's, to be reviewed with it; until the ADR
+--     names them (an amendment in #380, or a change here), a reader of the
+--     ADR alone has the older text. Remove this note when the ADR agrees.
 --     The expiry is written only when reserve succeeds: a reserve that is
 --     refused raises, and a raise rolls its writes back. That changes no
 --     answer, since the cap count and the one-run rule read a stale running
