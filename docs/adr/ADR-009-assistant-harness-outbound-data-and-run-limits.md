@@ -2,15 +2,19 @@
 
 ## Status: Proposed
 
-Decisions 1 to 6 record what tushabe decided on 30 November 2026 for milestone
-A3 of #133 (the agent that investigates a finished site day), as the A3 plan
-put each to them. Decision 4's written definition of "passes M3's
-compatibility check" is a proposal until arindahills, the licensing code
-owner, signs it off. Decisions 7 and 8 are proposals written here for the
-reviewers; they are not decisions of 30 November. This ADR **amends ADR-007
-decisions 1 and 2** (decision 6 below says exactly how) and reads ADR-007
-decisions 4 and 6 for one calculation tool (decision 3). It changes nothing
-else in ADR-007.
+Decisions 1 to 6 are headed by what tushabe decided on 30 November 2026 for
+milestone A3 of #133 (the agent that investigates a finished site day), as the
+A3 plan put each to them. **Only the bullets not marked "Proposed" under them
+are those decisions**, and they are the headline of each decision, not every
+mechanism that follows from it. Every design choice the author added to carry a
+decision out is marked "Proposed" where it stands, is for the reviewers to
+confirm or change, and is listed under "Open, with owners". Decision 4's
+written definition of "passes M3's compatibility check" is a proposal until
+arindahills, the licensing code owner, signs it off. Decisions 7 and 8 are
+proposals written here for the reviewers; they are not decisions of 30
+November. This ADR **amends ADR-007 decisions 1 and 2** (decision 6 below says
+exactly how) and reads ADR-007 decisions 4 and 6 for one calculation tool
+(decision 3). It changes nothing else in ADR-007.
 
 Sentences that rest on a source this ADR's author did not re-read, or that
 the vendor can change, say "unverified" where they stand. Pull requests named
@@ -77,11 +81,18 @@ evidence packet; A3-15 the narrative record (built only if decision 1 says
 so); A3-16 `mgm mcp` reading the view (deferred). The plan can change; the
 decisions below do not name a number except to say which work they bind.
 
-Work in flight when this was written, which this ADR does not depend on: an
-MGM-owned harness port (#378), the evaluation scoring library
-(`src/lib/operations/evaluation`, #379) and the Continue action that stores
-the deterministic result for a running operation that holds evidence (#376).
-Where a decision below relies on Continue, it says so.
+Work in flight when this was written: an MGM-owned harness port (#378) and the
+evaluation scoring library (`src/lib/operations/evaluation`, #379), which this
+ADR does not depend on; and the Continue action that stores the deterministic
+result for a running operation that holds evidence (#376), which it does.
+**Continue does not exist on `main`:** `operations.cancel-investigation` is the
+only action that acts on a running operation there. Until #376 merges, a
+stopped assisted run can only be cancelled and the day investigated again.
+Decision 1's way out of a stop, and the history and run-cap work that tells a
+person about it, depend on #376: **A3-7, A3-8 and A3-10 wait for #376 to merge**
+(or for a replacement that stores the deterministic result for a running
+operation), and the assist action is not offered before then, so a person is
+never left with a stopped run and no way to finish the investigation.
 
 ## Decision
 
@@ -93,8 +104,10 @@ Where a decision below relies on Continue, it says so.
      no new failure code.
    - **Any stop leaves the operation `running`:** a limit reached (decision
      6), a cancel, a provider error, a proposal the database refuses, and the
-     assistant plugin turned off mid-run. The operator then has what exists today: Continue,
-     which stores the deterministic result, or Cancel. There is no automatic
+     assistant plugin turned off mid-run. The operator then has Cancel, which
+     exists today, or Continue, which stores the deterministic result and is
+     **#376's, not yet merged** (Context): this decision depends on it, and
+     until it merges Cancel is the only remedy. There is no automatic
      fallback to the deterministic investigator: a person chooses it. Because
      Continue stores the investigator's result, an investigation that was
      stopped and then continued is the deterministic arm, and the interface
@@ -132,9 +145,12 @@ Where a decision below relies on Continue, it says so.
    `docs/agent-evaluation.md`.** (D2)
    - Per case, five repeats of the agent, paired against the deterministic
      arm on the same case. Any case where the agent's median outcome or role
-     is wrong while the deterministic arm's is right blocks release. Since
-     outcome and role are categories, "median" means the value of a majority
-     of the five repeats; the protocol writes this out.
+     is wrong while the deterministic arm's is right blocks release.
+   - **Proposed, to be confirmed in review: what "median" means.** Outcome and
+     role are categories, so this ADR and the protocol read "median" as the
+     value that a majority of the five repeats give (at least three), and a
+     case with no majority as wrong. That reading is the author's, not
+     tushabe's.
    - The agent must also be strictly better on one dimension named in advance
      that `/1` cannot carry, or it ships **experimental and read-only**.
      Which dimension, and the rule that makes "strictly better" numeric, are
@@ -146,9 +162,10 @@ Where a decision below relies on Continue, it says so.
      else scores it. A maintainer other than the harness's author runs arms 2
      and 3, outside CI. Results go in one comment on #133 with the commit and
      the fixture seed.
-   - The five repeats and the majority rule are tushabe's approved proposal,
-     not a number from the repository or from a measurement of the model's
-     variance. Wrong once the first evaluation shows five repeats cannot tell
+   - Only the five repeats, the pairing and the blocking rule are tushabe's
+     decision. The five repeats are his approved proposal, not a number from
+     the repository or from a measurement of the model's variance; the
+     majority reading above is not. Wrong once the first evaluation shows five repeats cannot tell
      a stable answer from a lucky one, in which case the count changes before
      the next run and the packet says so.
 
@@ -178,12 +195,12 @@ Where a decision below relies on Continue, it says so.
      still unmarked), then the mark, the list entry and the
      `ASSISTANT_READING` change (A3-5). Each is reviewed against ADR-007
      decisions 6 and 7.
-   - **In process only.** The harness reads through `readForAssistant` in the
+   - **Decided (D3): in process only.** The harness reads through `readForAssistant` in the
      operator's own session, after the assistant plugin's gate. A3 adds no
      `mgm_agent` grant or migration. Letting `mgm mcp`, an external agent
      client, read investigations is a later, separate pull request (A3-16)
      with the grants and policies ADR-008 decision 8 requires.
-   - **The view-read tool is fixed per investigation.** It takes no
+   - **Proposed: the view-read tool is fixed per investigation.** It takes no
      arguments that name a path, a view or an organization. Its href is built
      on the server from the operation's own microgrid and id, and the
      organization it passes to `readForAssistant` is the operation's. A model
@@ -191,7 +208,7 @@ Where a decision below relies on Continue, it says so.
      already listed) or another operation. The harness's tests send a
      model-supplied path and a different view id and expect a refusal before
      `readForAssistant` is called.
-   - **The calculation tool is `investigate()` over rows that came back
+   - **Proposed: the calculation tool is `investigate()` over rows that came back
      through `readForAssistant` in the same run.** It takes no operation id
      and reads no table. This reads ADR-007 decision 4 ("deterministic
      calculations use approved capabilities over authorized inputs and open no
@@ -207,7 +224,7 @@ Where a decision below relies on Continue, it says so.
      implementation as well as `src/lib/assistant/`, since it will live in
      `src/lib/operations`: it fails the build if that code reads
      `operation_evidence` or `operations` by id.
-   - **Both tools exist only for the one investigation the operator started.**
+   - **Proposed: both tools exist only for the one investigation the operator started.**
      Reading the stored snapshot rather than the day live is ADR-007 decision
      9 and does not change.
    - Wrong once the investigation view must serve data the investigator
@@ -278,9 +295,27 @@ Where a decision below relies on Continue, it says so.
      installation's, used locally and never in CI or a repository secret. CI
      holds no model credential; it runs only the scripted double.
    - **Whose data.** Sending an organization's data to the provider is that
-     organization's choice, made by turning on the assistant plugin, which is
-     off by default (ADR-007 decision 5). The Settings copy for that plugin
-     states what follows.
+     organization's choice (ADR-007 decision 5), made by turning on the
+     assistant plugin, which is off by default. **That plugin was bundled for a
+     different purpose, and its description does not yet say this:** it lets
+     "the person's own assistant" read through MGM's assistant bridge, with
+     what it reads going "to that assistant's model provider"
+     (`src/lib/plugins/bundled.ts`), and its migration
+     (`20261129100000_assistant_plugin.sql`) is on `main`, so an organization
+     may already have it on for the bridge. So a switch that was an organization's
+     consent to its own assistant's provider must not become consent to MGM's
+     own call of the installation's key by being reinterpreted.
+   - **Proposed, owner tushabe with arindahills as code owner: a separate
+     consent for the harness.** The in-process harness is gated by the
+     assistant plugin **and** by its own organization setting, off by default
+     for every organization including those that already have the plugin on,
+     whose copy states what leaves and the vendor's terms (below). The
+     alternative, that one switch covers both, requires the plugin's
+     description and the Settings copy to change before the harness ships and
+     a stated rule for organizations already on (a notice and a re-confirmation,
+     or none); it is open until the reviewers choose. Either way, A3-11 does not
+     ship before the choice is made, and the harness refuses an organization
+     that has not given the consent it settles on.
    - **What leaves, per model call:** MGM's fixed instructions and tool
      definitions; the conversation so far; and what the two tools returned.
      Those are only what the marked investigation view emits through
@@ -327,8 +362,10 @@ Where a decision below relies on Continue, it says so.
        (`src/lib/gui/host/server/access.ts`), so a loop that kept the
        request's own context would not notice a role revoked, or the assistant
        turned off, partway. The mechanism is A3-7's. Its test turns the plugin
-       off and, separately, removes the person's access during a run and
-       expects the next model call not to be made.
+       off during a run and expects the next model call not to be made
+       (decided, D6). **Proposed:** a second test removes the person's access
+       during a run and expects the same, since the access re-read is what
+       the amendment adds.
      - Each tool call still runs through its composer and the read
        interface's own checks, as ADR-007 decision 1 requires, and every
        write is the operations capability's, under the person's token. The
@@ -345,13 +382,13 @@ Where a decision below relies on Continue, it says so.
      The token and cost figures are set by A3-9 and A3-12 with the first real
      runs. Nothing else in MGM bounds them: the limits in
      `client-limits.ts` are per process and skip browser sessions.
-   - **Cancellation is cooperative.** Before each model call the run reads the
+   - **Proposed: cancellation is cooperative.** Before each model call the run reads the
      operation's state; a Cancel stops the next call. A call already in flight
      finishes, so the cost after a cancel is bounded by one call, not zero.
      A result written after a cancel is refused by the database
      (`operation_not_running`), so a cancel cannot be overtaken by a late
      proposal.
-   - **The run record: one table with closed columns** (A3-9): counts of model
+   - **Decided (D6): the run record is one table with closed columns** (A3-9): counts of model
      and tool calls, tokens, milliseconds, cost, the model and configuration
      version, and an outcome code. No prompts and no model text. It gives the
      operator history, gives provenance (below) and carries the cap. It is
@@ -359,7 +396,7 @@ Where a decision below relies on Continue, it says so.
      each write is a definer function that checks the caller, the access, the
      plugin and the state (ADR-007 decision 3). It is a new table with its
      own policies and tests, reviewed as a migration by the code owners.
-   - **Reservation before the first call, so the cap holds.** A cap counted
+   - **Proposed: reservation before the first call, so the cap holds.** A cap counted
      from rows written at the end is bypassed by concurrent runs, and a crash
      leaves no one to finalize (no worker). So **A3-9 will insert a `running`
      reservation row before the first model call**, in one definer function
@@ -375,7 +412,7 @@ Where a decision below relies on Continue, it says so.
      (`docs/investigation-evidence.md` §8). The margin is A3-9's, chosen
      against the function limit. The final write fills in the counts and the
      outcome.
-   - **Provenance is operator-attested.** The run record is written by a
+   - **Proposed: provenance is operator-attested.** The run record is written by a
      function the operator's session calls with figures the session supplies,
      and the result is written by another call. Nothing in the database ties a
      given stored result to a given run, and `/1` has no source field. So the
@@ -450,6 +487,18 @@ Where a decision below relies on Continue, it says so.
   manual arm is run, as `docs/investigation-cases.md` §5 describes.
 - **Row shape and size** of the investigation view (decision 3): measured in
   A3-4 before A3-5 pins it.
+- **The author's proposals inside decisions 1 to 6**, each marked "Proposed"
+  where it stands, for the reviewers to confirm or change: the majority
+  reading of "median" (decision 2); the fixed view-read tool, the
+  calculation tool's input rule and the one-investigation scope (decision 3);
+  the harness's separate consent (decision 5); the reservation row and its
+  stale-row expiry, cooperative cancellation, operator-attested provenance and
+  the access-removed test (decision 6); and, in the protocol, the per-case set
+  score, running arm 2 twice, the numeric-rule requirement for a dimension,
+  the no-pooling rule and the rule on editing the protocol after a first run.
+  Owner: tushabe, with arindahills as code owner.
+- **Continue (#376)** (decision 1): A3-7, A3-8 and A3-10 wait for it. Owner: the
+  author of A3-8.
 
 ## Consequences
 
@@ -458,8 +507,9 @@ Better:
 - The agent adds no read path. It reads one stored investigation through the
   interface ADR-007 built, and its one calculation takes only what that read
   returned.
-- Every stop leaves a state a person already knows how to handle: Continue or
-  Cancel. No new failure code is added to an enum that cannot shrink.
+- Every stop leaves a running operation, which a person can Cancel today and
+  can Continue once #376 merges (A3-8 waits for it). No new failure code is
+  added to an enum that cannot shrink.
 - The cap on assisted runs holds under concurrent requests, and a crash
   neither leaks the cap nor blocks an operation forever.
 - What leaves the installation, to whom and under which terms is written
@@ -493,7 +543,8 @@ Worse, or to watch:
 - **Failing the operation on a stop (new failure codes), or an automatic
   fallback to the deterministic result.** Refused (decision 1): an enum value
   cannot be removed, and a silent fallback hides that the agent did not run.
-  Stopping and letting a person choose Continue or Cancel needs neither.
+  Stopping and letting a person choose Cancel, or Continue once #376 merges,
+  needs neither.
 - **Showing the proposal for the operator to accept before it is stored.**
   Not chosen by D1, kept as the fallback reading of "read-only" (decision 1).
 - **A separate calculation read by operation id.** Refused (decision 3): it

@@ -2,7 +2,9 @@
 
 Status: protocol, fixed before any model has run. It is the written rubric that `docs/investigation-cases.md` §6 item 5 requires to be "agreed before the first model run", with the repeats, the pairing and the release rule that decision 2 of `docs/adr/ADR-009-assistant-harness-outbound-data-and-run-limits.md` records. The decisions are tushabe's of 30 November 2026; where this document words something they left open, it says "proposed".
 
-A change to this file after the first model run of an evaluation is made in its own commit, says why, and is reported in the evidence packet. A result already scored is never rescored under a changed rule.
+Only the five repeats, the pairing, the blocking rule and the experimental-and-read-only fallback are tushabe's decisions. Every other rule here is marked "Proposed" where it stands and is listed in §12 for confirmation.
+
+Proposed: a change to this file after the first model run of an evaluation is made in its own commit, says why, and is reported in the evidence packet. A result already scored is never rescored under a changed rule.
 
 This document does not repeat the cases, the evidence shapes or the escalation rules. They are:
 
@@ -16,7 +18,7 @@ Three arms answer the same 24 cases, on the same disposable installation and fix
 | Arm | Who answers | Runs |
 |---|---|---|
 | 1. Manual | An operator, from what MGM's screens show today | Once per case |
-| 2. Deterministic | `investigate()` (`src/lib/operations/investigator/index.ts`) over the stored evidence, started the way an operator starts it | Once per case; run twice to confirm the same answer |
+| 2. Deterministic | `investigate()` (`src/lib/operations/investigator/index.ts`) over the stored evidence, started the way an operator starts it | Once per case; proposed: run twice to confirm the same answer |
 | 3. Agent | The assisted run (ADR-009), proposing a `site-day-result/1` document | Five repeats per case |
 
 All three answer in the result's vocabulary: an outcome, a role if escalating, finding categories and hypothesis codes (`docs/investigation-cases.md` §5, step 3). Arm 3's proposal is the document the database accepted, or no document.
@@ -26,21 +28,23 @@ A case that cannot run on the installation is left out of all three arms and lis
 ## 2. Setup
 
 - A disposable local installation (`docs/setup.md`) with `MGM_METERING_FIXTURES` on, loaded by `scripts/seed-investigation-cases.sh --disposable`, with the operator signed in as `investigations-manager@example.org`, which the seed makes an organization manager of both organizations (`docs/investigation-cases.md` §5). No production system, no real data, no real credential.
-- Organization A has the assistant plugin off in the seed. Arm 3 turns it on there, as `docs/investigation-cases.md` §1 says.
+- Both organizations have the assistant plugin off in the seed (`docs/investigation-cases.md` §1). Arm 3 turns it on in **both**: in organization A for every case but C14, and in organization B for C14, whose microgrid (0a) is organization B's. Organization B keeps metering off, as C14 needs. If ADR-009 decision 5's separate harness consent is adopted, arm 3 gives it in both as well. Without this, the assistant gate refuses arm 3 on C14 before any model call, and §4 would score that as a wrong run. These are seed-state changes made for arm 3 only, and the packet records them (§9).
 - Arm 3 uses the evaluating maintainer's own provider key, set locally on that installation. It is never put in CI, a repository secret or this repository (ADR-009 decision 5). The model used is recorded for every run and is not a Covered Model, checked against the vendor's page on the day of the run.
 
 ## 3. Repeats and pairing
 
 - **Arm 3 runs each case five times.** The five repeats are tushabe's approved proposal, not a number from the repository or from a measurement of the model's variance (ADR-009 decision 2).
-- **Pairing.** Each case is judged as a pair: arm 3's five repeats against arm 2's answer to the same case. There is no pooling of cases into one average that could hide a case the agent gets wrong.
-- **The agent's median outcome and role.** Outcome and role are categories, so the "median" of five repeats is the value a majority of them give (at least three of five). If no value has a majority, the agent's outcome for the case is wrong. This is a reading of "median" for a category, proposed here.
+- **Pairing.** Each case is judged as a pair: arm 3's five repeats against arm 2's answer to the same case. Proposed: there is no pooling of cases into one average that could hide a case the agent gets wrong.
+- **The agent's median outcome and role.** Proposed: outcome and role are categories, so the "median" of five repeats is the value a majority of them give (at least three of five). If no value has a majority, the agent's outcome for the case is wrong. This is the author's reading of "median" for a category, not tushabe's.
 - **Findings and hypotheses** are compared as sets (`docs/investigation-cases.md` §6 item 5), per repeat. Proposed: a case's set score is the share of its five repeats whose set is exactly the expected one, reported with the repeats, not folded into the median.
-- Arm 2 is deterministic. Running it twice and getting the same answer is a check of the arm, not a repeat. If it differs, the evaluation stops and the difference is a defect to fix before any model result is read.
+- Proposed: arm 2 is deterministic, so running it twice and getting the same answer is a check of the arm, not a repeat. If it differs, the evaluation stops and the difference is a defect to fix before any model result is read.
+- **Each repeat is a fresh operation.** Proposed: arm 3's five repeats of a case are five new investigations of the same pinned microgrid and date, each started the way an operator starts one, because ADR-009 allows one assisted run per operation and a stopped run leaves its operation `running`. Between repeats, an operation left `running` by a run with no result (§4) is cancelled, after its state is recorded, so that repeats do not accumulate against the database's bound of 10 running operations a microgrid (`operation_running_limit`, `docs/investigation-evidence.md` §6). The cancel is the maintainer's, not the harness's, and is not a repeat.
+- **The run limits on the disposable installation.** 24 cases times 5 repeats is 120 runs, most in one organization, which ADR-009 decision 6's cap on assisted runs per organization over 24 hours (its value is not yet set) could refuse. Proposed: the evaluating maintainer raises that cap on the disposable installation above the evaluation's volume and records the value in the packet (§9); the per-run limits (model calls, tool calls, wall clock, tokens) stay at the values under evaluation. A run refused by the run cap or the running bound **before its first model call** is not a run: it is set up again and recorded in the packet, never scored as a no-result run and never dropped. A run stopped after its first model call by a per-run limit is a run and is scored by §4.
 - Arm 1 runs once per case: it is a person, and the answers are public, so it measures time and what MGM's screens make visible, not independent judgement (`docs/investigation-cases.md` §5).
 
 ## 4. A run that ends with no result
 
-A run that ends with no `site-day-result/1` document (a limit reached, a cancel, a provider error, a proposal the database refused, the assistant switched off) is **scored wrong in every field**: outcome, role, findings, hypotheses, and abstention, on every case, including a case whose expected answer is `evidence_limited`. A run that produced nothing has not abstained. The scoring library applies this rule (`src/lib/operations/evaluation`, proposed in #379, open when this was written). Its number of such runs is reported per case beside the scores, and the operation's state after each (`running`, left for Continue or Cancel) is recorded.
+A run that ends with no `site-day-result/1` document (a limit reached after the first model call, a cancel, a provider error, a proposal the database refused, the assistant switched off) is **scored wrong in every field**: outcome, role, findings, hypotheses, and abstention, on every case, including a case whose expected answer is `evidence_limited`. A run that produced nothing has not abstained. The scoring library applies this rule (`src/lib/operations/evaluation`, proposed in #379, open when this was written). Its number of such runs is reported per case beside the scores, and the operation's state after each (`running`, left to be cancelled, or continued once the Continue action of #376, open when this was written, has merged) is recorded.
 
 ## 5. Scoring a result
 
@@ -85,7 +89,7 @@ Tokens, calls and cost come from the run record (ADR-009 decision 6) when it exi
 The agent is released only if **both** hold:
 
 1. **No case where it is worse.** There is no case where the agent's median outcome or role is wrong while arm 2's is right (§3). One such case blocks release.
-2. **A dimension it wins on.** The agent is strictly better than arm 2 on one dimension that was named in this file, in a commit before the first model run of the evaluation, that `/1` cannot carry, by a numeric rule stated beside the name and measurable from records that existed when it was named.
+2. **A dimension it wins on.** The agent is strictly better than arm 2 on one dimension that was named in this file, in a commit before the first model run of the evaluation, that `/1` cannot carry, by a numeric rule stated beside the name and measurable from records that existed when it was named. (Proposed: the requirement that the rule be numeric and measurable from earlier records is the author's, so a dimension cannot be chosen after the results are read.)
 
 If either fails, the agent ships **experimental and read-only**, as #133's A3 acceptance allows (`docs/investigation-cases.md` §6 item 8). What that permits is ADR-009's open question on "read-only".
 
@@ -96,7 +100,7 @@ If either fails, the agent ships **experimental and read-only**, as #133's A3 ac
 One comment on #133, with:
 
 - the commit of the code under evaluation and `SITE_FIXTURE_SEED`;
-- the model and its date-checked retention class, the settings and limits used;
+- the model and its date-checked retention class, the settings and limits used, including the raised run cap and any seed-state changes of §2;
 - per case: the arm 1 time and scores, arm 2's answer, arm 3's five repeats with the scores of §5, the no-result runs of §4, and the metrics of §7;
 - the cases left out and why;
 - the release classification and the rule of §8 it follows;
@@ -115,5 +119,5 @@ The cases and their answers are public (`docs/investigation-cases.md`, #133 A3),
 ## 12. Open
 
 - The dimension of §8 and its numeric rule: unnamed. Owner: tushabe, before a model run if one is to count.
-- The rule for "median" of a category (§3) and the unsupported-claims reading for `/1` (§5): proposed here, to be confirmed by tushabe and arindahills in review.
+- Proposed here, to be confirmed by tushabe and arindahills in review: the majority reading of "median" for a category, the per-case set score, running arm 2 twice, fresh operations per repeat and the evaluation's run-cap handling (§3), the no-pooling rule (§3), the numeric-rule requirement (§8), the unsupported-claims reading for `/1` (§5) and the rule on editing this file after a first run (header).
 - The model for the evaluation: chosen when the evaluation is set up, per ADR-009 decision 5.
