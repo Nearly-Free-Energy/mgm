@@ -25,7 +25,12 @@ import "server-only";
  * `org.user` is a person, by their account id, the id the user routes'
  * paths name; it resolves to the organization of their organization
  * manager row, through the Users page's own list (userOrganization in
- * ./surface/users.ts).
+ * ./surface/users.ts). For a super admin caller, a super admin and an
+ * account with no role row are held by the installation scope instead
+ * (userInInstallation), so the actions on people declare
+ * `installation: "also"`. Creating an organization, which no organization
+ * holds, declares `installation: "only"` (#324): the host offers both
+ * there to super admins only, as the routes allow no one else.
  *
  * Where a refusal by role goes. An action with no confirmation step
  * (update-organization, update-profile) has nothing but available() to
@@ -41,7 +46,9 @@ import type { ActionDef, Contribution } from "@/lib/gui/surface";
 import { ORGANIZATION_DIRECTORY_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import {
   CHANGE_ROLE_BODY_VERSION,
+  CREATE_ORGANIZATION_BODY_VERSION,
   ChangeRoleBody,
+  CreateOrganizationBody,
   DELETE_ORGANIZATION_BODY_VERSION,
   DeleteOrganizationBody,
   INVITE_USER_BODY_VERSION,
@@ -73,6 +80,7 @@ import {
   prepareRemoveUser,
   prepareResendInvite,
   updateProfileAvailable,
+  userInInstallation,
   userOrganization,
 } from "./surface/users";
 import { loadToday } from "./today";
@@ -93,14 +101,33 @@ const SHARED = { humanOnly: true, targeted: false } as const;
  *
  * What a repeat does: every "safe" action is sent twice to its route by
  * src/lib/gui/__tests__/repeat.db.test.ts (./repeat/organization-directory.ts
- * there). Two are "unsafe": a resent invitation is a second email, and a
+ * there). Three are "unsafe": a resent invitation is a second email, a
  * role change replaces the person's role row with a new one on every send
- * (fn_change_user_role), even with the role they hold; neither route is
- * changed to make a second send a no-op. If the twice-sent test fails for
- * an action, it is not safe.
+ * (fn_change_user_role), even with the role they hold, and each creation
+ * adds an organization, since names are not unique; no route is changed to
+ * make a second send a no-op. If the twice-sent test fails for an action,
+ * it is not safe.
  */
 const ACTIONS: ActionDef[] = [
   // ── Organizations ──
+  // No organization holds it: the new one does not exist yet, so it binds
+  // nothing and is offered in the installation scope, to super admins only,
+  // as its route answers anyone else 403. Its target is the kind it makes.
+  {
+    id: "org.create-organization",
+    title: "Create organization",
+    target: "organization",
+    input: CreateOrganizationBody,
+    inputVersion: CREATE_ORGANIZATION_BODY_VERSION,
+    method: "POST",
+    path: "/api/organizations",
+    bind: {},
+    installation: "only",
+    risk: "write",
+    confirm: "none",
+    repeat: "unsafe",
+    ...SHARED,
+  },
   // A super admin's only (its route answers anyone else 403), which
   // available() reports, so an org manager sees it disabled with why. The
   // same fields again change nothing: organizations has no updated_at.
@@ -230,6 +257,7 @@ const ACTIONS: ActionDef[] = [
     method: "POST",
     path: "/api/users/[id]/resend-invite",
     bind: { path: { id: USER_KIND } },
+    installation: "also",
     risk: "external",
     confirm: "confirm",
     repeat: "unsafe",
@@ -250,6 +278,7 @@ const ACTIONS: ActionDef[] = [
     method: "PATCH",
     path: "/api/users/[id]/role",
     bind: { path: { id: USER_KIND } },
+    installation: "also",
     risk: "write",
     confirm: "ceremony",
     repeat: "unsafe",
@@ -267,6 +296,7 @@ const ACTIONS: ActionDef[] = [
     method: "PATCH",
     path: "/api/users/[id]/profile",
     bind: { path: { id: USER_KIND } },
+    installation: "also",
     risk: "write",
     confirm: "none",
     repeat: "safe",
@@ -286,6 +316,7 @@ const ACTIONS: ActionDef[] = [
     method: "DELETE",
     path: "/api/users/[id]",
     bind: { path: { id: USER_KIND } },
+    installation: "also",
     risk: "destructive",
     confirm: "typed",
     repeat: "safe",
@@ -332,5 +363,5 @@ export const ORGANIZATION_DIRECTORY_SURFACE: Contribution = {
     },
   ],
   actions: ACTIONS,
-  entities: [{ kind: USER_KIND, organizationOf: userOrganization }],
+  entities: [{ kind: USER_KIND, organizationOf: userOrganization, heldByInstallation: userInInstallation }],
 };

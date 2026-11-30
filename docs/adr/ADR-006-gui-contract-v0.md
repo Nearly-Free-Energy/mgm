@@ -121,6 +121,17 @@ read a stored credential, or to send data to another origin.
    - 0.2.2 added an action's optional `file` (decision 12) to
      `ActionSpec` and `CatalogEntry`: a patch, since it adds an optional
      field and changes no shape.
+   - #324 added the optional `installation` on an action and
+     `heldByInstallation` on a plugin's entity kind (decision 13). Both are
+     on the capability side. It also added `scope` to the action catalog
+     and `installation` to its entries, which no interface receives: the
+     catalog's only reader outside the host is the command line, which
+     reads neither field and checks only the answer's `type` and `org`
+     (`packages/mgm-cli/src/reads.ts`), so it reads a catalog with or
+     without them. No shape an interface receives changed, so
+     `GUI_CONTRACT` stayed 0.2.2. If the command line comes to read
+     `scope`, or an interface the catalog, a change to it is versioned
+     like any other.
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.
@@ -366,7 +377,6 @@ read a stored credential, or to send data to another origin.
    - The field informs a client and changes nothing the host does: the kit
      never sends a write on its own (decision 10), and the routes decide
      what each send writes.
-
 12. **An action that takes a file** (#310). An action may declare one
    `file` (`FileInput`): the multipart field it goes in, a label, the media
    types the route accepts and the largest size, at most 4 MiB, which is
@@ -404,6 +414,26 @@ read a stored credential, or to send data to another origin.
      as well as its rows. A different image is a new object; the one it
      replaces stays stored, as it does when the settings page removes a
      logo, since nothing cleans up unused objects yet.
+
+13. **Actions no organization holds** (#324). An action is an
+   organization's, the one its bound entities resolve to, unless it
+   declares `installation`:
+   - `"only"`: no organization holds it, as when creating one. It binds
+     nothing, is `targeted: false` and is left out of every view and every
+     organization's catalog.
+   - `"also"`: its entities' organization holds it, and the installation
+     scope does when they resolve to no organization and their kind's
+     `heldByInstallation` says so. A super admin, who has no organization
+     row, is such a person (`org.user`).
+   - The host offers the installation scope to super admins only. It asks
+     no plugin gate there, so only a core plugin's action may declare
+     `installation`; registration checks that and the two rules above. The
+     action's `available()` and `prepare` get an `InstallationRequest` there.
+   - The catalog lists the installation's actions with
+     `?scope=installation`, to a super admin only. Its answer's `scope`
+     says which scope it is for, since `org` is null both there and for a
+     person who reaches no organization. Each entry carries the action's
+     `installation`.
 
 ## Consequences
 

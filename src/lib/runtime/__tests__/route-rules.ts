@@ -20,7 +20,6 @@ import * as path from "node:path";
 import ts from "typescript";
 import type { PaymentsCapabilityContract } from "@/lib/payments/repository";
 import {
-  ORGANIZATION_DIRECTORY_PLUGIN_NAME,
   PAYMENTS_PLUGIN_NAME,
   PESAPAL_PLUGIN_NAME,
   type MgmPluginName,
@@ -122,8 +121,6 @@ export const UNGATED_WRITES: Record<string, string | PaymentExemption> = {
  * under it.
  */
 export const DESCRIBING_ISSUES = {
-  /** Installation-wide actions: what the host needs to prepare an action no organization holds. */
-  "#324": [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
 } as const satisfies Record<`#${number}`, readonly MgmPluginName[]>;
 
 /**
@@ -253,14 +250,6 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
       "Compares MGM's bills for a period with the meters' figures, for the one account the deployment's MGM_REVIEW_ALLOWED_USER_ID or MGM_REVIEW_ALLOWED_EMAIL names (isMgmReviewer); everyone else gets 403, organization managers and super admins included, and no page calls it. It may pin a tariff to an empty draft period (fn_pin_billing_period_rate_schedule through runGenerationFor), so it is not write-free. Wrong once anyone an organization's roles admit may send it, or once a page of MGM's offers it.",
   },
 
-  // ── Not yet described: #324, installation-wide actions ──
-  // Creating an organization is a person's action, but no action can hold
-  // it yet: prepare resolves an action's organization from its bound
-  // entities and answers 404 when there are none (prepareAction in
-  // src/lib/gui/host/server/prepare.ts), and a new organization has no
-  // entity to bind. If the host comes to prepare an action with no
-  // organization, describe it.
-  "POST /api/organizations": { kind: "not-yet-described", issue: "#324" },
 };
 
 /**

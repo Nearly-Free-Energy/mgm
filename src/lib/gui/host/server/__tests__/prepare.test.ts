@@ -22,7 +22,7 @@ vi.mock("../snapshot", () => ({ surfaceSnapshot: async () => snapshot }));
 
 import { UNCHECKED_REASON } from "../merge";
 import { MAX_PREPARE_BYTES, prepareAction, readPrepareBody } from "../prepare";
-import { ORG_A, ORG_B, contextFor, managerOf, tableClient, tenantOf } from "./host-fakes";
+import { ORG_A, ORG_B, contextFor, managerOf, superAdmin, tableClient, tenantOf } from "./host-fakes";
 
 const MG = "e7100000-0000-4000-8002-0000000000a1";
 const HOUSE = "e7100000-0000-4000-8005-0000000000b1";
@@ -490,6 +490,131 @@ describe("prepareAction", () => {
     ["an unknown action", { action: "metering.nope", params }],
   ])("refuses a context hostContext did not issue, before reading %s", async (_name, body) => {
     await expect(prepareAction({ ...ctx() }, body)).rejects.toThrow("did not issue");
+  });
+});
+
+describe("prepareAction in the installation scope (#324)", () => {
+  const SUPER_ID = "e7100000-0000-4000-800b-0000000000d1";
+  const MANAGER_ID = "e7100000-0000-4000-800b-0000000000d2";
+  const create = (over: Partial<Record<keyof ActionDef, unknown>> = {}) =>
+    action(
+      {
+        id: "org.create-organization",
+        title: "Create organization",
+        target: "organization",
+        path: "/api/organizations",
+        method: "POST",
+        bind: {},
+        input: z.strictObject({ name: z.string().max(200) }),
+        risk: "write",
+        confirm: "none",
+        humanOnly: true,
+        targeted: false,
+        repeat: "unsafe",
+        installation: "only",
+        ...over,
+      },
+      "organization-directory",
+    );
+  const changeRole = (over: Partial<Record<keyof ActionDef, unknown>> = {}) =>
+    action(
+      {
+        id: "org.change-role",
+        title: "Change role",
+        target: "org.user",
+        path: "/api/users/[id]/role",
+        method: "PATCH",
+        bind: { path: { id: "org.user" } },
+        input: z.strictObject({ role: z.string().max(20) }),
+        risk: "write",
+        confirm: "ceremony",
+        humanOnly: true,
+        targeted: false,
+        repeat: "unsafe",
+        installation: "also",
+        prepare: async () => ({ ok: true, model: ceremony({ acknowledgements: [] }) }),
+        ...over,
+      },
+      "organization-directory",
+    );
+  const organizationOf = vi.fn(async (_req: unknown, id: string) => (id === MANAGER_ID ? ORG_A : null));
+  const heldByInstallation = vi.fn(async (_req: unknown, id: string) => id === SUPER_ID);
+  const useInstallation = (...actions: RegisteredAction[]) => {
+    use(...actions);
+    snapshot = { ...snapshot, entities: new Map([["org.user", { plugin: "organization-directory", organizationOf, heldByInstallation }]]) };
+  };
+
+  beforeEach(() => {
+    organizationOf.mockClear();
+    heldByInstallation.mockClear();
+    roles = [superAdmin()];
+  });
+
+  it("prepares an action no organization holds for a super admin, asking no gate", async () => {
+    const prep = vi.fn(async (req: { organizationId: string | null }) => {
+      expect(req.organizationId).toBeNull();
+      return { ok: true, model: ceremony({ acknowledgements: [] }) };
+    });
+    useInstallation(create({ confirm: "confirm", prepare: prep }));
+    const out = await prepare({ action: "org.create-organization", params: {} });
+    expect(out).toMatchObject({ ok: true, value: { type: "prepared", method: "POST", path: "/api/organizations", bound: {}, confirm: "confirm" } });
+    expect(prep).toHaveBeenCalledTimes(1);
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  it("refuses an action no organization holds to anyone but a super admin with 404, reading nothing", async () => {
+    useInstallation(create());
+    for (const who of [[managerOf(ORG_A)], [tenantOf(HOUSE)]]) {
+      roles = who;
+      expect(await prepare({ action: "org.create-organization", params: {} })).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    }
+    expect(calls()).toEqual([]);
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  it("still takes no params for an action that binds nothing", async () => {
+    useInstallation(create());
+    expect(await prepare({ action: "org.create-organization", params: { id: ORG_A } })).toMatchObject({ status: 400 });
+  });
+
+  it("prepares an action the installation also holds for a person it holds, for a super admin, with no gate and no organization", async () => {
+    const available = vi.fn(async (req: { organizationId: string | null }, ids: string[]) => {
+      expect(req.organizationId).toBeNull();
+      return Object.fromEntries(ids.map((id) => [id, true as const]));
+    });
+    const prep = vi.fn(async (req: { organizationId: string | null }) => {
+      expect(req.organizationId).toBeNull();
+      return { ok: true, model: ceremony({ acknowledgements: [] }) };
+    });
+    useInstallation(changeRole({ available, prepare: prep }));
+    const out = await prepare({ action: "org.change-role", params: { id: SUPER_ID } });
+    expect(out).toMatchObject({ ok: true, value: { path: `/api/users/${SUPER_ID}/role`, confirm: "ceremony" } });
+    expect(available).toHaveBeenCalledWith(expect.anything(), [SUPER_ID]);
+    expect(prep).toHaveBeenCalledTimes(1);
+    expect(heldByInstallation).toHaveBeenCalledWith(expect.objectContaining({ organizationId: null }), SUPER_ID);
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  it("prepares it in the person's organization, with the gate, when an organization holds them", async () => {
+    useInstallation(changeRole());
+    expect(await prepare({ action: "org.change-role", params: { id: MANAGER_ID } })).toMatchObject({ ok: true });
+    expect(heldByInstallation).not.toHaveBeenCalled();
+    expect(checkGate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ plugin: "organization-directory", target: { kind: "organization", id: ORG_A } }));
+  });
+
+  it("answers an org manager and a tenant-only person 404 for a person the installation holds, never asking it", async () => {
+    useInstallation(changeRole());
+    for (const who of [[managerOf(ORG_A)], [tenantOf(HOUSE)]]) {
+      roles = who;
+      expect(await prepare({ action: "org.change-role", params: { id: SUPER_ID } })).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    }
+    expect(heldByInstallation).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 for a person neither an organization nor the installation holds, and for an action that does not declare installation", async () => {
+    useInstallation(changeRole(), changeRole({ id: "org.other", installation: undefined }));
+    expect(await prepare({ action: "org.change-role", params: { id: "e7100000-0000-4000-800b-0000000000ff" } })).toMatchObject({ status: 404 });
+    expect(await prepare({ action: "org.other", params: { id: SUPER_ID } })).toMatchObject({ status: 404 });
   });
 });
 

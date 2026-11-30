@@ -116,7 +116,7 @@ export const HOST_CODES = {
   },
   gui_no_access: {
     status: [403],
-    meaning: "The person holds no role, or reaches no organization the answer needs.",
+    meaning: "The person holds no role, or holds none the answer needs.",
   },
   gui_not_found: {
     status: [404],

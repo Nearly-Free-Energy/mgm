@@ -613,6 +613,15 @@ key is a 400.
   each filled and asked its own `available()`. A person who reaches no
   organization but holds a unit, or whose rows are all tenant rows, gets no
   actions, since every action is a staff route.
+- `GET /api/gui/catalog?scope=installation` answers the installation's
+  catalog, with `scope: "installation"` and `org` null, to a super admin
+  only (#324). Every other answer has `scope: "organization"`. It lists the
+  actions that declare `installation`: those no organization holds, such
+  as `org.create-organization`, and those the installation also holds,
+  such as the actions on people. Anyone else with a staff role gets a 403
+  `gui_no_access`, a tenant-only person a 404, and an agent client a 403
+  `gui_agent_refused`. An organization's catalog leaves out the actions
+  no organization holds. Each entry carries its action's `installation`.
 
 An entry's `confirm` is the level of the step the GUI host shows before it
 sends, and the host sends the confirmation that step asks for. The route
@@ -817,16 +826,31 @@ it resolves only beside the tenant whose access list holds it
 The organization directory's `org.user`, a person by account id, resolves
 through `fn_list_visible_users` with the caller's own client, the list the
 Users page shows. It resolves to the organization of the person's
-organization manager row (`userOrganization`). A person the caller cannot
-see, a person whose rows are all tenant rows, a super admin and an account
-with no role row all resolve to nothing, so the host answers 404 for them.
-The user actions therefore do not reach super admins through the host; the
-Users page still does.
+organization manager row (`userOrganization`). For a super admin caller
+only, a super admin and an account with no role row resolve to the
+installation scope instead (`userInInstallation`, the kind's
+`heldByInstallation`), so the user actions reach them through the host as
+they do on the Users page. A person the caller cannot see and a person
+whose rows are all tenant rows resolve to nothing, so the host answers 404
+for them. It also answers 404 to anyone but a super admin who names a
+person no organization holds.
 Billing's `billing.grid-tariff`, a grid tariff version by id, resolves
 through `grid_tariffs`, then `microgrids`, then `communities`, with the
 caller's own client (`gridTariffOrganization`). A version the caller cannot
 see, or an id that is not a UUID, resolves to nothing, so the host answers
 404.
+
+The installation scope is where the host prepares an action no
+organization holds (#324, ADR-006 decision 13). An action declares
+`installation: "only"` when no organization ever holds it, and
+`installation: "also"` when its bound entities may resolve there.
+`prepareAction` and the catalog offer that scope to super admins only
+(`rolesIncludeSuperAdmin`), ask no plugin gate in it, and give the
+action's `available()` and `prepare` an `InstallationRequest`
+(`installationActionRequest`). Only a core plugin's action may declare
+`installation`, since the gate needs an organization; the registration
+check refuses it elsewhere. No view offers an action no organization
+holds.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler

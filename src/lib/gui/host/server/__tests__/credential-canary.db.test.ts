@@ -7,7 +7,9 @@
  * root's snapshot, and a super admin prepares every action again, so a
  * prepare that refuses anyone else before it reads (deleting an
  * organization, changing a role, removing a person, billing's failed and
- * refunded transitions) is scanned past that refusal too. No response
+ * refunded transitions) is scanned past that refusal too, and so are the
+ * steps the installation scope holds for a super admin alone (creating an
+ * organization, the user actions on another super admin, #324). No response
  * body or console line may carry any canary as plaintext, base64, hex or
  * stored ciphertext. Every view must be dispatched and its loader run, and
  * every action prepared and its own available() and prepare run, and every
@@ -95,6 +97,10 @@ const IDS: CanaryIds = {
   tenantAccessId: "e7400000-0000-4000-800a-000000000001",
   // The manager's invited colleague's account id, filled in beforeAll once it is created.
   staffUserId: "",
+  // The invited second super admin's account id, filled in beforeAll once it
+  // is created. Its placeholder differs from staffUserId's, since
+  // seedCanaries, which runs first, refuses an id given twice.
+  installationUserId: "-",
   rateScheduleId: "e7400000-0000-4000-8006-000000000001",
   gridTariffId: "e7400000-0000-4000-800d-000000000001",
   edgeId: "e7400000-0000-4000-800c-000000000001",
@@ -111,6 +117,8 @@ const ACCESS_EMAIL = "gui-canary-access@test.local";
 const COLLEAGUE_EMAIL = "gui-canary-colleague@test.local";
 /** A super admin, who prepares every action a second time. */
 const SUPER_EMAIL = "gui-canary-super@test.local";
+/** A second super admin, invited and not yet signed in: the `org.user` the installation scope holds (IDS.installationUserId). */
+const OTHER_SUPER_EMAIL = "gui-canary-other-super@test.local";
 const COLUMNS = Object.entries(CREDENTIAL_COLUMNS).flatMap(([t, cs]) => cs.map((c) => `${t}.${c}`));
 
 let manager: TestUser;
@@ -142,7 +150,7 @@ async function cleanup() {
   const svc = await serviceClient();
   const { error } = await svc.from("payment_merchant_versions").delete().eq("org_id", IDS.orgId);
   if (error) throw new Error(`[cleanup] payment_merchant_versions: ${error.message}`);
-  await cleanupTestData({ orgIds: [IDS.orgId], userEmails: [EMAIL, TENANT_EMAIL, ACCESS_EMAIL, COLLEAGUE_EMAIL, SUPER_EMAIL] });
+  await cleanupTestData({ orgIds: [IDS.orgId], userEmails: [EMAIL, TENANT_EMAIL, ACCESS_EMAIL, COLLEAGUE_EMAIL, SUPER_EMAIL, OTHER_SUPER_EMAIL] });
 }
 
 beforeAll(async () => {
@@ -181,6 +189,13 @@ beforeAll(async () => {
     .from("user_roles")
     .insert({ user_id: IDS.staffUserId, role: "org_manager", scope_type: "org", scope_id: IDS.orgId });
   if (colleagueRole.error) throw new Error(`[fixture] colleague role: ${colleagueRole.error.message}`);
+  const otherSuper = await svc.auth.admin.createUser({ email: OTHER_SUPER_EMAIL, email_confirm: false });
+  if (otherSuper.error || !otherSuper.data.user) throw new Error(`[fixture] other super admin: ${otherSuper.error?.message ?? "none"}`);
+  IDS.installationUserId = otherSuper.data.user.id;
+  const otherSuperRole = await svc
+    .from("user_roles")
+    .insert({ user_id: IDS.installationUserId, role: "super_admin", scope_type: "org", scope_id: null });
+  if (otherSuperRole.error) throw new Error(`[fixture] other super admin role: ${otherSuperRole.error.message}`);
   const { data, error } = await svc.from("user_roles").select("*").eq("user_id", manager.userId);
   if (error || !data?.length) throw new Error(`[fixture] user_roles: ${error?.message ?? "none"}`);
   roles = data as UserRoleRecord[];
@@ -401,6 +416,11 @@ describe.skipIf(shouldSkip())("credential canary", () => {
     const results = await prepareEveryAction(ctx(), snapshot, IDS, serve);
     expect(new Set(results.map((r) => r.id)).size).toBe(snapshot.actions.size);
     for (const r of results) assertNoCanary(r.output, canaries, `${r.id} (${r.href}, ${r.status})`);
+    // The installation scope is a super admin's only: the manager is not
+    // offered creating an organization, nor anything on the second super admin.
+    const installation = results.filter((r) => r.id === "org.create-organization" || r.href.includes(IDS.installationUserId));
+    expect(installation.length).toBe(5);
+    for (const r of installation) expect(r.status, `${r.id} (${r.href})`).toBe(404);
   });
 
   it("no action in the real snapshot returns or logs a stored credential when a super admin prepares it", async () => {
@@ -415,6 +435,14 @@ describe.skipIf(shouldSkip())("credential canary", () => {
     const answers = (id: string) => results.filter((r) => r.id === id).map((r) => [r.status, r.output.split("\n")[0]]);
     for (const id of ["org.change-role", "org.remove-user"]) expect(answers(id).map(([status]) => status), id).toContain(200);
     expect(answers("org.delete-organization")).toEqual([[409, expect.stringContaining("with recorded payments")]]);
+    // The installation scope's steps are built in full for a super admin:
+    // creating an organization, and each user action on the second super
+    // admin, whom no organization holds.
+    expect(answers("org.create-organization").map(([status]) => status)).toEqual([200]);
+    const onOtherSuper = results.filter((r) => r.href.includes(IDS.installationUserId));
+    expect(onOtherSuper.map((r) => [r.id, r.status]).sort()).toEqual(
+      ["org.change-role", "org.remove-user", "org.resend-invite", "org.update-profile"].map((id) => [id, 200]),
+    );
   });
 
   it("no watcher or search in the real snapshot returns or logs a stored credential", async () => {

@@ -20,7 +20,7 @@ export type ActionSlots<A, V = unknown> = { [K in ViewKind]: { kind: K; body: Bo
 /** What the merge reads of an action definition. */
 export type MergeActionDef = Pick<
   ActionDef,
-  "id" | "title" | "target" | "path" | "method" | "risk" | "confirm" | "bind" | "targeted" | "whilePluginOff"
+  "id" | "title" | "target" | "path" | "method" | "risk" | "confirm" | "bind" | "targeted" | "whilePluginOff" | "installation"
 >;
 export type MergeAction = { plugin: MgmPluginName; def: MergeActionDef };
 /**
@@ -101,7 +101,11 @@ export function actionTone(def: Pick<ActionDef, "risk" | "method">): "neutral" |
 
 /**
  * An ActionRef for one action with its params, or why it is left out. Checks,
- * in order: the filled path is released; the plugin is enabled. A disabled
+ * in order: an organization may hold it; the filled path is released; the
+ * plugin is enabled. An action no organization holds (`installation:
+ * "only"`, #324) is left out as unbound: every view's actions are an
+ * organization's or have none, and only prepare and the catalog serve the
+ * installation scope. If a view comes to serve it, revisit. A disabled
  * plugin's action is left out when it is another plugin's, and shown disabled
  * with the gate's copy when it is the view's own, unless it declares
  * `whilePluginOff: "enabled"`: its route accepts it while the plugin is off
@@ -115,6 +119,7 @@ export function actionRef(
   input: MergeInput,
   label?: string,
 ): { ok: true; ref: ActionRef } | { ok: false; reason: DropReason } {
+  if (a.def.installation === "only") return { ok: false, reason: "unbound" };
   const path = fillPath(a.def.path, params);
   if (path === null) return { ok: false, reason: "unbound" };
   if (!input.isReleased(path)) return { ok: false, reason: "unreleased" };

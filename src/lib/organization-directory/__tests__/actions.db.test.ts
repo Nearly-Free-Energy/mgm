@@ -3,8 +3,10 @@
  * database, as the GUI host prepares them (prepareAction) for a manager and
  * for a super admin, with the real runtime: who the `org.user` kind
  * resolves (a manager of an organization the caller reaches, through the
- * caller's own list, and no one else), each step's facts and what it asks to
- * type, and the refusals each shares with its route.
+ * caller's own list, and, for a super admin caller only, a super admin or an
+ * account with no role row in the installation scope, #324), creating an
+ * organization in that scope, each step's facts and what it asks to type,
+ * and the refusals each shares with its route.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -50,6 +52,8 @@ const EMAILS = {
   elsewhere: "od-actions-elsewhere@test.local",
   renter: "od-actions-renter@test.local",
   superAdmin: "od-actions-super@test.local",
+  otherSuper: "od-actions-other-super@test.local",
+  noRole: "od-actions-no-role@test.local",
 };
 const SAVED_PASSWORD = "od-actions-saved-password";
 
@@ -146,12 +150,17 @@ beforeAll(async () => {
   }
   const tenantRow = await svc.from("user_roles").insert({ user_id: renter.userId, role: "tenant", scope_type: "tenant", scope_id: UNIT });
   if (tenantRow.error) throw new Error(`[od actions.db] tenant row: ${tenantRow.error.message}`);
+  const renterRoles = await svc.from("user_roles").select("*").eq("user_id", renter.userId);
+  renter.roles = (renterRoles.data ?? []) as UserRoleRecord[];
   people = {
     manager: await made("manager", "org_manager", ORG),
     colleague: await made("colleague", "org_manager", ORG),
     elsewhere: await made("elsewhere", "org_manager", OTHER_ORG),
     renter,
     superAdmin: await made("superAdmin", "super_admin", null),
+    otherSuper: await made("otherSuper", "super_admin", null),
+    // An account with no role row, as one whose staff access was removed.
+    noRole: await made("noRole", null, null),
   };
   // An invitation not yet accepted, as the invite route makes one: an account
   // whose address is not confirmed, with its role.
@@ -180,10 +189,48 @@ describe.skipIf(shouldSkip())("the organization directory's actions, prepared ag
       expect(await prepare(manager, "org.resend-invite", { id }), id).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
     }
     // A super admin reaches every organization's managers, and still no
-    // super admin or tenant (the gap the follow-up issue names).
+    // one whose rows are all tenant rows.
     expect(await prepare(superAdmin, "org.remove-user", { id: people.elsewhere.userId })).toMatchObject({ ok: true });
-    for (const id of [superAdmin.userId, people.renter.userId]) {
-      expect(await prepare(superAdmin, "org.remove-user", { id }), id).toMatchObject({ ok: false, status: 404 });
+    expect(await prepare(superAdmin, "org.remove-user", { id: people.renter.userId })).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("holds a super admin and an account with no role row in the installation scope, for a super admin caller only", async () => {
+    const { superAdmin, otherSuper, noRole, manager, renter } = people;
+    const change = await prepare(superAdmin, "org.change-role", { id: otherSuper.userId }, { role: "org_manager", scope_id: ORG });
+    expect(change).toMatchObject({ ok: true, confirm: "ceremony" });
+    if (change.ok) expect(factsOf(change.ceremony)).toMatchObject({ "Role now": "Super admin", "New role": "Org manager, OD Actions Org" });
+    const orphan = await prepare(superAdmin, "org.change-role", { id: noRole.userId });
+    expect(orphan).toMatchObject({ ok: true });
+    if (orphan.ok) expect(factsOf(orphan.ceremony)).toMatchObject({ "Email address": EMAILS.noRole, "Role now": "No role" });
+    const remove = await prepare(superAdmin, "org.remove-user", { id: otherSuper.userId });
+    expect(remove).toMatchObject({ ok: true, confirm: "typed" });
+    if (remove.ok) expect(remove.ceremony.typed).toBe(EMAILS.otherSuper);
+    // No staff row to remove: the route's 403, before the address is asked for.
+    expect(await prepare(superAdmin, "org.remove-user", { id: noRole.userId })).toMatchObject({ ok: false, status: 403, message: NOT_REVOKED });
+    // Their own profile, and not their own role or access, as the routes allow.
+    expect(await prepare(superAdmin, "org.update-profile", { id: superAdmin.userId })).toMatchObject({ ok: true, confirm: "none" });
+    for (const action of ["org.change-role", "org.remove-user"]) {
+      expect(await prepare(superAdmin, action, { id: superAdmin.userId }), action).toMatchObject({
+        ok: false,
+        status: 403,
+        message: "Cannot revoke your own access. Ask another administrator.",
+      });
+    }
+    // An org manager and a tenant-only person are not offered them.
+    for (const who of [manager, renter]) {
+      for (const id of [otherSuper.userId, noRole.userId, superAdmin.userId]) {
+        for (const action of ["org.change-role", "org.update-profile", "org.resend-invite", "org.remove-user"]) {
+          expect(await prepare(who, action, { id }), `${who.email} ${action} ${id}`).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+        }
+      }
+    }
+  });
+
+  it("offers creating an organization to a super admin only, in the installation scope", async () => {
+    const step = await prepare(people.superAdmin, "org.create-organization", {});
+    expect(step).toMatchObject({ ok: true, confirm: "none", tone: "neutral", ceremony: null });
+    for (const who of [people.manager, people.renter]) {
+      expect(await prepare(who, "org.create-organization", {}), who.email).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
     }
   });
 

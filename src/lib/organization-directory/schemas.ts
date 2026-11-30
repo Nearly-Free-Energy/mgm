@@ -75,6 +75,38 @@ const optionalText = (key: string, title: string) =>
   z.string({ error: `${key} must be text or null` }).nullable().optional().meta({ title });
 
 /**
+ * POST /api/organizations (#324). The name, city and country are required:
+ * each text that is not blank, stored trimmed. The other address fields are
+ * stored trimmed, or as null when blank or null. The route checked the
+ * name, then the city, then the country, as the schema's key order does.
+ */
+export const CreateOrganizationBody = z.strictObject(
+  {
+    name: required(NAME, "Name"),
+    address_line1: optionalText("address_line1", "Address line 1"),
+    address_line2: optionalText("address_line2", "Address line 2"),
+    address_city: required(CITY, "City"),
+    address_region: optionalText("address_region", "Region"),
+    address_country: required(COUNTRY, "Country"),
+    address_postal_code: optionalText("address_postal_code", "Postal code"),
+  },
+  { error: bodyError }
+);
+export const CREATE_ORGANIZATION_BODY_VERSION = 1;
+export const CREATE_ORGANIZATION_REFUSALS: BodyRefusals = {
+  json: INVALID_JSON,
+  issue(issue) {
+    // The route read a body that was not an object as one with no name.
+    if (notAnObject(issue)) return { status: 422, body: { error: NAME, field: "name" } };
+    const key = keyOf(issue);
+    if (key === "name" || key === "address_city" || key === "address_country") {
+      return { status: 422, body: { error: issue.message, field: key } };
+    }
+    return null;
+  },
+};
+
+/**
  * PATCH /api/organizations/[id]. Only the keys sent are changed. The name,
  * city and country cannot be cleared: each, when sent, must be text that is
  * not blank. The other address fields are stored trimmed, or as null when

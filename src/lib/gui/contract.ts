@@ -561,13 +561,34 @@ export interface CatalogEntry {
    */
   prepareWithValues: boolean;
   repeat: Repeat;
+  /**
+   * Whether no organization may hold it. Absent: an organization always
+   * does. "only": only the installation scope holds it, so it is listed
+   * only by `GET /api/gui/catalog?scope=installation`, to a super admin.
+   * "also": an organization holds it, and the installation scope does for
+   * entities that belong to no organization.
+   */
+  installation?: "only" | "also";
   availability: CatalogAvailability;
 }
-/** The actions the signed-in person may see, in one organization, optionally on given entities. */
+/**
+ * The actions the signed-in person may see, in one organization or in the
+ * installation scope, optionally on given entities.
+ */
 export interface ActionCatalog {
   type: "catalog";
   contract: string;
-  /** The organization the answer is for, or null for a person who reaches none. */
+  /**
+   * "installation": the actions no organization holds, listed to a super
+   * admin who asked with `scope=installation` or whose entities resolved
+   * there (such as their own `org.user`). Otherwise "organization".
+   */
+  scope: "organization" | "installation";
+  /**
+   * The organization the answer is for. Null in the installation scope, and
+   * for a person who reaches no organization, whose answer has scope
+   * "organization" and no actions.
+   */
   org: string | null;
   /** The entities asked about, by kind and id only. */
   entities: { kind: EntityKind; id: string }[];

@@ -6,6 +6,7 @@ import { BILLING_SURFACE } from "../../../__tests__/fixtures/billing-surface";
 import { TENANT_APP_SURFACE } from "@/lib/tenant-app/surface";
 import { METERING_SURFACE } from "@/lib/metering/surface";
 import { PAYMENTS_SURFACE } from "@/lib/payments/surface";
+import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
 import { ASSISTANT_READS, type AssistantRead } from "../../../assistant-reads";
 import {
   ASSISTANT_READING,
@@ -385,6 +386,55 @@ describe("parseContribution", () => {
     const isSms = path[0] === "entities";
     const error = refusal(change, CATALOG, isSms ? SMS_SURFACE : BILLING_SURFACE);
     expect(error.issues).toContainEqual(expect.objectContaining(message === undefined ? { path } : { path, message }));
+  });
+});
+
+describe("actions held by the installation scope (#324)", () => {
+  const at = (c: Draft, id: string) => c.actions.findIndex((a: Draft) => a.id === id);
+  const refusedAt = (change: (c: Draft) => void, base: object = ORGANIZATION_DIRECTORY_SURFACE) => refusal(change, CATALOG, base).issues;
+
+  it("accepts the organization directory's, an only action and actions the installation also holds", () => {
+    expect(() => parseContribution(ORGANIZATION_DIRECTORY_SURFACE, CATALOG)).not.toThrow();
+  });
+
+  it.each<[string, (c: Draft) => void, string, string]>([
+    [
+      "an only action that binds an entity",
+      (c) => (c.actions[at(c, "org.create-organization")].bind = { path: { id: "organization" } }),
+      "bind",
+      "an action no organization holds (installation: only) binds nothing",
+    ],
+    [
+      "an only action that is targeted",
+      (c) => delete c.actions[at(c, "org.create-organization")].targeted,
+      "targeted",
+      "an action no organization holds (installation: only) is targeted: false",
+    ],
+    [
+      "an also action bound to a core kind",
+      (c) => (c.actions[at(c, "org.update-organization")].installation = "also"),
+      "installation",
+      "an action the installation also holds binds only kinds of its own with heldByInstallation",
+    ],
+    [
+      "an also action bound to a kind with no heldByInstallation",
+      (c) => delete c.entities[0].heldByInstallation,
+      "installation",
+      "an action the installation also holds binds only kinds of its own with heldByInstallation",
+    ],
+    ["an also action that binds nothing", (c) => (c.actions[at(c, "org.create-organization")].installation = "also"), "installation", "an action the installation also holds binds only kinds of its own with heldByInstallation"],
+  ])("refuses %s", (_rule, change, field, message) => {
+    expect(refusedAt(change)).toContainEqual(expect.objectContaining({ path: expect.arrayContaining([field]), message }));
+  });
+
+  it("refuses installation on a plugin that is not core", () => {
+    const issues = refusedAt((c) => {
+      c.actions[0].installation = "also";
+      c.entities[0].heldByInstallation = fn;
+    }, SMS_SURFACE);
+    expect(issues).toContainEqual(
+      expect.objectContaining({ path: ["actions", 0, "installation"], message: "sms-reminders is not core, so its actions are held by an organization" }),
+    );
   });
 });
 
