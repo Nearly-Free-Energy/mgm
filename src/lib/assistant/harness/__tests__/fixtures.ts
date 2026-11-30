@@ -33,8 +33,9 @@ export const ROW: ReadRow = { site: "synthetic", n: 1 };
 
 export const CALC_ANSWER: CalculationAnswer = { output: { count: 1 }, evidenceIds: [CITATION] };
 
-export function calcTool(run: CalculationTool["run"] = () => CALC_ANSWER): CalculationTool {
-  return { kind: "calculation", id: "investigate_stored", run };
+/** The calculation tool: its id only. Tests that need it to answer mock `../calculations` (runner.test.ts). */
+export function calcTool(): CalculationTool {
+  return { kind: "calculation", id: "investigate_stored" };
 }
 
 export function registry(tools: readonly ToolDef[] = [READ_TOOL, calcTool()]): ToolRegistry {

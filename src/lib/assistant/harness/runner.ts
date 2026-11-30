@@ -26,6 +26,7 @@
  * Pure apart from the injected ports and clock.
  */
 import { siteDayResultSchema } from "@/lib/operations/site-day-result";
+import { CALCULATIONS } from "./calculations";
 import { assertBudgets, emptyUsage, exhaustedBudget, type BudgetKind, type Usage } from "./budgets";
 import type {
   CalculationAnswer,
@@ -254,7 +255,7 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
       } else {
         let calculated: unknown;
         try {
-          calculated = await raced(() => tool.run([...rows]), callSig);
+          calculated = await raced(async () => CALCULATIONS[tool.id]([...rows]), callSig);
         } catch {
           return failure(step, callSig);
         }

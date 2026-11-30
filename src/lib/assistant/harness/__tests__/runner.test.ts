@@ -1,11 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDayResultSchema } from "@/lib/operations/site-day-result";
 import type { GateCheck, HarnessOutcome, ModelPort, ModelStep, ReadPort } from "../ports";
-import type { CalculationTool } from "../registry";
 import { createHarness } from "../runner";
 import { scriptedHarness, scriptedModel } from "../scripted";
 import { toolCallsOf, traceEventSchema } from "../trace";
 import { BUDGETS, CALC_ANSWER, CITATION, FIXTURE_VIEW, PROPOSAL, ROW, SCOPE, allow, calcTool, options, reads, registry } from "./fixtures";
+
+// The harness binds each calculation to its id (../calculations), so a test
+// that needs one to answer, or to stall, replaces that module, as only a test can.
+const calc = vi.hoisted(() => ({ impl: (() => null) as (rows: readonly unknown[]) => unknown }));
+vi.mock("../calculations", () => ({
+  CALCULATIONS: { investigate_stored: (rows: readonly unknown[]) => calc.impl(rows) },
+}));
+beforeEach(() => {
+  calc.impl = () => CALC_ANSWER;
+});
 
 const USAGE = { tokens: 10, cost: 2 };
 
@@ -299,13 +308,14 @@ describe("tool calls", () => {
 
 describe("the calculation", () => {
   it("receives the rows this run's reads returned, and nothing else", async () => {
-    const run = vi.fn<CalculationTool["run"]>(() => CALC_ANSWER);
+    const run = vi.fn<(rows: readonly unknown[]) => typeof CALC_ANSWER>(() => CALC_ANSWER);
+    calc.impl = (rows) => run(rows);
     const rowsA = [{ n: 1 }, { n: 2 }];
     const rowsB = [{ n: 3 }];
     let call = 0;
     const port: ReadPort = { read: async () => ({ ok: true, rows: call++ === 0 ? rowsA : rowsB, evidenceIds: [CITATION] }) };
     const outcome = await scriptedHarness(
-      { registry: registry([{ kind: "view-read", id: "read_fixture", view: FIXTURE_VIEW, params: { operationId: "operationId" } }, calcTool(run)]), reads: port },
+      { registry: registry([{ kind: "view-read", id: "read_fixture", view: FIXTURE_VIEW, params: { operationId: "operationId" } }, calcTool()]), reads: port },
       { calls: ["investigate_stored", "read_fixture", "read_fixture", "investigate_stored"], proposal: PROPOSAL },
     ).run({ scope: SCOPE }, options());
     expect(outcome.status).toBe("proposed");
@@ -315,8 +325,9 @@ describe("the calculation", () => {
   });
 
   it("does not see another run's rows", async () => {
-    const run = vi.fn<CalculationTool["run"]>(() => CALC_ANSWER);
-    const tools = registry([{ kind: "view-read", id: "read_fixture", view: FIXTURE_VIEW, params: {} }, calcTool(run)]);
+    const run = vi.fn<(rows: readonly unknown[]) => typeof CALC_ANSWER>(() => CALC_ANSWER);
+    calc.impl = (rows) => run(rows);
+    const tools = registry([{ kind: "view-read", id: "read_fixture", view: FIXTURE_VIEW, params: {} }, calcTool()]);
     const harness = scriptedHarness({ registry: tools, reads: reads() }, { calls: ["read_fixture"], proposal: PROPOSAL });
     await harness.run({ scope: SCOPE }, options());
     await scriptedHarness({ registry: tools, reads: reads() }, { calls: ["investigate_stored"], proposal: PROPOSAL }).run({ scope: SCOPE }, options());
@@ -346,10 +357,11 @@ describe("a port that ignores its signal", () => {
     const cases: [string, Parameters<typeof createHarness>[0], GateCheck | undefined][] = [
       ["model", { registry: registry(), reads: reads(), model: { next: () => hangs() } }, undefined],
       ["read", { registry: registry(), reads: never, model: looping }, undefined],
-      ["calculation", { registry: registry([calcTool(() => hangs())]), reads: reads(), model: { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) } }, undefined],
+      ["calculation", { registry: registry(), reads: reads(), model: { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) } }, undefined],
       ["gate", { registry: registry(), reads: reads(), model: looping }, () => hangs<"allow">()],
     ];
     for (const [name, deps, gate] of cases) {
+      calc.impl = name === "calculation" ? () => hangs() : () => CALC_ANSWER;
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 20);
       const outcome = await createHarness(deps).run({ scope: SCOPE }, options({ signal: controller.signal, ...(gate ? { gate } : {}) }));
@@ -361,10 +373,11 @@ describe("a port that ignores its signal", () => {
     const cases: [string, Parameters<typeof createHarness>[0], GateCheck | undefined][] = [
       ["model", { registry: registry(), reads: reads(), model: { next: () => hangs() } }, undefined],
       ["read", { registry: registry(), reads: { read: () => hangs() }, model: looping }, undefined],
-      ["calculation", { registry: registry([calcTool(() => hangs())]), reads: reads(), model: { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) } }, undefined],
+      ["calculation", { registry: registry(), reads: reads(), model: { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) } }, undefined],
       ["gate", { registry: registry(), reads: reads(), model: looping }, () => hangs<"allow">()],
     ];
     for (const [name, deps, gate] of cases) {
+      calc.impl = name === "calculation" ? () => hangs() : () => CALC_ANSWER;
       const outcome = await createHarness(deps).run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 40 }, ...(gate ? { gate } : {}) }));
       expect(stopped(outcome), name).toBe("budget_wall_clock");
       expect(outcome.trace.at(-1)).toMatchObject({ kind: "budget_stop", budget: "wall_clock" });
@@ -421,7 +434,8 @@ describe("a port's answer that is not the shape it promises", () => {
   it("stops a calculation answer that is missing or has no evidence ids", async () => {
     const model: ModelPort = { next: async () => ({ kind: "tool_calls", calls: [{ tool: "investigate_stored" }], usage: USAGE }) };
     for (const answer of [undefined, null, 3, {}, { output: 1 }, { output: 1, evidenceIds: "x" }]) {
-      const outcome = await createHarness({ registry: registry([calcTool(() => answer as never)]), reads: reads(), model }).run({ scope: SCOPE }, options());
+      calc.impl = () => answer;
+      const outcome = await createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
       expect(stopped(outcome), JSON.stringify(answer)).toBe("adapter_failed");
     }
   });

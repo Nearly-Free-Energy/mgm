@@ -10,9 +10,11 @@
  *   filled from the run's scope (`RunScope`: the microgrid and operation the
  *   server chose), so the model supplies no path, no view id and no link.
  * - `calculation`: a function from the rows this run's reads returned to an
- *   answer. Its id is on a closed list (`CALCULATION_IDS`). It receives rows
- *   and nothing else: no scope, no port, no id to read by. So a calculation
- *   is not a second way to reach MGM's records.
+ *   answer. Its id is on a closed list (`CALCULATION_IDS`), and the tool is
+ *   that id and nothing more: the function is bound to the id in
+ *   `calculations.ts`, so no caller supplies one. It receives rows and
+ *   nothing else: no scope, no port, no id to read by. So a calculation is
+ *   not a second way to reach MGM's records.
  *
  * `ToolRegistry.define` is the only way to make a registry, and it refuses
  * anything else, so a domain-data route that is neither is impossible to
@@ -26,7 +28,7 @@
  *
  * Pure.
  */
-import { RUN_SCOPE_FIELDS, type CalculationAnswer, type ReadRow, type RunScope } from "./ports";
+import { RUN_SCOPE_FIELDS, type RunScope } from "./ports";
 import { TOOL_ID_RE } from "./trace";
 
 /** The calculations a registry may hold. A new one is a reviewed addition here. */
@@ -46,8 +48,6 @@ export type ViewReadTool = {
 export type CalculationTool = {
   readonly kind: "calculation";
   readonly id: CalculationId;
-  /** Receives the rows this run's reads returned, in order, and nothing else. */
-  readonly run: (rows: readonly ReadRow[]) => CalculationAnswer | Promise<CalculationAnswer>;
 };
 
 export type ToolDef = ViewReadTool | CalculationTool;
@@ -60,7 +60,6 @@ export const REGISTRY_ERRORS = [
   "view_not_listed",
   "bad_view_params",
   "unknown_calculation",
-  "bad_calculation",
 ] as const;
 export type RegistryErrorCode = (typeof REGISTRY_ERRORS)[number];
 
@@ -76,7 +75,7 @@ export class RegistryError extends Error {
 }
 
 const VIEW_READ_KEYS = ["kind", "id", "view", "params"];
-const CALCULATION_KEYS = ["kind", "id", "run"];
+const CALCULATION_KEYS = ["kind", "id"];
 const PARAM_NAME_RE = /^[a-z][A-Za-z0-9]{0,31}$/;
 
 /** The ids of the views an assistant may read, from the assistant read list (watchers are not views). */
@@ -89,33 +88,42 @@ function exactKeys(tool: object, allowed: readonly string[]): boolean {
   return keys.length === allowed.length && keys.every((key) => allowed.includes(key));
 }
 
+/**
+ * Validates `raw` and returns a NEW tool built from the values it validated.
+ * Each property is read once, into a local, and the local is both checked and
+ * stored: a getter that answers a listed view the first time and another the
+ * second cannot make the stored tool differ from the checked one, and the
+ * stored `params` is a frozen copy, so the caller's object changing later
+ * changes nothing.
+ */
 function check(raw: unknown, readableViews: ReadonlySet<string>): ToolDef {
-  const tool = (raw ?? {}) as Record<string, unknown>;
-  const id = typeof tool.id === "string" ? tool.id : "(no id)";
-  if (typeof tool.id !== "string" || !TOOL_ID_RE.test(tool.id)) throw new RegistryError("bad_tool_id", id);
-  if (tool.kind === "view-read") {
-    if (!exactKeys(tool, VIEW_READ_KEYS)) throw new RegistryError("unexpected_tool_field", id);
-    if (typeof tool.view !== "string" || !readableViews.has(tool.view)) throw new RegistryError("view_not_listed", id);
-    const params = tool.params as Record<string, unknown> | null;
-    if (
-      typeof params !== "object" ||
-      params === null ||
-      Array.isArray(params) ||
-      !Object.entries(params).every(
-        ([name, field]) => PARAM_NAME_RE.test(name) && (RUN_SCOPE_FIELDS as readonly unknown[]).includes(field),
-      )
-    ) {
-      throw new RegistryError("bad_view_params", id);
+  const tool = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const kind = tool.kind;
+  const id = tool.id;
+  const label = typeof id === "string" ? id : "(no id)";
+  if (typeof id !== "string" || !TOOL_ID_RE.test(id)) throw new RegistryError("bad_tool_id", label);
+  if (kind === "view-read") {
+    if (!exactKeys(tool, VIEW_READ_KEYS)) throw new RegistryError("unexpected_tool_field", label);
+    const view = tool.view;
+    if (typeof view !== "string" || !readableViews.has(view)) throw new RegistryError("view_not_listed", label);
+    const given = tool.params;
+    if (typeof given !== "object" || given === null || Array.isArray(given)) throw new RegistryError("bad_view_params", label);
+    const params: Record<string, keyof RunScope> = {};
+    for (const [name, field] of Object.entries(given)) {
+      if (!PARAM_NAME_RE.test(name) || !(RUN_SCOPE_FIELDS as readonly unknown[]).includes(field)) {
+        throw new RegistryError("bad_view_params", label);
+      }
+      params[name] = field as keyof RunScope;
     }
-    return tool as ViewReadTool;
+    return Object.freeze({ kind: "view-read" as const, id, view, params: Object.freeze(params) });
   }
-  if (tool.kind === "calculation") {
-    if (!exactKeys(tool, CALCULATION_KEYS)) throw new RegistryError("unexpected_tool_field", id);
-    if (!(CALCULATION_IDS as readonly string[]).includes(tool.id)) throw new RegistryError("unknown_calculation", id);
-    if (typeof tool.run !== "function") throw new RegistryError("bad_calculation", id);
-    return tool as CalculationTool;
+  if (kind === "calculation") {
+    // A calculation is its id: a function, or any other field, is refused.
+    if (!exactKeys(tool, CALCULATION_KEYS)) throw new RegistryError("unexpected_tool_field", label);
+    if (!(CALCULATION_IDS as readonly string[]).includes(id)) throw new RegistryError("unknown_calculation", label);
+    return Object.freeze({ kind: "calculation" as const, id: id as CalculationId });
   }
-  throw new RegistryError("unknown_tool_kind", id);
+  throw new RegistryError("unknown_tool_kind", label);
 }
 
 export class ToolRegistry {
@@ -132,7 +140,7 @@ export class ToolRegistry {
     for (const raw of tools) {
       const tool = check(raw, readableViews);
       if (byId.has(tool.id)) throw new RegistryError("duplicate_tool_id", tool.id);
-      byId.set(tool.id, Object.freeze({ ...tool }) as ToolDef);
+      byId.set(tool.id, tool);
     }
     return new ToolRegistry(byId);
   }

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { ASSISTANT_READS } from "@/lib/gui/assistant-reads";
+import { CALCULATIONS } from "../calculations";
 import { PRODUCTION_TOOLS } from "../production";
 import {
   CALCULATION_IDS,
@@ -59,8 +60,42 @@ describe("tool registry guard", () => {
 
   it("refuses a calculation that is not on the closed list", () => {
     expect(CALCULATION_IDS).toEqual(["investigate_stored"]);
-    expect(refusal([{ kind: "calculation", id: "read_operation_by_id", run: () => null }])).toBe("unknown_calculation");
-    expect(refusal([{ kind: "calculation", id: "investigate_stored", run: "not a function" }])).toBe("bad_calculation");
+    expect(refusal([{ kind: "calculation", id: "read_operation_by_id" }])).toBe("unknown_calculation");
+  });
+
+  it("takes a calculation by its id alone: a function, of any kind, is refused, so no caller supplies one", () => {
+    const reachesRecords = () => ({ output: null, evidenceIds: [] });
+    expect(refusal([{ kind: "calculation", id: "investigate_stored", run: reachesRecords }])).toBe("unexpected_tool_field");
+    expect(refusal([{ kind: "calculation", id: "investigate_stored", run: "not a function" }])).toBe("unexpected_tool_field");
+    // Every id on the closed list has an implementation bound in the harness, and none besides.
+    expect(Object.keys(CALCULATIONS).sort()).toEqual([...CALCULATION_IDS].sort());
+    expect(Object.isFrozen(CALCULATIONS)).toBe(true);
+  });
+
+  it("stores what it validated: a getter that changes its answer, or params changed afterwards, cannot make the stored tool differ", () => {
+    let reads = 0;
+    const tricky = {
+      kind: "view-read",
+      id: "read_fixture",
+      get view() {
+        return reads++ === 0 ? FIXTURE_VIEW : "billing.period-review";
+      },
+      params: { microgridId: "microgridId" as const },
+    };
+    const stored = ToolRegistry.define([tricky as unknown as ToolDef], LISTED).get("read_fixture");
+    expect(stored).toMatchObject({ view: FIXTURE_VIEW });
+    // Whatever the getter answered once, it is read once: the stored view is one the guard listed.
+    expect(reads).toBe(1);
+
+    const params: Record<string, string> = { microgridId: "microgridId" };
+    const registry = ToolRegistry.define([{ ...READ_TOOL, params: params as never }], LISTED);
+    params.path = "operationId";
+    params.microgridId = "somethingElse";
+    const tool = registry.get("read_fixture");
+    expect(tool && "params" in tool ? tool.params : null).toEqual({ microgridId: "microgridId" });
+    expect(Object.isFrozen(tool)).toBe(true);
+    expect(Object.isFrozen(tool && "params" in tool ? tool.params : null)).toBe(true);
+    expect(tool).not.toBe(READ_TOOL);
   });
 
   it("refuses fields a tool may not carry, such as a path, href or query", () => {
