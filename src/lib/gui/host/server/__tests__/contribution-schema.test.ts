@@ -19,6 +19,8 @@ import {
   type SurfaceCatalog,
 } from "../contribution-schema";
 import { SiteDayExt } from "@/lib/metering/surface/site-day-ext";
+import { TenantUsageMonthExt } from "@/lib/tenant-app/surface/usage-ext";
+import { TENANT_USAGE_MONTH_EXT_SCHEMA, TENANT_USAGE_MONTH_KEYS } from "@/lib/tenant-app/surface/usage-model";
 import { SITE_DAY_KEYS } from "@/lib/metering/surface/site-day-model";
 
 /** The real catalog, whose billing plugin owns the fixture's pages, plus a second non-core plugin. */
@@ -461,7 +463,6 @@ describe("tenant views and the tenant audience", () => {
       ["views", 0, "attach"],
       "a tenant view is never attached to another view",
     ],
-    ["a tenant view an assistant may read", (c) => (c.views[0].agent = "read"), ["views", 0, "agent"], "a tenant view cannot be read by an assistant"],
     [
       "a staff entry, by default, for a tenant view",
       (c) => delete c.nav[0].audience,
@@ -624,7 +625,7 @@ describe("assistant reading", () => {
     // Decided by the contributing plugin, whatever the view's id: the same view
     // contributed by each of these is refused, alongside the alias and
     // ownership issues it also raises there.
-    it.each(["billing", "payments", "pesapal", "tenant-app", "sms-reminders"])(
+    it.each(["billing", "payments", "pesapal", "sms-reminders"])(
       "refuses the mark on a listed view contributed by %s",
       (plugin) => {
         const error = refusal((c) => Object.assign(c, { plugin }) && marked(c), CATALOG, UNMARKED, SITE_DAY);
@@ -714,17 +715,49 @@ describe("assistant reading", () => {
       expect(parseContribution(c, CATALOG, SITE_DAY).contribution.views?.[0].agent).toBe("read");
     });
 
-    // ADR-007 decision 10 may let tenant views be listed (#259 § 5); the pull
-    // request that does changes this.
-    it.each([
-      ["unlisted", undefined],
-      ["listed", [bare(TENANT_APP_SURFACE.views![0].id)]],
-    ])("gives a marked tenant view, %s, one refusal", (_listed, reads) => {
-      // tenant.home declares a key prefix, so this also pins that the prefix
-      // refusal leaves a tenant view to its own.
-      expect(TENANT_APP_SURFACE.views![0].declares.prefixes?.length).toBeGreaterThan(0);
-      const error = refusal(marked, CATALOG, TENANT_APP_SURFACE, reads);
-      expect(error.issues).toEqual([issue(["views", 0, "agent"], "a tenant view cannot be read by an assistant")]);
+    // ADR-007 decision 10 (RFC #259 § 5): a tenant view's mark is checked as
+    // any view's. The host serves it only to an agent client signed in as
+    // that tenant (dispatchTenantView in ../view.ts).
+    describe("a tenant view", () => {
+      /** tenant.usage-month's entry, pinning what the view declares today. */
+      const monthEntry = (): Extract<AssistantRead, { kind: "view" }> => ({
+        kind: "view",
+        id: "tenant.usage-month",
+        declares: {
+          keys: [...TENANT_USAGE_MONTH_KEYS],
+          ext: { schema: TENANT_USAGE_MONTH_EXT_SCHEMA, paths: extKeyPaths(TenantUsageMonthExt) },
+        },
+        links: [],
+      });
+      const markMonth = (c: Draft) => (c.views[1].agent = "read");
+
+      it("may carry the mark once listed and pinned, as any view may", () => {
+        expect(TENANT_APP_SURFACE.views![1]).toMatchObject({ id: "tenant.usage-month", scope: "tenant" });
+        const c = copy(TENANT_APP_SURFACE) as Draft;
+        markMonth(c);
+        expect(parseContribution(c, CATALOG, [monthEntry()]).contribution.views?.[1].agent).toBe("read");
+      });
+
+      it("is refused the mark while it is not on the list", () => {
+        const error = refusal(markMonth, CATALOG, TENANT_APP_SURFACE, []);
+        expect(error.issues).toEqual([issue(["views", 1, "agent"], unlisted("views", "tenant.usage-month"))]);
+      });
+
+      it("is refused the mark while its declaration differs from its entry", () => {
+        const error = refusal(markMonth, CATALOG, TENANT_APP_SURFACE, [{ ...monthEntry(), declares: { ...monthEntry().declares, keys: [] } }]);
+        expect(error.issues).toContainEqual(expect.objectContaining({ path: ["views", 1, "declares", "keys"] }));
+      });
+
+      // tenant.home declares its meters under a key prefix today, so listing
+      // it alone does not let it be marked.
+      it("is refused the mark, listed, while it declares a key prefix", () => {
+        expect(TENANT_APP_SURFACE.views![0].declares.prefixes?.length).toBeGreaterThan(0);
+        const error = refusal(marked, CATALOG, TENANT_APP_SURFACE, [bare(TENANT_APP_SURFACE.views![0].id)]);
+        expect(error.issues).toContainEqual(
+          issue(["views", 0, "agent"], "a view an assistant may read declares its keys by name, not by prefix"),
+        );
+        expect(error.issues).not.toContainEqual(onList);
+      });
     });
   });
 

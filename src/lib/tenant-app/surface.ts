@@ -16,9 +16,15 @@ import "server-only";
  * pages. If a page stops being released, its entry leaves the manifest and
  * middleware answers it with 404.
  *
- * Not readable by an assistant, and never will be: a tenant view carries the
- * tenant's own name and unit, which #133's data boundary keeps from any
- * model. contribution-schema.ts refuses `agent` on any tenant view.
+ * A tenant view carries the tenant's own name and unit label, so it is read
+ * by an assistant only with one meaning (RFC #259 § 5, ADR-007 decisions 6
+ * and 10): marked `agent: "read"` and listed on src/lib/gui/assistant-reads.ts,
+ * it is served to an agent client signed in as that tenant, for their own
+ * unit, while the tenant app and the assistant are both on for the unit's
+ * organization, and never to a staff member's assistant
+ * (dispatchTenantView in src/lib/gui/host/server/view.ts). None of these
+ * views carries the mark yet: each gets it, with its entry, in a pull
+ * request of its own.
  */
 import type { Contribution } from "@/lib/gui/surface";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";

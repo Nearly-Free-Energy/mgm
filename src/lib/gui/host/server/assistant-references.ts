@@ -15,7 +15,8 @@ import "server-only";
  *   rate schedule, billing period, line item, payment attempt, community
  *   management's tenant access, the organization directory's person), or of a
  *   plugin's own kind whose alias names no plugin in the catalog or a plugin
- *   ASSISTANT_READING refuses (./contribution-schema.ts). Devices are refused
+ *   ASSISTANT_READING refuses (./contribution-schema.ts), or of the tenant
+ *   app, whose own kinds would be about a tenant. Devices are refused
  *   because an EntityRef's label is a device's name, which decision 6 keeps
  *   out of every staff view;
  * - an href (HREF_KEYS in ./parse.ts: `href`, `link`, `next`) that is not a
@@ -26,12 +27,13 @@ import "server-only";
  *   a fragment, which can name a record; a page path that names no
  *   contributed view and no catalog page; a page path whose view or catalog
  *   page belongs to a plugin ASSISTANT_READING refuses (billing, payments,
- *   Pesapal, the tenant app, operations), bare or with any parameter, since
+ *   Pesapal, operations), bare or with any parameter, since
  *   nobody reviews such a plugin's pages or their `query` against ADR-007
  *   (its views can never be on ASSISTANT_READS) and its parameters can name
  *   a tenant or a bill (`?tenant_id=`, `?bill=`); a tenant view's path (`scope:
  *   "tenant"`), bare or with any parameter (`?unit=` names the unit); a page
- *   path with a segment of a refused kind; and a page path with a search
+ *   path with a segment of a refused kind; a tenant app page no view serves;
+ *   and a page path with a search
  *   parameter other than its view's declared `query` names and `org` (a
  *   catalog page that no view serves takes none), since a parameter such as
  *   `?tenant=` names a record the path does not. A declared parameter of a
@@ -55,7 +57,7 @@ import "server-only";
  * person, billing or payment record, or a view scope other than "tenant"
  * comes to be about a tenant's own unit, revisit this rule.
  */
-import { CORE_ENTITY_KINDS, getPluginByAlias, matchCatalogPage } from "@/lib/plugins/bundled";
+import { CORE_ENTITY_KINDS, getPluginByAlias, matchCatalogPage, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { isSameOriginPath } from "../shared/href";
 import { ASSISTANT_READING, ASSISTANT_REFUSED_KINDS } from "./contribution-schema";
 import { matchView } from "./match-view";
@@ -82,7 +84,10 @@ export function refusedKind(kind: string): boolean {
   const dot = kind.indexOf(".");
   if (dot <= 0) return true;
   const plugin = getPluginByAlias(kind.slice(0, dot));
-  return plugin === undefined || refusedPlugin(plugin.name);
+  // The tenant app's views may be read (by a tenant's own assistant, ADR-007
+  // decision 10), but a kind of its own would be about a tenant's unit,
+  // which no reference may name.
+  return plugin === undefined || refusedPlugin(plugin.name) || plugin.name === TENANT_APP_PLUGIN_NAME;
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -111,6 +116,8 @@ export function hrefRefusal(href: string, views: readonly RegisteredView[]): str
   if (!page) return "unknown page";
   for (const kind of Object.values(page.page.params)) if (refusedKind(kind)) return kind;
   if (refusedPlugin(page.plugin.name)) return "refused plugin";
+  // Every tenant app page is about the caller's own unit, as a tenant view is.
+  if (page.plugin.name === TENANT_APP_PLUGIN_NAME) return "tenant page";
   return names.length === 0 ? null : "search parameter";
 }
 

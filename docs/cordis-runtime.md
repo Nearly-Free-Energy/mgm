@@ -924,9 +924,11 @@ itself through `composeTenantApp`, which also refuses while the tenant app is
 off for the unit's organization. Nav entries carry an audience, `staff` by
 default, `super-admin` or `tenant`; a tenant entry names a tenant view, and
 any entry that leads to a tenant view is a tenant entry. A tenant view is
-never attached to another view and never read by an assistant (#133's data
-boundary). `contribution-schema.ts` refuses a contribution that breaks any of
-these, and `credential-canary.db.test.ts` dispatches each tenant view as a
+never attached to another view. It is read by an assistant only with one
+meaning (RFC #259 § 5, ADR-007 decision 10): marked and listed, it is served
+to an agent client signed in as that tenant, for their own unit, and never
+to a staff member's assistant. `contribution-schema.ts` refuses a
+contribution that breaks any of these, and `credential-canary.db.test.ts` dispatches each tenant view as a
 tenant of every seeded unit.
 
 Tenant entries are shown by the plugin state of the caller's own units'
@@ -1033,9 +1035,9 @@ a view or watcher another way, revisit this.
   `ASSISTANT_READING` refuses; any `/api` path; a page path with a fragment,
   one no view or catalog page serves, or one with a segment of a refused
   kind; a page path whose view or catalog page belongs to a plugin whose
-  reading is refused (billing, payments, Pesapal, the tenant app,
-  operations), or whose view is a tenant view, bare or with any search
-  parameter, declared or not; a search parameter other than `org` and the
+  reading is refused (billing, payments, Pesapal, operations), or whose
+  view is a tenant view or whose page is the tenant app's, bare or with any
+  search parameter, declared or not; a search parameter other than `org` and the
   view's declared `query` names on any other page path (a catalog page no
   view serves takes none); an outside link; a share or a download. An
   answer over 200 000 characters of JSON is refused. The host's own refusals pass

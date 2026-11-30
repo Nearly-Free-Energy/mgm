@@ -252,7 +252,7 @@ describe("findRefusedReference", () => {
     expect(refused({ ...signal(), facts: [value("device")] })).toEqual({ path: "facts.0.ref", kind: "device" });
   });
 
-  it("refuses a plugin kind whose alias names no plugin, or a plugin whose reading is refused", () => {
+  it("refuses a plugin kind whose alias names no plugin, a plugin whose reading is refused, or the tenant app", () => {
     for (const kind of ["nope.thing", "billing.x", "pesapal.x", "tenant.unit", "metering"]) {
       const m = model();
       m.entity = ref(kind);
@@ -317,7 +317,7 @@ describe("hrefRefusal", () => {
     ["a per-view plugin's view with its declared parameter", `/microgrids/${MG}/roster?sort=name&org=${ID}`, null],
     ["a per-view plugin's view with an undeclared parameter", `/microgrids/${MG}/roster?period=${ID}`, "search parameter"],
     ["a refused plugin's catalog page no view serves", `/microgrids/${MG}/setup/rates`, "refused plugin"],
-    ["the tenant app's catalog page no view serves", "/my/usage", "refused plugin"],
+    ["the tenant app's catalog page no view serves", "/my/usage", "tenant page"],
   ])("answers %s", (_name, href, why) => {
     expect(hrefRefusal(href, VIEWS)).toBe(why);
   });
