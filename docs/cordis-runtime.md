@@ -552,7 +552,12 @@ confirmation with another name, or none typed, answers 428
 page and the tenants list send the name their dialogs ask for; no page
 deletes a microgrid, which only the GUI host's typed step does. Community management's access removal is a
 ceremony with nothing to tick or type, so its route has nothing in it to
-check.
+check. Billing's grid tariff delete
+(`DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]`) asks for the
+version's start date (`gridTariffLabel`) and answers 428
+`grid_tariff_delete_confirmation_required` or
+`grid_tariff_delete_name_mismatch`. The Rates page sends the date its
+dialog asks for.
 
 Metering's edge delete (`DELETE /api/edges/[id]`) does the same: a request
 with no body, an empty one or a body with no confirmation answers 428
@@ -741,6 +746,11 @@ see, a person whose rows are all tenant rows, a super admin and an account
 with no role row all resolve to nothing, so the host answers 404 for them.
 The user actions therefore do not reach super admins through the host; the
 Users page still does.
+Billing's `billing.grid-tariff`, a grid tariff version by id, resolves
+through `grid_tariffs`, then `microgrids`, then `communities`, with the
+caller's own client (`gridTariffOrganization`). A version the caller cannot
+see, or an id that is not a UUID, resolves to nothing, so the host answers
+404.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler
@@ -751,8 +761,12 @@ it; it writes nothing, since a `POST` that only reads, such as the OpenEMS
 connection test, is not an action; or it must refuse every caller but the
 person's own cookie session on one of MGM's pages, as the consent page's
 `POST /api/auth/oauth/approvals` does, while an action is offered to any
-signed-in caller, a client's bearer token included), or as not yet
-described, with the issue in `DESCRIBING_ISSUES` that will describe it.
+signed-in caller, a client's bearer token included); as a deployment tool,
+sent only by an account the deployment's own settings name and never by a
+role an organization grants, as `POST /api/billing-review/preview` is (the
+catalog does not offer one); or as not yet described, with the issue in
+`DESCRIBING_ISSUES` that will describe it. A permanent or deployment-tool
+entry says what would make it wrong ("Wrong once …").
 Unlike the gate rule (§ "The gate"), it covers core plugins. It finds
 handlers with the TypeScript AST and checks that the gate rule's handler
 finder sees each of them.

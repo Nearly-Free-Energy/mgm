@@ -318,6 +318,13 @@ export const BILLING_PLUGIN: BundledPlugin = {
     },
     { path: "/microgrids/[id]/setup/rates", params: { id: "microgrid" } },
     { path: "/communities/[id]/invoice", params: { id: "community" } },
+    // A community's stored invoice settings, with the save prefilled from
+    // them, as the billing.invoice-settings view (#310).
+    {
+      path: "/communities/[id]/invoice/settings",
+      params: { id: "community" },
+      servedBy: "view",
+    },
     // The savings under the Operations day, as the billing.savings view.
     {
       path: "/microgrids/[id]/operations/savings",

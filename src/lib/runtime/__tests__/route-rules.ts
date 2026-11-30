@@ -128,10 +128,18 @@ export const DESCRIBING_ISSUES = {
  * same reason. Its reason says which, and what would make that wrong
  * ("Wrong once …", which described-writes.test.ts requires); for the last
  * two, that includes actions becoming limitable to that caller.
+ * `deployment-tool`: a tool for the people who run the deployment, sent by
+ * an account the deployment's own settings name, never by a role an
+ * organization grants (#310). The catalog offers an organization's actions
+ * to its people, so it does not offer this. Its reason says who may send it
+ * and what would make that wrong ("Wrong once …", which
+ * described-writes.test.ts requires), such as an organization's staff
+ * coming to send it.
  * `not-yet-described`: the issue that will describe it.
  */
 export type UndescribedWrite =
   | { kind: "permanent"; reason: string }
+  | { kind: "deployment-tool"; reason: string }
   | { kind: "not-yet-described"; issue: keyof typeof DESCRIBING_ISSUES };
 
 /**
@@ -226,20 +234,25 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
       "The scheduled worker that retries stored provider notifications, authenticated by its header secret with no session. Wrong once a signed-in person can run it.",
   },
 
+  // ── Deployment tools: for the people who run the deployment ──
+  // Sent by an account the deployment's settings name, not by anyone an
+  // organization gives a role (UndescribedWrite above). The catalog does
+  // not offer them.
+  "POST /api/billing-review/preview": {
+    kind: "deployment-tool",
+    reason:
+      "Compares MGM's bills for a period with the meters' figures, for the one account the deployment's MGM_REVIEW_ALLOWED_USER_ID or MGM_REVIEW_ALLOWED_EMAIL names (isMgmReviewer); everyone else gets 403, organization managers and super admins included, and no page calls it. It may pin a tariff to an empty draft period (fn_pin_billing_period_rate_schedule through runGenerationFor), so it is not write-free. Wrong once anyone an organization's roles admit may send it, or once a page of MGM's offers it.",
+  },
+
   // ── Not yet described: #310 (ACM B9), billing's and payments' person routes ──
   // The payment-accounts route and the override PUT and DELETE carry a
   // plain-string gate exemption in UNGATED_WRITES above. gui-surface.test.ts
   // refuses an action on such a route (check 3), so describing one means
   // giving it a PaymentExemption first. If check 3 stops refusing a
   // plain-string exemption, revisit this note.
-  "POST /api/billing-review/preview": { kind: "not-yet-described", issue: "#310" },
-  "PATCH /api/communities/[id]/invoice-config": { kind: "not-yet-described", issue: "#310" },
   "PUT /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
   "DELETE /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
-  "DELETE /api/microgrids/[id]/grid-tariffs/[id]": { kind: "not-yet-described", issue: "#310" },
   "POST /api/organizations/[id]/payment-accounts": { kind: "not-yet-described", issue: "#310" },
-  "POST /api/rate-schedules": { kind: "not-yet-described", issue: "#310" },
-  "PUT /api/rate-schedules/[id]": { kind: "not-yet-described", issue: "#310" },
 
   // ── Not yet described: #324, installation-wide actions ──
   // Creating an organization is a person's action, but no action can hold

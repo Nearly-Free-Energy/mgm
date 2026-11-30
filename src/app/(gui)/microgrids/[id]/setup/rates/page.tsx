@@ -37,6 +37,7 @@ export default async function RatesPage({
         .select("*")
         .eq("microgrid_id", id)
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .limit(1)
         .maybeSingle()
         .then((res) => ({ ...res, data: res.data as RateSchedule | null })),

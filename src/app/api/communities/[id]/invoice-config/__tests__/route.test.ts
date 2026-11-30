@@ -238,7 +238,7 @@ describe("PATCH /api/communities/[id]/invoice-config", () => {
     expect(mockFrom).not.toHaveBeenCalled();
   });
 
-  it("(7d) unknown keys inside an invoice_config section are dropped, not stored", async () => {
+  it("(7d) an unknown key inside an invoice_config section is refused, nothing stored (#310)", async () => {
     const { PATCH } = await import("../route");
     const res = await PATCH(
       makePatchRequest({
@@ -247,10 +247,13 @@ describe("PATCH /api/communities/[id]/invoice-config", () => {
       }),
       { params: Promise.resolve({ id: COMMUNITY_ID }) },
     );
-    expect(res.status).toBe(200);
-    expect(
-      (updatePayloadCapture!.invoice_config as Record<string, unknown>).payment,
-    ).toEqual({ due_days_after_issue: 8 });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Invoice configuration is invalid. See the highlighted fields.",
+      field: "invoice_config",
+      code: "invalid_body",
+    });
+    expect(updatePayloadCapture).toBeNull();
   });
 
   it("(8) malformed UUID → 400", async () => {

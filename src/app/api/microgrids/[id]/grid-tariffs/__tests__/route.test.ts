@@ -76,11 +76,21 @@ async function post(body: unknown, id = MICROGRID_ID) {
   return POST(postRequest(body), { params: Promise.resolve({ id }) });
 }
 
-async function del(id = MICROGRID_ID, tariffId = TARIFF_ID) {
+const EFFECTIVE_FROM = "2026-09-01";
+/** The version the DELETE reads before it deletes (#310). */
+const READ_ROW: Result = { data: { id: TARIFF_ID, effective_from: EFFECTIVE_FROM }, error: null };
+/** The body the Rates page sends: the version's start date, typed. */
+const TYPED = { confirmation: { acknowledged: [], typed: EFFECTIVE_FROM } };
+/** No body at all, as the Rates page sent before #310. */
+const BARE = Symbol("bare");
+
+async function del(id = MICROGRID_ID, tariffId = TARIFF_ID, body: unknown = TYPED) {
   const { DELETE } = await import("../[tariffId]/route");
   const req = new NextRequest(
     `http://localhost/api/microgrids/${id}/grid-tariffs/${tariffId}`,
-    { method: "DELETE" }
+    body === BARE
+      ? { method: "DELETE" }
+      : { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
   );
   return DELETE(req, { params: Promise.resolve({ id, tariffId }) });
 }
@@ -272,7 +282,7 @@ describe("POST /api/microgrids/[id]/grid-tariffs", () => {
 
 describe("DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]", () => {
   it("deletes the row scoped to the microgrid and answers 204", async () => {
-    results.grid_tariffs = [{ data: [{ id: TARIFF_ID }], error: null }];
+    results.grid_tariffs = [READ_ROW, { data: [{ id: TARIFF_ID }], error: null }];
     const res = await del();
     expect(res.status).toBe(204);
     const ops = calls.filter((c) => c.table === "grid_tariffs").map((c) => [c.op, ...c.args]);
@@ -282,7 +292,7 @@ describe("DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]", () => {
   });
 
   it("gates the billing plugin as a write on the microgrid", async () => {
-    results.grid_tariffs = [{ data: [{ id: TARIFF_ID }], error: null }];
+    results.grid_tariffs = [READ_ROW, { data: [{ id: TARIFF_ID }], error: null }];
     await del();
     expect(mockGateRoute).toHaveBeenCalledWith(expect.anything(), {
       plugin: "billing",
@@ -318,14 +328,61 @@ describe("DELETE /api/microgrids/[id]/grid-tariffs/[tariffId]", () => {
   });
 
   it("answers 404 when no visible row matched", async () => {
-    results.grid_tariffs = [{ data: [], error: null }];
+    results.grid_tariffs = [READ_ROW, { data: [], error: null }];
     const res = await del();
     expect(res.status).toBe(404);
   });
 
   it("answers 500 on a database error", async () => {
-    results.grid_tariffs = [{ data: null, error: { code: "XX000", message: "boom" } }];
+    results.grid_tariffs = [READ_ROW, { data: null, error: { code: "XX000", message: "boom" } }];
     const res = await del();
     expect(res.status).toBe(500);
+  });
+
+  // ── The typed label (#310) ──
+
+  it("answers 404 when the version cannot be read, before asking for the label", async () => {
+    results.grid_tariffs = [{ data: null, error: null }];
+    const res = await del(MICROGRID_ID, TARIFF_ID, BARE);
+    expect(res.status).toBe(404);
+    expect(calls.some((c) => c.op === "delete")).toBe(false);
+  });
+
+  it("answers 428 with the label to type for a bare DELETE or no confirmation, deleting nothing", async () => {
+    for (const body of [BARE, {}]) {
+      calls.length = 0;
+      results.grid_tariffs = [READ_ROW];
+      const res = await del(MICROGRID_ID, TARIFF_ID, body);
+      expect(res.status).toBe(428);
+      expect(await res.json()).toEqual({
+        error: `Type the version's start date, ${EFFECTIVE_FROM}, to delete it.`,
+        code: "grid_tariff_delete_confirmation_required",
+      });
+      expect(calls.some((c) => c.op === "delete")).toBe(false);
+    }
+  });
+
+  it("answers 428 for another label or none typed, deleting nothing", async () => {
+    for (const confirmation of [{ acknowledged: [], typed: "2026-09-02" }, { acknowledged: [] }]) {
+      calls.length = 0;
+      results.grid_tariffs = [READ_ROW];
+      const res = await del(MICROGRID_ID, TARIFF_ID, { confirmation });
+      expect(res.status).toBe(428);
+      expect(await res.json()).toMatchObject({ code: "grid_tariff_delete_name_mismatch", field: "confirmation" });
+      expect(calls.some((c) => c.op === "delete")).toBe(false);
+    }
+  });
+
+  it("accepts the label typed with spaces around it", async () => {
+    results.grid_tariffs = [READ_ROW, { data: [{ id: TARIFF_ID }], error: null }];
+    const res = await del(MICROGRID_ID, TARIFF_ID, { confirmation: { acknowledged: [], typed: ` ${EFFECTIVE_FROM} ` } });
+    expect(res.status).toBe(204);
+  });
+
+  it("refuses an unknown key with 400 before any query", async () => {
+    const res = await del(MICROGRID_ID, TARIFF_ID, { ...TYPED, force: true });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Unknown field: force", code: "invalid_body" });
+    expect(calls).toHaveLength(0);
   });
 });
