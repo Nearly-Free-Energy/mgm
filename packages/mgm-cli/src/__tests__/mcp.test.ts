@@ -299,7 +299,7 @@ describe("the MCP handshake", () => {
     const input = new PassThrough();
     const written: string[] = [];
     const logged: string[] = [];
-    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => written.push(t), log: (l) => logged.push(l) });
+    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => void written.push(t), log: (l) => logged.push(l) });
     input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
     input.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\r\n\n`);
     input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "places" } })}\n`);
@@ -318,7 +318,7 @@ describe("the MCP handshake", () => {
   it("holds no more than MAX_LINE_CHARS of a line that has not ended, answers it as a parse error, and reads on after its end", async () => {
     const input = new PassThrough();
     const written: string[] = [];
-    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => written.push(t), log: () => {} });
+    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => void written.push(t), log: () => {} });
     const piece = "x".repeat(64 * 1024);
     for (let sent = 0; sent <= MAX_LINE_CHARS; sent += piece.length) input.write(piece);
     // Answered before the line ends: the server stopped holding it.
@@ -336,7 +336,7 @@ describe("the MCP handshake", () => {
     const output = new EventEmitter();
     const written: string[] = [];
     const logged: string[] = [];
-    const done = serveMcp(depsFor(site, store), {}, { input, output, write: (t) => written.push(t), log: (l) => logged.push(l) });
+    const done = serveMcp(depsFor(site, store), {}, { input, output, write: (t) => void written.push(t), log: (l) => logged.push(l) });
     input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
     await vi.waitFor(() => expect(written).toHaveLength(1));
     input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "places" } })}\n`);
@@ -463,7 +463,7 @@ describe("mgm mcp without --url", () => {
     await signInBoth();
     const input = new PassThrough();
     const written: string[] = [];
-    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => written.push(t), log: () => {} });
+    const done = serveMcp(depsFor(site, store), {}, { input, write: (t) => void written.push(t), log: () => {} });
     input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
     await vi.waitFor(() => expect(written).toHaveLength(1));
     // A later mgm login elsewhere moves the current installation.
