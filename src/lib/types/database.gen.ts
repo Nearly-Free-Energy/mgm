@@ -1939,6 +1939,22 @@ export type Database = {
         }
         Returns: undefined
       }
+      fn_client_app_end_for_tenant_access: {
+        Args: { _access_id: string; _client_id: string; _tenant_id: string }
+        Returns: {
+          consent_revoked: boolean
+          outcome: string
+          sessions_ended: number
+        }[]
+      }
+      fn_client_app_end_for_user: {
+        Args: { _client_id: string; _user_id: string }
+        Returns: {
+          consent_revoked: boolean
+          outcome: string
+          sessions_ended: number
+        }[]
+      }
       fn_client_app_staff_target: {
         Args: { _user_id: string }
         Returns: boolean

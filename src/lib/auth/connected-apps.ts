@@ -118,3 +118,63 @@ export async function listTenantConnectedApps(client: SupabaseClient, tenantId: 
     apps: ((data ?? []) as (Row & { access_id: string })[]).map((row) => ({ ...toApp(row), accessId: row.access_id })),
   };
 }
+
+/**
+ * What ending another person's app answered (20261130130000): `ended` with
+ * what it ended (a second end answers 0 sessions and no consent), or why it
+ * was refused. `self`: the caller named themselves, who revoke their own
+ * apps from Connected apps. `forbidden`: the caller may not reach the
+ * person, or the unit. `tenant_not_found` and `access_not_found`: the unit
+ * path's unknown unit (to a caller who reaches every microgrid) and an
+ * access that is not one of that unit's tenant rows. `disabled`: community
+ * management is off for the unit's organization.
+ */
+export type EndAppOutcome =
+  | { outcome: "ended"; sessionsEnded: number; consentRevoked: boolean }
+  | { outcome: "self" | "forbidden" | "tenant_not_found" | "access_not_found" | "disabled" };
+
+type EndRow = { outcome: string; sessions_ended: number; consent_revoked: boolean };
+type DbError = { code?: string; details?: string | null; message: string };
+
+function endOutcome(fn: string, data: unknown, error: DbError | null): EndAppOutcome {
+  if (error) {
+    if (error.code === "42501") return { outcome: error.details === "self" ? "self" : "forbidden" };
+    if (error.code === "P0002") return { outcome: error.details === "tenant_not_found" ? "tenant_not_found" : "access_not_found" };
+    if (error.code === "55000" && error.details === "community_management_disabled") return { outcome: "disabled" };
+    throw new Error(`${fn}: ${error.message}`);
+  }
+  const [row] = (data ?? []) as EndRow[];
+  if (!row || row.outcome !== "ended") throw new Error(`${fn}: no answer`);
+  return { outcome: "ended", sessionsEnded: row.sessions_ended, consentRevoked: row.consent_revoked };
+}
+
+/**
+ * Ends `userId`'s app `clientId` for an administrator on the Users page:
+ * every session of it, and the consent (fn_client_app_end_for_user). The
+ * rule is fn_client_grants_visible's, so an app that list shows the caller
+ * is one they may end.
+ */
+export async function endStaffConnectedApp(client: SupabaseClient, userId: string, clientId: string): Promise<EndAppOutcome> {
+  const { data, error } = await client.rpc("fn_client_app_end_for_user", { _user_id: userId, _client_id: clientId });
+  return endOutcome("fn_client_app_end_for_user", data, error);
+}
+
+/**
+ * Ends the app `clientId` of the person holding the tenant row `accessId` of
+ * unit `tenantId`, from the unit's access list
+ * (fn_client_app_end_for_tenant_access): a tenant is named by their access
+ * row, never a user id. The rule is fn_client_grants_of_tenant's.
+ */
+export async function endTenantConnectedApp(
+  client: SupabaseClient,
+  tenantId: string,
+  accessId: string,
+  clientId: string,
+): Promise<EndAppOutcome> {
+  const { data, error } = await client.rpc("fn_client_app_end_for_tenant_access", {
+    _tenant_id: tenantId,
+    _access_id: accessId,
+    _client_id: clientId,
+  });
+  return endOutcome("fn_client_app_end_for_tenant_access", data, error);
+}
