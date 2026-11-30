@@ -64,12 +64,38 @@ export const CORE_ENTITY_KINDS = [
 
 export type CoreEntityKind = (typeof CORE_ENTITY_KINDS)[number];
 
+/**
+ * The entity kind the operations plugin declares: one investigation, by its
+ * id (#133 A2-13, ADR-007 decision 9). It is a plugin's own kind, not a core
+ * one, so a record outside the plugin gate's resolver: the host resolves it
+ * through the `organizationOf` the plugin contributes (surface `entities`).
+ * Written here, in a file with no imports, because the catalog's pages name
+ * it and the surface module that contributes it is server-only.
+ */
+export const OPERATION_ENTITY_KIND = "operations.operation" as const;
+
+/**
+ * A plugin's own entity kind, namespaced by its alias ("operations.operation").
+ * A catalog page may name one only when its owner's alias is the namespace
+ * (catalog-pages.test.ts), and only a plugin that declares it in its
+ * contribution's `entities` resolves a segment of it (contribution-schema.ts
+ * accepts a kind a plugin declares nowhere but its own alias).
+ */
+export type PluginEntityKind = `${string}.${string}`;
+
+/** What a catalog page's bracketed segment may be: a core kind or its plugin's own. */
+export type CatalogEntityKind = CoreEntityKind | PluginEntityKind;
+
 /** A signed-in page a plugin owns, with the entity kind of each segment. */
 export interface CatalogPage {
   /** The route as spelled under src/app, with route-group folders left out. */
   path: string;
-  /** The kind of every bracketed segment, keyed by its name, in path order. */
-  params: Readonly<Record<string, CoreEntityKind>>;
+  /**
+   * The kind of every bracketed segment, keyed by its name, in path order. A
+   * kind that is not a core one is the owning plugin's own (its alias is its
+   * prefix), declared in that plugin's surface `entities`.
+   */
+  params: Readonly<Record<string, CatalogEntityKind>>;
   /**
    * "view" when a contributed GUI view serves the path and no page.tsx
    * exists; absent when a page.tsx serves it. catalog-pages.test.ts checks
@@ -463,7 +489,7 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   version: OPERATIONS_PLUGIN_VERSION,
   displayName: "Investigations",
   description:
-    "Investigations of a site's day. Nothing uses this plugin yet; it is off until an organization manager turns it on.",
+    "Investigations of a site's day: read a finished day from the metering source, keep what was read, and answer from it with citations. Off until an organization manager turns it on; stored investigations stay readable while it is off.",
   // Community management only, not metering: an investigation of a site
   // whose organization has metering off records metering's refusal as
   // evidence (docs/investigation-cases.md, case C14), and
@@ -481,11 +507,24 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   defaultEnabled: false,
   provides: ["investigations"],
   // Its tables arrive with migration 20261126190000 (#133 A2-8) and its
-  // composer, composeOperations (src/lib/operations/compose.ts), with A2-11;
-  // its routes and views arrive with their first consumer (ADR-007
-  // decision 2).
-  routes: [],
-  pages: [],
+  // composers, composeOperations and composeOperationsReader
+  // (src/lib/operations/compose.ts), with A2-11 and A2-13. Its two write
+  // routes, start and cancel (POST, under this prefix), are the actions of
+  // its views (src/lib/operations/surface.ts).
+  routes: ["/api/microgrids/[id]/investigations"],
+  // Both pages are served by a view. The second's `operationId` is the
+  // plugin's own kind, resolved through the `organizationOf` it contributes
+  // (ADR-007 decision 9; docs/cordis-runtime.md § "Catalog pages").
+  pages: [
+    // The microgrid's investigations, newest first, as the operations.investigations view.
+    { path: "/microgrids/[id]/investigations", params: { id: "microgrid" }, servedBy: "view" },
+    // One stored investigation, as the operations.investigation view.
+    {
+      path: "/microgrids/[id]/investigations/[operationId]",
+      params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
+      servedBy: "view",
+    },
+  ],
   tables: ["operations", "operation_evidence"],
 };
 

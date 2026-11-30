@@ -86,6 +86,14 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
   composeTenantApp: ["tenant-app"],
   composeOperations: ["operations"],
 };
+// `composeOperationsReader` (#133 A2-13) is left out on purpose: it asks no
+// plugin gate, so that a stored investigation stays readable while the
+// plugin is off (docs/investigation-evidence.md § 10), and it hands out no
+// write step, only the capability's two reads (OperationsReaderContract), so
+// a route holding it has nothing to write with. A write route must compose
+// `composeOperations` (above) or gate itself. If the reader composer comes to
+// hand out a write step, it must not stay out of this map's reach: revisit
+// both.
 // Only composers that refuse a disabled plugin belong above, because a call
 // to one counts as gating the route. This is the rule in
 // docs/cordis-runtime.md. `composeBillingReview` opens a scope without

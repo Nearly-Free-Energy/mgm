@@ -179,8 +179,40 @@ client, and a second composer on the same operation (a second tab, or a process
 after a restart) meets the functions' lock and gets their typed refusal.
 `src/lib/operations/__tests__/operations.db.test.ts` runs both exits against a
 database. The composer refuses while the plugin is off, reads included; stored
-investigations stay readable in the database (evidence § 10), and a reader that
-must work with the plugin off needs a composer that does not ask the gate.
+investigations stay readable in the database (evidence § 10), so a reader that
+must work with the plugin off composes `composeOperationsReader` instead
+(#133 A2-13). It runs `authorizeOrganization` first, as the writing composer
+does (a tenant-only account and another organization's manager are refused),
+but asks no plugin gate, and what it hands out is the capability's two read
+steps, `getInvestigation` and `listInvestigations`, on a type with no write
+member (`OperationsReaderContract`) and an object built from those two methods
+alone, so there is no write step on it to call, plugin on or off. It loads no
+scope and no plugin, and reads only through the caller's own client. It is kept
+out of `COMPOSERS` in `route-surface.test.ts` on purpose, since that map lists
+the composers whose call gates a write route, and a write route never composes
+it. The investigation views' loaders use it and nothing else
+(`surface/__tests__/loaders.test.ts` mocks the module with that one export).
+
+The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
+registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
+`operations.investigations` list, attached to a microgrid as a tab, and the
+`operations.investigation` view at
+`/microgrids/[id]/investigations/[operationId]`, both read from the database
+through the reader composer (so they load while the plugin is off, under the
+gate's notice, with their actions disabled), and two actions on two routes,
+`operations.start-investigation` (`POST /api/microgrids/[id]/investigations`,
+repeat "unsafe": the create function takes no request key, so a second send
+makes a second running investigation, bounded at 10 per microgrid) and
+`operations.cancel-investigation` (`POST …/[operationId]/cancel`, repeat
+"safe"). Both routes compose `composeOperations`, so the gate refuses them
+while the plugin is off (409). Starting runs `startInvestigation`
+(`src/lib/operations/start.ts`): create, capture through metering's
+`captureSiteDay`, the investigator, the result, each through the capability,
+and records a failure as the evidence document says. Neither view is marked
+`agent: "read"`; A3 lists the investigation view (ADR-007 decision 9). Their
+pages and routes are released (`released-routes.ts`) because an action's route
+must be, and the plugin is off for every organization until a manager turns it
+on.
 
 The deterministic investigator (`investigate` in
 `src/lib/operations/investigator/`, #133 A2-12) is not part of the composer:
@@ -1249,9 +1281,17 @@ or that entry goes, revisit this.
 
 Each plugin in `src/lib/plugins/bundled.ts` lists the signed-in pages it owns
 in `pages`. A page is its path as spelled under `src/app`, with route-group
-folders left out, and the entity kind (one of `CORE_ENTITY_KINDS`) of each
-bracketed segment: `/microgrids/[id]/billing/[periodId]` is a microgrid and a
-billing period. A page carries `servedBy: "view"` once a contributed GUI view
+folders left out, and the entity kind of each bracketed segment, one of
+`CORE_ENTITY_KINDS` or the owning plugin's own: `/microgrids/[id]/billing/[periodId]`
+is a microgrid and a billing period, and
+`/microgrids/[id]/investigations/[operationId]` is a microgrid and an
+`operations.operation`. A plugin's own kind is namespaced by its alias, is
+declared in the plugin's contribution (`entities`, with the `organizationOf`
+that resolves it to an organization through the caller's own client) and may
+be named only by that plugin's pages (`OWN_KINDS` in
+`catalog-pages.test.ts`); today that is the operations plugin's alone (ADR-007
+decision 9). A second plugin wanting a kind of its own adds it there, in a
+code-owned change. A page carries `servedBy: "view"` once a contributed GUI view
 serves it instead of a `page.tsx`. A page that switches to a view deletes its
 `page.tsx` in the same commit (`catalog-pages.test.ts` fails otherwise), and
 the host's catch-all (`src/app/(gui)/[[...path]]/page.tsx`) then serves it

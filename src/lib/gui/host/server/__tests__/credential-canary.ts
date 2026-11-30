@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { vi } from "vitest";
+import { runAsDatabaseOwner } from "@/lib/supabase/__tests__/rls.helpers";
 import { SYNTHETIC_EDGE_ID_PREFIX } from "@/lib/metering/fixture-provider";
 import { TENANT_APP_PLUGIN_NAME, TENANT_APP_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import type { EntityKind } from "../../../contract";
@@ -126,6 +127,14 @@ export type CanaryIds = {
   edgeId: string;
   deviceId: string;
   /**
+   * A running investigation of the Basic path's microgrid, which is the
+   * operations plugin's own `operations.operation` entity the investigation
+   * view's and the cancel action's paths name. seedCanaryOperation inserts
+   * it as the database owner: no API role, the service role included, holds
+   * a write on the operations tables, so seedCanaries cannot.
+   */
+  operationId: string;
+  /**
    * A person's access to `tenantId`'s pages: the id of their tenant role
    * row, which is the `community.tenant-access` entity the access removal's
    * path names, so its prepare runs. The test creates the person and the
@@ -191,6 +200,20 @@ export function repeatedCanaryIds(ids: CanaryIds): string[] {
   };
   walk(ids);
   return [...new Set(all.filter((id, i) => all.indexOf(id) !== i))];
+}
+
+/**
+ * Inserts the running investigation `ids.operationId` of the Basic path's
+ * microgrid, as the database owner. Call it after seedCanaries. Deleting the
+ * organization removes it with the microgrid. If an API role is ever given a
+ * write on the operations tables, seed it in seedCanaries instead.
+ */
+export function seedCanaryOperation(ids: CanaryIds): void {
+  const result = runAsDatabaseOwner(
+    `INSERT INTO public.operations (id, microgrid_id, org_id, window_date, window_tz, window_zone)
+     VALUES ('${ids.operationId}', '${ids.microgridIds.basic}', '${ids.orgId}', '2026-10-15', 'Africa/Kampala', 'microgrid')`,
+  );
+  if (!result.ok) throw new Error(`[canary] could not seed the investigation: ${result.output}`);
 }
 
 /**
@@ -449,6 +472,7 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     device: [ids.deviceId],
     "community.tenant-access": [ids.tenantAccessId],
     "org.user": [ids.staffUserId, ids.installationUserId],
+    "operations.operation": [ids.operationId],
     rateSchedule: [ids.rateScheduleId],
     "billing.grid-tariff": [ids.gridTariffId],
   };
@@ -461,6 +485,7 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     [ids.edgeId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.deviceId]: { kind: "edge", id: ids.edgeId },
     [ids.tenantAccessId]: { kind: "tenant", id: ids.tenantId },
+    [ids.operationId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.rateScheduleId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.gridTariffId]: { kind: "microgrid", id: ids.microgridIds.basic },
   };

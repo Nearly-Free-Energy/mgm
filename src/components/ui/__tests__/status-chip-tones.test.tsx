@@ -29,6 +29,11 @@ const EXPECTED: Record<StatusKind, string> = {
   openemsBackendHealth: "healthy=success* failing=alert* not_configured=neutral",
   signalSeverity: "critical=alert* warn=warn* info=neutral",
   siteDay: "cut=warn floor=warn dark=alert",
+  investigationStatus: "running=warn* completed=success* failed=alert* cancelled=neutral",
+  investigationFailure:
+    "access_refused=alert evidence_too_large=warn evidence_budget_full=warn no_successful_read=warn window_changed=warn expired=neutral",
+  investigationOutcome: "answered=success evidence_limited=warn escalation=alert*",
+  evidenceOutcome: "read=success refused=warn",
 };
 
 const CHIP_BG: Record<string, string> = {
