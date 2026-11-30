@@ -812,8 +812,10 @@ describe("the command, run by Node.js from its sources", () => {
         res.writeHead(answer.status, Object.fromEntries(answer.headers));
         res.end(await answer.text());
       })().catch((error: unknown) => {
-        res.writeHead(500);
-        res.end(String(error));
+        // The error goes to the test's log, not into the answer.
+        console.error(error);
+        res.writeHead(500, { "content-type": "text/plain" });
+        res.end("stand-in failed");
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
