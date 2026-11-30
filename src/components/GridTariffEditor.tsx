@@ -95,15 +95,16 @@ function TariffVersions({
   const inForce = versions.find((t) => t.effective_from <= today) ?? null;
 
   // The label the delete dialog asks for, and the route checks (#310). The
-  // dialog enables Confirm only once the input, trimmed, is this label.
+  // dialog enables Confirm only once the input, trimmed, is this label, and
+  // the route is sent what was typed, so its own check is the person's.
   const labelToType = pendingDelete ? gridTariffLabel(pendingDelete) : "";
 
-  async function confirmDelete() {
+  async function confirmDelete(typed: string) {
     if (!pendingDelete) return;
     const res = await fetch(`/api/microgrids/${microgridId}/grid-tariffs/${pendingDelete.id}`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ confirmation: { acknowledged: [], typed: labelToType } }),
+      body: JSON.stringify({ confirmation: { acknowledged: [], typed } }),
     });
     // ConfirmDialog shows a thrown message inline and stays open.
     if (!res.ok) throw new Error(await errorMessage(res, "Could not delete this version."));

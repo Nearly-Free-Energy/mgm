@@ -368,6 +368,23 @@ describe("GridTariffEditor — delete a version", () => {
     });
   });
 
+  it("sends the route what was typed, not the label it asked for", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    renderEditor();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete the version from 2026-07-01" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Type the start date to confirm"), { target: { value: " 2026-07-01 " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete version" }));
+
+    await waitFor(() => expect(refreshSpy).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith(`/api/microgrids/${MICROGRID_ID}/grid-tariffs/${CURRENT.id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmation: { acknowledged: [], typed: " 2026-07-01 " } }),
+    });
+  });
+
   it("shows the server's error in the dialog", async () => {
     fetchMock.mockResolvedValue(jsonResponse(403, { error: "Not allowed." }));
     renderEditor();
