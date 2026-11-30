@@ -497,8 +497,11 @@ on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
 each of the three tables asks the plugin for the row's organization, so a
 direct database read with the token finds no place where it is off. Other
 columns of those tables stay closed. Since `20261130100000` it also runs
-`fn_tenant_home`, with which the agent listing reads a tenant's own units;
-it reads no row of `tenants`, `tenant_devices` or `devices`. A view's loader or a watcher reads under the role only
+`fn_tenant_home`, with which the agent listing reads a tenant's own units,
+and which answers the role only for a unit whose organization has the
+assistant and the tenant app both on, so a direct database call with the
+token finds no unit where either is off; it reads no row of `tenants`,
+`tenant_devices` or `devices`. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
 test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
