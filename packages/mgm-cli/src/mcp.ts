@@ -119,7 +119,7 @@ const DEFINITIONS: Tool[] = [
       type: "object",
       properties: {
         org: ORG_PROPERTY,
-        href: { type: "string", description: "The view's link on the installation, starting with a single /.", minLength: 1, maxLength: 2048 },
+        href: { type: "string", description: "The view's path on the installation, starting with a single /, with no ? query or # fragment.", minLength: 1, maxLength: 2048 },
       },
       required: ["org", "href"],
       additionalProperties: false,
@@ -291,7 +291,13 @@ export function argumentsProblem(tool: Tool, args: Args): string | null {
     if (property.pattern && !new RegExp(property.pattern).test(value)) return `${key} must be an organization id, as the places tool lists them.`;
     if (property.maxLength && value.length > property.maxLength) return `${key} is longer than ${property.maxLength} characters.`;
   }
-  if (tool.name === "read_view" && !isSitePath(String(args.href))) return 'href must be a link on the installation that starts with a single "/".';
+  if (tool.name === "read_view") {
+    const href = String(args.href);
+    if (!isSitePath(href)) return 'href must be a link on the installation that starts with a single "/".';
+    // A view is named by its path alone; a query or fragment would reach
+    // the view resolver beside the org the bridge passes.
+    if (/[?#]/.test(href)) return 'href must be a path alone, with no "?" query or "#" fragment, such as /microgrids/<id>.';
+  }
   return null;
 }
 

@@ -403,7 +403,7 @@ MGM.
 |------|-------|-------|
 | `places` | `GET /api/gui/agent/places`: the organizations where the assistant is on, with their communities, microgrids and edges, and the views and watchers an assistant may read there | none |
 | `catalog` | `GET /api/gui/catalog?org=`: an organization's actions, and why one is unavailable | `org` |
-| `read_view` | `GET /api/gui/view?href=&org=`: one view marked for an assistant, with any section MGM withheld named | `org`, `href` |
+| `read_view` | `GET /api/gui/view?href=&org=`: one view marked for an assistant, with any section MGM withheld named | `org`, `href` (a path alone: no `?` query or `#` fragment) |
 | `signals` | `GET /api/gui/signals?org=`: signals from the watchers marked for an assistant | `org` |
 
 Each tool's input has a JSON schema, and the bridge checks it before it

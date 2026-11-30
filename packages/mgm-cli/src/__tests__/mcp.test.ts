@@ -649,6 +649,10 @@ describe("the tools", () => {
       ["catalog", { org: ORG_A.id, entity: "tenant:1" }],
       ["read_view", { org: ORG_A.id, href: "//evil.example/x" }],
       ["read_view", { org: ORG_A.id, href: 7 }],
+      // A view is named by its path alone.
+      ["read_view", { org: ORG_A.id, href: "/microgrids/x?org=other" }],
+      ["read_view", { org: ORG_A.id, href: "/?tab=billing" }],
+      ["read_view", { org: ORG_A.id, href: "/microgrids/x#top" }],
       ["places", { org: ORG_A.id }],
       // Keys Object.prototype has are still keys the schema does not list.
       ["places", { constructor: "x" }],
@@ -659,6 +663,7 @@ describe("the tools", () => {
       expect(answer.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
       expect(answer.text).toMatch(/do not fit its input schema/);
     }
+    expect((await call("read_view", { org: ORG_A.id, href: "/?x=1" })).text).toContain('href must be a path alone, with no "?" query or "#" fragment');
     expect(site.state.requests).toEqual([]);
   });
 
