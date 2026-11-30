@@ -134,6 +134,9 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   MeteringCapabilityContract: ["getAssignmentHistory", "getConsumption", "getSiteDay", "getSiteDays"],
   // The metering.edge-status watcher's cached backend read (ADR-006 decision 9), handed out only for a composition.
   MeteringEdgeStatusCapabilityContract: ["getEdgeStatuses"],
+  // No contribution reads the operations capability yet. A2-13's investigation view will list the read steps its loader
+  // calls here (getInvestigation, listInvestigations), after deciding whether it reads while the plugin is off.
+  OperationsCapabilityContract: [],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

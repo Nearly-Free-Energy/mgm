@@ -246,6 +246,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -299,6 +300,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -352,6 +354,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -405,6 +408,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -458,6 +462,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -670,6 +675,7 @@
             "humanOnly": true,
             "targeted": true,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -850,6 +856,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1019,6 +1026,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1183,6 +1191,7 @@
             "humanOnly": true,
             "targeted": true,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1355,6 +1364,7 @@
             "prepareAgainOn": [
               "billing_period_totals_changed"
             ],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1496,6 +1506,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -1554,6 +1565,28 @@
                     "title": "Reason",
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "digest": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "acknowledged": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      }
+                    },
+                    "required": [
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1600,7 +1633,7 @@
             "x-mgm-codes-complete": false
           },
           "409": {
-            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_usage_unacknowledged`: The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1609,7 +1642,8 @@
               }
             },
             "x-mgm-codes": [
-              "billing_disabled"
+              "billing_disabled",
+              "billing_usage_unacknowledged"
             ],
             "x-mgm-codes-complete": false
           },
@@ -1683,12 +1717,15 @@
               ],
               "additionalProperties": false
             },
-            "inputVersion": 1,
+            "inputVersion": 3,
             "risk": "money",
-            "confirm": "confirm",
+            "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
-            "prepareAgainOn": [],
+            "prepareAgainOn": [
+              "billing_usage_unacknowledged"
+            ],
+            "prepareWithValues": true,
             "repeat": "safe"
           }
         ]
@@ -1940,6 +1977,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -2191,6 +2229,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2352,6 +2391,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2617,6 +2657,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2796,6 +2837,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2969,6 +3011,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -3131,6 +3174,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -3938,7 +3982,7 @@
           "gui-host"
         ],
         "summary": "One contributed view",
-        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (`assistant_not_listed` otherwise), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in `withheld`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (`assistant_reference_refused`).",
+        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is `gui_not_found`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in `withheld`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (`assistant_reference_refused`).",
         "parameters": [
           {
             "name": "href",
@@ -4013,7 +4057,7 @@
             ]
           },
           "403": {
-            "description": "- `assistant_not_listed`: The view is not one an assistant may read: it is not marked for an assistant, or not on MGM's code-owned list of views an assistant's client may read.\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
+            "description": "- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4022,7 +4066,6 @@
               }
             },
             "x-mgm-codes": [
-              "assistant_not_listed",
               "gui_no_access",
               "gui_view_refused"
             ]
@@ -4265,6 +4308,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -4560,6 +4604,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -4857,6 +4902,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5018,6 +5064,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5241,6 +5288,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5472,6 +5520,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -5785,6 +5834,7 @@
             "prepareAgainOn": [
               "metering_connection_name_required"
             ],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -5927,6 +5977,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -6146,6 +6197,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6347,6 +6399,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6480,6 +6533,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6751,6 +6805,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -6900,6 +6955,7 @@
             "prepareAgainOn": [
               "version_conflict"
             ],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7043,6 +7099,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7272,6 +7329,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           },
           {
@@ -7328,6 +7386,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7441,6 +7500,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7849,6 +7909,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -8230,6 +8291,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8391,6 +8453,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8550,6 +8613,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8722,6 +8786,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -8908,6 +8973,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -9043,6 +9109,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -9200,6 +9267,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -9314,6 +9382,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -9484,6 +9553,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "unsafe"
           }
         ]
@@ -11459,6 +11529,9 @@
               "type": "string"
             }
           },
+          "prepareWithValues": {
+            "type": "boolean"
+          },
           "repeat": {
             "$ref": "#/components/schemas/Repeat"
           },
@@ -11481,6 +11554,7 @@
           "humanOnly",
           "targeted",
           "prepareAgainOn",
+          "prepareWithValues",
           "repeat",
           "availability"
         ],
@@ -13323,6 +13397,10 @@
               "type": "string"
             }
           },
+          "prepareWithValues": {
+            "type": "boolean",
+            "const": true
+          },
           "prefill": {
             "$ref": "#/components/schemas/Json"
           }
@@ -14614,6 +14692,13 @@
     },
     {
       "code": "billing_period_totals_changed",
+      "status": [
+        409
+      ],
+      "meaning": "The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one."
+    },
+    {
+      "code": "billing_usage_unacknowledged",
       "status": [
         409
       ],

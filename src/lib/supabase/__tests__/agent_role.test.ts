@@ -13,8 +13,9 @@
  *    commit (CLAUDE.md, "The assistant's role").
  * 2. As an agent token through the database API: the caller's own role
  *    rows, the ids and names of the caller's organizations, the ids, names
- *    and parents of the communities, microgrids and edges they reach (the
- *    agent listing, 20261129100000), the plugin gate, and a refusal of every
+ *    and parents of the communities, microgrids and edges they reach in the
+ *    organizations where the assistant plugin is on (the agent listing,
+ *    20261129100000), the plugin gate, and a refusal of every
  *    write, of every table and column not granted and of every definer
  *    function not listed.
  *
@@ -96,12 +97,50 @@ const DEFINER_FUNCTIONS = [
  * The policies that name mgm_agent: one RESTRICTIVE policy on each of
  * organizations and user_roles, so a policy added later that names no role,
  * which applies to the role too, cannot widen what an assistant reads on
- * those two tables. A table granted later gets a RESTRICTIVE policy only
- * where CLAUDE.md asks for one (tenants and tenant_devices, checked through
- * RESTRICTED_ON_FIRST_GRANT); otherwise it gets twins TO mgm_agent of its
- * TO authenticated policies. If CLAUDE.md's grant rule changes, revisit.
+ * those two tables; and one RESTRICTIVE read policy on each of communities,
+ * microgrids and edges (20261129100000), so an agent token reads a place
+ * only in an organization where the assistant plugin is on (ADR-007
+ * decision 5), through a microgrid's community and an edge's microgrid and
+ * community. A table granted later gets a RESTRICTIVE policy only where
+ * CLAUDE.md asks for one (tenants and tenant_devices, checked through
+ * RESTRICTED_ON_FIRST_GRANT, and the assistant's switch on place tables);
+ * otherwise it gets twins TO mgm_agent of its TO authenticated policies. If
+ * CLAUDE.md's grant rule changes, revisit.
  */
 const POLICIES = [
+  {
+    table: "communities",
+    name: "Agent tokens read only communities where the assistant is on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: "mgm_plugin_enabled_for_org(org_id, 'assistant'::text)",
+    with_check: null,
+  },
+  {
+    table: "edges",
+    name: "Agent tokens read only edges where the assistant is on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: [
+      "(EXISTS ( SELECT 1",
+      "   FROM (microgrids m",
+      "     JOIN communities c ON ((c.id = m.community_id)))",
+      "  WHERE ((m.id = edges.microgrid_id) AND mgm_plugin_enabled_for_org(c.org_id, 'assistant'::text))))",
+    ].join("\n"),
+    with_check: null,
+  },
+  {
+    table: "microgrids",
+    name: "Agent tokens read only microgrids where the assistant is on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: [
+      "(EXISTS ( SELECT 1",
+      "   FROM communities c",
+      "  WHERE ((c.id = microgrids.community_id) AND mgm_plugin_enabled_for_org(c.org_id, 'assistant'::text))))",
+    ].join("\n"),
+    with_check: null,
+  },
   {
     table: "organizations",
     name: "Agent tokens read only the caller's organizations",
@@ -215,10 +254,13 @@ const EMAILS = {
 };
 const ORG = randomUUID();
 const OTHER_ORG = randomUUID();
+/** An organization every user here reaches, where the assistant plugin stays off. */
+const OFF_ORG = randomUUID();
 /** One community, microgrid and edge in each organization. */
 const PLACES = {
   [ORG]: { community: randomUUID(), microgrid: randomUUID(), edge: randomUUID() },
   [OTHER_ORG]: { community: randomUUID(), microgrid: randomUUID(), edge: randomUUID() },
+  [OFF_ORG]: { community: randomUUID(), microgrid: randomUUID(), edge: randomUUID() },
 };
 
 let superAdmin: TestUser;
@@ -232,6 +274,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
     for (const [id, name] of [
       [ORG, "Agent role org"],
       [OTHER_ORG, "Agent role other org"],
+      [OFF_ORG, "Agent role off org"],
     ]) {
       const { error } = await svc.from("organizations").insert({ id, name });
       expect(error).toBeNull();
@@ -249,10 +292,14 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         expect(error, table).toBeNull();
       }
     }
-    // Billing turned off for ORG; every other plugin answers its default.
-    const { error: pluginError } = await svc
-      .from("mgm_plugins")
-      .insert({ org_id: ORG, plugin_name: "billing", version: "1", enabled: false });
+    // Billing turned off for ORG, and the assistant turned on for ORG and
+    // OTHER_ORG; every other plugin answers its default, so the assistant
+    // stays off for OFF_ORG.
+    const { error: pluginError } = await svc.from("mgm_plugins").insert([
+      { org_id: ORG, plugin_name: "billing", version: "1", enabled: false },
+      { org_id: ORG, plugin_name: "assistant", version: "1", enabled: true },
+      { org_id: OTHER_ORG, plugin_name: "assistant", version: "1", enabled: true },
+    ]);
     expect(pluginError).toBeNull();
 
     superAdmin = await createTestUser({ email: EMAILS.superAdmin, role: "super_admin" });
@@ -260,13 +307,21 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       email: EMAILS.manager,
       role: "org_manager",
       scopeId: ORG,
-      extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: OTHER_ORG }],
+      extraRoles: [
+        { role: "org_manager", scopeType: "org", scopeId: OTHER_ORG },
+        { role: "org_manager", scopeType: "org", scopeId: OFF_ORG },
+      ],
     });
-    otherManager = await createTestUser({ email: EMAILS.otherManager, role: "org_manager", scopeId: OTHER_ORG });
+    otherManager = await createTestUser({
+      email: EMAILS.otherManager,
+      role: "org_manager",
+      scopeId: OTHER_ORG,
+      extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: OFF_ORG }],
+    });
   }, 60_000);
 
   afterAll(async () => {
-    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: Object.values(EMAILS) });
+    await cleanupTestData({ orgIds: [ORG, OTHER_ORG, OFF_ORG], userEmails: Object.values(EMAILS) });
   }, 60_000);
 
   // ── 1. The guard ─────────────────────────────────────────────────────────
@@ -462,10 +517,15 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
     // A policy that names no role applies to mgm_agent. One is added here
     // inside a transaction that the final RAISE rolls back: it widens what a
     // browser token reads, and not what an agent token reads.
-    it("reads no more of organizations or user_roles when a policy that names no role is added", () => {
+    // On communities the policy widens the agent token's read to ORG, which
+    // otherManager does not manage (place tables follow the person's access,
+    // 20261129100000 § 3), but never to OFF_ORG, where the assistant is off.
+    it("reads no more of organizations or user_roles, and no place where the assistant is off, when a policy that names no role is added", () => {
+      const places = [ORG, OTHER_ORG, OFF_ORG].map((o) => `'${PLACES[o].community}'`).join(", ");
       const cases: [string, string, number, number][] = [
         ["public.organizations", `id IN ('${ORG}', '${OTHER_ORG}')`, 2, 1],
-        ["public.user_roles", `user_id IN ('${manager.userId}', '${otherManager.userId}')`, 3, 1],
+        ["public.user_roles", `user_id IN ('${manager.userId}', '${otherManager.userId}')`, 5, 2],
+        ["public.communities", `id IN (${places})`, 3, 2],
       ];
       for (const [table, rows, browser, agent] of cases) {
         const claims = (role: string) => JSON.stringify({ sub: otherManager.userId, role });
@@ -583,12 +643,12 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       const agent = await agentOf(manager);
       const { data, error } = await agent.from("user_roles").select("*").order("scope_id");
       expect(error).toBeNull();
-      expect(data).toHaveLength(2);
+      expect(data).toHaveLength(3);
       for (const row of data!) {
         expect(row.user_id).toBe(manager.userId);
         expect(row.role).toBe("org_manager");
       }
-      expect(new Set(data!.map((row) => row.scope_id))).toEqual(new Set([ORG, OTHER_ORG]));
+      expect(new Set(data!.map((row) => row.scope_id))).toEqual(new Set([ORG, OTHER_ORG, OFF_ORG]));
     });
 
     it("gives a super admin's agent token their own rows and no one else's", async () => {
@@ -639,17 +699,19 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       }
     });
 
-    it("reads the ids, names and parents of the caller's communities, microgrids and edges, and no other column", async () => {
-      const cases: [string, TestUser, string[]][] = [
-        ["manager of both", manager, [ORG, OTHER_ORG]],
-        ["manager of one", otherManager, [OTHER_ORG]],
-        ["super admin", superAdmin, [ORG, OTHER_ORG]],
+    it("reads the ids, names and parents of the caller's communities, microgrids and edges where the assistant is on, and no other column", async () => {
+      // [who, user, organizations their browser token reaches, those where the assistant is on]
+      const cases: [string, TestUser, string[], string[]][] = [
+        ["manager of all three", manager, [ORG, OTHER_ORG, OFF_ORG], [ORG, OTHER_ORG]],
+        ["manager of two", otherManager, [OTHER_ORG, OFF_ORG], [OTHER_ORG]],
+        ["super admin", superAdmin, [ORG, OTHER_ORG, OFF_ORG], [ORG, OTHER_ORG]],
       ];
       const ids = (kind: "community" | "microgrid" | "edge", orgs: string[]) => orgs.map((o) => PLACES[o][kind]).sort();
-      const all = [ORG, OTHER_ORG];
-      for (const [who, user, expected] of cases) {
+      const all = [ORG, OTHER_ORG, OFF_ORG];
+      for (const [who, user, reached, expected] of cases) {
         const agent = await agentOf(user);
-        // The reads the agent listing makes (src/lib/gui/host/server/agent-places.ts).
+        // The reads the agent listing makes (src/lib/gui/host/server/agent-places.ts),
+        // here without its filter to the organizations where the assistant is on.
         const communities = await agent.from("communities").select("id, name, org_id").in("id", ids("community", all));
         expect(communities.error, who).toBeNull();
         expect(communities.data!.map((r) => r.id).sort(), who).toEqual(ids("community", expected));
@@ -662,10 +724,43 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         const edges = await agent.from("edges").select("id, name, microgrid_id").in("id", ids("edge", all));
         expect(edges.error, who).toBeNull();
         expect(edges.data!.map((r) => r.id).sort(), who).toEqual(ids("edge", expected));
-        // The same person's browser token reads the same rows.
-        const { data: browser } = await user.client.from("edges").select("id").in("id", ids("edge", all));
-        expect(browser!.map((r) => r.id).sort(), who).toEqual(ids("edge", expected));
+        // Asked for OFF_ORG's places by id, the agent token reads none.
+        for (const [table, id] of [
+          ["communities", PLACES[OFF_ORG].community],
+          ["microgrids", PLACES[OFF_ORG].microgrid],
+          ["edges", PLACES[OFF_ORG].edge],
+        ] as const) {
+          const off = await agent.from(table).select("id, name").eq("id", id);
+          expect(off.error, `${who} ${table}`).toBeNull();
+          expect(off.data, `${who} ${table}`).toEqual([]);
+        }
+        // The same person's browser token reads every place they reach.
+        for (const [table, kind] of [
+          ["communities", "community"],
+          ["microgrids", "microgrid"],
+          ["edges", "edge"],
+        ] as const) {
+          const { data: browser } = await user.client.from(table).select("id").in("id", ids(kind, all));
+          expect(browser!.map((r) => r.id).sort(), `${who} ${table}`).toEqual(ids(kind, reached));
+        }
       }
+
+      // Turning the assistant on for OFF_ORG opens its places to the agent token, and off again closes them.
+      const svc = await serviceClient();
+      const agent = await agentOf(otherManager);
+      const read = async () => (await agent.from("edges").select("id").eq("id", PLACES[OFF_ORG].edge)).data;
+      const { error: onError } = await svc.from("mgm_plugins").insert({ org_id: OFF_ORG, plugin_name: "assistant", version: "1", enabled: true });
+      expect(onError).toBeNull();
+      try {
+        expect(await read()).toEqual([{ id: PLACES[OFF_ORG].edge }]);
+        await svc.from("mgm_plugins").update({ enabled: false }).eq("org_id", OFF_ORG).eq("plugin_name", "assistant");
+        expect(await read()).toEqual([]);
+      } finally {
+        await svc.from("mgm_plugins").delete().eq("org_id", OFF_ORG).eq("plugin_name", "assistant");
+      }
+    });
+
+    it("refuses every other column of communities, microgrids and edges", async () => {
       const agent = await agentOf(superAdmin);
       for (const [table, columns] of [
         ["communities", "*"],
@@ -687,6 +782,8 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         [ORG, "billing", false], // its row turns it off
         [ORG, "metering", true], // no row: on by default
         [ORG, "tenant-app", false], // no row: off by default
+        [ORG, "assistant", true], // its row turns it on
+        [OFF_ORG, "assistant", false], // no row: off by default
         [OTHER_ORG, "billing", true],
       ];
       for (const [org, plugin, expected] of cases) {
@@ -736,7 +833,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         const { error } = await agent.from(table).select("id").limit(1);
         expect(error?.code, table).toBe("42501");
       }
-      const { data, error } = await superAdmin.client.from("mgm_plugins").select("org_id").eq("org_id", ORG);
+      const { data, error } = await superAdmin.client.from("mgm_plugins").select("org_id").eq("org_id", ORG).eq("plugin_name", "billing");
       expect(error).toBeNull();
       expect(data).toEqual([{ org_id: ORG }]);
     });

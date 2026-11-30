@@ -53,6 +53,18 @@
  * action or a weaker level ends it with the route's 409, as does a second
  * prepare that throws, which is logged; each refreshes the view. Any other
  * failed write shows the same step again with the route's message.
+ *
+ * Preparing with the form's values: an action that declares
+ * `prepareWithValues` has a confirmation that depends on what the person
+ * entered (the usage typed readings come to, say). When its form submits,
+ * the host keeps the form on screen, busy, and prepares the same ref again
+ * with the values, less secrets. The same action at no weaker level comes on
+ * screen as a new flow at its confirmation step, holding the values as
+ * submitted; a refusal shows the form again with its message; another action
+ * or a weaker level ends the action and refreshes the view. Such an action
+ * never gets the one-step footer, and preparing it again after a 409 goes
+ * straight to the new confirmation step with the values sent. Nothing is
+ * sent until the person confirms that step.
  */
 import {
   createContext,
@@ -109,6 +121,8 @@ const CANCELLED = refusal("cancelled", "Cancelled.");
 const BUSY = refusal("busy", "Another action is still open.");
 /** A prepare answer that says "prepared" but cannot be read; the code is invoke's for an action it cannot send. */
 const UNREADABLE = refusal("gui_bad_action", "This action could not be prepared.");
+/** Preparing with the form's values answered another action, or a weaker level. */
+const CHANGED = refusal("changed", "This action changed while it was open. Open it again.");
 
 /** One act() call, frozen when made; only `state` changes. */
 type Flow = Readonly<{
@@ -290,7 +304,8 @@ function flowOf(
     level,
     hasForm: any,
     Form,
-    oneStep: any && !Form && level === "confirm" && plain,
+    // Its step is built from the form's values, so it is never the form's footer.
+    oneStep: any && !Form && level === "confirm" && plain && prepared.prepareWithValues !== true,
     writeOnly: Object.freeze(writeOnly),
     state: { shown: false, sending: false },
     resolve,
@@ -402,8 +417,17 @@ export function ActionHost({
         const fresh = flowOf(current.ref, next, forms, current.resolve);
         fresh.state.shown = true;
         flow.current = fresh;
+        // Prepared with the values sent, its step already reflects them: shown
+        // at once, holding them as sent, secrets included, since it sends them.
+        const withValues = fresh.prepared.prepareWithValues === true;
         show(
-          { flow: fresh, step: fresh.hasForm ? "form" : "confirm", busy: false, error: { message: result.message }, values: again },
+          {
+            flow: fresh,
+            step: fresh.hasForm && !withValues ? "form" : "confirm",
+            busy: false,
+            error: { message: result.message },
+            values: withValues ? values : again,
+          },
           true,
         );
       } catch (error) {
@@ -412,6 +436,47 @@ export function ActionHost({
           finish(current, result);
           runtime.refresh();
         }
+      }
+    },
+    [runtime, finish, show, forms],
+  );
+
+  /**
+   * After the form of an action that prepares with the form's values
+   * submitted: prepares the same ref again with them, less secrets, and
+   * shows that answer's confirmation step as a new flow, or the form again
+   * with a refusal. The form stays busy meanwhile, and nothing is sent.
+   */
+  const prepareWithForm = useCallback(
+    async (current: Flow, values: Json) => {
+      const given = withoutKeys(values, current.writeOnly);
+      const again = (message: string, field?: string) =>
+        show({ flow: current, step: "form", busy: false, error: { message, ...(field ? { field } : {}) }, values: given });
+      // It runs unawaited, so a throw would leave the form busy for good:
+      // any throw is logged and shows the form again.
+      try {
+        const next = await prepare(runtime, current.ref, isObject(given) ? given : undefined);
+        // Cancelled or unmounted meanwhile: the late answer changes nothing.
+        if (flow.current !== current) return;
+        if (next.type !== "prepared") {
+          if (next.status === 401) {
+            finish(current, next);
+            window.location.assign("/login");
+          } else again(next.message, next.field);
+          return;
+        }
+        if (!sameAction(current.prepared, next)) {
+          finish(current, CHANGED);
+          runtime.refresh();
+          return;
+        }
+        const fresh = flowOf(current.ref, next, forms, current.resolve);
+        fresh.state.shown = true;
+        flow.current = fresh;
+        show({ flow: fresh, step: "confirm", busy: false, error: null, values }, true);
+      } catch (error) {
+        console.error("[gui] prepare with the form's values failed", error);
+        if (flow.current === current) again(UNREADABLE.message);
       }
     },
     [runtime, finish, show, forms],
@@ -554,6 +619,9 @@ export function ActionHost({
     const activated = hasUserActivation();
     if (copy === undefined) {
       show({ ...step.current!, error: { message: "The form's values could not be read." } });
+    } else if (needsStep(level, activated) && current.prepared.prepareWithValues === true) {
+      show({ ...step.current!, busy: true, error: null });
+      void prepareWithForm(current, copy);
     } else if (needsStep(level, activated)) {
       show({ flow: current, step: "confirm", busy: false, error: null, values: copy });
     } else {

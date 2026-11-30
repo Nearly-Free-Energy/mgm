@@ -121,6 +121,81 @@ describe("MeteringCapability", () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 
+  describe("a failed organization lookup", () => {
+    const unreadable = async () => {
+      throw new Error("canceling statement due to statement timeout");
+    };
+    let log: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      log = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => log.mockRestore());
+
+    it("answers 503, not a scope mismatch, for a microgrid, and does not touch the provider", async () => {
+      const { capability, registry } = setup({ getMicrogridOrganization: unreadable });
+      const resolve = vi.spyOn(registry, "resolve");
+      const result = await capability.getConsumption({
+        microgrid_id: MG_ID,
+        start_date: "2026-09-01",
+        end_date: "2026-09-30",
+      });
+      expect(result).toEqual({
+        ok: false,
+        status: 503,
+        code: "metering_microgrid_unavailable",
+        message: "This microgrid could not be looked up. Try again shortly.",
+      });
+      expect(resolve).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).not.toContain("statement timeout");
+      expect(log).toHaveBeenCalledWith(
+        "MGM microgrid organization could not be read",
+        expect.objectContaining({ message: expect.stringContaining("statement timeout") })
+      );
+    });
+
+    it("answers 503, not a scope mismatch, for a tenant's assignment history", async () => {
+      const getAssignmentLinks = vi.fn(async () => []);
+      const { capability } = setup({ getTenantOrganization: unreadable, getAssignmentLinks });
+      const result = await capability.getAssignmentHistory(HH_ID);
+      expect(result).toMatchObject({ ok: false, status: 503, code: "metering_tenant_unavailable" });
+      expect(getAssignmentLinks).not.toHaveBeenCalled();
+    });
+
+    it("answers 503, not a scope mismatch, for an opening register, and writes nothing", async () => {
+      const insertMeterReading = vi.fn(async () => ({ id: "reading-1", error: null }));
+      const { capability } = setup({ getDeviceOrganization: unreadable, insertMeterReading });
+      const result = await capability.recordOpeningRegister({
+        deviceId: DEV_ID,
+        readingKwh: 10,
+        readAt: "2026-09-01T00:00:00Z",
+      });
+      expect(result).toMatchObject({ ok: false, status: 503, code: "metering_device_unavailable" });
+      expect(insertMeterReading).not.toHaveBeenCalled();
+    });
+
+    it("still answers 403 for a microgrid, tenant or device that is not there", async () => {
+      const { capability } = setup({
+        getMicrogridOrganization: async () => null,
+        getTenantOrganization: async () => null,
+        getDeviceOrganization: async () => null,
+      });
+      const consumption = await capability.getConsumption({
+        microgrid_id: MG_ID,
+        start_date: "2026-09-01",
+        end_date: "2026-09-30",
+      });
+      const history = await capability.getAssignmentHistory(HH_ID);
+      const opening = await capability.recordOpeningRegister({
+        deviceId: DEV_ID,
+        readingKwh: 10,
+        readAt: "2026-09-01T00:00:00Z",
+      });
+      for (const result of [consumption, history, opening]) {
+        expect(result).toMatchObject({ ok: false, status: 403, code: "metering_scope_mismatch" });
+      }
+    });
+  });
+
   it("fails closed when the metering plugin is disabled", async () => {
     const { capability } = setup({ isPluginEnabled: async () => false });
     const result = await capability.getConsumption({

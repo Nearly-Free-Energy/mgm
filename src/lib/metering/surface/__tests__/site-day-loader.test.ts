@@ -388,6 +388,7 @@ describe("every code getSiteDay can answer", () => {
     metering_invalid_microgrid: [400, { refusal: "notFound" }],
     metering_scope_mismatch: [403, { refusal: "forbidden" }],
     metering_gate_unavailable: [503, { refusal: "unavailable" }],
+    metering_microgrid_unavailable: [503, { refusal: "unavailable" }],
     metering_disabled: [409, { refusal: "disabled" }],
     metering_timezone_unavailable: [503, { problem: "zone_unavailable" }],
     metering_invalid_date: [422, { problem: "date_out_of_range" }],

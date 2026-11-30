@@ -502,7 +502,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     description: [
       `The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes \`${TENANT_UNIT_PARAM}=<tenant id>\` in that path's query when the person rents several units.`,
       ORG_HINT,
-      `${FOR_AN_ASSISTANT} It must name the organization with \`org\`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (\`assistant_not_listed\` otherwise), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in \`withheld\`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (\`assistant_reference_refused\`).`,
+      `${FOR_AN_ASSISTANT} It must name the organization with \`org\`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is \`gui_not_found\`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in \`withheld\`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (\`assistant_reference_refused\`).`,
     ].join("\n\n"),
     query: [
       { name: "href", required: true, description: "The page's path on this site, with its own query.", schema: { type: "string" } },
@@ -518,7 +518,6 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       description: "The view's model: ViewModel, or AssistantView for an assistant's client.",
     },
     codes: [
-      "assistant_not_listed",
       "assistant_output_too_large",
       "assistant_reference_refused",
       "gui_bad_request",

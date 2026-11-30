@@ -314,6 +314,25 @@ read a stored credential, or to send data to another origin.
      again. The codes are declared per action, not inferred from the
      status: the plugin gate's own 409 must never prepare again. The route
      stays the authority and checks the confirmation again on every write.
+   - An action may declare `prepareWithValues` when its confirmation
+     depends on what the person enters: the usage typed readings come to,
+     and whether it is far above usual, for `billing.bill-from-readings`
+     (#287). Registration refuses it without `prepare` or at level none.
+     The first prepare, before the form, gets no values. Once the form is
+     submitted, the host keeps it on screen, busy, and prepares the same
+     ref again with the form's values, less secrets, and shows that
+     answer's step as a new flow; the values it sends are the ones
+     submitted. The same rule as above decides what may be swapped in: the
+     same action at no weaker level. A refusal shows the form again with
+     its message, and anything else ends the action and refreshes the view.
+     Such an action never gets the one-step footer, and after a
+     `prepareAgainOn` 409 the host goes straight to the new step with the
+     values sent rather than back to the form. An acknowledgement the step
+     asks for is checked again by the route, which refuses its absence
+     with one of the action's `prepareAgainOn` codes, so a client that
+     skips the second prepare is still asked. The catalog says which
+     actions do this (`prepareWithValues`), so a client other than an
+     interface prepares them with the body it will send.
 
 11. **What a repeat does.** Each action declares `repeat` (RFC #259 § 3),
    so a client that lost an answer knows whether it may send the write

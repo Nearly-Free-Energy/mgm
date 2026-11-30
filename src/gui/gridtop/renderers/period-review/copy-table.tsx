@@ -19,18 +19,20 @@
  * first figure leave it; C, Enter or Space copies and, once the copy has
  * succeeded, moves to the next figure; A goes to the cursor row's
  * disclosure; Escape leaves the box, after which Tab goes to the cursor
- * row's link. Entering the box, each move and each copy is announced.
+ * row's link. Each copy is announced.
  *
  * For screen readers the box is a read-only grid (decided on #287, from
  * #212): role="grid" names it as a grid, its rows are rows, the tenant is
  * each row's header and every other cell a gridcell, and the table under it
- * is presentation only. Focus stays on the box and the polite announcements
- * say where the cursor is. That has not been tried with NVDA or JAWS, and
- * NVDA may stay in browse mode on a focused read-only grid with no focused
- * cell, keeping the arrow keys and C for itself, as it did with the region
- * this replaced. If it does, the fallback is an id on each copy cell and
- * aria-activedescendant on the box pointing at the cursor's gridcell, with
- * the move announcements dropped, since the active cell is then read out.
+ * is presentation only. Focus stays on the box, and aria-activedescendant
+ * points at the cursor's gridcell, by an id on each copy cell, so a screen
+ * reader reads the cell, with its row and column headers, on entering the
+ * box and on each move; moves are therefore not announced. A focused
+ * read-only grid with no active cell can leave NVDA in browse mode, keeping
+ * the arrow keys and C for itself, as it did with the region this replaced;
+ * an active cell is what moves it into focus mode. This was chosen without
+ * a screen-reader check (#287): if NVDA or JAWS reads the cell twice, or
+ * not at all, revisit it with them.
  * Below 600 px a list of cards (./cards.tsx) takes the grid's place; their
  * figures are buttons, so no grid keys are needed there.
  */
@@ -66,6 +68,9 @@ export function CopyTable(props: {
   const { columns, rows } = model.body;
   const region = useRef<HTMLDivElement>(null);
   const keysId = useId();
+  const cellsId = useId();
+  /** The id of a copy cell, which the box names as its active descendant. */
+  const cellId = (p: At) => `${cellsId}-${p.r}-${p.c}`;
   // Set from a press on a figure until its click: the press focuses the box
   // before the click, and that focus announces the copy, not the cursor, and
   // scrolls nothing, so the figure stays under the pointer for the click.
@@ -82,7 +87,6 @@ export function CopyTable(props: {
     [figures],
   );
   const indexOf = (p: At) => order.findIndex((o) => o.r === p.r && o.c === p.c);
-  const describe = (p: At) => `${label(p.c)}, ${tenantOf(rows[p.r], tenantKey)}, ${rows[p.r].cells[figures.columns[p.c]]?.text ?? ""}`;
   // The cursor, kept on a figure after a refresh changes the rows.
   const current = at && figure(at) !== null ? at : (order[0] ?? null);
   const controls = rows.some((row) => row.actions.length + (row.links?.length ?? 0) > 0);
@@ -105,10 +109,9 @@ export function CopyTable(props: {
     }
   });
 
+  // The active cell is read out (aria-activedescendant), so a move says nothing itself.
   const move = (to: At | undefined) => {
-    if (!to) return;
-    setAt(to);
-    announce(describe(to));
+    if (to) setAt(to);
   };
   const copyAt = async (p: At, after?: string): Promise<boolean> => {
     const value = figure(p);
@@ -175,7 +178,8 @@ export function CopyTable(props: {
         handled();
         const next = order[i + 1];
         const from = current;
-        void copyAt(from, next ? `Next: ${describe(next)}` : END_OF_TABLE).then((ok) => {
+        // The next cell is read out as it becomes the active one; only the end is said.
+        void copyAt(from, next ? undefined : END_OF_TABLE).then((ok) => {
           // A failed copy leaves the cursor on its figure, to be tried again;
           // so does a cursor the person has moved since.
           if (ok && next) setAt((now) => (now && (now.r !== from.r || now.c !== from.c) ? now : next));
@@ -209,13 +213,13 @@ export function CopyTable(props: {
       aria-label={`Bills, ${model.title}, ${n} ${n === 1 ? "tenant" : "tenants"}`}
       aria-readonly="true"
       aria-describedby={keysId}
+      aria-activedescendant={current ? cellId(current) : undefined}
       onKeyDown={onKeyDown}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
         setFocused(true);
+        // The active cell, read out on entering, says where the cursor is.
         setAt((prev) => (prev && figure(prev) !== null ? prev : (order[0] ?? null)));
-        // Say where the cursor is, which on coming back may be mid-table.
-        if (current && !clicking.current) announce(describe(current));
       }}
       onBlur={(event) => {
         if (event.target !== event.currentTarget) return;
@@ -267,6 +271,7 @@ export function CopyTable(props: {
                   <td
                     key={col.key}
                     role="gridcell"
+                    id={cellId(p)}
                     data-copy=""
                     data-r={r}
                     data-c={p.c}

@@ -109,7 +109,9 @@ export const WITHHELD_EMBED = { type: "values", values: [{ t: "text", text: "Wit
 /**
  * A view `admit` refuses (dispatchView's `o.admit`): one an assistant may not
  * read, because it is not both marked `agent: "read"` and on the code-owned
- * list (src/lib/gui/assistant-reads.ts).
+ * list (src/lib/gui/assistant-reads.ts). Only an assistant in the person's
+ * own session gets it; an agent client gets NOT_FOUND for such a view, as
+ * for a path that names none (dispatchView, readForAssistant).
  */
 export const NOT_LISTED = fail(403, "assistant_not_listed", "This view is not one an assistant may read.");
 
@@ -450,18 +452,21 @@ export async function dispatchView(
   if (!match) return NOT_FOUND;
   const { view } = match;
   const def = view.def;
-  if (o.admit && !o.admit(def.id)) return NOT_LISTED;
   // An agent client (RFC #259 § 2) reads a view only through the assistant
   // read interface (./assistant-read.ts, which passes `admit`), and only an
-  // organization's view marked agent: "read" (ADR-007 decision 4); every
-  // other view is a page that does not exist, before any read. So no path
+  // organization's view `admit` lets through and marked agent: "read"
+  // (ADR-007 decision 4); every other view is a page that does not exist,
+  // before any read, so it cannot tell a view it may not read from a path
+  // that names none (an assistant in the person's own session gets
+  // NOT_LISTED for one `admit` refuses, below). So no path
   // serves it a view without the interface's withholding, links and
   // reference checks (ADR-007 decision 7). A tenant view cannot carry the
   // mark (TenantViewDef's agent?: never; tenant agent clients are #259
   // D2's), and an installation view has no organization whose assistant
   // gate could be asked.
   const agent = isAgentCaller(ctx);
-  if (agent && (!o.admit || def.agent !== "read" || def.scope === "installation")) return NOT_FOUND;
+  if (agent && (!o.admit || !o.admit(def.id) || def.agent !== "read" || def.scope === "installation")) return NOT_FOUND;
+  if (o.admit && !o.admit(def.id)) return NOT_LISTED;
   if (def.scope === "tenant") return dispatchTenantView(ctx, view, def, parsed.search, depth);
   // Every other view is staff's: about an organization, or the whole
   // installation. A person with only tenant rows (RFC mgm#197) gets the

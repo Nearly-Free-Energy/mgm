@@ -289,6 +289,9 @@ describe("parseContribution", () => {
     ["a prepareAgainOn code listed twice", (c) => (c.actions[2].prepareAgainOn = ["billing_changed", "billing_changed"]), ["actions", 2, "prepareAgainOn"], "a code is listed twice"],
     ["a prepareAgainOn code that is not lower-case", (c) => (c.actions[2].prepareAgainOn = ["Billing-Changed"]), ["actions", 2, "prepareAgainOn", 0], "Expected a lower-case code"],
     ["an empty prepareAgainOn", (c) => (c.actions[2].prepareAgainOn = []), ["actions", 2, "prepareAgainOn"]],
+    ["prepareWithValues without prepare", (c) => (c.actions[0].prepareWithValues = true), ["actions", 0, "prepareWithValues"], "an action that prepares with the form's values needs prepare"],
+    ["prepareWithValues at level none", (c) => Object.assign(c.actions[0], { confirm: "none", prepare: fn, prepareWithValues: true }), ["actions", 0, "prepareWithValues"], "an action that prepares with the form's values needs a confirmation step"],
+    ["prepareWithValues that is not true", (c) => (c.actions[2].prepareWithValues = false), ["actions", 2, "prepareWithValues"]],
     ["more than eight prepareAgainOn codes", (c) => (c.actions[2].prepareAgainOn = Array.from({ length: 9 }, (_, i) => `billing_changed_${i}`)), ["actions", 2, "prepareAgainOn"]],
     // Segments and kinds
     ["a segment without a param", (c) => (c.views[0].params = {}), ["views", 0, "params"], 'params has no kind for the segment "id"'],

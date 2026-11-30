@@ -93,7 +93,7 @@ export function contextFor(
   return made.ctx;
 }
 
-type TableResult = { data: unknown; error?: { message: string } | null };
+type TableResult = { data: unknown; error?: { message: string } | null; count?: number | null };
 
 /**
  * A client whose from(table) answers `results[table]` whatever the filters,
@@ -116,7 +116,7 @@ export function tableClient(
     from(table: string) {
       const ops: [string, unknown[]][] = [];
       calls.push({ table, ops });
-      const result = { data: results[table]?.data ?? null, error: results[table]?.error ?? null };
+      const result = { data: results[table]?.data ?? null, error: results[table]?.error ?? null, count: results[table]?.count ?? null };
       const chain: Record<string, unknown> = {
         maybeSingle: async () => (ops.push(["maybeSingle", []]), { data: Array.isArray(result.data) ? (result.data[0] ?? null) : result.data, error: result.error }),
         then: (resolve: (r: typeof result) => unknown, reject: (e: unknown) => unknown) =>

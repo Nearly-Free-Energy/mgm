@@ -113,6 +113,7 @@ its composer does not:
 |---|---|---|
 | `composeCommunityManagement`, `composeMetering` | yes (`authorizeOrganization`) | yes: `409`, or `503` when plugin state cannot be read |
 | `composeBilling` | yes | yes: `409`, or `503` when plugin state cannot be read |
+| `composeOperations` | yes | yes, reads included: `409 operations_disabled`, or `503` when plugin state cannot be read |
 | `composePayments` | yes | new checkouts only, in the Payments capability (see "Payments" below) |
 | `composePaymentsPublic` | no — no user session; see below | new checkouts only, in the Payments capability |
 | `composeBillingReview` | no | no |
@@ -126,7 +127,8 @@ The composers that refuse a disabled plugin check access first, so a caller
 without it gets `401`/`403` and learns nothing about the plugin. A code's
 prefix is the plugin's name with hyphens as underscores (`codePrefix` in
 `gate.ts`): `community_management_…`, `tenant_app_…`.
-`composeCommunityManagement`, `composeMetering` and `composeBilling` then
+`composeCommunityManagement`, `composeMetering`, `composeBilling` and
+`composeOperations` then
 read plugin state with `isPluginEnabledForOrg`, the read the gate makes,
 and refuse with the gate's codes and copy before opening any scope:
 `409 <plugin>_disabled` while the plugin is off, `503 <plugin>_gate_unavailable`
@@ -140,7 +142,9 @@ The plugin can be turned off between composition and a write, so the
 capabilities behind those composers read its state again before they
 act: `requirePlugin` in `src/lib/billing/capability.ts` before each billing
 write, `requirePlugin` in `src/lib/metering/capability.ts` before each
-metering write or provider call, and `requireCommunityPlugin` in
+metering write or provider call, `requirePlugin` in
+`src/lib/operations/capability.ts` before each investigation write (create,
+capture, result, cancel; its reads ask nothing), and `requireCommunityPlugin` in
 `src/lib/community-management/operations/shared.ts` before each community
 write. They read through their Supabase repository, which also uses
 `isPluginEnabledForOrg` and rejects when the state cannot be read, and refuse
@@ -153,6 +157,44 @@ acts; the tables are kept by hand, so a new gated method is covered only once
 it has a row there. `compose-fail-closed.test.ts` also writes through each
 composed capability with the plugin turned off after composition, or its
 state unreadable at the re-check, and compares the refusal with the gate's.
+
+**Investigations.** `composeOperations({ supabase, organizationId })` composes
+the operations capability (`src/lib/operations/`, #133 A2-11, ADR-007
+decisions 2 and 3) for a signed-in member of the organization's staff. It runs
+`authorizeOrganization` first, so a tenant-only account, another
+organization's manager and a missing session are refused before the plugin is
+asked, reads the gate's state with `isPluginEnabledForOrg` (`409
+operations_disabled`, or `503 operations_gate_unavailable` when it cannot be
+read, never a 409 for an unreadable state) and opens one scope in which it
+loads `MeteringPlugin` and then `OperationsPlugin`, whatever the organization's
+metering state: the capability's capture step reads a site day through
+metering's `captureSiteDay`, whose refusal while metering is off is stored as
+evidence, not a refusal to compose (docs/investigation-cases.md, C14). The
+plugin calls `requireOrganizationAudience` first and provides
+`operationsScope` and `operations`, both in `REQUEST_SERVICES`. Nothing outlives
+the request: an investigation lives in the database, each step reads it again
+and writes only through `fn_operation_create`, `fn_operation_capture`,
+`fn_operation_result` and `fn_operation_transition` with the caller's own
+client, and a second composer on the same operation (a second tab, or a process
+after a restart) meets the functions' lock and gets their typed refusal.
+`src/lib/operations/__tests__/operations.db.test.ts` runs both exits against a
+database. The composer refuses while the plugin is off, reads included; stored
+investigations stay readable in the database (evidence § 10), and a reader that
+must work with the plugin off needs a composer that does not ask the gate.
+
+The deterministic investigator (`investigate` in
+`src/lib/operations/investigator/`, #133 A2-12) is not part of the composer:
+it is a pure function from the stored evidence records of one investigation to
+a `site-day-result/1` document (`src/lib/operations/site-day-result.ts`), with
+no clock, database, model or request in it, so whatever runs a step passes it
+the records `getInvestigation` returns and sends the result through
+`writeResult`. It parses each snapshot itself and throws
+`InvalidEvidenceError` for a record that is not a stored snapshot (one that
+`getInvestigation` returns as `snapshot: null`) and for no records at all, so
+the step fails the investigation rather than send a result. `cases.db.test.ts` does that for every case in
+`docs/investigation-cases.md`. The result schema's closed lists are the
+database function's, and `site-day-result-sql.test.ts` reads them out of the
+migration to keep them so.
 
 **The tenant app.** `composeTenantApp({ supabase, tenantId })` composes the
 tenant app for a signed-in tenant's request about one unit they rent (RFC
@@ -389,8 +431,11 @@ token reaches the database as `mgm_agent` (`20261126160000`, CLAUDE.md):
 the person's role rows and the ids and names of their organizations, which
 every agent step reads before it asks the assistant's gate, and, since
 `20261129100000`, the ids, names and parent ids of their communities,
-microgrids and edges, which the agent listing reads. Other columns of those
-tables stay closed. A view's loader or a watcher reads under the role only
+microgrids and edges in the organizations where the assistant plugin is
+on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
+each of the three tables asks the plugin for the row's organization, so a
+direct database read with the token finds no place where it is off. Other
+columns of those tables stay closed. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
 test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
@@ -847,7 +892,10 @@ a view or watcher another way, revisit this.
 - A view is read by its page href through `dispatchView`, only when it is
   marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`
   and about an organization (no `scope`, or `scope: "organization"`).
-  Anything else is refused as `assistant_not_listed` before its loader runs.
+  Anything else is refused before its loader runs: as `assistant_not_listed`
+  in the person's own session, and for an agent client as `gui_not_found`,
+  the answer a path that names no view gets, so asking does not tell it
+  which paths name a view it may not read.
   `dispatchView`'s optional `admit` refuses it again, and turns a feed's
   embed of such a view into a fixed "Withheld from the assistant" value
   without loading it. Left out, `admit` admits every view, so pages are

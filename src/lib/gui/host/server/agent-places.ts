@@ -19,14 +19,21 @@ import "server-only";
  * It carries no email, no user id and no signal, and no other column of
  * these tables. Every read runs on the agent's own client, as the database
  * role mgm_agent, which migration 20261129100000 grants exactly the columns
- * read here; row-level security limits the rows to the person's own. The
+ * read here; row-level security limits the rows to the person's own, and
+ * its RESTRICTIVE policies TO mgm_agent to the organizations where the
+ * assistant plugin is on, as the filter below does. The
  * rows are also grouped by the parents read here, so a row whose parent is
  * not listed is dropped. If a column is added to a read, grant it in a new
  * migration first, after deciding it is inside ADR-007 decision 6.
  *
  * At most MAX_AGENT_PLACES rows of each kind are read across the
- * organizations listed; when a kind reaches it, every organization says
- * `truncated: true`, since the listing cannot tell which lost rows.
+ * organizations listed. Each read also asks for its exact count, and when a
+ * kind has more rows than were read, every organization says
+ * `truncated: true`, since the listing cannot tell which lost rows. The
+ * count is what tells: the database API returns at most its own row cap
+ * (`max_rows` in supabase/config.toml, and the hosted project's setting),
+ * which may be lower than the limit asked for, so the number of rows
+ * returned cannot show a cut on its own.
  */
 import { rolesIncludeStaff } from "@/lib/auth/access";
 import type { Id } from "../../contract";
@@ -108,39 +115,44 @@ async function readable(ctx: HostContext, snapshot: SurfaceSnapshot, org: string
 async function readPlaces(ctx: HostContext, orgs: readonly string[]) {
   const supabase = await ctx.newClient();
   const [communities, microgrids, edges] = await Promise.all([
-    supabase.from("communities").select("id, name, org_id").in("org_id", orgs).order("name").limit(MAX_AGENT_PLACES + 1),
+    supabase.from("communities").select("id, name, org_id", { count: "exact" }).in("org_id", orgs).order("name").limit(MAX_AGENT_PLACES),
     supabase
       .from("microgrids")
-      .select("id, name, community_id, communities!inner(org_id)")
+      .select("id, name, community_id, communities!inner(org_id)", { count: "exact" })
       .in("communities.org_id", orgs)
       .order("name")
-      .limit(MAX_AGENT_PLACES + 1),
+      .limit(MAX_AGENT_PLACES),
     supabase
       .from("edges")
-      .select("id, name, microgrid_id, microgrids!inner(community_id, communities!inner(org_id))")
+      .select("id, name, microgrid_id, microgrids!inner(community_id, communities!inner(org_id))", { count: "exact" })
       .in("microgrids.communities.org_id", orgs)
       .order("name")
-      .limit(MAX_AGENT_PLACES + 1),
+      .limit(MAX_AGENT_PLACES),
   ]);
   if (communities.error || microgrids.error || edges.error) throw new Error("GUI host: places could not be read");
-  const rows = (r: { data: unknown }) => (Array.isArray(r.data) ? (r.data as Record<string, unknown>[]) : []);
+  const rows = (r: { data: unknown }) => (Array.isArray(r.data) ? (r.data as Record<string, unknown>[]).slice(0, MAX_AGENT_PLACES) : []);
   const [c, m, e] = [rows(communities), rows(microgrids), rows(edges)];
-  const truncated = c.length > MAX_AGENT_PLACES || m.length > MAX_AGENT_PLACES || e.length > MAX_AGENT_PLACES;
+  // A read is cut when the database holds more rows than came back, whether
+  // our limit or the API's row cap cut it; with no count, a full page is
+  // taken as cut rather than as complete.
+  const cut = (read: { data: unknown; count: number | null }, kept: unknown[]) =>
+    typeof read.count === "number" ? read.count > kept.length : Array.isArray(read.data) && read.data.length >= MAX_AGENT_PLACES;
+  const truncated = cut(communities, c) || cut(microgrids, m) || cut(edges, e);
 
   const edgesOf = new Map<string, Place[]>();
-  for (const row of e.slice(0, MAX_AGENT_PLACES)) {
+  for (const row of e) {
     const [id, name, parent] = [asString(row.id), asString(row.name), asString(row.microgrid_id)];
     if (id && name !== null && parent) edgesOf.set(parent, [...(edgesOf.get(parent) ?? []), { id, name }]);
   }
   const microgridsOf = new Map<string, (Place & { edges: Place[] })[]>();
-  for (const row of m.slice(0, MAX_AGENT_PLACES)) {
+  for (const row of m) {
     const [id, name, parent] = [asString(row.id), asString(row.name), asString(row.community_id)];
     if (id && name !== null && parent) {
       microgridsOf.set(parent, [...(microgridsOf.get(parent) ?? []), { id, name, edges: edgesOf.get(id) ?? [] }]);
     }
   }
   const communitiesOf = new Map<string, AgentPlaces["organizations"][number]["communities"]>();
-  for (const row of c.slice(0, MAX_AGENT_PLACES)) {
+  for (const row of c) {
     const [id, name, parent] = [asString(row.id), asString(row.name), asString(row.org_id)];
     if (id && name !== null && parent) {
       communitiesOf.set(parent, [...(communitiesOf.get(parent) ?? []), { id, name, microgrids: microgridsOf.get(id) ?? [] }]);

@@ -191,4 +191,29 @@ describe("agentPlaces", () => {
     expect(out.value.organizations.every((o) => o.truncated)).toBe(true);
     expect(out.value.organizations[0].communities[0].microgrids[0].edges).toHaveLength(MAX_AGENT_PLACES);
   });
+
+  // The database API returns at most its own row cap (max_rows), which can be
+  // lower than the limit asked for: the exact count tells the cut apart.
+  it("says truncated when the count is larger than the rows the database API returned", async () => {
+    tables.communities = { ...tables.communities, count: 1500 };
+    const out = await agentPlaces(agent());
+    if (!out.ok) throw new Error("refused");
+    expect(out.value.organizations.every((o) => o.truncated)).toBe(true);
+  });
+
+  it("is not truncated when every kind's count matches its rows, and asks for each count", async () => {
+    tables.communities = { ...tables.communities, count: 2 };
+    tables.microgrids = { ...tables.microgrids, count: 2 };
+    tables.edges = { ...tables.edges, count: 2 };
+    const fake = tableClient(tables);
+    const ctx = contextFor(roles, vi.fn(async () => fake.client), AGENT_CALLER);
+    const out = await agentPlaces(ctx);
+    if (!out.ok) throw new Error("refused");
+    expect(out.value.organizations.every((o) => !o.truncated)).toBe(true);
+    for (const table of ["communities", "microgrids", "edges"]) {
+      const ops = fake.calls.find((c) => c.table === table)!.ops;
+      expect(ops.find(([op]) => op === "select")![1][1], table).toEqual({ count: "exact" });
+      expect(ops.find(([op]) => op === "limit")![1][0], table).toBe(MAX_AGENT_PLACES);
+    }
+  });
 });

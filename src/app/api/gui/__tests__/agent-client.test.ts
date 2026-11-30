@@ -130,10 +130,14 @@ describe("the GUI host's routes and an agent client", () => {
     expect(surfaceSnapshot).not.toHaveBeenCalled();
   });
 
-  it("lets it into the view route, which refuses a view not listed for an assistant without loading it", async () => {
+  it("lets it into the view route, which answers a view not listed for an assistant as a path that names no view, without loading it", async () => {
     const res = await view(at(`/api/gui/view?href=${encodeURIComponent(`/billing?org=${ORG}`)}&org=${ORG}`));
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ code: "assistant_not_listed" });
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body).toMatchObject({ code: "gui_not_found" });
+    const nowhere = await view(at(`/api/gui/view?href=${encodeURIComponent(`/nowhere?org=${ORG}`)}&org=${ORG}`));
+    expect(nowhere.status).toBe(404);
+    expect(await nowhere.json()).toEqual(body);
     expect(unmarked.def.load).not.toHaveBeenCalled();
   });
 

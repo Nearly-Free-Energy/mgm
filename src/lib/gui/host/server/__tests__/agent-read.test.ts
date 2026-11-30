@@ -137,15 +137,19 @@ describe("agentView", () => {
   it.each([
     ["listed without agentClient", () => list(viewEntry("metering.day", { agentClient: false }))],
     ["not listed", () => list()],
-  ])("refuses a marked view %s, without loading it", async (_label, setup) => {
+  ])("answers a marked view %s as a path that names no view, without loading it", async (_label, setup) => {
     setup();
-    expect(await read()).toMatchObject({ ok: false, status: 403, code: "assistant_not_listed" });
+    const nowhere = await agentView(agent(), `/nowhere?org=${ORG_A}`, ORG_A);
+    expect(nowhere).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(await read()).toEqual(nowhere);
     expect(loadOf(day)).not.toHaveBeenCalled();
   });
 
-  it("refuses an unmarked view, without loading it", async () => {
+  it("answers an unmarked view as a path that names no view, without loading it", async () => {
     list(viewEntry("metering.savings"));
-    expect(await agentView(agent(), `/billing?org=${ORG_A}`, ORG_A)).toMatchObject({ ok: false, status: 403, code: "assistant_not_listed" });
+    const nowhere = await agentView(agent(), `/nowhere?org=${ORG_A}`, ORG_A);
+    expect(await agentView(agent(), `/billing?org=${ORG_A}`, ORG_A)).toEqual(nowhere);
+    expect(nowhere).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
     expect(loadOf(savings)).not.toHaveBeenCalled();
   });
 

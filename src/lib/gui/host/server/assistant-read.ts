@@ -8,7 +8,10 @@ import "server-only";
  * - A view is served through dispatchView (./view.ts), only when it is
  *   marked `agent: "read"`, on the code-owned list
  *   (src/lib/gui/assistant-reads.ts) as a view, and about an organization.
- *   Any other is refused as `assistant_not_listed` before its loader runs.
+ *   Any other is refused before its loader runs: as `assistant_not_listed`
+ *   for an assistant in the person's own session, and as a page that does
+ *   not exist (`gui_not_found`) for an agent client, which so cannot tell a
+ *   view it may not read from a path that names no view.
  *   A feed's embed of a view that is not is withheld unloaded (dispatchView's
  *   `admit`); so is every view attached to it, listed in `withheld` from the
  *   surface whatever its plugin state, so the answer does not tell another
@@ -536,8 +539,10 @@ export async function readForAssistant(
   if (!match) return NOT_FOUND;
   const readable = new Set(snapshot.views.filter((v) => readableView(ctx, v)).map((v) => v.def.id));
   // Checked before dispatch, so an unlisted view's loader never runs;
-  // dispatchView's admit refuses it again.
-  if (!readable.has(match.view.def.id)) return NOT_LISTED;
+  // dispatchView's admit refuses it again. An agent client gets the answer
+  // a path that names no view gets, so it cannot learn by asking which
+  // paths name a view it may not read.
+  if (!readable.has(match.view.def.id)) return ctx.caller.kind === "agent" ? NOT_FOUND : NOT_LISTED;
   const out = await readView(ctx, snapshot, request.href, { within: org, depth: 0, admit: (id) => readable.has(id) });
   return out.ok ? bounded(out.value) : out;
 }
