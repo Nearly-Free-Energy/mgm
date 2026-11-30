@@ -236,7 +236,7 @@ class BuilderTest(unittest.TestCase):
              "loads a module through the function createRequire returns whose name"),
             ("namespace createRequire", 'import * as m from "node:module";\n'
                                         'const load = m.createRequire(import.meta.url);\nload(process.env.X);\n',
-             "loads a module through load(), a function from createRequire, whose name"),
+             "loads node:module whole; only its createRequire and isBuiltin may be imported"),
             ("module.require", 'module.require(process.env.X);\n',
              "loads a module through module.require() whose name"),
             ("require.resolve", 'require.resolve(process.env.X);\n',
@@ -250,17 +250,80 @@ class BuilderTest(unittest.TestCase):
                                       'again(process.env.X);\n',
              "hands on load, a function from createRequire"),
             ("process.dlopen", 'process.dlopen({ exports: {} }, "/tmp/addon.node");\n',
-             "uses process.dlopen, which loads a native module"),
+             "uses dlopen, which loads a native module"),
             ("process['dlopen']", 'process["dlopen"]({ exports: {} }, "/tmp/addon.node");\n',
-             "uses process.dlopen, which loads a native module"),
+             "uses dlopen, which loads a native module"),
             ("destructured dlopen", 'const { dlopen } = process;\ndlopen({ exports: {} }, "x");\n',
-             "uses process.dlopen, which loads a native module"),
+             "uses dlopen, which loads a native module"),
         ]
         for name, mgm, message in cases:
             with self.subTest(name):
                 shutil.rmtree(self.source, ignore_errors=True)
                 make_source(self.source, mgm=mgm)
                 self.assert_refused(message)
+
+    @needs_builder_tools
+    def test_refuses_code_that_could_load_a_module_where_the_build_cannot_see_it(self):
+        cr = 'import { createRequire } from "node:module";\n'
+        handed_on = "uses createRequire other than by calling it"
+        cases = [
+            ("createRequire bound to a name", cr + 'const f = createRequire;\nf(import.meta.url)(process.env.X);\n',
+             handed_on),
+            ("literal through createRequire bound to a name",
+             cr + 'const f = createRequire;\nf(import.meta.url)("left-pad");\n', handed_on),
+            ("createRequire.call", cr + 'createRequire.call(null, import.meta.url)(process.env.X);\n', handed_on),
+            ("createRequire destructured", 'const { createRequire: cr } = await import("node:module");\n'
+                                           'cr(import.meta.url)(process.env.X);\n', handed_on),
+            ("createRequire exported", cr + "export { createRequire };\n", handed_on),
+            ("createRequire re-exported", 'export { createRequire as cr } from "node:module";\n',
+             "re-exports from node:module"),
+            ("node:module default", 'import M from "node:module";\nM._load(process.env.X);\n',
+             "loads node:module whole"),
+            ("node:module Module", 'import { Module } from "node:module";\nModule._load(process.env.X);\n',
+             "imports Module from node:module; only its createRequire and isBuiltin may be imported"),
+            ("node:module register", 'import { register } from "node:module";\n'
+                                     'register(process.env.X, import.meta.url);\n',
+             "imports register from node:module"),
+            ("dlopen from node:process", 'import { dlopen } from "node:process";\ndlopen({ exports: {} }, "x");\n',
+             "uses dlopen, which loads a native module"),
+            ("node:process default", 'import p from "node:process";\np.env.X;\n',
+             "loads node:process whole"),
+            ("process aliased", 'const p = process;\np.env.X;\n', "uses process other than through a property"),
+            ("process computed", 'process["dl" + "open"];\n', "uses process other than through a property"),
+            ("globalThis computed", 'globalThis["pro" + "cess"];\n', "uses globalThis other than through a property"),
+            ("getBuiltinModule", 'process.getBuiltinModule("process").env.X;\n', "uses getBuiltinModule"),
+            ("eval", 'eval("import(process.env.X)");\n', "uses eval, which runs code given as a string"),
+            ("Function", 'new Function("s", "return import(s)")(process.env.X);\n', "uses Function"),
+            ("a function's constructor", '(async () => {}).constructor("return import(process.env.X)");\n',
+             "uses .constructor"),
+            ("node:vm", 'import { runInThisContext } from "node:vm";\nrunInThisContext("1");\n',
+             "loads node:vm, which runs code this build cannot follow"),
+            ("node:worker_threads", 'import { Worker } from "node:worker_threads";\nnew Worker(process.env.X!);\n',
+             "loads node:worker_threads, which runs code this build cannot follow"),
+            ("path through createRequire made elsewhere",
+             cr + 'import { homedir } from "node:os";\nconst load = createRequire(homedir() + "/");\n'
+                  'load("../../../src/lib/shared.js");\n',
+             "made for a URL other than import.meta.url"),
+        ]
+        for name, mgm, message in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.source, ignore_errors=True)
+                make_source(self.source, mgm=mgm)
+                self.assert_refused(message)
+
+    @needs_builder_tools
+    def test_builds_the_allowed_uses_of_process_and_node_module(self):
+        mgm = MGM_TS.replace(
+            'import type { Answer }',
+            'import { isBuiltin } from "node:module";\n'
+            'import { argv } from "node:process";\n'
+            'const { env } = process;\n'
+            'if (typeof process !== "object" || !isBuiltin("fs") || !env || !argv) throw new Error("no");\n'
+            'import type { Answer }',
+        )
+        make_source(self.source, mgm=mgm)
+        result, _ = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @needs_builder_tools
     def test_refuses_a_package_named_literally_through_a_function_from_create_require(self):

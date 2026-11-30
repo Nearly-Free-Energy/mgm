@@ -31,8 +31,12 @@ It refuses, with exit code 4, a package that:
     package or a bare built-in name), which the archive does not carry, or
     a .node file, or loads one by a name that is not a string literal
     (import(), require(), module.require(), a function from createRequire,
-    or their resolve()), which this build cannot follow, or uses
-    process.dlopen;
+    or their resolve()), which this build cannot follow, or could load one
+    where the build cannot see it: createRequire or process handed on as a
+    value, node:module beyond its createRequire and isBuiltin, dlopen,
+    getBuiltinModule, eval, Function, .constructor, node:vm,
+    node:worker_threads, node:inspector or node:repl (cli_compile.mjs lists
+    the forms);
   - holds a native module: a .node file, a binding.gyp, a package.json with
     gypfile set, or an install script (preinstall, install, postinstall) in
     any package.json in the archive, since any of these builds or loads

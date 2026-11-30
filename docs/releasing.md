@@ -106,6 +106,19 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   package, and code that loads a module by a name that is not a string
   literal, which it cannot follow: through `import()`, `require()`,
   `module.require()`, a function from `createRequire`, or their `resolve()`.
+  It also refuses code that could load a module where it cannot see it:
+  `createRequire`, `process`, `globalThis` or `global` handed on as a value
+  or reached by a computed property; any member of `node:module` but
+  `createRequire` and `isBuiltin`, or the module imported whole;
+  `getBuiltinModule`; `eval`, `Function` and `.constructor`; and
+  `node:vm`, `node:worker_threads`, `node:inspector` and `node:repl`, which
+  run code given as a string or a file named at run time. A literal path
+  given to a function from `createRequire` is followed only when that
+  function was made for `import.meta.url`, since the path resolves against
+  the URL it was made for. Starting another program (`node:child_process`)
+  loads nothing into the command and is allowed. The check is there to keep
+  the archive complete, not to contain code written to get past it; review
+  does that.
   The archive's `package.json` carries only the fields the installed command
   needs (`STAGED_FIELDS` in `cli_archive.py`), so a `scripts` or
   `devDependencies` field stays behind.
@@ -113,7 +126,8 @@ RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
   bundle it: a lockfile for the package, its tree in the archive's
   `node_modules` with `bundleDependencies`, and its notices.
 - **No native module.** The build refuses a `.node` file, a `binding.gyp`, a
-  `gypfile`, a use of `process.dlopen`, and an install script (`preinstall`, `install`, `postinstall`)
+  `gypfile`, any use of the name `dlopen` (as `process.dlopen` or imported
+  from `node:process`), and an install script (`preinstall`, `install`, `postinstall`)
   anywhere in the archive, and a `.node` file or `binding.gyp` anywhere in
   `packages/mgm-cli` outside `node_modules`, shipped or not. So the archive
   installs on any platform with Node.js 24. A credential store added later

@@ -32,9 +32,12 @@
 // a regular file) or named in a case the file does not have, a module loaded
 // by a name that is not a string literal (through import(), require(),
 // module.require(), a function from createRequire, or their resolve()),
-// which would be neither followed nor checked, a use of process.dlopen, and
-// any syntax error. A module named literally through a function from
-// createRequire is followed and checked as an import is.
+// which would be neither followed nor checked, code that could load one where
+// this build cannot see it (moduleLoads below lists the forms: createRequire
+// or process handed on, node:module beyond createRequire and isBuiltin,
+// dlopen, eval, Function, node:vm, node:worker_threads), and any syntax
+// error. A module named literally through a function from createRequire made
+// for import.meta.url is followed and checked as an import is.
 // Exit codes: 0 the JSON was printed (whatever it holds), 2 usage error or
 // TypeScript could not be loaded.
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -78,26 +81,61 @@ const isFile = (file) => {
   }
 };
 
-// Where a compiled file loads a module by a call that ts.preProcessFile does
-// not follow: preProcessFile finds only a literal specifier in import(), in
-// a call of an identifier named `require`, and in import and export
+// Where a compiled file loads a module or runs code that ts.preProcessFile
+// does not follow: preProcessFile finds only a literal specifier in import(),
+// in a call of an identifier named `require`, and in import and export
 // declarations. Returns {problems: [{position, text}], specifiers: [string]}:
-// a problem for each such call whose module is not a string literal, for any
-// use of process.dlopen, and for a function from createRequire kept where
-// this walk cannot follow it; and the literal specifier of each load (and
+// a problem for each form below, and the literal specifier of each load (and
 // import()) it finds, which the caller checks as it checks an import.
 //
 // A loader is `require`, `module.require`, a call of createRequire's result
 // (`createRequire(u)(x)`), or an identifier bound to that result
-// (`const load = createRequire(u)`). createRequire is the name node:module
-// exports, any alias an import of node:module gives it, or a property of
-// that name on any object (`mod.createRequire`). `.resolve` on a loader, and
-// import.meta.resolve, only resolve, so a literal argument passes whatever it
-// names; a computed one is refused all the same. Scopes are not tracked: an
-// identifier bound to createRequire's result anywhere in the file is a loader
-// everywhere in it, which can only refuse more.
-const MODULE_SPECIFIERS = new Set(["node:module", "module"]);
+// (`const load = createRequire(u)`). A load whose module is not a string
+// literal is refused, and so is `.resolve(x)` on a loader, or
+// import.meta.resolve(x), with x not a string literal. A literal path given to
+// a function from createRequire is resolved against the URL createRequire was
+// given, so it is followed only when that URL is import.meta.url and refused
+// otherwise.
+//
+// What the walk follows has to stay where it can see it, so it refuses:
+// - createRequire (the name node:module exports, or the alias an import gives
+//   it) anywhere but an import of it or the callee of a call, and its result
+//   anywhere but a plain binding or a direct call, or a bound loader handed on
+//   as a value;
+// - node:module imported whole (default or namespace), re-exported, loaded by
+//   import() or a loader, or any member of it but createRequire and
+//   isBuiltin (its other members load modules too: _load, Module, register);
+// - node:process imported whole; process, globalThis or global used other
+//   than through a property named in the source (`process.env`,
+//   `process["env"]`, `const { env } = process`) or with typeof; the name
+//   dlopen anywhere, which loads a
+//   native module; and getBuiltinModule, which hands out node:module and
+//   node:process whole;
+// - eval, Function and any `.constructor` (a function's constructor compiles
+//   a string), and node:vm, node:worker_threads, node:inspector and
+//   node:repl, which run code given as a string or a file named at run time.
+// Starting another program (node:child_process) loads nothing into the
+// command, so it is not refused. Scopes are not tracked: a name is judged the
+// same everywhere in the file, which can only refuse more. This is a check
+// against loading a module the build did not follow, not a sandbox for code
+// written to get past it; review keeps that out.
+const MODULE_SPECIFIERS = new Set(["module"]);
+const MODULE_MEMBERS = new Set(["createRequire", "isBuiltin"]);
+const CODE_RUNNERS = new Set(["vm", "worker_threads", "inspector", "inspector/promises", "repl"]);
+const GLOBAL_OBJECTS = new Set(["process", "globalThis", "global"]);
+const REFUSED_NAMES = new Map([
+  ["dlopen", "uses dlopen, which loads a native module"],
+  ["getBuiltinModule", "uses getBuiltinModule, which hands out node:module and node:process whole"],
+  ["eval", "uses eval, which runs code given as a string"],
+  ["Function", "uses Function, which compiles code given as a string"],
+]);
+const bareName = (specifier) => (specifier.startsWith("node:") ? specifier.slice(5) : specifier);
 const unwrap = (node) => (ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node);
+const outer = (node) => (ts.isParenthesizedExpression(node.parent) ? outer(node.parent) : node);
+const isCallee = (node) => {
+  const self = outer(node);
+  return ts.isCallExpression(self.parent) && self.parent.expression === self;
+};
 const propertyName = (node) => {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
@@ -106,37 +144,74 @@ const propertyName = (node) => {
   return undefined;
 };
 const isNamed = (node, name) => ts.isIdentifier(node) && node.text === name;
+const isImportMeta = (node) => ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword;
+const isImportMetaUrl = (node) => {
+  const inner = node && unwrap(node);
+  return Boolean(inner) && ts.isPropertyAccessExpression(inner) && inner.name.text === "url" && isImportMeta(unwrap(inner.expression));
+};
+// An identifier that names something being declared or a property, rather
+// than reading a value: `x` in `const x`, `{ x: 1 }`, `a.x`, `import { x }`.
+const isDeclaredName = (node) => {
+  const parent = node.parent;
+  if (ts.isShorthandPropertyAssignment(parent)) return false;
+  return parent.name === node || parent.propertyName === node;
+};
+// `const { a, b: c } = x`, with no rest element and no computed name.
+const namesEachProperty = (pattern) => ts.isObjectBindingPattern(pattern) && pattern.elements.every((element) => {
+  const name = element.propertyName ?? element.name;
+  return !element.dotDotDotToken && (ts.isIdentifier(name) || ts.isStringLiteralLike(name));
+});
+// A specifier the walk refuses to see loaded, and why; undefined when it may be.
+const refusedSpecifier = (specifier) => {
+  const name = bareName(specifier);
+  if (CODE_RUNNERS.has(name)) return `loads ${specifier}, which runs code this build cannot follow`;
+  if (MODULE_SPECIFIERS.has(name)) return `loads ${specifier} whole; only its createRequire and isBuiltin may be imported, by name`;
+  if (name === "process") return `loads ${specifier} whole, which reaches dlopen; import its members by name`;
+  return undefined;
+};
 
 const moduleLoads = (text) => {
   const file = ts.createSourceFile("out.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const problems = [];
   const specifiers = [];
+  const seen = new Set();
+  const refuse = (node, problem) => {
+    const key = `${node.getStart()} ${problem}`;
+    if (!seen.has(key)) problems.push({ position: node.getStart(), text: problem });
+    seen.add(key);
+  };
   const createRequireNames = new Set(["createRequire"]);
   const loaders = new Set();
+  // Loaders bound, at least once, to createRequire given something other
+  // than import.meta.url.
+  const elsewhere = new Set();
 
-  const isCreateRequire = (callee) => {
-    const node = unwrap(callee);
-    return (ts.isIdentifier(node) && createRequireNames.has(node.text)) || propertyName(node) === "createRequire";
+  const isCreateRequireCall = (node) => {
+    if (!ts.isCallExpression(node)) return false;
+    const callee = unwrap(node.expression);
+    return ts.isIdentifier(callee) && createRequireNames.has(callee.text);
   };
-  const isCreateRequireCall = (node) => ts.isCallExpression(node) && isCreateRequire(node.expression);
-  // What a loader callee is, for the message; undefined when it is none.
-  const loaderName = (callee) => {
+  // What a loader callee is, for the message, and whether a path it is given
+  // resolves somewhere other than this file; undefined when it is no loader.
+  const loaderOf = (callee) => {
     const node = unwrap(callee);
-    if (isNamed(node, "require")) return "require()";
-    if (ts.isIdentifier(node) && loaders.has(node.text)) return `${node.text}(), a function from createRequire,`;
-    if (isCreateRequireCall(node)) return "the function createRequire returns";
-    if (propertyName(node) === "require" && isNamed(unwrap(node.expression), "module")) return "module.require()";
+    if (isNamed(node, "require")) return { name: "require()", elsewhere: false };
+    if (ts.isIdentifier(node) && loaders.has(node.text)) {
+      return { name: `${node.text}(), a function from createRequire,`, elsewhere: elsewhere.has(node.text) };
+    }
+    if (isCreateRequireCall(node)) {
+      return { name: "the function createRequire returns", elsewhere: !isImportMetaUrl(node.arguments[0]) };
+    }
+    if (propertyName(node) === "require" && isNamed(unwrap(node.expression), "module")) {
+      return { name: "module.require()", elsewhere: false };
+    }
     return undefined;
-  };
-  const isProcess = (node) => {
-    const inner = unwrap(node);
-    return isNamed(inner, "process") || propertyName(inner) === "process";
   };
 
   // First pass: the names createRequire goes by, and what its result is bound to.
   const bind = (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)
-        && MODULE_SPECIFIERS.has(node.moduleSpecifier.text)) {
+        && MODULE_SPECIFIERS.has(bareName(node.moduleSpecifier.text))) {
       const named = node.importClause?.namedBindings;
       if (named && ts.isNamedImports(named)) {
         for (const element of named.elements) {
@@ -148,83 +223,137 @@ const moduleLoads = (text) => {
   };
   bind(file);
   const bindLoaders = (node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
-        && isCreateRequireCall(unwrap(node.initializer))) {
-      loaders.add(node.name.text);
+    let name;
+    let initializer;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      [name, initializer] = [node.name.text, unwrap(node.initializer)];
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        && ts.isIdentifier(node.left)) {
+      [name, initializer] = [node.left.text, unwrap(node.right)];
     }
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
-        && ts.isIdentifier(node.left) && isCreateRequireCall(unwrap(node.right))) {
-      loaders.add(node.left.text);
+    if (name && isCreateRequireCall(initializer)) {
+      loaders.add(name);
+      if (!isImportMetaUrl(initializer.arguments[0])) elsewhere.add(name);
     }
     ts.forEachChild(node, bindLoaders);
   };
   bindLoaders(file);
 
-  const literalOrProblem = (call, what, load) => {
+  const literalOrProblem = (call, what, load, resolvesElsewhere) => {
     const [argument] = call.arguments;
-    if (argument && ts.isStringLiteralLike(argument)) {
-      if (load) specifiers.push(argument.text);
+    if (!argument || !ts.isStringLiteralLike(argument)) {
+      refuse(call, `loads a module through ${what} whose name is not a string literal`);
       return;
     }
-    problems.push({
-      position: call.getStart(),
-      text: `loads a module through ${what} whose name is not a string literal`,
-    });
+    if (!load) return;
+    if (resolvesElsewhere && /^(\.|\/|file:)/.test(argument.text)) {
+      refuse(call, `loads ${argument.text} through ${what.replace(/,$/, "")} made for a URL other than import.meta.url, so the path is not resolved against this file`);
+      return;
+    }
+    const refused = refusedSpecifier(argument.text);
+    if (refused) refuse(call, refused);
+    else specifiers.push(argument.text);
   };
 
   const visit = (node) => {
-    if (ts.isCallExpression(node)) {
-      const callee = unwrap(node.expression);
-      const loader = loaderName(callee);
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        const [argument] = node.arguments;
-        if (argument && ts.isStringLiteralLike(argument)) specifiers.push(argument.text);
-        else problems.push({ position: node.getStart(), text: "has an import() whose module is not a string literal" });
-      } else if (loader) {
-        literalOrProblem(node, loader, true);
-      } else if (propertyName(callee) === "resolve") {
-        const target = unwrap(callee.expression);
-        const resolver = ts.isMetaProperty(target) && target.keywordToken === ts.SyntaxKind.ImportKeyword
-          ? "import.meta.resolve()"
-          : loaderName(target) && `the resolve() of ${loaderName(target).replace(/,$/, "")}`;
-        if (resolver) literalOrProblem(node, resolver, false);
-      }
-    }
-    // process.dlopen loads a native module, whatever it is given.
-    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
-        && propertyName(node) === "dlopen" && isProcess(node.expression)) {
-      problems.push({ position: node.getStart(), text: "uses process.dlopen, which loads a native module" });
-    }
-    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer
-        && isProcess(node.initializer)) {
-      for (const element of node.name.elements) {
-        const name = element.propertyName ?? element.name;
-        if ((ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && name.text === "dlopen") {
-          problems.push({ position: element.getStart(), text: "uses process.dlopen, which loads a native module" });
+    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
+      const specifier = node.moduleSpecifier.text;
+      const name = bareName(specifier);
+      const clause = node.importClause;
+      if (CODE_RUNNERS.has(name)) {
+        refuse(node, refusedSpecifier(specifier));
+      } else if ((MODULE_SPECIFIERS.has(name) || name === "process") && clause
+          && (clause.name || (clause.namedBindings && !ts.isNamedImports(clause.namedBindings)))) {
+        refuse(node, refusedSpecifier(specifier));
+      } else if (MODULE_SPECIFIERS.has(name) && clause?.namedBindings) {
+        for (const element of clause.namedBindings.elements) {
+          const member = (element.propertyName ?? element.name).text;
+          if (!MODULE_MEMBERS.has(member)) {
+            refuse(element, `imports ${member} from ${specifier}; only its createRequire and isBuiltin may be imported`);
+          }
         }
       }
     }
-    // createRequire's result kept anywhere but a plain binding or a direct
-    // call, or a bound loader handed on as a value: this walk could not see
-    // what it loads.
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)
+        && refusedSpecifier(node.moduleSpecifier.text)) {
+      refuse(node, `re-exports from ${node.moduleSpecifier.text}, which this build allows only to be imported by name`);
+    }
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression);
+      const loader = loaderOf(callee);
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const [argument] = node.arguments;
+        if (!argument || !ts.isStringLiteralLike(argument)) {
+          refuse(node, "has an import() whose module is not a string literal");
+        } else if (refusedSpecifier(argument.text)) {
+          refuse(node, refusedSpecifier(argument.text));
+        } else {
+          specifiers.push(argument.text);
+        }
+      } else if (loader) {
+        literalOrProblem(node, loader.name, true, loader.elsewhere);
+      } else if (propertyName(callee) === "resolve") {
+        const target = unwrap(callee.expression);
+        const resolver = isImportMeta(target)
+          ? "import.meta.resolve()"
+          : loaderOf(target) && `the resolve() of ${loaderOf(target).name.replace(/,$/, "")}`;
+        if (resolver) literalOrProblem(node, resolver, false, false);
+      }
+    }
+    // Names refused wherever they appear, as an identifier or a property.
+    const named = ts.isIdentifier(node) ? node.text
+      : ts.isElementAccessExpression(node) ? propertyName(node) : undefined;
+    if (named !== undefined && REFUSED_NAMES.has(named)) refuse(node, REFUSED_NAMES.get(named));
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+        && propertyName(node) === "constructor") {
+      refuse(node, "uses .constructor, which reaches a function's constructor, which compiles code given as a string");
+    }
+    if (ts.isElementAccessExpression(node) && propertyName(node) === "createRequire") {
+      refuse(node, "uses createRequire other than by calling it, so this build cannot follow what it loads");
+    }
+    // process, globalThis and global only through a property named in the
+    // source: anything else (an alias, a computed property, an argument)
+    // could reach dlopen or a loader where this walk cannot see it.
+    const globalObject = (ts.isIdentifier(node) && GLOBAL_OBJECTS.has(node.text) && !isDeclaredName(node))
+      || ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+        && GLOBAL_OBJECTS.has(propertyName(node) ?? ""));
+    if (globalObject) {
+      const self = outer(node);
+      const parent = self.parent;
+      const named = (ts.isPropertyAccessExpression(parent) && parent.expression === self)
+        || (ts.isElementAccessExpression(parent) && parent.expression === self
+          && ts.isStringLiteralLike(parent.argumentExpression))
+        || ts.isTypeOfExpression(parent)
+        || (ts.isVariableDeclaration(parent) && parent.initializer === self && namesEachProperty(parent.name));
+      if (!named) {
+        refuse(node, `uses ${node.getText()} other than through a property named in the source, so this build cannot follow what it reaches`);
+      }
+    }
+    // createRequire anywhere but an import of it or a call, its result kept
+    // anywhere but a plain binding or a direct call, or a bound loader handed
+    // on as a value: this walk could not see what it loads.
+    if (ts.isIdentifier(node) && createRequireNames.has(node.text)
+        && !ts.isImportSpecifier(node.parent) && !isCallee(node)) {
+      refuse(node, "uses createRequire other than by calling it, so this build cannot follow what it loads");
+    }
     if (isCreateRequireCall(node)) {
-      const parent = node.parent.kind === ts.SyntaxKind.ParenthesizedExpression ? node.parent.parent : node.parent;
+      const parent = outer(node).parent;
       const bound = (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name))
         || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
           && ts.isIdentifier(parent.left));
-      const called = ts.isCallExpression(parent) && unwrap(parent.expression) === node;
-      if (!bound && !called) {
-        problems.push({ position: node.getStart(), text: "keeps the function createRequire returns where this build cannot follow what it loads" });
+      if (!bound && !isCallee(node)) {
+        refuse(node, "keeps the function createRequire returns where this build cannot follow what it loads");
       }
     }
     if (ts.isIdentifier(node) && loaders.has(node.text)) {
       const parent = node.parent;
       const declared = (ts.isVariableDeclaration(parent) && parent.name === node)
         || (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken);
-      const used = (ts.isCallExpression(parent) && parent.expression === node)
-        || (ts.isPropertyAccessExpression(parent) && parent.expression === node && parent.name.text === "resolve");
+      const used = isCallee(node)
+        || (ts.isPropertyAccessExpression(outer(node).parent) && outer(node).parent.expression === outer(node)
+          && outer(node).parent.name.text === "resolve");
       if (!declared && !used) {
-        problems.push({ position: node.getStart(), text: `hands on ${node.text}, a function from createRequire, where this build cannot follow what it loads` });
+        refuse(node, `hands on ${node.text}, a function from createRequire, where this build cannot follow what it loads`);
       }
     }
     ts.forEachChild(node, visit);
