@@ -10,6 +10,9 @@ import { CALCULATIONS } from "@/lib/assistant/harness/calculations";
 import { createHarness } from "@/lib/assistant/harness/runner";
 import type { GateCheck, Harness } from "@/lib/assistant/harness/ports";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
+import type { SiteDayEvidence } from "@/lib/metering/site-day-evidence";
+import { CASES } from "@/lib/metering/__tests__/investigation-cases.pins";
+import { siteDayResultSchema } from "../site-day-result";
 import { captureAllCases } from "../investigator/__tests__/case-evidence";
 import { investigate } from "../investigator";
 import { runAssistedStep, type AssistedStepDeps } from "../assisted-step";
@@ -40,21 +43,25 @@ const inv = (over: Partial<Investigation> = {}): Investigation => ({
 const ok = <T,>(data: T) => ({ ok: true as const, data });
 const refuse = (status: 400 | 403 | 404 | 409 | 500 | 503, code: string) => operationsFailure({ status, code, message: `${code} message` });
 
+const storedAs = (records: { id: string; snapshot: SiteDayEvidence }[]): InvestigationEvidence[] =>
+  records.map((r) => ({
+    id: r.id,
+    attemptKey: "00000000-0000-4000-8000-0000000000aa",
+    schemaName: "site-day-evidence/1",
+    outcome: "read" in r.snapshot.items ? "refused" : "read",
+    size: 1,
+    capturedAt: "2026-11-25T06:00:04Z",
+    snapshot: r.snapshot,
+  }));
+
+let captured: Awaited<ReturnType<typeof captureAllCases>>;
 let evidence: InvestigationEvidence[];
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(CASE_NOW);
   try {
-    const c01 = (await captureAllCases()).C01;
-    evidence = c01.records.map((r) => ({
-      id: r.id,
-      attemptKey: "00000000-0000-4000-8000-0000000000aa",
-      schemaName: "site-day-evidence/1",
-      outcome: "read",
-      size: 1,
-      capturedAt: "2026-11-25T06:00:04Z",
-      snapshot: r.snapshot,
-    }));
+    captured = await captureAllCases();
+    evidence = storedAs(captured.C01.records);
   } finally {
     vi.useRealTimers();
   }
@@ -266,6 +273,20 @@ describe("runAssistedStep", () => {
     expect(log).toHaveBeenCalledWith("MGM assisted step failed", { name: "TypeError" });
     expect(calls).not.toContain("result");
     log.mockRestore();
+  });
+});
+
+describe("every case, with the echo double over a fake capability", () => {
+  // The database accepting the investigator's result for each of the 24 is cases.db.test.ts; the full path
+  // through the database for a subset is assisted-step.db.test.ts (each of its cases costs seconds).
+  it.each(CASES.map((c) => c.id))("%s: the step proposes the investigator's result, and the schema takes it", async (id) => {
+    const records = storedAs(captured[id].records);
+    const { capability } = fake({ gets: [ok({ investigation: inv(), evidence: records })] });
+    const answer = await runAssistedStep(deps(capability), OP);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    const [, proposal] = (capability.writeResult as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(proposal).toEqual(investigate(captured[id].records));
+    expect(siteDayResultSchema.safeParse(proposal).success).toBe(true);
   });
 });
 
