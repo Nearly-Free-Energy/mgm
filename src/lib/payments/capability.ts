@@ -971,7 +971,7 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
    * covers a repeat sent after the first answered (repeat.db.test.ts). Two
    * identical sends at the same moment both find no account and both test
    * with Pesapal; fn_payment_save_account then creates one account and
-   * answers the second with it (20261129120000, payment_account_create.test.ts),
+   * answers the second with it (20261129140000, payment_account_create.test.ts),
    * comparing what setupUnchanged compares.
    */
   async saveMerchantAccount(input: SaveMerchantAccountInput) {
