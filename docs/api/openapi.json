@@ -5365,7 +5365,7 @@
           "gui-host"
         ],
         "summary": "One contributed view",
-        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is `gui_not_found`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in `withheld`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (`assistant_reference_refused`).\n\nA tenant view is read by an assistant's client only when it is signed in as that tenant, about one of the person's own units: it gives no `org` (`gui_bad_request` with one), names the unit with `unit=` in `href` as on the page, and is refused while the assistant plugin or the tenant app is off for the unit's organization (`assistant_disabled`, `tenant_app_disabled`). Its AssistantView has `org` null and `unit`, and its model may name that tenant as its entity and nothing else about any tenant. A staff member's assistant reads no tenant view.",
+        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is `gui_not_found`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in `withheld`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (`assistant_reference_refused`).\n\nA tenant view is read by an assistant's client only when it is signed in as that tenant, about one of the person's own units: it gives no `org` (`gui_bad_request` with one), names the unit with `unit=` in `href` as on the page, and is answered `gui_not_found` while the assistant plugin or the tenant app is off for the unit's organization, as a unit that is not the person's is, since the agent listing leaves such a unit out. Its AssistantView has `org` null and `unit`, and its model may name that tenant as its entity and nothing else about any tenant. A staff member's assistant reads no tenant view.",
         "parameters": [
           {
             "name": "href",
@@ -5468,7 +5468,7 @@
             ]
           },
           "409": {
-            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `tenant_app_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5480,8 +5480,7 @@
               "assistant_disabled",
               "billing_disabled",
               "gui_view_refused",
-              "metering_disabled",
-              "tenant_app_disabled"
+              "metering_disabled"
             ]
           },
           "429": {
@@ -18748,16 +18747,6 @@
         "healthy"
       ],
       "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
-    },
-    {
-      "code": "tenant_app_disabled",
-      "status": [
-        409
-      ],
-      "reasons": [
-        "enabled"
-      ],
-      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
     },
     {
       "code": "tenant_app_gate_unavailable",

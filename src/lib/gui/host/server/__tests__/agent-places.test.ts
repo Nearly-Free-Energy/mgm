@@ -50,12 +50,29 @@ const UNIT_1 = "e7100000-0000-4000-8009-000000000001";
 const UNIT_2 = "e7100000-0000-4000-8009-000000000002";
 /** Another tenant's unit, in an organization where both plugins are on. */
 const UNIT_OTHER = "e7100000-0000-4000-8009-000000000003";
-/** What fn_tenant_home answers: each unit's organization. */
-const HOMES = tenantHomes([
-  { id: UNIT_1, name: "Renter", unitLabel: "A1", orgId: ORG_A },
-  { id: UNIT_2, name: "Renter", unitLabel: "B2", orgId: ORG_B },
-  { id: UNIT_OTHER, name: "Someone else", unitLabel: "C3", orgId: ORG_A },
-]);
+/** Whether `gates` has `plugin` off (409) for `org`. */
+const off = (org: string, plugin: string) => {
+  const d = gates.get(`${org} ${plugin}`);
+  return d?.ok === false && d.status === 409;
+};
+/**
+ * Set to answer fn_tenant_home as if the plugins were on, as when one is
+ * turned off after the function read them.
+ */
+let racing = false;
+/**
+ * What fn_tenant_home answers an agent token (20261130100000): each unit's
+ * organization, and no row where `gates` has the assistant or the tenant
+ * app off there.
+ */
+const HOMES = tenantHomes(
+  [
+    { id: UNIT_1, name: "Renter", unitLabel: "A1", orgId: ORG_A },
+    { id: UNIT_2, name: "Renter", unitLabel: "B2", orgId: ORG_B },
+    { id: UNIT_OTHER, name: "Someone else", unitLabel: "C3", orgId: ORG_A },
+  ],
+  (org) => racing || (!off(org, "assistant") && !off(org, "tenant-app")),
+);
 
 function agent(caller = AGENT_CALLER) {
   const newClient = vi.fn(async () => tableClient(tables, HOMES).client as SupabaseClient);
@@ -71,6 +88,7 @@ function view(plugin: MgmPluginName, id: string, path: string, agent?: "read", s
 const watcher = (plugin: MgmPluginName, id: string, agent?: "read") => ({ plugin, id, load: vi.fn(), ...(agent ? { agent } : {}) }) as unknown as RegisteredSignal;
 
 beforeEach(() => {
+  racing = false;
   roles = [superAdmin()];
   gates = new Map();
   checkGate.mockReset().mockImplementation(async (_s: unknown, r: { plugin: string; target: { id: string } }) => gates.get(`${r.target.id} ${r.plugin}`) ?? { ok: true, organizationId: r.target.id });
@@ -195,8 +213,8 @@ describe("agentPlaces", () => {
     roles = [tenantOf(UNIT_1)];
     gates.set(`${ORG_A} assistant`, OFF("assistant"));
     expect(await agentPlaces(agent())).toEqual({ ok: true, value: { type: "agent-places", organizations: [], units: [] } });
-    // Only the unit's organization's assistant gate was asked, and nothing of an organization read.
-    expect(checkGate.mock.calls.map(([, r]) => `${r.target.id} ${r.plugin}`)).toEqual([`${ORG_A} assistant`]);
+    // fn_tenant_home answers no row there, so no gate is asked and nothing of an organization read.
+    expect(checkGate).not.toHaveBeenCalled();
   });
 
   describe("a tenant's own units (RFC #259 § 5)", () => {
@@ -231,6 +249,16 @@ describe("agentPlaces", () => {
       const out = await agentPlaces(agent());
       expect(out).toMatchObject({ ok: true, value: { units: [{ id: UNIT_1 }] } });
       if (out.ok) expect(out.value.units).toHaveLength(1);
+      expect(JSON.stringify(out)).not.toContain(UNIT_2);
+      // fn_tenant_home left it out, before any gate was asked about it.
+      expect(checkGate.mock.calls.some(([, r]) => r.target.id === ORG_B)).toBe(false);
+    });
+
+    it.each(["assistant", "tenant-app"])("leaves it out as well when %s is turned off during the read", async (plugin) => {
+      racing = true;
+      gates.set(`${ORG_B} ${plugin}`, OFF(plugin));
+      const out = await agentPlaces(agent());
+      expect(out).toMatchObject({ ok: true, value: { units: [{ id: UNIT_1 }] } });
       expect(JSON.stringify(out)).not.toContain(UNIT_2);
     });
 

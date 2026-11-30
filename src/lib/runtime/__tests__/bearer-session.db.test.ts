@@ -36,7 +36,8 @@
  * out a second organization of the same person where it stays off, which the
  * same token cannot read through the database API either; a tenant's agent
  * token lists its own unit, by id, only once the tenant app and the
- * assistant are both on for its organization; a browser session's token is refused as a bearer;
+ * assistant are both on for its organization, and is answered gui_not_found
+ * for the unit's tenant view while either is off, never the gates' 409; a browser session's token is refused as a bearer;
  * a live token with a mark set by hand, as on a route middleware skipped, is
  * refused by the route's createClient.
  *
@@ -472,8 +473,22 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       return res.json();
     };
 
+    const { GET: view } = await import("@/app/api/gui/view/route");
+    /**
+     * What the view route answers the token for the unit's tenant view. While
+     * either plugin is off, fn_tenant_home answers the token no row, so the
+     * unit is a page that does not exist (agentView in agent-read.ts), never
+     * the gate's assistant_disabled or tenant_app_disabled.
+     */
+    const home = async () => {
+      const res = await view(new NextRequest(`${APP}/api/gui/view?href=${encodeURIComponent(`/my?unit=${F.unit}`)}`, { headers }));
+      return { status: res.status, body: await res.json() };
+    };
+    const NOT_FOUND = { status: 404, body: expect.objectContaining({ ok: false, code: "gui_not_found" }) };
+
     // Both plugins are off by default.
     expect(await list()).toEqual({ type: "agent-places", organizations: [], units: [] });
+    expect(await home()).toEqual(NOT_FOUND);
     const rows = [
       { org_id: F.org, plugin_name: "assistant", enabled: true, version: "0.1.0" },
       { org_id: F.org, plugin_name: "tenant-app", enabled: true, version: "0.1.0" },
@@ -482,6 +497,7 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       // The assistant alone is not enough: the tenant app is off.
       expect((await svc.from("mgm_plugins").insert(rows[0])).error).toBeNull();
       expect(await list()).toEqual({ type: "agent-places", organizations: [], units: [] });
+      expect(await home()).toEqual(NOT_FOUND);
       expect((await svc.from("mgm_plugins").insert(rows[1])).error).toBeNull();
       const body = await list();
       // No tenant view is marked yet, so none is listed.
@@ -490,10 +506,14 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       for (const absent of ["Renter", "A1", EMAIL.tenant, tenant.userId, F.org]) expect(text).not.toContain(absent);
 
       // And the view route answers an unmarked tenant view as a page that does not exist.
-      const { GET: view } = await import("@/app/api/gui/view/route");
       const res = await view(new NextRequest(`${APP}/api/gui/view?href=${encodeURIComponent("/my")}`, { headers }));
       expect(res.status).toBe(404);
       expect(await res.json()).toMatchObject({ ok: false, code: "gui_not_found" });
+
+      // The tenant app alone is not enough either: the assistant is off.
+      expect((await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", "assistant")).error).toBeNull();
+      expect(await list()).toEqual({ type: "agent-places", organizations: [], units: [] });
+      expect(await home()).toEqual(NOT_FOUND);
     } finally {
       await svc.from("mgm_plugins").delete().eq("org_id", F.org).in("plugin_name", ["assistant", "tenant-app"]);
     }

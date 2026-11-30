@@ -59,6 +59,22 @@ const VIEW_FAILED = fail(500, "gui_view_failed", "This view could not be loaded.
  * page answers it with a choice of their units; the code is what tells it so.
  */
 export const UNIT_REQUIRED = fail(400, "gui_unit_required", "Choose which of your units to show.");
+
+/**
+ * An agent client's refusal by a plugin gate about its own unit's
+ * organization, as it is answered: a 409 (the assistant or the tenant app
+ * off there) is NOT_FOUND, any other refusal is passed on. `fn_tenant_home`
+ * answers an agent token (mgm_agent) no row for a unit whose organization
+ * has either plugin off (20261130100000), so readTenantUnits leaves the unit
+ * out and the read is NOT_FOUND before any gate is asked, as the agent
+ * listing leaves it out. A gate reads the same state, so it refuses with 409
+ * only when the plugin is turned off between the two reads; this keeps one
+ * answer for one state. If fn_tenant_home stops filtering on the plugins for
+ * mgm_agent, the gates become the only refusal and this still answers it.
+ */
+export function unitPluginOff(refused: HostFailure | null): HostFailure | null {
+  return refused?.status === 409 ? NOT_FOUND : refused;
+}
 /**
  * A tenant view whose plugin is off for the unit's organization. RFC mgm#197
  * § 3 shows such a tenant the page an unreleased path gets, not a setting
@@ -339,8 +355,10 @@ async function embedViews<B>(
  * holding no tenant row, gets NOT_FOUND here as a person with no unit does.
  * Before the loader runs, it asks the assistant plugin's gate and then the
  * tenant app's about the unit's organization, which `fn_tenant_home` names
- * (readTenantUnits in ./units.ts), and passes either refusal on (tenantAgentGate in
- * ./agent.ts), so a read is refused while either plugin is off there. A tenant view's loader may read an organization's records on
+ * (readTenantUnits in ./units.ts; tenantAgentGate in ./agent.ts), so a read
+ * is refused while either plugin is off there: as NOT_FOUND, the answer
+ * `fn_tenant_home` gives an agent token for that state (unitPluginOff), and
+ * a 503 as itself. A tenant view's loader may read an organization's records on
  * the server, after composeTenantApp, to work out the unit's own figures,
  * only if it asks the gate of each plugin whose records it reads, and none
  * of those records may reach the model: the usage source
@@ -374,7 +392,7 @@ async function dispatchTenantView(
       const home = (await readTenantUnits(ctx)).find((u) => u.tenantId === unit.tenantId);
       // No row: the access was removed, or the unit deleted, since the role read.
       if (!home) return NOT_FOUND;
-      refused = await tenantAgentGate(ctx, home);
+      refused = unitPluginOff(await tenantAgentGate(ctx, home));
     } catch {
       return fail(503, "gui_unavailable", "This view could not be loaded right now.");
     }
