@@ -172,6 +172,14 @@ export class PaymentProviderRegistry implements ProviderFactory {
     return [...this.factories.keys()];
   }
 
+  testConfiguration: ProviderFactory["testConfiguration"] = async (input) => {
+    const factory = this.factories.get(input.provider);
+    if (!factory) {
+      return { ok: false, reason: "payments_unknown_provider", message: `Unknown provider: ${input.provider}` };
+    }
+    return factory.testConfiguration(input);
+  };
+
   forAccount: ProviderFactory["forAccount"] = async (account) => {
     const factory = this.factories.get(account.provider);
     if (!factory) {

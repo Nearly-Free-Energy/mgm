@@ -166,6 +166,11 @@ const WHILE_OFF_ACTIONS: Readonly<Record<string, string>> = {
   // Reconciliation: a manager resolves a held attempt; nothing reaches the provider.
   "payments.record-adjustment": "POST /api/payments/attempts/[id]/reconcile",
   "payments.accept-receipts": "POST /api/payments/attempts/[id]/reconcile",
+  // Configuration: docs/payments-rollout.md sets up and tests the merchant,
+  // and a community's choice of account, before Payments is turned on.
+  "payments.save-merchant-account": "POST /api/organizations/[id]/payment-accounts",
+  "payments.set-community-account": "PUT /api/communities/[id]/payment/override",
+  "payments.clear-community-account": "DELETE /api/communities/[id]/payment/override",
 };
 
 type Problems = string[];

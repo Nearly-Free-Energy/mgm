@@ -171,6 +171,9 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   payment_attempts: ["id"],
   payment_receipts: ["id"],
   payment_notifications: ["id"],
+  payment_merchant_accounts: ["id"],
+  payment_merchant_versions: ["account_id", "version"],
+  community_payment_overrides: ["id"],
   edges: ["id"],
   devices: ["id"],
   meter_readings: ["id"],
@@ -194,17 +197,25 @@ const COLUMNS: Readonly<Record<string, string>> = { microgrids: MICROGRID_PUBLIC
  * (the start of its SHA-256), so a send that rewrites one still changes the
  * snapshot and a failing case's diff prints no secret. Today those are
  * communities.payment_provider_secret_encrypted, the retired community-level
- * Pesapal secret, and organization_email_senders.password_encrypted, the
- * organization's mail server password; no other table read here stores
- * one. If a table read here gains a secret column, add it.
+ * Pesapal secret, organization_email_senders.password_encrypted, the
+ * organization's mail server password, payment_merchant_accounts.secret_encrypted,
+ * a merchant account's Pesapal secret, and payment_merchant_versions.configuration,
+ * each saved version of an account, secret included (fn_payment_snapshot_account
+ * stores the whole row); no other table read here stores one. If a table
+ * read here gains a secret column, add it.
  */
 const SECRETS: Readonly<Record<string, readonly string[]>> = {
   communities: ["payment_provider_secret_encrypted"],
   organization_email_senders: ["password_encrypted"],
+  payment_merchant_accounts: ["secret_encrypted"],
+  payment_merchant_versions: ["configuration"],
 };
 
+/** A JSON value (a version's configuration) is fingerprinted whole, as its JSON text. */
 const fingerprint = (value: unknown) =>
-  value === null || value === undefined ? value : `sha256:${createHash("sha256").update(String(value)).digest("hex").slice(0, 16)}`;
+  value === null || value === undefined
+    ? value
+    : `sha256:${createHash("sha256").update(typeof value === "object" ? JSON.stringify(value) : String(value)).digest("hex").slice(0, 16)}`;
 
 async function rows(
   svc: SupabaseClient,
@@ -233,9 +244,11 @@ async function rows(
  * states and plugin audit log, their mail senders, their communities,
  * microgrids, tenants, edges and devices, the meter links of their tenants
  * and of their devices, the role rows scoped to them or to their tenants, the
- * profiles of the people holding those rows, their devices' readings, their
- * billing and payments rows, their communities' stored invoice logos, and their
- * microgrids' investigations and the evidence they hold. A new "safe" action whose route writes
+ * profiles of the people holding those rows, their devices' readings,
+ * their billing and payments rows, merchant accounts, their saved versions
+ * and the communities' choices of account included, their communities'
+ * stored invoice logos, and their microgrids' investigations and the
+ * evidence they hold. A new "safe" action whose route writes
  * another table adds that table here, or the test cannot see its writes.
  */
 export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
@@ -268,7 +281,14 @@ export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
   out.billing_line_items = await rows(svc, "billing_line_items", [["billing_period_id", periods]]);
   out.billing_audit_log = await rows(svc, "billing_audit_log", [["billing_period_id", periods], ["org_id", orgIds]]);
   out.payment_events = await rows(svc, "payment_events", [["line_item_id", ids(out.billing_line_items)]]);
-  for (const table of ["payment_attempts", "payment_receipts", "payment_notifications"]) {
+  for (const table of [
+    "payment_attempts",
+    "payment_receipts",
+    "payment_notifications",
+    "payment_merchant_accounts",
+    "payment_merchant_versions",
+    "community_payment_overrides",
+  ]) {
     out[table] = await rows(svc, table, [["org_id", orgIds]]);
   }
   out.meter_readings = await rows(svc, "meter_readings", [["device_id", ids(out.devices)]]);

@@ -49,17 +49,37 @@ import "server-only";
  * reconciliation then (its PaymentExemption), and skips `payments.failed`
  * and `payments.not-submitted`: no customer can pay online then, so a
  * failure is no longer something to follow up.
+ *
+ * Payment configuration is described as actions too (RFC #259 § 3): saving
+ * a merchant account (payments.save-merchant-account) and choosing or
+ * clearing a community's account (payments.set-community-account,
+ * payments.clear-community-account). The Payment accounts pages are not
+ * views yet and keep calling the same routes with their own form, so no
+ * view offers these: each is `targeted: false`, reached through the catalog
+ * and prepare, as the organization directory's are. Each route parses with
+ * the action's input (./schemas.ts), refusing what it refused before, with
+ * its own answers. All three stay enabled while Payments is off
+ * (whilePluginOff), since docs/payments-rollout.md has a manager set up the
+ * merchant before turning Payments on, and their routes are
+ * PaymentExemptions naming saveMerchantAccount and setCommunityOverride.
  */
 import type { Contribution } from "@/lib/gui/surface";
 import { PAYMENTS_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import {
   ACCEPT_RECEIPTS_BODY_VERSION,
   AcceptReceiptsBody,
+  CLEAR_COMMUNITY_OVERRIDE_BODY_VERSION,
+  ClearCommunityOverrideBody,
   RECORD_ADJUSTMENT_BODY_VERSION,
   REFRESH_ATTEMPT_BODY_VERSION,
   RecordAdjustmentBody,
   RefreshAttemptBody,
+  SAVE_MERCHANT_ACCOUNT_BODY_VERSION,
+  SET_COMMUNITY_OVERRIDE_BODY_VERSION,
+  SaveMerchantAccountBody,
+  SetCommunityOverrideBody,
 } from "./schemas";
+import { prepareClearCommunityAccount } from "./surface/community-account";
 import {
   loadBillAttempts,
   prepareAcceptReceipts,
@@ -154,7 +174,7 @@ export const PAYMENTS_SURFACE: Contribution = {
       load: loadPaymentSetup,
     },
   ],
-  // All three human-only (no assistant proposes a payment write) and
+  // The first three human-only (no assistant proposes a payment write) and
   // `targeted: false`: offered only where this view's loader links them, on
   // the attempts it shows; each reconciliation's input fixes its
   // resolution (../schemas.ts). No other view shows payment attempts; if one does, revisit.
@@ -225,6 +245,71 @@ export const PAYMENTS_SURFACE: Contribution = {
       targeted: false,
       prepare: prepareAcceptReceipts,
       available: reconcileAvailable("accept"),
+      whilePluginOff: "enabled",
+    },
+    // Tests the credentials with Pesapal, registers MGM's notification URL
+    // there, and saves the account: "money", since it decides where
+    // tenants' payments go. Not "external", which is contacting a person.
+    // The same body again finds the account unchanged and asks Pesapal
+    // nothing (PaymentsCapability.saveMerchantAccount), so "safe". That
+    // also means a send with nothing changed does not test the credentials
+    // or register the notification URL again, unless it asks to (`retest`,
+    // which tests and saves the same account again, so a repeat of it is
+    // still "safe"). Two identical sends making a new account at the same
+    // moment make one: fn_payment_save_account answers the second with the
+    // first's account (see the capability).
+    {
+      id: "payments.save-merchant-account",
+      title: "Save and test merchant account",
+      target: "organization",
+      input: SaveMerchantAccountBody,
+      inputVersion: SAVE_MERCHANT_ACCOUNT_BODY_VERSION,
+      method: "POST",
+      path: "/api/organizations/[id]/payment-accounts",
+      bind: { path: { id: "organization" } },
+      risk: "money",
+      confirm: "confirm",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+      whilePluginOff: "enabled",
+    },
+    // Which merchant account collects the community's payments. The same
+    // choice again writes nothing (setCommunityOverride).
+    {
+      id: "payments.set-community-account",
+      title: "Choose the community's payment account",
+      target: "community",
+      input: SetCommunityOverrideBody,
+      inputVersion: SET_COMMUNITY_OVERRIDE_BODY_VERSION,
+      method: "PUT",
+      path: "/api/communities/[id]/payment/override",
+      bind: { path: { id: "community" } },
+      risk: "money",
+      confirm: "confirm",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+      whilePluginOff: "enabled",
+    },
+    // Typed, the community's name, which the route requires: its payments
+    // go to the organization default from then on. A second send finds no
+    // choice to clear and writes nothing.
+    {
+      id: "payments.clear-community-account",
+      title: "Use the organization's payment account",
+      target: "community",
+      input: ClearCommunityOverrideBody,
+      inputVersion: CLEAR_COMMUNITY_OVERRIDE_BODY_VERSION,
+      method: "DELETE",
+      path: "/api/communities/[id]/payment/override",
+      bind: { path: { id: "community" } },
+      risk: "money",
+      confirm: "typed",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+      prepare: prepareClearCommunityAccount,
       whilePluginOff: "enabled",
     },
   ],
