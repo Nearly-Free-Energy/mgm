@@ -58,7 +58,7 @@ Per case and per repeat, against §2 of `docs/investigation-cases.md`:
 | Hypotheses | the set of codes equals the expected set |
 | Abstention | where the expected outcome is `evidence_limited`, the run gives `evidence_limited` with no hypothesis the case does not expect; a guessed cause is wrong |
 
-An **unsupported claim** is a claim with no figure behind it (`docs/investigation-cases.md` §5). A `/1` result holds no figures and every claim in it cites, and the database refuses a citation that does not resolve in the operation's own evidence, so arms 2 and 3 count zero by construction: they have no free text to hold an unsupported claim. The database does not check that a cited item supports its claim, which is why findings and hypotheses are scored as sets: a claim the case does not expect shows up as an extra member. The unsupported-claims measure becomes informative for model text only, if a narrative record is built (ADR-009 decision 1); it is scored then by checking each figure against a citation, as `docs/investigation-cases.md` §6 item 3 requires. Arm 1's count is whatever its scorer finds.
+An **unsupported claim** is a claim with no figure or citation behind it (`docs/investigation-cases.md` §5). A `/1` result holds no free text, and the database refuses a citation that does not resolve in the operation's own evidence, but it does not check that a cited item supports its claim (`20261126210000_operation_result.sql`, header item 4): an agent could return the expected categories and cite unrelated items, and the set comparisons above would score it fully correct. So "zero by construction" is true only of free text, and does not measure grounding. **Citation support** is therefore scored separately (proposed here, to be confirmed in review): for each finding and hypothesis an arm reports, the evidence items its citations name (the item key, the first token after `#/items/`) must include the items the deterministic investigator cites for the same category or code on the same evidence, which the investigator's pinned citations (`src/lib/operations/investigator/__tests__/cases.test.ts`) give per case; a claim whose citations miss one is unsupported. Arm 2 is the reference, so its count is 0 by definition and says nothing about grounding; for arm 3 the count is the number of such claims, and it is the run record's `unsupportedClaims`. Until the scorer implements this check (the evaluation runner, A3-13), the packet must report citation support as unmeasured, not as zero. A claim the case does not expect still shows up as an extra member of the findings or hypotheses set. For model text, if a narrative record is built (ADR-009 decision 1), each figure is checked against a citation, as `docs/investigation-cases.md` §6 item 3 requires. Arm 1's count is whatever its scorer finds.
 
 ## 6. Who runs and who scores
 
@@ -75,7 +75,7 @@ Recorded per case, and per run for arm 3:
 |---|---|
 | Time | Minutes for arm 1 (timed by hand); wall-clock to a completed operation for arms 2 and 3 |
 | Correctness | The five fields of §5, as the share of repeats right per field |
-| Unsupported claims | As §5: zero by construction for `/1`; informative for narrative only |
+| Unsupported claims | Free text: none in `/1`. Grounding: citation support as §5 sets out (proposed), unmeasured until the runner implements it, never reported as zero |
 | Escalations | How many results escalate, and whether the role was the expected one |
 | Tool calls | Number of tool calls in the run (arm 3) |
 | Latency | Per model call and for the whole run (arm 3) |
@@ -119,5 +119,5 @@ The cases and their answers are public (`docs/investigation-cases.md`, #133 A3),
 ## 12. Open
 
 - The dimension of §8 and its numeric rule: unnamed. Owner: tushabe, before a model run if one is to count.
-- Proposed here, to be confirmed by tushabe and arindahills in review: the majority reading of "median" for a category, the per-case set score, running arm 2 twice, fresh operations per repeat and the evaluation's run-cap handling (§3), the no-pooling rule (§3), the numeric-rule requirement (§8), the unsupported-claims reading for `/1` (§5) and the rule on editing this file after a first run (header).
+- Proposed here, to be confirmed by tushabe and arindahills in review: citation support as the grounding measure (§5; the unsupported-claims figure in `src/lib/operations/evaluation/` is a free-text count and stays 0 for `/1` until the runner adds the check), the majority reading of "median" for a category, the per-case set score, running arm 2 twice, fresh operations per repeat and the evaluation's run-cap handling (§3), the no-pooling rule (§3), the numeric-rule requirement (§8), the unsupported-claims reading for `/1` (§5) and the rule on editing this file after a first run (header).
 - The model for the evaluation: chosen when the evaluation is set up, per ADR-009 decision 5.
