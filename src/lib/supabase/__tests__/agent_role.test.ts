@@ -23,9 +23,11 @@
  *    fn_tenant_home, which the agent listing reads, only while the assistant
  *    and the tenant app are both on for the unit's organization; the reads
  *    tenant.home's loader makes, for the tenant's own unit, by column and
- *    never a device's name; nothing of another unit; and no tenants row, its
- *    own included. A staff member's agent token gets no row from
- *    fn_tenant_home (section 2), and no tenant row and no tenant_devices row.
+ *    never a device's name; nothing of another unit; and, for a tenant-only
+ *    person, no tenants row, its own included. A staff member's agent token
+ *    gets no row from fn_tenant_home (section 2), and no tenant row and no
+ *    tenant_devices row but those of a unit the person also rents, read by
+ *    the granted columns only.
  *
  * The hook that gives an agent client's token this role is tested in
  * auth_access_token_hook_clients.test.ts, end to end included.
@@ -320,6 +322,7 @@ const EMAILS = {
   manager: `agent-role-manager-${RUN}@test.local`,
   otherManager: `agent-role-other-${RUN}@test.local`,
   tenant: `agent-role-tenant-${RUN}@test.local`,
+  staffTenant: `agent-role-staff-tenant-${RUN}@test.local`,
 };
 const ORG = randomUUID();
 const OTHER_ORG = randomUUID();
@@ -336,6 +339,8 @@ let superAdmin: TestUser;
 let manager: TestUser;
 let otherManager: TestUser;
 let tenant: TestUser;
+/** A manager of OTHER_ORG who also rents the own unit there. */
+let staffTenant: TestUser;
 
 /**
  * Two units on OTHER_ORG's microgrid, where the assistant and the tenant app
@@ -426,6 +431,12 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: OFF_ORG }],
     });
     tenant = await createTestUser({ email: EMAILS.tenant, role: "tenant", scopeId: UNITS.own });
+    staffTenant = await createTestUser({
+      email: EMAILS.staffTenant,
+      role: "org_manager",
+      scopeId: OTHER_ORG,
+      extraRoles: [{ role: "tenant", scopeType: "tenant", scopeId: UNITS.own }],
+    });
   }, 60_000);
 
   afterAll(async () => {
@@ -1126,6 +1137,29 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         const named = await agent.from("devices").select("name").in("id", [METERS.own, METERS.other]);
         expect(named.error?.code, who).toBe("42501");
       }
+    });
+
+    it("gives a staff member who also rents a unit that unit's tenant row and links by the granted columns, and nothing of another unit", async () => {
+      // The staff policies on tenants and tenant_devices name no role and
+      // pass for a manager of the unit's organization, and the RESTRICTIVE
+      // policies pass for the unit the person rents, so the person's own
+      // unit is read, by id and microgrid_id alone, both of which they reach.
+      const both = [UNITS.own, UNITS.other];
+      const agent = await agentOf(staffTenant);
+      const tenants = await agent.from("tenants").select("id, microgrid_id").in("id", both);
+      expect(tenants.error).toBeNull();
+      expect(tenants.data).toEqual([{ id: UNITS.own, microgrid_id: PLACES[OTHER_ORG].microgrid }]);
+      for (const columns of ["display_name", "unit_label", "primary_phone", "*"]) {
+        const named = await agent.from("tenants").select(columns).eq("id", UNITS.own);
+        expect(named.error?.code, columns).toBe("42501");
+      }
+      const links = await agent.from("tenant_devices").select("tenant_id, device_id").in("tenant_id", both);
+      expect(links.error).toBeNull();
+      expect(links.data).toEqual([{ tenant_id: UNITS.own, device_id: METERS.own }]);
+
+      // Its browser token, as a manager, reads both units.
+      const browser = await staffTenant.client.from("tenants").select("id").in("id", both);
+      expect(browser.data?.map((r) => r.id).sort()).toEqual([...both].sort());
     });
   });
 });

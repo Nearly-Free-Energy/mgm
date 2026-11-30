@@ -28,8 +28,12 @@
 --         label, phone or notes: the home gets its own tenant's name and
 --         unit label through fn_tenant_home (ADR-008 decision 7), and there
 --         is no twin of "Tenants can read their own tenant" (decided on
---         #302, 30 November), so no agent token reads a tenants row, its
---         own included.
+--         #302, 30 November), so a tenant-only person's assistant reads no
+--         tenants row, its own unit's included. A person who is also staff
+--         of the unit's organization passes the staff policy on tenants,
+--         which names no role, and the RESTRICTIVE policy in section 4, so
+--         their assistant reads their own unit's row, but only these two
+--         columns, which the person already reaches.
 --  2. EXECUTE on the definer functions those reads and policies call:
 --     user_can_access_tenant and user_is_tenant_of_device (the twins below
 --     and the RESTRICTIVE policies), and fn_tenant_shared_meter_days, which
@@ -49,8 +53,11 @@
 --     shipped with the role's first grant on either table (ADR-008 decision
 --     8). The staff policies on both tables name no role, so without them a
 --     staff member's assistant would read the tenants of every microgrid the
---     person reaches. With them it reads no tenant row and no tenant_devices
---     row at all, which also leaves it no house-meter links: metering's
+--     person reaches. With them it reads the tenants and tenant_devices
+--     rows of the person's own units only, none for a person who rents no
+--     unit, which also leaves a staff member's assistant no house-meter
+--     links (a person who also rents a unit reads that unit's links, by the
+--     granted columns, and no other): metering's
 --     site-day view is served to an agent client only once ADR-008 decision
 --     8's condition is met, and this migration does not serve it.
 --

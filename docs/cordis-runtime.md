@@ -504,9 +504,11 @@ token finds no unit where either is off. Since `20261130110000`, for
 `tenant.home`, it also reads the tenant's own meter assignments and the
 devices' ids, edges, types and component ids, under twins of the tenant
 policies and `RESTRICTIVE` policies on `tenants` and `tenant_devices` that
-leave a staff member's assistant no tenant row and no link, and runs
-`fn_tenant_shared_meter_days`; no `tenants` row, no device name and no
-device config. A view's loader or a watcher reads under the role only
+leave a staff member's assistant no tenant row and no link but those of a
+unit the person rents, and runs `fn_tenant_shared_meter_days`; no device
+name and no device config. A tenant-only person's assistant reads no
+`tenants` row; one who is also staff of the unit's organization reads that
+unit's `id` and `microgrid_id` only. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
 test (ADR-008 decisions 7 and 8). Only `tenant.home`'s sets it: its loader
