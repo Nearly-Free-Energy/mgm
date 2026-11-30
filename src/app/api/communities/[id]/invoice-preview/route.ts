@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { logoInCommunity } from "@/lib/billing/invoice-logo";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { PreviewInvoiceBody } from "@/lib/billing/schemas";
 import { parseJsonBody } from "@/lib/validation/parse-body";
@@ -38,7 +39,8 @@ import { renderInvoicePdf } from "@/lib/invoices/render";
  *   - `invoiceNumber = '${invoice_prefix || 'PREVIEW'}-{year}-PREVIEW'` —
  *     does NOT call `fn_next_invoice_number()`.
  *   - `logoBytes` — fetched via service-role signed URL (60s TTL) when the
- *     posted config has a `branding.logo_storage_path`; null otherwise.
+ *     posted config has a `branding.logo_storage_path` in the community's
+ *     own folder (`logoInCommunity`); null otherwise.
  *   - `ratesSchedule` — fetched from the community's first microgrid; falls
  *     back to a synthetic 1-tier schedule when none exists yet.
  *
@@ -180,10 +182,11 @@ export async function POST(
   });
 
   // (9) Fetch logo bytes via service-role signed URL when the posted config
-  // has a logo_storage_path.
+  // has a logo_storage_path naming a file in this community's own folder
+  // (logoInCommunity); any other path previews without a logo.
   let logoBytes: Buffer | null = null;
   const logoPath = invoiceConfig.branding?.logo_storage_path ?? null;
-  if (logoPath) {
+  if (logoPath && logoInCommunity(logoPath, community.id)) {
     const service = createServiceClient();
     const { data: signed } = await service.storage
       .from("invoice-logos")

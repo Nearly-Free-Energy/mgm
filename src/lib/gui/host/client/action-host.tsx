@@ -26,7 +26,10 @@
  * slot. A form's `submit` only hands a copy of its values to the host.
  *
  * Without a bespoke form that reads the action's input version, the kit's
- * form (kit/action-form.tsx) is used. At level confirm with the kit's form,
+ * form (kit/action-form.tsx) is used. An action that takes a file (its
+ * spec's `file`, ADR-006 decision 12) always gets the kit's form, which
+ * hands the host the file the person picks; `send` passes it to invoke,
+ * which checks it and sends it alone as multipart/form-data. At level confirm with the kit's form,
  * the confirmation is that form's footer, one step (spec 9.2): the host
  * renders the footer, and its Confirm reaches `send` with the same checks as
  * the separate step's. A bespoke form, or a ceremony with facts, warnings or
@@ -289,9 +292,13 @@ function flowOf(
   forms: GuiPlugin["forms"] | undefined,
   resolve: (result: ActionResult) => void,
 ): Flow {
-  const { any, writeOnly } = fieldsOf(prepared.spec.input);
+  const fields = fieldsOf(prepared.spec.input);
+  const { writeOnly } = fields;
+  // A file is a field too, and only the kit's form takes one (FormProps.submit carries no file).
+  const takesFile = prepared.spec.file !== undefined;
+  const any = fields.any || takesFile;
   const level = prepared.confirm;
-  const bespoke = forms?.[prepared.spec.id];
+  const bespoke = takesFile ? undefined : forms?.[prepared.spec.id];
   const Form =
     bespoke && bespoke.reads.includes(prepared.spec.inputVersion) && (level === "none" || level === "confirm")
       ? bespoke.Component
@@ -358,6 +365,8 @@ export function ActionHost({
   /** Reads the kit form's values for a one-step confirm; set by the form. */
   const reader = useRef<(() => Json | null) | null>(null);
   const bind = useCallback((read: (() => Json | null) | null) => void (reader.current = read), []);
+  /** The file the kit's form last handed over, and the flow it was picked in; another flow's file is never sent. */
+  const picked = useRef<{ flow: Flow; file: File | null } | null>(null);
   const statementId = useId();
   /** Where a GUI-framed step is rendered; created in the browser only. */
   const [slot] = useState(() =>
@@ -506,10 +515,11 @@ export function ActionHost({
       current.state.sending = true;
       const now = step.current;
       if (now && now.flow === current) show({ ...now, busy: true, error: null });
+      const file = picked.current?.flow === current ? picked.current.file : null;
       const result = await invoke(
         current.prepared,
         values,
-        { level: current.level, confirmation, proposal: current.ref.provenance?.proposal },
+        { level: current.level, confirmation, proposal: current.ref.provenance?.proposal, file },
         runtime.fetch,
       );
       current.state.sending = false;
@@ -667,6 +677,10 @@ export function ActionHost({
     cancel,
   };
   const Bespoke = current.Form;
+  /** The kit's form hands over the file the person picked, or null when it holds none. */
+  const pickFile = (file: File | null) => {
+    if (flow.current === current && !current.state.sending) picked.current = { flow: current, file };
+  };
   const statement = current.prepared.ceremony?.statement;
   const footer = current.oneStep ? (
     <>
@@ -693,7 +707,7 @@ export function ActionHost({
         Bespoke ? (
           <Bespoke key={shown.round} {...formProps} />
         ) : (
-          <KitForm key={shown.round} {...formProps} footer={footer} bind={bind} />
+          <KitForm key={shown.round} {...formProps} footer={footer} bind={bind} pickFile={pickFile} />
         )
       ) : (
         <ConfirmStep

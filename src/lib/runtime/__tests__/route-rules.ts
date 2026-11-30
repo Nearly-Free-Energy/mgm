@@ -234,7 +234,6 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
   // plain-string exemption, revisit this note.
   "POST /api/billing-review/preview": { kind: "not-yet-described", issue: "#310" },
   "PATCH /api/communities/[id]/invoice-config": { kind: "not-yet-described", issue: "#310" },
-  "POST /api/communities/[id]/invoice-logo": { kind: "not-yet-described", issue: "#310" },
   "PUT /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
   "DELETE /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
   "DELETE /api/microgrids/[id]/grid-tariffs/[id]": { kind: "not-yet-described", issue: "#310" },

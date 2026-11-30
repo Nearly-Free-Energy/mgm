@@ -70,6 +70,7 @@ const ACTION_IDS = [
   "billing.record-usage",
   "billing.regenerate-bill",
   "billing.savings-settings",
+  "billing.upload-invoice-logo",
   "community.create-community",
   "community.create-microgrid",
   "community.create-tenant",
@@ -251,6 +252,22 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
     });
     // The page's own field is described, and marked deprecated.
     expect(properties.confirmed_name).toMatchObject({ type: "string", deprecated: true });
+  });
+
+  it("describes the invoice logo upload's file, which its route takes as multipart", async () => {
+    caller = manager;
+    const logo = byId((await answer(`?org=${ORG}`)).body).get("billing.upload-invoice-logo");
+    expect(logo).toMatchObject({
+      method: "POST",
+      path: "/api/communities/[id]/invoice-logo",
+      bind: { path: { id: "community" }, body: {} },
+      input: { type: "object", properties: {} },
+      file: { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 },
+      confirm: "none",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+    });
   });
 
   it("lists billing's actions unavailable with the gate's code and copy while billing is off", async () => {

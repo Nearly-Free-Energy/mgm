@@ -625,7 +625,8 @@ The described API's error codes are listed in one place,
 statuses it comes with: the host's `gui_` codes, the catalog's reasons
 among them; the gate's two refusals, `<plugin>_disabled` (409) and
 `<plugin>_gate_unavailable` (503); `invalid_body` (400), which
-`parseJsonBody` answers on every action route; and each code an action
+`parseJsonBody` answers on every action route but one that takes a file,
+which reads form data instead (ADR-006 decision 12); and each code an action
 lists in `prepareAgainOn` (409), its route's own, on which the host
 prepares the action again (`PREPARE_AGAIN`). An action route's other codes
 are its own too and are not listed yet, since no field of an action names
@@ -696,7 +697,9 @@ What a contribution names is checked in CI by
 `src/lib/gui/__tests__/gui-surface.test.ts`, against the snapshot of the root
 it boots: each action's route file, method, gate and release, and that the
 route parses its body with the action's own `input` from the plugin's
-`schemas.ts`; each view's examples, declared names and links; each watcher's
+`schemas.ts`, or, for an action that takes a file, reads
+`request.formData()` and gets its declared field (ADR-006 decision 12);
+each view's examples, declared names and links; each watcher's
 examples' links. It also reads
 every module a contributing plugin's surface module loads, and refuses any
 capability method outside its `LOADER_READS`, so a new contributing plugin
@@ -951,7 +954,8 @@ generated from the runtime root's surface snapshot by `openApiDocument`
   included), required unless the route reads an empty body as `{}`
   (`EMPTY_BODY_ROUTES`); the codes it refuses with, `invalid_body`, the gate's two
   unless its actions declare `whilePluginOff`, and its `prepareAgainOn`
-  codes; and under `x-mgm-actions` each action as the catalog describes it
+  codes. An action that takes a file has a `multipart/form-data` body
+  from `fileBody` instead, and no `invalid_body` (ADR-006 decision 12); and under `x-mgm-actions` each action as the catalog describes it
   (`describeAction`), so the two cannot disagree. Each of its refusal
   responses says its list is partial (`x-mgm-codes-complete: false`), and
   its 401 is middleware's or the route's own, for a session Supabase Auth

@@ -8,15 +8,20 @@
  * triggered by clicking (or pressing Enter/Space on) the dropzone.
  *
  * Client-side validation (defense-in-depth — the server also re-validates):
- *   - MIME: image/png, image/jpeg, image/svg+xml.
+ *   - MIME: INVOICE_LOGO_TYPES (PNG, JPEG); the route reads the type from
+ *     the bytes and stays the authority.
  *   - Size: ≤ 2 MB (the bucket caps at 2 MiB; client + server + bucket
  *     limits are equal — defense-in-depth).
  *
  * Preview: `URL.createObjectURL()` blob URI rendered inline before the
  * upload click. We revoke the blob URL on unmount and on successful upload.
  *
+ * The upload stores the image and sets it as the community's logo in the
+ * invoice settings in one request (POST .../invoice-logo, #310); objects are
+ * named by their bytes, so sending the same image again stores nothing new.
+ *
  * In-flight guard: the Upload button disables while a previous request is
- * pending — prevents double-fire orphans in storage.
+ * pending.
  *
  * A11y: dropzone is `tabIndex={0}` with Enter/Space triggering the file
  * picker (mirroring click). Mouse-only dropzones are an a11y bug.
@@ -25,15 +30,12 @@
 import * as React from "react";
 import { Banner } from "@/components/ui/banner";
 import { cn } from "@/lib/utils";
+import { INVOICE_LOGO_FILE, INVOICE_LOGO_TYPES } from "@/lib/billing/invoice-logo";
 
-const ACCEPTED_MIME = "image/png,image/jpeg,image/svg+xml";
-const ALLOWED_MIME_SET = new Set<string>([
-  "image/png",
-  "image/jpeg",
-  "image/svg+xml",
-]);
+const ACCEPTED_MIME = INVOICE_LOGO_TYPES.join(",");
+const ALLOWED_MIME_SET = new Set<string>(INVOICE_LOGO_TYPES);
 
-const CLIENT_MAX_BYTES = 2 * 1024 * 1024; // 2 MB.
+const CLIENT_MAX_BYTES = INVOICE_LOGO_FILE.maxBytes; // 2 MB.
 
 export type LogoUploadResult = {
   logo_storage_path: string;
@@ -46,7 +48,11 @@ export type LogoUploadControlProps = {
   currentLogoPath: string | null;
   /** Signed URL to render the persisted thumbnail, when available. */
   currentSignedThumbnailUrl: string | null;
-  /** Called after a successful upload so the form-state path can be staged. */
+  /**
+   * Called after a successful upload. The route has already made the image
+   * the community's logo (#310), so staging the path in the form only keeps
+   * the form in step: a later save sends the same path.
+   */
   onUploaded: (result: LogoUploadResult) => void;
   /** Clears the form-state path; does NOT delete the storage object. */
   onRemove: () => void;
@@ -84,7 +90,7 @@ export function LogoUploadControl({
   function handleSelect(file: File) {
     setError(null);
     if (!ALLOWED_MIME_SET.has(file.type)) {
-      setError("Unsupported file type. Use PNG, JPG, or SVG.");
+      setError("Unsupported file type. Use PNG or JPG.");
       return;
     }
     if (file.size > CLIENT_MAX_BYTES) {
@@ -209,7 +215,7 @@ export function LogoUploadControl({
           />
         ) : (
           <p className="text-xs text-muted-foreground">
-            Drag a logo here or click to browse (PNG, JPG, SVG, up to 2 MB)
+            Drag a logo here or click to browse (PNG or JPG, up to 2 MB)
           </p>
         )}
         {(draftPreviewUrl || persistedThumbnailSrc) && (

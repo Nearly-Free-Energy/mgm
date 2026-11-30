@@ -9,8 +9,10 @@ import "server-only";
  * - Each action route is one operation, however many actions are sent to it
  *   (OpenAPI takes one per method and path): its path parameters, each of
  *   the kind its actions bind; the body its route parses (describeBody in
- *   ./input-spec.ts); and under `x-mgm-actions`, each action as the action
- *   catalog describes it (describeAction in ./catalog.ts).
+ *   ./input-spec.ts), or for an action that takes a file the multipart
+ *   form that carries it (fileBody below); and under `x-mgm-actions`, each
+ *   action as the action catalog describes it (describeAction in
+ *   ./catalog.ts).
  * - Each host route is one operation, from HOST_ROUTES below. Its answer is
  *   described by the strict schema the host parses that answer with
  *   (./model-schema.ts), named after its type in ../../contract.ts.
@@ -554,6 +556,45 @@ function routeBody(actions: readonly RegisteredAction[]): JsonObject {
   return distinct.length === 1 ? distinct[0] : { anyOf: distinct };
 }
 
+/**
+ * The request body of a route whose actions take a file (ADR-006 decision
+ * 12): multipart/form-data with the file alone in its field, of the media
+ * types and size the action declares. Registration gives such an action no
+ * other field (contribution-schema.ts), and the actions sent to one route
+ * must declare the same file, or the document cannot say what it takes.
+ * The media types go only in the part's `encoding`, so no
+ * `contentMediaType` on the property can disagree with them.
+ */
+function fileBody(pattern: string, actions: readonly RegisteredAction[]): JsonObject | null {
+  const files = new Set(actions.map(({ def }) => (def.file ? JSON.stringify(def.file) : "")));
+  if (files.size !== 1) throw new Error(`OpenAPI: ${pattern}: the actions sent to it do not all take the same file`);
+  const file = actions[0].def.file;
+  if (!file) return null;
+  return {
+    required: true,
+    description: `The route takes multipart/form-data, not JSON: the file in \`${file.field}\` and nothing else.`,
+    content: {
+      "multipart/form-data": {
+        schema: {
+          type: "object",
+          properties: {
+            [file.field]: {
+              type: "string",
+              // OpenAPI 3.1's way to mark a multipart part as binary, not text.
+              contentMediaType: "application/octet-stream",
+              description: `${file.label}: ${file.accept.join(", ")}, at most ${file.maxBytes} bytes.`,
+              "x-mgm-max-bytes": file.maxBytes,
+            },
+          },
+          required: [file.field],
+          additionalProperties: false,
+        },
+        encoding: { [file.field]: { contentType: file.accept.join(", ") } },
+      },
+    },
+  };
+}
+
 /** The path parameters of a route, each of the kind its actions bind it to. */
 function pathParameters(pattern: string, actions: readonly RegisteredAction[]): JsonObject[] {
   return segments(pattern).map((name) => {
@@ -578,10 +619,13 @@ function pathParameters(pattern: string, actions: readonly RegisteredAction[]): 
  * refuses with the gate's codes unless its actions declare
  * `whilePluginOff: "enabled"`, which gui-surface.test.ts allows only on a
  * route that takes the action while the plugin is off and asks no gate.
- * Every action route parses its body with parseJsonBody (gui-surface.test.ts,
- * check 2), so every one answers invalid_body. If either check stops
- * holding, revisit the codes listed here; openapi.test.ts also holds the
- * gate's codes to UNGATED_WRITES.
+ * Every action route that takes JSON parses its body with parseJsonBody
+ * (gui-surface.test.ts, check 2), so it answers invalid_body; a route that
+ * takes a file reads its form data instead and answers invalid_body, at the
+ * file's field, for a file it refuses (the same check holds its route file
+ * to writing the code). If either check stops holding, revisit the codes
+ * listed here;
+ * openapi.test.ts also holds the gate's codes to UNGATED_WRITES.
  */
 function actionOperation(method: string, pattern: string, group: readonly RegisteredAction[], gated: GateList): [string, JsonObject] {
   const actions = [...group].sort(byCatalogOrder);
@@ -591,6 +635,7 @@ function actionOperation(method: string, pattern: string, group: readonly Regist
   const gates = NON_CORE.has(plugin) && actions.every(({ def }) => def.whilePluginOff !== "enabled");
   if (gates) gated.push([plugin, "disabled"], [plugin, "unavailable"]);
   const again = [...new Set(actions.flatMap(({ def }) => def.prepareAgainOn ?? []))].sort(byText);
+  const multipart = fileBody(pattern, actions);
   const coded: Coded[] = [
     BODY_REFUSAL,
     ...(gates ? [gateCoded(plugin, "disabled"), gateCoded(plugin, "unavailable")] : []),
@@ -610,7 +655,9 @@ function actionOperation(method: string, pattern: string, group: readonly Regist
       ...(isReleased ? [] : [NOT_RELEASED]),
     ].join("\n\n"),
     ...(segments(pattern).length > 0 ? { parameters: pathParameters(pattern, actions) } : {}),
-    requestBody: EMPTY_BODY_ROUTES.has(`${method} ${pattern}`)
+    requestBody: multipart
+      ? multipart
+      : EMPTY_BODY_ROUTES.has(`${method} ${pattern}`)
       ? { required: false, description: "The route reads an empty body as `{}`.", content: { "application/json": { schema: routeBody(actions) } } }
       : { required: true, content: { "application/json": { schema: routeBody(actions) } } },
     responses: responses(

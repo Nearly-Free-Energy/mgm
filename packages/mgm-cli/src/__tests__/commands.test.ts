@@ -45,7 +45,7 @@ describe("mgm login", () => {
       client_id: CLIENT_ID,
       client_kind: "operator",
       token_file: tokenPath(),
-      contract: { cli: "0.2.1", installation: "0.2.1" },
+      contract: { cli: "0.2.2", installation: "0.2.2" },
       contract_note: null,
     });
     const opened = site.state.opened[0];
@@ -187,7 +187,7 @@ describe("mgm whoami", () => {
         `Signed in to ${ORIGIN} as ${USER.email}.`,
         "Client:     operator (the MGM command line)",
         `Token file: ${tokenPath()} (readable only by you)`,
-        "Contract:   0.2.1 (this mgm), 0.2.1 (installation)",
+        "Contract:   0.2.2 (this mgm), 0.2.2 (installation)",
         "",
       ].join("\n"),
     );
@@ -198,7 +198,7 @@ describe("mgm whoami", () => {
       client_id: CLIENT_ID,
       client_kind: "operator",
       token_file: tokenPath(),
-      contract: { cli: "0.2.1", installation: "0.2.1" },
+      contract: { cli: "0.2.2", installation: "0.2.2" },
       contract_note: null,
     });
   });
@@ -206,13 +206,13 @@ describe("mgm whoami", () => {
   it("says so when the installation's contract differs from its own", async () => {
     site.state.contract = "0.3.0";
     const result = await mgm(["whoami"]);
-    expect(result.out).toContain("This mgm speaks GUI contract 0.2.1, and the installation 0.3.0.");
+    expect(result.out).toContain("This mgm speaks GUI contract 0.2.2, and the installation 0.3.0.");
   });
 
   it("asks Supabase Auth who it is while the installation's release has no manifest", async () => {
     site.state.manifest = "unreleased";
     const answer = await whoami(depsFor(site, store), {});
-    expect(answer).toMatchObject({ email: USER.email, client_kind: "operator", contract: { cli: "0.2.1", installation: null }, contract_note: null });
+    expect(answer).toMatchObject({ email: USER.email, client_kind: "operator", contract: { cli: "0.2.2", installation: null }, contract_note: null });
   });
 
   it("refreshes an expiring token first, and says to sign in again when the refresh is refused", async () => {
