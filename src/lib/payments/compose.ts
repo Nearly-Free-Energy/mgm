@@ -73,6 +73,10 @@ export const PaymentsPlugin = {
     const registry = ctx.paymentProviderRegistry;
     let active = true;
     const providers: ProviderFactory = {
+      testConfiguration: (input) => {
+        if (!active) throw new Error("Payment provider plugin unavailable");
+        return registry.testConfiguration(input);
+      },
       forAccount: (account) => {
         if (!active) throw new Error("Payment provider plugin unavailable");
         return registry.forAccount(account);

@@ -11,6 +11,7 @@ import type {
   ProviderFactory,
 } from "../repository";
 import type { TransactionSnapshot } from "../providers/types";
+import { PAYMENT_NOTIFICATION_PATH } from "../repository";
 
 export const ORG = "11111111-1111-1111-1111-111111111111";
 export const COMMUNITY = "22222222-2222-2222-2222-222222222222";
@@ -108,12 +109,34 @@ export function baseRepo(overrides: Partial<PaymentsRepository> = {}): PaymentsR
     findAttemptByTracking: async () => null,
     applyBillPayment: async () => ({ error: null }),
     reconcileAttempt: async () => ({ error: null }),
+    findSetupAccount: async () => ({ account: null, error: null }),
+    findOverrideAccounts: async () => ({ accounts: [], error: null }),
+    readSetupSecret: async () => null,
+    saveMerchantAccount: async () => ({ id: "acc-new", error: null }),
+    getCommunityOrganization: async () => ORG,
+    getMerchantAccountOrganization: async () => ORG,
+    getCommunityOverride: async () => null,
+    saveCommunityOverride: async () => null,
+    clearCommunityOverride: async () => null,
     ...overrides,
   };
 }
 
+/**
+ * The notification URL the fake provider registers, as the capability
+ * computes it with an identity appUrl: the path the real provider's test
+ * registers too (merchant-configuration.ts).
+ */
+export const IPN_URL = PAYMENT_NOTIFICATION_PATH;
+
 export function providers(): ProviderFactory {
   return {
+    testConfiguration: async (input) => ({
+      ok: true as const,
+      baseUrl: input.sandbox ? "https://cybqa.pesapal.com/pesapalv3" : "https://pay.pesapal.com/v3",
+      ipnId: "ipn-new",
+      ipnUrl: IPN_URL,
+    }),
     forAccount: async () => ({
       ok: true as const,
       provider: {
@@ -148,5 +171,6 @@ export function verifiedProvider(snapshot: Partial<TransactionSnapshot> = {}) {
     const result = await original(account);
     return result.ok ? { ...result, provider: { ...result.provider, getTransaction } } : result;
   });
-  return { factory: { forAccount }, getTransaction, forAccount };
+  const testConfiguration = vi.fn(factory.testConfiguration);
+  return { factory: { forAccount, testConfiguration }, getTransaction, forAccount, testConfiguration };
 }
