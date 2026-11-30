@@ -69,37 +69,35 @@
 --     an agent client only once ADR-008 decision 8's condition is met, and
 --     this migration does not serve it.
 --  5. A RESTRICTIVE read policy TO mgm_agent on devices, calling
---     agent_can_read_device, a definer function added here for it: the
---     role's twin on devices and the staff policy on devices are ORed, and
---     the twin asks nothing of the plugins, so without it a tenant's
---     assistant would read its own meters whatever the plugins' state, and
---     a staff member who also rents a unit would read that unit's meters in
---     an organization where the assistant is off, and a super admin's
---     assistant would read every device (below). A device's organization is
---     resolved through its edge, which a tenant-only person's role cannot
---     read, so the policy cannot be written over the tables alone. The
---     function answers true only for a device whose organization has the
---     assistant on, and which the caller either reaches as staff
---     (user_can_access_microgrid on the edge's microgrid) or rents, where the
---     device's organization has the tenant app on and the caller holds a
---     tenant row for a unit linked to it whose organization has both on.
---     It answers a boolean, and only about a device the caller reaches, so
---     its direct call through the database API discloses nothing the
---     caller's own reads do not. Its EXECUTE goes to mgm_agent alone: no
---     other role's policy calls it.
+--     agent_can_read_device, a definer function added here for it, that
+--     keeps an agent token to the devices of the person's own units. The
+--     role's twin on devices and the staff policy on devices ("Authorized
+--     users can access devices", 00002, which names no role) are ORed, so
+--     without it a staff member's assistant would read the granted columns
+--     of every device on every microgrid the person reaches (a super
+--     admin's, every device of every organization with the assistant on),
+--     and a tenant's assistant would read its own meters whatever the
+--     plugins' state. tenant.home needs only the tenant's own meters, and no
+--     marked staff view reads devices with the caller's client yet, so the
+--     function has no staff branch: a staff member's assistant reads no
+--     devices row, and one who also rents a unit reads that unit's meters
+--     only. A device's organization is resolved through its edge, which a
+--     tenant-only person's role cannot read, so the policy cannot be written
+--     over the tables alone. The function answers true only for a device
+--     whose organization has the assistant and the tenant app on, and for
+--     which the caller holds a tenant row for a unit linked to it whose
+--     organization has both on. It answers a boolean, and only about a
+--     device of the caller's own units, so its direct call through the
+--     database API discloses nothing the caller's own reads do not. Its
+--     EXECUTE goes to mgm_agent alone: no other role's policy calls it.
 --
---     The staff policy on devices ("Authorized users can access devices",
---     00002) does not keep a staff member's assistant to the organizations
---     where the assistant is on by itself. It reads the edge's microgrid
---     with a subquery as the caller, under the RESTRICTIVE policy on edges
---     (20261129100000), so for an edge where the assistant is off the
---     subquery finds nothing and it calls user_can_access_microgrid(NULL).
---     That is false for an organization manager, and true for a super
---     admin, since user_can_access_org answers is_super_admin() whatever the
---     id: before this policy, a super admin's agent token read the granted
---     columns of every device, the assistant's switch aside.
---     agent_role.test.ts checks that it now reads none where the assistant
---     is off.
+--     The pull request that first serves a staff view reading devices to an
+--     agent client decides that view's devices, by column, in a new
+--     migration (ADR-008 decision 8), rather than widening this function to
+--     everything the person reaches as staff. agent_role.test.ts and
+--     tenant-home-agent.db.test.ts check that an organization manager's and
+--     a super admin's agent token read no devices row, and that one who also
+--     rents a unit reads only that unit's.
 --  6. fn_tenant_shared_meter_days is re-issued from 20261120090000 (its
 --     only definition) with one condition added, the one fn_tenant_home
 --     has (20261130100000): when the caller's role is mgm_agent, it refuses
@@ -124,7 +122,7 @@
 -- assistant and the tenant app are both on for the unit's organization,
 -- and an agent token reads through the database API no tenants,
 -- tenant_devices or devices row of a unit where they are not, no devices
--- row of an organization where the assistant is off (sections 4 and 5),
+-- row but its own units' meters (sections 4 and 5),
 -- nothing of the unit through fn_tenant_home (20261130100000), and no
 -- shared days through fn_tenant_shared_meter_days (section 6). What it reads while
 -- they are on is no more than the tenant's own browser token reads. The
@@ -196,7 +194,7 @@ CREATE POLICY "Agent tokens read only the caller's own meter assignments"
     )
   );
 
--- ── 5. Only devices where the assistant is on ───────────────────────────
+-- ── 5. Only the devices of the caller's own units ───────────────────────
 
 CREATE OR REPLACE FUNCTION public.agent_can_read_device(_device_id UUID)
 RETURNS BOOLEAN
@@ -213,22 +211,17 @@ AS $$
       JOIN communities c ON c.id = m.community_id
      WHERE d.id = _device_id
        AND mgm_plugin_enabled_for_org(c.org_id, 'assistant')
-       AND (
-         user_can_access_microgrid(e.microgrid_id)
-         OR (
-           mgm_plugin_enabled_for_org(c.org_id, 'tenant-app')
-           AND EXISTS (
-             SELECT 1
-               FROM tenant_devices td
-               JOIN tenants t ON t.id = td.tenant_id
-               JOIN microgrids tm ON tm.id = t.microgrid_id
-               JOIN communities tc ON tc.id = tm.community_id
-              WHERE td.device_id = d.id
-                AND user_can_access_tenant(td.tenant_id)
-                AND mgm_plugin_enabled_for_org(tc.org_id, 'assistant')
-                AND mgm_plugin_enabled_for_org(tc.org_id, 'tenant-app')
-           )
-         )
+       AND mgm_plugin_enabled_for_org(c.org_id, 'tenant-app')
+       AND EXISTS (
+         SELECT 1
+           FROM tenant_devices td
+           JOIN tenants t ON t.id = td.tenant_id
+           JOIN microgrids tm ON tm.id = t.microgrid_id
+           JOIN communities tc ON tc.id = tm.community_id
+          WHERE td.device_id = d.id
+            AND user_can_access_tenant(td.tenant_id)
+            AND mgm_plugin_enabled_for_org(tc.org_id, 'assistant')
+            AND mgm_plugin_enabled_for_org(tc.org_id, 'tenant-app')
        )
   );
 $$;
@@ -240,10 +233,10 @@ REVOKE EXECUTE ON FUNCTION public.agent_can_read_device(UUID) FROM PUBLIC, anon,
 GRANT  EXECUTE ON FUNCTION public.agent_can_read_device(UUID) TO mgm_agent;
 
 COMMENT ON FUNCTION public.agent_can_read_device(UUID) IS
-  '#302, 20261130110000. True iff the device''s organization has the assistant on and the caller either reaches the device''s microgrid as staff (user_can_access_microgrid) or holds a tenant row for a unit linked to the device (whatever its effective dates, as user_is_tenant_of_device) whose organization has the assistant and the tenant app on, while the device''s organization has the tenant app on too. The RESTRICTIVE read policy TO mgm_agent on devices calls it, so an agent token reads no device where the assistant is off, nor a rented device where the tenant app is off. Not an access check for any other role; do not call it from a policy that applies to authenticated.';
+  '#302, 20261130110000. True iff the device''s organization has the assistant and the tenant app on and the caller holds a tenant row for a unit linked to the device (whatever its effective dates, as user_is_tenant_of_device) whose organization has both on. No staff branch: the RESTRICTIVE read policy TO mgm_agent on devices calls it, so an agent token reads the devices of the person''s own units only, none a staff member reaches as staff, and none where either plugin is off. A marked staff view that reads devices gets its own decision in a new migration; do not widen this to user_can_access_microgrid. Not an access check for any other role; do not call it from a policy that applies to authenticated.';
 
-DROP POLICY IF EXISTS "Agent tokens read only devices where the assistant is on" ON public.devices;
-CREATE POLICY "Agent tokens read only devices where the assistant is on"
+DROP POLICY IF EXISTS "Agent tokens read only the caller's own units' devices" ON public.devices;
+CREATE POLICY "Agent tokens read only the caller's own units' devices"
   ON public.devices
   AS RESTRICTIVE
   FOR SELECT

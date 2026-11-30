@@ -481,7 +481,13 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   (`unitAssistantGate`). The read interface reads it with `unit`, and
   `dispatchTenantView` asks the assistant's gate and then the tenant app's
   about that organization before the loader runs (`tenantAgentGate`), so
-  it is refused while either is off. A staff member's assistant, holding no
+  it is refused while either is off. That refusal is `404 gui_not_found`,
+  never the gates' `409`: `fn_tenant_home` answers an agent token no row
+  for a unit whose organization has either plugin off, so the unit is not
+  found before a gate is asked, as the agent listing leaves it out, and a
+  gate's `409`, which comes only from a plugin turned off between the two
+  reads, is answered the same way (`unitPluginOff` in `view.ts`); a gate's
+  `503` is passed on. A staff member's assistant, holding no
   tenant row for the unit, reaches no tenant view. In such a view the model
   may name that tenant as its entity, and nothing else about any tenant.
 - The agent listing, `GET /api/gui/agent/places` (`agent-places.ts`, only
@@ -516,13 +522,14 @@ policies and `RESTRICTIVE` policies on `tenants` and `tenant_devices` that
 leave a staff member's assistant no tenant row and no link but those of a
 unit the person rents, and none of a unit whose organization has the
 assistant or the tenant app off, and a `RESTRICTIVE` policy on `devices`
-(through `agent_can_read_device`) that leaves it no device of an
-organization where the assistant is off, nor a rented device where the
+(through `agent_can_read_device`) that leaves it no device but those of
+the person's own units, and none of those where the assistant or the
 tenant app is off, and runs `fn_tenant_shared_meter_days`, which refuses
 it a unit whose organization has the assistant off; no device name
-and no device config. The staff policy on `devices` alone would not hold
-the switch for a super admin, for whom `user_can_access_microgrid(NULL)`
-is true. A tenant-only person's assistant reads no
+and no device config. The staff policy on `devices` names no role, so
+`agent_can_read_device` has no staff branch: a staff member's assistant
+reads no `devices` row, and one who also rents a unit reads only that
+unit's meters. A tenant-only person's assistant reads no
 `tenants` row; one who is also staff of the unit's organization reads that
 unit's `id` and `microgrid_id` only. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
