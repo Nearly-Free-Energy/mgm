@@ -512,8 +512,8 @@ function hostOperation(route: HostRoute, surface: DescribedSurface, gated: GateL
  *   microgrid and tenant routes).
  * - The edge delete and the connection check, and the organization
  *   directory's three typed deletes and the invitation resend, read nothing
- *   as `{}` through parseJsonBody's `whenEmpty` (the typed deletes then
- *   answer 428 for the name).
+ *   as `{}` through parseJsonBody's `whenEmpty` (the typed deletes, the
+ *   edge's among them, then answer 428 for the name).
  * - The access removal reads nothing as a removal with no confirmation.
  * openapi.test.ts fails while this list and the action route handlers that
  * read an empty body disagree.

@@ -90,7 +90,7 @@ export async function POST(
 ): Promise<NextResponse> {
   const { id } = await params;
   if (!UUID_RE.test(id)) {
-    return NextResponse.json({ error: "Invalid tenant ID — expected UUID" }, { status: 400 });
+    return answer(400, "Invalid tenant ID — expected UUID", "tenant_invalid_id");
   }
 
   const parsed = await parseJsonBody(request, TenantAccessGrantBody);
