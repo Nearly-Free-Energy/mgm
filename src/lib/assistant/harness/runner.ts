@@ -113,6 +113,9 @@ function raced<T>(work: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** The longest delay AbortSignal.timeout accepts (an unsigned 32-bit number of milliseconds). */
+const MAX_TIMER_MS = 2 ** 32 - 1;
+
 export function createHarness(deps: HarnessDeps): Harness {
   return { run: (task, options) => runHarness(deps, task, options) };
 }
@@ -145,8 +148,17 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
   };
   const budgetStop = (step: number, budget: BudgetKind) => stop(BUDGET_STOP[budget], { kind: "budget_stop", step, budget });
 
-  /** The signal a port gets: the caller's, and the wall clock still left. */
-  const callSignal = () => AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, budgets.wallClockMs - elapsed()))]);
+  /**
+   * The signal a port gets: the caller's, and the wall clock still left.
+   * AbortSignal.timeout takes whole milliseconds and refuses a larger delay
+   * than 2^32 - 1 with a RangeError (Node 24), so the time left, which is
+   * fractional when the cap or the injected clock is, is rounded up and
+   * clamped, and a cap above the clamp is simply not reached by the timer
+   * (the runner's own check against the cap still applies). If the platform's
+   * limit on a timeout changes, revisit the clamp.
+   */
+  const callSignal = () =>
+    AbortSignal.any([signal, AbortSignal.timeout(Math.min(MAX_TIMER_MS, Math.max(1, Math.ceil(budgets.wallClockMs - elapsed()))))]);
 
   /**
    * What a thrown error from a port means: the caller aborted, the time ran

@@ -76,6 +76,15 @@ describe("budgets", () => {
     expect(stopped(outcome)).toBe("budget_wall_clock");
   });
 
+  it("runs with a fractional wall-clock cap or clock, and with a cap too large for a timer, instead of rejecting", async () => {
+    // AbortSignal.timeout throws RangeError for a fractional or oversized delay.
+    await expect(harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 100.5 } }))).resolves.toHaveProperty("status");
+    let t = 0.25;
+    const fractional = await harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 100 }, now: () => (t += 30.4) }));
+    expect(stopped(fractional)).toBe("budget_wall_clock");
+    await expect(harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 1e12 } }))).resolves.toHaveProperty("status");
+  });
+
   it("stops at the token cap, and discards a step that overspends it", async () => {
     const outcome = await harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, tokens: 25 } }));
     expect(stopped(outcome)).toBe("budget_tokens");
