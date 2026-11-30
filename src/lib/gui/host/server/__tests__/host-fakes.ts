@@ -29,13 +29,20 @@ export const superAdmin = () => role("super_admin", null);
  * An `fn_tenant_home` row (20261118100100) for each of `units`, answering
  * only the unit asked for, as the function answers a caller holding a
  * tenant row for it. Pass to tableClient's `rpcs`.
+ *
+ * `agentAnswers`, when given, mirrors what 20261130100000 adds for an agent
+ * token (mgm_agent): no row unless it is true for the unit's organization,
+ * as the function answers only where the assistant and the tenant app are
+ * both on. A test of an agent client whose gates it sets off passes one
+ * reading the same state, or it tests a unit the database never returns.
  */
 export function tenantHomes(
   units: readonly { id: string; name: string; unitLabel?: string | null; microgrid?: string; timezone?: string; orgId: string }[],
+  agentAnswers?: (orgId: string) => boolean,
 ) {
   return {
     fn_tenant_home: (args: Record<string, unknown>): TableResult => {
-      const unit = units.find((u) => u.id === args._tenant_id);
+      const unit = units.find((u) => u.id === args._tenant_id && (agentAnswers?.(u.orgId) ?? true));
       return {
         data: unit
           ? [
