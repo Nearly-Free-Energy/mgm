@@ -41,7 +41,7 @@ const mockFrom = vi.fn(() => ({
   insert: mockInsert,
 }));
 /** rpc("fn_rate_schedule_save_version", args).single(): the save, which compares and stores in the database (#310). */
-const mockRpc = vi.fn((_name: string, _args: Record<string, unknown>) => ({ single: mockSingle }));
+const mockRpc = vi.fn<(name: string, args: Record<string, unknown>) => { single: typeof mockSingle }>(() => ({ single: mockSingle }));
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ from: mockFrom, rpc: mockRpc }),
