@@ -16,6 +16,7 @@ import "server-only";
  */
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { buildInvoiceSettingsModel } from "./invoice-settings-model";
+import { isUuid } from "./period-history-model";
 
 type Refusal = Extract<Loaded<never>, { ok: false }>;
 
@@ -25,10 +26,14 @@ export const INVOICE_SETTINGS_REFUSALS = {
 } as const satisfies Record<string, Refusal>;
 
 export async function loadInvoiceSettings(req: SurfaceRequest): Promise<Loaded<LoadedModel<"record">>> {
+  // A community id that is not a UUID names no community; asked of the
+  // database it would fail the uuid cast and read as unavailable.
+  const id = req.params.id;
+  if (!id || !isUuid(id)) return INVOICE_SETTINGS_REFUSALS.notFound;
   const { data: community, error } = await req.supabase
     .from("communities")
     .select("id, invoice_prefix, invoice_config")
-    .eq("id", req.params.id)
+    .eq("id", id)
     .maybeSingle<{ id: string; invoice_prefix: string | null; invoice_config: unknown }>();
   if (error) return INVOICE_SETTINGS_REFUSALS.unavailable;
   if (!community) return INVOICE_SETTINGS_REFUSALS.notFound;

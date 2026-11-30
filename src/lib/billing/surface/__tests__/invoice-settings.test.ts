@@ -4,7 +4,8 @@
  * action's strict input accepts, even when a stored section carries keys the
  * schema does not know; settings that cannot be read leave the action out;
  * and its loader reads the community through the person's own client and
- * refuses with fixed copy, never the database's message.
+ * refuses with fixed copy, never the database's message, and a community id
+ * that is not a UUID with 404 before any read.
  */
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
@@ -75,13 +76,13 @@ describe("buildInvoiceSettingsModel", () => {
   });
 });
 
-const req = (client: SupabaseClient): SurfaceRequest =>
+const req = (client: SupabaseClient, id: string = COMMUNITY): SurfaceRequest =>
   ({
     supabase: client,
     user: { id: "e3100000-0000-4000-8fff-000000000001" } as User,
     roles: [superAdmin()],
     organizationId: "e3100000-0000-4000-8000-000000000001",
-    params: { id: COMMUNITY },
+    params: { id },
     search: new URLSearchParams(),
     locale: "en-GB",
     now: new Date("2026-11-28T09:00:00Z"),
@@ -111,5 +112,14 @@ describe("loadInvoiceSettings", () => {
     const failed = await loadInvoiceSettings(req(tableClient({ communities: { data: null, error: { message: SECRET } } }).client));
     expect(failed).toEqual(INVOICE_SETTINGS_REFUSALS.unavailable);
     expect(JSON.stringify(failed)).not.toContain(SECRET);
+  });
+
+  it("answers 404 for a community id that is not a UUID without asking the database, which would fail the cast", async () => {
+    for (const id of ["not-a-uuid", "", `${COMMUNITY}x`]) {
+      // The client would answer the cast's failure, read as 503, if asked.
+      const { client, calls } = tableClient({ communities: { data: null, error: { message: "invalid input syntax for type uuid" } } });
+      expect(await loadInvoiceSettings(req(client, id)), id).toEqual(INVOICE_SETTINGS_REFUSALS.notFound);
+      expect(calls, id).toEqual([]);
+    }
   });
 });
