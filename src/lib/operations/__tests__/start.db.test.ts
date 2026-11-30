@@ -430,6 +430,22 @@ desc("the continue action's route", () => {
     expect(siteDayResultSchema.safeParse(operationsOf(MG)[0].result).success).toBe(true);
   }, 120_000);
 
+  it("writes the result from a stored refused read without reading the source again, and a second send writes nothing", async () => {
+    // Metering off: the stored record is a refusal, which continuing seals as it is (a refusal is a finding).
+    await setPlugin(ORG_A, false, "metering");
+    const id = await running();
+    await captureOnly(id);
+    const spy = vi.spyOn(MeteringCapability.prototype, "captureSiteDay");
+    const first = await continueOn(id);
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({ status: "completed", outcome: "completed" });
+    expect(operationsOf(MG)[0].result).toMatchObject({ outcome: "evidence_limited", findings: [{ cat: "refusal" }] });
+    const second = await continueOn(id);
+    expect(second.status).toBe(409);
+    expect(spy).not.toHaveBeenCalled();
+    expect(evidenceOf(id)).toEqual([{ outcome: "refused", captured_by: managerA.userId }]);
+  }, 120_000);
+
   it("keeps an investigation running when the capture fails, and names it so the person can continue or cancel it", async () => {
     const id = await running();
     vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockRejectedValueOnce(new Error("defect"));
@@ -452,6 +468,12 @@ desc("the continue action's route", () => {
     // One writes the result; the others get the stored record and are refused a second result, or finish it first.
     expect(answers.filter((a) => a.status === 200).length).toBeGreaterThanOrEqual(1);
     for (const a of answers) expect([200, 409]).toContain(a.status);
+    // A request that lost the race to complete it is told it ended, not that it is still running.
+    for (const a of answers.filter((x) => x.status === 409)) {
+      expect(a.json).toMatchObject({ code: "operation_not_running" });
+      expect(String(a.json.error)).not.toContain("still running");
+      expect(a.json.investigation_id).toBeUndefined();
+    }
     expect(evidenceOf(id)).toEqual([{ outcome: "refused", captured_by: managerA.userId }]);
     expect(operationsOf(MG)[0]).toMatchObject({ id, status: "completed", failure_code: null });
   }, 120_000);

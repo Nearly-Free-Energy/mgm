@@ -41,14 +41,16 @@
  * function ever accepts a new read after a refused one without a new
  * investigation, revisit.
  *
- * Two continues of one investigation at once both see no record and both
- * capture, and the check and the capture are two requests, not one
- * transaction. The capture of a continue therefore carries a key that is the
- * investigation's own (`continueAttemptKey`), so the capture function's
- * repeated-key rule (E4), decided under the operation's lock, gives the
- * second the first's record and the two make one, not two refusals that
- * could reach the third and end the investigation `no_successful_read`. A
- * start's capture keeps its random key: a start creates its investigation,
+ * One continue after another never captures twice: once a record is stored
+ * the next goes straight to the result, so the second and third records the
+ * capture function allows (E4, `no_successful_read`) are not reached by
+ * continuing in turn. Only two continues of one investigation at once could
+ * reach them: both see no record and both capture, since the check and the
+ * capture are two requests, not one transaction. The capture of a continue
+ * therefore carries a key that is the investigation's own
+ * (`continueAttemptKey`), so the capture function's repeated-key rule (E4),
+ * decided under the operation's lock, gives the second the first's record
+ * and the two make one. A start's capture keeps its random key: a start creates its investigation,
  * so nothing else holds it. If a continue is ever offered for an
  * investigation that already holds records of other keys and is meant to
  * capture again, this key must change with it.
@@ -177,7 +179,16 @@ async function resultFrom(
     throw error;
   }
   const written = await operations.writeResult(id, result);
-  if (!written.ok) return stopped(written);
+  if (!written.ok) {
+    // The result function refuses an ended operation, so another request
+    // completed or cancelled it between this one's read and its write
+    // (E3). It is not running, so the failure carries no id: an answer that
+    // names the investigation says it is still running (the route's
+    // wording), which is false here. If the function ever refuses a running
+    // operation with this code, revisit.
+    if (written.code === "operation_not_running") return { ok: false, failure: written, investigationId: null };
+    return stopped(written);
+  }
   return { ok: true, data: { investigation: written.data, outcome: "completed" } };
 }
 

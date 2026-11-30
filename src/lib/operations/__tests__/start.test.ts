@@ -177,6 +177,21 @@ describe("startInvestigation", () => {
     }
   });
 
+  it("returns a result refused because the investigation ended meanwhile with no id, so no answer says it is still running", async () => {
+    const evidence = await realEvidence("C01");
+    for (const run of [
+      (c: OperationsCapabilityContract) => startInvestigation(c, query),
+      (c: OperationsCapabilityContract) => continueInvestigation(c, OP),
+    ]) {
+      const { capability } = fake({
+        captureEvidence: ok(stored(evidence)),
+        getInvestigation: ok({ investigation: inv(), evidence }),
+        writeResult: refuse(409, "operation_not_running"),
+      });
+      expect(await run(capability)).toMatchObject({ ok: false, failure: { status: 409, code: "operation_not_running" }, investigationId: null });
+    }
+  });
+
   it("returns a failed read-back with the id", async () => {
     const { capability } = fake({ getInvestigation: refuse(503, "operations_unavailable") });
     expect(await startInvestigation(capability, query)).toMatchObject({ ok: false, failure: { status: 503 }, investigationId: OP });
