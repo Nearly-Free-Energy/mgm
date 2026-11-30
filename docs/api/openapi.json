@@ -5558,7 +5558,7 @@
         },
         "responses": {
           "400": {
-            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it. `error` describes the first problem, and `field` names the top-level field it is in, when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5722,7 +5722,7 @@
         },
         "responses": {
           "400": {
-            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it. `error` describes the first problem, and `field` names the top-level field it is in, when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
               "application/json": {
                 "schema": {
