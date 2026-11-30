@@ -1,7 +1,7 @@
 /**
  * The connected-app notice (#273, ADR-008 decision 3): which app, its kind,
  * what it may do and when, and where to revoke it, with no sign-in link,
- * token or code, and no address or device.
+ * token or code, and no IP address or device.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -49,7 +49,7 @@ describe("connectedAppNotice", () => {
     );
   });
 
-  it("carries no sign-in link, token or code, and no address or device", () => {
+  it("carries no sign-in link, token or code, and no IP address or device", () => {
     for (const client of [operator, agent]) {
       const notice = connectedAppNotice({ to: "person@example.test", client, at: AT });
       const all = `${notice.subject}\n${notice.text}`;

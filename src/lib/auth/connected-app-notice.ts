@@ -12,7 +12,7 @@ import "server-only";
  * open (ADR-008, amendments of 30 Nov 2026). The approval is recorded before
  * Supabase Auth issues the code, so it says "approved to sign in", not
  * "signed in". It is a notice, not a credential: it carries no sign-in
- * link, token or code, and no address or device. It goes only through the
+ * link, token or code, and no IP address or device. It goes only through the
  * deployment's sender (sendNotice with no organization); if it ever needs a
  * sign-in link, it must go through issueSignInLink instead.
  */
