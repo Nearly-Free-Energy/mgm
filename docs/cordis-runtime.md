@@ -481,7 +481,13 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   (`unitAssistantGate`). The read interface reads it with `unit`, and
   `dispatchTenantView` asks the assistant's gate and then the tenant app's
   about that organization before the loader runs (`tenantAgentGate`), so
-  it is refused while either is off. A staff member's assistant, holding no
+  it is refused while either is off. That refusal is `404 gui_not_found`,
+  never the gates' `409`: `fn_tenant_home` answers an agent token no row
+  for a unit whose organization has either plugin off, so the unit is not
+  found before a gate is asked, as the agent listing leaves it out, and a
+  gate's `409`, which comes only from a plugin turned off between the two
+  reads, is answered the same way (`unitPluginOff` in `view.ts`); a gate's
+  `503` is passed on. A staff member's assistant, holding no
   tenant row for the unit, reaches no tenant view. In such a view the model
   may name that tenant as its entity, and nothing else about any tenant.
 - The agent listing, `GET /api/gui/agent/places` (`agent-places.ts`, only

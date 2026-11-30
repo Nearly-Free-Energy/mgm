@@ -36,8 +36,9 @@
  * out a second organization of the same person where it stays off, which the
  * same token cannot read through the database API either; a tenant's agent
  * token lists its own unit, by id, with tenant.home, only once the tenant
- * app and the assistant are both on for its organization, and reads that
- * view as `mgm_agent`; a browser session's token is refused as a bearer;
+ * app and the assistant are both on for its organization, reads that view as
+ * `mgm_agent`, and is answered gui_not_found for it while either is off,
+ * never the gates' 409; a browser session's token is refused as a bearer;
  * a live token with a mark set by hand, as on a route middleware skipped, is
  * refused by the route's createClient.
  *
@@ -473,8 +474,22 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       return res.json();
     };
 
+    const { GET: view } = await import("@/app/api/gui/view/route");
+    /**
+     * What the view route answers the token for the unit's tenant view. While
+     * either plugin is off, fn_tenant_home answers the token no row, so the
+     * unit is a page that does not exist (agentView in agent-read.ts), never
+     * the gate's assistant_disabled or tenant_app_disabled.
+     */
+    const home = async () => {
+      const res = await view(new NextRequest(`${APP}/api/gui/view?href=${encodeURIComponent(`/my?unit=${F.unit}`)}`, { headers }));
+      return { status: res.status, body: await res.json() };
+    };
+    const NOT_FOUND = { status: 404, body: expect.objectContaining({ ok: false, code: "gui_not_found" }) };
+
     // Both plugins are off by default.
     expect(await list()).toEqual({ type: "agent-places", organizations: [], units: [] });
+    expect(await home()).toEqual(NOT_FOUND);
     const rows = [
       { org_id: F.org, plugin_name: "assistant", enabled: true, version: "0.1.0" },
       { org_id: F.org, plugin_name: "tenant-app", enabled: true, version: "0.1.0" },
@@ -483,6 +498,7 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       // The assistant alone is not enough: the tenant app is off.
       expect((await svc.from("mgm_plugins").insert(rows[0])).error).toBeNull();
       expect(await list()).toEqual({ type: "agent-places", organizations: [], units: [] });
+      expect(await home()).toEqual(NOT_FOUND);
       expect((await svc.from("mgm_plugins").insert(rows[1])).error).toBeNull();
       const body = await list();
       // tenant.home is the one marked tenant view (#302).
@@ -492,11 +508,10 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
 
       // And the view route serves it, read as mgm_agent from the database
       // (20261130110000): the unit, which has no meter, by its own label.
-      const { GET: view } = await import("@/app/api/gui/view/route");
       const res = await view(new NextRequest(`${APP}/api/gui/view?href=${encodeURIComponent("/my")}`, { headers }));
-      const home = await res.json();
-      expect(res.status, JSON.stringify(home)).toBe(200);
-      expect(home).toMatchObject({
+      const served = await res.json();
+      expect(res.status, JSON.stringify(served)).toBe(200);
+      expect(served).toMatchObject({
         type: "assistant-view",
         view: "tenant.home",
         org: null,
@@ -504,10 +519,15 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
         model: { title: "A1", entity: { kind: "tenant", id: F.unit, label: "A1" } },
       });
       const fields = Object.fromEntries(
-        (home.model.body.sections as { fields: { key: string; value: unknown }[] }[]).flatMap((section) => section.fields).map((f) => [f.key, f.value])
+        (served.model.body.sections as { fields: { key: string; value: unknown }[] }[]).flatMap((section) => section.fields).map((f) => [f.key, f.value])
       );
       expect(fields.meters).toEqual({ t: "text", text: "No meter is assigned to this unit today" });
-      for (const absent of [EMAIL.tenant, tenant.userId, F.org, F.microgrid, F.edge]) expect(JSON.stringify(home)).not.toContain(absent);
+      for (const absent of [EMAIL.tenant, tenant.userId, F.org, F.microgrid, F.edge]) expect(JSON.stringify(served)).not.toContain(absent);
+
+      // The tenant app alone is not enough either: the assistant is off.
+      expect((await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", "assistant")).error).toBeNull();
+      expect(await list()).toEqual({ type: "agent-places", organizations: [], units: [] });
+      expect(await home()).toEqual(NOT_FOUND);
     } finally {
       await svc.from("mgm_plugins").delete().eq("org_id", F.org).in("plugin_name", ["assistant", "tenant-app"]);
     }

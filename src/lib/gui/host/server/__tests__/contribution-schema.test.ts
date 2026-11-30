@@ -10,6 +10,7 @@ import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/sur
 import { ASSISTANT_READS, type AssistantRead } from "../../../assistant-reads";
 import {
   ASSISTANT_READING,
+  TENANT_VIEWS_ONLY,
   SurfaceContributionError,
   contributionSchema,
   extKeyPaths,
@@ -816,6 +817,44 @@ describe("assistant reading", () => {
         expect(error.issues).not.toContainEqual(onList);
       });
     });
+
+    // TENANT_VIEWS_ONLY: the tenant app reads "per view" only so that its
+    // tenant views may be listed. Any other view it contributes would reach a
+    // staff member's assistant, so neither the mark nor a list entry passes,
+    // whatever ASSISTANT_READING says.
+    describe("a tenant app view that is not a tenant view", () => {
+      const NOT_TENANT = "a tenant-app view that is not a tenant view cannot be read by an assistant";
+      const NOT_LISTABLE = `a tenant-app view that is not a tenant view cannot be on the list of views an assistant may read (src/lib/gui/assistant-reads.ts)`;
+      const asTenantApp = (c: Draft) => Object.assign(c, { plugin: "tenant-app" });
+
+      it("is the rule's only plugin", () => {
+        expect([...TENANT_VIEWS_ONLY]).toEqual(["tenant-app"]);
+        expect(ASSISTANT_READING["tenant-app"]).toBe("per view");
+      });
+
+      it.each(["organization", "installation"] as const)("is refused the mark, listed and pinned, on a view of scope %s", (scope) => {
+        const error = refusal(
+          (c) => asTenantApp(c) && Object.assign(c.views[0], { scope }) && marked(c),
+          CATALOG,
+          UNMARKED,
+          SITE_DAY,
+        );
+        expect(error.issues).toContainEqual(issue(["views", 0, "agent"], NOT_TENANT));
+        expect(error.issues).toContainEqual(issue(["views", 0, "agent"], NOT_LISTABLE));
+      });
+
+      it("is refused a list entry even unmarked", () => {
+        const error = refusal(asTenantApp, CATALOG, UNMARKED, SITE_DAY);
+        expect(error.issues).toContainEqual(issue(["views", 0, "agent"], NOT_LISTABLE));
+        expect(error.issues).not.toContainEqual(issue(["views", 0, "agent"], NOT_TENANT));
+      });
+
+      it("leaves the tenant app's own tenant views to the list and the pin", () => {
+        expect(() => parseContribution(TENANT_APP_SURFACE, CATALOG)).not.toThrow();
+        const c = copy(TENANT_APP_SURFACE) as Draft;
+        expect(c.views.every((v: Draft) => v.scope === "tenant")).toBe(true);
+      });
+    });
   });
 
   // ADR-007 decision 8: a marked view's declaration is pinned by its entry.
@@ -938,6 +977,48 @@ describe("assistant reading", () => {
       expect(error.issues).toEqual(
         base.signals!.map((_, i) => issue(["signals", i, "agent"], `a ${plugin} watcher cannot be read by an assistant`)),
       );
+    });
+
+    // TENANT_VIEWS_ONLY: the tenant app's views may be listed as tenant views,
+    // which the host serves only to the tenant's own agent client; a watcher's
+    // signals have no such limit, so no tenant app watcher passes.
+    describe("of the tenant app", () => {
+      /** TENANT_APP_SURFACE with UNMARKED's watcher, renamed to the tenant app's alias. */
+      const withWatcher = (c: Draft) => {
+        c.signals = [{ ...copy(UNMARKED.signals![0]), id: "tenant.connection" }];
+      };
+      const markedWatcher = (c: Draft) => {
+        withWatcher(c);
+        c.signals[0].agent = "read";
+      };
+      const NOT_READ = "a tenant-app watcher cannot be read by an assistant";
+      const NOT_LISTABLE = `a tenant-app watcher cannot be on the list of watchers an assistant may read (src/lib/gui/assistant-reads.ts)`;
+      /** The real list, which tenant.home, marked in the real contribution, needs, and the watcher's entry. */
+      const LISTED: readonly AssistantRead[] = [...ASSISTANT_READS, { kind: "watcher", id: "tenant.connection" }];
+
+      it("registers unmarked and unlisted", () => {
+        const c = copy(TENANT_APP_SURFACE) as Draft;
+        withWatcher(c);
+        expect(() => parseContribution(c, CATALOG, ASSISTANT_READS)).not.toThrow();
+      });
+
+      it("refuses the mark on a listed watcher", () => {
+        const error = refusal(markedWatcher, CATALOG, TENANT_APP_SURFACE, LISTED);
+        expect(error.issues).toEqual([issue(["signals", 0, "agent"], NOT_READ), issue(["signals", 0, "agent"], NOT_LISTABLE)]);
+      });
+
+      it("refuses the mark on an unlisted watcher", () => {
+        const error = refusal(markedWatcher, CATALOG, TENANT_APP_SURFACE, ASSISTANT_READS);
+        expect(error.issues).toEqual([
+          issue(["signals", 0, "agent"], NOT_READ),
+          issue(["signals", 0, "agent"], unlisted("watchers", "tenant.connection")),
+        ]);
+      });
+
+      it("refuses a list entry on an unmarked watcher", () => {
+        const error = refusal(withWatcher, CATALOG, TENANT_APP_SURFACE, LISTED);
+        expect(error.issues).toEqual([issue(["signals", 0, "agent"], NOT_LISTABLE)]);
+      });
     });
 
     it("refuses a mark other than read", () => {
