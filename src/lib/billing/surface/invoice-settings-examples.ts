@@ -10,19 +10,15 @@ import "server-only";
 import type { ActionRef, ModelOf } from "@/lib/gui/contract";
 import { createFmt } from "@/lib/gui/fmt";
 import type { ActionLink, LoadedModel } from "@/lib/gui/surface";
+import { DISABLED_MESSAGES } from "@/lib/runtime/disabled-messages";
 import { buildInvoiceSettingsModel, INVOICE_SETTINGS_VIEW, SAVE_INVOICE_SETTINGS_ACTION } from "./invoice-settings-model";
 
 const ORG = "00000000-0000-4000-8000-0000000000c0";
 const COMMUNITY = { id: "00000000-0000-4000-8000-0000000000c1", name: "Example community" };
 const fmt = createFmt({ locale: "en-GB" });
 
-/**
- * A copy of the gate's copy for a disabled billing plugin
- * (src/lib/runtime/gate.ts), which the host shows as the notice. If the
- * gate's copy changes, so may this.
- */
-const BILLING_DISABLED =
-  "Billing is disabled for this organization. Enable it in Settings → Plugins; tariffs, periods, bills, and payment history are preserved.";
+/** The gate's copy for a disabled billing plugin, which the host shows as the notice. */
+const BILLING_DISABLED = DISABLED_MESSAGES.billing!;
 
 const FILLED = {
   seller: { legal_name: "Example Energy Ltd", tax_ids: [{ label: "TIN", value: "1000000000" }] },
