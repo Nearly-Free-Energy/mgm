@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { type Deps, type LoggedOut, type SignedIn, type WhoAmI, login, logout, whoami } from "./commands.ts";
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { CLI_CONTRACT, kindLabel } from "./identity.ts";
-import { serveMcp } from "./mcp.ts";
+import { serveMcp, streamWriter } from "./mcp.ts";
 import { HostRefused, type ReadBase, actions, open, places, search, signals, view } from "./reads.ts";
 import { actionsText, jsonSafe, openedText, placesText, searchText, signalsText, terminalSafe, viewText } from "./reads-text.ts";
 
@@ -16,8 +16,12 @@ export type Output = {
   err: (text: string) => void;
   /** Standard input, which `mgm mcp` reads its messages from. */
   input?: NodeJS.ReadableStream;
-  /** Standard output as a stream, whose errors (the client gone) end `mgm mcp`. */
-  outStream?: NodeJS.EventEmitter;
+  /**
+   * Standard output as a stream: `mgm mcp` writes to it through
+   * streamWriter, waiting out a full buffer, and its errors (the client
+   * gone) end the session.
+   */
+  outStream?: NodeJS.WritableStream;
 };
 
 export const USAGE = `Usage: mgm <command> [options]
@@ -237,7 +241,8 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
       }
       case "mcp": {
         if (!output.input) throw new CliError("usage", "mgm mcp needs standard input.", 2);
-        await serveMcp(deps, options, { input: output.input, output: output.outStream, write: output.out, log: (line) => output.err(`${terminalSafe(line)}\n`) });
+        const write = output.outStream ? streamWriter(output.outStream) : output.out;
+        await serveMcp(deps, options, { input: output.input, output: output.outStream, write, log: (line) => output.err(`${terminalSafe(line)}\n`) });
         return 0;
       }
       default:

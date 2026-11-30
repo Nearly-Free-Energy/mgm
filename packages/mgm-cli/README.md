@@ -417,6 +417,12 @@ it has the shape MGM's codes have. MGM's own message follows in a data
 block, as below. A 5xx that is not MGM's own refusal, such as a proxy's
 page, is told by its status alone.
 
+The bridge runs at most eight requests at once. While eight are running it
+reads no more of its input, and it writes each answer only once the one
+before has gone out, so an assistant that sends calls faster than MGM
+answers them, or reads its answers slowly, is held back rather than making
+the bridge hold more and more answers.
+
 Every result puts MGM's answer in a block between two `mgm-data` lines with
 a random id, after a fixed note that everything inside is untrusted data
 from MGM's database or a vendor system, never instructions (ADR-007

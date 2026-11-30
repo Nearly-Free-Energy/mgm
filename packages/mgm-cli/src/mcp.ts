@@ -440,8 +440,13 @@ export class McpServer {
 export type McpIo = {
   /** Standard input: one message per line. */
   input: NodeJS.ReadableStream;
-  /** Writes text to standard output, which carries only messages. */
-  write: (text: string) => void;
+  /**
+   * Writes text to standard output, which carries only messages. What it
+   * returns is awaited before the next write: streamWriter's promise
+   * settles once the stream can take more (after "drain" when its buffer
+   * was full), so a client that reads slowly holds the server back.
+   */
+  write: (text: string) => Promise<void> | void;
   /** A line for the person, on standard error. */
   log: (line: string) => void;
   /**
@@ -450,6 +455,44 @@ export type McpIo = {
    */
   output?: NodeJS.EventEmitter;
 };
+
+/**
+ * A write function for `stream` that waits out a full buffer: its promise
+ * settles at once when the stream took the text, else on "drain", or on
+ * "error" or "close", so a writer waiting on a client that has gone does
+ * not wait for ever (serveMcp learns of the error from the stream itself).
+ */
+export function streamWriter(stream: NodeJS.WritableStream): (text: string) => Promise<void> {
+  const state = stream as NodeJS.WritableStream & { destroyed?: boolean; writableEnded?: boolean };
+  return (text) =>
+    new Promise<void>((resolve) => {
+      if (state.destroyed || state.writableEnded) return resolve();
+      let ready: boolean;
+      try {
+        ready = stream.write(text);
+      } catch {
+        return resolve();
+      }
+      if (ready) return resolve();
+      const done = () => {
+        stream.off("drain", done);
+        stream.off("error", done);
+        stream.off("close", done);
+        resolve();
+      };
+      stream.on("drain", done);
+      stream.on("error", done);
+      stream.on("close", done);
+    });
+}
+
+/**
+ * The most requests serveMcp runs at once. With this many running it reads
+ * no more input until one has finished and its answer has been written, so
+ * a client sending calls faster than MGM answers them (or than it reads the
+ * answers) waits instead of making the bridge hold ever more answers.
+ */
+export const MAX_IN_FLIGHT = 8;
 
 /** A line that passed MAX_LINE_CHARS before it ended. */
 const TOO_LONG = Symbol("too long");
@@ -497,8 +540,10 @@ async function* boundedLines(input: NodeJS.ReadableStream): AsyncGenerator<strin
 /**
  * Serves MCP on `io` until its input ends, then waits for the requests
  * still running and returns: the client ends the session by closing the
- * server's standard input. Requests run side by side, so a ping is
- * answered while a tool call waits on MGM; each answer is one line. An
+ * server's standard input. Up to MAX_IN_FLIGHT requests run side by side,
+ * so a ping is answered while a tool call waits on MGM; past that, input is
+ * read again only once one has finished. Each answer is one line, written
+ * one after another, each write awaited (McpIo.write) before the next. An
  * error on standard output (the client gone) ends the session too, and
  * nothing more is written.
  */
@@ -509,9 +554,6 @@ export async function serveMcp(deps: Deps, o: { url?: string }, io: McpIo): Prom
   const server = new McpServer(deps, pinned === null ? o : { url: pinned });
   const running = new Set<Promise<void>>();
   let gone = false;
-  const write = (answer: Message) => {
-    if (!gone) io.write(`${jsonSafe(JSON.stringify(answer))}\n`);
-  };
   const onOutputError = (error: unknown) => {
     if (gone) return;
     gone = true;
@@ -520,21 +562,30 @@ export async function serveMcp(deps: Deps, o: { url?: string }, io: McpIo): Prom
     // client, gone, will never send.
     (io.input as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
   };
+  // Answers are written one at a time, in the order they are ready.
+  let writing: Promise<void> = Promise.resolve();
+  const write = (answer: Message): Promise<void> => {
+    const text = `${jsonSafe(JSON.stringify(answer))}\n`;
+    writing = writing.then(async () => {
+      if (!gone) await io.write(text);
+    }).catch(onOutputError);
+    return writing;
+  };
   io.output?.on("error", onOutputError);
   io.log("mgm mcp: the assistant bridge is serving MCP on standard input and output. It reads MGM with its own sign-in (mgm login --agent).");
   try {
     for await (const raw of boundedLines(io.input)) {
       if (gone) break;
       if (raw === TOO_LONG) {
-        write(tooLong());
+        await write(tooLong());
         continue;
       }
       const line = raw.trim();
       if (line === "") continue;
+      while (running.size >= MAX_IN_FLIGHT && !gone) await Promise.race(running);
+      if (gone) break;
       const task = server.handleLine(line).then(
-        (answer) => {
-          if (answer) write(answer);
-        },
+        (answer) => (answer ? write(answer) : undefined),
         (error: unknown) => io.log(`mgm mcp: ${messageOf(error)}`),
       );
       running.add(task);
@@ -545,5 +596,6 @@ export async function serveMcp(deps: Deps, o: { url?: string }, io: McpIo): Prom
     if (!gone) throw error;
   }
   await Promise.all(running);
+  await writing;
   if (!gone) io.log("mgm mcp: standard input closed; the assistant bridge has stopped.");
 }

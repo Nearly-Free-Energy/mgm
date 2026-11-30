@@ -16,13 +16,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_ROUTES } from "../../../../src/lib/runtime/agent-routes";
 import { run } from "../cli.ts";
 import { login } from "../commands.ts";
 import { EventEmitter } from "node:events";
-import { MAX_LINE_CHARS, McpServer, PROTOCOL_VERSIONS, REFUSAL_PREAMBLE, TOOLS, UNEXPECTED, failureResult, preamble, serveMcp } from "../mcp.ts";
+import { MAX_IN_FLIGHT, MAX_LINE_CHARS, McpServer, PROTOCOL_VERSIONS, REFUSAL_PREAMBLE, TOOLS, UNEXPECTED, failureResult, preamble, serveMcp, streamWriter } from "../mcp.ts";
 import { Store, tokenFilePath } from "../store.ts";
 import {
   AGENT_CLIENT_ID,
@@ -344,6 +344,108 @@ describe("the MCP handshake", () => {
     await done;
     expect(written).toHaveLength(1);
     expect(logged.join("\n")).toContain("standard output closed (write EPIPE)");
+  });
+
+  it("runs at most MAX_IN_FLIGHT requests at once, reading no more input until one has finished", async () => {
+    await signInBoth();
+    const deps = depsFor(site, store);
+    const held: (() => void)[] = [];
+    let running = 0;
+    let most = 0;
+    const answer = deps.fetch;
+    deps.fetch = async (input, init) => {
+      if (!new URL(String(input)).pathname.startsWith("/api/gui/")) return answer(input, init);
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise<void>((release) => held.push(release));
+      running -= 1;
+      return answer(input, init);
+    };
+    const input = new PassThrough();
+    const written: string[] = [];
+    const done = serveMcp(deps, {}, { input, write: (t) => void written.push(t), log: () => {} });
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } })}\n`);
+    await vi.waitFor(() => expect(written).toHaveLength(1));
+    for (let id = 1; id <= 50; id += 1) input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "places" } })}\n`);
+    input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 51, method: "ping" })}\n`);
+    await vi.waitFor(() => expect(held).toHaveLength(MAX_IN_FLIGHT));
+    // Nothing more starts while all eight wait, the ping behind them included.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(running).toBe(MAX_IN_FLIGHT);
+    expect(written).toHaveLength(1);
+    let released = 0;
+    while (released < 50) {
+      await vi.waitFor(() => expect(held.length).toBeGreaterThan(released));
+      held[released++]();
+      expect(running).toBeLessThanOrEqual(MAX_IN_FLIGHT);
+    }
+    await done;
+    expect(MAX_IN_FLIGHT).toBe(8);
+    expect(most).toBe(MAX_IN_FLIGHT);
+    expect(written).toHaveLength(52);
+    expect(written.slice(1).every((line) => (JSON.parse(line) as Answer).result.isError === undefined)).toBe(true);
+  });
+
+  it("waits for a write that reports a full buffer before it writes the next answer", async () => {
+    const input = new PassThrough();
+    const written: string[] = [];
+    const drains: (() => void)[] = [];
+    const write = (text: string) => {
+      written.push(text);
+      return new Promise<void>((drained) => drains.push(drained));
+    };
+    const done = serveMcp(depsFor(site, store), {}, { input, write, log: () => {} });
+    for (const id of [1, 2, 3]) input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "ping" })}\n`);
+    input.end();
+    await vi.waitFor(() => expect(written).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(written).toHaveLength(1);
+    drains[0]();
+    await vi.waitFor(() => expect(written).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(written).toHaveLength(2);
+    drains[1]();
+    await vi.waitFor(() => expect(written).toHaveLength(3));
+    drains[2]();
+    await done;
+    expect(written.map((line) => (JSON.parse(line) as { id: number }).id)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("streamWriter", () => {
+  /** A stream with a one-byte buffer that takes each chunk only when the test lets it. */
+  function slowStream() {
+    const taken: (() => void)[] = [];
+    const stream = new Writable({
+      highWaterMark: 1,
+      write(_chunk, _encoding, callback) {
+        taken.push(() => callback());
+      },
+    });
+    return { stream, taken };
+  }
+
+  it("settles at once when the stream took the text, and on drain when its buffer was full", async () => {
+    const roomy = new PassThrough();
+    await streamWriter(roomy)("x\n");
+    const { stream, taken } = slowStream();
+    let settled = false;
+    const writing = streamWriter(stream)("answer\n").then(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    taken[0]();
+    await writing;
+    expect(settled).toBe(true);
+  });
+
+  it("does not leave a writer waiting once the stream fails or closes", async () => {
+    const { stream } = slowStream();
+    stream.on("error", () => {});
+    const writing = streamWriter(stream)("answer\n");
+    stream.destroy(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    await writing;
+    // A write after the stream has gone settles at once.
+    await streamWriter(stream)("more\n");
   });
 });
 
