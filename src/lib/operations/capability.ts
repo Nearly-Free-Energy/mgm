@@ -27,13 +27,12 @@ import type { MeteringCapabilityContract } from "@/lib/metering/repository";
 import {
   buildRefusedSiteDaySnapshot,
   SITE_DAY_DEFECT_EVIDENCE,
-  siteDayEvidenceSchema,
   type SiteDayEvidence,
   type SiteDayWindow,
 } from "@/lib/metering/site-day-evidence";
 import { resolveSiteZone } from "@/lib/metering/site-zone";
 import { dayKeyInZone, isCalendarDateKey } from "@/lib/timezone/day-key";
-import type { Operation, OperationCaptureResult, OperationEvidence } from "@/lib/types/domain";
+import type { Operation, OperationCaptureResult } from "@/lib/types/domain";
 import {
   fromDatabaseRefusal,
   operationsDisabled,
@@ -51,20 +50,11 @@ import {
   type OperationsScope,
 } from "./repository";
 import { siteDayResultProblem } from "./site-day-result";
-import type {
-  CaptureOutcome,
-  Investigation,
-  InvestigationDetail,
-  InvestigationEvidence,
-  InvestigationState,
-} from "./types";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { OperationsReader, toInvestigation, UUID_RE } from "./reader";
+import type { CaptureOutcome, Investigation, InvestigationState } from "./types";
 
 /** Evidence E4: at most three records an operation holds. */
 const MAX_RECORDS = 3;
-const LIST_LIMIT_DEFAULT = 50;
-const LIST_LIMIT_MAX = 200;
 
 /** What the capability needs of metering: the one step that reads a site day as evidence. */
 export type SiteDayCapturer = Pick<MeteringCapabilityContract, "captureSiteDay">;
@@ -76,74 +66,25 @@ export type OperationsCapabilityOptions = {
   newAttemptKey?: () => string;
 };
 
-function toInvestigation(row: Operation): Investigation {
-  return {
-    id: row.id,
-    microgridId: row.microgrid_id,
-    organizationId: row.org_id,
-    windowDate: row.window_date,
-    windowTz: row.window_tz,
-    windowZone: row.window_zone,
-    status: row.status,
-    failureCode: row.failure_code,
-    result: row.result,
-    resultSize: row.result_size,
-    createdAt: row.created_at,
-    endedAt: row.ended_at,
-  };
-}
-
-function toEvidence(row: OperationEvidence): InvestigationEvidence {
-  const parsed = siteDayEvidenceSchema.safeParse(row.content);
-  return {
-    id: row.id,
-    attemptKey: row.attempt_key,
-    schemaName: row.schema_name,
-    outcome: row.outcome,
-    size: row.size,
-    capturedAt: row.captured_at,
-    // The schema's inferred type is wider than the declared one (its literals
-    // are numbers), and the declared one is what the builder produces.
-    snapshot: parsed.success ? (parsed.data as SiteDayEvidence) : null,
-  };
-}
-
 const stateOf = (row: Pick<Operation, "status" | "failure_code">): InvestigationState => ({
   status: row.status,
   failureCode: row.failure_code,
 });
 
-export class OperationsCapability implements OperationsCapabilityContract {
+export class OperationsCapability extends OperationsReader implements OperationsCapabilityContract {
   private readonly now: () => number;
   private readonly newAttemptKey: () => string;
 
   constructor(
-    private readonly repo: OperationsRepository,
-    private readonly scope: OperationsScope,
+    repo: OperationsRepository,
+    scope: OperationsScope,
     private readonly metering: SiteDayCapturer,
-    private readonly isActive: () => boolean,
+    isActive: () => boolean,
     options: OperationsCapabilityOptions = {}
   ) {
+    super(repo, scope, isActive);
     this.now = options.now ?? Date.now;
     this.newAttemptKey = options.newAttemptKey ?? randomUUID;
-  }
-
-  private ensureActive(): OperationsFailure | null {
-    if (this.isActive()) return null;
-    return operationsFailure({
-      status: 500,
-      code: "operations_composition_disposed",
-      message: "This operations composition has been disposed. Compose it again for a new request.",
-    });
-  }
-
-  private scopeMismatch(): OperationsFailure {
-    return operationsFailure({
-      status: 403,
-      code: "operations_scope_mismatch",
-      message: "Not authorized to act on this organization.",
-      reason: "forbidden",
-    });
   }
 
   /**
@@ -166,58 +107,6 @@ export class OperationsCapability implements OperationsCapabilityContract {
       return operationsGateUnavailable();
     }
     return enabled ? null : operationsDisabled();
-  }
-
-  private invalidId(field: string, what: string): OperationsFailure {
-    return operationsFailure({
-      status: 400,
-      code: `operations_invalid_${field}`,
-      message: `Invalid ${what} — expected UUID.`,
-      field,
-      reason: "request_invalid",
-    });
-  }
-
-  /**
-   * The operation, read through the table's own policy: not found when the
-   * caller cannot see it, `operations_scope_mismatch` when they can (a super
-   * admin sees every organization's) but it is not this request's
-   * organization's. A failed read is `operations_unavailable`, not a missing
-   * operation.
-   */
-  private async loadOperation(
-    operationId: string
-  ): Promise<{ ok: true; operation: Operation } | OperationsFailure> {
-    if (!UUID_RE.test(operationId)) return this.invalidId("operation_id", "investigation id");
-    let operation: Operation | null;
-    try {
-      operation = await this.repo.getOperation(operationId);
-    } catch {
-      return operationsUnavailable();
-    }
-    if (!operation) {
-      return operationsFailure({
-        status: 404,
-        code: "operations_not_found",
-        message: "No such investigation.",
-      });
-    }
-    if (operation.org_id !== this.scope.organizationId) return this.scopeMismatch();
-    return { ok: true, operation };
-  }
-
-  /** The microgrid's organization checked against this request's. */
-  private async requireMicrogrid(microgridId: string): Promise<OperationsFailure | null> {
-    if (!UUID_RE.test(microgridId)) return this.invalidId("microgrid_id", "microgrid id");
-    let resolved: { microgridId: string; orgId: string } | null;
-    try {
-      resolved = await this.repo.getMicrogridOrganization(microgridId);
-    } catch {
-      // A failed lookup is not a microgrid the caller may not act on.
-      return operationsUnavailable();
-    }
-    if (!resolved || resolved.orgId !== this.scope.organizationId) return this.scopeMismatch();
-    return null;
   }
 
   // ── Create ──────────────────────────────────────────────────────────────
@@ -450,50 +339,6 @@ export class OperationsCapability implements OperationsCapabilityContract {
     return { ok: true, data: toInvestigation(cancelled.data) };
   }
 
-  // ── Reads ───────────────────────────────────────────────────────────────
-
-  async getInvestigation(operationId: string): Promise<OperationsResult<InvestigationDetail>> {
-    const inactive = this.ensureActive();
-    if (inactive) return inactive;
-    const loaded = await this.loadOperation(operationId);
-    if (!loaded.ok) return loaded;
-    let evidence: OperationEvidence[];
-    try {
-      evidence = await this.repo.getEvidence(loaded.operation.id);
-    } catch {
-      return operationsUnavailable();
-    }
-    return {
-      ok: true,
-      data: { investigation: toInvestigation(loaded.operation), evidence: evidence.map(toEvidence) },
-    };
-  }
-
-  async listInvestigations(
-    microgridId: string,
-    options: { limit?: number } = {}
-  ): Promise<OperationsResult<Investigation[]>> {
-    const inactive = this.ensureActive();
-    if (inactive) return inactive;
-    const limit = options.limit ?? LIST_LIMIT_DEFAULT;
-    if (!Number.isInteger(limit) || limit < 1 || limit > LIST_LIMIT_MAX) {
-      return operationsFailure({
-        status: 400,
-        code: "operations_invalid_limit",
-        message: `Invalid limit — expected a whole number from 1 to ${LIST_LIMIT_MAX}.`,
-        field: "limit",
-        reason: "request_invalid",
-      });
-    }
-    const mismatch = await this.requireMicrogrid(microgridId);
-    if (mismatch) return mismatch;
-    try {
-      const rows = await this.repo.listOperations(microgridId, limit);
-      return { ok: true, data: rows.map(toInvestigation) };
-    } catch {
-      return operationsUnavailable();
-    }
-  }
 }
 
 /** The capture function's answer as a step's. A composite with a null where it must hold a value is not one the function returns. */

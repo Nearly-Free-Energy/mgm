@@ -32,6 +32,11 @@
  * tenant pages.
  * Tenant app (RFC mgm#197): a tenant's home and their unit's use by month and
  * by day, served by the tenant app's views through the GUI host.
+ * Investigations (#133 A2-13): a microgrid's investigations and one stored
+ * investigation, served by the operations plugin's views through the GUI
+ * host, and the two routes that start and cancel one. The plugin is off for
+ * every organization until a manager turns it on, so releasing these gives
+ * nobody a page or a write by itself.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -186,6 +191,13 @@ const TENANT_APP_PAGE_ROUTES = [/^\/my(?:\/usage(?:\/day)?)?$/];
 // Give access (POST) and remove one access by its id (DELETE).
 const TENANT_ACCESS_API_ROUTES = [/^\/api\/tenants\/[^/]+\/access(?:\/[^/]+)?$/];
 
+// The list of a microgrid's investigations and one investigation by its id,
+// both served by views of the operations plugin.
+const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/]+)?$/];
+
+// Start one (POST on the collection) and cancel a running one.
+const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/cancel)?$/];
+
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";
   return [
@@ -197,6 +209,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...GUI_HOST_PAGE_ROUTES,
     ...EMAIL_SENDER_PAGE_ROUTES,
     ...TENANT_APP_PAGE_ROUTES,
+    ...INVESTIGATION_PAGE_ROUTES,
     ...PUBLIC_METADATA_ROUTES,
     ...RELEASE_1_API_ROUTES,
     ...RELEASE_2_API_ROUTES,
@@ -206,5 +219,6 @@ export function isReleasedRoute(pathname: string): boolean {
     ...OPERATIONS_API_ROUTES,
     ...EMAIL_SENDER_API_ROUTES,
     ...TENANT_ACCESS_API_ROUTES,
+    ...INVESTIGATION_API_ROUTES,
   ].some((pattern) => pattern.test(path));
 }

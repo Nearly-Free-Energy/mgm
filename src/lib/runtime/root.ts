@@ -28,6 +28,7 @@ import { MeteringSurfacePlugin } from "@/lib/metering/surface-plugin";
 import { BillingSurfacePlugin } from "@/lib/billing/surface-plugin";
 import { PaymentsSurfacePlugin } from "@/lib/payments/surface-plugin";
 import { TenantAppSurfacePlugin } from "@/lib/tenant-app/surface-plugin";
+import { OperationsSurfacePlugin } from "@/lib/operations/surface-plugin";
 import { MgmGate } from "./gate";
 import {
   MailTransportRegistry,
@@ -117,6 +118,7 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   BillingSurfacePlugin,
   PaymentsSurfacePlugin,
   TenantAppSurfacePlugin,
+  OperationsSurfacePlugin,
   MeteringProvidersPlugin,
   OpenEmsMeteringPlugin,
   FixtureMeteringPlugin,

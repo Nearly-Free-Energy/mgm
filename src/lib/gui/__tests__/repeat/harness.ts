@@ -177,6 +177,8 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   edges: ["id"],
   devices: ["id"],
   meter_readings: ["id"],
+  operations: ["id"],
+  operation_evidence: ["id"],
   // Not a table: the objects of the invoice-logos bucket under each
   // community's folder, read through the Storage API (logoObjects).
   "storage.invoice-logos": ["name"],
@@ -237,15 +239,16 @@ async function rows(
 
 /**
  * Every row of the organizations' in each table an organization directory,
- * community management, billing, payments or metering write route reaches,
+ * community management, billing, payments, metering or operations write route reaches,
  * read with the service role: the organizations themselves, their plugin
  * states and plugin audit log, their mail senders, their communities,
  * microgrids, tenants, edges and devices, the meter links of their tenants
  * and of their devices, the role rows scoped to them or to their tenants, the
  * profiles of the people holding those rows, their devices' readings,
  * their billing and payments rows, merchant accounts, their saved versions
- * and the communities' choices of account included, and their communities'
- * stored invoice logos. A new "safe" action whose route writes
+ * and the communities' choices of account included, their communities'
+ * stored invoice logos, and their microgrids' investigations and the
+ * evidence they hold. A new "safe" action whose route writes
  * another table adds that table here, or the test cannot see its writes.
  */
 export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
@@ -289,6 +292,11 @@ export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
     out[table] = await rows(svc, table, [["org_id", orgIds]]);
   }
   out.meter_readings = await rows(svc, "meter_readings", [["device_id", ids(out.devices)]]);
+  // The investigations of the microgrids, and what they captured: the
+  // operations plugin's routes write them, and only through database
+  // functions (the service role holds no write on either table).
+  out.operations = await rows(svc, "operations", [["microgrid_id", mg]]);
+  out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
   return out;
 }

@@ -12,20 +12,30 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { INSTALLED_GUIS } from "@/gui/installed";
+import { CORE_ENTITY_KINDS } from "@/lib/plugins/bundled";
 import { getMgmRuntime, resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import { checkModel, loadLazyRenderers, renderModel, withPoke } from "../conformance";
 import type { ViewModel } from "../contract";
 
 const { views } = (await getMgmRuntime()).mgmSurface.snapshot();
 
+/**
+ * Acme offers its action on the core entity kinds only (fixtures/acme.ts), so
+ * the host merges it onto a plugin's own kind, such as the operations plugin's
+ * investigation, nowhere: that kind has no action of another plugin to merge.
+ * If Acme comes to be offered on plugin kinds, ask this of every kind.
+ */
+const isCoreKind = (kind: string | undefined) => (CORE_ENTITY_KINDS as readonly string[]).includes(kind ?? "");
+
 const EXAMPLES = views.flatMap(({ def: view }) =>
   view.examples.map((example, i) => ({
     name: `${view.id} example ${i}`,
     model: example as ViewModel,
     // Whether the host merges other plugins' actions onto the example's own
-    // entity: always for a view that declares one, and otherwise only when
-    // the example carries one anyway.
-    poked: view.entity !== undefined || (example as ViewModel).entity !== undefined,
+    // entity: always for a view that declares one of a core kind, and
+    // otherwise only when the example carries one anyway.
+    poked:
+      (view.entity !== undefined && isCoreKind(view.params[view.entity])) || isCoreKind((example as ViewModel).entity?.kind),
   })),
 );
 
