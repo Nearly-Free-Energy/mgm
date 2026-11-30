@@ -7,7 +7,10 @@
  * yes/no, a choice, and a field with one allowed value, which it sends and
  * does not show) and arrays of flat objects as rows. Any other shape, or
  * an array that starts with more rows than its maxItems (at most 100), gets a
- * notice and Cancel only, never a partial form.
+ * notice and Cancel only, never a partial form. An action that takes a file
+ * (ActionSpec.file) gets a file picker, which checks the file's type and size
+ * as the host will (../host/shared/file-input.ts) and hands the file to the
+ * host through `pickFile`; the file is never part of the values.
  *
  * It never fetches or writes. Its own button hands a copy of the values to
  * the host through `submit`. For a one-step confirm the host passes its own
@@ -18,6 +21,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import { DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import type { FormProps, Json } from "../contract";
+import { fileProblem, sizeText } from "../host/shared/file-input";
 
 type Kind = "text" | "secret" | "date" | "number" | "integer" | "boolean" | "choice" | "fixed";
 interface Flat {
@@ -248,15 +252,19 @@ export interface ActionFormProps extends FormProps {
   footer?: ReactNode;
   /** Gives the host the function that checks and reads the values; null on unmount. */
   bind?(read: (() => Json | null) | null): void;
+  /** Hands the host the file picked for the spec's `file`, or null: on mount, so a remounted form holds none, and on each pick. */
+  pickFile?(file: File | null): void;
 }
 
-export function ActionForm({ spec, initial, busy, error, submit, cancel, footer, bind }: ActionFormProps) {
+export function ActionForm({ spec, initial, busy, error, submit, cancel, footer, bind, pickFile }: ActionFormProps) {
   const [fields] = useState(() => {
     const all = fieldsOf(spec.input);
     return all && fits(all, initial) ? all : null;
   });
   const [values, setValues] = useState<Values>(() => (fields ? startOf(fields, initial) : {}));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [file, setFile] = useState<File | null>(null);
+  const declared = spec.file;
   const form = useRef<HTMLFormElement>(null);
   const notice = useRef<HTMLDivElement>(null);
   /** What to focus after the next render: an element id, or the first field in error. */
@@ -267,6 +275,8 @@ export function ActionForm({ spec, initial, busy, error, submit, cancel, footer,
   const read = (): Json | null => {
     if (!fields) return null;
     const out = collect(fields, values);
+    const problem = declared && fileProblem(declared, file);
+    if (declared && problem) out.errors[declared.field] = problem.message;
     setErrors(out.errors);
     if (Object.keys(out.errors).length === 0) return out.body;
     focusNext.current = "invalid";
@@ -276,19 +286,21 @@ export function ActionForm({ spec, initial, busy, error, submit, cancel, footer,
     bind?.(read);
   });
   useLayoutEffect(() => () => bind?.(null), [bind]);
+  useLayoutEffect(() => pickFile?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on mount
   useEffect(() => (form.current ?? notice.current)?.querySelector<HTMLElement>("input, select, button")?.focus(), []);
   // The route's field error takes focus, so it is heard as well as seen: its
   // field or row cell, or the first control of the array it names.
   useEffect(() => {
     const path = error?.field;
-    const owner = path && fields?.find((f) => path === f.key || path.startsWith(`${f.key}.`));
     const doc = form.current?.ownerDocument;
+    if (path !== undefined && path === declared?.field) return void doc?.getElementById(`${id}-${path}`)?.focus();
+    const owner = path && fields?.find((f) => path === f.key || path.startsWith(`${f.key}.`));
     if (!owner || !doc) return;
     const at =
       doc.getElementById(`${id}-${path}`) ??
       doc.getElementById(`${id}-${owner.key}-rows`)?.querySelector<HTMLElement>("input, select, button:enabled");
     at?.focus();
-  }, [error, fields, id]);
+  }, [error, fields, id, declared]);
   useEffect(() => {
     const target = focusNext.current;
     focusNext.current = null;
@@ -324,7 +336,9 @@ export function ActionForm({ spec, initial, busy, error, submit, cancel, footer,
   // The route's error shows at its field: a field's key, or a row's cell ("bands.0.rate").
   const serverField = error?.field;
   // A fixed field shows nothing, so an error at it is not placed: the alert below shows it.
-  const placed = fields.some((f) => f.kind !== "fixed" && (serverField === f.key || serverField?.startsWith(`${f.key}.`)));
+  const placed =
+    (declared !== undefined && serverField === declared.field) ||
+    fields.some((f) => f.kind !== "fixed" && (serverField === f.key || serverField?.startsWith(`${f.key}.`)));
   const errorAt = (path: string) => errors[path] ?? (serverField === path ? error!.message : undefined);
 
   const control = (field: Flat, raw: Raw, path: string, onChange: (raw: Raw) => void) => {
@@ -452,12 +466,56 @@ export function ActionForm({ spec, initial, busy, error, submit, cancel, footer,
     );
   };
 
+  const filePicker = () => {
+    if (!declared) return null;
+    const inputId = `${id}-${declared.field}`;
+    const problem = errorAt(declared.field);
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        <label htmlFor={inputId} className="text-caption font-medium">
+          {declared.label}
+          <span aria-hidden="true"> *</span>
+        </label>
+        <input
+          id={inputId}
+          type="file"
+          accept={declared.accept.join(",")}
+          disabled={busy}
+          aria-required
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={[`${inputId}-hint`, problem && `${inputId}-error`].filter(Boolean).join(" ")}
+          className="text-dense text-foreground"
+          onChange={(e) => {
+            const picked = e.currentTarget.files?.[0] ?? null;
+            setFile(picked);
+            pickFile?.(picked);
+            const found = picked && fileProblem(declared, picked);
+            setErrors((prev) => {
+              const { [declared.field]: _gone, ...rest } = prev;
+              void _gone;
+              return found ? { ...rest, [declared.field]: found.message } : rest;
+            });
+          }}
+        />
+        <p id={`${inputId}-hint`} className="text-caption text-muted-foreground">
+          {declared.accept.join(", ")}, up to {sizeText(declared.maxBytes)}.
+        </p>
+        {problem && (
+          <p id={`${inputId}-error`} className="text-caption text-destructive-fg">
+            {problem}
+          </p>
+        )}
+      </div>
+    );
+  };
+
   return (
     <form ref={form} noValidate onSubmit={onSubmit} onKeyDown={onKeyDown} className="flex flex-col gap-3 pt-4 text-dense text-foreground">
       <div className="flex flex-col gap-3 px-6">
         {fields.map((field) =>
           field.kind === "rows" ? rows(field) : control(field, values[field.key] as Raw, field.key, (raw) => set(field.key, raw)),
         )}
+        {filePicker()}
         {error && !placed && (
           <p role="alert" className="rounded-md bg-destructive-muted px-3 py-2.5 text-destructive-fg">
             {error.message}

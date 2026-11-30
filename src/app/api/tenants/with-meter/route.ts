@@ -73,7 +73,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }>();
   if (!microgrid) {
     return NextResponse.json(
-      { error: "Not authorized to create a tenant on this microgrid." },
+      { error: "Not authorized to create a tenant on this microgrid.", code: "community_forbidden" },
       { status: 403 }
     );
   }

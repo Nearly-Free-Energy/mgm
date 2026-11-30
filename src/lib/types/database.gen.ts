@@ -2612,6 +2612,10 @@ export type Database = {
         }
         Returns: string
       }
+      fn_set_invoice_logo: {
+        Args: { _community_id: string; _path: string }
+        Returns: boolean
+      }
       fn_tenant_access_count: {
         Args: { _tenant_ids: string[] }
         Returns: number

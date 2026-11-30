@@ -250,7 +250,6 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
   // refuses an action on such a route (check 3), so describing one means
   // giving it a PaymentExemption first. If check 3 stops refusing a
   // plain-string exemption, revisit this note.
-  "POST /api/communities/[id]/invoice-logo": { kind: "not-yet-described", issue: "#310" },
   "PUT /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
   "DELETE /api/communities/[id]/payment/override": { kind: "not-yet-described", issue: "#310" },
   "POST /api/organizations/[id]/payment-accounts": { kind: "not-yet-described", issue: "#310" },

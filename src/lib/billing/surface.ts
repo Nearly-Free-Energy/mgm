@@ -76,7 +76,10 @@ import {
   SAVE_SAVINGS_SETTINGS_BODY_VERSION,
   SaveInvoiceSettingsBody,
   SaveSavingsSettingsBody,
+  UPLOAD_INVOICE_LOGO_BODY_VERSION,
+  UploadInvoiceLogoBody,
 } from "./schemas";
+import { INVOICE_LOGO_FILE } from "./invoice-logo";
 import { closePeriodAvailable, loadCloseChecklist, prepareClosePeriod } from "./surface/close-checklist";
 import { loadCurrentPeriods } from "./surface/current-periods";
 import { CURRENT_PERIODS_EXAMPLES } from "./surface/current-periods-examples";
@@ -632,8 +635,8 @@ export const BILLING_SURFACE: Contribution = {
     // invoices look, not what anyone owes. "Safe": the same settings again
     // write the same two values (communities has no updated_at; if it gains
     // one stamped on every write, list it with this action's case in
-    // repeat.db.test.ts's repeat/billing.ts). The logo upload is not here (a
-    // separate change gives action inputs files).
+    // repeat.db.test.ts's repeat/billing.ts). The logo is its own action,
+    // billing.upload-invoice-logo below, which sends the image as a file.
     {
       ...SAVE_INVOICE_SETTINGS_ACTION,
       target: "community",
@@ -641,6 +644,35 @@ export const BILLING_SURFACE: Contribution = {
       inputVersion: SAVE_INVOICE_SETTINGS_BODY_VERSION,
       method: "PATCH",
       path: "/api/communities/[id]/invoice-config",
+      bind: { path: { id: "community" } },
+      risk: "write",
+      confirm: "none",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+    },
+    // The invoice logo, an image sent as a file (ADR-006 decision 12): the
+    // route takes multipart/form-data with the image alone, and the host
+    // checks its type and size against INVOICE_LOGO_FILE before it sends.
+    // The route stores the image and makes it the community's logo in its
+    // invoice settings (Aaron's decision on #310, 29 Nov), so a send from
+    // the host or the CLI does the whole job.
+    // Repeat "safe": the object is named by the SHA-256 of its bytes, so a
+    // second identical send finds it stored and the logo already set, and
+    // writes nothing (repeat.db.test.ts sends it twice). If the route comes
+    // to name objects any other way, it is not safe.
+    // `targeted: false`: offered only where a loader links it. Appending it
+    // to another plugin's view of a community is a choice about that view,
+    // not made here; to offer it there, drop this.
+    {
+      id: "billing.upload-invoice-logo",
+      title: "Upload invoice logo",
+      target: "community",
+      input: UploadInvoiceLogoBody,
+      inputVersion: UPLOAD_INVOICE_LOGO_BODY_VERSION,
+      file: INVOICE_LOGO_FILE,
+      method: "POST",
+      path: "/api/communities/[id]/invoice-logo",
       bind: { path: { id: "community" } },
       risk: "write",
       confirm: "none",

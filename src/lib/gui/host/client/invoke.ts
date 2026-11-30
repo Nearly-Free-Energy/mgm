@@ -6,8 +6,9 @@
  * does not export it (write-path.test.ts), so a GUI cannot write except
  * through the host's form and confirmation.
  */
-import type { ActionResult, Confirm, Confirmation, Json } from "../../contract";
+import type { ActionResult, Confirm, Confirmation, FileInput, Json } from "../../contract";
 import type { PreparedAction } from "../server/prepare";
+import { fileProblem } from "../shared/file-input";
 import { isApiPath, isHref } from "../shared/href";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,20 +35,49 @@ export function failureOf(status: number, body: unknown): ActionResult & { ok: f
   };
 }
 
+/**
+ * The refusal of a file the route would refuse (fileProblem in
+ * ../shared/file-input.ts), or null. It names the file's field, so the
+ * kit's form shows it there.
+ */
+export function fileRefusal(declared: FileInput, file: Blob | null | undefined): (ActionResult & { ok: false }) | null {
+  const problem = fileProblem(declared, file);
+  return problem && { ...failureOf(0, { code: problem.code, error: problem.message }), field: declared.field };
+}
+
+/**
+ * Sends the prepared action to its route. An action whose spec declares a
+ * file goes as multipart/form-data with that file alone (ADR-006 decision
+ * 12): registration gives such an action no form value, bound body field or
+ * confirmation to send beside it (contribution-schema.ts). Any other action
+ * goes as JSON, and a `file` passed for it is not sent.
+ */
 export async function invoke(
   prepared: PreparedAction,
   form: Json | null,
-  options: { level: Confirm; confirmation?: Confirmation; proposal?: string },
+  options: { level: Confirm; confirmation?: Confirmation; proposal?: string; file?: Blob | null },
   fetch: (url: string, init: RequestInit) => Promise<Response>,
 ): Promise<ActionResult> {
   if (!WRITE_METHODS.has(prepared.method) || !isApiPath(prepared.path)) {
     return failureOf(0, { code: "gui_bad_action", error: "This action cannot be sent." });
   }
-  const values = form !== null && typeof form === "object" && !Array.isArray(form) ? form : {};
-  const body: Record<string, unknown> = { ...values, ...prepared.bound };
-  delete body.confirmation;
-  if (sendsConfirmation(options.level) && options.confirmation) body.confirmation = options.confirmation;
-  const headers: Record<string, string> = { "content-type": "application/json" };
+  const headers: Record<string, string> = {};
+  let payload: string | FormData;
+  const declared = prepared.spec.file;
+  if (declared) {
+    const refused = fileRefusal(declared, options.file);
+    if (refused) return refused;
+    payload = new FormData();
+    payload.append(declared.field, options.file!);
+    // No content-type: fetch writes multipart/form-data with its boundary.
+  } else {
+    const values = form !== null && typeof form === "object" && !Array.isArray(form) ? form : {};
+    const body: Record<string, unknown> = { ...values, ...prepared.bound };
+    delete body.confirmation;
+    if (sendsConfirmation(options.level) && options.confirmation) body.confirmation = options.confirmation;
+    headers["content-type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
   // Inert until a route reads it.
   if (options.proposal !== undefined && UUID_RE.test(options.proposal)) headers["x-mgm-proposal"] = options.proposal;
 
@@ -56,7 +86,7 @@ export async function invoke(
     response = await fetch(prepared.path, {
       method: prepared.method,
       headers,
-      body: JSON.stringify(body),
+      body: payload,
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",

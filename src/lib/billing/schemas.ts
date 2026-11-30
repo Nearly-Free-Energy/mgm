@@ -626,6 +626,17 @@ export const GenerateFromMetersBody = z.strictObject({}, { error: bodyError });
 export const GENERATE_FROM_METERS_BODY_VERSION = 1;
 
 /**
+ * POST /api/communities/[id]/invoice-logo, as the billing.upload-invoice-logo
+ * action describes it: no field besides the image, which the route reads
+ * from multipart/form-data (INVOICE_LOGO_FILE in ./invoice-logo.ts) rather
+ * than from a JSON body, so the route has no JSON body to parse with this.
+ * The action's input must still be a strict object (contribution-schema.ts),
+ * and an action that takes a file may have no other field to enter.
+ */
+export const UploadInvoiceLogoBody = z.strictObject({}, { error: bodyError });
+export const UPLOAD_INVOICE_LOGO_BODY_VERSION = 1;
+
+/**
  * POST /api/billing-line-items/[lineItemId]/regenerate. Flat, so the kit
  * form can render it, and an object of fields, so the GUI host can check the
  * period review's prefills against it field by field (cleanPrefill in

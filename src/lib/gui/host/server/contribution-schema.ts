@@ -31,7 +31,9 @@ import "server-only";
  * tenant views without segments, attachments or assistant reading, reached
  * only from tenant navigation; `attach.whilePluginOff` only on a tab or tile
  * of cost "db"; `takesSignals` only on an organization's view that is not
- * attached and does not poll; every action's `repeat`.
+ * attached and does not poll; every action's `repeat`; an action's file
+ * only on a write with no other field a person enters, no bound body field
+ * and no typed or ceremony step.
  *
  * Not checked here, because one contribution cannot show them: one
  * contribution per plugin, ids unique across plugins, an attach target in
@@ -51,6 +53,7 @@ import {
   confirmSchema,
   entityKindSchema,
   extSchemaName,
+  fileInputSchema,
   iconSchema,
   idSchema,
   modelSchema,
@@ -597,6 +600,7 @@ const actionSchema = z
     target: entityKindSchema,
     input: zodType,
     inputVersion: z.int().min(1),
+    file: fileInputSchema.optional(),
     path: routePattern,
     method: z.enum(["POST", "PUT", "PATCH", "DELETE"]),
     bind: z.strictObject({ path: kindMap.optional(), body: kindMap.optional() }),
@@ -658,6 +662,23 @@ const actionSchema = z
     }
     if (described !== undefined && !hasRootProperties(described)) {
       add(ctx, ["input"], `${a.id}: the input's root is not an object with properties; make it a z.strictObject`);
+    }
+    // A file goes as multipart/form-data with nothing beside it (ADR-006
+    // decision 12): the host sends no form values, bound body fields or
+    // confirmation with it (invoke in ../client/invoke.ts), so an action
+    // that needs any of them cannot take a file. If invoke comes to send
+    // them as form fields, revisit.
+    if (a.file) {
+      if (a.method === "DELETE") add(ctx, ["file"], "a DELETE action cannot take a file");
+      if (a.confirm === "typed" || a.confirm === "ceremony") {
+        add(ctx, ["file"], `a ${a.confirm} action cannot take a file: its confirmation is sent in a JSON body`);
+      }
+      if (Object.keys(a.bind.body ?? {}).length > 0) add(ctx, ["file"], "an action that takes a file cannot bind body fields");
+      const props = hasRootProperties(described) ? Object.keys((described as { properties: object }).properties) : [];
+      const entered = props.filter((k) => !Object.hasOwn(a.bind.path ?? {}, k));
+      if (entered.length > 0) {
+        add(ctx, ["file"], `${a.id}: an action that takes a file has no other field to enter, but its input has ${entered.join(", ")}`);
+      }
     }
   });
 

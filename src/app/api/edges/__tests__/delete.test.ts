@@ -99,9 +99,16 @@ function configureEdgeLookup(
 
 const VALID_UUID = "550e8400-e29b-41d4-a716-446655440000";
 
-function makeDelete(id: string): NextRequest {
+// Every delete carries the confirmation the Edges page's dialog sends, with
+// the name of the edge these tests look up ("Edge-1"), unless it says otherwise.
+function makeDelete(
+  id: string,
+  body: unknown = { confirmation: { acknowledged: [], typed: "Edge-1" } }
+): NextRequest {
   return new NextRequest(`http://localhost/api/edges/${id}`, {
     method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
   });
 }
 
@@ -227,7 +234,6 @@ describe("DELETE /api/edges/[id]", () => {
       expect(mockRpcImpl).not.toHaveBeenCalled();
     });
 
-    // Only a request with no body at all, the Edges page's, deletes without one.
     it("answers 428 and deletes nothing when a body carries no confirmation", async () => {
       configureEdgeLookup({ data: { id: VALID_UUID, name: "Edge-1", microgrid_id: "mg-1" }, error: null });
       const { DELETE } = await import("../[id]/route");
@@ -237,6 +243,66 @@ describe("DELETE /api/edges/[id]", () => {
         error: "Type the edge's name, Edge-1, to delete it.",
         code: "metering_edge_confirmation_required",
       });
+      expect(mockRpcImpl).not.toHaveBeenCalled();
+    });
+
+    // A DELETE with no body at all is a request for the name, never a delete:
+    // a client reading `confirm: "typed"` from the catalog cannot skip it.
+    it("answers 428 and deletes nothing to a request with no body", async () => {
+      configureEdgeLookup({ data: { id: VALID_UUID, name: "Edge-1", microgrid_id: "mg-1" }, error: null });
+      const { DELETE } = await import("../[id]/route");
+      const requests = [
+        new NextRequest(`http://localhost/api/edges/${VALID_UUID}`, { method: "DELETE" }),
+        new NextRequest(`http://localhost/api/edges/${VALID_UUID}`, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: "",
+        }),
+        new NextRequest(`http://localhost/api/edges/${VALID_UUID}`, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: "  \n",
+        }),
+      ];
+      for (const request of requests) {
+        const res = await DELETE(request, { params: Promise.resolve({ id: VALID_UUID }) });
+        expect(res.status).toBe(428);
+        expect(await res.json()).toEqual({
+          error: "Type the edge's name, Edge-1, to delete it.",
+          code: "metering_edge_confirmation_required",
+        });
+      }
+      expect(mockRpcImpl).not.toHaveBeenCalled();
+    });
+
+    // The edge has nothing to acknowledge (its prepare lists none), so the
+    // name is the whole confirmation: surrounding spaces are ignored, and a
+    // blank name is a wrong one.
+    it("reads the typed name trimmed, and answers 428 for a blank one", async () => {
+      configureEdgeLookup({ data: { id: VALID_UUID, name: "Edge-1", microgrid_id: "mg-1" }, error: null });
+      const { DELETE } = await import("../[id]/route");
+      const blank = await DELETE(sent({ confirmation: { acknowledged: [], typed: "   " } }), {
+        params: Promise.resolve({ id: VALID_UUID }),
+      });
+      expect(blank.status).toBe(428);
+      expect((await blank.json()).code).toBe("metering_edge_name_mismatch");
+      expect(mockRpcImpl).not.toHaveBeenCalled();
+
+      mockRpcImpl.mockResolvedValueOnce({ data: 1, error: null });
+      const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+      const padded = await DELETE(sent({ confirmation: { acknowledged: [], typed: "  Edge-1 " } }), {
+        params: Promise.resolve({ id: VALID_UUID }),
+      });
+      expect(padded.status).toBe(204);
+      infoSpy.mockRestore();
+    });
+
+    it("checks the caller's access before it asks for the name", async () => {
+      canAccessReturn = false;
+      configureEdgeLookup({ data: { id: VALID_UUID, name: "Edge-1", microgrid_id: "mg-1" }, error: null });
+      const { DELETE } = await import("../[id]/route");
+      const res = await DELETE(sent({}), { params: Promise.resolve({ id: VALID_UUID }) });
+      expect(res.status).toBe(403);
       expect(mockRpcImpl).not.toHaveBeenCalled();
     });
 

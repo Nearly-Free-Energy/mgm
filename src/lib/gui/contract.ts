@@ -30,7 +30,7 @@
 import type { CoreEntityKind, MgmPluginName } from "@/lib/plugins/bundled";
 
 /** The contract version (semver). A GUI declares the range it supports, such as "^0.1". */
-export const GUI_CONTRACT = "0.2.1";
+export const GUI_CONTRACT = "0.2.2";
 
 // ── Vocabulary ──────────────────────────────────────────────────────────────
 
@@ -159,6 +159,23 @@ export interface ActionRef {
   /** Present when something other than a person proposed it: render it as proposed. */
   provenance?: { by: "assistant" | "watcher"; proposal?: string; at: string };
 }
+/**
+ * The one file an action's route takes (ADR-006 decision 12). The route reads
+ * multipart/form-data with the file in `field` and nothing else: an action
+ * that takes a file has no other field a person enters, no bound body field
+ * and no typed or ceremony step, whose confirmation travels in a JSON body
+ * (contribution-schema.ts refuses the rest). The host checks the type and
+ * size before it sends, and the route checks both again.
+ */
+export interface FileInput {
+  /** The multipart field the file is sent in. */
+  field: string;
+  label: string;
+  /** The media types the route accepts, such as "image/png". */
+  accept: string[];
+  /** The largest file the route accepts, in bytes. */
+  maxBytes: number;
+}
 /** What a bespoke form needs. Fetched when the form opens, never shipped in the manifest. */
 export interface ActionSpec {
   type: "spec";
@@ -169,6 +186,11 @@ export interface ActionSpec {
   inputVersion: number;
   /** JSON Schema of the fields a person enters: bound fields removed, secrets marked writeOnly. */
   input: Json;
+  /**
+   * The file the action sends, added in 0.2.2. Only the kit's form takes a
+   * file: the host never hands such an action to a GUI's bespoke form.
+   */
+  file?: FileInput;
 }
 /** `signals`: the route says the write may have changed the signals, and the host fetches them again. */
 export type ActionResult =
@@ -520,6 +542,8 @@ export interface CatalogEntry {
   /** JSON Schema of the fields a person enters, as prepare serves it (ActionSpec.input). */
   input: Json;
   inputVersion: number;
+  /** The file the route takes as multipart/form-data, in place of a JSON body (FileInput). Added in 0.2.2. */
+  file?: FileInput;
   risk: "write" | "money" | "external" | "destructive";
   confirm: Confirm;
   /** Only a person may start it; it is never proposed. */

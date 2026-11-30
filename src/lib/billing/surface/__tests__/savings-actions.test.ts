@@ -87,8 +87,10 @@ describe("billing's savings actions", () => {
       "billing.cancel-payment-link",
       "billing.savings-settings",
       "billing.grid-tariff-add",
-      // #310: invoice settings, deleting a grid tariff version, and the rate schedules.
+      // #310: invoice settings and the logo, deleting a grid tariff version,
+      // and the rate schedules.
       "billing.save-invoice-settings",
+      "billing.upload-invoice-logo",
       "billing.grid-tariff-delete",
       "billing.create-rate-schedule",
       "billing.revise-rate-schedule",
