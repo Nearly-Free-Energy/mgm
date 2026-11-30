@@ -117,7 +117,8 @@ const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] =
  * user_can_access_tenant and user_is_tenant_of_device: the tenant policies'
  * twins and the RESTRICTIVE policies on tenants and tenant_devices, which
  * also call fn_tenant_home for the unit's organization.
- * fn_tenant_shared_meter_days: tenant.home's month so far (20261130110000).
+ * fn_tenant_shared_meter_days: tenant.home's month so far (20261130110000),
+ * answered to this role only where the assistant is on (its § 6).
  * agent_can_read_device: the RESTRICTIVE policy on devices (20261130110000),
  * granted to this role alone.
  */
@@ -1229,6 +1230,73 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       expect(own.data).toEqual([]);
       const other = await agent.rpc("fn_tenant_shared_meter_days", { _tenant_id: UNITS.other, _from_date: "2026-11-01", _to_date: "2026-11-30" });
       expectRefused(other.error, "another unit's shared days");
+    });
+
+    // 20261130110000 § 6: the shared days are refused to an agent token
+    // while the assistant is off, as fn_tenant_home's answer is, and to
+    // every caller while the tenant app is off, as before.
+    it("is refused fn_tenant_shared_meter_days while the assistant or the tenant app is off for the unit's organization, and answered again once both are on", async () => {
+      const svc = await serviceClient();
+      // A third unit that holds the tenant's meter as its primary in
+      // January, so the own unit's answer is not empty.
+      const sharer = randomUUID();
+      const place = PLACES[OTHER_ORG];
+      const unitInsert = await svc
+        .from("tenants")
+        .insert({ id: sharer, microgrid_id: place.microgrid, display_name: "Sharing renter", unit_label: "C3", primary_phone: "+256700000304" });
+      expect(unitInsert.error).toBeNull();
+      const linkInsert = await svc.from("tenant_devices").insert({
+        tenant_id: sharer,
+        device_id: METERS.own,
+        role: "primary_consumption_meter",
+        effective_from: "2026-01-01",
+        effective_to: "2026-02-01",
+      });
+      expect(linkInsert.error).toBeNull();
+      const range = { _tenant_id: UNITS.own, _from_date: "2026-01-01", _to_date: "2026-03-01" };
+      const shared = [{ device_id: METERS.own, effective_from: "2026-01-01", effective_to: "2026-02-01" }];
+      const agents: [string, Awaited<ReturnType<typeof agentOf>>][] = [
+        ["tenant", await agentOf(tenant)],
+        ["staff member who rents", await agentOf(staffTenant)],
+      ];
+      try {
+        for (const [who, agent] of agents) {
+          const on = await agent.rpc("fn_tenant_shared_meter_days", range);
+          expect(on.error, who).toBeNull();
+          expect(on.data, who).toEqual(shared);
+        }
+        for (const plugin of ["assistant", "tenant-app"]) {
+          const off = await svc.from("mgm_plugins").update({ enabled: false }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+          expect(off.error, plugin).toBeNull();
+          try {
+            for (const [who, agent] of agents) {
+              const refused = await agent.rpc("fn_tenant_shared_meter_days", range);
+              expectRefused(refused.error, `${who}, ${plugin} off`);
+              expect(refused.data, `${who}, ${plugin} off`).toBeNull();
+            }
+            // The tenant's own browser token is answered as before: while
+            // only the assistant is off, and not while the tenant app is.
+            const browser = await tenant.client.rpc("fn_tenant_shared_meter_days", range);
+            if (plugin === "assistant") {
+              expect(browser.error, plugin).toBeNull();
+              expect(browser.data, plugin).toEqual(shared);
+            } else {
+              expectRefused(browser.error, `browser, ${plugin} off`);
+            }
+          } finally {
+            const on = await svc.from("mgm_plugins").update({ enabled: true }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+            expect(on.error, plugin).toBeNull();
+          }
+        }
+        for (const [who, agent] of agents) {
+          const again = await agent.rpc("fn_tenant_shared_meter_days", range);
+          expect(again.error, who).toBeNull();
+          expect(again.data, who).toEqual(shared);
+        }
+      } finally {
+        await svc.from("tenant_devices").delete().eq("tenant_id", sharer);
+        await svc.from("tenants").delete().eq("id", sharer);
+      }
     });
 
     it("gives a staff member's agent token no tenant row and no tenant_devices row, where its browser token reads both", async () => {

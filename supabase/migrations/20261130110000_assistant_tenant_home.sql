@@ -40,7 +40,10 @@
 --     and the RESTRICTIVE policies), and fn_tenant_shared_meter_days, which
 --     the home's month so far asks which days a meter is shared. Each
 --     answers only for the caller's own units, as it does for a browser
---     token. Section 5 adds agent_can_read_device and grants it. mgm_plugin_enabled_for_org (20261126160000), fn_tenant_home
+--     token, and section 6 keeps fn_tenant_shared_meter_days to units whose
+--     organization has the assistant on for this role. Section 5 adds
+--     agent_can_read_device and grants it. mgm_plugin_enabled_for_org
+--     (20261126160000), fn_tenant_home
 --     (20261130100000) and user_can_access_microgrid, which the staff
 --     policies on devices and tenant_devices call (20261129100000), are the
 --     role's already.
@@ -97,10 +100,24 @@
 --     columns of every device, the assistant's switch aside.
 --     agent_role.test.ts checks that it now reads none where the assistant
 --     is off.
+--  6. fn_tenant_shared_meter_days is re-issued from 20261120090000 (its
+--     only definition) with one condition added, the one fn_tenant_home
+--     has (20261130100000): when the caller's role is mgm_agent, it refuses
+--     (42501, the same refusal as every other, so the answer still says
+--     neither which ids are units nor the plugins' state) a unit whose
+--     organization has the assistant off. Its own check already refuses a
+--     unit whose organization has the tenant app off, for every caller.
+--     Without it, the grant in section 2 let an agent token read, with the
+--     assistant off, the device ids and shared spans of its own unit's
+--     meters. Every other caller is answered as before: its body, columns,
+--     bounds, grants and comment are otherwise unchanged. The role is read
+--     from the 'role' setting, as fn_tenant_home reads it; if agent tokens
+--     stop running as mgm_agent through PostgREST's SET ROLE, revisit both.
 --
 -- No helper body changes (user_can_access_tenant, user_is_tenant_of_device,
 -- user_can_access_microgrid, fn_tenant_home), and no existing policy is
 -- edited: sections 3, 4 and 5 add five policies that name mgm_agent alone.
+-- Section 6 changes fn_tenant_shared_meter_days for mgm_agent only.
 --
 -- The switch for tenant data holds in the database as well as at MGM's
 -- routes: the GUI host serves the home to an agent client only while the
@@ -108,12 +125,13 @@
 -- and an agent token reads through the database API no tenants,
 -- tenant_devices or devices row of a unit where they are not, no devices
 -- row of an organization where the assistant is off (sections 4 and 5),
--- and nothing of the unit through fn_tenant_home (20261130100000). What it reads while
+-- nothing of the unit through fn_tenant_home (20261130100000), and no
+-- shared days through fn_tenant_shared_meter_days (section 6). What it reads while
 -- they are on is no more than the tenant's own browser token reads. The
 -- device columns granted here are all inside ADR-007 decision 6 for a staff
 -- view; if a column outside it is ever granted on devices, revisit.
 --
--- Idempotent: GRANT and CREATE OR REPLACE throughout, DROP POLICY IF
+-- Idempotent: GRANT, REVOKE and CREATE OR REPLACE throughout, DROP POLICY IF
 -- EXISTS before each CREATE POLICY, so a re-run converges on the same state.
 
 -- ── 1. Grants by column ─────────────────────────────────────────────────
@@ -231,3 +249,94 @@ CREATE POLICY "Agent tokens read only devices where the assistant is on"
   FOR SELECT
   TO mgm_agent
   USING (agent_can_read_device(id));
+
+-- ── 6. fn_tenant_shared_meter_days, for this role, only where the assistant is on ──
+
+CREATE OR REPLACE FUNCTION public.fn_tenant_shared_meter_days(
+  _tenant_id UUID,
+  _from_date DATE,
+  _to_date DATE
+)
+RETURNS TABLE (device_id UUID, effective_from DATE, effective_to DATE)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_microgrid UUID;
+  v_org UUID;
+  v_to DATE;
+BEGIN
+  IF _tenant_id IS NULL OR _from_date IS NULL OR _to_date IS NULL
+     OR NOT isfinite(_from_date) OR NOT isfinite(_to_date)
+     OR _from_date >= _to_date THEN
+    RAISE EXCEPTION 'A unit and a finite date range that is not empty are required.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  SELECT t.microgrid_id, c.org_id
+  INTO v_microgrid, v_org
+  FROM tenants t
+  JOIN microgrids m ON m.id = t.microgrid_id
+  JOIN communities c ON c.id = m.community_id
+  WHERE t.id = _tenant_id;
+
+  IF v_microgrid IS NULL
+     OR NOT user_can_access_tenant(_tenant_id)
+     OR NOT mgm_plugin_enabled_for_org(v_org, 'tenant-app')
+     OR NOT (
+       current_setting('role', true) IS DISTINCT FROM 'mgm_agent'
+       OR mgm_plugin_enabled_for_org(v_org, 'assistant')
+     ) THEN
+    RAISE EXCEPTION 'You do not have access to this unit.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_to := LEAST(_to_date, (now() AT TIME ZONE 'UTC')::date + 2);
+  IF _from_date >= v_to THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  WITH own AS (
+    -- The unit's own primary consumption-meter links, cut to the range.
+    SELECT td.device_id,
+           daterange(td.effective_from, td.effective_to, '[)')
+             * daterange(_from_date, v_to, '[)') AS days
+    FROM tenant_devices td
+    JOIN devices d ON d.id = td.device_id
+    WHERE td.tenant_id = _tenant_id
+      AND td.role = 'primary_consumption_meter'
+      AND d.device_type = 'consumption_meter'
+      AND daterange(td.effective_from, td.effective_to, '[)')
+            && daterange(_from_date, v_to, '[)')
+  ),
+  shared AS (
+    -- Every other unit's primary links of the same devices, on any
+    -- microgrid, cut to the unit's own days.
+    SELECT o.device_id,
+           o.days * daterange(other.effective_from, other.effective_to, '[)') AS days
+    FROM own o
+    JOIN tenant_devices other ON other.device_id = o.device_id
+    WHERE other.role = 'primary_consumption_meter'
+      AND other.tenant_id <> _tenant_id
+      AND daterange(other.effective_from, other.effective_to, '[)') && o.days
+  )
+  SELECT s.device_id, lower(span.days), upper(span.days)
+  FROM (
+    SELECT shared.device_id, range_agg(shared.days) AS spans
+    FROM shared
+    GROUP BY shared.device_id
+  ) s
+  CROSS JOIN LATERAL unnest(s.spans) AS span(days)
+  ORDER BY 1, 2;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.fn_tenant_shared_meter_days(UUID, DATE, DATE) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.fn_tenant_shared_meter_days(UUID, DATE, DATE) TO authenticated, service_role;
+
+COMMENT ON FUNCTION public.fn_tenant_shared_meter_days(UUID, DATE, DATE) IS
+  'The days of [_from_date, _to_date), ending at UTC''s date + 2 at the latest, on which a primary consumption meter of the caller''s own unit is also the primary of another unit, on any microgrid (D12 on mgm#217, mgm#228): device id and merged half-open date spans, never which unit or how many. It answers for the unit''s links in the range, including days before the caller was given access, since those links are already the caller''s to read. Callable by the tenant directly through PostgREST, so every row is the tenant''s to read; a new column, a wider range or a count is a disclosure. Refuses (42501) anyone user_can_access_tenant does not answer for, the service role included, any unit whose organization has the tenant-app plugin off, and, for an agent token (the role setting is mgm_agent, 20261130110000), any unit whose organization has the assistant off. Its role and device type are USAGE_METER_ROLE and USAGE_DEVICE_TYPE in src/lib/tenant-app/types.ts; if those change, change this function in a new migration.';
