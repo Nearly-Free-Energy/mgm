@@ -85,7 +85,7 @@ export function ConnectedAppsList({ apps }: ConnectedAppsListProps) {
         id="connected-apps-heading"
         ref={headingRef}
         tabIndex={-1}
-        className={cn("text-lg font-semibold text-foreground", FOCUS_TARGET)}
+        className={cn("text-title font-semibold text-foreground", FOCUS_TARGET)}
       >
         Connected apps
       </h2>

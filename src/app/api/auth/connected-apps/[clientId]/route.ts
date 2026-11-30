@@ -17,7 +17,13 @@
  *     client's token, which works at MGM's API routes, can never revoke the
  *     person's other apps (Supabase Auth refuses a client's token at the same
  *     endpoint from v2.198.0, decision 1);
- *   - the request must come from this site's own pages (fromThisSite);
+ *   - the request must come from this site's own pages: middleware
+ *     answers a cross-site or same-site request with 403
+ *     `cross_site_request` before this route runs (ownPagesOnlyRefusal,
+ *     #374), and the route also requires `Sec-Fetch-Site: same-origin`, or
+ *     this site's Origin where that header is missing (fromThisSite), so a
+ *     typed address or bookmark (`Sec-Fetch-Site: none`) or a request with
+ *     neither header is refused here with `cross_site`;
  *   - the client createClient builds must be a browser session's
  *     (callerOf), and a cookie session whose token carries client_id, a
  *     client's token put in a cookie, is refused after getUser().
@@ -27,7 +33,8 @@
  *
  * Answers 204 with no body once Supabase Auth has revoked the grant.
  * Refusals: 403 `browser_only` for a bearer token or a client's caller,
- * 403 `cross_site`, 422 `invalid_client_id`, 401 `unauthenticated`,
+ * 403 `cross_site` when fromThisSite says no (middleware answers a
+ * cross-site request first, with `cross_site_request`), 422 `invalid_client_id`, 401 `unauthenticated`,
  * 404 `not_connected` when the person's own list (fn_client_grants_list)
  * holds no such app, and 502 `revoke_failed` when Supabase Auth answers
  * anything but success. Every answer is `Cache-Control: no-store`.
