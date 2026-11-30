@@ -50,3 +50,11 @@ export const START_INVESTIGATION_BODY_VERSION = 1;
  */
 export const CancelInvestigationBody = z.strictObject({}, { error: bodyError });
 export const CANCEL_INVESTIGATION_BODY_VERSION = 1;
+
+/**
+ * POST /api/microgrids/[id]/investigations/[operationId]/continue: pick a
+ * running investigation up where it stopped (#133 A2-15). Both ids come from
+ * the path; the body is empty.
+ */
+export const ContinueInvestigationBody = z.strictObject({}, { error: bodyError });
+export const CONTINUE_INVESTIGATION_BODY_VERSION = 1;

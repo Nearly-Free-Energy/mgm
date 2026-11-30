@@ -8,11 +8,18 @@
  *
  * `operations.cancel-investigation` is "safe": the first send cancels the
  * running investigation, and the second finds it ended and is refused
- * (409 `operation_not_running`), writing nothing. `operations.start-
+ * (409 `operation_not_running`), writing nothing. So is
+ * `operations.continue-investigation`, on a second running investigation that
+ * already holds a stored refused read, as a start leaves one when its result
+ * step fails: the first send writes the investigator's result from that
+ * record and completes it, with no new record and no read of the source (the
+ * seed keeps the case off the metering provider), and the second is refused
+ * the same way. `operations.start-
  * investigation` is "unsafe" and has no case here (src/lib/operations/
  * surface.ts says why): its route takes no request key, so a second send is
  * a second investigation.
  */
+import { buildRefusedSiteDaySnapshot, SITE_DAY_DEFECT_EVIDENCE } from "@/lib/metering/site-day-evidence";
 import { OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { cleanupTestData, createTestUser, serviceClient } from "@/lib/supabase/__tests__/rls.helpers";
 import type { CaseModule, Fixture } from "./harness";
@@ -26,6 +33,8 @@ const EMAILS = { manager: "repeat-operations-manager@test.local" };
 const UNSEEDED = "00000000-0000-4000-8000-000000000000";
 /** The running investigation the seed creates, which the case cancels. */
 let running = UNSEEDED;
+/** The running investigation the seed creates with a record stored, which the case continues. */
+let stalled = UNSEEDED;
 
 export const OPERATIONS_CASES: CaseModule = {
   cases: {
@@ -41,10 +50,23 @@ export const OPERATIONS_CASES: CaseModule = {
         second: 409,
       },
     ],
+    // The investigation is completed: 409 operation_not_running, nothing written.
+    "operations.continue-investigation": [
+      {
+        as: "manager",
+        get params() {
+          return { id: MG, operationId: stalled };
+        },
+        body: () => ({}),
+        first: 200,
+        second: 409,
+      },
+    ],
   },
 
   async cleanup() {
     running = UNSEEDED;
+    stalled = UNSEEDED;
     const svc = await serviceClient();
     await svc.from("mgm_plugins").delete().eq("org_id", ORG);
     await cleanupTestData({ orgIds: [ORG], userEmails: Object.values(EMAILS) });
@@ -74,6 +96,30 @@ export const OPERATIONS_CASES: CaseModule = {
     });
     if (created.error || !created.data) throw new Error(`[repeat operations] create: ${created.error?.message ?? "no row"}`);
     running = (created.data as { id: string }).id;
+
+    // A second investigation, stopped after its read was stored: the record
+    // is a refusal the capture function takes for the operation's own window.
+    const second = await manager.client.rpc("fn_operation_create", {
+      _microgrid_id: MG,
+      _window_date: "2026-09-02",
+      _window_tz: "Africa/Kampala",
+      _window_zone: "microgrid",
+    });
+    if (second.error || !second.data) throw new Error(`[repeat operations] create: ${second.error?.message ?? "no row"}`);
+    stalled = (second.data as { id: string }).id;
+    const stored = await manager.client.rpc("fn_operation_capture", {
+      _operation_id: stalled,
+      _attempt_key: "e27a0000-0000-4000-8003-000000000001",
+      _outcome: "refused",
+      _content: buildRefusedSiteDaySnapshot({
+        date: "2026-09-02",
+        zone: { tz: "Africa/Kampala", zone: "microgrid" },
+        provider: null,
+        sources: null,
+        refusal: SITE_DAY_DEFECT_EVIDENCE,
+      }) as never,
+    });
+    if (stored.error) throw new Error(`[repeat operations] capture: ${stored.error.message}`);
     return { orgId: ORG, users: { manager } };
   },
 };

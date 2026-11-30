@@ -8,9 +8,10 @@ import type { Href } from "@/lib/gui/contract";
 export const INVESTIGATIONS_VIEW = "operations.investigations";
 export const INVESTIGATION_VIEW = "operations.investigation";
 
-/** The two actions' ids; OPERATIONS_SURFACE (../surface.ts) defines them. */
+/** The three actions' ids; OPERATIONS_SURFACE (../surface.ts) defines them. */
 export const START_INVESTIGATION_ACTION = { id: "operations.start-investigation", title: "Start an investigation" } as const;
 export const CANCEL_INVESTIGATION_ACTION = { id: "operations.cancel-investigation", title: "Cancel investigation" } as const;
+export const CONTINUE_INVESTIGATION_ACTION = { id: "operations.continue-investigation", title: "Continue investigation" } as const;
 
 /** The link from one investigation back to the list. */
 export const INVESTIGATIONS_LINK = "operations.investigations-list";

@@ -68,7 +68,7 @@ type Model = {
   actions: { action: string; enabled: boolean; reason?: string; params: Record<string, string>; prefill?: unknown }[];
   attached: { view: string; hint: string; href: string }[];
   links: { id: string; href: string }[];
-  body: { sections?: { title?: string; fields: { key: string; value: { text: string } }[] }[]; rows?: { id: string; actions: unknown[] }[] };
+  body: { sections?: { title?: string; fields: { key: string; value: { text: string } }[] }[]; rows?: { id: string; actions: { action: string }[] }[] };
 };
 
 const view = (href: string) => GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}`));
@@ -148,7 +148,7 @@ afterAll(async () => {
 const desc = describe.skipIf(shouldSkip());
 
 desc("the investigation view through the host", () => {
-  it("serves a stored investigation at its own path: the organization, the microgrid's trail, its entity and its Cancel", async () => {
+  it("serves a stored investigation at its own path: the organization, the microgrid's trail, its entity and its Continue and Cancel", async () => {
     const res = await as(manager, investigationHref());
     expect(res.status).toBe(200);
     const model = (await res.json()) as Model;
@@ -160,8 +160,13 @@ desc("the investigation view through the host", () => {
     });
     expect(model.notice).toBeUndefined();
     expect(model.trail.map((t) => t.label)).toEqual(["Investigated site"]);
-    // A running investigation is cancelled by the action its route describes, bound to the microgrid and the investigation.
+    // A running investigation is continued or cancelled by the actions its routes describe, bound to the microgrid and the investigation.
     expect(model.actions).toEqual([
+      expect.objectContaining({
+        action: "operations.continue-investigation",
+        enabled: true,
+        params: { id: MG, operationId: operation },
+      }),
       expect.objectContaining({
         action: "operations.cancel-investigation",
         enabled: true,
@@ -175,7 +180,7 @@ desc("the investigation view through the host", () => {
     expect((await as(manager, investigationHref(operation.toUpperCase()))).status).toBe(200);
   });
 
-  it("serves it while the plugin is off, under the gate's notice with Cancel disabled", async () => {
+  it("serves it while the plugin is off, under the gate's notice with Continue and Cancel disabled", async () => {
     await setOperations(false);
     try {
       const res = await as(manager, investigationHref());
@@ -183,6 +188,7 @@ desc("the investigation view through the host", () => {
       const model = (await res.json()) as Model;
       expect(model.notice?.text).toBe(OPERATIONS_DISABLED_MESSAGE);
       expect(model.actions).toEqual([
+        expect.objectContaining({ action: "operations.continue-investigation", enabled: false, reason: OPERATIONS_DISABLED_MESSAGE }),
         expect.objectContaining({ action: "operations.cancel-investigation", enabled: false, reason: OPERATIONS_DISABLED_MESSAGE }),
       ]);
       expect(model.body.sections!.flatMap((s) => s.fields).find((f) => f.key === "status")?.value.text).toBe("Running");
@@ -216,13 +222,16 @@ desc("the investigation view through the host", () => {
 });
 
 desc("the investigations list through the host", () => {
-  it("lists the microgrid's investigations only, with Cancel on the running ones and the start action at yesterday", async () => {
+  it("lists the microgrid's investigations only, with Continue and Cancel on the running ones and the start action at yesterday", async () => {
     const res = await as(manager, `/microgrids/${MG}/investigations`);
     expect(res.status).toBe(200);
     const model = (await res.json()) as Model;
     expect(model).toMatchObject({ view: "operations.investigations", org: ORG });
     expect(model.body.rows!.map((r) => r.id)).toEqual([operation]);
-    expect(model.body.rows![0].actions).toHaveLength(1);
+    expect(model.body.rows![0].actions.map((a) => a.action)).toEqual([
+      "operations.continue-investigation",
+      "operations.cancel-investigation",
+    ]);
     expect(model.actions).toEqual([
       expect.objectContaining({
         action: "operations.start-investigation",

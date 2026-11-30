@@ -45,10 +45,11 @@ describe("the investigations list's model", () => {
     expect(strictParseModel(VIEW, m).ok).toBe(true);
   });
 
-  it("offers Cancel on a running investigation only", () => {
+  it("offers Continue and Cancel on a running investigation only", () => {
     const m = list([running, escalated, refused, cancelled]);
-    expect(m.body.rows.map((r) => r.actions.length)).toEqual([1, 0, 0, 0]);
+    expect(m.body.rows.map((r) => r.actions.length)).toEqual([2, 0, 0, 0]);
     expect(m.body.rows[0].actions).toEqual([
+      { action: "operations.continue-investigation", params: { id: MICROGRID, operationId: running.id } },
       { action: "operations.cancel-investigation", params: { id: MICROGRID, operationId: running.id } },
     ]);
   });

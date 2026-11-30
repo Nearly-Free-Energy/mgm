@@ -1,6 +1,7 @@
 /**
  * POST /api/microgrids/[id]/investigations (start) and
- * POST /api/microgrids/[id]/investigations/[operationId]/cancel (#133 A2-13),
+ * POST /api/microgrids/[id]/investigations/[operationId]/cancel (#133 A2-13)
+ * and …/continue (#133 A2-15),
  * with the session, the composer and the capability replaced. The routes'
  * own work is what is tested: the ids and body checked first, the session
  * asked before anything is read, the microgrid's organization read through
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   compose: vi.fn(),
   dispose: vi.fn(async () => {}),
   start: vi.fn(),
+  continueOn: vi.fn(),
   getUser: vi.fn(),
   from: vi.fn(),
   ops: {
@@ -29,6 +31,7 @@ vi.mock("@/lib/operations/compose", () => ({
 }));
 vi.mock("@/lib/operations/start", () => ({
   startInvestigation: (...args: unknown[]) => mocks.start(...args),
+  continueInvestigation: (...args: unknown[]) => mocks.continueOn(...args),
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ from: mocks.from, auth: { getUser: mocks.getUser } }),
@@ -36,6 +39,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { POST as start } from "../route";
 import { POST as cancel } from "../[operationId]/cancel/route";
+import { POST as continueRoute } from "../[operationId]/continue/route";
 
 const MG = "660e8400-e29b-41d4-a716-446655440000";
 const ORG = "660e8400-e29b-41d4-a716-446655440099";
@@ -49,6 +53,9 @@ const post = (path: string, body: unknown) =>
   });
 const startRequest = (body: unknown = { date: "2026-09-04" }) => post(`/api/microgrids/${MG}/investigations`, body);
 const cancelRequest = (body: unknown = {}) => post(`/api/microgrids/${MG}/investigations/${OP}/cancel`, body);
+const continueRequest = (body: unknown = {}) => post(`/api/microgrids/${MG}/investigations/${OP}/continue`, body);
+const continueWith = (id = MG, operationId = OP, body?: unknown) =>
+  continueRoute(continueRequest(body), { params: Promise.resolve({ id, operationId }) });
 const startWith = (id = MG, body?: unknown) => start(startRequest(body), { params: Promise.resolve({ id }) });
 const cancelWith = (id = MG, operationId = OP, body?: unknown) =>
   cancel(cancelRequest(body), { params: Promise.resolve({ id, operationId }) });
@@ -77,11 +84,16 @@ beforeEach(() => {
   mocks.start.mockResolvedValue({ ok: true, data: { outcome: "completed", investigation: investigation({ status: "completed" }) } });
   mocks.ops.getInvestigation.mockResolvedValue({ ok: true, data: { investigation: investigation(), evidence: [] } });
   mocks.ops.cancelInvestigation.mockResolvedValue({ ok: true, data: investigation({ status: "cancelled" }) });
+  mocks.continueOn.mockResolvedValue({
+    ok: true,
+    data: { outcome: "completed", investigation: investigation({ status: "completed" }) },
+  });
 });
 
 describe.each([
   ["start", (id?: string) => startWith(id)],
   ["cancel", (id?: string) => cancelWith(id)],
+  ["continue", (id?: string) => continueWith(id)],
 ])("POST %s, before any write", (_name, send) => {
   it("answers 400 for a microgrid id that is not a UUID, reading nothing", async () => {
     const res = await send("nope");
@@ -119,6 +131,7 @@ describe.each([
     // A refused composition has nothing to dispose, and nothing was written.
     expect(mocks.dispose).not.toHaveBeenCalled();
     expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.continueOn).not.toHaveBeenCalled();
     expect(mocks.ops.cancelInvestigation).not.toHaveBeenCalled();
   });
 });
@@ -209,5 +222,85 @@ describe("POST /api/microgrids/[id]/investigations/[operationId]/cancel", () => 
     const res = await cancelWith();
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "The investigation has ended.", code: "operation_not_running" });
+  });
+});
+
+describe("POST /api/microgrids/[id]/investigations/[operationId]/continue", () => {
+  it("answers 400 for an investigation id that is not a UUID", async () => {
+    const res = await continueWith(MG, "nope");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "operations_invalid_operation_id" });
+    expect(mocks.from).not.toHaveBeenCalled();
+  });
+
+  it("answers 400 invalid_body for a body of another shape, before the session is asked", async () => {
+    for (const body of [{ date: "2026-09-04" }, [], "x"]) {
+      expect((await continueWith(MG, OP, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(mocks.getUser).not.toHaveBeenCalled();
+    expect(mocks.continueOn).not.toHaveBeenCalled();
+  });
+
+  it("continues the running investigation of the microgrid, answers 200 with the page, and disposes", async () => {
+    const res = await continueWith();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      investigation_id: OP,
+      status: "completed",
+      outcome: "completed",
+      message: "Investigation finished.",
+      href: `/microgrids/${MG}/investigations/${OP}`,
+    });
+    expect(mocks.continueOn).toHaveBeenCalledWith(mocks.ops, OP);
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not continue an investigation that belongs to another microgrid, and answers 404", async () => {
+    mocks.ops.getInvestigation.mockResolvedValue({
+      ok: true,
+      data: { investigation: investigation({ microgridId: "660e8400-e29b-41d4-a716-4466554400aa" }), evidence: [] },
+    });
+    const res = await continueWith();
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ code: "operations_not_found" });
+    expect(mocks.continueOn).not.toHaveBeenCalled();
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers an investigation it cannot read, or one already ended, with the capability's status and code and no id", async () => {
+    mocks.ops.getInvestigation.mockResolvedValue({ ok: false, status: 404, code: "operations_not_found", message: "No such investigation." });
+    expect((await continueWith()).status).toBe(404);
+    expect(mocks.continueOn).not.toHaveBeenCalled();
+    mocks.ops.getInvestigation.mockResolvedValue({ ok: true, data: { investigation: investigation(), evidence: [] } });
+    mocks.continueOn.mockResolvedValue({
+      ok: false,
+      failure: { ok: false, status: 409, code: "operation_not_running", message: "The investigation has ended." },
+      investigationId: null,
+    });
+    const res = await continueWith();
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "The investigation has ended.", code: "operation_not_running" });
+  });
+
+  it("answers a refused step with its code, naming the investigation, which is still running", async () => {
+    mocks.continueOn.mockResolvedValue({
+      ok: false,
+      failure: { ok: false, status: 500, code: "operations_capture_failed", message: "The day could not be read." },
+      investigationId: OP,
+    });
+    const res = await continueWith();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      error: "The day could not be read. The investigation is still running; open it to continue or cancel it.",
+      code: "operations_capture_failed",
+      investigation_id: OP,
+      href: `/microgrids/${MG}/investigations/${OP}`,
+    });
+  });
+
+  it("disposes when a step throws", async () => {
+    mocks.continueOn.mockRejectedValue(new Error("boom"));
+    await expect(continueWith()).rejects.toThrow("boom");
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
   });
 });
