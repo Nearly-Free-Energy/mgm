@@ -19,8 +19,10 @@ import "server-only";
  * serves it only to an agent client signed in as that tenant, for one of
  * their own units, while the tenant app and the assistant are both on for
  * the unit's organization (dispatchTenantView in host/server/view.ts), and
- * never to a staff member's assistant. Its entry must set `agentClient`,
- * since no other reader may have it. The tenant's own id, as the view's
+ * never to a staff member's assistant. Its entry sets `agentClient`:
+ * without it no reader is served the view, since the in-process read
+ * interface never serves a tenant view (readableView in
+ * host/server/assistant-read.ts). The tenant's own id, as the view's
  * entity, and the unit label and display name are the only things about a
  * tenant its model may carry (ADR-007 decision 6).
  *
