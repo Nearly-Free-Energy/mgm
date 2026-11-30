@@ -164,18 +164,18 @@ export async function PATCH(
  * DELETE /api/edges/[id] — delete an edge (#89).
  *
  * The body is `DeleteEdgeBody` (`@/lib/metering/schemas`), the
- * `metering.delete-edge` action's input. A request that sends a body must
- * carry the `confirmation` the GUI host sends for the typed step, with the
- * edge's name typed: with none the answer is 428
+ * `metering.delete-edge` action's input. Every request must carry the
+ * `confirmation` the GUI host sends for the typed step, with the edge's name
+ * typed, as DELETE /api/billing-periods/[periodId] and community
+ * management's deletes require it (ADR-006 decision 10): with none, a body
+ * of `{}` or no body at all, the answer is 428
  * `metering_edge_confirmation_required`, with another name 428
- * `metering_edge_name_mismatch`, and nothing is deleted.
+ * `metering_edge_name_mismatch`, and nothing is deleted. The Edges page's
+ * dialog (DeleteEntityButton) sends the name it asks for.
  *
- * A request with no body at all deletes as it always did: that is what the
- * Edges page sends after its own dialog (DeleteEntityButton), and
- * parseJsonBody's `empty` tells it from a body of `{}`. If that page starts
- * sending a body, it gets the 428. Once the Edges page sends its delete
- * through the host, require the confirmation of every request, as DELETE
- * /api/billing-periods/[periodId] does.
+ * An empty body is read as `{}` (parseJsonBody's `whenEmpty`) so that it
+ * gets that 428 rather than a 400 `invalid_body`; the route stays in
+ * EMPTY_BODY_ROUTES (src/lib/gui/host/server/openapi.ts) for that reason.
  */
 export async function DELETE(
   request: NextRequest,
@@ -227,7 +227,7 @@ export async function DELETE(
     return NextResponse.json(errorBody(EDGE_UNNAMED_REFUSAL), { status: 409 });
   }
 
-  if (!confirmation && !parsed.empty) {
+  if (!confirmation) {
     return NextResponse.json(
       {
         ...errorBody(`Type the edge's name, ${edge.name.trim()}, to delete it.`),

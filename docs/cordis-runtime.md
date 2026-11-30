@@ -583,6 +583,15 @@ deletes a microgrid, which only the GUI host's typed step does. Community manage
 ceremony with nothing to tick or type, so its route has nothing in it to
 check.
 
+Metering's edge delete (`DELETE /api/edges/[id]`) does the same: a request
+with no body, an empty one or a body with no confirmation answers 428
+`metering_edge_confirmation_required`, and another name answers 428
+`metering_edge_name_mismatch`, so a client that reads `confirm: "typed"` from
+the catalog cannot delete an edge with a bare `DELETE`. The route reads an
+empty body as `{}` for that, and the edge has nothing to tick, so the typed
+name is the whole confirmation. The Edges page's delete dialog
+(`DeleteEntityButton`) sends it.
+
 The organization directory's three typed deletes work the same way.
 `DELETE /api/organizations/[id]` asks for the organization's name (428
 `organization_delete_confirmation_required` or
@@ -645,7 +654,8 @@ The described API's error codes are listed in one place,
 statuses it comes with: the host's `gui_` codes, the catalog's reasons
 among them; the gate's two refusals, `<plugin>_disabled` (409) and
 `<plugin>_gate_unavailable` (503); `invalid_body` (400), which
-`parseJsonBody` answers on every action route; and each code an action
+`parseJsonBody` answers on every action route but one that takes a file,
+which reads form data instead (ADR-006 decision 12); and each code an action
 lists in `prepareAgainOn` (409), its route's own, on which the host
 prepares the action again (`PREPARE_AGAIN`). An action route's other codes
 are its own too and are not listed yet, since no field of an action names
@@ -716,7 +726,9 @@ What a contribution names is checked in CI by
 `src/lib/gui/__tests__/gui-surface.test.ts`, against the snapshot of the root
 it boots: each action's route file, method, gate and release, and that the
 route parses its body with the action's own `input` from the plugin's
-`schemas.ts`; each view's examples, declared names and links; each watcher's
+`schemas.ts`, or, for an action that takes a file, reads
+`request.formData()` and gets its declared field (ADR-006 decision 12);
+each view's examples, declared names and links; each watcher's
 examples' links. It also reads
 every module a contributing plugin's surface module loads, and refuses any
 capability method outside its `LOADER_READS`, so a new contributing plugin
@@ -731,7 +743,20 @@ replace its generic 400 for each issue the route answered itself.
 Community management's routes do (the `*_REFUSALS` in
 `src/lib/community-management/schemas.ts`, which its `schemas.test.ts`
 holds to the capability's own answers); a new route answers the generic
-400. A path segment that names a plugin's own entity
+400. Every refusal of those routes, and of the access routes beside them,
+carries a `code` of the plugin's (`community_…`, `microgrid_…`, `tenant_…`)
+next to its unchanged status and text, so a client has something stable to
+branch on: the same condition has the same code whether the route or the
+capability finds it (`community_forbidden` for access denied,
+`tenant_not_found`, `microgrid_invalid_community`). Four codes of the
+access routes written before that rule (`forbidden`, `rate_limited`,
+`already_has_access`, `access_not_found`) stay as they are.
+`route-codes.test.ts` in that plugin reads each route file of its actions
+and fails for a refusal written without a code or with one outside the
+namespace; a route it cannot read (one built in an imported function) is
+not seen by it.
+
+A path segment that names a plugin's own entity
 kind resolves through the `organizationOf` the plugin contributes.
 Community management's `community.tenant-access`, a tenant's access to its
 unit, is the first: an org manager cannot read the role row it names, so
@@ -958,7 +983,8 @@ generated from the runtime root's surface snapshot by `openApiDocument`
   included), required unless the route reads an empty body as `{}`
   (`EMPTY_BODY_ROUTES`); the codes it refuses with, `invalid_body`, the gate's two
   unless its actions declare `whilePluginOff`, and its `prepareAgainOn`
-  codes; and under `x-mgm-actions` each action as the catalog describes it
+  codes. An action that takes a file has a `multipart/form-data` body
+  from `fileBody` instead, and no `invalid_body` (ADR-006 decision 12); and under `x-mgm-actions` each action as the catalog describes it
   (`describeAction`), so the two cannot disagree. Each of its refusal
   responses says its list is partial (`x-mgm-codes-complete: false`), and
   its 401 is middleware's or the route's own, for a session Supabase Auth

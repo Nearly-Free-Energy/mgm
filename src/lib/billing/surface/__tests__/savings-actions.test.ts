@@ -87,6 +87,7 @@ describe("billing's savings actions", () => {
       "billing.cancel-payment-link",
       "billing.savings-settings",
       "billing.grid-tariff-add",
+      "billing.upload-invoice-logo",
     ]);
     expect(SETTINGS).toMatchObject({
       target: "microgrid",

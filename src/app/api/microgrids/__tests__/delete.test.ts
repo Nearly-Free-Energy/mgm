@@ -126,6 +126,7 @@ describe("DELETE /api/microgrids/[id]", () => {
       params: Promise.resolve({ id: "bad" }),
     });
     expect(res.status).toBe(400);
+    expect((await res.clone().json()).code).toBe("microgrid_invalid_id");
   });
 
   it("403 when caller cannot access microgrid", async () => {
@@ -135,6 +136,7 @@ describe("DELETE /api/microgrids/[id]", () => {
       params: Promise.resolve({ id: VALID_UUID }),
     });
     expect(res.status).toBe(403);
+    expect((await res.clone().json()).code).toBe("community_forbidden");
   });
 
   it("404 when microgrid not found", async () => {
@@ -144,6 +146,7 @@ describe("DELETE /api/microgrids/[id]", () => {
       params: Promise.resolve({ id: VALID_UUID }),
     });
     expect(res.status).toBe(404);
+    expect((await res.clone().json()).code).toBe("microgrid_not_found");
   });
 
   it("204 happy path + fn_entity_delete_microgrid dispatch", async () => {
@@ -196,8 +199,41 @@ describe("DELETE /api/microgrids/[id]", () => {
         params: Promise.resolve({ id: VALID_UUID }),
       });
       expect(res.status).toBe(409);
-      expect((await res.json()).error).toBe(refusal.expected);
+      const body = await res.json();
+      expect(body.error).toBe(refusal.expected);
+      expect(body.code).toBe("microgrid_has_billing_history");
     }
+  });
+
+  it("answers the other refusals with a code, and deletes nothing it was not asked to (#317)", async () => {
+    const { DELETE } = await import("../[id]/route");
+    const call = async () => {
+      const res = await DELETE(makeDelete(VALID_UUID), { params: Promise.resolve({ id: VALID_UUID }) });
+      return [res.status, await res.json()];
+    };
+
+    configureEntityLookup({ data: { id: VALID_UUID, name: "  ", community_id: "comm-1" }, error: null });
+    expect(await call()).toEqual([
+      409,
+      { error: "Unnamed entity cannot be typed-to-confirm.", code: "microgrid_unnamed" },
+    ]);
+    expect(mockRpcImpl).not.toHaveBeenCalled();
+
+    configureEntityLookup({ data: { id: VALID_UUID, name: "Demo Microgrid", community_id: "comm-1" }, error: null });
+    mockRpcImpl.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "permission denied" } });
+    expect(await call()).toEqual([
+      403,
+      { error: "You do not have permission to delete this microgrid.", code: "community_forbidden" },
+    ]);
+
+    mockRpcImpl.mockResolvedValueOnce({ data: null, error: { code: "XX000", message: "the disk is full" } });
+    expect(await call()).toEqual([500, { error: "the disk is full", code: "microgrid_delete_failed" }]);
+
+    mockRpcImpl.mockResolvedValueOnce({ data: null, error: { code: "40000", message: "last super admin" } });
+    expect(await call()).toEqual([409, { error: "last super admin", code: "microgrid_delete_conflict" }]);
+
+    mockRpcImpl.mockResolvedValueOnce({ data: 0, error: null });
+    expect(await call()).toEqual([404, { error: "Microgrid not found.", code: "microgrid_not_found" }]);
   });
 
   it("409 when community management is disabled — records are preserved", async () => {

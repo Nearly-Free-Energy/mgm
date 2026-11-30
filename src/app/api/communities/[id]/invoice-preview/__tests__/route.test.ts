@@ -13,6 +13,8 @@
  *      (verified via the helper unit test below)
  *   (8) No-microgrid path uses the synthetic 1-tier rate schedule
  *      (verified via the helper unit test below)
+ *   (9) A posted logo path is signed only when it names a file in the
+ *       community's own folder
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -52,12 +54,14 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ from: mockFrom, rpc: mockRpc }),
 }));
 
+const createSignedUrlMock = vi.fn<
+  (path: string, ttl: number) => Promise<{ data: { signedUrl: string }; error: null }>
+>(() => Promise.resolve({ data: { signedUrl: "" }, error: null }));
 vi.mock("@/lib/supabase/service", () => ({
   createServiceClient: () => ({
     storage: {
       from: () => ({
-        createSignedUrl: () =>
-          Promise.resolve({ data: { signedUrl: "" }, error: null }),
+        createSignedUrl: (path: string, ttl: number) => createSignedUrlMock(path, ttl),
       }),
     },
   }),
@@ -180,6 +184,40 @@ describe("POST /api/communities/[id]/invoice-preview", () => {
     expect(passed.paymentRedirectUrl).toBe(
       "https://example.com/preview-payment",
     );
+  });
+
+  describe("(9) the posted logo path", () => {
+    const withLogo = (path: string) => ({
+      ...VALID_BODY,
+      invoice_config: {
+        ...VALID_BODY.invoice_config,
+        branding: { ...VALID_BODY.invoice_config.branding, logo_storage_path: path },
+      },
+    });
+
+    it("signs a file in the community's own folder", async () => {
+      const path = `${COMMUNITY_ID}/${"a".repeat(64)}.png`;
+      const { POST } = await import("../route");
+      const res = await POST(makeRequest(withLogo(path)), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status).toBe(200);
+      expect(createSignedUrlMock).toHaveBeenCalledWith(path, expect.any(Number));
+    });
+
+    it.each([
+      ["another community's folder", `550e8400-e29b-41d4-a716-446655449999/${"a".repeat(64)}.png`],
+      ["no folder", "logo.png"],
+      ["a climb out of the folder", `${COMMUNITY_ID}/../logo.png`],
+    ])("previews without a logo, signing nothing, for %s", async (_, path) => {
+      const { POST } = await import("../route");
+      const res = await POST(makeRequest(withLogo(path)), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status).toBe(200);
+      expect(createSignedUrlMock).not.toHaveBeenCalled();
+      expect((renderMock.mock.calls[0]![0] as Record<string, unknown>).logoBytes).toBeNull();
+    });
   });
 
   it("(2) cross-org → 403 (renderer NOT invoked)", async () => {

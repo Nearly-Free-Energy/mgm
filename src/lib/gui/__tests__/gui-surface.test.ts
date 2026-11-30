@@ -7,7 +7,11 @@
  * Actions: 1. the route file exists and exports the method; 2. the handler
  * parses its body with parseJsonBody(request, S), S imported from the plugin's
  * schemas module, and S is the action's `input` itself, or a discriminated
- * union with it as one option; 3. the route is gated
+ * union with it as one option, or, for an action that takes a file
+ * (ADR-006 decision 12), the handler reads request.formData() and gets the
+ * declared field by its literal name, parses no JSON body, and its route
+ * file writes "invalid_body" (its refusal of the file, which the OpenAPI
+ * document lists as the route's); 3. the route is gated
  * or composes, or carries a PaymentExemption, and an action declaring
  * `whilePluginOff` is one WHILE_OFF_ACTIONS pins to its own
  * `METHOD /api/route`, on a route its Payments or Pesapal plugin owns, which
@@ -255,7 +259,15 @@ function actionProblems(plugin: MgmPluginName, a: ActionDef, facts: Facts): Prob
   const handler = text === undefined ? undefined : handlerSources(text).get(a.method);
   if (text === undefined) problems.push(`no route file at src/app${a.path}/route.ts`);
   else if (handler === undefined) problems.push(`the route exports no ${a.method}`);
-  else {
+  else if (a.file) {
+    // Check 2 for a file: the host sends multipart/form-data with the file
+    // alone (invoke in src/lib/gui/host/client/invoke.ts), so the route reads
+    // its form data and gets the declared field, and parses no JSON body.
+    if (!/\.formData\(\)/.test(handler)) problems.push("takes a file but does not read request.formData()");
+    if (!handler.includes(`.get("${a.file.field}")`)) problems.push(`takes a file but does not get "${a.file.field}" from its form data`);
+    if (parsedSchemas(text, handler).schemas.length > 0) problems.push(`takes a file but parses a JSON body with ${PARSE_BODY.name}`);
+    if (!text.includes('"invalid_body"')) problems.push('takes a file but never refuses it with "invalid_body"');
+  } else {
     const parsed = parsedSchemas(text, handler);
     problems.push(...parsed.problems);
     const used = unique(parsed.schemas.map((s) => `${s.module} ${s.name}`));
@@ -852,6 +864,24 @@ describe("the GUI surface guard", () => {
     expect(check(file(PARSE, IMPORTS.replace("{ parseJsonBody }", "{ other as parseJsonBody }")))).toEqual(["calls a parseJsonBody that is not @/lib/validation/parse-body's"]);
     expect(check(file(`${PARSE} await parseJsonBody(request, Other);`, `${IMPORTS}import { Other } from "@/lib/billing/schemas";\n`)))
       .toEqual(["parses with several schemas: @/lib/billing/schemas Body, @/lib/billing/schemas Other"]);
+  });
+
+  it("holds an action that takes a file to a route that reads that field from its form data", () => {
+    const declared = { field: "file", label: "Logo", accept: ["image/png"], maxBytes: 1024 };
+    const route = "/api/communities/[id]/invoice-logo";
+    const check = (body: string, imports = "") =>
+      actionProblems("billing", { ...createPeriod, path: route, file: declared } as ActionDef, {
+        apiRoutes: [{ route, text: `${imports}export async function POST(request: Request) { ${body} }` }],
+        schemas: () => undefined,
+        released: () => true,
+      }).map((p) => p.replace(/^.*?\): /, ""));
+    const READ = 'const form = await request.formData(); form.get("file"); refuse("invalid_body");';
+    expect(check(READ)).toEqual([]);
+    expect(check('await request.json(); form.get("file"); refuse("invalid_body");')).toEqual(["takes a file but does not read request.formData()"]);
+    expect(check('const form = await request.formData(); form.get("logo"); refuse("invalid_body");')).toEqual(['takes a file but does not get "file" from its form data']);
+    expect(check('const form = await request.formData(); form.get("file");')).toEqual(['takes a file but never refuses it with "invalid_body"']);
+    expect(check(`${READ} await parseJsonBody(request, Body);`, 'import { parseJsonBody } from "@/lib/validation/parse-body";\nimport { Body } from "@/lib/billing/schemas";\n'))
+      .toEqual(["takes a file but parses a JSON body with parseJsonBody"]);
   });
 
   it("allows whilePluginOff only on an action WHILE_OFF_ACTIONS pins to its own Payments route, which carries a PaymentExemption", () => {
