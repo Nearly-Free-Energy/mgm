@@ -24,7 +24,7 @@ import type { TierConfig } from "@/lib/types/domain";
  * rate_per_kwh. The body is checked before the plugin gate, so a malformed
  * body answers 400 whatever the caller's access.
  *
- * Saved through fn_rate_schedule_save_version (migration 20261129120000),
+ * Saved through fn_rate_schedule_save_version (migration 20261129130000),
  * as the caller: when the microgrid's newest version already has exactly
  * these figures, nothing is stored and that version is answered, so an
  * identical second send writes nothing, and the function's per-microgrid

@@ -681,7 +681,7 @@ export const BILLING_SURFACE: Contribution = {
     // version leaves every period that pinned an older one as it was.
     // "Safe": a send whose figures the microgrid's newest version already
     // has stores nothing. Both routes save through
-    // fn_rate_schedule_save_version (migration 20261129120000), which
+    // fn_rate_schedule_save_version (migration 20261129130000), which
     // compares under a per-microgrid advisory lock, so two copies sent at
     // the same moment store one version too (actions.db.test.ts sends two
     // at once). If a version comes to carry anything a copy would change,
