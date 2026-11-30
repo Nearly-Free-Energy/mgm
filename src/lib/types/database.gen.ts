@@ -2226,6 +2226,44 @@ export type Database = {
         Args: { _kind: string; _v: Json }
         Returns: boolean
       }
+      fn_operation_pointer_target: {
+        Args: { _content: Json; _ptr: string }
+        Returns: Json
+      }
+      fn_operation_result: {
+        Args: { _operation_id: string; _result: Json }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          ended_at: string | null
+          ended_by: string | null
+          failure_code:
+            Database["public"]["Enums"]["operation_failure_code"] | null
+          id: string
+          microgrid_id: string
+          org_id: string
+          result: Json | null
+          result_size: number | null
+          status: Database["public"]["Enums"]["operation_status"]
+          window_date: string
+          window_tz: string
+          window_zone: Database["public"]["Enums"]["operation_window_zone"]
+        }
+        SetofOptions: {
+          from: "*"
+          to: "operations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_operation_result_cites_ok: {
+        Args: { _list: Json; _required: boolean }
+        Returns: boolean
+      }
+      fn_operation_result_shape_error: {
+        Args: { _result: Json }
+        Returns: string
+      }
       fn_operation_transition: {
         Args: {
           _failure_code?: Database["public"]["Enums"]["operation_failure_code"]

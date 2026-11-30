@@ -48,8 +48,8 @@ schedules every job the migrations schedule, and fails on any other change to
 those tables until the test is extended to cover it.
 
 An export contains personal data (Auth users and their password hashes,
-tenants, bills and payments) and the ciphertext of every stored
-credential. Treat it as confidential even when it is encrypted. It leaves out
+tenants, bills, payments and stored investigation evidence) and the
+ciphertext of every stored credential. Treat it as confidential even when it is encrypted. It leaves out
 Auth's sessions, refresh tokens and MFA factors, so it cannot be used to resume
 anyone's session. Everyone signs in again after a restore, and users who had
 enrolled an MFA factor enroll it again.
@@ -885,6 +885,232 @@ and before anyone renders a bill in the target (logical restore, step 11):
    bill that will be numbered again because it could not be matched. Delete
    `source-invoice-numbers.csv` once the record is complete.
 
+## Investigation records
+
+The operations plugin stores investigations in two tables in `public`,
+`operations` and `operation_evidence` (migrations `20261126190000` to
+`20261126210000`; the design is in
+[investigation-evidence.md](../investigation-evidence.md), § 9). They go into
+`data.sql` and the row-count check like every other table in `public`: no
+separate export step, no Storage bucket, Vault secret or scheduled job. An
+export made before `20261126190000` has no such tables, and this section does
+not apply to it.
+
+The section describes a source database at `20261126210000` or later, the
+migration that adds `fn_operation_result`, the retention pass, the limit of ten
+running operations and the earliest allowed window date. A source at
+`20261126190000` or `20261126200000` (a development or rehearsal database, or
+an earlier release) restores the same two tables, but `schema.sql` comes from
+the source, so the restored database has only that source's functions:
+`fn_operation_create` and `fn_operation_transition`, and from `20261126200000`
+`fn_operation_capture`. For such a target, check 6 lists fewer functions than
+it says, there is no retention pass, so rows past retention stay, and the
+statements below about retention, expiry and the running limit do not hold.
+
+**What an export of them holds, and who may read it.** An operation records
+its microgrid, organization, window (a date and a time zone), status and, once
+completed, a result made of closed codes and citations. Its evidence records
+hold the site's telemetry for that day: readings by device id, and the OpenEMS
+edge and component ids. They hold no tenant name, contact detail or payment
+data. Staff user ids appear in `created_by`, `ended_by` and `captured_by`. A
+device id can be joined to a tenant through `tenant_devices`, which is in the
+same export. Treat these rows as confidential like the rest of the export
+([Recovery inputs](#recovery-inputs)). No column of them holds a credential,
+so they need nothing from the credential key; if one ever does, the table in
+[dek.md](dek.md) changes with it.
+
+**What a restore does to them.** The data load runs with
+`session_replication_role = replica` (logical restore, step 4), which fires no
+trigger. So:
+
+- The guard triggers do not run, and neither do the foreign keys' own checks:
+  a restored row is not tested against the rules the write functions enforce.
+  `CHECK` constraints and unique indexes still apply, and a row that breaks one
+  stops the restore.
+- Nothing enforces the size bounds or the budget on load, and the retention
+  pass does not run. Rows past retention come back as they were.
+- The tables' privileges and policies come from `schema.sql`. They are
+  read-only to every API role, so a restored row changes only through the
+  write functions, which apply their checks again.
+
+**Operations that were open or finished after the export.** An operation comes
+back in its state at `data_dump_started_utc` (the manifest), as billing
+periods do ([Billing periods closed after the export](#billing-periods-closed-after-the-export)).
+One that ended after that time is `running` again, without the records and the
+result written after it, and an operation created after it is missing. On a
+production replacement, for each `running` operation, an authorised
+person continues or cancels it in the application, never by SQL; if the
+release you restored does not yet offer the step, leave it. An operation that
+nobody ends is ended by the retention pass 90 days after its creation. A
+microgrid may hold at most ten `running` operations created in the last 90
+days, so a restore that brings back ten of them makes the next create there
+refuse with `operation_running_limit` until one is cancelled or expires.
+Operations missing from the target are started again if they are still wanted.
+
+**Rows past retention.** An operation and its evidence are eligible for
+deletion 90 days after the operation ended, and a `running` operation 90 days
+after it was created is first ended as `expired`. Old exports and
+rehearsals bring such rows back, and the routine thing that removes them is
+the retention pass that every later create of an operation runs, in the
+creating person's session. A pass ends at most 50 expired operations and
+deletes at most 50 eligible ones (and no more than 200 rows), so a large
+backlog takes several creations to clear, in a rehearsal target as in a
+production one. The documents give no way to remove restored rows sooner, so
+do not improvise one with SQL; whether to add one is open, for the code
+owners. How long old export files, which keep every row they held,
+stay on disk is the operator's decision, outside this runbook.
+
+**Deletion.** Deleting a microgrid deletes its operations and their evidence
+(`ON DELETE CASCADE`, which runs as the tables' owner), and deleting a
+community or organization does so through its microgrids. Deleting a device
+changes no evidence, and deleting a user sets `created_by`, `ended_by`
+and `captured_by` to NULL. The cascade is the migration's; the decision to
+keep it, rather than refuse the deletion as billing does, is recorded in
+[investigation-evidence.md](../investigation-evidence.md), § 13 (Q7).
+
+**Roles.** The tables' grants are in `schema.sql`, and the roles are in
+`roles.sql`. Today `authenticated` and `service_role` may read both tables and
+write neither, `anon` holds nothing, and `mgm_agent` holds nothing on them. The
+grant of `mgm_agent` to `authenticator`, which makes the role usable, is
+re-made by `restore-managed-schema-objects.sql`
+([Recovery inputs](#recovery-inputs)); it is not a grant on these tables. When
+a later release gives `mgm_agent` a read on them, which the design plans as
+`SELECT` on named columns rather than on the table, the privilege check below
+changes with it: its column statement then lists that role's rows.
+
+**Check after a restore.** Run these read-only statements in the target, after
+the row-count comparison and before anyone creates an operation there: a
+create runs the retention pass and changes what checks 3 and 5 show. Each says what it should return.
+
+1. Rows by state, and evidence rows. The row counts must equal the export's,
+   which the [row-count comparison](#verification-checklist) already checks;
+   this is the same count by state, for the record.
+
+   ```sql
+   SELECT status, count(*) FROM public.operations GROUP BY status ORDER BY status;
+   SELECT count(*) AS evidence_rows FROM public.operation_evidence;
+   ```
+
+2. Stored sizes and bounds. It returns no row. A size is the byte length of
+   the stored `jsonb::text`, which the write functions compute and no caller
+   supplies. A row returned here is a defect in the export, the restore or
+   the source, not a judgement call: stop and record it.
+
+   ```sql
+   SELECT 'evidence size differs from its content' AS problem, id FROM public.operation_evidence
+     WHERE size <> octet_length(content::text)
+   UNION ALL
+   SELECT 'result size differs from its result', id FROM public.operations
+     WHERE result IS NOT NULL AND result_size <> octet_length(result::text)
+   UNION ALL
+   SELECT 'evidence over 128 KiB', id FROM public.operation_evidence WHERE size > 131072
+   UNION ALL
+   SELECT 'result over 16 KiB', id FROM public.operations WHERE result_size > 16384
+   UNION ALL
+   SELECT 'operation with more than three evidence records', operation_id FROM public.operation_evidence
+     GROUP BY operation_id HAVING count(*) > 3
+   ORDER BY 1, 2;
+   ```
+
+3. Counted bytes against the budget. `within_budget` is `true`. Counted
+   bytes are the sizes of every evidence record plus the result sizes of every
+   operation, across all organizations, the sum the write functions check
+   ([investigation-evidence.md](../investigation-evidence.md), § 8; the figure
+   is in migration `20261126200000`).
+
+   ```sql
+   SELECT counted_bytes, 41943040 AS budget_bytes, counted_bytes <= 41943040 AS within_budget
+   FROM (SELECT (SELECT coalesce(sum(size), 0) FROM public.operation_evidence)
+              + (SELECT coalesce(sum(result_size), 0) FROM public.operations) AS counted_bytes) c;
+   ```
+
+4. Links the load did not check. It returns no row. The load skips the
+   foreign keys, so confirm that every evidence record has its operation, with
+   the same microgrid and organization, and every operation its microgrid and
+   organization.
+
+   ```sql
+   SELECT 'evidence without its operation' AS problem, e.id FROM public.operation_evidence e
+     LEFT JOIN public.operations o
+       ON (o.id, o.microgrid_id, o.org_id) = (e.operation_id, e.microgrid_id, e.org_id)
+     WHERE o.id IS NULL
+   UNION ALL
+   SELECT 'operation without its microgrid or organization', o.id FROM public.operations o
+     WHERE NOT EXISTS (SELECT FROM public.microgrids m WHERE m.id = o.microgrid_id)
+        OR NOT EXISTS (SELECT FROM public.organizations g WHERE g.id = o.org_id)
+   ORDER BY 1, 2;
+   ```
+
+5. What retention will find. `to_expire` and `to_delete` are what the next
+   creations' passes will end and delete, each pass taking at most 50
+   operations of each kind (see "Rows past retention" above). Record them; a
+   large figure is not a failure, it is cleared by later creations. The second statement lists the
+   microgrids that already hold ten `running` operations, where a create is
+   refused until one ends; it returns no row on a restore that brought none
+   back.
+
+   ```sql
+   SELECT count(*) FILTER (WHERE status = 'running' AND created_at <= now() - interval '90 days') AS to_expire,
+          count(*) FILTER (WHERE status <> 'running' AND ended_at <= now() - interval '90 days') AS to_delete,
+          count(*) FILTER (WHERE status = 'running') AS running
+   FROM public.operations;
+   SELECT microgrid_id, count(*) AS running_operations FROM public.operations
+   WHERE status = 'running' AND created_at > now() - interval '90 days'
+   GROUP BY microgrid_id HAVING count(*) >= 10;
+   ```
+
+6. Privileges. The first statement lists exactly four rows: `SELECT` on both
+   tables for `authenticated` and for `service_role`. Any other row, whether
+   `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES` or `TRIGGER`, or a
+   row for `anon` or `mgm_agent`, is a restore defect: stop. The second
+   statement lists privileges on single columns, which the first does not
+   report: it returns no row, since no role holds a column privilege on
+   these tables today. The third lists the four write functions, which only
+   `authenticated` may run, and no other role: a row for `service_role`,
+   `anon` or `mgm_agent` is a defect too. (A source at `20261126210000` or
+   later has all four functions; see the note at the start of this section.)
+
+   ```sql
+   SELECT r.rolname, c.relname, p.privilege
+   FROM pg_roles r
+   JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence')
+     AND c.relnamespace = 'public'::regnamespace
+   CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) AS p(privilege)
+   WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
+     AND has_table_privilege(r.oid, c.oid, p.privilege)
+   ORDER BY 1, 2, 3;
+   SELECT r.rolname, c.relname, p.privilege
+   FROM pg_roles r
+   JOIN pg_class c ON c.relname IN ('operations', 'operation_evidence')
+     AND c.relnamespace = 'public'::regnamespace
+   CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('REFERENCES')) AS p(privilege)
+   WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
+     AND has_any_column_privilege(r.oid, c.oid, p.privilege)
+     AND NOT has_table_privilege(r.oid, c.oid, p.privilege)
+   ORDER BY 1, 2, 3;
+   SELECT r.rolname, f.proname
+   FROM pg_roles r
+   JOIN pg_proc f ON f.pronamespace = 'public'::regnamespace
+     AND f.proname IN ('fn_operation_create', 'fn_operation_transition', 'fn_operation_capture', 'fn_operation_result')
+   WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'mgm_agent')
+     AND has_function_privilege(r.oid, f.oid, 'EXECUTE')
+   ORDER BY 2, 1;
+   ```
+
+   The budget figure and the 128 KiB and 16 KiB bounds are the migrations'
+   (`20261126200000`, `20261126210000`); if a later migration changes one,
+   change this section with it.
+
+On a plan whose database-size quota is counted across the whole organization,
+a restore rehearsal in that organization adds the whole restored database,
+these tables included, to the quota's daily average while it exists. The Free
+plan's was counted that way when
+[investigation-evidence.md](../investigation-evidence.md), § 8, last checked it
+(2026-11-18), though Supabase's own pages do not agree on it. Plans change:
+check the current terms ([What your Supabase plan changes](#what-your-supabase-plan-changes))
+and, if the target could pass the quota, keep the rehearsal brief or outside
+the organization.
+
 ## Verification checklist
 
 Work in this order. Row counts come first, because signing in and scheduled
@@ -996,6 +1222,10 @@ starts only when every other item has passed.
   every bill the source first rendered after the export has the number the
   source gave it
   ([Invoice numbers issued after the export](#invoice-numbers-issued-after-the-export)).
+- [ ] **Investigation records.** The six checks of
+  [Investigation records](#investigation-records) returned what that section
+  says, on an export that has the operations tables, and the operations that
+  came back `running` are listed in the record.
 - [ ] **Files.** `SELECT bucket_id, count(*) FROM storage.objects GROUP BY 1;`
   matches the number of objects copied per bucket. A known invoice logo
   loads in the application and appears on an invoice PDF.
@@ -1064,6 +1294,7 @@ Row-count mismatches and their explanation:
 Billing periods compared (identifiers in private records), what was compared, payments that postdate the export, result:
 Production replacement: billing periods closed in the source after the data dump started and open in the target (identifiers in private records); for each, who closed it in the application and when, or why it stays open:
 Production replacement: invoice counters before and after, per community and year; where the highest numbers came from; bills given the number the source gave them after the export (identifiers in private records); who reviewed the SQL; any gap left; bills that will be numbered again:
+Investigation records: counts by state, counted bytes, retention backlog (to_expire, to_delete), operations that came back running (identifiers in private records) and who continued or cancelled them:
 Deviations from this runbook, and the runbook changes they need:
 Target and decrypted files deleted on:
 ```

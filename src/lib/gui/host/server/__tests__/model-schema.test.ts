@@ -542,6 +542,7 @@ describe("the action catalog", () => {
     humanOnly: true,
     targeted: false,
     prepareAgainOn: ["billing_period_totals_changed"],
+    prepareWithValues: false,
     repeat: "safe",
     availability: {
       available: false,

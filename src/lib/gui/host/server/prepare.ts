@@ -75,6 +75,8 @@ export const preparedActionSchema = z.strictObject({
   tone: z.enum(["neutral", "danger"]),
   /** The action's `prepareAgainOn`, or empty: the write's 409 codes on which the host prepares it again. */
   prepareAgainOn: z.array(z.string()).max(8),
+  /** The action's `prepareWithValues`: the host prepares it again with the form's values before its confirmation step. */
+  prepareWithValues: z.literal(true).optional(),
   prefill: jsonSchema.optional(),
 });
 export type PreparedAction = z.output<typeof preparedActionSchema>;
@@ -252,6 +254,7 @@ export async function prepareAction(ctx: HostContext, input: unknown): Promise<H
     ceremony: ceremony.value,
     tone: actionTone(def),
     prepareAgainOn: [...(def.prepareAgainOn ?? [])],
+    ...(def.prepareWithValues ? { prepareWithValues: true } : {}),
     ...(prefill === undefined ? {} : { prefill }),
   };
   const parsed = parseOrFail(preparedActionSchema, out, `action ${def.id}`);

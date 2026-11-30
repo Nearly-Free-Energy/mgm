@@ -619,6 +619,7 @@ const actionSchema = z
       .max(8)
       .readonly()
       .optional(),
+    prepareWithValues: z.literal(true).optional(),
     risk: z.enum(["write", "money", "external", "destructive"]),
     confirm: confirmSchema,
     humanOnly: z.boolean(),
@@ -644,6 +645,10 @@ const actionSchema = z
       if (!a.prepare) add(ctx, ["prepareAgainOn"], "an action that prepares again needs prepare");
       if (a.confirm === "none") add(ctx, ["prepareAgainOn"], "an action that prepares again needs a confirmation step");
       if (new Set(a.prepareAgainOn).size !== a.prepareAgainOn.length) add(ctx, ["prepareAgainOn"], "a code is listed twice");
+    }
+    if (a.prepareWithValues) {
+      if (!a.prepare) add(ctx, ["prepareWithValues"], "an action that prepares with the form's values needs prepare");
+      if (a.confirm === "none") add(ctx, ["prepareWithValues"], "an action that prepares with the form's values needs a confirmation step");
     }
     checkSegments(ctx, a.path, Object.keys(a.bind.path ?? {}), ["bind", "path"], "bind.path");
     let described: unknown;

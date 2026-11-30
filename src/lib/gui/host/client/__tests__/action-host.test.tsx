@@ -1557,3 +1557,95 @@ describe("ActionHost with an action that takes a file", () => {
     expect(writes()).toHaveLength(1);
   });
 });
+
+describe("ActionHost when the confirmation depends on the form's values", () => {
+  const usage = (kwh: string) => ({
+    type: "ceremony" as const,
+    statement: "Bill from readings?",
+    facts: [{ label: "Usage", value: { t: "text" as const, text: kwh } }],
+    warnings: ["Far above usual."],
+    acknowledgements: [{ id: "checked", label: "I checked the readings" }],
+  });
+  const withValues = (over: PreparedOver = {}) => prepared({ prepareWithValues: true, ...over });
+  const form = { "metering.rename": { reads: [1], Component: formSubmitting({ name: "Kasenge", pin: "1234" }) } };
+
+  it("prepares again with the form's values, less secrets, shows that step, and sends the values only once confirmed", async () => {
+    const { writes, sent, prepares } = mount([{ body: withValues() }, { body: withValues({ ceremony: usage("1,234,567 kWh") }) }], { body: {} }, { forms: form });
+    const done = act(ref());
+    fireEvent.click(await screen.findByRole("button", { name: "Submit form" }));
+    expect(await screen.findByText("1,234,567 kWh")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Submit form" })).toBeNull();
+    expect(prepares()[1]).toEqual({ action: "metering.rename", params: { microgrid_id: MG }, body: { name: "Kasenge" } });
+    expect(writes()).toHaveLength(0);
+    // The step's acknowledgement is required like any other.
+    fireEvent.click(await confirmButton());
+    expect(writes()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("checkbox", { name: "I checked the readings" }));
+    fireEvent.click(await confirmButton());
+    await expect(done).resolves.toMatchObject({ ok: true });
+    // The values as submitted, the secret included: only prepare is sent them without it.
+    expect(sent(0)).toMatchObject({ name: "Kasenge", pin: "1234", microgrid_id: MG });
+  });
+
+  it("shows the form again, busy no longer, with a refusal of the values and without their secrets", async () => {
+    const refused = { status: 409, body: { code: "gui_action_refused", error: "This billing period is closed." } };
+    const { writes } = mount([{ body: withValues() }, refused], { body: {} }, { forms: form });
+    void act(ref());
+    fireEvent.click(await screen.findByRole("button", { name: "Submit form" }));
+    expect((await screen.findByTestId("error")).textContent).toBe("undefined: This billing period is closed.");
+    expect(screen.getByTestId("initial").textContent).toBe('{"name":"Kasenge"}');
+    expect((screen.getByRole("button", { name: "Submit form" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("keeps the form busy while it prepares, so a second submit sends nothing more", async () => {
+    const held = gate();
+    const { prepares } = mount([{ body: withValues() }, { body: withValues({ ceremony: usage("50 kWh") }), wait: held.wait }], { body: {} }, { forms: form });
+    void act(ref());
+    const submit = await screen.findByRole("button", { name: "Submit form" });
+    fireEvent.click(submit);
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(true));
+    fireEvent.click(submit);
+    held.open();
+    expect(await screen.findByText("50 kWh")).toBeTruthy();
+    expect(prepares()).toHaveLength(2);
+  });
+
+  it("ends the action, and refreshes, when the values prepare another action", async () => {
+    const { writes, runtime } = mount([{ body: withValues() }, { body: withValues({ path: `/api/microgrids/${MG}/other` }) }], { body: {} }, { forms: form });
+    const done = act(ref());
+    fireEvent.click(await screen.findByRole("button", { name: "Submit form" }));
+    await expect(done).resolves.toMatchObject({ ok: false, code: "changed" });
+    expect(runtime.refresh).toHaveBeenCalled();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("never uses the one-step footer, even with a plain ceremony", async () => {
+    const plain = { type: "ceremony" as const, statement: "Rename?", facts: [], warnings: [], acknowledgements: [] };
+    const { prepares } = mount([{ body: withValues({ ceremony: plain }) }, { body: withValues({ ceremony: usage("50 kWh") }) }]);
+    void act(ref());
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), { target: { value: "Kasenge" } });
+    expect(screen.queryByRole("button", { name: "Rename site" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("50 kWh")).toBeTruthy();
+    expect(prepares()).toHaveLength(2);
+  });
+
+  it("after a write the route refuses as changed, prepares again with the values sent and goes straight to the new step", async () => {
+    const CHANGED = { code: "acme_changed", error: "Check the readings and confirm again." };
+    const step = (kwh: string) => ({ body: withValues({ ceremony: { ...usage(kwh), acknowledgements: [] }, prepareAgainOn: ["acme_changed"] }) });
+    const { writes, sent, prepares } = mount([step("first"), step("50 kWh"), step("60 kWh")], [{ status: 409, body: CHANGED }, { body: {} }], { forms: form });
+    const done = act(ref());
+    fireEvent.click(await screen.findByRole("button", { name: "Submit form" }));
+    await screen.findByText("50 kWh");
+    fireEvent.click(await confirmButton());
+    expect(await screen.findByText("60 kWh")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe(CHANGED.error);
+    expect(screen.queryByRole("button", { name: "Submit form" })).toBeNull();
+    expect(prepares()[2]).toEqual({ action: "metering.rename", params: { microgrid_id: MG }, body: { name: "Kasenge" } });
+    fireEvent.click(await confirmButton());
+    await expect(done).resolves.toMatchObject({ ok: true });
+    expect(writes()).toHaveLength(2);
+    expect(sent(1)).toMatchObject({ name: "Kasenge", pin: "1234" });
+  });
+});
