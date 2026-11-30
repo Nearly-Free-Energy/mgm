@@ -204,6 +204,7 @@ export function describeAction({ plugin, def }: RegisteredAction): DescribedActi
     bind: { path: { ...(def.bind.path ?? {}) }, body: { ...(def.bind.body ?? {}) } },
     input: describeInput(def),
     inputVersion: def.inputVersion,
+    ...(def.file ? { file: { ...def.file, accept: [...def.file.accept] } } : {}),
     risk: def.risk,
     confirm: def.confirm,
     humanOnly: def.humanOnly,

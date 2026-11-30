@@ -12,6 +12,8 @@
  * Rules the 24 cases do not reach (R6 and R3's edge, the caps, a read beside
  * refused records) are tested on snapshots edited from a case's.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import { CASES, type CaseId } from "@/lib/metering/__tests__/investigation-cases.pins";
@@ -30,7 +32,6 @@ import {
   RESULT_MAX_CITATIONS,
   RESULT_MAX_LIST,
   siteDayResultProblem,
-  type ResultHypothesisCode,
   type SiteDayResult,
 } from "../../site-day-result";
 import { InvalidEvidenceError, investigate, type EvidenceRecord } from "../index";
@@ -74,27 +75,8 @@ function reverseKeys<T>(value: T): T {
 
 const clone = <T>(value: T): T => structuredClone(value);
 
-/**
- * Where § 2's cell leaves out what §5 and §7 give: C23's cell names its two
- * findings and no hypothesis, but a `meter_backwards` finding has
- * `meter_counter_reset_or_replaced` (§7, and C17's cell and § 4 example 3 show
- * it), so the investigator writes it and this lists the omission rather than
- * bending the rule. Reported as an open question on the pull request. When
- * the cell names the hypothesis, the first test below fails until the entry
- * is removed.
- */
-const DOC_OMISSIONS: Partial<Record<string, { hypotheses: ResultHypothesisCode[] }>> = {
-  C23: { hypotheses: ["meter_counter_reset_or_replaced"] },
-};
-
 describe("the document's expected result of each case", () => {
   const expected = docExpectations();
-
-  it("leaves out only what DOC_OMISSIONS lists", () => {
-    for (const [id, omitted] of Object.entries(DOC_OMISSIONS)) {
-      expect(expected[id].hypotheses, id).not.toEqual(omitted!.hypotheses);
-    }
-  });
 
   it("covers all 24 cases", () => {
     expect(Object.keys(expected).sort()).toEqual(CASES.map((c) => c.id).sort());
@@ -102,7 +84,7 @@ describe("the document's expected result of each case", () => {
 
   it.each(CASES.map((c) => c.id))("%s: the outcome, role, findings and hypotheses it states", (id) => {
     const result = resultOf(id);
-    const want = { ...expected[id], ...DOC_OMISSIONS[id] };
+    const want = expected[id];
     expect({
       outcome: result.outcome,
       escalateTo: result.escalateTo,
@@ -436,7 +418,7 @@ describe("the escalation rules the cases leave out", () => {
     expect(investigate([at(120)])).toMatchObject({ outcome: "escalation", escalateTo: "field_technician" });
   });
 
-  it("R2 is a contested hypothesis's exception: a gap over only part of the end window leaves comms loss uncontested", () => {
+  it("R2 fires unless a gap covers the whole end window: a gap over only part of it leaves comms loss uncontradicted", () => {
     const record = (range: [number, number]): EvidenceRecord => {
       const snapshot = clone(cases.C16.snapshot) as SiteDayEvidenceRead;
       if (snapshot.items.no_data?.c !== "calculated") throw new Error("C16 has a no_data range");
@@ -535,3 +517,25 @@ describe("the lists and codes the investigator writes are the schema's", () => {
   });
 });
 
+
+describe("the documents state the outcome rule the investigator applies", () => {
+  const doc = (name: string) => readFileSync(path.resolve(__dirname, "../../../../../docs", name), "utf8");
+  const casesDoc = doc("investigation-cases.md");
+  const evidenceDoc = doc("investigation-evidence.md");
+
+  it("both say what limits an answer in terms of `against`, and that R2 takes precedence", () => {
+    // index.ts: `hypotheses.some((h) => h.against.length > 0)` limits the answer; R2 escalates before that.
+    expect(casesDoc).toContain("a hypothesis has an `against` citation or the zone fell back");
+    expect(evidenceDoc).toContain("a hypothesis has an `against` citation, or `window` has the `zone_fallback` caveat");
+    expect(casesDoc).toContain("R2 takes precedence");
+    expect(evidenceDoc).toContain("which takes precedence over `evidence_limited`");
+  });
+
+  it("the R2 row and its decision paragraph speak of covering a side, with no edit history", () => {
+    const row = casesDoc.split("\n").find((line) => line.startsWith("| R2 |")) ?? "";
+    expect(row).toContain("covers every bin of that side's narrowed search window");
+    const paragraph = casesDoc.split("\n").find((line) => line.startsWith("Decided by tushabe on 30 November 2026")) ?? "";
+    expect(paragraph).toContain("R2 is judged for each missing meter side, as its row says");
+    expect(paragraph).not.toMatch(/it said|before\)/);
+  });
+});

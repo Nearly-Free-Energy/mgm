@@ -293,8 +293,10 @@ function lineItemRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** A line item whose community has a logo configured. */
-function lineItemRowWithLogo() {
+const LOGO_PATH = `${COMMUNITY_ID}/logo.png`;
+
+/** A line item whose community has a logo configured (LOGO_PATH unless given). */
+function lineItemRowWithLogo(logoPath: string = LOGO_PATH) {
   const base = lineItemRow();
   const period = base.billing_periods;
   const microgrid = period.microgrids;
@@ -306,7 +308,7 @@ function lineItemRowWithLogo() {
         ...microgrid,
         communities: {
           ...microgrid.communities,
-          invoice_config: { branding: { logo_storage_path: "community/logo.png" } },
+          invoice_config: { branding: { logo_storage_path: logoPath } },
         },
       },
     },
@@ -634,7 +636,7 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
       expect(readinessMock).toHaveBeenCalled();
       expect(mockFrom).toHaveBeenCalledWith("tenant_devices");
       expect(rateScheduleFilters).toContainEqual(["id", SCHEDULE_ID]);
-      expect(serviceDownloadMock).toHaveBeenCalledWith("community/logo.png");
+      expect(serviceDownloadMock).toHaveBeenCalledWith(LOGO_PATH);
     });
     expect(rpcCalls.filter((c) => c.fn === "fn_next_invoice_number")).toHaveLength(0);
     expect(capturedUpdates).toHaveLength(0);
@@ -705,6 +707,20 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
       const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
       expect(res.status).toBe(200);
       expect(renderInvoicePdfMock.mock.calls[0][0].logoBytes?.toString()).toBe("png");
+    });
+
+    it.each([
+      ["another community's folder", "550e8400-e29b-41d4-a716-446655449999/logo.png"],
+      ["no folder", "logo.png"],
+      ["a climb out of the folder", `${COMMUNITY_ID}/../550e8400-e29b-41d4-a716-446655449999/logo.png`],
+    ])("renders without a logo, and downloads nothing, when the path names %s", async (_, path) => {
+      fromState.lineItem = { data: lineItemRowWithLogo(path), error: null };
+      serviceDownloadMock.mockResolvedValue({ data: new Blob([Buffer.from("png")]), error: null });
+      const { GET } = await import("../route");
+      const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
+      expect(res.status).toBe(200);
+      expect(serviceDownloadMock).not.toHaveBeenCalled();
+      expect(renderInvoicePdfMock.mock.calls[0][0].logoBytes).toBeNull();
     });
 
     it("renders without a logo, and logs it, when the download fails", async () => {

@@ -19,8 +19,9 @@ import "server-only";
  *   one code of each per non-core plugin, which a gated action route and the
  *   host answer with, and the catalog gives as reasons.
  * - BODY_CODES: the refusal of parseJsonBody (src/lib/validation/parse-body.ts),
- *   which every action's route parses its body with (gui-surface.test.ts,
- *   check 2).
+ *   which every action's route that takes JSON parses its body with
+ *   (gui-surface.test.ts, check 2), and of a route whose action takes a
+ *   file, for the file (the same check).
  * - PREPARE_AGAIN: what each code an action lists in `prepareAgainOn`
  *   (ActionDef in ../../surface.ts) means. Those codes are its route's own,
  *   and listedCodes takes them from the actions the document describes.
@@ -33,8 +34,9 @@ import "server-only";
  * comes to declare them, list them from there as `prepareAgainOn` is.
  *
  * Codes the kit makes on the client for an interface (`cancelled`,
- * `gui_bad_action`, `gui_bad_href`) are never an HTTP answer, so they are not
- * here. Middleware's own refusals, a 401 with no code for a request with no
+ * `gui_bad_action`, `gui_bad_href`, and the file checks of
+ * ../shared/file-input.ts: `gui_file_missing`, `gui_file_type`,
+ * `gui_file_too_large`) are never an HTTP answer, so they are not here. Middleware's own refusals, a 401 with no code for a request with no
  * session and a plain-text 404 for a path not released, come before any
  * route and carry no code (src/middleware.ts); the document describes them
  * as responses.
@@ -184,12 +186,12 @@ export function gateCode(plugin: MgmPluginName, refusal: GateRefusal): string {
   return `${codePrefix(plugin)}${GATE_CODES[refusal].suffix}`;
 }
 
-/** parseJsonBody's refusal, which every action's route answers a body its input refuses with. */
+/** parseJsonBody's refusal, which every action's route answers a body its input refuses with, and a file route a file it refuses. */
 export const BODY_CODES = {
   invalid_body: {
     status: [400],
     meaning:
-      "The body is not JSON, or the action's input refuses it. `error` describes the first problem, and `field` names the top-level field it is in, when there is one.",
+      "The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.",
   },
 } as const satisfies Record<string, CodeEntry>;
 

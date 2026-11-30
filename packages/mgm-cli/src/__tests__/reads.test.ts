@@ -60,7 +60,7 @@ async function mgmJson(argv: string[]) {
   return { code: result.code, body: JSON.parse(result.out) };
 }
 
-const UNCHECKED_NOTE = `mgm could not check the installation's GUI contract version: ${ORIGIN} does not answer /api/gui/manifest. This mgm speaks 0.2.1; if the installation answers oddly, install the mgm from its release.`;
+const UNCHECKED_NOTE = `mgm could not check the installation's GUI contract version: ${ORIGIN} does not answer /api/gui/manifest. This mgm speaks 0.2.2; if the installation answers oddly, install the mgm from its release.`;
 
 /** Each read command, its arguments, and the host route that answers it. */
 const COMMANDS: { name: string; argv: string[]; route: string }[] = [
@@ -89,7 +89,7 @@ describe("mgm places", () => {
       installation: ORIGIN,
       org: { id: ORG_A.id, name: ORG_A.name },
       tenant_only: false,
-      contract: { cli: "0.2.1", installation: "0.2.1" },
+      contract: { cli: "0.2.2", installation: "0.2.2" },
       contract_note: null,
       orgs: [{ id: ORG_A.id, name: ORG_A.name }, { id: ORG_B.id, name: ORG_B.name }],
     });
@@ -179,7 +179,7 @@ describe("mgm view", () => {
     site.state.manifest = "unreleased";
     const { code, body } = await mgmJson(["view", "/"]);
     expect(code).toBe(0);
-    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.1", installation: null }, contract_note: UNCHECKED_NOTE });
+    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.2", installation: null }, contract_note: UNCHECKED_NOTE });
     const result = await mgm(["view", "/"]);
     expect(result.code).toBe(0);
     expect(result.err).toBe(`mgm: ${UNCHECKED_NOTE}\n`);
@@ -204,7 +204,7 @@ describe("the manifest that view, actions and signals read first", () => {
 
   it.each(READS_MANIFEST_FIRST)("$name refuses a manifest without the org fields it reads as bad_answer, with the contract note", async ({ argv }) => {
     site.state.contract = "0.3.0";
-    const message = `${ORIGIN} answered /api/gui/manifest with something mgm cannot read. This mgm speaks GUI contract 0.2.1, and the installation 0.3.0. Install the mgm from the installation's release.`;
+    const message = `${ORIGIN} answered /api/gui/manifest with something mgm cannot read. This mgm speaks GUI contract 0.2.2, and the installation 0.3.0. Install the mgm from the installation's release.`;
     for (const shape of [{ orgs: [] }, { org: { id: ORG_A.id } }, { org: { id: ORG_A.id }, orgs: [null] }]) {
       site.state.refusals["/api/gui/manifest"] = () => json({ type: "manifest", contract: "0.3.0", ...shape });
       const result = await mgm(argv);
@@ -271,7 +271,7 @@ describe("mgm actions", () => {
   });
 
   it("refuses a catalog that answers for another organization than --org", async () => {
-    site.state.refusals["/api/gui/catalog"] = () => json({ type: "catalog", contract: "0.2.1", org: ORG_A.id, entities: [], actions: [] });
+    site.state.refusals["/api/gui/catalog"] = () => json({ type: "catalog", contract: "0.2.2", org: ORG_A.id, entities: [], actions: [] });
     const result = await mgm(["actions", "--org", ORG_B.id]);
     expect(result.code).toBe(1);
     expect(result.out).toBe("");
@@ -290,7 +290,7 @@ describe("mgm actions", () => {
     site.state.manifest = "unreleased";
     const { code, body } = await mgmJson(["actions"]);
     expect(code).toBe(0);
-    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.1", installation: "0.2.1" } });
+    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.2", installation: "0.2.2" } });
   });
 
   it("refuses --org with --entity, and an entity that is not <kind>:<id>", async () => {
@@ -330,7 +330,7 @@ describe("mgm signals", () => {
     site.state.manifest = "unreleased";
     const { code, body } = await mgmJson(["signals"]);
     expect(code).toBe(0);
-    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.1", installation: null }, contract_note: UNCHECKED_NOTE });
+    expect(body).toMatchObject({ org: { id: ORG_A.id, name: null }, contract: { cli: "0.2.2", installation: null }, contract_note: UNCHECKED_NOTE });
     expect((await mgm(["signals"])).err).toBe(`mgm: ${UNCHECKED_NOTE}\n`);
   });
 
@@ -408,7 +408,7 @@ describe("mgm search", () => {
   });
 
   it("refuses a manifest without the org fields it reads as bad_answer, for places too", async () => {
-    site.state.refusals["/api/gui/manifest"] = () => json({ type: "manifest", contract: "0.2.1" });
+    site.state.refusals["/api/gui/manifest"] = () => json({ type: "manifest", contract: "0.2.2" });
     const message = `${ORIGIN} answered /api/gui/manifest with something mgm cannot read.`;
     for (const argv of [["search", "@sez"], ["places"]]) {
       expect((await mgmJson(argv)).body).toEqual({ error: message, code: "bad_answer" });
@@ -643,9 +643,9 @@ describe("the read commands' token and contract", () => {
     for (const { argv } of COMMANDS) {
       const result = await mgm(argv);
       expect(result.code).toBe(0);
-      expect(result.err).toBe("mgm: This mgm speaks GUI contract 0.2.1, and the installation 0.3.0. Install the mgm from the installation's release.\n");
+      expect(result.err).toBe("mgm: This mgm speaks GUI contract 0.2.2, and the installation 0.3.0. Install the mgm from the installation's release.\n");
       const { body } = await mgmJson(argv);
-      expect(body).toMatchObject({ contract: { cli: "0.2.1", installation: "0.3.0" }, contract_note: expect.stringContaining("0.3.0") });
+      expect(body).toMatchObject({ contract: { cli: "0.2.2", installation: "0.3.0" }, contract_note: expect.stringContaining("0.3.0") });
     }
   });
 
@@ -658,7 +658,7 @@ describe("the read commands' token and contract", () => {
     expect(result.code).toBe(1);
     expect(result.out).toBe("");
     expect(result.err).toMatch(new RegExp(`^mgm: ${escapeRegExp(ORIGIN)} answered mgm view with something mgm cannot show as text \\(.+\\)\\. `));
-    expect(result.err).toContain("This mgm speaks GUI contract 0.2.1, and the installation 0.3.0. Install the mgm from the installation's release.");
+    expect(result.err).toContain("This mgm speaks GUI contract 0.2.2, and the installation 0.3.0. Install the mgm from the installation's release.");
     expect(result.err).toContain("mgm view --json prints the answer as it came.");
     const { code, body } = await mgmJson(["view", "/"]);
     expect(code).toBe(0);
@@ -820,7 +820,7 @@ describe("review follow-ups (#348)", () => {
 
   it("does not call a staff member's catalog with no organization a tenant's", async () => {
     const { actionsText } = await import("../reads-text.ts");
-    const lines = actionsText({ installation: ORIGIN, org: null, contract: { cli: "0.2.1", installation: "0.2.1" }, contract_note: null, tenant_only: false, entities: [], actions: [] } as never);
+    const lines = actionsText({ installation: ORIGIN, org: null, contract: { cli: "0.2.2", installation: "0.2.2" }, contract_note: null, tenant_only: false, entities: [], actions: [] } as never);
     expect(lines.join("\n")).not.toContain("reaches no organization");
   });
 
