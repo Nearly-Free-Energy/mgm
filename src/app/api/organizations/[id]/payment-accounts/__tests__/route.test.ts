@@ -3,17 +3,21 @@
  * the route's own checks and answers, with the Payments capability mocked.
  * What the capability does with the body (a kept secret, a failed test
  * keeping the active configuration, the version the save names, a send
- * that changes nothing) is in src/lib/payments/__tests__/capability-configuration.test.ts.
+ * that changes nothing) is in src/lib/payments/__tests__/capability-configuration.test.ts,
+ * and what reaches fn_payment_save_account through the Supabase repository
+ * in src/lib/payments/__tests__/supabase-repository-merchant-setup.test.ts.
  *
  * Where the cases this file held before the capability did the work are now:
- *   - a tested candidate saved naming the version it read, and a failed
- *     test keeping the active configuration: capability-configuration.test.ts
- *     ("saveMerchantAccount saves" and "refuses").
- *   - new override accounts kept separate from the default: there, "a new
+ *   - a tested candidate saved naming the version it read, with is_default
+ *     and the encrypted secret in the payload, and a failed test keeping the
+ *     active configuration: supabase-repository-merchant-setup.test.ts, and
+ *     the rules in capability-configuration.test.ts.
+ *   - new override accounts kept separate from the default: both, "a new
  *     account beside the default, never the default itself".
  *   - a concurrent account edit: 409 there, and passed on here.
  *   - another organization refused before any provider: here.
- *   - a kept secret sent only to the provider's test: there. A provider
+ *   - a kept secret sent only to the provider's test, and the base URL
+ *     saved from the provider: supabase-repository-merchant-setup.test.ts. A provider
  *     address in the body was ignored before; the strict body schema now
  *     refuses it (400), as it refuses any unknown key. The Payment accounts
  *     page sends none.
