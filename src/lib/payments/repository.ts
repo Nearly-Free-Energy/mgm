@@ -42,6 +42,17 @@ export type RepositoryError = { code?: string; message: string };
 /** updateAttemptTracking({ requireOpen: true }) found the attempt no longer open. */
 export const ATTEMPT_NOT_OPEN = "attempt_not_open";
 
+/**
+ * The path of the notification route the provider is told to call
+ * (src/app/api/payments/ipn/route.ts). The provider's configuration test
+ * registers appUrl(PAYMENT_NOTIFICATION_PATH), and saveMerchantAccount
+ * compares an account's stored ipn_url with the same URL to decide whether
+ * a send changes it, so both read this one constant. If the route moves,
+ * change it here (and the middleware's public paths and the plugin catalog,
+ * which name the route itself).
+ */
+export const PAYMENT_NOTIFICATION_PATH = "/api/payments/ipn";
+
 export type MerchantAccountPublic = {
   id: string;
   org_id: string;
@@ -99,6 +110,11 @@ export type SaveMerchantAccountInput = {
   createOverride?: boolean;
   /** The account to configure; absent or blank means the organization default. */
   accountId?: string;
+  /**
+   * Test the account with the provider and register the notification URL
+   * again even when the send changes nothing. An existing account only.
+   */
+  retest?: boolean;
 };
 
 /** setCommunityOverride's input: choose an account (null: none), or clear the override. */

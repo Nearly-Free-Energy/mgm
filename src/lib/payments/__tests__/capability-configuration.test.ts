@@ -237,6 +237,19 @@ describe("saveMerchantAccount writes nothing for a send that changes nothing", (
     expect(saveMerchantAccount).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["kept", { consumerKey: "key", sandbox: true, retest: true }],
+    ["typed again", { consumerKey: "key", consumerSecret: "stored-secret", sandbox: true, retest: true }],
+  ])("but tests, registers and saves again when asked (retest), the secret %s", async (_label, input) => {
+    const { cap, provider, saveMerchantAccount } = setup(holding());
+    expect(await cap.saveMerchantAccount(input)).toEqual({
+      ok: true,
+      data: { accountId: ACCOUNT, changed: true, message: MERCHANT_SETUP_COPY.connected },
+    });
+    expect(provider.testConfiguration).toHaveBeenCalledWith({ provider: "pesapal", consumerKey: "key", consumerSecret: "stored-secret", sandbox: true });
+    expect(saveMerchantAccount).toHaveBeenCalledWith(expect.objectContaining({ accountId: ACCOUNT, expectedVersion: 3, secret: "stored-secret", ipnId: expect.any(String) }));
+  });
+
   it("decrypts the saved secret only when the send keeps it or matches in everything else", async () => {
     const readSetupSecret = vi.fn<PaymentsRepository["readSetupSecret"]>(async () => "stored-secret");
     const { cap } = setup({ ...holding(), readSetupSecret });
@@ -264,6 +277,19 @@ describe("saveMerchantAccount writes nothing for a send that changes nothing", (
       data: { accountId: existing.id, changed: false },
     });
     expect(findOverrideAccounts).toHaveBeenCalledWith({ orgId: ORG, consumerKey: "key", sandbox: true });
+    expect(provider.testConfiguration).not.toHaveBeenCalled();
+    expect(saveMerchantAccount).not.toHaveBeenCalled();
+  });
+
+  it("a new account matching one already made, even when asked to test again: its id, no second account", async () => {
+    const existing = { ...SAVED, id: "88888888-8888-4888-8888-888888888888", is_default: false, display_name: "Optional Pesapal account" };
+    const { cap, provider, saveMerchantAccount } = setup({
+      findOverrideAccounts: async () => ({ accounts: [existing], error: null }),
+      readSetupSecret: async () => "same",
+    });
+    expect(
+      await cap.saveMerchantAccount({ consumerKey: "key", consumerSecret: "same", sandbox: true, createOverride: true, retest: true })
+    ).toMatchObject({ ok: true, data: { accountId: existing.id, changed: false } });
     expect(provider.testConfiguration).not.toHaveBeenCalled();
     expect(saveMerchantAccount).not.toHaveBeenCalled();
   });

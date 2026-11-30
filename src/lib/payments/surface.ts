@@ -253,9 +253,11 @@ export const PAYMENTS_SURFACE: Contribution = {
     // The same body again finds the account unchanged and asks Pesapal
     // nothing (PaymentsCapability.saveMerchantAccount), so "safe". That
     // also means a send with nothing changed does not test the credentials
-    // or register the notification URL again. "safe" holds for a repeat
-    // sent after the first answered; two identical sends making a new
-    // account at the same moment can both make one (see the capability).
+    // or register the notification URL again, unless it asks to (`retest`,
+    // which tests and saves the same account again, so a repeat of it is
+    // still "safe"). Two identical sends making a new account at the same
+    // moment make one: fn_payment_save_account answers the second with the
+    // first's account (see the capability).
     {
       id: "payments.save-merchant-account",
       title: "Save and test merchant account",

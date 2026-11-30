@@ -7112,6 +7112,11 @@
                     "description": "The account to configure; blank for the organization default.",
                     "type": "string",
                     "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
+                  },
+                  "retest": {
+                    "title": "Test again",
+                    "description": "Test the keys with Pesapal and register the notification URL again, even if nothing changed.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -7220,6 +7225,11 @@
                   "description": "The account to configure; blank for the organization default.",
                   "type": "string",
                   "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
+                },
+                "retest": {
+                  "title": "Test again",
+                  "description": "Test the keys with Pesapal and register the notification URL again, even if nothing changed.",
+                  "type": "boolean"
                 }
               },
               "required": [

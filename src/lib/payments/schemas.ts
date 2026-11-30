@@ -195,7 +195,8 @@ const SETUP = {
  * and neither the default itself. `consumerSecret` is write-only, and blank
  * keeps the saved account's secret; the first configuration needs one,
  * which the capability checks (PaymentsCapability.saveMerchantAccount). A
- * name over 120 characters is cut there, as the route cut it.
+ * name over 120 characters is cut there, as the route cut it. `retest`
+ * tests and registers an existing account again though nothing changed.
  *
  * The keys are in the order the route checked them, so a body wrong in two
  * places gets the answer it got before.
@@ -225,6 +226,13 @@ export const SaveMerchantAccountBody = z.strictObject(
           .optional()
       )
       .meta({ title: "Account", description: "The account to configure; blank for the organization default." }),
+    retest: z
+      .boolean({ error: "retest must be true or false." })
+      .optional()
+      .meta({
+        title: "Test again",
+        description: "Test the keys with Pesapal and register the notification URL again, even if nothing changed.",
+      }),
   },
   { error: bodyError }
 );

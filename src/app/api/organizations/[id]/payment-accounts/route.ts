@@ -14,7 +14,8 @@
  * - consumerSecret blank + existing account → keep the saved secret.
  * - First configuration requires a secret.
  * - A send that changes nothing the account holds asks Pesapal nothing and
- *   saves nothing: 200 with `changed: false`.
+ *   saves nothing: 200 with `changed: false`, unless it sends `retest`,
+ *   which tests and registers an existing account again.
  * Answers 200 { status: "success", message, accountId, changed }, else
  * { error, reason?, field? } with the capability's status: 400, 403, 404 (no such
  * account in the organization), 409 (the account changed meanwhile), 500,

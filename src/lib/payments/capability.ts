@@ -26,7 +26,7 @@ import type {
   RepositoryError,
   SaveMerchantAccountInput,
 } from "./repository";
-import { ATTEMPT_NOT_OPEN, CHECKOUT_NOT_SUBMITTED, MAX_ATTENTION_ATTEMPTS } from "./repository";
+import { ATTEMPT_NOT_OPEN, CHECKOUT_NOT_SUBMITTED, MAX_ATTENTION_ATTEMPTS, PAYMENT_NOTIFICATION_PATH } from "./repository";
 import { checkoutWasNotSubmitted, snapshotToAttemptOutcome } from "./providers/types";
 import type { CheckoutResult } from "./providers/types";
 import { stablePaymentLinkPath } from "./payment-link";
@@ -97,9 +97,6 @@ function reconcileRefusal(error: RepositoryError) {
   if (text.includes("must exactly reconcile")) return refuse(409, "payments_adjustment_inexact", RECONCILE_COPY.adjustmentInexact);
   return refuse(500, "payments_unavailable", RECONCILE_COPY.unavailable);
 }
-
-/** The notification route the provider is told to call (/api/payments/ipn); if it moves, change this. */
-const NOTIFICATION_PATH = "/api/payments/ipn";
 
 /** saveMerchantAccount's answers, as the payment-accounts route gave them before the capability did the work. */
 export const MERCHANT_SETUP_COPY = {
@@ -960,17 +957,22 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
    * So a no-change save does not contact Pesapal: it neither tests the
    * credentials again nor registers the notification URL again, and the
    * account keeps its last test result. The page says so (MERCHANT_SETUP_COPY.unchanged).
+   * `retest` asks for the test and the registration anyway, for an existing
+   * account (the one named, or the default): it is how a manager registers
+   * the notification URL again when Pesapal has lost it
+   * (docs/payments-rollout.md). It never makes a second optional account:
+   * a new account's send that matches one already held still answers with
+   * that one, untested, so a manager names it (accountId) to test it again.
    * The changed:false answer tells a manager that a secret they typed equals
    * the saved one (or another optional account's with the same key); the
    * secrets are long and random, and a manager can already replace them.
    *
-   * For a new account the check is a read before the create, with no lock
-   * and no repeat key, so it covers a repeat sent after the first answered
-   * (repeat.db.test.ts), not two identical sends at the same moment: both
-   * find no account, both test with Pesapal, and both make one. The page
-   * disables its button while a save runs. Wrong once routes take a repeat
-   * key (RFC #259 decision 9) or account creation is serialized in the
-   * database; then say how a concurrent repeat is answered.
+   * For a new account the check here is a read before the create, so it
+   * covers a repeat sent after the first answered (repeat.db.test.ts). Two
+   * identical sends at the same moment both find no account and both test
+   * with Pesapal; fn_payment_save_account then creates one account and
+   * answers the second with it (20261129120000, payment_account_create.test.ts),
+   * comparing what setupUnchanged compares.
    */
   async saveMerchantAccount(input: SaveMerchantAccountInput) {
     const inactive = this.ensureActive();
@@ -988,6 +990,7 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
     }
     const sandbox = input.sandbox;
     const createOverride = input.createOverride === true;
+    const retest = input.retest === true;
     // Blank names no account, as the route read it: the organization default.
     const accountId = typeof input.accountId === "string" && input.accountId !== "" ? input.accountId : null;
     if (accountId !== null && !UUID_RE.test(accountId)) {
@@ -1015,7 +1018,7 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
 
     let ipnUrl: string | null;
     try {
-      ipnUrl = this.appUrl(NOTIFICATION_PATH);
+      ipnUrl = this.appUrl(PAYMENT_NOTIFICATION_PATH);
     } catch {
       // The provider's test reports the missing application URL.
       ipnUrl = null;
@@ -1033,10 +1036,10 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
           return { ok: false as const, status: 500 as const, code: "payments_secret_unavailable", message: MERCHANT_SETUP_COPY.secretUnreadable };
         }
         secret = saved;
-        if (setupUnchanged(existing, want)) {
+        if (!retest && setupUnchanged(existing, want)) {
           return { ok: true as const, data: { accountId: existing.id, changed: false, message: MERCHANT_SETUP_COPY.unchanged } };
         }
-      } else if (setupUnchanged(existing, want) && (await this.repo.readSetupSecret(existing.id)) === secret) {
+      } else if (!retest && setupUnchanged(existing, want) && (await this.repo.readSetupSecret(existing.id)) === secret) {
         return { ok: true as const, data: { accountId: existing.id, changed: false, message: MERCHANT_SETUP_COPY.unchanged } };
       }
     }

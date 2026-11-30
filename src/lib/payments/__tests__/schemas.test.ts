@@ -228,6 +228,11 @@ describe("SaveMerchantAccountBody", () => {
           title: "Account",
           description: "The account to configure; blank for the organization default.",
         },
+        retest: {
+          type: "boolean",
+          title: "Test again",
+          description: "Test the keys with Pesapal and register the notification URL again, even if nothing changed.",
+        },
       },
       required: ["sandbox", "consumerKey"],
       additionalProperties: false,
@@ -269,13 +274,14 @@ describe("SaveMerchantAccountBody", () => {
     // What the route ignored gets the generic 400.
     expect(answer({ consumerKey: "k", sandbox: true, accountId: 7 })).toBe("generic");
     expect(answer({ consumerKey: "k", sandbox: true, createOverride: "yes" })).toBe("generic");
+    expect(answer({ consumerKey: "k", sandbox: true, retest: "yes" })).toBe("generic");
     expect(answer({ consumerKey: "k", sandbox: true, baseUrl: "https://elsewhere.example.com" })).toBe("generic");
   });
 
   it("is drawn by the kit as a form, its secret as a secret field", () => {
     const fields = fieldsOf(json(SaveMerchantAccountBody) as Json);
     expect(fields?.find((f) => f.key === "consumerSecret")?.kind).toBe("secret");
-    expect(fields?.map((f) => f.key)).toEqual(["sandbox", "consumerKey", "consumerSecret", "displayName", "createOverride", "accountId"]);
+    expect(fields?.map((f) => f.key)).toEqual(["sandbox", "consumerKey", "consumerSecret", "displayName", "createOverride", "accountId", "retest"]);
   });
 });
 

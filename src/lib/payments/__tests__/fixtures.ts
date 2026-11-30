@@ -11,6 +11,7 @@ import type {
   ProviderFactory,
 } from "../repository";
 import type { TransactionSnapshot } from "../providers/types";
+import { PAYMENT_NOTIFICATION_PATH } from "../repository";
 
 export const ORG = "11111111-1111-1111-1111-111111111111";
 export const COMMUNITY = "22222222-2222-2222-2222-222222222222";
@@ -121,8 +122,12 @@ export function baseRepo(overrides: Partial<PaymentsRepository> = {}): PaymentsR
   };
 }
 
-/** The notification URL the fake provider registers, as the capability computes it with an identity appUrl. */
-export const IPN_URL = "/api/payments/ipn";
+/**
+ * The notification URL the fake provider registers, as the capability
+ * computes it with an identity appUrl: the path the real provider's test
+ * registers too (merchant-configuration.ts).
+ */
+export const IPN_URL = PAYMENT_NOTIFICATION_PATH;
 
 export function providers(): ProviderFactory {
   return {
