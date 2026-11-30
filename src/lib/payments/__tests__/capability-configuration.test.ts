@@ -195,6 +195,14 @@ describe("saveMerchantAccount saves", () => {
     expect(findSetupAccount).toHaveBeenCalledWith({ orgId: ORG, accountId: ACCOUNT });
     expect(saveMerchantAccount).toHaveBeenCalledWith(expect.objectContaining({ accountId: ACCOUNT, isDefault: false }));
   });
+
+  it("the organization default for a blank account id, as the route read it", async () => {
+    const findSetupAccount = vi.fn<PaymentsRepository["findSetupAccount"]>(async () => ({ account: { ...SAVED, consumer_key: "old" }, error: null }));
+    const { cap, saveMerchantAccount } = setup({ findSetupAccount, readSetupSecret: async () => "stored-secret" });
+    expect((await cap.saveMerchantAccount({ consumerKey: "key", sandbox: true, accountId: "" })).ok).toBe(true);
+    expect(findSetupAccount).toHaveBeenCalledWith({ orgId: ORG, isDefault: true });
+    expect(saveMerchantAccount).toHaveBeenCalledWith(expect.objectContaining({ accountId: ACCOUNT, isDefault: true }));
+  });
 });
 
 describe("saveMerchantAccount writes nothing for a send that changes nothing", () => {

@@ -2537,6 +2537,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -2670,6 +2671,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]
@@ -7109,7 +7111,7 @@
                     "title": "Account",
                     "description": "The account to configure; blank for the organization default.",
                     "type": "string",
-                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
                   }
                 },
                 "required": [
@@ -7217,7 +7219,7 @@
                   "title": "Account",
                   "description": "The account to configure; blank for the organization default.",
                   "type": "string",
-                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  "pattern": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
                 }
               },
               "required": [
@@ -7232,6 +7234,7 @@
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],
+            "prepareWithValues": false,
             "repeat": "safe"
           }
         ]

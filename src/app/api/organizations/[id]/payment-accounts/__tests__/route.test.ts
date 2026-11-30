@@ -129,6 +129,12 @@ describe("POST /api/organizations/[id]/payment-accounts saves", () => {
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it("a blank account id as absent: the organization default", async () => {
+    const response = await invoke({ consumerKey: "key", sandbox: true, accountId: "" });
+    expect(response.status).toBe(200);
+    expect(mocks.save).toHaveBeenCalledWith({ consumerKey: "key", sandbox: true });
+  });
+
   it("says when nothing changed", async () => {
     mocks.save.mockResolvedValue({ ok: true, data: { accountId: account, changed: false, message: "No changes to save." } });
     const response = await invoke({ consumerKey: "key", sandbox: true });

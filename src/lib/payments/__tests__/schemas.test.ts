@@ -224,7 +224,7 @@ describe("SaveMerchantAccountBody", () => {
         createOverride: { type: "boolean", title: "New account", description: "Create an optional account beside the organization default." },
         accountId: {
           type: "string",
-          pattern: UUID_PATTERN,
+          pattern: "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$",
           title: "Account",
           description: "The account to configure; blank for the organization default.",
         },
@@ -242,6 +242,14 @@ describe("SaveMerchantAccountBody", () => {
       createOverride: false,
     });
     expect(firstIssue(SaveMerchantAccountBody, { consumerKey: "k", sandbox: false, accountId: ID })).toBe("ok");
+  });
+
+  it("reads a blank account id as absent: the organization default, as the route read it", () => {
+    expect(SaveMerchantAccountBody.parse({ consumerKey: "k", sandbox: true, accountId: "" })).toEqual({ consumerKey: "k", sandbox: true });
+    expect(refusal(SaveMerchantAccountBody, SAVE_MERCHANT_ACCOUNT_REFUSALS, { consumerKey: "k", sandbox: true, accountId: " " })).toEqual({
+      status: 400,
+      body: { error: "Invalid account id" },
+    });
   });
 
   it("refuses with the route's own answers, the environment first, as the route checked it", () => {

@@ -97,7 +97,7 @@ export type SaveMerchantAccountInput = {
   sandbox: boolean;
   /** Configure a new account, not the organization default. */
   createOverride?: boolean;
-  /** The account to configure; absent means the organization default. */
+  /** The account to configure; absent or blank means the organization default. */
   accountId?: string;
 };
 

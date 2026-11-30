@@ -173,6 +173,8 @@ export const RECONCILE_COPY = {
 
 /** The loose UUID the routes checked ids with (8-4-4-4-12 hex digits). */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** UUID_RE, or blank (SaveMerchantAccountBody's accountId). */
+const UUID_OR_BLANK_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 
 /** The top-level key an issue is under, or null for the body itself. */
 const keyOf = (issue: z.core.$ZodIssue): string | null => (typeof issue.path[0] === "string" ? issue.path[0] : null);
@@ -211,10 +213,17 @@ export const SaveMerchantAccountBody = z.strictObject(
       .boolean({ error: "createOverride must be true or false." })
       .optional()
       .meta({ title: "New account", description: "Create an optional account beside the organization default." }),
+    // Blank is read as absent, as the route read it: "" is the organization
+    // default. The pattern allows blank so the described schema says so,
+    // though the preprocess means only an id reaches it.
     accountId: z
-      .string({ error: SETUP.accountId })
-      .regex(UUID_RE, { error: SETUP.accountId })
-      .optional()
+      .preprocess(
+        (value) => (value === "" ? undefined : value),
+        z
+          .string({ error: SETUP.accountId })
+          .regex(UUID_OR_BLANK_RE, { error: SETUP.accountId })
+          .optional()
+      )
       .meta({ title: "Account", description: "The account to configure; blank for the organization default." }),
   },
   { error: bodyError }

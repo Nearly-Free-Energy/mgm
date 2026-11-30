@@ -988,7 +988,8 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
     }
     const sandbox = input.sandbox;
     const createOverride = input.createOverride === true;
-    const accountId = typeof input.accountId === "string" ? input.accountId : null;
+    // Blank names no account, as the route read it: the organization default.
+    const accountId = typeof input.accountId === "string" && input.accountId !== "" ? input.accountId : null;
     if (accountId !== null && !UUID_RE.test(accountId)) {
       return { ok: false as const, status: 400 as const, code: "payments_invalid_account", message: MERCHANT_SETUP_COPY.invalidAccount, field: "accountId" };
     }
