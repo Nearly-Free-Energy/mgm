@@ -251,11 +251,26 @@ describe("agentView, a tenant view", () => {
   const OTHER_UNIT = "e7100000-0000-4000-8009-000000000002";
   /** Another tenant's unit, which this person holds no row for. */
   const STRANGER = "e7100000-0000-4000-8009-000000000003";
-  const homes = tenantHomes([
-    { id: UNIT, name: "Renter", unitLabel: "A1", orgId: ORG_A },
-    { id: OTHER_UNIT, name: "Renter", unitLabel: "B2", orgId: ORG_B },
-    { id: STRANGER, name: "Someone else", unitLabel: "C3", orgId: ORG_A },
-  ]);
+  /** Whether `gates` has `plugin` off (409). */
+  const off = (plugin: string) => {
+    const d = gates.get(plugin);
+    return d?.ok === false && d.status === 409;
+  };
+  /**
+   * fn_tenant_home as it answers an agent token (20261130100000): no row
+   * while the assistant or the tenant app is off, which `gates` sets here for
+   * every organization. `racing` makes it answer as if the plugins were on,
+   * as when one is turned off after the function read them.
+   */
+  let racing = false;
+  const homes = tenantHomes(
+    [
+      { id: UNIT, name: "Renter", unitLabel: "A1", orgId: ORG_A },
+      { id: OTHER_UNIT, name: "Renter", unitLabel: "B2", orgId: ORG_B },
+      { id: STRANGER, name: "Someone else", unitLabel: "C3", orgId: ORG_A },
+    ],
+    () => racing || (!off("assistant") && !off("tenant-app")),
+  );
   const TENANT_OFF: GateDecision = { ok: false, status: 409, code: "tenant_app_disabled", message: "The tenant app is disabled for this organization." };
   let home: RegisteredView;
   let model: Record<string, unknown>;
@@ -267,6 +282,7 @@ describe("agentView, a tenant view", () => {
   const loadHome = () => home.def.load as unknown as ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    racing = false;
     roles = [tenantOf(UNIT)];
     model = { title: "A1", entity: { kind: "tenant", id: UNIT, label: "A1" }, actions: [], body: { tiles: [] } };
     home = {
@@ -310,12 +326,37 @@ describe("agentView, a tenant view", () => {
     expect(checkGate.mock.calls.every(([, r]) => (r as { target: { id: string } }).target.id === ORG_B)).toBe(true);
   });
 
+  // fn_tenant_home answers an agent token no row there, so the unit is a page
+  // that does not exist before any gate is asked, as the agent listing leaves
+  // it out (bearer-session.db.test.ts sends a real agent token through it).
   it.each([
     ["the assistant", "assistant", OFF],
     ["the tenant app", "tenant-app", TENANT_OFF],
-  ])("is refused while %s is off for the unit's organization, without loading", async (_name, plugin, off) => {
-    gates.set(plugin, off);
-    expect(await agentView(tenantAgent(), "/my", null)).toEqual(off);
+  ])("answers a unit as a page that does not exist while %s is off for its organization", async (_name, plugin, decision) => {
+    gates.set(plugin, decision);
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(await agentView(tenantAgent(), `/my?unit=${UNIT}`, null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(loadHome()).not.toHaveBeenCalled();
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  // Turned off after fn_tenant_home read the plugins on: the gates read it
+  // off, and the answer is the one the function would now give.
+  it.each([
+    ["the assistant", "assistant", OFF],
+    ["the tenant app", "tenant-app", TENANT_OFF],
+  ])("answers the same while %s is turned off during the read, without loading", async (_name, plugin, decision) => {
+    racing = true;
+    gates.set(plugin, decision);
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(asked()).toContain(plugin);
+    expect(loadHome()).not.toHaveBeenCalled();
+  });
+
+  it.each(["assistant", "tenant-app"])("passes on the %s gate's 503, without loading", async (plugin) => {
+    const unavailable: GateDecision = { ok: false, status: 503, code: `${plugin.replace("-", "_")}_gate_unavailable`, message: "?" };
+    gates.set(plugin, unavailable);
+    expect(await agentView(tenantAgent(), "/my", null)).toEqual(unavailable);
     expect(loadHome()).not.toHaveBeenCalled();
   });
 

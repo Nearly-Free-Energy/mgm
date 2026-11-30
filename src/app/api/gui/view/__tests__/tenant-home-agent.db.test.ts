@@ -18,8 +18,11 @@
  * labelled by component id and type and no device name anywhere in the
  * answer; the same tenant's browser session still sees the meter's name on
  * its page; another unit, named with `unit=`, is a page that does not
- * exist; a staff member's agent client reaches no tenant view; and either
- * plugin off for the unit's organization refuses the read.
+ * exist; a staff member's agent client reaches no tenant view, and its
+ * agent token reads no devices row through the database API, an
+ * organization manager's and a super admin's included, while one who also
+ * rents a unit reads that unit's meter alone; and either plugin off for the
+ * unit's organization refuses the read.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -65,7 +68,9 @@ const OTHER_UNIT = "e3020000-0000-4000-8005-000000000002";
 const EMAIL_TENANT = "gui-tenant-home-agent@test.local";
 const EMAIL_OTHER = "gui-tenant-home-agent-other@test.local";
 const EMAIL_MANAGER = "gui-tenant-home-agent-manager@test.local";
-const EMAILS = [EMAIL_TENANT, EMAIL_OTHER, EMAIL_MANAGER];
+const EMAIL_SUPER = "gui-tenant-home-agent-super@test.local";
+const EMAIL_STAFF_RENTER = "gui-tenant-home-agent-staff-renter@test.local";
+const EMAILS = [EMAIL_TENANT, EMAIL_OTHER, EMAIL_MANAGER, EMAIL_SUPER, EMAIL_STAFF_RENTER];
 /** Names staff gave the meters, which may name the person: never in an assistant's answer. */
 const METER_NAME = "Kitchen of the renter";
 const OTHER_METER_NAME = "Kitchen of the neighbour";
@@ -73,6 +78,9 @@ const OTHER_METER_NAME = "Kitchen of the neighbour";
 let tenant: TestUser;
 let other: TestUser;
 let manager: TestUser;
+let superAdmin: TestUser;
+/** A manager of ORG who also rents OTHER_UNIT. */
+let staffRenter: TestUser;
 
 type As = "agent" | "browser";
 
@@ -140,6 +148,13 @@ beforeAll(async () => {
   tenant = await createTestUser({ email: EMAIL_TENANT, role: "tenant", scopeId: UNIT });
   other = await createTestUser({ email: EMAIL_OTHER, role: "tenant", scopeId: OTHER_UNIT });
   manager = await createTestUser({ email: EMAIL_MANAGER, role: "org_manager", scopeId: ORG });
+  superAdmin = await createTestUser({ email: EMAIL_SUPER, role: "super_admin" });
+  staffRenter = await createTestUser({
+    email: EMAIL_STAFF_RENTER,
+    role: "org_manager",
+    scopeId: ORG,
+    extraRoles: [{ role: "tenant", scopeType: "tenant", scopeId: OTHER_UNIT }],
+  });
 }, 60_000);
 
 afterAll(async () => {
@@ -210,6 +225,40 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: tenant.home for the tenant's o
       expect(status, href).toBe(404);
       expect(body, href).toMatchObject({ ok: false, code: "gui_not_found" });
     }
+  });
+
+  // 20261130110000 § 5: agent_can_read_device has no staff branch, so the
+  // staff policy on devices, which names no role, gives an agent token
+  // nothing; tenant.home needs only the tenant's own meters.
+  it("gives a staff member's agent token no devices row through the database API, an organization manager's and a super admin's included", async () => {
+    for (const [who, user] of [
+      ["manager", manager],
+      ["super admin", superAdmin],
+    ] as const) {
+      const agent = clientAs(await mintAgentJwt(user.userId));
+      const named = await agent.from("devices").select("id, edge_id, device_type, openems_component_id").in("id", [METER, OTHER_METER]);
+      expect(named.error, who).toBeNull();
+      expect(named.data, who).toEqual([]);
+      const any = await agent.from("devices").select("id").limit(1);
+      expect(any.error, who).toBeNull();
+      expect(any.data, who).toEqual([]);
+      // The person's own browser session reads both, as staff.
+      const browser = await user.client.from("devices").select("id").in("id", [METER, OTHER_METER]);
+      expect(browser.data!.map((r) => r.id).sort(), who).toEqual([METER, OTHER_METER].sort());
+    }
+  });
+
+  it("gives a staff member who also rents a unit that unit's meter alone, through the database API and the view", async () => {
+    const agent = clientAs(await mintAgentJwt(staffRenter.userId));
+    const { data, error } = await agent.from("devices").select("id, edge_id, device_type, openems_component_id").in("id", [METER, OTHER_METER]);
+    expect(error).toBeNull();
+    expect(data).toEqual([{ id: OTHER_METER, edge_id: EDGE, device_type: "consumption_meter", openems_component_id: "meter2" }]);
+
+    const { status, body } = await view(staffRenter, "/my");
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body).toMatchObject({ view: "tenant.home", unit: OTHER_UNIT });
+    expect(fieldsOf(body.model).meters.value).toEqual({ t: "text", text: "meter2 (Consumption meter) · Primary meter" });
+    for (const absent of [METER_NAME, OTHER_METER_NAME, "meter1"]) expect(JSON.stringify(body), absent).not.toContain(absent);
   });
 
   it.each([ASSISTANT_PLUGIN_NAME, TENANT_APP_PLUGIN_NAME])("refuses the read while %s is off for the unit's organization", async (plugin) => {
