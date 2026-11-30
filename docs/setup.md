@@ -965,7 +965,11 @@ The tenant lands on their home, `/my`, and the smoke opens a past month and
 one of its days, checks that
 neither scrolls sideways and that every link and button in `main` is at
 least 44 × 44 px, and follows the links from the month to a day, to the
-day before and back up to the month.
+day before and back up to the month. It then approves a client of its own
+as the tenant through the consent page (the one write it allows there),
+opens their Connected apps view, `/my/apps` (#273), and follows the app's
+row to `/oauth/apps`, checking both pages the same way and that Revoke is
+at least 44 px; it never presses Revoke.
 
 `e2e/oauth.spec.ts` signs a client in through the consent and code pages
 (#271), once as the organization manager and once as the tenant: it

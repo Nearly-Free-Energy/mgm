@@ -4,10 +4,10 @@ import { defineConfig, type PlaywrightTestOptions } from "@playwright/test";
 // a tenant record's app access, a community's invoice branding page (logo
 // and PDF preview), a billing period's close checklist with its confirmation
 // step, its send queue and a bill's payments on a 360 px touch screen, as an
-// organization manager; a tenant's sign-in and their usage month and day
-// on a synthetic meter; and a client sign-in through the consent and code
-// pages as each of them. Against the production build
-// (`npm run build` first) and a local Supabase. docs/setup.md, "Browser
+// organization manager; a tenant's sign-in, their usage month and day
+// on a synthetic meter and their Connected apps; and a client sign-in
+// through the consent and code pages as each of them. Against the
+// production build (`npm run build` first) and a local Supabase. docs/setup.md, "Browser
 // smoke test".
 // Chromium only; CI installs it in its own step.
 const PORT = 3100;
