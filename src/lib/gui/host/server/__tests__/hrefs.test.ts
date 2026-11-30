@@ -109,10 +109,11 @@ describe("isLinkHref", () => {
   });
 
   it("refuses unreleased or unowned /api paths and other schemes", () => {
-    // /api/mgm/health is released but no catalog plugin owns it.
+    // /api/mgm/health is released but no catalog plugin owns it;
+    // /api/openems/status is owned but not released.
     for (const h of [
       "/api/mgm/health",
-      "/api/gui/manifest",
+      "/api/openems/status",
       "/api/nowhere",
       `/microgrids/${MG}/nowhere`,
       "https://evil.example/x.pdf",

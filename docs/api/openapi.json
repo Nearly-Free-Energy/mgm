@@ -4573,7 +4573,7 @@
           "gui-host"
         ],
         "summary": "Where an assistant may read: the person's organizations where the assistant is on",
-        "description": "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.\n\nIt lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.\n\n`units` lists the person's own units, by tenant id only, where the tenant app and the assistant plugin are both on for the unit's organization, each with the tenant views (id and path pattern) an assistant's client signed in as that tenant may read about it. A unit whose organization has either off is left out, and a person who rents no unit gets none.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.\n\nIt lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.\n\n`units` lists the person's own units, by tenant id only, where the tenant app and the assistant plugin are both on for the unit's organization, each with the tenant views (id and path pattern) an assistant's client signed in as that tenant may read about it. A unit whose organization has either off is left out, and a person who rents no unit gets none.",
         "responses": {
           "200": {
             "description": "The organizations and places.",
@@ -4632,16 +4632,6 @@
               "gui_no_access"
             ]
           },
-          "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "500": {
             "description": "- `gui_output_invalid`: What the host built, or what a contribution returned, broke the contract's schema, so none of it is sent.",
             "content": {
@@ -4669,7 +4659,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/catalog": {
@@ -4679,7 +4669,7 @@
           "gui-host"
         ],
         "summary": "The actions the person may see, and whether each can be sent now",
-        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, `scope=installation`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\n`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does. The answer's `scope` says which scope it is for. An action's `installation` says whether that scope holds it: `only` (listed only there) or `also`.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It gets one organization's catalog only: it must give `org` (`gui_bad_request` without it, so the hint is never used for it), `entity=` is refused (`gui_agent_refused`), and no action's `available()` is asked.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Every action contributed to the organization, in catalog order and then by id, with its route, its input as JSON Schema and whether it is available, and why not. Reads only: it asks each action's own `available()`, but never prepares or sends one.\n\nTakes `org`, `scope=installation`, or up to 4 `entity=<kind>:<id>`, each of another kind, and nothing else. Entities decide the organization and limit the list to the actions offered on their kinds. A person who reaches no organization but rents a unit, or whose roles are all tenant roles, gets no actions.\n\n`scope=installation` lists the actions no organization need hold, such as creating one, with `org` null, to a super admin only; anyone else with a staff role gets a 403 `gui_no_access`. Entities may resolve to that scope too, for a super admin only, as a super admin's own person does. The answer's `scope` says which scope it is for. An action's `installation` says whether that scope holds it: `only` (listed only there) or `also`.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It gets one organization's catalog only: it must give `org` (`gui_bad_request` without it, so the hint is never used for it), `entity=` is refused (`gui_agent_refused`), and no action's `available()` is asked.",
         "parameters": [
           {
             "name": "org",
@@ -4779,16 +4769,11 @@
             ]
           },
           "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.\n\n- `gui_not_found`: Nothing the person can see answers the request: an unknown view or action, or a record they cannot see. It does not say whether such a record exists.",
+            "description": "- `gui_not_found`: Nothing the person can see answers the request: an unknown view or action, or a record they cannot see. It does not say whether such a record exists.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HostFailureBody"
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
                 }
               }
             },
@@ -4837,7 +4822,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/manifest": {
@@ -4847,7 +4832,7 @@
           "gui-host"
         ],
         "summary": "The person's manifest: places, navigation and the views it names",
-        "description": "The manifest the signed-in layout renders, with the interface the installation serves. Takes `path` and `org`, each at most once, and nothing else.\n\nThe organization asked for is `org`, else the `?org=` of `path`. The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "The manifest the signed-in layout renders, with the interface the installation serves. Takes `path` and `org`, each at most once, and nothing else.\n\nThe organization asked for is `org`, else the `?org=` of `path`. The organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.",
         "parameters": [
           {
             "name": "path",
@@ -4927,16 +4912,6 @@
               "gui_no_access"
             ]
           },
-          "404": {
-            "description": "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
           "500": {
             "description": "- `gui_manifest_failed`: The manifest could not be built, also when MGM_GUI names no interface this build serves.",
             "content": {
@@ -4951,7 +4926,7 @@
             ]
           }
         },
-        "x-mgm-released": false
+        "x-mgm-released": true
       }
     },
     "/api/gui/prepare": {
@@ -7611,6 +7586,181 @@
             "inputVersion": 1,
             "risk": "write",
             "confirm": "confirm",
+            "humanOnly": true,
+            "targeted": false,
+            "prepareAgainOn": [],
+            "prepareWithValues": false,
+            "repeat": "safe"
+          }
+        ]
+      }
+    },
+    "/api/microgrids/{id}/investigations/{operationId}/continue": {
+      "post": {
+        "operationId": "postMicrogridsIdInvestigationsOperationIdContinue",
+        "tags": [
+          "operations"
+        ],
+        "summary": "Continue investigation",
+        "description": "The route of one action, listed under `x-mgm-actions` as the action catalog (GET /api/gui/catalog) describes each. Prepare an action first (POST /api/gui/prepare): it answers the confirmation step its route checks.\n\nThe answer to a write is the route's own and is not described here yet. Nor are the route's own refusals: each response names the codes this document knows the route answers, and says with `x-mgm-codes-complete: false` that there may be others (ActionRefusal).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The id of the microgrid the action is sent for.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-mgm-entity-kind": "microgrid"
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "description": "The id of the operations.operation the action is sent for.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "x-mgm-entity-kind": "operations.operation"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "- `invalid_body`: The body is not JSON, or the action's input refuses it; for an action that takes a file, the form data cannot be read, or the file is missing, too large or not of a type the route takes, judged by its bytes. `error` describes the first problem, and `field` names the top-level field it is in (the file's field, for a file), when there is one.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "invalid_body"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "401": {
+            "description": "Middleware answers a request with no session `{ error }`, with no code, before the route runs.\n\nThe route's own, when Supabase Auth refuses a session middleware let through, such as one signed out on another device. Some routes answer it with a code, some with a `reason` or only text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionRequired"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "409": {
+            "description": "- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_disabled"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "503": {
+            "description": "- `operations_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "operations_gate_unavailable"
+            ],
+            "x-mgm-codes-complete": false
+          },
+          "2XX": {
+            "description": "The route did the write."
+          },
+          "default": {
+            "description": "Any other refusal: the route's own, at a status not described above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRefusal"
+                }
+              }
+            }
+          }
+        },
+        "x-mgm-released": true,
+        "x-mgm-actions": [
+          {
+            "id": "operations.continue-investigation",
+            "title": "Continue investigation",
+            "plugin": "operations",
+            "target": "operations.operation",
+            "method": "POST",
+            "path": "/api/microgrids/[id]/investigations/[operationId]/continue",
+            "bind": {
+              "path": {
+                "id": "microgrid",
+                "operationId": "operations.operation"
+              },
+              "body": {}
+            },
+            "input": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "inputVersion": 1,
+            "risk": "write",
+            "confirm": "none",
             "humanOnly": true,
             "targeted": false,
             "prepareAgainOn": [],

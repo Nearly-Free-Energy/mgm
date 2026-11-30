@@ -15,9 +15,8 @@ export const dynamic = "force-dynamic";
  * session is checked with getUser() before anything is read, and the route
  * takes no parameters.
  *
- * Not released until the CLI's `mgm mcp` ships: GUI_HOST_API_ROUTES in
- * src/lib/mgm/released-routes.ts does not name it, so middleware answers
- * 404 for it before this runs.
+ * Released with the CLI, whose `mgm mcp` reads it (#300): GUI_HOST_API_ROUTES
+ * in src/lib/mgm/released-routes.ts names it.
  */
 export async function GET(request: NextRequest) {
   const host = await openHostRequest(request.headers, { agent: "places" });

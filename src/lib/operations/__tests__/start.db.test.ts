@@ -1,6 +1,6 @@
 /**
- * Starting, reading and cancelling an investigation against the database
- * (#133 A2-13): the real route handlers with each person's own client, the
+ * Starting, continuing, reading and cancelling an investigation against the
+ * database (#133 A2-13, A2-15): the real route handlers with each person's own client, the
  * real capability and write functions, the deterministic investigator, a real
  * `captureSiteDay` over the synthetic provider (MGM_METERING_FIXTURES on),
  * and the investigation views' own loaders.
@@ -13,7 +13,10 @@
  *     investigation (the action is declared "unsafe");
  *   - the cancel route: it ends a running investigation, a repeat is refused
  *     and writes nothing, and another microgrid's path does not reach it;
- *   - the plugin off in the database: start and cancel are refused (409), the
+ *   - the continue route: it finishes a running investigation that holds
+ *     nothing by capturing, and one that holds a record by writing the result
+ *     from it, with no second record; a repeat is refused and writes nothing;
+ *   - the plugin off in the database: start, continue and cancel are refused (409), the
  *     reader composer and both loaders still answer, and the writing composer
  *     is refused;
  *   - who may read: a tenant-only account and another organization's manager
@@ -53,6 +56,7 @@ import {
 } from "@/lib/supabase/__tests__/rls.helpers";
 import { dayKeyInZone } from "@/lib/timezone/day-key";
 import { POST as cancelRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/cancel/route";
+import { POST as continueRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/continue/route";
 import { POST as startRoute } from "@/app/api/microgrids/[id]/investigations/route";
 import { composeOperations, composeOperationsReader } from "../compose";
 import { siteDayResultSchema } from "../site-day-result";
@@ -208,7 +212,7 @@ const evidenceOf = (operationId: string) =>
 
 /** One request to a route as the signed-in person. */
 async function send(
-  handler: typeof startRoute | typeof cancelRoute,
+  handler: typeof startRoute | typeof cancelRoute | typeof continueRoute,
   user: TestUser,
   path: string,
   params: Record<string, string>,
@@ -231,6 +235,9 @@ const start = (user: TestUser = managerA, microgridId = MG, date = DATE) =>
 
 const cancel = (operationId: string, user: TestUser = managerA, microgridId = MG) =>
   send(cancelRoute, user, `/api/microgrids/${microgridId}/investigations/${operationId}/cancel`, { id: microgridId, operationId }, {});
+
+const continueOn = (operationId: string, user: TestUser = managerA, microgridId = MG) =>
+  send(continueRoute, user, `/api/microgrids/${microgridId}/investigations/${operationId}/continue`, { id: microgridId, operationId }, {});
 
 /** The request a view's loader gets from the host. */
 const surfaceRequest = (user: TestUser, params: Record<string, string>, organizationId = ORG_A): SurfaceRequest => ({
@@ -377,6 +384,137 @@ desc("the cancel action's route", () => {
   }, 120_000);
 });
 
+// ── Continue ────────────────────────────────────────────────────────────
+
+/** A real read stored for a running investigation, as a start's capture step leaves it when the request then fails. */
+async function captureOnly(operationId: string): Promise<void> {
+  const composed = await composeOperations({ supabase: managerA.client, organizationId: ORG_A });
+  if (!composed.ok) throw new Error(`compose: ${composed.code}`);
+  try {
+    const captured = await composed.data.operations.captureEvidence(operationId);
+    if (!captured.ok || captured.data.disposition !== "stored") throw new Error("capture did not store a record");
+  } finally {
+    await composed.data.dispose();
+  }
+}
+
+desc("the continue action's route", () => {
+  it("captures and completes an investigation that holds nothing, and a second send is refused and writes nothing", async () => {
+    const id = await running();
+    expect(evidenceOf(id)).toEqual([]);
+    const first = await continueOn(id);
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({ investigation_id: id, status: "completed", outcome: "completed", message: "Investigation finished." });
+    const [row] = operationsOf(MG);
+    expect(row).toMatchObject({ id, status: "completed", ended_by: managerA.userId });
+    expect(evidenceOf(id)).toEqual([{ outcome: "read", captured_by: managerA.userId }]);
+    expect(siteDayResultSchema.safeParse(row.result).success).toBe(true);
+
+    const second = await continueOn(id);
+    expect(second.status).toBe(409);
+    expect(second.json).toMatchObject({ code: "operation_not_running" });
+    expect(second.json.investigation_id).toBeUndefined();
+    expect(operationsOf(MG)[0]).toEqual(row);
+    expect(evidenceOf(id)).toHaveLength(1);
+  }, 120_000);
+
+  it("writes the result from the record a failed start left, without capturing a second", async () => {
+    const id = await running();
+    await captureOnly(id);
+    const spy = vi.spyOn(MeteringCapability.prototype, "captureSiteDay");
+    const answer = await continueOn(id);
+    expect(answer.status).toBe(200);
+    expect(answer.json).toMatchObject({ status: "completed", outcome: "completed" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(evidenceOf(id)).toEqual([{ outcome: "read", captured_by: managerA.userId }]);
+    expect(siteDayResultSchema.safeParse(operationsOf(MG)[0].result).success).toBe(true);
+  }, 120_000);
+
+  it("writes the result from a stored refused read without reading the source again, and a second send writes nothing", async () => {
+    // Metering off: the stored record is a refusal, which continuing seals as it is (a refusal is a finding).
+    await setPlugin(ORG_A, false, "metering");
+    const id = await running();
+    await captureOnly(id);
+    const spy = vi.spyOn(MeteringCapability.prototype, "captureSiteDay");
+    const first = await continueOn(id);
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({ status: "completed", outcome: "completed" });
+    expect(operationsOf(MG)[0].result).toMatchObject({ outcome: "evidence_limited", findings: [{ cat: "refusal" }] });
+    const second = await continueOn(id);
+    expect(second.status).toBe(409);
+    expect(spy).not.toHaveBeenCalled();
+    expect(evidenceOf(id)).toEqual([{ outcome: "refused", captured_by: managerA.userId }]);
+  }, 120_000);
+
+  it("keeps an investigation running when the capture fails, and names it so the person can continue or cancel it", async () => {
+    const id = await running();
+    vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockRejectedValueOnce(new Error("defect"));
+    const failed = await continueOn(id);
+    expect(failed.status).toBe(500);
+    expect(failed.json).toMatchObject({ code: "operations_capture_failed", investigation_id: id });
+    expect(String(failed.json.error)).toContain("continue or cancel");
+    expect(operationsOf(MG)[0]).toMatchObject({ id, status: "running" });
+    expect(evidenceOf(id)).toEqual([]);
+    // Continuing again, with the source back, finishes it.
+    vi.restoreAllMocks();
+    expect((await continueOn(id)).json).toMatchObject({ status: "completed" });
+  }, 120_000);
+
+  it("makes one record when two continues overlap on an empty investigation and both reads are refused", async () => {
+    // Metering off: its refusal is evidence, so each continue stores a refused record.
+    await setPlugin(ORG_A, false, "metering");
+    const id = await running();
+    const answers = await Promise.all([continueOn(id), continueOn(id), continueOn(id)]);
+    // One writes the result; the others get the stored record and are refused a second result, or finish it first.
+    expect(answers.filter((a) => a.status === 200).length).toBeGreaterThanOrEqual(1);
+    for (const a of answers) expect([200, 409]).toContain(a.status);
+    // A request that lost the race to complete it is told it ended, not that it is still running.
+    for (const a of answers.filter((x) => x.status === 409)) {
+      expect(a.json).toMatchObject({ code: "operation_not_running" });
+      expect(String(a.json.error)).not.toContain("still running");
+      expect(a.json.investigation_id).toBeUndefined();
+    }
+    expect(evidenceOf(id)).toEqual([{ outcome: "refused", captured_by: managerA.userId }]);
+    expect(operationsOf(MG)[0]).toMatchObject({ id, status: "completed", failure_code: null });
+  }, 120_000);
+
+  it("ends an investigation failed with access_refused when metering refuses the person, as a start does", async () => {
+    const id = await running();
+    vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValueOnce({
+      outcome: "access_refused",
+      status: 403,
+      code: "metering_forbidden",
+    });
+    const answer = await continueOn(id);
+    expect(answer.status).toBe(200);
+    expect(answer.json).toMatchObject({ status: "failed", failure_code: "access_refused", outcome: "failed" });
+    expect(evidenceOf(id)).toEqual([]);
+  }, 120_000);
+
+  it("refuses a cancelled investigation, and does not reach one through another microgrid's path", async () => {
+    const id = await running();
+    expect((await continueOn(id, managerA, MG_OTHER)).status).toBe(404);
+    expect(operationsOf(MG)[0]).toMatchObject({ id, status: "running" });
+    expect((await cancel(id)).status).toBe(200);
+    const answer = await continueOn(id);
+    expect(answer.status).toBe(409);
+    expect(answer.json).toMatchObject({ code: "operation_not_running" });
+    expect(evidenceOf(id)).toEqual([]);
+  }, 120_000);
+
+  it("is refused for another organization's manager and a tenant, and while the plugin is off", async () => {
+    const id = await running();
+    expect((await continueOn(id, managerB)).status).toBe(404);
+    expect((await continueOn(id, tenantUser)).status).toBe(404);
+    await setPlugin(ORG_A, false);
+    const off = await continueOn(id);
+    expect(off.status).toBe(409);
+    expect(off.json).toMatchObject({ code: "operations_disabled" });
+    expect(operationsOf(MG)[0]).toMatchObject({ id, status: "running" });
+    expect(evidenceOf(id)).toEqual([]);
+  }, 120_000);
+});
+
 // ── Reading while the plugin is off ─────────────────────────────────────
 
 desc("reading stored investigations", () => {
@@ -411,7 +549,12 @@ desc("reading stored investigations", () => {
     const runningPage = await loadInvestigation(surfaceRequest(managerA, { id: MG, operationId: live }));
     expect(runningPage).toMatchObject({
       ok: true,
-      model: { actions: [{ action: "operations.cancel-investigation", params: { id: MG, operationId: live } }] },
+      model: {
+        actions: [
+          { action: "operations.continue-investigation", params: { id: MG, operationId: live } },
+          { action: "operations.cancel-investigation", params: { id: MG, operationId: live } },
+        ],
+      },
     });
     const listing = await loadInvestigations(surfaceRequest(managerA, { id: MG }));
     expect(listing).toMatchObject({ ok: true });

@@ -336,4 +336,19 @@ describe("the command line", () => {
     expect((await mgm(["admin"])).code).toBe(2);
     expect((await mgm(["login", "--password", "x"])).code).toBe(2);
   });
+
+  it("prints its version with --version, as text or JSON, and refuses a command beside it (#300)", async () => {
+    const about = { version: () => "0.0.99" };
+    const ask = async (argv: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await run(argv, depsFor(site, store), { out: (t) => out.push(t), err: (t) => err.push(t) }, about);
+      return { code, out: out.join(""), err: err.join("") };
+    };
+    expect(await ask(["--version"])).toEqual({ code: 0, out: "0.0.99\n", err: "" });
+    expect(JSON.parse((await ask(["--version", "--json"])).out)).toEqual({ version: "0.0.99" });
+    const beside = await ask(["whoami", "--version"]);
+    expect(beside.code).toBe(2);
+    expect(beside.err).toMatch(/--version takes no command/);
+  });
 });

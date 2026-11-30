@@ -2,10 +2,26 @@
 
 A release of MGM carries a deployment asset: Vercel's prebuilt build output
 for one commit of `main`, packed as `mgm-vercel-output-<version>.tar.gz`. Beside
-it are its third-party notices, `mgm-third-party-notices-<version>.txt`, a
-SHA-256 file for each, and a build-provenance attestation that covers both.
-The Release workflow (`.github/workflows/release.yml`) builds them and attaches
-them when a maintainer publishes a GitHub release.
+it are the `mgm` command line built from the same commit, packed as
+`mgm-cli-<version>.tgz` (see
+[The command line's archive](#the-command-lines-archive)), the third-party
+notices for both, `mgm-third-party-notices-<version>.txt`, a SHA-256 file for
+each, and a build-provenance attestation that covers all three.
+The Release workflow (`.github/workflows/release.yml`) builds them and
+attaches them when a maintainer publishes a GitHub release. A release runs
+the workflow file of its tagged commit, so releases from before the archive
+was added (#300) carry no `mgm-cli` archive. The release that first carries
+it also releases the routes the command line needs (sign-in from the
+terminal, logout, the GUI host's manifest and catalog, and the agent
+listing `mgm mcp` reads), so an
+installation answers `mgm` from that release on. Before deploying that
+release to a hosted project, check the project's Supabase Auth version by
+hand as ADR-008 decision 9 says: the shapes of `auth.sessions`,
+`auth.oauth_consents` and `auth.oauth_authorizations`, and that `postgres`
+holds `DELETE` on `auth.sessions` and `UPDATE` on `auth.oauth_consents`.
+Then turn on the OAuth server as
+[docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says,
+only once the access-token hook is on.
 
 **Publishing a release deploys nothing, and neither does a merge to `main`.**
 The workflow has no hosting credentials and reads no secret. An operator
@@ -49,18 +65,98 @@ back by deploying a previous version they verified.
   once. It is a separate file, not part of the archive, so the asset deploys
   exactly as Vercel built it.
 
-What a release publishes for operators to rely on is the asset, its notices,
-the `.sha256` file of each, and the attestation that covers both; the
-"Deployment asset" section of the release notes summarises them.
+What a release publishes for operators to rely on is the asset, the command
+line's archive, the notices, the `.sha256` file of each, and the attestation
+that covers all three; the "Deployment asset" and "Command line" sections of
+the release notes summarise them.
 
 The build also writes `mgm-vercel-output-<version>.build-info.json`, which is
 **not** part of that contract. It is the run's own record: the commit, the
-target, both files' SHA-256, and the tool and runtime versions. The publish
-job checks the files against it and writes the release notes from it. It
-stays with the workflow run, printed in the `Build release asset` log and
-kept in the run's artifact for 7 days, and is never attached to the release.
+target, the three files' SHA-256, and the tool and runtime versions. The
+publish job checks the files against it and writes the release notes from
+it. It stays with the workflow run, printed in the `Build release asset` log
+and kept in the run's artifact for 7 days, and is never attached to the
+release.
 Its fields may change between versions, so a deployment procedure must not
 depend on it.
+
+## The command line's archive
+
+`mgm-cli-<version>.tgz` is the `mgm` command line (`packages/mgm-cli`,
+RFC #259 § 4) as an npm package tarball, built by the same run as the asset.
+
+- **The release's version.** Its `package.json` carries the tag's version
+  without the `v` (`0.0.7` for `v0.0.7`), and `mgm --version` prints it. A
+  checkout prints `0.0.0-dev`.
+- **JavaScript, not the TypeScript sources.** In a checkout Node.js runs the
+  `.ts` sources as they are, but it refuses to strip types from a file under
+  `node_modules`, which is where `npm install -g` puts the package. So the
+  build compiles the command and every module it loads with the TypeScript
+  that the lockfile installs. It erases the types, drops `import type`
+  declarations, and rewrites relative `.ts` imports to `.js`; it changes
+  nothing else. The files keep their repository paths under `dist/`, so the
+  app modules the CLI imports (the GUI contract and the pasted-code codec)
+  are in the archive under `dist/src/lib/`, and every relative import
+  resolves as it does in a checkout. A module named only by `import type`
+  is not shipped. An import whose names are all marked `type` inline
+  (`import { type X }`) stays as a bare import, so its module is shipped.
+- **No dependency.** The CLI uses only Node.js's built-in modules, so
+  `npm install -g` fetches nothing else. The build refuses a `package.json`
+  that declares a dependency, code that imports or `require`s an npm
+  package, and code that loads a module by a name that is not a string
+  literal, which it cannot follow: through `import()`, `require()`,
+  `module.require()`, a function from `createRequire`, or their `resolve()`.
+  It also refuses code that could load a module where it cannot see it:
+  `createRequire`, `process`, `globalThis` or `global` handed on as a value
+  or reached by a computed property; any member of `node:module` but
+  `createRequire` and `isBuiltin`, or the module imported whole;
+  `node:process` imported whole or as its `default` member;
+  `getBuiltinModule`, `eval` and `Function`, named as an identifier or a
+  string (`const { "getBuiltinModule": g } = process`); a function's
+  constructor reached by name (`.constructor`, the string `"constructor"`,
+  or `constructor` destructured), though not by a name built at run time
+  (`f["construct" + "or"]`); and `node:vm`, `node:worker_threads`,
+  `node:inspector` and `node:repl`, which run code given as a string or a
+  file named at run time. A literal path
+  given to a function from `createRequire` is followed only when that
+  function was made for `import.meta.url`, since the path resolves against
+  the URL it was made for. Starting another program (`node:child_process`)
+  loads nothing into the command and is allowed. The check is there to keep
+  the archive complete, not to contain code written to get past it; review
+  does that.
+  The archive's `package.json` carries only the fields the installed command
+  needs (`STAGED_FIELDS` in `cli_archive.py`), so a `scripts` or
+  `devDependencies` field stays behind.
+  It does not bundle dependencies. Adding one means first making the build
+  bundle it: a lockfile for the package, its tree in the archive's
+  `node_modules` with `bundleDependencies`, and its notices.
+- **No native module.** The build refuses a `.node` file, a `binding.gyp`, a
+  `gypfile`, any use of the name `dlopen` (as `process.dlopen`, imported
+  from `node:process`, or written as a string such as
+  `const { "dlopen": d } = process`), `node:sqlite` (its `loadExtension`
+  loads a native library), and an install script (`preinstall`, `install`, `postinstall`)
+  anywhere in the archive, and a `.node` file or `binding.gyp` anywhere in
+  `packages/mgm-cli` outside `node_modules`, shipped or not. So the archive
+  installs on any platform with Node.js 24. A credential store added later
+  must not add one either (RFC #259 § 4).
+- **Checked by installing it.** The build installs the archive globally into
+  an empty prefix, with an empty npm cache, `--offline` and the registry set
+  to an address nothing listens on, and runs `mgm --version` from there. It
+  fails if the install needs anything from the registry or the version
+  printed is not the release's.
+- **Listed in the same notices.** `mgm-third-party-notices-<version>.txt`
+  lists each package under a `node_modules` directory in the archive, marked
+  "in `mgm-cli-<version>.tgz`", and says how many there are. While the build
+  bundles no dependency, it says the archive holds none.
+- **Published nowhere else.** It is attached to the release only. Nothing
+  goes to a package registry, and the workflow holds no registry token.
+
+The package is named `mgm-cli`, and MGM does not publish it to the npm
+registry, where another project could take that name. So never run
+`npm update -g` or `npm install -g mgm-cli` to upgrade: npm would look the
+name up on the registry. Upgrade only by installing a later release's
+archive, verified as [Install the command line](#install-the-command-line)
+shows.
 
 ## Publish a version
 
@@ -90,9 +186,10 @@ depend on it.
    --workflow release.yml`). `Build release asset` checks that the tag is a
    version and that its commit is on `main`, then builds and checks the asset.
    `Publish release asset` creates the attestation, uploads
-   `mgm-vercel-output-v0.0.N.tar.gz`, `mgm-third-party-notices-v0.0.N.txt` and
-   their `.sha256` files to the release, and appends a "Deployment asset"
-   section to the notes. It takes a few minutes.
+   `mgm-vercel-output-v0.0.N.tar.gz`, `mgm-cli-v0.0.N.tgz`,
+   `mgm-third-party-notices-v0.0.N.txt` and their `.sha256` files to the
+   release, and appends a "Deployment asset" and a "Command line" section to
+   the notes. It takes a few minutes.
 
 5. [Verify the asset](#verify-an-asset) as an operator would before you
    announce the release.
@@ -137,6 +234,44 @@ gh attestation verify "mgm-vercel-output-$version.tar.gz" \
 - To confirm that the commit is on `main`, run
   `gh api repos/Nearly-Free-Energy/mgm/compare/main...$commit --jq .status`;
   it prints `behind` or `identical`.
+
+## Install the command line
+
+Verify the archive the same way, then install the file you verified:
+
+```bash
+version=v0.0.N
+commit=<the full commit SHA you reviewed>
+gh release download "$version" --repo Nearly-Free-Energy/mgm \
+  --pattern "mgm-cli-$version.tgz*" --dir "mgm-cli-$version"
+cd "mgm-cli-$version"
+sha256sum -c "mgm-cli-$version.tgz.sha256"   # macOS: shasum -a 256 -c
+gh attestation verify "mgm-cli-$version.tgz" \
+  --repo Nearly-Free-Energy/mgm \
+  --signer-workflow Nearly-Free-Energy/mgm/.github/workflows/release.yml \
+  --source-digest "$commit" \
+  --source-ref "refs/tags/$version" \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com \
+  --deny-self-hosted-runners
+npm install -g "./mgm-cli-$version.tgz"
+mgm --version
+```
+
+- It needs Node.js 24, on macOS or Linux (`packages/mgm-cli/README.md`).
+- Keep the `./`: npm reads a bare `dir/file.tgz` as a GitHub repository.
+- `npm install -g https://github.com/Nearly-Free-Energy/mgm/releases/download/<version>/mgm-cli-<version>.tgz`
+  installs the same file straight from the release, and fetches nothing
+  else. It skips both checks above, so use it only where you have verified
+  that file's SHA-256 already.
+- Install the release whose contract matches your installation's.
+  `mgm whoami` says when the two differ.
+- `mgm login` signs in only to an installation that runs the release that
+  first carries the archive, or a later one: that release lists the routes
+  `mgm` needs in `src/lib/mgm/released-routes.ts`
+  (`packages/mgm-cli/README.md`).
+- To upgrade, install a later verified archive the same way. Never use
+  `npm update -g` (see
+  [The command line's archive](#the-command-lines-archive)).
 
 ## Deploying an asset
 
@@ -225,8 +360,8 @@ scripts/release/build-deploy-asset.sh --version v0.0.0-test --out /tmp/mgm-asset
 
 - It builds the committed tree of `HEAD`, or of `--ref <commit>`. Uncommitted
   changes are not included.
-- It writes the notices file and its `.sha256` beside the asset, under the
-  same version and suffixes.
+- It writes the command line's archive, the notices file and the `.sha256`
+  of each beside the asset, under the same version and suffixes.
 - It needs Node.js from `.nvmrc`, npm, git, python3, tar, and network access
   to the npm registry and Google Fonts. It installs the Vercel CLI locked in
   `scripts/release/vercel-cli/` into a temporary directory and takes a few
@@ -239,9 +374,20 @@ scripts/release/build-deploy-asset.sh --version v0.0.0-test --out /tmp/mgm-asset
 - `--preview` builds for Vercel's preview target instead (the name gains
   `-preview`), for a smoke test that must not use `--prod`.
 
-Pull requests that change the release path, the dependencies or the Node.js
-version run the same build as a dry run in `Build release asset`. Its
-artifact holds that Linux build for a day, for inspection.
+To build only the command line's archive, from the working tree, run the
+step the script runs (it needs `npm ci` done, for TypeScript):
+
+```bash
+mkdir -p /tmp/mgm-cli
+python3 -I scripts/release/cli_archive.py . \
+  /tmp/mgm-cli/mgm-cli-v0.0.0-test.tgz \
+  --version v0.0.0-test --mtime "$(git log -1 --format=%ct)"
+```
+
+Pull requests that change the release path, the dependencies, the Node.js
+version, the command line or the app modules it imports run the same build
+as a dry run in `Build release asset`. Its artifact holds that Linux build
+for a day, for inspection.
 
 ## Maintaining the release path
 
@@ -336,5 +482,16 @@ artifact holds that Linux build for a day, for inspection.
   before introducing either, set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (and a
   fixed preview-mode configuration if draft mode is used) in the hosting
   environment, then update the test.
+- `scripts/release/cli_archive.py` builds the command line's archive, with
+  `cli_compile.mjs` beside it to compile the sources. `release.yml`'s
+  `pull_request` paths list `packages/mgm-cli/**` and each app module the CLI
+  imports (`SHARED` in `packages/mgm-cli/src/__tests__/boundary.test.ts`).
+  When the CLI starts or stops importing an app module, change both lists:
+  `scripts/tests/test_cli_archive.py` fails while they differ.
+- The release version's pattern is written three times: `VERSION_RE` in
+  `build-deploy-asset.sh` and `cli_archive.py`, and `re=` in `release.yml`.
+  Change them together; `test_cli_archive.py` fails while they differ.
 - `scripts/tests/test_build_deploy_asset.py` covers the packer's checks, the
-  notices writer and the script's refusals; the `Test` workflow runs it.
+  notices writer and the script's refusals, and
+  `scripts/tests/test_cli_archive.py` the command line's archive; the `Test`
+  workflow runs both.

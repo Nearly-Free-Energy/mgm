@@ -35,7 +35,11 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const CLI_ROOT = "packages/mgm-cli";
 const CLI_SRC = `${CLI_ROOT}/src/`;
-/** The app modules the CLI may import. */
+/**
+ * The app modules the CLI may import. The pull_request paths of
+ * .github/workflows/release.yml list the same modules, and
+ * scripts/tests/test_cli_archive.py fails while the two differ.
+ */
 const SHARED = ["src/lib/gui/contract.ts", "src/lib/auth/pasted-code.ts", "src/lib/auth/discovery-answer.ts"];
 /** Shared modules that must import nothing at all. */
 const SELF_CONTAINED = ["src/lib/auth/pasted-code.ts", "src/lib/auth/discovery-answer.ts"];
