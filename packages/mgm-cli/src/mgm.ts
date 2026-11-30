@@ -8,6 +8,7 @@ import { createInterface } from "node:readline/promises";
 import { openBrowser } from "./browser.ts";
 import { run } from "./cli.ts";
 import { Store, configBase } from "./store.ts";
+import { cliVersion } from "./version.ts";
 
 const store = new Store(configBase(process.env, process.platform, homedir()), process.getuid?.());
 
@@ -35,4 +36,5 @@ process.exitCode = await run(
     input: process.stdin,
     outStream: process.stdout,
   },
+  { version: () => cliVersion(import.meta.url) },
 );

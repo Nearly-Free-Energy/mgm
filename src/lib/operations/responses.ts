@@ -17,9 +17,10 @@ import type { Investigation } from "./types";
 
 export type RouteAnswer = { status: number; body: Record<string, unknown> };
 
-const AFTER_CREATION = " The investigation was started and is still running; open it to cancel it.";
+const AFTER_CREATION = " The investigation was started and is still running; open it to continue or cancel it.";
+const AFTER_CONTINUE = " The investigation is still running; open it to continue or cancel it.";
 const WAITING =
-  "The day had only just ended, so nothing was read yet. The investigation is running; cancel it and start another a little later.";
+  "The day had only just ended, so nothing was read yet. The investigation is running; continue it a little later, or cancel it.";
 
 function summary(investigation: Investigation) {
   return {
@@ -29,9 +30,7 @@ function summary(investigation: Investigation) {
   };
 }
 
-/** A start's success: the investigation exists, finished, ended or waiting. */
-export function startedAnswer(started: StartedInvestigation): RouteAnswer {
-  const { investigation, outcome } = started;
+function outcomeAnswer(status: number, { investigation, outcome }: StartedInvestigation): RouteAnswer {
   const message =
     outcome === "completed"
       ? "Investigation finished."
@@ -39,7 +38,7 @@ export function startedAnswer(started: StartedInvestigation): RouteAnswer {
         ? WAITING
         : wordsFor(FAILURE_WORDS, investigation.failureCode ?? "", UNKNOWN_FAILURE_WORDS);
   return {
-    status: 201,
+    status,
     body: {
       ...summary(investigation),
       outcome,
@@ -48,6 +47,12 @@ export function startedAnswer(started: StartedInvestigation): RouteAnswer {
     },
   };
 }
+
+/** A start's success: the investigation exists, finished, ended or waiting. */
+export const startedAnswer = (started: StartedInvestigation): RouteAnswer => outcomeAnswer(201, started);
+
+/** A continue's success, in the same words as a start's: nothing is created, so 200. */
+export const continuedAnswer = (continued: StartedInvestigation): RouteAnswer => outcomeAnswer(200, continued);
 
 export function cancelledAnswer(investigation: Investigation): RouteAnswer {
   return {
@@ -61,19 +66,20 @@ export function cancelledAnswer(investigation: Investigation): RouteAnswer {
 }
 
 /**
- * A refusal. When it came after the investigation was created, the answer
- * names it and says it is still running, so the person can open and cancel
- * it; the text stays the capability's.
+ * A refusal. When it came after the investigation was created, or was read
+ * as running by a continue (`continued`), the answer names it and says it is
+ * still running, so the person can open, continue or cancel it; the text
+ * stays the capability's.
  */
 export function failureAnswer(
   failure: OperationsFailure,
-  created: { investigationId: string; microgridId: string } | null = null
+  created: { investigationId: string; microgridId: string; continued?: boolean } | null = null
 ): RouteAnswer {
   const { status, code, message, field, reason } = failure;
   return {
     status,
     body: {
-      error: created ? `${message}${AFTER_CREATION}` : message,
+      error: created ? `${message}${created.continued ? AFTER_CONTINUE : AFTER_CREATION}` : message,
       code,
       ...(field !== undefined ? { field } : {}),
       ...(reason !== undefined ? { reason } : {}),

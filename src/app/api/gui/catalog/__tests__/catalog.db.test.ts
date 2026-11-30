@@ -102,6 +102,7 @@ const ACTION_IDS = [
   "metering.save-connection",
   "metering.save-devices",
   "operations.cancel-investigation",
+  "operations.continue-investigation",
   "operations.start-investigation",
   "org.change-role",
   "org.delete-organization",

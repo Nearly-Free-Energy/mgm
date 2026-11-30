@@ -22,13 +22,12 @@
  * src/lib/gui/host/server/http.ts). The manifest stays off the list: it
  * carries the person's email.
  *
- * `GET /api/gui/catalog` and `GET /api/gui/agent/places` are listed while
- * the release allowlist (src/lib/mgm/released-routes.ts) still leaves them
- * out until the CLI ships (RFC #259 § 7), on purpose: middleware answers the
- * allowlist's 404 before it looks at any token, so the entries open nothing
- * yet. The view and signals routes are released, so an agent client reaches
- * them now, behind the assistant gate. If a route is released without being
- * ready for an assistant, take it off this list first.
+ * All four are released: the view and signals routes first, then the
+ * catalog and the agent listing with the CLI (#300). middleware.test.ts lets
+ * an agent client through on each, and
+ * src/app/api/gui/__tests__/agent-client.test.ts shows the host refusing the
+ * catalog's `entity=` and anyone but an agent client the listing. If a route
+ * stops being ready for an assistant, take it off this list first.
  *
  * agent-routes.test.ts pins this list. Adding a route widens what an
  * assistant can reach on the person's behalf: it needs the same review as a

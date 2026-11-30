@@ -74,6 +74,7 @@ import { INVESTIGATION_EXT_SCHEMA, type RecordExt } from "./investigation-ext";
 import { investigationExt, readableSnapshot, recordExt } from "./investigation-rows";
 import {
   CANCEL_INVESTIGATION_ACTION,
+  CONTINUE_INVESTIGATION_ACTION,
   INVESTIGATIONS_LINK,
   investigationHref,
   investigationsHref,
@@ -325,12 +326,15 @@ export function buildInvestigationModel({
     entity: { kind: OPERATION_ENTITY_KIND, id: inv.id, label: title, href: investigationHref(inv.microgridId, inv.id) },
     links: [back],
     ext: { schema: INVESTIGATION_EXT_SCHEMA, data: investigationExt(evidence.map((record) => record.ext)) },
-    // Only a running investigation can be cancelled; the route refuses an
-    // ended one (409 operation_not_running) and the host shows the action
-    // for the person's role and the plugin's state.
+    // Only a running investigation can be continued or cancelled; the routes
+    // refuse an ended one (409 operation_not_running) and the host shows the
+    // actions for the person's role and the plugin's state.
     actions:
       inv.status === "running"
-        ? [{ action: CANCEL_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } }]
+        ? [
+            { action: CONTINUE_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
+            { action: CANCEL_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
+          ]
         : [],
     body: { sections },
   };

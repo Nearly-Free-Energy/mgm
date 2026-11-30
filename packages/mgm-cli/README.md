@@ -5,13 +5,15 @@
 `places`, `view`, `actions`, `signals`, `search` and `open` (#298), and the
 assistant bridge `mgm mcp` (#301). `mgm do` (#299) builds on them.
 
-**Not released yet.** An installation answers the routes `mgm` needs
-(`/api/auth/discovery`, `/api/auth/logout`, `/api/gui/manifest`,
-`/api/gui/catalog`, `/api/gui/agent/places` and the consent and code pages)
-only from the release that ships the CLI (#300). Until then `mgm login`
-says the installation does not offer sign-in from the terminal, and
-`places`, `actions`, `search` and the bridge's `places` and `catalog` tools
-report the installation's 404 for those routes.
+**The release that carries the archive releases what `mgm` needs.** An
+installation answers the routes `mgm` needs (`/api/auth/discovery`,
+`/api/auth/logout`, `/api/gui/manifest`, `/api/gui/catalog`,
+`/api/gui/agent/places` and the consent and code pages) from the release
+that first carries `mgm-cli-<version>.tgz` (#300) onward. Against an
+installation on an earlier release, `mgm login` says the installation does
+not offer sign-in from the terminal, and `places`, `actions`, `search` and
+the bridge's `places` and `catalog` tools report the installation's 404 for
+those routes.
 
 ## Running it
 
@@ -24,8 +26,31 @@ npm run mgm -- places
 npm run mgm -- logout
 ```
 
-Node.js runs the sources as they are (`src/mgm.ts`); the release archive
-(#300) bundles them. `mgm` has no runtime dependency.
+Node.js runs the sources as they are (`src/mgm.ts`). `mgm` has no runtime
+dependency. `npm run mgm -- --version` prints `0.0.0-dev` in a checkout.
+
+### From a release
+
+Each MGM release from the one that first ships the archive (#300) onward
+carries `mgm-cli-<version>.tgz`, an npm package with the release's version,
+built and attested by the Release workflow. Earlier releases carry none.
+Verify it and install it as `docs/releasing.md` says ("Install the command
+line"):
+
+```bash
+npm install -g ./mgm-cli-v0.0.N.tgz
+mgm --version
+```
+
+The archive holds JavaScript compiled from these sources, because Node.js
+does not strip types from files under `node_modules`. It carries no
+dependency and no native module (`docs/releasing.md`, "The command line's
+archive").
+
+**Upgrade only by installing a later verified archive.** MGM publishes
+`mgm-cli` to no package registry, so `npm update -g` or
+`npm install -g mgm-cli` would look the name up on the npm registry, where it
+may belong to someone else.
 
 Locally, the installation must be set up for clients that are not a browser
 (`docs/setup.md`, "Clients that are not a browser"): the OAuth server on, the
@@ -49,6 +74,7 @@ standard output. Prompts and progress always go to standard error.
 | `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
 | `mgm mcp` | Runs the assistant bridge, a local MCP server for your own assistant | `--url` picks the installation |
+| `mgm --version` | Prints this `mgm`'s version | |
 
 Without `--url`, every command uses the installation `mgm login` last signed
 in to (`login` needs `--url` the first time); `mgm login --agent` does not

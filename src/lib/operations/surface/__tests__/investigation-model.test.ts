@@ -197,12 +197,13 @@ describe("the investigation view's model, from the captured cases", () => {
 });
 
 describe("the investigation view's model, for investigations the cases do not reach", () => {
-  it("shows a running investigation with Cancel, no result and nothing captured", () => {
+  it("shows a running investigation with Continue and Cancel, no result and nothing captured", () => {
     const built = model({ investigation: investigation(), evidence: [], fmt });
     expect(textOf(field(built, "status")?.value)).toBe("Running");
     expect(textOf(field(built, "evidence_note")?.value)).toBe("Nothing has been captured yet.");
     expect(textOf(field(built, "result_note")?.value)).toBe("Not written yet.");
     expect(built.actions).toEqual([
+      { action: "operations.continue-investigation", params: { id: MICROGRID, operationId: OP } },
       { action: "operations.cancel-investigation", params: { id: MICROGRID, operationId: OP } },
     ]);
     expect(built.entity).toMatchObject({ kind: OPERATION_ENTITY_KIND, id: OP });

@@ -14,7 +14,7 @@ import { OPERATIONS_DISABLED_MESSAGE } from "../errors";
 import type { SiteDayResult } from "../site-day-result";
 import type { Investigation } from "../types";
 import { exampleReadSnapshot, exampleRefusedSnapshot } from "./evidence-examples";
-import { CANCEL_INVESTIGATION_ACTION, START_INVESTIGATION_ACTION } from "./names";
+import { CANCEL_INVESTIGATION_ACTION, CONTINUE_INVESTIGATION_ACTION, START_INVESTIGATION_ACTION } from "./names";
 import { evidenceShown, type EvidenceShown } from "./investigation-model";
 
 export const EXAMPLE_ORG = "00000000-0000-4000-8000-0000000000a0";
@@ -139,6 +139,7 @@ export const IDS = { op, ev };
 
 const TITLES: Record<string, string> = {
   [START_INVESTIGATION_ACTION.id]: START_INVESTIGATION_ACTION.title,
+  [CONTINUE_INVESTIGATION_ACTION.id]: CONTINUE_INVESTIGATION_ACTION.title,
   [CANCEL_INVESTIGATION_ACTION.id]: CANCEL_INVESTIGATION_ACTION.title,
 };
 
