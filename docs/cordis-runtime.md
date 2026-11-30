@@ -500,14 +500,21 @@ columns of those tables stay closed. Since `20261130100000` it also runs
 `fn_tenant_home`, with which the agent listing reads a tenant's own units,
 and which answers the role only for a unit whose organization has the
 assistant and the tenant app both on, so a direct database call with the
-token finds no unit where either is off; it reads no row of `tenants`,
-`tenant_devices` or `devices`. A view's loader or a watcher reads under the role only
+token finds no unit where either is off. Since `20261130110000`, for
+`tenant.home`, it also reads the tenant's own meter assignments and the
+devices' ids, edges, types and component ids, under twins of the tenant
+policies and `RESTRICTIVE` policies on `tenants` and `tenant_devices` that
+leave a staff member's assistant no tenant row and no link, and runs
+`fn_tenant_shared_meter_days`; no `tenants` row, no device name and no
+device config. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
-test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
-connection watcher read columns the role is not granted.
-`bearer-session.db.test.ts` sends a real agent token to the catalog, the
-view route and the agent listing.
+test (ADR-008 decisions 7 and 8). Only `tenant.home`'s sets it: its loader
+labels an agent client's meters by component id and type and never selects
+a device's name (`tenant-home-agent.db.test.ts` loads it with an agent
+token). Site-day and the connection watcher read columns the role is not
+granted. `bearer-session.db.test.ts` sends a real agent token to the
+catalog, the view route (`tenant.home` included) and the agent listing.
 
 A view whose `cost` is `vendor` calls an outside system on every load, so
 the host counts a client's loads of one again, per person and client, at a

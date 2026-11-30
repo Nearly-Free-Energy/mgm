@@ -89,3 +89,10 @@
 /src/lib/metering/surface/site-day-ext.ts @tushabe @arindahills @dismasfriday
 /src/lib/metering/surface/connection-signals.ts @tushabe @arindahills @dismasfriday
 /src/lib/metering/surface/connection-signals-model.ts @tushabe @arindahills @dismasfriday
+# The tenant's home (#302): its surface, loader and model, and the
+# repository that decides which device column labels a meter for an agent
+# client (its component id, never its name).
+/src/lib/tenant-app/surface.ts          @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/home.ts     @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/home-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/infrastructure/supabase-repository.ts @tushabe @arindahills @dismasfriday

@@ -212,4 +212,41 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    * runs the watcher with an agent token (ADR-008 decision 7).
    */
   { kind: "watcher", id: "metering.connection" },
+  /*
+   * The tenant's home (#259 D2, #302), on ADR-007's first list with decision
+   * 10's meaning: served only to an agent client signed in as that tenant,
+   * for one of their own units, while the tenant app and the assistant are
+   * both on for the unit's organization (dispatchTenantView in
+   * src/lib/gui/host/server/view.ts), never to a staff member's assistant,
+   * and never by the in-process read interface. What its fields carry
+   * (src/lib/tenant-app/surface/home-model.ts, which CODEOWNERS covers):
+   *
+   * - `unit`, and the title and entity label: the unit label, else the
+   *   tenant's display name, and the entity is the tenant's own id, the
+   *   three things about a tenant decision 6 lets this view carry; both
+   *   come from fn_tenant_home, never a read of `tenants`;
+   * - `microgrid`: the microgrid's name; `today`: the date in its zone;
+   * - `month` and `monthNote`: the unit's own summed kWh so far this month
+   *   and what it leaves out, as the usage views show them;
+   * - `meters`: the unit's primary consumption meters in force today, one
+   *   list under this one key (decided on #302), each labelled by its
+   *   component id and type, never by `devices.name`, which the repository
+   *   does not select for an agent client
+   *   (src/lib/tenant-app/infrastructure/supabase-repository.ts), with its
+   *   role and whether it is also another unit's primary today, never which
+   *   unit.
+   *
+   * No ext and no links. The grants its loader needs under mgm_agent, the
+   * twins of the tenant policies it reads and the RESTRICTIVE policies of
+   * ADR-008 decision 8 are 20261130110000's, and an agent token signed in
+   * as the tenant loads it in
+   * src/app/api/gui/view/__tests__/tenant-home-agent.db.test.ts.
+   */
+  {
+    kind: "view",
+    id: "tenant.home",
+    declares: { keys: ["unit", "microgrid", "today", "month", "monthNote", "meters"], ext: null },
+    links: [],
+    agentClient: true,
+  },
 ];

@@ -259,6 +259,40 @@ describe("the Supabase tenant app repository", () => {
     ]);
   });
 
+  it("reads an agent client's meters by component id and type, never selecting or carrying a device's name (#302)", async () => {
+    const { client, calls } = recordingClient({
+      data: [
+        {
+          device_id: "d1",
+          role: "primary_consumption_meter",
+          effective_from: "2026-11-01",
+          effective_to: null,
+          // Even a row that came back with a name does not carry it on.
+          devices: { id: "d1", name: "Shop 4 meter", openems_component_id: "meter1", device_type: "consumption_meter" },
+        },
+      ],
+      error: null,
+    });
+    const repository = createSupabaseTenantAppRepository(client, { meterLabels: "component" });
+    const expected = {
+      deviceId: "d1",
+      componentId: "meter1",
+      deviceType: "consumption_meter",
+      role: "primary_consumption_meter",
+      effectiveFrom: "2026-11-01",
+      effectiveTo: null,
+    };
+
+    expect(await repository.listMetersInForce(TENANT_ID, "2026-11-19")).toEqual([expected]);
+    expect(await repository.listMeterAssignments(TENANT_ID, "2026-11-01", "2026-12-01")).toEqual([expected]);
+    const selects = calls.filter((call) => call[0] === "select");
+    expect(selects).toEqual([
+      ["select", "device_id, role, effective_from, effective_to, devices!inner(id, openems_component_id, device_type)"],
+      ["select", "device_id, role, effective_from, effective_to, devices!inner(id, openems_component_id, device_type)"],
+    ]);
+    expect(JSON.stringify(selects)).not.toMatch(/\bname\b/);
+  });
+
   it("leaves out a linked device that is not a consumption meter, even if the read returns one", async () => {
     const linked = (deviceId: string, device_type: string) => ({
       device_id: deviceId,
