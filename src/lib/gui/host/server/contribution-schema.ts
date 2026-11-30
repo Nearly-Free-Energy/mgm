@@ -319,7 +319,9 @@ export function withholdMode(schema: z.ZodType, path: string): "null" | "omit" |
  *   (billing-review is a service of the billing plugin, so whatever it shows
  *   is contributed as billing), payments and Pesapal carry bills, tenants
  *   and payment references; the tenant app is about a tenant's own unit;
- *   the operations plugin and the assistant contribute nothing yet;
+ *   the assistant plugin contributes nothing to read. The operations plugin
+ *   is "per view" (ADR-007 decision 9): its investigation view is the one
+ *   entry on the list, and its list view and actions stay refused;
  * - a view whose path names a tenant, a device, a billing or payment
  *   record, a tenant's access to its unit (community management's
  *   `community.tenant-access`, whose label and step name the person's
@@ -361,10 +363,14 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   payments: "refused",
   pesapal: "refused",
   "tenant-app": "refused",
-  // No views or watchers yet. Refused until the pull request that builds
-  // the investigation view decides it (ADR-007 decision 9), so a view
-  // contributed before then cannot be marked by accident.
-  operations: "refused",
+  // "per view" since the pull request that lists the investigation view
+  // (#133 A3-5; ADR-007 decision 9): it serves the stored snapshot and result
+  // and reads nothing live, and carries no bill, payment or tenant. Only a
+  // view on ASSISTANT_READS may be marked, so the plugin's list view
+  // (`operations.investigations`) and any view it contributes later stay
+  // unmarked until their own entry. If a view of this plugin comes to carry a
+  // tenant, a bill or a payment, or to read live, revisit this.
+  operations: "per view",
   // It contributes no views or watchers: it is the switch every agent
   // client's step asks (assistantGate in ./agent.ts), not a source of data.
   assistant: "refused",

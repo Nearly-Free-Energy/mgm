@@ -89,3 +89,17 @@
 /src/lib/metering/surface/site-day-ext.ts @tushabe @arindahills @dismasfriday
 /src/lib/metering/surface/connection-signals.ts @tushabe @arindahills @dismasfriday
 /src/lib/metering/surface/connection-signals-model.ts @tushabe @arindahills @dismasfriday
+# The investigation view's emitters (operations.investigation, ADR-007
+# decision 9): the surface, the loader, the model and its fixed copy, the ext
+# and the rows built into it, and the names its links and hrefs go by. The
+# entry pins keys and ext paths, not the text or the values a loader puts
+# there; the list view and the actions are not on the read list and are not
+# listed here.
+/src/lib/operations/surface.ts          @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-ext.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-rows.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/names.ts    @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/refusals.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/copy.ts             @tushabe @arindahills @dismasfriday

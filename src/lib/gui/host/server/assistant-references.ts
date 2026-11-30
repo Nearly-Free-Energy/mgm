@@ -26,7 +26,7 @@ import "server-only";
  *   a fragment, which can name a record; a page path that names no
  *   contributed view and no catalog page; a page path whose view or catalog
  *   page belongs to a plugin ASSISTANT_READING refuses (billing, payments,
- *   Pesapal, the tenant app, operations), bare or with any parameter, since
+ *   Pesapal, the tenant app), bare or with any parameter, since
  *   nobody reviews such a plugin's pages or their `query` against ADR-007
  *   (its views can never be on ASSISTANT_READS) and its parameters can name
  *   a tenant or a bill (`?tenant_id=`, `?bill=`); a tenant view's path (`scope:
