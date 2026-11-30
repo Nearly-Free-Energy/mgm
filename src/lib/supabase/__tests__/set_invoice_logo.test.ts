@@ -15,6 +15,12 @@
  *   already its logo.
  * - Keeps a settings save that commits while it waits on the row.
  *
+ * trg_communities_invoice_logo_path (same migration), wherever the path is
+ * set: a changed branding.logo_storage_path is null, blank or one file in
+ * the community's own folder, by a manager's direct update through the
+ * database API, the service role, or an insert (22023 otherwise); a stored
+ * value that does not change is taken as it is.
+ *
  * Self-fixturing. Requires a running local Supabase (same harness as
  * rls.test.ts). Opt-out: SKIP_RLS_TESTS=1.
  */
@@ -149,7 +155,7 @@ describe.skipIf(shouldSkip())("fn_set_invoice_logo", () => {
   });
 
   it("refuses a community the caller cannot reach, and writes nothing", async () => {
-    const config = { branding: { logo_storage_path: OLD_LOGO } };
+    const config = { branding: { logo_storage_path: `${OTHER_COMMUNITY}/${"0".repeat(64)}.png` } };
     await setConfig(OTHER_COMMUNITY, config);
     // A path in that community's own folder, so the function's path check
     // passes and its access check is what refuses.
@@ -257,5 +263,115 @@ describe.skipIf(shouldSkip())("fn_set_invoice_logo", () => {
       ...saved,
       branding: { ...saved.branding, logo_storage_path: NEW_LOGO },
     });
+  });
+});
+
+describe.skipIf(shouldSkip())("trg_communities_invoice_logo_path", () => {
+  const NEW_COMMUNITY = "e3110000-0000-4000-8001-000000000003";
+  const FOREIGN = `${OTHER_COMMUNITY}/${"4".repeat(64)}.png`;
+
+  beforeAll(async () => {
+    await assertEnvironmentReady();
+    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL, OUTSIDER_EMAIL] });
+    const svc = await serviceClient();
+    for (const [table, rows] of [
+      ["organizations", [{ id: ORG, name: "Set Logo Org" }, { id: OTHER_ORG, name: "Set Logo Other Org" }]],
+      [
+        "communities",
+        [
+          { id: COMMUNITY, org_id: ORG, name: "Set Logo Community" },
+          { id: OTHER_COMMUNITY, org_id: OTHER_ORG, name: "Set Logo Other Community" },
+        ],
+      ],
+    ] as const) {
+      const { error } = await svc.from(table).insert([...rows]);
+      if (error) throw new Error(`[set_invoice_logo trigger] ${table}: ${error.message}`);
+    }
+    manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: ORG });
+  });
+
+  afterAll(async () => {
+    if (shouldSkip()) return;
+    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: [EMAIL, OUTSIDER_EMAIL] });
+  });
+
+  const update = (client: TestUser["client"], config: unknown) =>
+    client.from("communities").update({ invoice_config: config }).eq("id", COMMUNITY).select("id");
+
+  it.each([
+    ["another community's folder", FOREIGN],
+    ["no folder", `${"4".repeat(64)}.png`],
+    ["a leading slash", `/${COMMUNITY}/logo.png`],
+    ["a folder below the community's", `${COMMUNITY}/x/logo.png`],
+    ["a climb out of the folder", `${COMMUNITY}/../${OTHER_COMMUNITY}/logo.png`],
+    ["the folder's parent", `${COMMUNITY}/..`],
+    ["the folder itself", `${COMMUNITY}/`],
+    ["a backslash", `${COMMUNITY}/x\\logo.png`],
+    ["a folder that only starts with the id", `${COMMUNITY}0/logo.png`],
+    ["a number", 5],
+    ["an object", { path: `${COMMUNITY}/logo.png` }],
+  ])("refuses a manager's direct update to %s, and writes nothing", async (_name, path) => {
+    const config = { branding: { logo_storage_path: OLD_LOGO } };
+    await setConfig(COMMUNITY, config);
+    const { error } = await update(manager.client, { branding: { logo_storage_path: path } });
+    expect(error?.code, JSON.stringify(error)).toBe("22023");
+    expect(await storedConfig(COMMUNITY)).toEqual(config);
+  });
+
+  it.each([
+    ["the upload's name", { branding: { logo_storage_path: NEW_LOGO } }],
+    ["an earlier upload's name", { branding: { logo_storage_path: `${COMMUNITY}/1762500000000-0f8e7d6c-5b4a-4c3d-9e2f-1a0b9c8d7e6f.svg` } }],
+    ["no logo", { branding: { logo_storage_path: null } }],
+    ["a blank path", { branding: { logo_storage_path: " " } }],
+    ["no branding", { tax: { show_section: true } }],
+    ["branding that is not an object", { branding: "x" }],
+  ])("takes a manager's direct update to %s", async (_name, config) => {
+    await setConfig(COMMUNITY, { branding: { logo_storage_path: OLD_LOGO } });
+    const { data, error } = await update(manager.client, config);
+    expect(error).toBeNull();
+    expect(data).toHaveLength(1);
+    expect(await storedConfig(COMMUNITY)).toEqual(config);
+  });
+
+  it("refuses the service role a path in another community's folder", async () => {
+    const config = { branding: { logo_storage_path: OLD_LOGO } };
+    await setConfig(COMMUNITY, config);
+    const { error } = await update(await serviceClient(), { branding: { logo_storage_path: FOREIGN } });
+    expect(error?.code, JSON.stringify(error)).toBe("22023");
+    expect(await storedConfig(COMMUNITY)).toEqual(config);
+  });
+
+  it("refuses an insert whose logo path is in another community's folder", async () => {
+    const svc = await serviceClient();
+    const { error } = await svc.from("communities").insert({
+      id: NEW_COMMUNITY,
+      org_id: ORG,
+      name: "Set Logo New Community",
+      invoice_config: { branding: { logo_storage_path: FOREIGN } },
+    });
+    expect(error?.code, JSON.stringify(error)).toBe("22023");
+    const { data } = await svc.from("communities").select("id").eq("id", NEW_COMMUNITY);
+    expect(data).toEqual([]);
+  });
+
+  it("takes an update that leaves a stored path as it is, whatever it names", async () => {
+    // A value stored before the trigger existed, planted with the trigger
+    // off in the owner's own transaction.
+    const planted = runAsDatabaseOwner(
+      [
+        "DO $t$",
+        "BEGIN",
+        "  ALTER TABLE public.communities DISABLE TRIGGER trg_communities_invoice_logo_path;",
+        `  UPDATE public.communities SET invoice_config = '${JSON.stringify({ branding: { logo_storage_path: FOREIGN } })}'::jsonb WHERE id = '${COMMUNITY}';`,
+        "  ALTER TABLE public.communities ENABLE TRIGGER trg_communities_invoice_logo_path;",
+        "END",
+        "$t$",
+      ].join("\n"),
+    );
+    expect(planted.ok, planted.output).toBe(true);
+    const config = { branding: { logo_storage_path: FOREIGN, tagline: "Kept" }, tax: { show_section: true } };
+    const { error } = await update(manager.client, config);
+    expect(error).toBeNull();
+    expect(await storedConfig(COMMUNITY)).toEqual(config);
   });
 });

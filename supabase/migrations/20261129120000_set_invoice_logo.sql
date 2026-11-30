@@ -40,9 +40,11 @@
 -- exactly as it did for the route's own UPDATE, and so does the
 -- community-management trigger (trg_mgm_require_community_plugin_enabled_
 -- communities, 42501 while that plugin is off), which fires only when the
--- function writes. No other trigger on communities fires on UPDATE (the
--- retention trigger is BEFORE DELETE). If communities gains a trigger or
--- policy that treats an UPDATE of invoice_config differently, revisit this.
+-- function writes, and so does trg_communities_invoice_logo_path (below),
+-- which the pattern above always satisfies. No other trigger on communities
+-- fires on UPDATE (the retention trigger is BEFORE DELETE). If communities
+-- gains a trigger or policy that treats an UPDATE of invoice_config
+-- differently, revisit this.
 --
 -- The grants follow the SECURITY DEFINER convention although it is an
 -- invoker function: nothing gains from anon running it, and revoking from
@@ -114,3 +116,78 @@ GRANT EXECUTE ON FUNCTION public.fn_set_invoice_logo(UUID, TEXT) TO authenticate
 UPDATE storage.buckets
 SET allowed_mime_types = ARRAY['image/png', 'image/jpeg']::text[]
 WHERE id = 'invoice-logos';
+
+-- trg_communities_invoice_logo_path holds branding.logo_storage_path to the
+-- community's own folder of the invoice-logos bucket wherever it is set:
+-- this function, PATCH /api/communities/[id]/invoice-config (which writes
+-- the whole invoice_config), a direct update through the database API, and
+-- an insert. A value that changes must be null, absent, blank (no logo), or
+-- a string '<community id>/<file>' naming one file directly in that folder
+-- (not '.' or '..', with no '/' or '\'); anything else raises 22023. That
+-- is the rule the readers apply before they read a logo with the service
+-- role (logoInCommunity, src/lib/billing/invoice-logo.ts); change the two
+-- together. It is looser than fn_set_invoice_logo's pattern so that logos
+-- stored under the upload route's earlier names, '<community id>/<time>-
+-- <uuid>.<ext>', stay valid.
+--
+-- A value that does not change is not checked, so a settings save that
+-- sends back the stored path, and every row stored before this migration,
+-- passes as it is. The trigger also fires on a change of id, since that
+-- moves the folder the path must name.
+--
+-- It applies to every role, the service role included. It does not decide
+-- who may write the column (row-level security does); it keeps what any
+-- writer stores to the shape the readers expect, and MGM's own service-role
+-- writers (the browser smoke's fixture, e2e/fixtures.ts) already store paths
+-- in the community's folder. The replica-mode restore load fires no trigger.
+
+CREATE OR REPLACE FUNCTION public.fn_communities_guard_invoice_logo_path()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_new JSONB;
+  v_old JSONB;
+  v_path TEXT;
+  v_file TEXT;
+BEGIN
+  v_new := CASE WHEN jsonb_typeof(NEW.invoice_config -> 'branding') = 'object'
+    THEN NEW.invoice_config -> 'branding' -> 'logo_storage_path' END;
+  IF TG_OP = 'UPDATE' AND NEW.id = OLD.id THEN
+    v_old := CASE WHEN jsonb_typeof(OLD.invoice_config -> 'branding') = 'object'
+      THEN OLD.invoice_config -> 'branding' -> 'logo_storage_path' END;
+    IF v_new IS NOT DISTINCT FROM v_old THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+
+  IF v_new IS NULL OR jsonb_typeof(v_new) = 'null' THEN
+    RETURN NEW;
+  END IF;
+  IF jsonb_typeof(v_new) = 'string' THEN
+    v_path := v_new #>> '{}';
+    IF btrim(v_path) = '' THEN
+      RETURN NEW;
+    END IF;
+    IF starts_with(v_path, NEW.id::text || '/') THEN
+      v_file := substr(v_path, length(NEW.id::text) + 2);
+      IF v_file <> '' AND v_file NOT IN ('.', '..') AND v_file !~ '[/\\]' THEN
+        RETURN NEW;
+      END IF;
+    END IF;
+  END IF;
+
+  RAISE EXCEPTION 'the invoice logo path must name a file in the community''s own folder'
+    USING ERRCODE = '22023';
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.fn_communities_guard_invoice_logo_path() FROM PUBLIC, anon, authenticated, service_role;
+
+DROP TRIGGER IF EXISTS trg_communities_invoice_logo_path ON public.communities;
+CREATE TRIGGER trg_communities_invoice_logo_path
+  BEFORE INSERT OR UPDATE OF invoice_config, id ON public.communities
+  FOR EACH ROW
+  EXECUTE FUNCTION public.fn_communities_guard_invoice_logo_path();

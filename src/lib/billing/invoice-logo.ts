@@ -11,7 +11,7 @@
  * if either changes, change this with it, and fn_set_invoice_logo's path
  * pattern for a new type.
  *
- * Client-safe: a type import, constants and a pure function.
+ * Client-safe: a type import, constants and pure functions.
  */
 import type { FileInput } from "@/lib/gui/contract";
 
@@ -53,3 +53,23 @@ export const INVOICE_LOGO_FILE: FileInput = {
   accept: [...INVOICE_LOGO_TYPES],
   maxBytes: 2 * 1024 * 1024,
 };
+
+/**
+ * Whether a stored logo path names a file in the community's own folder of
+ * the invoice-logos bucket: `{communityId}/{file}`, one file name with no
+ * folder of its own. Every reader that reads a logo with the service role
+ * (the invoice PDF, the invoice preview, the settings page's thumbnail, the
+ * payment callback page) reads only a path this accepts, and
+ * trg_communities_invoice_logo_path (migration 20261129120000) refuses to
+ * store any other non-blank path. The upload route stores every logo this
+ * way, under fn_set_invoice_logo's stricter pattern; earlier uploads were
+ * named `{communityId}/{time}-{uuid}.{ext}`, which this accepts too. If the
+ * route ever stores logos elsewhere, change this and the trigger with it,
+ * or invoices show no logo.
+ */
+export function logoInCommunity(path: string, communityId: string): boolean {
+  const prefix = `${communityId}/`;
+  if (!communityId || !path.startsWith(prefix)) return false;
+  const file = path.slice(prefix.length);
+  return file !== "" && file !== "." && file !== ".." && !/[/\\]/.test(file);
+}

@@ -52,6 +52,7 @@ import {
 import { composePayments } from "@/lib/payments/compose";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { logoInCommunity } from "@/lib/billing/invoice-logo";
 import { scrubSecretValues } from "@/lib/logging/scrub-secrets";
 
 import { formatInvoiceNumber } from "@/lib/invoices/invoice-number";
@@ -644,14 +645,16 @@ async function readEnteredByUserName(
 
 /**
  * Step 9: start the service-role download of the community's invoice logo,
- * or resolve null when no logo is configured. The caller handles the
- * download error, or a throw, by rendering without a logo.
+ * or resolve null when no logo is configured or the stored path does not
+ * name a file in the community's own folder (logoInCommunity). The caller
+ * handles the download error, or a throw, by rendering without a logo.
  */
 async function downloadInvoiceLogo(community: Record<string, unknown>) {
   const invoiceConfigRaw = community.invoice_config as Record<string, unknown> | null;
   const branding = (invoiceConfigRaw?.branding ?? {}) as Record<string, unknown>;
-  const logoPath = branding.logo_storage_path as string | null;
-  if (!logoPath || logoPath.trim().length === 0) return null;
+  const logoPath = branding.logo_storage_path;
+  if (typeof logoPath !== "string" || logoPath.trim().length === 0) return null;
+  if (!logoInCommunity(logoPath, String(community.id ?? ""))) return null;
   const svc = createServiceClient();
   return svc.storage.from("invoice-logos").download(logoPath);
 }

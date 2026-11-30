@@ -5,6 +5,7 @@ import { gateRoute } from "@/lib/runtime/gate";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { SaveInvoiceSettingsBody } from "@/lib/billing/schemas";
 import { parseJsonBody } from "@/lib/validation/parse-body";
+import { logoInCommunity } from "@/lib/billing/invoice-logo";
 
 /**
  * PATCH /api/communities/[id]/invoice-config — Save invoice settings (#204 / PDF2).
@@ -38,6 +39,8 @@ import { parseJsonBody } from "@/lib/validation/parse-body";
  *   3. Row read via user-bound client → NULL → 404 (don't leak existence).
  *   4. `currentUserCanAccessOrg(community.org_id)` → false → 403.
  *   5. Billing plugin gate.
+ *   5a. A changed logo path outside the community's own folder → 400
+ *       { error, field: "invoice_config", code: "invalid_body" }.
  *   6. UPDATE both columns. On success: revalidatePath + 200 { status: "success" }.
  */
 
@@ -112,6 +115,28 @@ export async function PATCH(
   });
   if (billingGate) return billingGate;
 
+  // (5a) The logo path, when it changes, names a file in this community's
+  // own folder of the invoice-logos bucket (logoInCommunity), the rule
+  // trg_communities_invoice_logo_path (migration 20261129120000) holds the
+  // column to; answered here as a 400 rather than the trigger's error. A
+  // stored path sent back unchanged is taken as it is, as the trigger takes it.
+  const logoPath = invoiceConfig.branding?.logo_storage_path;
+  if (
+    typeof logoPath === "string" &&
+    logoPath.trim() !== "" &&
+    logoPath !== storedLogoPath(community.invoice_config) &&
+    !logoInCommunity(logoPath, community.id)
+  ) {
+    return NextResponse.json(
+      {
+        error: "The invoice logo must be one uploaded for this community.",
+        field: "invoice_config",
+        code: "invalid_body",
+      },
+      { status: 400 },
+    );
+  }
+
   // (6) UPDATE.
   const { error: updateErr } = await supabase
     .from("communities")
@@ -144,4 +169,12 @@ export async function PATCH(
   revalidatePath(`/communities/${communityId}`, "layout");
 
   return NextResponse.json({ status: "success" }, { status: 200 });
+}
+
+/** The logo path a stored invoice_config names, or undefined. */
+function storedLogoPath(config: unknown): unknown {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return undefined;
+  const branding = (config as Record<string, unknown>).branding;
+  if (!branding || typeof branding !== "object" || Array.isArray(branding)) return undefined;
+  return (branding as Record<string, unknown>).logo_storage_path;
 }
