@@ -363,6 +363,21 @@ cookie counts as signed out. Every `/api` refusal middleware makes is
 (`code: "unauthenticated"`); only the release allowlist's `404` stays plain
 text.
 
+A request without a bearer token that writes under `/api` (`POST`, `PUT`,
+`PATCH` or `DELETE`) is taken from MGM's own pages only (#374): middleware
+accepts it when the browser sends `Sec-Fetch-Site: same-origin` or `none`,
+or, without `Sec-Fetch-Site`, no `Origin` or the request's own or
+`MGM_APP_URL`'s, and answers any other `403 cross_site_request` before the
+route runs, signed in or not (`ownPagesOnlyRefusal` in
+`src/lib/security/cross-site.ts`). A bearer request is decided above and
+is not held to it. The routes a server calls with an authentication of
+its own, the Pesapal IPN and the payments worker, are listed with their
+reasons in `OWN_PAGES_EXEMPT_WRITES` there; a new webhook or worker route
+goes there too. `cross-site-writes.test.ts`
+(`src/lib/security/__tests__`) fails for a write handler under
+`src/app/api` that is neither held to the check nor listed, and the
+OpenAPI document names the code at `403` on every write it describes.
+
 On the route side, `createClient` (`@/lib/supabase/server`) asks
 `bearerClientFor` (`src/lib/runtime/request-session.ts`) first. With the
 mark, it builds a client that sends the token as its global `Authorization`
