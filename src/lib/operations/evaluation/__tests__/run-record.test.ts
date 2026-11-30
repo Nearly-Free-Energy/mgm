@@ -90,10 +90,42 @@ describe("the run record", () => {
     expect(refused({ ...deterministic, minutes: 1 })).toBe(true);
     expect(refused({ ...deterministic, model: "model-a", configVersion: "harness-1" })).toBe(true);
     expect(refused({ ...deterministic, unsupportedClaims: 1 })).toBe(true);
+    // The deterministic arm costs nothing and calls no tool: an agent's figures attributed to it are refused, each alone.
+    for (const patch of [{ toolCalls: 3 }, { costMicroUsd: 50_000 }, { tokensIn: 10 }, { tokensOut: 10 }]) {
+      expect(refused({ ...deterministic, ...patch }), JSON.stringify(patch)).toBe(true);
+    }
+    expect(refused({ ...deterministic, toolCalls: 0 })).toBe(true);
+    // Its latency is the one machine figure it keeps.
+    expect(refused({ ...deterministic, latencyMs: 3 })).toBe(false);
     expect(refused({ ...base, model: null, configVersion: null })).toBe(true);
     expect(refused({ ...base, costMicroUsd: null })).toBe(true);
     expect(refused({ ...base, minutes: 3 })).toBe(true);
     expect(refused({ ...base, configVersion: null })).toBe(true);
+  });
+
+  it("holds the seed to the fixture's own shape, and names the residual a token cannot close", () => {
+    expect(refused({ ...base, seed: "mgm-fixture-site-v1" })).toBe(false);
+    for (const seed of ["the-grid-was-cut-at-dusk", "mgm-fixture-v1", "mgm-fixture-site", "mgm-fixture-Site-v1", "model-a"]) {
+      expect(refused({ ...base, seed }), seed).toBe(true);
+    }
+    // A model id and a configuration version are identifier tokens, not a closed list: a short hyphenated
+    // phrase passes the shape, and only the runner writing them from its own configuration keeps words out.
+    // This pins that residual so the header's claim stays what it says, and so a change to it is noticed.
+    expect(refused({ ...base, model: "the-grid-was-cut-at-dusk" })).toBe(false);
+    expect(refused({ ...base, configVersion: "the-grid-was-cut-1" })).toBe(false);
+    // What the shape does refuse: spaces, upper case, a long string, more than five segments, a configuration with no digit.
+    for (const patch of [
+      { model: "the grid was cut" },
+      { model: "Model-A" },
+      { model: "m".repeat(65) },
+      { configVersion: "a-b-c-d-e-f-1" },
+      { configVersion: "harness" },
+      { configVersion: "harness 1" },
+    ]) {
+      expect(refused({ ...base, ...patch }), JSON.stringify(patch)).toBe(true);
+    }
+    // Provider-prefixed and versioned model ids are real.
+    expect(refused({ ...base, model: "provider/model-5:2" })).toBe(false);
   });
 
   it("reports a path and a code, never a value", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { siteDayResultSchema } from "../../site-day-result";
+import { z } from "zod";
+import { RESULT_CITATION_RE, siteDayResultSchema } from "../../site-day-result";
 import { claimsOfResult, countUnsupportedClaims, unsupportedClaimsOfResult } from "../unsupported-claims";
 
 const result = siteDayResultSchema.parse({
@@ -21,6 +22,28 @@ describe("the unsupported-claim counter", () => {
   it("is 0 for a site-day-result/1 document, which holds no claim", () => {
     expect(claimsOfResult(result)).toEqual([]);
     expect(unsupportedClaimsOfResult(result)).toBe(0);
+  });
+
+  it("walks the result schema: every string in it is a closed list, a constant or the citation pattern, and every object is closed", () => {
+    // The structural claim of unsupported-claims.ts, proven over the schema itself rather than asserted in a
+    // comment: a string with no enum, const or pattern (free text), or an object that takes extra keys, fails here.
+    const schema = z.toJSONSchema(siteDayResultSchema) as unknown;
+    const strings: string[] = [];
+    const open: string[] = [];
+    const walk = (node: unknown, at: string): void => {
+      if (Array.isArray(node)) return node.forEach((item, i) => walk(item, `${at}[${i}]`));
+      if (typeof node !== "object" || node === null) return;
+      const n = node as Record<string, unknown>;
+      if (n.type === "string") strings.push(n.enum || n.const !== undefined ? `${at} closed` : n.pattern === RESULT_CITATION_RE.source ? `${at} citation` : `${at} FREE`);
+      if (n.type === "object" && n.additionalProperties !== false) open.push(at);
+      for (const [key, child] of Object.entries(n)) walk(child, `${at}/${key}`);
+    };
+    walk(schema, "");
+    expect(strings.length).toBeGreaterThan(0);
+    expect(strings.filter((s) => s.endsWith("FREE")), "a free-text string leaf").toEqual([]);
+    expect(open, "an object that takes extra keys").toEqual([]);
+    // The only pattern is the citation shape (an evidence id and a pointer): `strings` calls nothing else a pattern.
+    expect(strings.some((s) => s.endsWith("citation"))).toBe(true);
   });
 
   it("stays true only while the result schema takes no free text: every string in it is a closed code or a citation", () => {

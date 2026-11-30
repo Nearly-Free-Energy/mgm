@@ -4,10 +4,16 @@
  * reproduced from the record alone.
  *
  * Closed vocabulary only. Every string is a code from a closed list or a
- * token of a fixed shape (a commit hash, a model id, a version label), and
- * every other field is a bounded integer: no prompt, no model text, no
- * operator note, no credential and no free text of any kind can be stored in
- * it, and a key it does not name is refused. A narrative, if A3 gets one, is a
+ * short identifier token of a fixed shape (a commit hash, the fixture seed, a
+ * model id, a version label), and every other field is a bounded integer: no
+ * prompt, no model text and no operator note has a field to be stored in, and
+ * a key the schema does not name is refused. The three tokens are identifiers,
+ * not prose: a regular expression cannot tell a version label from a short
+ * hyphenated phrase, so `model` and `configVersion` would accept one, and
+ * what keeps words out of them is that the runner writes them from its own
+ * configuration, never from a model's output or a person's note (the test
+ * pins this residual). If a person or a model can ever fill either, they need
+ * a closed list. A narrative, if A3 gets one, is a
  * separate record (A3-15), not a field here. If a field is ever added that
  * holds a person's or a model's own words, this is a new schema name, since
  * the public run records are what the evidence packet publishes.
@@ -56,8 +62,16 @@ export const STOP_REASONS = [
 ] as const;
 export type StopReason = (typeof STOP_REASONS)[number];
 
-/** A model id or a configuration version: lower-case letters, digits and `._-`, at most 64, no spaces. */
-const TOKEN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/**
+ * A model id: lower-case letters, digits and `._:/-`, at most 64, no spaces
+ * (provider-prefixed and versioned ids contain `/` and `:`). A configuration version: at most
+ * five segments of lower-case letters and digits joined by `.`, `_` or `-`,
+ * with a digit in it. Neither is a closed list; see the header.
+ */
+const MODEL_ID = /^[a-z0-9][a-z0-9._:/-]{0,63}$/;
+const CONFIG_VERSION = /^(?=.*[0-9])[a-z0-9]+(?:[._-][a-z0-9]+){0,4}$/;
+/** The fixture seed: `SITE_FIXTURE_SEED`'s shape, `mgm-fixture-<name>-v<n>`. */
+const FIXTURE_SEED = /^mgm-fixture-[a-z0-9]+(?:-[a-z0-9]+)*-v[0-9]{1,3}$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 
 const count = (max: number) => z.number().int().min(0).max(max);
@@ -76,14 +90,14 @@ export const runRecordSchema = z
     /**
      * The fixture seed the case was rebuilt with: `SITE_FIXTURE_SEED`, a
      * string token (`mgm-fixture-site-v1`), not a number. If the generator's
-     * seed ever stops fitting this token shape, this is a new schema name. A
+     * seed ever stops fitting FIXTURE_SEED's shape, this is a new schema name. A
      * model's own sampling seed, if one is recorded, is a separate field.
      */
-    seed: z.string().regex(TOKEN),
+    seed: z.string().regex(FIXTURE_SEED),
     /** Null for an arm with no model. */
-    model: z.string().regex(TOKEN).nullable(),
+    model: z.string().regex(MODEL_ID).max(64).nullable(),
     /** Version of the harness configuration (procedure text, tool list, budgets); null for an arm with none. */
-    configVersion: z.string().regex(TOKEN).nullable(),
+    configVersion: z.string().regex(CONFIG_VERSION).max(64).nullable(),
     /** The answer, as `site-day-result/1` says it. Null when the run ended without a result. */
     outcome: z.enum(RESULT_OUTCOMES).nullable(),
     role: z.enum(RESULT_ESCALATE_TO).nullable(),
@@ -140,6 +154,10 @@ export const runRecordSchema = z
 
     if (record.arm === "deterministic") {
       if (record.model !== null) problem("model", "the deterministic arm has no model");
+      // It costs nothing and calls no tool, so a cost, a token count or a tool-call count here is a runner attributing the agent's to it.
+      for (const name of ["toolCalls", "costMicroUsd", "tokensIn", "tokensOut"] as const) {
+        if (machine[name] !== null) problem(name, "the deterministic arm has no tool calls, cost or tokens");
+      }
       if (record.unsupportedClaims !== 0) problem("unsupportedClaims", "a /1 result has no free text to make a claim in");
     }
 
