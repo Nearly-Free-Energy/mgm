@@ -621,8 +621,10 @@ function pathParameters(pattern: string, actions: readonly RegisteredAction[]): 
  * route that takes the action while the plugin is off and asks no gate.
  * Every action route that takes JSON parses its body with parseJsonBody
  * (gui-surface.test.ts, check 2), so it answers invalid_body; a route that
- * takes a file reads its form data instead, and its own refusals are not
- * listed. If either check stops holding, revisit the codes listed here;
+ * takes a file reads its form data instead and answers invalid_body, at the
+ * file's field, for a file it refuses (the same check holds its route file
+ * to writing the code). If either check stops holding, revisit the codes
+ * listed here;
  * openapi.test.ts also holds the gate's codes to UNGATED_WRITES.
  */
 function actionOperation(method: string, pattern: string, group: readonly RegisteredAction[], gated: GateList): [string, JsonObject] {
@@ -635,7 +637,7 @@ function actionOperation(method: string, pattern: string, group: readonly Regist
   const again = [...new Set(actions.flatMap(({ def }) => def.prepareAgainOn ?? []))].sort(byText);
   const multipart = fileBody(pattern, actions);
   const coded: Coded[] = [
-    ...(multipart ? [] : [BODY_REFUSAL]),
+    BODY_REFUSAL,
     ...(gates ? [gateCoded(plugin, "disabled"), gateCoded(plugin, "unavailable")] : []),
     ...again.map((code) => ({ code, status: PREPARE_AGAIN.status, meaning: PREPARE_AGAIN.meaning })),
   ];

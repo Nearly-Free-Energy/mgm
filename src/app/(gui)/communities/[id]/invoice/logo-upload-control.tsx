@@ -8,7 +8,8 @@
  * triggered by clicking (or pressing Enter/Space on) the dropzone.
  *
  * Client-side validation (defense-in-depth — the server also re-validates):
- *   - MIME: image/png, image/jpeg, image/svg+xml.
+ *   - MIME: INVOICE_LOGO_TYPES (PNG, JPEG); the route reads the type from
+ *     the bytes and stays the authority.
  *   - Size: ≤ 2 MB (the bucket caps at 2 MiB; client + server + bucket
  *     limits are equal — defense-in-depth).
  *
@@ -29,15 +30,12 @@
 import * as React from "react";
 import { Banner } from "@/components/ui/banner";
 import { cn } from "@/lib/utils";
+import { INVOICE_LOGO_FILE, INVOICE_LOGO_TYPES } from "@/lib/billing/invoice-logo";
 
-const ACCEPTED_MIME = "image/png,image/jpeg,image/svg+xml";
-const ALLOWED_MIME_SET = new Set<string>([
-  "image/png",
-  "image/jpeg",
-  "image/svg+xml",
-]);
+const ACCEPTED_MIME = INVOICE_LOGO_TYPES.join(",");
+const ALLOWED_MIME_SET = new Set<string>(INVOICE_LOGO_TYPES);
 
-const CLIENT_MAX_BYTES = 2 * 1024 * 1024; // 2 MB.
+const CLIENT_MAX_BYTES = INVOICE_LOGO_FILE.maxBytes; // 2 MB.
 
 export type LogoUploadResult = {
   logo_storage_path: string;
@@ -92,7 +90,7 @@ export function LogoUploadControl({
   function handleSelect(file: File) {
     setError(null);
     if (!ALLOWED_MIME_SET.has(file.type)) {
-      setError("Unsupported file type. Use PNG, JPG, or SVG.");
+      setError("Unsupported file type. Use PNG or JPG.");
       return;
     }
     if (file.size > CLIENT_MAX_BYTES) {
@@ -217,7 +215,7 @@ export function LogoUploadControl({
           />
         ) : (
           <p className="text-xs text-muted-foreground">
-            Drag a logo here or click to browse (PNG, JPG, SVG, up to 2 MB)
+            Drag a logo here or click to browse (PNG or JPG, up to 2 MB)
           </p>
         )}
         {(draftPreviewUrl || persistedThumbnailSrc) && (

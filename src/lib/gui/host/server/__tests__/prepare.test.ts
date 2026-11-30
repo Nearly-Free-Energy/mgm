@@ -148,7 +148,7 @@ describe("prepareAction", () => {
   });
 
   it("serves an action's file in its spec, for the kit's form and invoke to check", async () => {
-    const file = { field: "file", label: "Logo image", accept: ["image/png", "image/svg+xml"], maxBytes: 2 * 1024 * 1024 };
+    const file = { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 };
     use(action({ input: z.strictObject({}), method: "POST", bind: { path: { id: "microgrid" } }, confirm: "none", file }));
     const out = await prepare({ action: "metering.backend", params: { id: MG } });
     expect(out).toMatchObject({ ok: true, value: { method: "POST", bound: {}, spec: { input: { type: "object", properties: {} }, file } } });

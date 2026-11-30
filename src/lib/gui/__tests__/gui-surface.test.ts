@@ -9,7 +9,9 @@
  * schemas module, and S is the action's `input` itself, or a discriminated
  * union with it as one option, or, for an action that takes a file
  * (ADR-006 decision 12), the handler reads request.formData() and gets the
- * declared field by its literal name, and parses no JSON body; 3. the route is gated
+ * declared field by its literal name, parses no JSON body, and its route
+ * file writes "invalid_body" (its refusal of the file, which the OpenAPI
+ * document lists as the route's); 3. the route is gated
  * or composes, or carries a PaymentExemption, and an action declaring
  * `whilePluginOff` is one WHILE_OFF_ACTIONS pins to its own
  * `METHOD /api/route`, on a route its Payments or Pesapal plugin owns, which
@@ -264,6 +266,7 @@ function actionProblems(plugin: MgmPluginName, a: ActionDef, facts: Facts): Prob
     if (!/\.formData\(\)/.test(handler)) problems.push("takes a file but does not read request.formData()");
     if (!handler.includes(`.get("${a.file.field}")`)) problems.push(`takes a file but does not get "${a.file.field}" from its form data`);
     if (parsedSchemas(text, handler).schemas.length > 0) problems.push(`takes a file but parses a JSON body with ${PARSE_BODY.name}`);
+    if (!text.includes('"invalid_body"')) problems.push('takes a file but never refuses it with "invalid_body"');
   } else {
     const parsed = parsedSchemas(text, handler);
     problems.push(...parsed.problems);
@@ -872,10 +875,11 @@ describe("the GUI surface guard", () => {
         schemas: () => undefined,
         released: () => true,
       }).map((p) => p.replace(/^.*?\): /, ""));
-    const READ = 'const form = await request.formData(); form.get("file");';
+    const READ = 'const form = await request.formData(); form.get("file"); refuse("invalid_body");';
     expect(check(READ)).toEqual([]);
-    expect(check('await request.json(); form.get("file");')).toEqual(["takes a file but does not read request.formData()"]);
-    expect(check('const form = await request.formData(); form.get("logo");')).toEqual(['takes a file but does not get "file" from its form data']);
+    expect(check('await request.json(); form.get("file"); refuse("invalid_body");')).toEqual(["takes a file but does not read request.formData()"]);
+    expect(check('const form = await request.formData(); form.get("logo"); refuse("invalid_body");')).toEqual(['takes a file but does not get "file" from its form data']);
+    expect(check('const form = await request.formData(); form.get("file");')).toEqual(['takes a file but never refuses it with "invalid_body"']);
     expect(check(`${READ} await parseJsonBody(request, Body);`, 'import { parseJsonBody } from "@/lib/validation/parse-body";\nimport { Body } from "@/lib/billing/schemas";\n'))
       .toEqual(["takes a file but parses a JSON body with parseJsonBody"]);
   });

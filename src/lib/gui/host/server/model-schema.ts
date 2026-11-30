@@ -165,7 +165,7 @@ export const actionLinkSchema = z.strictObject({
  * revisit.
  */
 export const MAX_FILE_INPUT_BYTES = 4 * 1024 * 1024;
-/** A media type as an action's file declares one: "image/png", "image/svg+xml". */
+/** A media type as an action's file declares one: "image/png", "image/jpeg". */
 const MEDIA_TYPE_RE = /^[a-z]+\/[a-z0-9][a-z0-9.+-]*$/;
 
 /** The one file an action's route takes (FileInput in ../../contract.ts). */

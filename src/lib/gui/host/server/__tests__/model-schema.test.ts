@@ -469,7 +469,7 @@ describe("shell shapes", () => {
 });
 
 describe("an action's file", () => {
-  const file: FileInput = { field: "file", label: "Logo image", accept: ["image/png", "image/svg+xml"], maxBytes: 2 * 1024 * 1024 };
+  const file: FileInput = { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 };
   const spec = { type: "spec", id: "billing.upload-invoice-logo", title: "Upload", confirm: "none", inputVersion: 1, input: { type: "object" } };
 
   it("rides on an action spec and a catalog entry, and may be left out", () => {

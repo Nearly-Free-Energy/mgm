@@ -4,9 +4,10 @@
  * Mocks Supabase + service-role storage + auth. Covers:
  *   (1) Happy path → 200, returns logo_storage_path + signed_thumbnail_url,
  *       and sets the path as the community's logo (#310)
- *   (2) Oversized file (>2 MB server cap) → 400
- *   (3) Wrong MIME → 400
- *   (4) Missing `file` field → 400
+ *   (2) Oversized file (>2 MB server cap) → 400 invalid_body at `file`
+ *   (3) Bytes that are not PNG or JPEG → 400 invalid_body at `file`,
+ *       whatever type they are declared as; the stored type is the bytes'
+ *   (4) Missing `file` field → 400 invalid_body at `file`
  *   (5) Cross-org → 403, NO upload attempted
  *   (6) RLS-hidden / missing community → 404
  *   (7) Malformed UUID → 400
@@ -14,7 +15,9 @@
  * and, since the upload also sets the logo (Aaron's decision on #310, 29 Nov),
  * how it sets the logo: through fn_set_invoice_logo with the caller's own
  * client, nothing stored when the image is already stored, the "already the
- * logo" answer when the function changed nothing, and its refusals.
+ * logo" answer when the function changed nothing, and its refusals; and
+ * that a request a browser says comes from another site is refused before
+ * anything is read.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -68,26 +71,40 @@ vi.mock("@/lib/supabase/service", () => ({
   }),
 }));
 
-function makePostRequest(formData: FormData, id = COMMUNITY_ID): NextRequest {
+function makePostRequest(formData: FormData, id = COMMUNITY_ID, headers: Record<string, string> = {}): NextRequest {
   return new NextRequest(
     `http://localhost/api/communities/${id}/invoice-logo`,
     {
       method: "POST",
       body: formData,
+      headers,
     },
   );
 }
 
-function pngBlob(byteSize = 1024): Blob {
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff, 0xe0];
+
+/** `byteSize` bytes that begin as `signature` (a PNG's by default). */
+function imageBytes(byteSize = 1024, signature = PNG_SIGNATURE): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(byteSize);
-  // PNG magic header — not strictly required (server only checks file.type)
-  // but useful for reader-friendliness.
-  bytes[0] = 0x89;
-  bytes[1] = 0x50;
-  bytes[2] = 0x4e;
-  bytes[3] = 0x47;
-  return new Blob([bytes], { type: "image/png" });
+  bytes.set(signature);
+  return bytes;
 }
+
+function pngBlob(byteSize = 1024): Blob {
+  return new Blob([imageBytes(byteSize)], { type: "image/png" });
+}
+
+/** A file refusal: 400 invalid_body at the file's field, and nothing stored or set. */
+async function expectFileRefused(res: Response, error: string) {
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ error, code: "invalid_body", field: "file" });
+  expect(uploadMock).not.toHaveBeenCalled();
+  expect(rpcMock).not.toHaveBeenCalled();
+}
+
+const NOT_AN_IMAGE = "The file is not a PNG or JPEG image.";
 
 describe("POST /api/communities/[id]/invoice-logo", () => {
   beforeEach(() => {
@@ -145,17 +162,13 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
 
   it("(2) oversized file (>2 MB) → 400", async () => {
     const fd = new FormData();
-    const oversized = new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], {
-      type: "image/png",
-    });
-    fd.append("file", new File([oversized], "big.png", { type: "image/png" }));
+    fd.append("file", new File([imageBytes(2 * 1024 * 1024 + 1)], "big.png", { type: "image/png" }));
 
     const { POST } = await import("../route");
     const res = await POST(makePostRequest(fd), {
       params: Promise.resolve({ id: COMMUNITY_ID }),
     });
-    expect(res.status).toBe(400);
-    expect(uploadMock).not.toHaveBeenCalled();
+    await expectFileRefused(res, "The image is too large. The largest accepted is 2 MB.");
   });
 
   it("(3) wrong MIME → 400", async () => {
@@ -169,8 +182,40 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     const res = await POST(makePostRequest(fd), {
       params: Promise.resolve({ id: COMMUNITY_ID }),
     });
-    expect(res.status).toBe(400);
-    expect(uploadMock).not.toHaveBeenCalled();
+    await expectFileRefused(res, NOT_AN_IMAGE);
+  });
+
+  const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+
+  it.each([
+    ["an SVG declared as PNG", new File([SVG], "logo.png", { type: "image/png" })],
+    ["an SVG declared as SVG", new File([SVG], "logo.svg", { type: "image/svg+xml" })],
+    ["junk bytes declared as PNG", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 1, 2])], "logo.png", { type: "image/png" })],
+    ["junk bytes declared as JPEG", new File([new Uint8Array([0xff, 0xd8, 0x00, 1, 2, 3])], "logo.jpg", { type: "image/jpeg" })],
+    ["an empty file", new File([], "logo.png", { type: "image/png" })],
+  ])("refuses %s, at the file's field", async (_name, file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    await expectFileRefused(res, NOT_AN_IMAGE);
+  });
+
+  it.each([
+    ["a PNG declared as SVG", PNG_SIGNATURE, "image/svg+xml", "png", "image/png"],
+    ["a PNG declared as nothing", PNG_SIGNATURE, "", "png", "image/png"],
+    ["a JPEG declared as PNG", JPEG_SIGNATURE, "image/png", "jpg", "image/jpeg"],
+    ["a JPEG declared as JPEG", JPEG_SIGNATURE, "image/jpeg", "jpg", "image/jpeg"],
+  ])("stores %s as the type its bytes are", async (_name, signature, declared, ext, stored) => {
+    const fd = new FormData();
+    fd.append("file", new File([imageBytes(64, signature)], "logo", { type: declared }));
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(200);
+    const [path, , options] = uploadMock.mock.calls[0];
+    expect(path).toMatch(new RegExp(`^${COMMUNITY_ID}/[0-9a-f]{64}\\.${ext}$`));
+    expect(options).toMatchObject({ contentType: stored });
+    expect(rpcMock).toHaveBeenCalledWith("fn_set_invoice_logo", { _community_id: COMMUNITY_ID, _path: path });
   });
 
   it("(4) missing file field → 400", async () => {
@@ -179,8 +224,37 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     const res = await POST(makePostRequest(fd), {
       params: Promise.resolve({ id: COMMUNITY_ID }),
     });
-    expect(res.status).toBe(400);
+    await expectFileRefused(res, "Choose an image to upload, in the multipart field `file`.");
+  });
+
+  it.each([
+    ["Sec-Fetch-Site cross-site", { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" }],
+    ["Sec-Fetch-Site same-site (another subdomain)", { "sec-fetch-site": "same-site", origin: "https://other.localhost" }],
+    ["an Origin of another site, without Sec-Fetch-Site", { origin: "https://elsewhere.example" }],
+    ["Origin null, without Sec-Fetch-Site", { origin: "null" }],
+  ])("refuses a request sent from another site (%s) before reading anything", async (_name, headers) => {
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd, COMMUNITY_ID, headers), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("cross_site_request");
+    expect(mockFrom).not.toHaveBeenCalled();
     expect(uploadMock).not.toHaveBeenCalled();
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["from the same origin", { "sec-fetch-site": "same-origin", origin: "http://localhost" }],
+    ["typed into the address bar (Sec-Fetch-Site none)", { "sec-fetch-site": "none" }],
+    ["with the request's own Origin, without Sec-Fetch-Site", { origin: "http://localhost" }],
+    ["from a client that is not a browser (neither header)", {}],
+  ])("takes a request %s", async (_name, headers) => {
+    const fd = new FormData();
+    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
+    const { POST } = await import("../route");
+    const res = await POST(makePostRequest(fd, COMMUNITY_ID, headers), { params: Promise.resolve({ id: COMMUNITY_ID }) });
+    expect(res.status).toBe(200);
   });
 
   it("(5) cross-org → 403 and NO upload attempted (permission-FIRST)", async () => {
@@ -348,29 +422,18 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
     wrongType.append("file", new File([new Blob(["abc"])], "doc.txt", { type: "text/plain" }));
     expect((await POST(makePostRequest(wrongType), { params: Promise.resolve({ id: COMMUNITY_ID }) })).status).toBe(400);
     const big = new FormData();
-    big.append("file", new File([new Uint8Array(2 * 1024 * 1024 + 1)], "big.png", { type: "image/png" }));
+    big.append("file", new File([imageBytes(2 * 1024 * 1024 + 1)], "big.png", { type: "image/png" }));
     expect((await POST(makePostRequest(big), { params: Promise.resolve({ id: COMMUNITY_ID }) })).status).toBe(400);
     expect(rpcMock).not.toHaveBeenCalled();
   });
 
-  it("gives every accepted type its own extension", async () => {
-    const { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } = await import("@/lib/billing/invoice-logo");
-    expect(INVOICE_LOGO_FILE.accept.length).toBeGreaterThan(0);
-    for (const type of INVOICE_LOGO_FILE.accept) {
-      expect(isInvoiceLogoType(type), type).toBe(true);
-      if (isInvoiceLogoType(type)) expect(INVOICE_LOGO_EXTENSIONS[type], type).toMatch(/^[a-z]+$/);
-    }
-    const { POST } = await import("../route");
-    for (const type of INVOICE_LOGO_FILE.accept) {
-      uploadMock.mockClear();
-      const fd = new FormData();
-      fd.append("file", new File([pngBlob()], "logo", { type }));
-      const res = await POST(makePostRequest(fd), {
-        params: Promise.resolve({ id: COMMUNITY_ID }),
-      });
-      expect(res.status, type).toBe(200);
-      const storagePath = uploadMock.mock.calls[0][0] as string;
-      expect(isInvoiceLogoType(type) && storagePath.endsWith(`.${INVOICE_LOGO_EXTENSIONS[type]}`), type).toBe(true);
-    }
+  it("gives every accepted type its own extension, and reads each from its bytes", async () => {
+    const { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, INVOICE_LOGO_TYPES, invoiceLogoTypeOf } = await import("@/lib/billing/invoice-logo");
+    expect(INVOICE_LOGO_FILE.accept).toEqual(["image/png", "image/jpeg"]);
+    expect(INVOICE_LOGO_TYPES.map((t) => INVOICE_LOGO_EXTENSIONS[t])).toEqual(["png", "jpg"]);
+    expect(invoiceLogoTypeOf(imageBytes(8))).toBe("image/png");
+    expect(invoiceLogoTypeOf(imageBytes(3, JPEG_SIGNATURE.slice(0, 3)))).toBe("image/jpeg");
+    expect(invoiceLogoTypeOf(imageBytes(7, PNG_SIGNATURE.slice(0, 7)))).toBeNull();
+    expect(invoiceLogoTypeOf(new Uint8Array())).toBeNull();
   });
 });

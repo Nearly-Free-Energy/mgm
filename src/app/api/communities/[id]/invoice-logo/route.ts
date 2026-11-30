@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { gateRoute } from "@/lib/runtime/gate";
-import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } from "@/lib/billing/invoice-logo";
+import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, invoiceLogoTypeOf } from "@/lib/billing/invoice-logo";
+import { isCrossSiteRequest } from "@/lib/security/cross-site";
 
 /**
  * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image and
@@ -18,17 +19,26 @@ import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, isInvoiceLogoType } from "@
  * `storage.objects` RLS policies in 00033 are defense-in-depth for the
  * operator-preview SELECT path.
  *
- * SVG XSS scope-out (#204 R5): SVGs are accepted, NOT sanitised. They are
- * rasterised by `@react-pdf/renderer` (no script execution) and previewed via
- * the operator's authenticated browser session. **Implementer constraint:
- * never wire a public, unauthenticated endpoint that returns the raw bytes
- * from `invoice-logos`** — that's the only place XSS would reactivate.
+ * Type: PNG or JPEG, read from the file's first bytes (invoiceLogoTypeOf),
+ * never from the type the sender declares; the object is stored with the
+ * extension and content type of what was read. SVG is not taken (#310):
+ * objects stored as SVG before stay, and their invoices render as before.
  *
  * Server-side defense-in-depth on size: 2 MB cap (UI also enforces 2 MB;
  * bucket caps at 2 MiB via the 00035 migration). Client + server + bucket
  * are equal — defense-in-depth. The field, types and cap are
  * INVOICE_LOGO_FILE's, which the billing.upload-invoice-logo action also
  * declares, so the GUI host checks the same before it sends.
+ *
+ * A refusal of the file answers 400 with `code: "invalid_body"` and
+ * `field: "file"`, as parseJsonBody refuses a JSON action's body, so the GUI
+ * host shows it at the file picker.
+ *
+ * Sent from another site: refused with 403 `cross_site_request` before
+ * anything is read (isCrossSiteRequest). A multipart body, unlike JSON with
+ * its content type, needs no CORS preflight, so a page elsewhere could post
+ * this form; the session cookie's SameSite=Lax keeps it off a request from
+ * another site, but not from another subdomain of the same site.
  *
  * Path schema: `{community.id}/{sha256 of the bytes}.{ext}`. Named by its
  * content, so an identical upload finds its object already stored and
@@ -62,11 +72,24 @@ const SIGNED_URL_TTL_SECONDS = 300; // 5 minutes for the thumbnail handoff.
 const NO_PERMISSION =
   "You do not have permission to upload a logo for this community.";
 
+/** A refusal of the file, at the file's field (see the comment above). */
+function fileRefused(error: string): NextResponse {
+  return NextResponse.json({ error, code: "invalid_body", field: INVOICE_LOGO_FILE.field }, { status: 400 });
+}
+
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
   const { id: communityId } = await params;
+
+  // (0) Only this site's own pages, or a client that is not a browser.
+  if (isCrossSiteRequest(request)) {
+    return NextResponse.json(
+      { error: "Upload the logo from MGM's own pages.", code: "cross_site_request" },
+      { status: 403 },
+    );
+  }
 
   // (1) UUID parse.
   if (!UUID_RE.test(communityId)) {
@@ -122,7 +145,7 @@ export async function POST(
     formData = await request.formData();
   } catch {
     return NextResponse.json(
-      { error: "Invalid multipart form body." },
+      { error: "Invalid multipart form body.", code: "invalid_body" },
       { status: 400 },
     );
   }
@@ -131,36 +154,23 @@ export async function POST(
   // reads the literal to hold the action's declared field to this route.
   const file = formData.get("file");
   if (!file || typeof file === "string") {
-    return NextResponse.json(
-      { error: "Missing `file` field in multipart form." },
-      { status: 400 },
-    );
-  }
-
-  // file is a Web `File` instance.
-  const mime = file.type;
-  if (!isInvoiceLogoType(mime)) {
-    return NextResponse.json(
-      {
-        error:
-          "Unsupported file type. Allowed: image/png, image/jpeg, image/svg+xml.",
-      },
-      { status: 400 },
-    );
+    return fileRefused("Choose an image to upload, in the multipart field `file`.");
   }
 
   if (file.size > MAX_FILE_SIZE_BYTES) {
-    return NextResponse.json(
-      { error: "File too large. Maximum size is 2 MB." },
-      { status: 400 },
-    );
+    return fileRefused("The image is too large. The largest accepted is 2 MB.");
   }
 
-  // (5) Build the storage path from the bytes: relative to the bucket, no
-  // leading slash.
-  const fileBytes = await file.arrayBuffer();
+  // (5) The type from the bytes, never from the declared file.type; the
+  // storage path from the bytes too: relative to the bucket, no leading
+  // slash.
+  const fileBytes = new Uint8Array(await file.arrayBuffer());
+  const type = invoiceLogoTypeOf(fileBytes);
+  if (!type) {
+    return fileRefused("The file is not a PNG or JPEG image.");
+  }
   const digest = Buffer.from(await crypto.subtle.digest("SHA-256", fileBytes)).toString("hex");
-  const storagePath = `${community.id}/${digest}.${INVOICE_LOGO_EXTENSIONS[mime]}`;
+  const storagePath = `${community.id}/${digest}.${INVOICE_LOGO_EXTENSIONS[type]}`;
 
   // (6) Service-role upload (bypasses RLS — the route IS the gate), unless
   // these bytes are already stored. An upload that fails because a send of
@@ -170,7 +180,7 @@ export async function POST(
   const stored = await bucket.exists(storagePath);
   if (!stored.data) {
     const uploadResult = await bucket.upload(storagePath, fileBytes, {
-      contentType: mime,
+      contentType: type,
       upsert: false,
     });
     if (uploadResult.error && !(await bucket.exists(storagePath)).data) {

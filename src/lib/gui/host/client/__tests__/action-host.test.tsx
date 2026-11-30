@@ -1472,7 +1472,7 @@ describe("ActionHost when what was confirmed changed", () => {
 });
 
 describe("ActionHost with an action that takes a file", () => {
-  const LOGO = { field: "file", label: "Logo image", accept: ["image/png", "image/svg+xml"], maxBytes: 8 };
+  const LOGO = { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg"], maxBytes: 8 };
   const UPLOAD = `/api/communities/${MG}/invoice-logo`;
   const withFile = (confirm: PreparedAction["confirm"] = "none") => {
     const base = prepared({ confirm, specConfirm: confirm, fields: false, method: "POST", path: UPLOAD, bound: {} });
@@ -1487,7 +1487,7 @@ describe("ActionHost with an action that takes a file", () => {
     const done = act(ref());
     const field = await picker();
     expect(field.getAttribute("type")).toBe("file");
-    expect(field.getAttribute("accept")).toBe("image/png,image/svg+xml");
+    expect(field.getAttribute("accept")).toBe("image/png,image/jpeg");
     const file = png();
     await pick(file);
     fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));
@@ -1516,7 +1516,7 @@ describe("ActionHost with an action that takes a file", () => {
 
   it.each([
     ["no file", null, "Choose a file."],
-    ["a type the route does not accept", png(4, "text/plain"), "This type of file is not accepted. Choose one of: image/png, image/svg+xml."],
+    ["a type the route does not accept", png(4, "text/plain"), "This type of file is not accepted. Choose one of: image/png, image/jpeg."],
     ["a file larger than the route accepts", png(9), "This file is too large. The largest accepted is 1 KB."],
   ])("sends nothing for %s, and says so at the field", async (_name, file, message) => {
     const { writes } = mount({ body: withFile() });
@@ -1531,19 +1531,19 @@ describe("ActionHost with an action that takes a file", () => {
   });
 
   it("shows the route's own refusal in the form's alert when it names no field", async () => {
-    const { writes } = mount({ body: withFile() }, { status: 400, body: { error: "File too large. Maximum size is 2 MB." } });
+    const { writes } = mount({ body: withFile() }, { status: 500, body: { error: "Failed to upload logo: storage down" } });
     void act(ref());
     await pick(png());
     fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("File too large. Maximum size is 2 MB.");
+    expect(alert.textContent).toBe("Failed to upload logo: storage down");
     expect((await picker()).getAttribute("aria-invalid")).toBeNull();
     expect(writes()).toHaveLength(1);
   });
 
   it("places the route's refusal at the picker, and focuses it, when it names the file's field", async () => {
-    const message = "Invalid file type. Allowed: PNG, JPEG, SVG.";
-    const { writes } = mount({ body: withFile() }, { status: 400, body: { error: message, field: "file" } });
+    const message = "The file is not a PNG or JPEG image.";
+    const { writes } = mount({ body: withFile() }, { status: 400, body: { error: message, code: "invalid_body", field: "file" } });
     void act(ref());
     await pick(png());
     fireEvent.click(screen.getByRole("button", { name: "Upload invoice logo" }));

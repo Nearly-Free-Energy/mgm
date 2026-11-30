@@ -11,7 +11,7 @@ import type { PreparedAction } from "../../server/prepare";
 import { fileRefusal, invoke } from "../invoke";
 
 const COMMUNITY = "00000000-0000-4000-8000-0000000000c7";
-const LOGO = { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg", "image/svg+xml"], maxBytes: 2 * 1024 * 1024 };
+const LOGO = { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 };
 
 function prepared(file?: typeof LOGO): PreparedAction {
   return {
@@ -50,8 +50,8 @@ describe("invoke with a file", () => {
 
   it.each([
     ["no file", undefined, "gui_file_missing", "Choose a file."],
-    ["a type the action does not accept", image(10, "image/gif"), "gui_file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg, image/svg+xml."],
-    ["a file with no type", image(10, ""), "gui_file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg, image/svg+xml."],
+    ["a type the action does not accept", image(10, "image/gif"), "gui_file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg."],
+    ["a file with no type", image(10, ""), "gui_file_type", "This type of file is not accepted. Choose one of: image/png, image/jpeg."],
     ["a file one byte over the largest", image(2 * 1024 * 1024 + 1), "gui_file_too_large", "This file is too large. The largest accepted is 2 MB."],
   ])("refuses %s at the file's field, sending nothing", async (_name, file, code, message) => {
     const fetch = answering();

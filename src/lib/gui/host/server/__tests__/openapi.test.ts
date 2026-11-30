@@ -316,8 +316,8 @@ describe("openApiDocument, on actions the registry does not hold yet", () => {
     expect(op.tags).toEqual(["payments"]);
   });
 
-  it("describes the multipart body of a route whose actions take a file, with no invalid_body", () => {
-    const file = { field: "file", label: "Logo image", accept: ["image/png", "image/svg+xml"], maxBytes: 2048 };
+  it("describes the multipart body of a route whose actions take a file, and its invalid_body", () => {
+    const file = { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg"], maxBytes: 2048 };
     const doc = generate(action("billing.zz", { input: z.strictObject({}), confirm: "none", file }));
     const op = operationOf(doc, "/api/billing-line-items/{lineItemId}/usage");
     expect(op.requestBody).toEqual({
@@ -331,19 +331,20 @@ describe("openApiDocument, on actions the registry does not hold yet", () => {
               file: {
                 type: "string",
                 contentMediaType: "application/octet-stream",
-                description: "Logo image: image/png, image/svg+xml, at most 2048 bytes.",
+                description: "Logo image: image/png, image/jpeg, at most 2048 bytes.",
                 "x-mgm-max-bytes": 2048,
               },
             },
             required: ["file"],
             additionalProperties: false,
           },
-          encoding: { file: { contentType: "image/png, image/svg+xml" } },
+          encoding: { file: { contentType: "image/png, image/jpeg" } },
         },
       },
     });
-    // The route reads its form data, not parseJsonBody, so invalid_body is not its code.
-    expect(codesOf(op)).not.toContain("invalid_body");
+    // The route reads its form data, not parseJsonBody, and refuses the file
+    // with invalid_body at its field (gui-surface.test.ts, check 2).
+    expect(codesOf(op)).toContain("invalid_body");
     expect(op["x-mgm-actions"]![0].file).toEqual(file);
   });
 

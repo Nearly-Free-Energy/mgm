@@ -262,7 +262,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
       path: "/api/communities/[id]/invoice-logo",
       bind: { path: { id: "community" }, body: {} },
       input: { type: "object", properties: {} },
-      file: { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg", "image/svg+xml"], maxBytes: 2 * 1024 * 1024 },
+      file: { field: "file", label: "Logo image", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 },
       confirm: "none",
       humanOnly: true,
       repeat: "safe",

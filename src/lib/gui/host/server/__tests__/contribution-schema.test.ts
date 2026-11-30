@@ -62,7 +62,7 @@ function refusal(
 
 const fn = async () => null;
 /** A file an action may take (FileInput). */
-const LOGO = { field: "file", label: "Logo", accept: ["image/png", "image/svg+xml"], maxBytes: 2 * 1024 * 1024 };
+const LOGO = { field: "file", label: "Logo", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 };
 /** The id of the fixture watcher's one example. */
 const PERIOD_ID = "00000000-0000-4000-8000-0000000000c1";
 const TEXT = { t: "text", text: "a" };

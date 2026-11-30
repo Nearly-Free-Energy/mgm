@@ -1,17 +1,22 @@
 /**
  * The file POST /api/communities/[id]/invoice-logo takes: one image in the
- * multipart field `file`, PNG, JPEG or SVG, up to 2 MB. The route checks the
- * file against this, and the billing.upload-invoice-logo action declares it
- * as its file (FileInput, ADR-006 decision 12), so the host checks the same
- * before it sends. The invoice-logos bucket caps an object at 2 MiB too
- * (migration 00035); if that cap changes, change maxBytes with it.
+ * multipart field `file`, PNG or JPEG, up to 2 MB. The route reads the type
+ * from the file's first bytes (invoiceLogoTypeOf), never from the type the
+ * sender declares, and stores the object under the extension and content
+ * type of what it read. The billing.upload-invoice-logo action declares
+ * INVOICE_LOGO_FILE as its file (FileInput, ADR-006 decision 12), so the
+ * host checks the declared type and the size before it sends; the route
+ * stays the authority. The invoice-logos bucket takes the same two types
+ * (migration 20261129120000) and caps an object at 2 MiB (migration 00035);
+ * if either changes, change this with it, and fn_set_invoice_logo's path
+ * pattern for a new type.
  *
- * Client-safe: a type import and constants.
+ * Client-safe: a type import, constants and a pure function.
  */
 import type { FileInput } from "@/lib/gui/contract";
 
 /** The media types the route accepts. INVOICE_LOGO_FILE.accept is this list. */
-export const INVOICE_LOGO_TYPES = ["image/png", "image/jpeg", "image/svg+xml"] as const;
+export const INVOICE_LOGO_TYPES = ["image/png", "image/jpeg"] as const;
 export type InvoiceLogoType = (typeof INVOICE_LOGO_TYPES)[number];
 
 /**
@@ -22,12 +27,24 @@ export type InvoiceLogoType = (typeof INVOICE_LOGO_TYPES)[number];
 export const INVOICE_LOGO_EXTENSIONS: Readonly<Record<InvoiceLogoType, string>> = {
   "image/png": "png",
   "image/jpeg": "jpg",
-  "image/svg+xml": "svg",
 };
 
-/** Whether `type` is one the route accepts, narrowing it for INVOICE_LOGO_EXTENSIONS. */
-export function isInvoiceLogoType(type: string): type is InvoiceLogoType {
-  return (INVOICE_LOGO_TYPES as readonly string[]).includes(type);
+/** The first bytes of a file of each accepted type. */
+const SIGNATURES: Readonly<Record<InvoiceLogoType, readonly number[]>> = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/jpeg": [0xff, 0xd8, 0xff],
+};
+
+/**
+ * The accepted type `bytes` begin as, or null when they begin as neither:
+ * the type the route stores an upload as, whatever type it was declared as.
+ */
+export function invoiceLogoTypeOf(bytes: Uint8Array): InvoiceLogoType | null {
+  for (const type of INVOICE_LOGO_TYPES) {
+    const signature = SIGNATURES[type];
+    if (bytes.length >= signature.length && signature.every((b, i) => bytes[i] === b)) return type;
+  }
+  return null;
 }
 
 export const INVOICE_LOGO_FILE: FileInput = {
