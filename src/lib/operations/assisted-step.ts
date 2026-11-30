@@ -17,8 +17,9 @@
  *     model call, and the operation is read again each time, so a Cancel
  *     stops the next call. The harness's reads go through its own `ReadPort`:
  *     this module reads no evidence for it and hands it none.
- *  4. Reads the operation's state again immediately before the write, and
- *     writes the proposal through `writeResult`, which checks its shape and
+ *  4. Asks the gate once more and reads the operation's state again
+ *     immediately before the write (a call in flight when consent is
+ *     withdrawn finishes, but its proposal is not stored), and writes the proposal through `writeResult`, which checks its shape and
  *     that each citation resolves in the operation's own evidence.
  *
  * Any stop leaves the operation running (ADR-009 decision 1): a limit, an
@@ -188,6 +189,11 @@ export async function runAssistedStep(deps: AssistedStepDeps, operationId: strin
   };
 
   if (outcome.status === "stopped") return stoppedAnswer(outcome.reason, null);
+
+  // The gate once more before the write, so consent withdrawn or access lost
+  // during the last model call (which is allowed to finish) does not store a
+  // proposal. The step number is the next model call's, which is not made.
+  if (!(await asked(outcome.usage.modelCalls + 1))) return stoppedAnswer("gate_denied", null);
 
   // Immediately before the write: a cancel or another request that ended the
   // investigation while the model ran. The database refuses a result for an

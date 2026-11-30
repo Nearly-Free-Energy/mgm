@@ -127,9 +127,15 @@ afterEach(async () => {
   await setPlugin(OPERATIONS_PLUGIN_NAME, true);
   await setPlugin(ASSISTANT_PLUGIN_NAME, true);
   // Written as the owner, as start.db.test.ts does: it is test cleanup, not a path.
-  const cleared = runAsDatabaseOwner(`DELETE FROM public.operations WHERE org_id = '${ORG}'`);
-  if (!cleared.ok) throw new Error(`[assisted.db] cleanup failed: ${cleared.output}`);
-});
+  // The CLI is a process that can fail once for no reason of the test's, so try a few times.
+  let last = "";
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const cleared = runAsDatabaseOwner(`DELETE FROM public.operations WHERE org_id = '${ORG}'`);
+    if (cleared.ok) return;
+    last = cleared.output;
+  }
+  throw new Error(`[assisted.db] cleanup failed: ${last}`);
+}, 120_000);
 
 async function setPlugin(plugin: string, enabled: boolean): Promise<void> {
   const svc = await serviceClient();
@@ -139,17 +145,19 @@ async function setPlugin(plugin: string, enabled: boolean): Promise<void> {
   if (error) throw new Error(`[assisted.db] mgm_plugins: ${error.message}`);
 }
 
-function ownerRows<T>(sql: string): T[] {
-  const result = runAsDatabaseOwner(sql);
-  if (!result.ok) throw new Error(`[assisted.db] owner query failed: ${result.output}`);
-  return JSON.parse(result.stdout) as T[];
+/** What the tables hold, read with the service client: a read, with no CLI process to spawn and fail. */
+async function operationRow(id: string) {
+  const svc = await serviceClient();
+  const { data, error } = await svc.from("operations").select("status, failure_code, result").eq("id", id).single();
+  if (error) throw new Error(`[assisted.db] operations: ${error.message}`);
+  return data as { status: string; failure_code: string | null; result: unknown };
 }
-const operationRow = (id: string) =>
-  ownerRows<{ status: string; failure_code: string | null; result: unknown }>(
-    `SELECT status, failure_code, result FROM public.operations WHERE id = '${id}'`
-  )[0];
-const evidenceRows = (id: string) =>
-  ownerRows<{ id: string; attempt_key: string }>(`SELECT id, attempt_key FROM public.operation_evidence WHERE operation_id = '${id}' ORDER BY captured_at`);
+async function evidenceRows(id: string) {
+  const svc = await serviceClient();
+  const { data, error } = await svc.from("operation_evidence").select("id, attempt_key").eq("operation_id", id).order("captured_at");
+  if (error) throw new Error(`[assisted.db] operation_evidence: ${error.message}`);
+  return data as { id: string; attempt_key: string }[];
+}
 
 /** One request: compose with the person's client, run `fn`, dispose. */
 async function step<T>(fn: (ops: OperationsCapabilityContract) => Promise<T>, user: TestUser = manager): Promise<T> {
@@ -192,34 +200,34 @@ const assist = (operationId: string, options: EchoOptions & { user?: TestUser; b
 
 const desc = describe.skipIf(shouldSkip());
 
-/** A clear day, a refused read, and a day with meters of three kinds and a hypothesis. */
-const SUBSET: CaseId[] = ["C01", "C14", "C23"];
+/** A clear day and a refused read; the other cases' stored result is cases.db.test.ts's, and each case here costs seconds. */
+const SUBSET: CaseId[] = ["C01", "C14"];
 
 desc("a start that stops after its capture, then the assisted step with the echo double", () => {
   it.each(SUBSET)("%s: the database accepts the investigator's result, which is stored", async (id) => {
     const operationId = await startCase(id);
     // The start wrote no result: it is running with its one record.
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
-    expect(evidenceRows(operationId)).toHaveLength(1);
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await evidenceRows(operationId)).toHaveLength(1);
 
     const answer = await assist(operationId);
     expect(answer).toMatchObject({ ok: true, data: { outcome: "completed", investigation: { id: operationId, status: "completed" } } });
 
-    const stored = operationRow(operationId);
+    const stored = await operationRow(operationId);
     expect(stored).toMatchObject({ status: "completed", failure_code: null });
     expect(siteDayResultSchema.safeParse(stored.result).success).toBe(true);
     // The investigator's own result for the record the database holds, citing it.
     // (jsonb does not keep key order, so the documents are compared as values.)
-    const [record] = evidenceRows(operationId);
+    const [record] = await evidenceRows(operationId);
     const expected = JSON.stringify(investigate(cases[id].records)).replaceAll(cases[id].records[0].id, record.id);
     expect(stored.result).toEqual(JSON.parse(expected));
   }, 120_000);
 });
 
 desc("a proposal the step cannot store", () => {
-  it("is refused by the database for an unresolved citation and for the outcome rule's window zone, and leaves the operation running with its record", async () => {
+  it("is refused by the database for an unresolved citation and for the outcome rule, and leaves the operation running with its record", async () => {
     const operationId = await startCase("C17");
-    const [record] = evidenceRows(operationId);
+    const [record] = await evidenceRows(operationId);
     const refused = await assist(operationId, {
       alter: (proposal) => {
         const result = JSON.parse(JSON.stringify(proposal));
@@ -231,14 +239,14 @@ desc("a proposal the step cannot store", () => {
       ok: true,
       data: { outcome: "stopped", reason: "proposal_refused", refusal: "result_citation_invalid", investigation: { status: "running" } },
     });
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
-    expect(evidenceRows(operationId)).toHaveLength(1);
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await evidenceRows(operationId)).toHaveLength(1);
 
     // The outcome rule: the schema accepts a limited outcome with nothing limiting it, the database does not.
     const answered = await startCase("C04");
     const limited = await assist(answered, { alter: (proposal) => ({ ...(proposal as object), outcome: "evidence_limited" }) });
     expect(limited).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "proposal_refused", refusal: "result_shape_invalid" } });
-    expect(operationRow(answered)).toMatchObject({ status: "running", result: null });
+    expect(await operationRow(answered)).toMatchObject({ status: "running", result: null });
 
     // A refused proposal costs a step, not the investigation: the next one, with the real proposal, completes it.
     expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "completed" } });
@@ -255,12 +263,12 @@ desc("a proposal the step cannot store", () => {
       },
     });
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "proposal_invalid", refusal: null, investigation: { status: "running" } } });
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
   }, 120_000);
 
   it("stores a well-formed result of the wrong category that cites a real item: the database checks form and citations, not correctness", async () => {
     const operationId = await startCase("C04");
-    const [record] = evidenceRows(operationId);
+    const [record] = await evidenceRows(operationId);
     const wrong = {
       schema: "site-day-result/1",
       outcome: "answered",
@@ -270,7 +278,7 @@ desc("a proposal the step cannot store", () => {
       unavailable: [],
     };
     expect(await assist(operationId, { alter: () => wrong })).toMatchObject({ ok: true, data: { outcome: "completed" } });
-    expect(operationRow(operationId)).toMatchObject({ status: "completed", result: wrong });
+    expect(await operationRow(operationId)).toMatchObject({ status: "completed", result: wrong });
   }, 120_000);
 });
 
@@ -281,7 +289,7 @@ desc("cancel", () => {
     const operationId = await startCase("C01");
     const answer = await assist(operationId, { beforeStep: async (n) => { if (n === 3) await cancelNow(operationId); } });
     expect(answer).toMatchObject({ ok: false, failure: { status: 409, code: "operation_not_running" }, investigationId: null });
-    expect(operationRow(operationId)).toMatchObject({ status: "cancelled", result: null });
+    expect(await operationRow(operationId)).toMatchObject({ status: "cancelled", result: null });
   }, 120_000);
 
   it("between model calls: the next call is not made", async () => {
@@ -295,7 +303,7 @@ desc("cancel", () => {
     });
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied", investigation: { status: "cancelled" } } });
     expect(asked).toEqual([1]);
-    expect(operationRow(operationId)).toMatchObject({ status: "cancelled", result: null });
+    expect(await operationRow(operationId)).toMatchObject({ status: "cancelled", result: null });
   }, 120_000);
 });
 
@@ -318,14 +326,22 @@ desc("the gate, asked before every model call", () => {
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied", investigation: { status: "running" } } });
     // The model answered steps 1 and 2; the third call was not made.
     expect(asked).toEqual([1, 2]);
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+  }, 120_000);
+
+  it("stores nothing when the assistant plugin is turned off during the model's last call", async () => {
+    // The model's third call was already asked and finishes; the write is still refused.
+    const { operationId, asked, answer } = await interrupted(() => setPlugin(ASSISTANT_PLUGIN_NAME, false), 3);
+    expect(asked).toEqual([1, 2, 3]);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied", investigation: { status: "running" } } });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
   }, 120_000);
 
   it("stops the next call when the operations plugin is turned off during the run", async () => {
     const { operationId, asked, answer } = await interrupted(() => setPlugin(OPERATIONS_PLUGIN_NAME, false));
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied" } });
     expect(asked).toEqual([1, 2]);
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
   }, 120_000);
 
   it("stops the next call when the person's access is removed during the run, and gives it back after", async () => {
@@ -350,7 +366,7 @@ desc("the gate, asked before every model call", () => {
       const { error } = await svc.from("user_roles").insert({ user_id: revokee.userId, role: "org_manager", scope_type: "org", scope_id: ORG });
       if (error) throw new Error(error.message);
     }
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
   }, 120_000);
 
   it("refuses a step before anything is captured when access is gone (403) or a plugin is off (409)", async () => {
@@ -367,21 +383,21 @@ desc("the gate, asked before every model call", () => {
     await setPlugin(OPERATIONS_PLUGIN_NAME, true);
     await setPlugin(ASSISTANT_PLUGIN_NAME, false);
     expect(await assist(empty)).toMatchObject({ ok: false, failure: { status: 409, code: "assistant_disabled" }, investigationId: null });
-    expect(evidenceRows(empty)).toEqual([]);
-    expect(operationRow(empty)).toMatchObject({ status: "running", result: null });
+    expect(await evidenceRows(empty)).toEqual([]);
+    expect(await operationRow(empty)).toMatchObject({ status: "running", result: null });
   }, 120_000);
 
   it("blocks the step with the assistant plugin off while a plain start and a continue still work", async () => {
     await setPlugin(ASSISTANT_PLUGIN_NAME, false);
     const stalled = await createOnly("C04");
     expect(await assist(stalled)).toMatchObject({ ok: false, failure: { code: "assistant_disabled" } });
-    expect(evidenceRows(stalled)).toEqual([]);
+    expect(await evidenceRows(stalled)).toEqual([]);
 
     // Plain continue captures and writes the investigator's result.
     vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValueOnce(cases.C04.capture);
     const continued = await step((ops) => continueInvestigation(ops, stalled));
     expect(continued).toMatchObject({ ok: true, data: { outcome: "completed" } });
-    expect(operationRow(stalled)).toMatchObject({ status: "completed" });
+    expect(await operationRow(stalled)).toMatchObject({ status: "completed" });
 
     // Plain start, in full.
     vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValueOnce(cases.C01.capture);
@@ -402,9 +418,9 @@ desc("repeated and overlapping steps", () => {
     expect(
       (!other.ok && other.failure.code === "operation_not_running") || (other.ok && other.data.outcome === "stopped" && other.data.reason === "gate_denied")
     ).toBe(true);
-    expect(operationRow(operationId)).toMatchObject({ status: "completed" });
+    expect(await operationRow(operationId)).toMatchObject({ status: "completed" });
     // One record, under the continue key.
-    expect(evidenceRows(operationId).map((r) => r.attempt_key)).toEqual([continueAttemptKey(operationId)]);
+    expect((await evidenceRows(operationId)).map((r) => r.attempt_key)).toEqual([continueAttemptKey(operationId)]);
   }, 120_000);
 
   it("takes a stopped step again without a second record, and finishes it", async () => {
@@ -413,11 +429,11 @@ desc("repeated and overlapping steps", () => {
     // A cap of one model call: captured, then stopped before the proposal.
     const first = await assist(operationId, { budgets: { ...BUDGETS, modelCalls: 1 } });
     expect(first).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "budget_model_calls", investigation: { status: "running" } } });
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
-    expect(evidenceRows(operationId)).toHaveLength(1);
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await evidenceRows(operationId)).toHaveLength(1);
     const second = await assist(operationId);
     expect(second).toMatchObject({ ok: true, data: { outcome: "completed" } });
-    expect(evidenceRows(operationId)).toHaveLength(1);
+    expect(await evidenceRows(operationId)).toHaveLength(1);
     expect(MeteringCapability.prototype.captureSiteDay).toHaveBeenCalledTimes(1);
   }, 120_000);
 
@@ -434,6 +450,6 @@ desc("the installation's registered double", () => {
     const operationId = await startCase("C01");
     const answer = await composeAssistedStep({ supabase: manager.client, organizationId: ORG, operationId });
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "tool_refused", investigation: { status: "running" } } });
-    expect(operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
   }, 120_000);
 });

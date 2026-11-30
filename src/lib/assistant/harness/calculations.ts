@@ -26,6 +26,11 @@
  * stops serving what the investigator needs to rebuild a record, revisit
  * both rather than let this tool read the database.
  *
+ * A repeated read repeats a record's row; the tool counts each record once
+ * (a row repeating an evidence id with the same snapshot is dropped, one with
+ * another snapshot stops the run). If the reads' rows ever carry anything a
+ * record's id does not identify, such as a part of a snapshot, revisit this.
+ *
  * Its answer's `evidenceIds` are the citations of the result it computed.
  * If a calculation is ever allowed to take anything but rows, revisit
  * `registry.ts` and the runner with it.
@@ -53,13 +58,28 @@ function citationsOf(result: SiteDayResult): string[] {
 }
 
 function investigateStored(rows: readonly ReadRow[]): CalculationAnswer {
-  const records = rows.map((row) => {
+  // The runner hands over every row the run has read, so a model that reads
+  // twice makes each record arrive twice. A record is one evidence id: the
+  // first of a repeated id stands and a repeat is dropped, so the order of a
+  // model's tool calls cannot change what is computed. A repeat that carries
+  // a different snapshot is not a repeat of the same record: it stops the run.
+  const byId = new Map<string, { id: string; snapshot: never }>();
+  const texts = new Map<string, string>();
+  for (const row of rows) {
     if (row.kind !== EVIDENCE_RECORD_ROW || typeof row.evidence !== "string") {
       throw new TypeError("investigate_stored takes evidence records only");
     }
+    const text = JSON.stringify(row.snapshot) ?? "";
+    const seen = texts.get(row.evidence);
+    if (seen !== undefined) {
+      if (seen !== text) throw new TypeError("investigate_stored was given two snapshots for one evidence record");
+      continue;
+    }
+    texts.set(row.evidence, text);
     // `investigate` parses the snapshot through its schema and refuses one it cannot read.
-    return { id: row.evidence, snapshot: row.snapshot as never };
-  });
+    byId.set(row.evidence, { id: row.evidence, snapshot: row.snapshot as never });
+  }
+  const records = [...byId.values()];
   const result = investigate(records);
   return { output: result as unknown as JsonValue, evidenceIds: citationsOf(result) };
 }

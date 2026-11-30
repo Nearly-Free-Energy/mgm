@@ -191,6 +191,27 @@ describe("runAssistedStep", () => {
     expect(calls).not.toContain("result");
   });
 
+  it("asks the gate once more before the write, so consent withdrawn during the last model call stores nothing", async () => {
+    const { capability, calls } = fake();
+    // Steps 0 to 3 are before the model calls; the next one is the write's.
+    const gate = vi.fn<GateCheck>((step) => (step >= 4 ? "deny" : "allow"));
+    const answer = await runAssistedStep(deps(capability, { gate }), OP);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied", refusal: null, investigation: { status: "running" } } });
+    expect(gate.mock.calls.map(([step]) => step)).toEqual([0, 1, 2, 3, 4]);
+    expect(calls).not.toContain("result");
+    expect(capability.writeResult).not.toHaveBeenCalled();
+  });
+
+  it("reads a gate that throws before the write as no", async () => {
+    const { capability } = fake();
+    const gate = vi.fn<GateCheck>((step) => {
+      if (step >= 4) throw new Error("down");
+      return "allow";
+    });
+    expect(await runAssistedStep(deps(capability, { gate }), OP)).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied" } });
+    expect(capability.writeResult).not.toHaveBeenCalled();
+  });
+
   it("leaves the operation running and writes nothing for each way the harness stops", async () => {
     const stops: [name: string, harness: () => Harness, reason: string, budgets?: typeof BUDGETS][] = [
       ["a budget", () => echoHarness()({ operations: fake().capability }), "budget_model_calls", { ...BUDGETS, modelCalls: 1 }],
@@ -333,6 +354,22 @@ describe("investigate_stored", () => {
     expect(() => CALCULATIONS.investigate_stored([{ site: "synthetic", n: 1 }])).toThrow();
     expect(() => CALCULATIONS.investigate_stored([{ kind: "evidence_record", evidence: evidence[0].id, snapshot: { schema: "nope" } }])).toThrow();
     expect(() => CALCULATIONS.investigate_stored([...rows(), { kind: "other" }])).toThrow();
+  });
+
+  it("counts a record once however often the run read it: repeated rows give the investigator's result for each of the 24 cases", async () => {
+    for (const [id, { records }] of Object.entries(captured)) {
+      const once = records.map((r) => ({ kind: "evidence_record", evidence: r.id, snapshot: r.snapshot as never }));
+      const single = await CALCULATIONS.investigate_stored(once);
+      expect(await CALCULATIONS.investigate_stored([...once, ...once]), id).toEqual(single);
+      expect(await CALCULATIONS.investigate_stored([...once, ...once, ...once]), id).toEqual(single);
+      expect(single.output, id).toEqual(JSON.parse(JSON.stringify(investigate(records))));
+    }
+  });
+
+  it("stops the run when a repeated evidence id carries a different snapshot", () => {
+    const [a, b] = [captured.C01.records[0], captured.C14.records[0]];
+    const row = (id: string, snapshot: unknown) => ({ kind: "evidence_record", evidence: id, snapshot: snapshot as never });
+    expect(() => CALCULATIONS.investigate_stored([row(a.id, a.snapshot), row(a.id, b.snapshot)])).toThrow(TypeError);
   });
 
   it("takes no id and so reads nothing by one: its function takes the rows alone", () => {

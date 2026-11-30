@@ -4,7 +4,7 @@
  * Nothing under src/lib/assistant/ reaches MGM's records except through a
  * `ReadPort` that a later pull request implements elsewhere. So a source file
  * here imports only relative modules that stay inside this directory, zod and
- * the pure result schema, and names no database client, composer, service
+ * the pure result schema and the pure investigator, and names no database client, composer, service
  * role, `dispatchView` or `readForAssistant`.
  *
  * The check reads each file with the TypeScript parser, not regular
