@@ -22,9 +22,10 @@ import "server-only";
  * it is served to an agent client signed in as that tenant, for their own
  * unit, while the tenant app and the assistant are both on for the unit's
  * organization, and never to a staff member's assistant
- * (dispatchTenantView in src/lib/gui/host/server/view.ts). `tenant.home`
- * and `tenant.usage-month` carry the mark, with their entries;
- * `tenant.usage-day` gets its own in a pull request of its own.
+ * (dispatchTenantView in src/lib/gui/host/server/view.ts). All three,
+ * `tenant.home`, `tenant.usage-month` and `tenant.usage-day`, carry the
+ * mark, each with its entry; a tenant view added later is unmarked until
+ * its own entry is reviewed.
  */
 import type { Contribution } from "@/lib/gui/surface";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -123,6 +124,11 @@ export const TENANT_APP_SURFACE: Contribution = {
       ext: { schema: TENANT_USAGE_DAY_EXT_SCHEMA, zod: TenantUsageDayExt },
       examples: TENANT_USAGE_DAY_EXAMPLES,
       load: loadTenantUsageDay,
+      // Read by an agent client signed in as this tenant, for their own unit
+      // only, while the tenant app and the assistant are both on for the
+      // unit's organization (ADR-007 decision 10; its entry on
+      // src/lib/gui/assistant-reads.ts).
+      agent: "read",
     },
   ],
 };
