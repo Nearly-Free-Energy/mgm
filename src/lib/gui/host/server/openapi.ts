@@ -33,6 +33,7 @@ import "server-only";
 import { z } from "zod";
 import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import { CORE_ENTITY_KINDS, MGM_BUNDLED_PLUGINS, type MgmPluginName } from "@/lib/plugins/bundled";
+import { CROSS_SITE_REFUSAL } from "@/lib/security/cross-site";
 import { GUI_CONTRACT, type EntityKind, type Json } from "../../contract";
 import { OWN_ID_RE, byCatalogOrder } from "../shared/merge-actions";
 import { TENANT_UNIT_PARAM } from "../shared/tenant-units";
@@ -43,6 +44,7 @@ import {
   BODY_CODES,
   GATE_CODES,
   HOST_CODES,
+  MIDDLEWARE_CODES,
   PREPARE_AGAIN,
   gateCode,
   listedCodes,
@@ -157,6 +159,13 @@ const OWN_SCHEMAS: Readonly<Record<string, JsonObject>> = {
     properties: { error: { type: "string" } },
     required: ["error"],
   },
+  CrossSiteRefusal: {
+    type: "object",
+    description:
+      "Middleware's answer, before any route runs, to a write sent without a bearer token from a page that is not one of MGM's own, as the browser marks it.",
+    properties: { error: { type: "string" }, code: { const: CROSS_SITE_REFUSAL.code } },
+    required: ["error", "code"],
+  },
 };
 
 const schemaRef = (name: string): JsonObject => ({ $ref: `#/components/schemas/${name}` });
@@ -268,6 +277,14 @@ const NOT_RELEASED =
   "This route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.";
 const SESSION_REQUIRED = "Middleware answers a request with no session `{ error }`, with no code, before the route runs.";
 /**
+ * Middleware's 403 for a write (src/middleware.ts, ownPagesOnlyRefusal in
+ * src/lib/security/cross-site.ts), which it answers on every write route
+ * the document describes: none is in OWN_PAGES_EXEMPT_WRITES, and
+ * openapi.test.ts fails once one is.
+ */
+const CROSS_SITE: Coded = { code: CROSS_SITE_REFUSAL.code, ...MIDDLEWARE_CODES[CROSS_SITE_REFUSAL.code] };
+const CROSS_SITE_TEXT = `- \`${CROSS_SITE.code}\`: ${CROSS_SITE.meaning}`;
+/**
  * An action route's own 401: middleware checks only the token's signature
  * and expiry, so a session signed out elsewhere reaches the route, whose
  * Supabase Auth check refuses it (CLAUDE.md § "Session checks before
@@ -287,18 +304,41 @@ const extensions = (response: JsonObject): JsonObject =>
   Object.fromEntries(Object.entries(response).filter(([key]) => key.startsWith("x-")));
 
 /**
+ * A write's 403: middleware's cross_site_request, with the route's own 403
+ * beside it when it has one, or when its list is partial (an action's
+ * route, which may answer a 403 of its own the document does not list).
+ */
+function writeRefusal(own403: JsonObject | undefined, o: { routeSchema: JsonObject; partial: boolean }): JsonObject {
+  const codes = [...((own403?.["x-mgm-codes"] as string[] | undefined) ?? []), CROSS_SITE.code].sort(byText);
+  const withRoute = own403 !== undefined || o.partial;
+  return {
+    description: own403 ? `${CROSS_SITE_TEXT}\n${own403.description as string}` : o.partial ? `${CROSS_SITE_TEXT}\n\n${ROUTE_OWN}` : CROSS_SITE_TEXT,
+    content: {
+      "application/json": {
+        schema: withRoute ? { anyOf: [o.routeSchema, schemaRef("CrossSiteRefusal")] } : schemaRef("CrossSiteRefusal"),
+      },
+    },
+    ...(own403 ? extensions(own403) : {}),
+    "x-mgm-codes": codes,
+    ...(o.partial ? { "x-mgm-codes-complete": false } : {}),
+  };
+}
+
+/**
  * The responses of an operation: its answer, each refusal by status, then
  * `default`. A JSON object lists integer-like keys first, so an action's
  * "2XX" follows its refusals. 401 is middleware's answer, with the route's
  * own beside it when the route has one; a route not released also gets
- * middleware's plain-text 404.
+ * middleware's plain-text 404; a write also gets middleware's 403
+ * (writeRefusal).
  */
 function responses(
   answer: [string, JsonObject],
   refused: Map<number, JsonObject>,
-  o: { released: boolean; routeSchema: JsonObject; fallback?: JsonObject },
+  o: { released: boolean; routeSchema: JsonObject; fallback?: JsonObject; write?: { partial: boolean } },
 ): JsonObject {
   const byStatus = new Map(refused);
+  if (o.write) byStatus.set(403, writeRefusal(byStatus.get(403), { routeSchema: o.routeSchema, partial: o.write.partial }));
   const own401 = byStatus.get(401);
   byStatus.set(
     401,
@@ -565,7 +605,7 @@ function hostOperation(route: HostRoute, surface: DescribedSurface, gated: GateL
     responses: responses(
       ["200", { description: route.answer.description, content: { "application/json": { schema: route.answer.schema } } }],
       refusalResponses(coded, schemaRef("HostFailureBody"), { partial: false }),
-      { released: isReleased, routeSchema: schemaRef("HostFailureBody") },
+      { released: isReleased, routeSchema: schemaRef("HostFailureBody"), ...(route.method === "GET" ? {} : { write: { partial: false } }) },
     ),
     "x-mgm-released": isReleased,
   };
@@ -739,6 +779,7 @@ function actionOperation(method: string, pattern: string, group: readonly Regist
       {
         released: isReleased,
         routeSchema: schemaRef("ActionRefusal"),
+        write: { partial: true },
         fallback: {
           description: "Any other refusal: the route's own, at a status not described above.",
           content: { "application/json": { schema: schemaRef("ActionRefusal") } },
@@ -821,7 +862,7 @@ export function openApiDocument(surface: DescribedSurface): OpenApiDocument {
       description: [
         stable.text,
         "MGM's API is the routes it already has: the GUI host's routes under /api/gui/, which describe MGM and read it, and the route of each action a plugin contributes, the only way to write. Each operation needs a signed-in person, and acts with what that person may do in a browser.",
-        "The GUI host's routes refuse with `{ error, code }` (HostFailureBody): read `code`, which is stable, and show `error`. An action's route answers the codes this document names for it in `code` too, but its own refusals were written before the described API and are not all alike (ActionRefusal says how to read them). Each operation names the codes its route is known to answer, in each response's `x-mgm-codes`, and `x-mgm-error-codes` lists them all with what each means. On an action's route that list is partial, and each response says so with `x-mgm-codes-complete: false`. Middleware answers two requests itself, before any route, and with no code: a request with no session (401, `{ error }`), and one to a path this release does not serve (404, plain text; such an operation says `x-mgm-released: false`).",
+        "The GUI host's routes refuse with `{ error, code }` (HostFailureBody): read `code`, which is stable, and show `error`. An action's route answers the codes this document names for it in `code` too, but its own refusals were written before the described API and are not all alike (ActionRefusal says how to read them). Each operation names the codes its route is known to answer, in each response's `x-mgm-codes`, and `x-mgm-error-codes` lists them all with what each means. On an action's route that list is partial, and each response says so with `x-mgm-codes-complete: false`. Middleware answers two requests itself, before any route, and with no code: a request with no session (401, `{ error }`), and one to a path this release does not serve (404, plain text; such an operation says `x-mgm-released: false`). It also takes a write sent without a bearer token from MGM's own pages only, as the browser marks them (`Sec-Fetch-Site`, or `Origin` where it sends no `Sec-Fetch-Site`), and answers any other 403 `{ error, code: \"cross_site_request\" }` (CrossSiteRefusal), named on every write operation. A request with a bearer token is not held to it.",
         "An action's route is listed with its actions under `x-mgm-actions`, as GET /api/gui/catalog describes them; the catalog also says which the person may send now. An action is prepared with POST /api/gui/prepare, then sent to its own route.",
         "Generated from MGM's action registry by `npm run api:openapi`; do not edit it by hand.",
       ].join("\n\n"),

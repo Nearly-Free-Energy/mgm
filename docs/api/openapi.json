@@ -4,7 +4,7 @@
     "title": "MGM described API",
     "version": "0.2.2",
     "summary": "The GUI host's routes, and the route of every action MGM's plugins describe.",
-    "description": "**Experimental while GUI_CONTRACT is 0.x.** `info.version` is GUI_CONTRACT, 0.2.2 here. It versions the shapes the GUI contract defines: what the host's routes take and answer, and how the catalog describes an action. Until 1.0 a minor version may change any of those shapes, and a patch only adds optional fields, kinds or values.\n\nIt does not version what the document lists. Actions, their routes and the codes they answer are added and changed from one MGM release to the next while GUI_CONTRACT stays the same, and an action's body is its own: each action gives the version of its input as `inputVersion`, under `x-mgm-actions`. Read the document of the MGM release you call.\n\nMGM's API is the routes it already has: the GUI host's routes under /api/gui/, which describe MGM and read it, and the route of each action a plugin contributes, the only way to write. Each operation needs a signed-in person, and acts with what that person may do in a browser.\n\nThe GUI host's routes refuse with `{ error, code }` (HostFailureBody): read `code`, which is stable, and show `error`. An action's route answers the codes this document names for it in `code` too, but its own refusals were written before the described API and are not all alike (ActionRefusal says how to read them). Each operation names the codes its route is known to answer, in each response's `x-mgm-codes`, and `x-mgm-error-codes` lists them all with what each means. On an action's route that list is partial, and each response says so with `x-mgm-codes-complete: false`. Middleware answers two requests itself, before any route, and with no code: a request with no session (401, `{ error }`), and one to a path this release does not serve (404, plain text; such an operation says `x-mgm-released: false`).\n\nAn action's route is listed with its actions under `x-mgm-actions`, as GET /api/gui/catalog describes them; the catalog also says which the person may send now. An action is prepared with POST /api/gui/prepare, then sent to its own route.\n\nGenerated from MGM's action registry by `npm run api:openapi`; do not edit it by hand.",
+    "description": "**Experimental while GUI_CONTRACT is 0.x.** `info.version` is GUI_CONTRACT, 0.2.2 here. It versions the shapes the GUI contract defines: what the host's routes take and answer, and how the catalog describes an action. Until 1.0 a minor version may change any of those shapes, and a patch only adds optional fields, kinds or values.\n\nIt does not version what the document lists. Actions, their routes and the codes they answer are added and changed from one MGM release to the next while GUI_CONTRACT stays the same, and an action's body is its own: each action gives the version of its input as `inputVersion`, under `x-mgm-actions`. Read the document of the MGM release you call.\n\nMGM's API is the routes it already has: the GUI host's routes under /api/gui/, which describe MGM and read it, and the route of each action a plugin contributes, the only way to write. Each operation needs a signed-in person, and acts with what that person may do in a browser.\n\nThe GUI host's routes refuse with `{ error, code }` (HostFailureBody): read `code`, which is stable, and show `error`. An action's route answers the codes this document names for it in `code` too, but its own refusals were written before the described API and are not all alike (ActionRefusal says how to read them). Each operation names the codes its route is known to answer, in each response's `x-mgm-codes`, and `x-mgm-error-codes` lists them all with what each means. On an action's route that list is partial, and each response says so with `x-mgm-codes-complete: false`. Middleware answers two requests itself, before any route, and with no code: a request with no session (401, `{ error }`), and one to a path this release does not serve (404, plain text; such an operation says `x-mgm-released: false`). It also takes a write sent without a bearer token from MGM's own pages only, as the browser marks them (`Sec-Fetch-Site`, or `Origin` where it sends no `Sec-Fetch-Site`), and answers any other 403 `{ error, code: \"cross_site_request\" }` (CrossSiteRefusal), named on every write operation. A request with a bearer token is not held to it.\n\nAn action's route is listed with its actions under `x-mgm-actions`, as GET /api/gui/catalog describes them; the catalog also says which the person may send now. An action is prepared with POST /api/gui/prepare, then sent to its own route.\n\nGenerated from MGM's action registry by `npm run api:openapi`; do not edit it by hand.",
     "license": {
       "name": "EPL-2.0",
       "identifier": "EPL-2.0"
@@ -153,6 +153,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -583,6 +604,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -780,6 +822,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -942,6 +1005,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -1126,6 +1210,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -1296,6 +1401,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_period_totals_changed`: The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -1439,6 +1565,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -1634,6 +1781,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -1852,6 +2020,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -2109,6 +2298,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -2324,6 +2534,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -2663,6 +2894,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -3020,6 +3272,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -3187,6 +3460,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "2XX": {
             "description": "The route did the write."
           },
@@ -3335,6 +3629,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "2XX": {
@@ -3507,6 +3822,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -3736,6 +4072,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -3911,6 +4268,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -4090,6 +4468,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -4606,15 +5005,23 @@
             ]
           },
           "403": {
-            "description": "- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_human_only`: The action is human-only, and it was asked for as a proposal (with `provenance`).\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.",
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n- `gui_action_refused`: The action's own prepare refused it, for a reason other than not finding its record. The status and the message are the action's.\n- `gui_agent_refused`: The caller is an assistant (an agent client), and this host route or step is closed to it: an assistant reads only the routes and views ADR-008 decision 6 and ADR-007 allow it, and writes nothing.\n- `gui_human_only`: The action is human-only, and it was asked for as a proposal (with `provenance`).\n- `gui_no_access`: The person holds no role, or reaches no organization the answer needs.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HostFailureBody"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HostFailureBody"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
                 }
               }
             },
             "x-mgm-codes": [
+              "cross_site_request",
               "gui_action_refused",
               "gui_agent_refused",
               "gui_human_only",
@@ -5213,6 +5620,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -5442,6 +5870,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -5744,6 +6193,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -5984,6 +6454,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -6165,6 +6656,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -6395,6 +6907,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -6616,6 +7149,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -6768,6 +7322,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -6932,6 +7507,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -7172,6 +7768,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `metering_connection_name_required`: The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -7392,6 +8009,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -7571,6 +8209,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -7798,6 +8457,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "2XX": {
             "description": "The route did the write."
           },
@@ -7974,6 +8654,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "2XX": {
@@ -8167,6 +8868,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "2XX": {
@@ -8382,6 +9104,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `version_conflict`: The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -8553,6 +9296,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "2XX": {
             "description": "The route did the write."
           },
@@ -8721,6 +9485,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "2XX": {
@@ -8949,6 +9734,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "2XX": {
             "description": "The route did the write."
           },
@@ -9139,6 +9945,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "2XX": {
             "description": "The route did the write."
           },
@@ -9301,6 +10128,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -9557,6 +10405,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -9886,6 +10755,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -10287,6 +11177,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -10569,6 +11480,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -10718,6 +11650,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "409": {
@@ -10901,6 +11854,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "409": {
             "description": "- `community_management_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
@@ -11078,6 +12052,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "2XX": {
             "description": "The route did the write."
           },
@@ -11253,6 +12248,27 @@
             "x-mgm-codes": [],
             "x-mgm-codes-complete": false
           },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
+            "x-mgm-codes-complete": false
+          },
           "2XX": {
             "description": "The route did the write."
           },
@@ -11387,6 +12403,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "2XX": {
@@ -11524,6 +12561,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "2XX": {
@@ -11675,6 +12733,27 @@
               }
             },
             "x-mgm-codes": [],
+            "x-mgm-codes-complete": false
+          },
+          "403": {
+            "description": "- `cross_site_request`: A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CrossSiteRefusal"
+                    }
+                  ]
+                }
+              }
+            },
+            "x-mgm-codes": [
+              "cross_site_request"
+            ],
             "x-mgm-codes-complete": false
           },
           "2XX": {
@@ -14233,6 +15312,22 @@
           "confirm",
           "typed",
           "ceremony"
+        ]
+      },
+      "CrossSiteRefusal": {
+        "type": "object",
+        "description": "Middleware's answer, before any route runs, to a write sent without a bearer token from a page that is not one of MGM's own, as the browser marks it.",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "const": "cross_site_request"
+          }
+        },
+        "required": [
+          "error",
+          "code"
         ]
       },
       "EntityHit": {
@@ -16978,6 +18073,13 @@
         "healthy"
       ],
       "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "cross_site_request",
+      "status": [
+        403
+      ],
+      "meaning": "A write sent with a browser's session, or with no credential, that the browser marks as sent from a page that is not one of MGM's own (Sec-Fetch-Site, or Origin where it sends no Sec-Fetch-Site). Middleware answers it before the route runs, and nothing is read or written. Send it from MGM's pages, or as an app with a bearer token, which this check does not apply to."
     },
     {
       "code": "gui_action_refused",
