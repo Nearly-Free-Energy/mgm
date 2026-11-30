@@ -61,6 +61,8 @@ function refusal(
 }
 
 const fn = async () => null;
+/** A file an action may take (FileInput). */
+const LOGO = { field: "file", label: "Logo", accept: ["image/png", "image/jpeg"], maxBytes: 2 * 1024 * 1024 };
 /** The id of the fixture watcher's one example. */
 const PERIOD_ID = "00000000-0000-4000-8000-0000000000c1";
 const TEXT = { t: "text", text: "a" };
@@ -120,6 +122,15 @@ describe("parseContribution", () => {
   it("accepts a strict object at the input's root, with its bound field among the properties", () => {
     const c = copy(BILLING_SURFACE) as Draft;
     c.actions[0].input = z.strictObject({ microgrid_id: z.uuid(), name: z.string() });
+    expect(() => parseContribution(c, CATALOG)).not.toThrow();
+  });
+
+  it("accepts a file on a write whose input has no field but its bound path segments", () => {
+    const c = copy(BILLING_SURFACE) as Draft;
+    c.actions[1].file = LOGO;
+    expect(parseContribution(c, CATALOG).contribution.actions?.[1].file).toEqual(LOGO);
+    // The bound segment may be among the input's properties, as the form never shows it.
+    c.actions[1].input = z.strictObject({ periodId: z.uuid().optional() });
     expect(() => parseContribution(c, CATALOG)).not.toThrow();
   });
 
@@ -293,6 +304,18 @@ describe("parseContribution", () => {
     ["prepareWithValues at level none", (c) => Object.assign(c.actions[0], { confirm: "none", prepare: fn, prepareWithValues: true }), ["actions", 0, "prepareWithValues"], "an action that prepares with the form's values needs a confirmation step"],
     ["prepareWithValues that is not true", (c) => (c.actions[2].prepareWithValues = false), ["actions", 2, "prepareWithValues"]],
     ["more than eight prepareAgainOn codes", (c) => (c.actions[2].prepareAgainOn = Array.from({ length: 9 }, (_, i) => `billing_changed_${i}`)), ["actions", 2, "prepareAgainOn"]],
+    // A file
+    ["a file beside fields a person enters", (c) => (c.actions[0].file = LOGO), ["actions", 0, "file"], "billing.create-period: an action that takes a file has no other field to enter, but its input has microgrid_id, start_date, end_date"],
+    ["a file beside a bound body field", (c) => (c.actions[0].file = LOGO), ["actions", 0, "file"], "an action that takes a file cannot bind body fields"],
+    ["a file on a ceremony action", (c) => (c.actions[2].file = LOGO), ["actions", 2, "file"], "a ceremony action cannot take a file: its confirmation is sent in a JSON body"],
+    ["a file on a DELETE", (c) => Object.assign(c.actions[1], { file: LOGO, method: "DELETE", confirm: "typed", prepare: fn }), ["actions", 1, "file"], "a DELETE action cannot take a file"],
+    ["a file field that is not lower-case", (c) => (c.actions[1].file = { ...LOGO, field: "Logo-File" }), ["actions", 1, "file", "field"], "Expected a lower-case field name"],
+    ["a file with no media type", (c) => (c.actions[1].file = { ...LOGO, accept: [] }), ["actions", 1, "file", "accept"]],
+    ["a file media type that is not one", (c) => (c.actions[1].file = { ...LOGO, accept: ["png"] }), ["actions", 1, "file", "accept", 0], "Expected a media type such as image/png"],
+    ["a file media type listed twice", (c) => (c.actions[1].file = { ...LOGO, accept: ["image/png", "image/png"] }), ["actions", 1, "file", "accept"], "Each media type is listed once"],
+    ["a file larger than a request can carry", (c) => (c.actions[1].file = { ...LOGO, maxBytes: 5 * 1024 * 1024 }), ["actions", 1, "file", "maxBytes"]],
+    ["a file of no size", (c) => (c.actions[1].file = { ...LOGO, maxBytes: 0 }), ["actions", 1, "file", "maxBytes"]],
+    ["an unknown file key", (c) => (c.actions[1].file = { ...LOGO, name: "logo.png" }), ["actions", 1, "file"], 'Unrecognized key: "name"'],
     // Segments and kinds
     ["a segment without a param", (c) => (c.views[0].params = {}), ["views", 0, "params"], 'params has no kind for the segment "id"'],
     ["a param that is not a segment", (c) => (c.views[0].params.periodId = "billingPeriod"), ["views", 0, "params", "periodId"], '"periodId" is not a segment of the path'],

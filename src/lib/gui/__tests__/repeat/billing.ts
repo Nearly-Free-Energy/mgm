@@ -3,7 +3,8 @@
  * with their fixture: one organization, community and microgrid (UGX,
  * Africa/Kampala) with a rate schedule, and a draft period per month so no
  * case reaches another's rows. Meters are read from a provider registered
- * for this microgrid only.
+ * for this microgrid only. The invoice logo case stores an image under the
+ * community's folder of the invoice-logos bucket, which cleanup empties.
  *
  * Each case is sent as the person the action is offered to: a manager of the
  * organization, or a super admin for Mark as refunded and Mark as failed,
@@ -46,6 +47,11 @@ const BILL_30 = {
 const paymentCase = (n: number, as: Case["as"], body: Record<string, unknown>): readonly Case[] => [
   { as, params: { lineItemId: bill(n) }, body: () => body, first: 200, second: 400 },
 ];
+
+/** A 1x1 PNG, for the invoice logo upload. */
+const LOGO_PNG = Uint8Array.from(
+  Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+);
 
 let unregister: (() => void) | null = null;
 
@@ -122,6 +128,18 @@ export const BILLING_CASES: CaseModule = {
         ],
       },
     ],
+    // Named by its bytes, the image is already stored and already the logo:
+    // 200, nothing stored or written.
+    "billing.upload-invoice-logo": [
+      {
+        as: "manager",
+        params: { id: COMMUNITY },
+        body: () => ({}),
+        file: () => new File([LOGO_PNG], "logo.png", { type: "image/png" }),
+        first: 200,
+        second: 200,
+      },
+    ],
     // A version already starts that day: 409.
     "billing.grid-tariff-add": [
       {
@@ -137,6 +155,14 @@ export const BILLING_CASES: CaseModule = {
   async cleanup() {
     unregister?.();
     unregister = null;
+    // The invoice logo upload's objects, which no row's deletion removes.
+    const bucket = (await serviceClient()).storage.from("invoice-logos");
+    const { data: objects, error } = await bucket.list(COMMUNITY, { limit: 1000 });
+    if (error) throw new Error(`[repeat billing] invoice-logos: ${error.message}`);
+    if (objects?.length) {
+      const removed = await bucket.remove(objects.map((o) => `${COMMUNITY}/${o.name}`));
+      if (removed.error) throw new Error(`[repeat billing] invoice-logos: ${removed.error.message}`);
+    }
     await cleanupTestData({ orgIds: [ORG], userEmails: Object.values(EMAILS) });
   },
 

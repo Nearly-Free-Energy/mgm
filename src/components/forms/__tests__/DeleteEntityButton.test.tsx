@@ -10,6 +10,8 @@
 //       the reason and opens no dialog.
 //   (d) The DELETE carries the name the dialog asked for, typed, which the
 //       community and microgrid routes require.
+//   (e) An edge's DELETE carries it too, and is not sent until the name is
+//       typed: DELETE /api/edges/[id] refuses a request without it (428).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -129,5 +131,45 @@ describe("DeleteEntityButton delete", () => {
     expect(url).toBe(`/api/microgrids/${ID}`);
     expect(init.method).toBe("DELETE");
     expect(JSON.parse(init.body as string)).toEqual({ confirmation: { acknowledged: [], typed: "Kiwafu" } });
+  });
+
+  it("(e) sends an edge's delete only once its name is typed, and with it as the confirmation", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "GET") {
+        return new Response(
+          JSON.stringify({
+            entity: { id: EDGE_ID, name: "Gateway 1" },
+            descendant_counts: { kind: "edge" },
+            as_of: "2026-11-29T00:00:00Z",
+            parent: { kind: "microgrid", id: "33333333-3333-4333-8333-333333333333" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DeleteEntityButton entity="edge" id={EDGE_ID} name="Gateway 1" />);
+
+    fireEvent.click(screen.getByRole("button", { name: /delete edge/i }));
+    const input = await screen.findByLabelText("Type edge name to confirm");
+    const confirm = screen.getByRole("button", { name: "Delete edge" }) as HTMLButtonElement;
+
+    // A wrong name keeps Confirm disabled, so no DELETE goes out.
+    fireEvent.change(input, { target: { value: "Gateway 2" } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: "Gateway 1" } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe(`/api/edges/${EDGE_ID}`);
+    expect(init.method).toBe("DELETE");
+    expect(init.headers).toEqual({ "Content-Type": "application/json" });
+    expect(JSON.parse(init.body as string)).toEqual({ confirmation: { acknowledged: [], typed: "Gateway 1" } });
   });
 });

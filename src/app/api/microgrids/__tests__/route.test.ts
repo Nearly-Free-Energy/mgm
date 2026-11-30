@@ -166,6 +166,7 @@ describe("POST /api/microgrids", () => {
       })
     );
     expect(res.status).toBe(422);
+    expect((await res.clone().json()).code).toBe("microgrid_invalid_currency");
     const json = await res.json();
     expect(json.field).toBe("currency");
   });
@@ -194,6 +195,35 @@ describe("POST /api/microgrids", () => {
       })
     );
     expect(res.status).toBe(403);
+  });
+
+  it("refuses a body that is not JSON, and a community_id that is not a UUID, with a code (#317)", async () => {
+    const { POST } = await import("../route");
+    const notJson = new NextRequest("http://localhost/api/microgrids", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    const res = await POST(notJson);
+    expect([res.status, await res.json()]).toEqual([400, { error: "Invalid JSON body", code: "microgrid_invalid_body" }]);
+
+    const malformed = await POST(makePost({ community_id: "not-a-uuid", name: "New MG", currency: "UGX" }));
+    expect([malformed.status, await malformed.json()]).toEqual([
+      400,
+      { error: "Invalid community_id — expected UUID.", code: "microgrid_invalid_community", field: "community_id" },
+    ]);
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it("answers 403 with a code for a community the caller cannot read (#317)", async () => {
+    mockParentMaybeSingle.mockReset().mockResolvedValue({ data: null, error: null });
+    const { POST } = await import("../route");
+    const res = await POST(makePost({ community_id: VALID_COMMUNITY, name: "New MG", currency: "UGX" }));
+    expect([res.status, await res.json()]).toEqual([
+      403,
+      { error: "Not authorized to add microgrids to this community.", code: "community_forbidden" },
+    ]);
+    expect(mockInsert).not.toHaveBeenCalled();
   });
 
   it("returns 409 when community management is disabled", async () => {
@@ -378,6 +408,27 @@ describe("PATCH /api/microgrids/[id]", () => {
       params: Promise.resolve({ id: VALID_MICROGRID }),
     });
     expect(res.status).toBe(403);
+  });
+
+  it("refuses an id that is not a UUID, and a microgrid the caller cannot read, with a code (#317)", async () => {
+    const { PATCH } = await import("../[id]/route");
+    const malformed = await PATCH(makePatch("not-a-uuid", { name: "X" }), {
+      params: Promise.resolve({ id: "not-a-uuid" }),
+    });
+    expect([malformed.status, await malformed.json()]).toEqual([
+      400,
+      { error: "Invalid microgrid id — expected UUID.", code: "microgrid_invalid_id" },
+    ]);
+
+    mockParentMaybeSingle.mockReset().mockResolvedValue({ data: null, error: null });
+    const hidden = await PATCH(makePatch(VALID_MICROGRID, { name: "X" }), {
+      params: Promise.resolve({ id: VALID_MICROGRID }),
+    });
+    expect([hidden.status, await hidden.json()]).toEqual([
+      403,
+      { error: "Not authorized to update this microgrid.", code: "community_forbidden" },
+    ]);
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 
   it("returns 409 on rename collision with 23505 constraint", async () => {

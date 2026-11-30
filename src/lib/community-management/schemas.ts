@@ -37,8 +37,14 @@ const bodyError = (issue: { code: string; keys?: string[] }) =>
     ? `Unknown field: ${(issue.keys ?? []).join(", ")}`
     : "Request body must be an object";
 
-/** The answer each of these routes gave a body that was not JSON. */
-const INVALID_JSON: RefusedBody = { status: 400, body: { error: "Invalid JSON body" } };
+/**
+ * The answer each of these routes gave a body that was not JSON, with the
+ * code its entity gives a body that is JSON but not an object on an edit
+ * (`community_invalid_body`, `microgrid_invalid_body`, `tenant_invalid_body`):
+ * the text and the status are the same, so a client branches on one code for
+ * both. If the two come to differ, give each its own.
+ */
+const invalidJson = (code: string): RefusedBody => ({ status: 400, body: { error: "Invalid JSON body", code } });
 
 /** The loose UUID the operations check a device id with (8-4-4-4-12 hex digits), as z.guid() checks one. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,7 +91,7 @@ export const CreateCommunityBody = z.strictObject(
 );
 export const CREATE_COMMUNITY_BODY_VERSION = 1;
 export const CREATE_COMMUNITY_REFUSALS: BodyRefusals = {
-  json: INVALID_JSON,
+  json: invalidJson("community_invalid_body"),
   issue(issue) {
     // The route read org_id off any body, so one that is not an object had none.
     if (notAnObject(issue)) return { status: 400, body: { error: ORG_ID, code: "community_invalid_org", field: "org_id" } };
@@ -114,7 +120,7 @@ export const UpdateCommunityBody = z.strictObject(
 );
 export const UPDATE_COMMUNITY_BODY_VERSION = 1;
 export const UPDATE_COMMUNITY_REFUSALS: BodyRefusals = {
-  json: INVALID_JSON,
+  json: invalidJson("community_invalid_body"),
   issue(issue) {
     if (notAnObject(issue)) return { status: 400, body: { error: "Invalid JSON body", code: "community_invalid_body" } };
     if (keyOf(issue) === "name") {
@@ -172,9 +178,10 @@ const COMMUNITY_ID = "Invalid community_id — expected UUID.";
 
 /**
  * POST /api/microgrids. `community_id` is the community it goes under,
- * bound from the action's entity; the route answered a malformed one itself,
- * with no code. A second send with the same name is refused: a microgrid's
- * name is unique in its community (microgrids_community_name_unique). If a
+ * bound from the action's entity; the route answers a malformed one itself,
+ * with the code the operation gives it (`microgrid_invalid_community`). A
+ * second send with the same name is refused: a microgrid's name is unique in
+ * its community (microgrids_community_name_unique). If a
  * migration drops that constraint, a second send adds a second microgrid,
  * and community.create-microgrid is "unsafe".
  */
@@ -192,11 +199,15 @@ export const CreateMicrogridBody = z.strictObject(
 );
 export const CREATE_MICROGRID_BODY_VERSION = 1;
 export const CREATE_MICROGRID_REFUSALS: BodyRefusals = {
-  json: INVALID_JSON,
+  json: invalidJson("microgrid_invalid_body"),
   issue(issue) {
     // The route read community_id off any body, so one that is not an object had none.
-    if (notAnObject(issue)) return { status: 400, body: { error: COMMUNITY_ID, field: "community_id" } };
-    if (keyOf(issue) === "community_id") return { status: 400, body: { error: issue.message, field: "community_id" } };
+    if (notAnObject(issue)) {
+      return { status: 400, body: { error: COMMUNITY_ID, code: "microgrid_invalid_community", field: "community_id" } };
+    }
+    if (keyOf(issue) === "community_id") {
+      return { status: 400, body: { error: issue.message, code: "microgrid_invalid_community", field: "community_id" } };
+    }
     return microgridFieldRefusal(issue);
   },
 };
@@ -233,7 +244,7 @@ export const UpdateMicrogridBody = z.strictObject(
 );
 export const UPDATE_MICROGRID_BODY_VERSION = 1;
 export const UPDATE_MICROGRID_REFUSALS: BodyRefusals = {
-  json: INVALID_JSON,
+  json: invalidJson("microgrid_invalid_body"),
   issue(issue) {
     if (notAnObject(issue)) return { status: 400, body: { error: "Invalid JSON body", code: "microgrid_invalid_body" } };
     const key = keyOf(issue);
@@ -271,9 +282,10 @@ const MICROGRID_ID = "microgrid_id is required.";
 
 /**
  * POST /api/tenants/with-meter. `microgrid_id` is the microgrid the tenant
- * belongs to, bound from the action's entity; the route answered a missing
- * one itself, with no code. With `device_id` the tenant gets that meter as
- * its primary consumption meter; without it, or with null or blank text,
+ * belongs to, bound from the action's entity; the route answers a missing
+ * one itself, with the code the operation gives it
+ * (`tenant_microgrid_required`). With `device_id` the tenant gets that meter
+ * as its primary consumption meter; without it, or with null or blank text,
  * it is billed from readings typed by hand. Each send without a meter adds
  * a tenant: names are not unique.
  */
@@ -314,10 +326,12 @@ export const CreateTenantBody = z.strictObject(
 );
 export const CREATE_TENANT_BODY_VERSION = 1;
 export const CREATE_TENANT_REFUSALS: BodyRefusals = {
-  json: INVALID_JSON,
+  json: invalidJson("tenant_invalid_body"),
   issue(issue) {
     // The route read microgrid_id off any body, so one that is not an object had none.
-    if (notAnObject(issue)) return { status: 422, body: { error: MICROGRID_ID, field: "microgrid_id" } };
+    if (notAnObject(issue)) {
+      return { status: 422, body: { error: MICROGRID_ID, code: "tenant_microgrid_required", field: "microgrid_id" } };
+    }
     const key = keyOf(issue);
     const at = (status: 400 | 422, code: string): RefusedBody => ({
       status,
@@ -325,7 +339,7 @@ export const CREATE_TENANT_REFUSALS: BodyRefusals = {
     });
     switch (key) {
       case "microgrid_id":
-        return { status: 422, body: { error: issue.message, field: "microgrid_id" } };
+        return { status: 422, body: { error: issue.message, code: "tenant_microgrid_required", field: "microgrid_id" } };
       case "display_name":
         return at(422, "tenant_name_required");
       case "device_id":
@@ -409,7 +423,7 @@ export const UpdateTenantBody = z.strictObject(
 );
 export const UPDATE_TENANT_BODY_VERSION = 1;
 export const UPDATE_TENANT_REFUSALS: BodyRefusals = {
-  json: INVALID_JSON,
+  json: invalidJson("tenant_invalid_body"),
   unknownKeysFirst: true,
   issue(issue) {
     const answer = (code: string, reason?: string): RefusedBody => ({

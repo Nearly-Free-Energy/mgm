@@ -71,6 +71,7 @@ BEGIN
       (org_a, 'pesapal', true),
       (org_a, 'tenant-app', false),
       (org_a, 'operations', true),
+      (org_a, 'assistant', false),
       (org_b, 'organization-directory', true),
       (org_b, 'community-management', true),
       (org_b, 'metering', false),
@@ -78,7 +79,8 @@ BEGIN
       (org_b, 'payments', false),
       (org_b, 'pesapal', false),
       (org_b, 'tenant-app', false),
-      (org_b, 'operations', true)
+      (org_b, 'operations', true),
+      (org_b, 'assistant', false)
     ) AS t(org_id, plugin_name, enabled)
   LOOP
     IF mgm_plugin_enabled_for_org(expected.org_id, expected.plugin_name) IS DISTINCT FROM expected.enabled THEN
