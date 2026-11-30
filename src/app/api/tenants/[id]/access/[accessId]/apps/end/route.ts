@@ -29,7 +29,9 @@ import { parseJsonBody } from "@/lib/validation/parse-body";
  * on a unit whose microgrid the caller can access, while community
  * management is on (which the function asks again, since a signed-in caller
  * can call it directly). A tenant who also holds a staff row is reached
- * only from the Users page. The service role is not used. Ending an app is
+ * only from the Users page: for them the function ends nothing and answers
+ * 200 with 0 and false, as for a person with nothing connected, so the
+ * answer does not say who holds a staff row. The service role is not used. Ending an app is
  * allowed while the tenant app is off, as removing access is.
  *
  * Answers: 200 `{ sessions_ended, consent_revoked }`; a second end answers

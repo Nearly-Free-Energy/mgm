@@ -433,8 +433,13 @@ describe.skipIf(skip)("connected apps: an administrator ends another person's ap
     expect(await endTenantConnectedApp(U.superAdmin.client, F.unit, access, app)).toMatchObject({ outcome: "ended", sessionsEnded: 2 });
   });
 
-  it("reaches no one who holds a staff row, and refuses the caller's own row with DETAIL self", async () => {
-    expect(await endTenantConnectedApp(U.manager.client, F.unit, accessIdOf("staffTenant", F.unit), app)).toEqual({ outcome: "forbidden" });
+  it("ends nothing for a person who holds a staff row, answering as for nothing connected, and refuses the caller's own row with DETAIL self", async () => {
+    // The answer a tenant-only person with nothing connected gets, so it does not say who holds a staff row.
+    expect(await endTenantConnectedApp(U.manager.client, F.unit, accessIdOf("staffTenant", F.unit), app)).toEqual({
+      outcome: "ended",
+      sessionsEnded: 0,
+      consentRevoked: false,
+    });
     expect(stateOf("staffTenant")).toEqual(UNTOUCHED);
     // Self is answered before the staff rule: the renting manager is not tenant-only either.
     expect(await endTenantConnectedApp(U.rentingManager.client, F.unit, accessIdOf("rentingManager", F.unit), app)).toEqual({

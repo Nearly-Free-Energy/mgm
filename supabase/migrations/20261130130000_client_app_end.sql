@@ -39,13 +39,15 @@
 -- could from the page.
 --
 -- Answers, the shape of fn_client_sessions_end's: ('ended', sessions ended,
--- whether a consent was revoked). A second end answers ('ended', 0, false).
+-- whether a consent was revoked). A second end answers ('ended', 0, false),
+-- and so does the unit path for a person holding a staff row, with nothing
+-- ended (section 2).
 -- Refusals, each raised:
 --   42501             no signed-in caller, or a person the caller may not
 --                     reach (one who does not exist, a tenant-only person on
---                     the per-user path, a person holding a staff row on the
---                     unit path, a unit whose microgrid the caller cannot
---                     access); DETAIL 'self' for the caller's own id or row;
+--                     the per-user path, a unit whose microgrid the caller
+--                     cannot access); DETAIL 'self' for the caller's own id
+--                     or row;
 --   22004             a NULL argument;
 --   P0002             an unknown unit (to a caller who reaches every
 --                     microgrid), or an access row that is not a tenant row
@@ -174,9 +176,14 @@ BEGIN
     RAISE EXCEPTION 'Revoke your own apps from Connected apps.'
       USING ERRCODE = '42501', DETAIL = 'self';
   END IF;
+  -- A person who also holds a staff row is reached only from the Users
+  -- page. They are answered as a person with nothing connected, with
+  -- nothing ended, so the unit's access list tells no caller which of its
+  -- people hold a staff row anywhere, as fn_client_grants_of_tenant lists
+  -- neither; if that list comes to show such a person, revisit this.
   IF NOT fn_client_app_tenant_only(v_user) THEN
-    RAISE EXCEPTION 'You do not have permission to end this person''s apps.'
-      USING ERRCODE = '42501';
+    RETURN QUERY SELECT 'ended'::TEXT, 0, false;
+    RETURN;
   END IF;
 
   RETURN QUERY SELECT e.outcome, e.sessions_ended, e.consent_revoked
@@ -185,7 +192,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.fn_client_app_end_for_tenant_access(UUID, UUID, UUID) IS
-  '#273. Ends the app _client_id of the person holding tenant row _access_id of unit _tenant_id (fn_client_sessions_end with no session), only when every row they hold is a tenant row, for a caller who can access the unit''s microgrid, while community management is on for its organization. Never takes a user id. Refuses the caller''s own row (42501, DETAIL self). authenticated only.';
+  '#273. Ends the app _client_id of the person holding tenant row _access_id of unit _tenant_id (fn_client_sessions_end with no session), only when every row they hold is a tenant row (otherwise it ends nothing and answers as for a person with nothing connected), for a caller who can access the unit''s microgrid, while community management is on for its organization. Never takes a user id. Refuses the caller''s own row (42501, DETAIL self). authenticated only.';
 
 -- The service role carries no auth.uid(), so it is not granted (header).
 REVOKE EXECUTE ON FUNCTION public.fn_client_app_end_for_tenant_access(UUID, UUID, UUID) FROM PUBLIC, anon, service_role;

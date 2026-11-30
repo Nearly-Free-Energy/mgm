@@ -164,7 +164,9 @@ was dropped (`20261118100100_tenant_role_access.sql`).
   reaches only a person whose rows are all tenant rows: a tenant who also
   holds a staff row is reached from the Users page instead, under its own
   rule, so giving someone a unit gives no manager a way to end a super
-  admin's or another organization's apps. The person's access and other
+  admin's or another organization's apps. For such a person it ends
+  nothing and answers as for a person with nothing connected, so the
+  answer does not say who holds a staff row. The person's access and other
   apps are not changed, and it works while the tenant app is off.
 - The Users page never touches tenant rows. Removing someone's staff access
   there leaves the units they rent. Inviting an address whose only rows
