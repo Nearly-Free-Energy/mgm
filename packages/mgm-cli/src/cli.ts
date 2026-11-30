@@ -24,6 +24,9 @@ export type Output = {
   outStream?: NodeJS.WritableStream;
 };
 
+/** What `mgm --version` prints: this mgm's version (version.ts). */
+export type About = { version: () => string };
+
 export const USAGE = `Usage: mgm <command> [options]
 
 Commands:
@@ -49,6 +52,7 @@ Options:
   --agent                Sign in, say who is signed in, or sign out, as the assistant bridge
                          (login, whoami, logout)
   --print                Print the address without opening a browser (open)
+  --version              Print this mgm's version
   -h, --help             Show this help
 
 mgm speaks GUI contract ${CLI_CONTRACT}.`;
@@ -122,7 +126,7 @@ function checkArguments(command: string, extra: string[], values: Record<string,
 }
 
 /** Runs `mgm` with `argv` (the arguments after the command name) and answers the exit code. */
-export async function run(argv: string[], deps: Deps, output: Output): Promise<number> {
+export async function run(argv: string[], deps: Deps, output: Output, about: About = { version: () => "unknown" }): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -138,6 +142,7 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
         print: { type: "boolean", default: false },
         agent: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
+        version: { type: "boolean", default: false },
       },
     });
   } catch (error) {
@@ -146,6 +151,15 @@ export async function run(argv: string[], deps: Deps, output: Output): Promise<n
   }
   const { values, positionals } = parsed;
   const [command, ...extra] = positionals;
+  if (values.version && !values.help) {
+    if (positionals.length > 0) {
+      output.err(`mgm: --version takes no command\n\n${USAGE}\n`);
+      return 2;
+    }
+    const version = about.version();
+    output.out(values.json ? `${JSON.stringify({ version }, null, 2)}\n` : `${version}\n`);
+    return 0;
+  }
   if (values.help || command === undefined || command === "help") {
     output.out(`${USAGE}\n`);
     return command === undefined && !values.help ? 2 : 0;

@@ -4,7 +4,7 @@
  *
  * Pure: no server-only import, no clock, no I/O. A row is one investigation:
  * its day, its status, what it came to (the result's outcome, or why it
- * failed) and when it started, leading to its own page, with Cancel while it
+ * failed) and when it started, leading to its own page, with Continue and Cancel while it
  * runs. The one action the list offers is starting an investigation, which
  * starts at yesterday in the microgrid's zone, the last whole day. It shows
  * what is stored and nothing live, as the investigation view does
@@ -15,7 +15,12 @@ import { OPERATION_ENTITY_KIND } from "@/lib/plugins/bundled";
 import { isSupportedTimezone } from "@/lib/validation/timezone";
 import { siteDayResultSchema } from "../site-day-result";
 import type { Investigation } from "../types";
-import { CANCEL_INVESTIGATION_ACTION, START_INVESTIGATION_ACTION, investigationHref } from "./names";
+import {
+  CANCEL_INVESTIGATION_ACTION,
+  CONTINUE_INVESTIGATION_ACTION,
+  START_INVESTIGATION_ACTION,
+  investigationHref,
+} from "./names";
 
 /** Every cell key the view emits. */
 export const INVESTIGATIONS_KEYS = ["day", "status", "outcome", "started"] as const;
@@ -74,7 +79,10 @@ export function buildInvestigationsModel({
       },
       actions:
         inv.status === "running"
-          ? [{ action: CANCEL_INVESTIGATION_ACTION.id, params: { id: microgridId, operationId: inv.id } }]
+          ? [
+              { action: CONTINUE_INVESTIGATION_ACTION.id, params: { id: microgridId, operationId: inv.id } },
+              { action: CANCEL_INVESTIGATION_ACTION.id, params: { id: microgridId, operationId: inv.id } },
+            ]
           : [],
     };
   });

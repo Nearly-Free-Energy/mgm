@@ -7,7 +7,7 @@ Rules for reviewing pull requests in this repository. Read `CLAUDE.md` first. Th
 ## Always flag (blocking)
 - **Tenancy and the plugin gate.** Every route that writes, or that calls OpenEMS or payments with stored credentials (including GET), must go through a composer that enforces plugin state or call `gateRoute()` and return its result. Gate failures fail closed. Check that nothing is cached without every key (organization, plugin, user).
 - **Scope lifetime.** Every scope opened by a composer is disposed in a `finally`. Route handlers and UI code never import Cordis; runtime wiring and plugin definitions stay in the runtime and plugin directories named in `CLAUDE.md` (see ADR-001 once merged).
-- **Billing correctness.** Tariff pinning, close-period audit and idempotency must not change silently. A closed period is never re-priced. Bill total = (tier charges + service charge) x 1.18, i.e. VAT-inclusive (18% VAT); a household with readings in the period must never be dropped from a bill.
+- **Billing correctness.** Tariff pinning, close-period audit and idempotency must not change silently. A closed period is never re-priced. Bill total = (tier charges + service charge) x 1.18, i.e. VAT-inclusive (18% VAT); a tenant with readings in the period must never be dropped from a bill.
 - **Row-level security.** New tables and views have RLS and tests. Service-role access in request paths is allowed only where `CLAUDE.md` documents the structural reason (for example unauthenticated provider callbacks); flag any other use.
 - **Behaviour change without a test.** Error codes and statuses of existing routes stay the same unless the PR says otherwise.
 
