@@ -30,7 +30,9 @@ import * as path from "node:path";
 import ts from "typescript";
 
 const ROOT = path.resolve(__dirname, "..");
-const ALLOWED_IMPORTS = ["zod", "@/lib/operations/site-day-result"];
+// The investigator is the one calculation the harness binds (calculations.ts, A3-7): a pure module
+// with its own purity test, whose inputs here are rows and nothing else.
+const ALLOWED_IMPORTS = ["zod", "@/lib/operations/site-day-result", "@/lib/operations/investigator"];
 // A test also reads the assistant read list as data, which feeds the registry guard.
 const TEST_ONLY_IMPORTS = (specifier: string) =>
   specifier === "vitest" || specifier.startsWith("node:") || specifier === "@/lib/gui/assistant-reads";
@@ -211,12 +213,13 @@ describe("assistant import boundary", () => {
       expect(boundaryProblems('import { a } from "./a";', path.join(ROOT, "top.ts"))).toEqual([]);
     });
 
-    it("allows relative modules, zod and the pure result schema, and ignores comments and type-only imports", () => {
+    it("allows relative modules, zod, the pure result schema and the pure investigator, and ignores comments and type-only imports", () => {
       expect(
         boundaryProblems(
           [
             'import { z } from "zod";',
             'import { siteDayResultSchema } from "@/lib/operations/site-day-result";',
+            'import { investigate } from "@/lib/operations/investigator";',
             'import type { Thing } from "@/lib/gui/assistant-reads";',
             'export type { Other } from "@/lib/gui/assistant-reads";',
             'import { a } from "./a";',

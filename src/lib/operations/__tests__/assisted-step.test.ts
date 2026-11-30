@@ -1,0 +1,349 @@
+/**
+ * The assisted step (#133 A3-7) over a fake capability: its order, what each
+ * stop leaves behind and what is never called. The real steps against a
+ * database, for every case, are in assisted-step.db.test.ts.
+ */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import * as path from "node:path";
+import { CALCULATIONS } from "@/lib/assistant/harness/calculations";
+import { createHarness } from "@/lib/assistant/harness/runner";
+import type { GateCheck, Harness } from "@/lib/assistant/harness/ports";
+import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
+import { captureAllCases } from "../investigator/__tests__/case-evidence";
+import { investigate } from "../investigator";
+import { runAssistedStep, type AssistedStepDeps } from "../assisted-step";
+import { REGISTERED_BUDGETS, REGISTERED_HARNESS_KINDS, registeredHarness } from "../assisted-wiring";
+import { operationsFailure, type OperationsCapabilityContract } from "../repository";
+import { continueAttemptKey, startInvestigation } from "../start";
+import type { Investigation, InvestigationDetail, InvestigationEvidence } from "../types";
+import { BUDGETS, echoHarness, evidenceRows, testRegistry } from "./assisted-helpers";
+
+const MICROGRID = "00000000-0000-4000-8000-0000000000a1";
+const OP = "00000000-0000-4000-8000-0000000000c1";
+
+const inv = (over: Partial<Investigation> = {}): Investigation => ({
+  id: OP,
+  microgridId: MICROGRID,
+  organizationId: "00000000-0000-4000-8000-0000000000a0",
+  windowDate: "2026-09-04",
+  windowTz: "Africa/Kampala",
+  windowZone: "microgrid",
+  status: "running",
+  failureCode: null,
+  result: null,
+  resultSize: null,
+  createdAt: "2026-11-25T06:00:00Z",
+  endedAt: null,
+  ...over,
+});
+const ok = <T,>(data: T) => ({ ok: true as const, data });
+const refuse = (status: 400 | 403 | 404 | 409 | 500 | 503, code: string) => operationsFailure({ status, code, message: `${code} message` });
+
+let evidence: InvestigationEvidence[];
+beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(CASE_NOW);
+  try {
+    const c01 = (await captureAllCases()).C01;
+    evidence = c01.records.map((r) => ({
+      id: r.id,
+      attemptKey: "00000000-0000-4000-8000-0000000000aa",
+      schemaName: "site-day-evidence/1",
+      outcome: "read",
+      size: 1,
+      capturedAt: "2026-11-25T06:00:04Z",
+      snapshot: r.snapshot,
+    }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+type Answers = Partial<Record<"getInvestigation" | "captureEvidence" | "writeResult", unknown>>;
+
+/** A capability whose reads answer from a queue (the last answer repeats) and whose calls are kept, in order. */
+function fake(answers: Answers & { gets?: unknown[] } = {}) {
+  const calls: string[] = [];
+  const gets = answers.gets ?? [ok({ investigation: inv(), evidence } satisfies InvestigationDetail)];
+  let got = 0;
+  const capability = {
+    getInvestigation: vi.fn(async () => {
+      calls.push("get");
+      return gets[Math.min(got++, gets.length - 1)];
+    }),
+    captureEvidence: vi.fn(async () => {
+      calls.push("capture");
+      return answers.captureEvidence ?? ok({ disposition: "stored", evidence: { id: "x", outcome: "read", size: 1 }, investigation: { status: "running", failureCode: null } });
+    }),
+    writeResult: vi.fn(async () => {
+      calls.push("result");
+      return answers.writeResult ?? ok(inv({ status: "completed" }));
+    }),
+    cancelInvestigation: vi.fn(),
+    createInvestigation: vi.fn(),
+    listInvestigations: vi.fn(),
+  } as unknown as OperationsCapabilityContract;
+  return { capability, calls };
+}
+
+const allow: GateCheck = () => "allow";
+
+function deps(capability: OperationsCapabilityContract, over: Partial<AssistedStepDeps> = {}, harness = echoHarness()): AssistedStepDeps {
+  return { operations: capability, harness: harness({ operations: capability }), budgets: BUDGETS, gate: allow, ...over };
+}
+
+describe("runAssistedStep", () => {
+  it("runs the harness on the operation's own ids and writes what the echo double proposes, the investigator's result", async () => {
+    const { capability, calls } = fake();
+    const answer = await runAssistedStep(deps(capability), OP);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "completed", investigation: { status: "completed" } } });
+    expect(capability.captureEvidence).not.toHaveBeenCalled();
+    expect(calls.at(-1)).toBe("result");
+    const [id, proposal] = (capability.writeResult as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(id).toBe(OP);
+    expect(proposal).toEqual(investigate(evidence.map((e) => ({ id: e.id, snapshot: e.snapshot! }))));
+    if (answer.ok && answer.data.outcome === "completed") {
+      expect(answer.data.run.usage).toMatchObject({ modelCalls: 3, toolCalls: 2 });
+    }
+  });
+
+  it("refuses a step that is not running, with no investigation id, and calls nothing else", async () => {
+    const { capability, calls } = fake({ gets: [ok({ investigation: inv({ status: "cancelled" }), evidence: [] })] });
+    const harness = vi.fn(() => ({ run: vi.fn() }) as unknown as Harness);
+    const answer = await runAssistedStep(deps(capability, {}, harness as never), OP);
+    expect(answer).toMatchObject({ ok: false, failure: { status: 409, code: "operation_not_running" }, investigationId: null });
+    expect(calls).toEqual(["get"]);
+  });
+
+  it("passes on a refused load without an id", async () => {
+    const { capability } = fake({ gets: [refuse(403, "operations_forbidden")] });
+    expect(await runAssistedStep(deps(capability), OP)).toMatchObject({ ok: false, failure: { status: 403 }, investigationId: null });
+  });
+
+  it("asks the gate before anything is captured, and a no stops it there, naming the investigation", async () => {
+    const { capability, calls } = fake({ gets: [ok({ investigation: inv(), evidence: [] })] });
+    const gate = vi.fn<GateCheck>(() => "deny");
+    const answer = await runAssistedStep(deps(capability, { gate }), OP);
+    expect(answer).toMatchObject({ ok: false, failure: { status: 409, code: "operations_assistant_unavailable" }, investigationId: OP });
+    expect(gate).toHaveBeenCalledWith(0, expect.any(AbortSignal));
+    expect(calls).toEqual(["get"]);
+  });
+
+  it("reads a gate that throws as no", async () => {
+    const { capability, calls } = fake();
+    const answer = await runAssistedStep(deps(capability, { gate: () => { throw new Error("down"); } }), OP);
+    expect(answer).toMatchObject({ ok: false, failure: { code: "operations_assistant_unavailable" } });
+    expect(calls).toEqual(["get"]);
+  });
+
+  it("captures with the continue attempt key when no record is stored, then runs", async () => {
+    const { capability } = fake({ gets: [ok({ investigation: inv(), evidence: [] }), ok({ investigation: inv(), evidence })] });
+    const answer = await runAssistedStep(deps(capability), OP);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    expect(capability.captureEvidence).toHaveBeenCalledWith(OP, { attemptKey: continueAttemptKey(OP) });
+  });
+
+  it("answers a capture that ended the investigation, or found the day not over, without running or writing", async () => {
+    for (const disposition of ["operation_failed", "waiting"] as const) {
+      const ended = inv(disposition === "waiting" ? {} : { status: "failed", failureCode: "access_refused" });
+      const { capability, calls } = fake({
+        gets: [ok({ investigation: inv(), evidence: [] }), ok({ investigation: ended, evidence: [] })],
+        captureEvidence: ok({ disposition, investigation: { status: ended.status, failureCode: ended.failureCode } }),
+      });
+      const harness = vi.fn(() => ({ run: vi.fn() }) as unknown as Harness);
+      const answer = await runAssistedStep(deps(capability, {}, harness as never), OP);
+      expect(answer).toEqual({ ok: true, data: { outcome: disposition === "waiting" ? "waiting" : "failed", investigation: ended } });
+      expect(calls).not.toContain("result");
+    }
+  });
+
+  it("returns a refused capture with the investigation's id, running", async () => {
+    const { capability } = fake({ gets: [ok({ investigation: inv(), evidence: [] })], captureEvidence: refuse(500, "operations_capture_failed") });
+    expect(await runAssistedStep(deps(capability), OP)).toMatchObject({ ok: false, failure: { code: "operations_capture_failed" }, investigationId: OP });
+  });
+
+  it("asks the gate and reads the operation before every model call, and a cancel stops the next one", async () => {
+    // Reads: the load, the first model call's check, the read tool, then a cancel before the second call.
+    const running = ok({ investigation: inv(), evidence });
+    const cancelled = ok({ investigation: inv({ status: "cancelled" }), evidence });
+    const { capability, calls } = fake({ gets: [running, running, running, cancelled] });
+    const gate = vi.fn<GateCheck>(() => "allow");
+    const answer = await runAssistedStep(deps(capability, { gate }), OP);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied", refusal: null, investigation: { status: "cancelled" } } });
+    expect(gate.mock.calls.map(([step]) => step)).toEqual([0, 1, 2]);
+    expect(calls).not.toContain("result");
+  });
+
+  it("stops before the next model call when the gate says no mid-run, and writes nothing", async () => {
+    const { capability, calls } = fake();
+    let asked = 0;
+    const gate: GateCheck = () => (asked++ < 2 ? "allow" : "deny");
+    const answer = await runAssistedStep(deps(capability, { gate }), OP);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied" } });
+    expect(calls).not.toContain("result");
+  });
+
+  it("leaves the operation running and writes nothing for each way the harness stops", async () => {
+    const stops: [name: string, harness: () => Harness, reason: string, budgets?: typeof BUDGETS][] = [
+      ["a budget", () => echoHarness()({ operations: fake().capability }), "budget_model_calls", { ...BUDGETS, modelCalls: 1 }],
+      ["a refused tool", () => echoHarness({ calls: ["nope"] })({ operations: fake().capability }), "tool_refused"],
+      [
+        "a provider that fails",
+        () => createHarness({ registry: testRegistry(), reads: { read: async () => { throw new Error("x"); } }, model: { next: async () => { throw new Error("provider"); } } }),
+        "adapter_failed",
+      ],
+      [
+        "a proposal that is not a result",
+        () => createHarness({ registry: testRegistry(), reads: { read: async () => ({ ok: true, rows: [], evidenceIds: [] }) }, model: { next: async () => ({ kind: "proposal", result: { nope: true }, usage: { tokens: 0, cost: 0 } }) } }),
+        "proposal_invalid",
+      ],
+      [
+        "a refused read",
+        () => createHarness({ registry: testRegistry(), reads: { read: async () => ({ ok: false, code: "assistant_disabled" }) }, model: { next: async () => ({ kind: "tool_calls", calls: [{ tool: "read_investigation" }], usage: { tokens: 0, cost: 0 } }) } }),
+        "read_refused",
+      ],
+    ];
+    for (const [name, make, reason, budgets] of stops) {
+      const { capability, calls } = fake();
+      const answer = await runAssistedStep({ operations: capability, harness: make(), budgets: budgets ?? BUDGETS, gate: allow }, OP);
+      expect(answer, name).toMatchObject({ ok: true, data: { outcome: "stopped", reason, investigation: { status: "running" } } });
+      expect(calls, name).not.toContain("result");
+      expect(calls, name).not.toContain("capture");
+    }
+  });
+
+  it("stops as aborted when the caller aborts, and writes nothing", async () => {
+    const { capability, calls } = fake();
+    const controller = new AbortController();
+    const answer = await runAssistedStep(
+      deps(capability, { signal: controller.signal }, echoHarness({ beforeStep: (step) => { if (step === 2) controller.abort(); } })),
+      OP
+    );
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "aborted" } });
+    expect(calls).not.toContain("result");
+  });
+
+  it("reads the operation again immediately before the write, and writes nothing for one that ended meanwhile", async () => {
+    const running = ok({ investigation: inv(), evidence });
+    const cancelled = ok({ investigation: inv({ status: "cancelled" }), evidence });
+    // The load, three model calls' checks, the read tool, then the read before the write.
+    const { capability, calls } = fake({ gets: [running, running, running, running, running, cancelled] });
+    const answer = await runAssistedStep(deps(capability), OP);
+    expect(answer).toMatchObject({ ok: false, failure: { status: 409, code: "operation_not_running" }, investigationId: null });
+    expect(calls).not.toContain("result");
+  });
+
+  it("leaves the operation running when the database refuses the proposal, whatever the refusal", async () => {
+    for (const code of ["result_citation_invalid", "result_shape_invalid", "result_too_large"]) {
+      const { capability } = fake({ writeResult: refuse(409, code) });
+      const answer = await runAssistedStep(deps(capability), OP);
+      expect(answer, code).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "proposal_refused", refusal: code, investigation: { status: "running" } } });
+    }
+  });
+
+  it("answers a write refused because the investigation ended meanwhile with no id, and any other refusal with it", async () => {
+    expect(await runAssistedStep(deps(fake({ writeResult: refuse(409, "operation_not_running") }).capability), OP)).toMatchObject({
+      ok: false,
+      failure: { code: "operation_not_running" },
+      investigationId: null,
+    });
+    for (const [status, code] of [[409, "operations_disabled"], [403, "operations_forbidden"], [503, "operations_unavailable"]] as const) {
+      expect(await runAssistedStep(deps(fake({ writeResult: refuse(status, code) }).capability), OP), code).toMatchObject({
+        ok: false,
+        failure: { status, code },
+        investigationId: OP,
+      });
+    }
+  });
+
+  it("answers a harness that throws as a refusal that names the investigation, writing nothing", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { capability, calls } = fake();
+    const answer = await runAssistedStep({ operations: capability, harness: { run: async () => { throw new TypeError("secret detail"); } }, budgets: BUDGETS, gate: allow }, OP);
+    expect(answer).toMatchObject({ ok: false, failure: { status: 500, code: "operations_assist_failed" }, investigationId: OP });
+    expect(JSON.stringify(answer)).not.toContain("secret detail");
+    expect(log).toHaveBeenCalledWith("MGM assisted step failed", { name: "TypeError" });
+    expect(calls).not.toContain("result");
+    log.mockRestore();
+  });
+});
+
+describe("startInvestigation with stopAfterCapture", () => {
+  const query = { microgrid_id: MICROGRID, date: "2026-09-04" };
+  const stored = ok({ disposition: "stored", evidence: { id: "x", outcome: "read", size: 1 }, investigation: { status: "running", failureCode: null } });
+
+  it("captures and returns the running investigation without writing the investigator's result", async () => {
+    const { capability, calls } = fake({ captureEvidence: stored });
+    (capability.createInvestigation as ReturnType<typeof vi.fn>).mockResolvedValue(ok(inv()));
+    const started = await startInvestigation(capability, query, { stopAfterCapture: true });
+    expect(started).toEqual({ ok: true, data: { outcome: "captured", investigation: inv() } });
+    expect(calls).toEqual(["capture", "get"]);
+    expect(capability.writeResult).not.toHaveBeenCalled();
+  });
+
+  it("answers a failed or waiting capture as a start does", async () => {
+    const { capability } = fake({ captureEvidence: ok({ disposition: "waiting", investigation: { status: "running", failureCode: null } }) });
+    (capability.createInvestigation as ReturnType<typeof vi.fn>).mockResolvedValue(ok(inv()));
+    expect(await startInvestigation(capability, query, { stopAfterCapture: true })).toMatchObject({ ok: true, data: { outcome: "waiting" } });
+  });
+
+  it("writes the result as before when the option is off", async () => {
+    const { capability, calls } = fake({ captureEvidence: stored });
+    (capability.createInvestigation as ReturnType<typeof vi.fn>).mockResolvedValue(ok(inv()));
+    expect(await startInvestigation(capability, query, {})).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    expect(calls).toEqual(["capture", "get", "result"]);
+  });
+});
+
+describe("investigate_stored", () => {
+  const rows = () => evidenceRows(evidence);
+
+  it("is the investigator over the rows it is given, citing what the result cites", async () => {
+    const answer = await CALCULATIONS.investigate_stored(rows());
+    const expected = investigate(evidence.map((e) => ({ id: e.id, snapshot: e.snapshot! })));
+    expect(answer.output).toEqual(JSON.parse(JSON.stringify(expected)));
+    const cited = [...expected.findings.flatMap((f) => f.cites), ...expected.unavailable.flatMap((u) => u.cites)];
+    expect(answer.evidenceIds).toEqual([...new Set(cited)]);
+  });
+
+  it("fails closed on no rows, a row of another kind, and a snapshot that is not stored evidence", () => {
+    expect(() => CALCULATIONS.investigate_stored([])).toThrow();
+    expect(() => CALCULATIONS.investigate_stored([{ site: "synthetic", n: 1 }])).toThrow();
+    expect(() => CALCULATIONS.investigate_stored([{ kind: "evidence_record", evidence: evidence[0].id, snapshot: { schema: "nope" } }])).toThrow();
+    expect(() => CALCULATIONS.investigate_stored([...rows(), { kind: "other" }])).toThrow();
+  });
+
+  it("takes no id and so reads nothing by one: its function takes the rows alone", () => {
+    expect(CALCULATIONS.investigate_stored.length).toBe(1);
+  });
+});
+
+describe("what the installation registers", () => {
+  it("is the scripted double and nothing else", () => {
+    expect(REGISTERED_HARNESS_KINDS).toEqual(["scripted"]);
+  });
+
+  it("stops a run at its first tool call, leaving the operation running, since no view is listed and nothing can be read", async () => {
+    const { capability, calls } = fake();
+    const answer = await runAssistedStep(
+      { operations: capability, harness: registeredHarness({ operations: capability }), budgets: REGISTERED_BUDGETS, gate: allow },
+      OP
+    );
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "tool_refused", investigation: { status: "running" } } });
+    expect(calls).not.toContain("result");
+  });
+
+  it("holds no way to reach a model in the assistant or operations code: no network call, no vendor address, no credential", () => {
+    const roots = [path.resolve(__dirname, "../../assistant"), path.resolve(__dirname, "..")];
+    const files = (dir: string): string[] =>
+      readdirSync(dir).flatMap((entry) => {
+        const full = path.join(dir, entry);
+        if (entry === "__tests__") return [];
+        return statSync(full).isDirectory() ? files(full) : /\.(?:[cm]?[jt]sx?)$/.test(entry) ? [full] : [];
+      });
+    const reach = /\bfetch\s*\(|XMLHttpRequest|WebSocket|node:https?\b|api\.anthropic|anthropic|openai|ANTHROPIC|API_KEY/i;
+    const offenders = roots.flatMap(files).filter((file) => reach.test(readFileSync(file, "utf8")));
+    expect(offenders.map((file) => path.relative(path.resolve(__dirname, "../../.."), file))).toEqual([]);
+  });
+});
