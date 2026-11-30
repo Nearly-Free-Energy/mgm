@@ -19,7 +19,8 @@ release to a hosted project, check the project's Supabase Auth version by
 hand as ADR-008 decision 9 says: the shapes of `auth.sessions`,
 `auth.oauth_consents` and `auth.oauth_authorizations`, and that `postgres`
 holds `SELECT` and `DELETE` on `auth.sessions` and `SELECT` and `UPDATE` on
-`auth.oauth_consents` (the reads are Connected apps', #273).
+`auth.oauth_consents` (the reads are Connected apps', and an
+administrator's End app uses all four, #273).
 Then turn on the OAuth server as
 [docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says,
 only once the access-token hook is on.

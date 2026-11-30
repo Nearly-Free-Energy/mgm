@@ -112,6 +112,9 @@ describe("isReleasedRoute", () => {
     // Tenant access (RFC mgm#197 § 6): give access, remove one by its id.
     "/api/tenants/t-1/access",
     "/api/tenants/t-1/access/a-1",
+    // Ending another person's connected app (#273).
+    "/api/tenants/t-1/access/a-1/apps/end",
+    "/api/users/u-1/apps/end",
     // Tenant app (RFC mgm#197): the home, the month and the day.
     "/my",
     "/my/usage",
@@ -188,6 +191,11 @@ describe("isReleasedRoute", () => {
     "/go/billing.periods/extra",
     // Tenant access takes a unit and at most one access id.
     "/api/tenants/t-1/access/a-1/extra",
+    "/api/tenants/t-1/access/a-1/apps",
+    "/api/tenants/t-1/access/a-1/apps/end/extra",
+    "/api/tenants/t-1/access/apps/end",
+    "/api/users/u-1/apps",
+    "/api/users/u-1/apps/end/extra",
     "/api/tenants/t-1/accessx",
     "/api/tenants/t-1/access-list",
     // The tenant pages take the unit, month and date as query parameters,

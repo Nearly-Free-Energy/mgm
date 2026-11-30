@@ -10,6 +10,11 @@
  *      Only rendered if `canChangeRole` is true. PATCH
  *      /api/users/[id]/role.
  *
+ * Connected apps (#273) — the person's apps the caller may end, each with
+ * End app (<EndAppList>, POST /api/users/[id]/apps/end). Shown only when
+ * the page passes any: it passes only the apps fn_client_grants_visible
+ * lists the caller, the rule the route ends by.
+ *
  * Revoke access — destructive confirm at the bottom. Only rendered
  * when `canRevoke` is true. Uses <ConfirmDialog tone="destructive">
  * asking for the person's email address, typed, and sends it to
@@ -35,6 +40,8 @@ import {
 import { SUPER_ADMIN, ORG_MANAGER } from "@/lib/roles";
 import type { UserRole } from "@/lib/types/domain";
 import type { OrgOption } from "./InviteUserDialog";
+import { EndAppList } from "@/components/connected-apps/EndAppList";
+import type { ConnectedApp } from "@/lib/auth/connected-apps";
 
 export interface EditUserDialogProps {
   open: boolean;
@@ -57,6 +64,8 @@ export interface EditUserDialogProps {
   callerRole: "super_admin" | "org_manager";
   canChangeRole: boolean;
   canRevoke: boolean;
+  /** The person's connected apps the caller may end (#273); none shows no section. */
+  apps?: ConnectedApp[];
   /** Orgs the caller can assign. */
   orgs: OrgOption[];
   onSuccess?: () => void;
@@ -447,6 +456,17 @@ export function EditUserDialog(props: EditUserDialogProps) {
                     Re-issues the magic-link email. The previous link is
                     superseded.
                   </p>
+                </div>
+              )}
+
+              {/* Connected apps (#273) */}
+              {props.apps && props.apps.length > 0 && (
+                <div className="border-t border-border pt-4">
+                  <h3 className="text-dense font-semibold text-foreground">Connected apps</h3>
+                  <p className="mb-3 mt-1 text-caption text-muted-foreground">
+                    Apps that can sign in to MGM as this person. End one to sign it out everywhere at once.
+                  </p>
+                  <EndAppList apps={props.apps} person={t.email} endPath={`/api/users/${t.user_id}/apps/end`} />
                 </div>
               )}
 

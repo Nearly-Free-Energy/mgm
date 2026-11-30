@@ -47,7 +47,9 @@
  * apps that are not a browser they have approved, and the route that revokes
  * one with their browser session; /oauth/apps, the same list for everyone,
  * tenant-only people included; and the tenant app's /my/apps, which lists a
- * tenant's apps and links to /oauth/apps.
+ * tenant's apps and links to /oauth/apps. An administrator ends another
+ * person's app from the Users page (/api/users/<id>/apps/end) or from a
+ * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -78,7 +80,7 @@ const RELEASE_1_API_ROUTES = [
   /^\/api\/communities(?:\/[^/]+(?:\/delete-preview)?)?$/,
   /^\/api\/microgrids(?:\/[^/]+(?:\/delete-preview)?)?$/,
   /^\/api\/tenants\/(?:with-meter|[^/]+)$/,
-  /^\/api\/users(?:\/invite|\/[^/]+(?:\/(?:profile|role|resend-invite))?)?$/,
+  /^\/api\/users(?:\/invite|\/[^/]+(?:\/(?:profile|role|resend-invite|apps\/end))?)?$/,
 ];
 
 const RELEASE_2_API_ROUTES = [
@@ -200,8 +202,9 @@ const EMAIL_SENDER_API_ROUTES = [
 // page is exactly one path.
 const TENANT_APP_PAGE_ROUTES = [/^\/my(?:\/usage(?:\/day)?|\/apps)?$/];
 
-// Give access (POST) and remove one access by its id (DELETE).
-const TENANT_ACCESS_API_ROUTES = [/^\/api\/tenants\/[^/]+\/access(?:\/[^/]+)?$/];
+// Give access (POST), remove one access by its id (DELETE), and end one of
+// that person's connected apps (POST, #273).
+const TENANT_ACCESS_API_ROUTES = [/^\/api\/tenants\/[^/]+\/access(?:\/[^/]+(?:\/apps\/end)?)?$/];
 
 // The list of a microgrid's investigations and one investigation by its id,
 // both served by views of the operations plugin.

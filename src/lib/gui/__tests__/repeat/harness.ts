@@ -18,6 +18,7 @@ import type { ActionDef } from "@/lib/gui/surface";
 import type { MgmRuntime } from "@/lib/runtime/root";
 import { serviceClient, type TestUser } from "@/lib/supabase/__tests__/rls.helpers";
 import { MICROGRID_PUBLIC_COLUMNS } from "@/lib/types/microgrid-columns";
+import { appRows } from "./connected-apps";
 
 /**
  * A route handler as Next.js calls it. Its params are typed `never` so that
@@ -96,6 +97,12 @@ export interface Fixture {
   otherOrgIds?: readonly string[];
   /** The people the module's cases are sent as. */
   users: Readonly<Partial<Record<Caller, TestUser>>>;
+  /**
+   * People whose connected apps the snapshot also reads (their consents,
+   * sessions and approval records, ./connected-apps.ts), for a case that
+   * ends one. Read as the database owner, so only for the people named.
+   */
+  appUsers?: readonly string[];
 }
 
 export interface CaseModule {
@@ -179,6 +186,11 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   meter_readings: ["id"],
   operations: ["id"],
   operation_evidence: ["id"],
+  // Not served by the database API: read as the database owner for a
+  // fixture's appUsers (appRows in ./connected-apps.ts).
+  "auth.oauth_consents": ["id"],
+  "auth.sessions": ["id"],
+  mgm_client_approvals: ["id"],
   // Not a table: the objects of the invoice-logos bucket under each
   // community's folder, read through the Storage API (logoObjects).
   "storage.invoice-logos": ["name"],
@@ -248,10 +260,12 @@ async function rows(
  * their billing and payments rows, merchant accounts, their saved versions
  * and the communities' choices of account included, their communities'
  * stored invoice logos, and their microgrids' investigations and the
- * evidence they hold. A new "safe" action whose route writes
- * another table adds that table here, or the test cannot see its writes.
+ * evidence they hold; and the connected apps of the fixture's `appUsers`
+ * (their consents, sessions and approval records). A new "safe" action
+ * whose route writes another table adds that table here, or the test cannot
+ * see its writes.
  */
-export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
+export async function snapshot(orgIds: readonly string[], appUsers: readonly string[] = []): Promise<Snapshot> {
   const svc = await serviceClient();
   const ids = (list: Row[], column = "id") => list.map((r) => String(r[column]));
   const out: Snapshot = {};
@@ -298,6 +312,7 @@ export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
   out.operations = await rows(svc, "operations", [["microgrid_id", mg]]);
   out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
+  Object.assign(out, appRows(appUsers));
   return out;
 }
 

@@ -22,6 +22,7 @@ import {
 import { EditUserDialog } from "@/components/users/EditUserDialog";
 import { SUPER_ADMIN, ORG_MANAGER, SCOPE_ORG } from "@/lib/roles";
 import type { UserVisibleRow, UserRole } from "@/lib/types/domain";
+import type { StaffConnectedApp } from "@/lib/auth/connected-apps";
 
 export interface UsersPageClientProps {
   rows: UserVisibleRow[];
@@ -32,6 +33,12 @@ export interface UsersPageClientProps {
   callerRole: "super_admin" | "org_manager";
   callerOrgIds: string[];
   currentUserId: string;
+  /**
+   * The connected apps of the people the caller may end them for
+   * (fn_client_grants_visible), by user id; absent people have none the
+   * caller may end (#273).
+   */
+  appsByUser?: Record<string, StaffConnectedApp[]>;
 }
 
 /**
@@ -344,6 +351,7 @@ export function UsersPageClient(props: UsersPageClientProps) {
           callerRole={props.callerRole}
           canChangeRole={canChangeRoleAny}
           canRevoke={canRevokeFor(editTarget)}
+          apps={props.appsByUser?.[editTarget.user_id] ?? []}
           orgs={props.orgs}
           onSuccess={() => setEditTarget(null)}
         />

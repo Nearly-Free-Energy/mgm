@@ -368,3 +368,39 @@ describe("EditUserDialog — resend invitation (UX5b / #184)", () => {
     fetchSpy.mockRestore();
   });
 });
+
+describe("EditUserDialog — connected apps (#273)", () => {
+  const CLI = {
+    clientId: "7c0f3a5e-1b2d-4e8f-9a6b-3c4d5e6f7a8b",
+    kind: "operator" as const,
+    label: "MGM CLI",
+    grantedAt: "2026-11-30T10:00:00Z",
+    sessions: 1,
+  };
+  const dialog = (apps?: (typeof CLI)[]) =>
+    render(
+      <EditUserDialog
+        open
+        onOpenChange={() => {}}
+        target={baseTarget()}
+        callerRole="org_manager"
+        canChangeRole={false}
+        canRevoke={false}
+        apps={apps}
+        orgs={orgList()}
+      />
+    );
+
+  it("lists the apps the caller may end, each with End app", () => {
+    dialog([CLI]);
+    expect(screen.getByText("Connected apps")).toBeDefined();
+    expect(screen.getByRole("button", { name: "End Command line for alice@nfe.local" })).toBeDefined();
+  });
+
+  it("shows no section when the person has none the caller may end", () => {
+    dialog([]);
+    expect(screen.queryByText("Connected apps")).toBeNull();
+    dialog(undefined);
+    expect(screen.queryByText("Connected apps")).toBeNull();
+  });
+});

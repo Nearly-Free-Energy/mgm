@@ -6,6 +6,7 @@ import {
   rolesIncludeStaff,
 } from "@/lib/auth/access";
 import { SUPER_ADMIN, ORG_MANAGER } from "@/lib/roles";
+import { listStaffConnectedApps, type StaffConnectedApp } from "@/lib/auth/connected-apps";
 import type { UserVisibleRow, UserRoleRecord } from "@/lib/types/domain";
 import { UsersPageClient } from "./users-page-client";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
@@ -33,6 +34,12 @@ import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages"
  * manages no one, so it is not found for them, before the list is read.
  * Their tenant rows count for nothing here, so a caller who is not a super
  * admin is an org manager by their org-scoped rows alone.
+ *
+ * Connected apps (#273): the apps of the people the caller may end them for
+ * come from fn_client_grants_visible with the caller's own client, the rule
+ * POST /api/users/[id]/apps/end ends by, so the dialog offers End app only
+ * where the route would end it. A list that cannot be read shows no apps
+ * rather than failing the page.
  */
 export default async function SettingsUsersPage() {
   await keepTenantOnlyToTenantPages();
@@ -73,6 +80,20 @@ export default async function SettingsUsersPage() {
     (r) => r.user_id != null
   );
 
+  // Connected apps of the people the caller may end them for, by person.
+  let appsByUser: Record<string, StaffConnectedApp[]> = {};
+  try {
+    appsByUser = Object.fromEntries(await listStaffConnectedApps(supabase));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "settings_users.connected_apps_error",
+        message: error instanceof Error ? error.message : String(error),
+        at: new Date().toISOString(),
+      })
+    );
+  }
+
   // Fetch orgs for the invite/edit dialogs.
   // RLS on organizations filters this appropriately for the caller.
   const { data: orgsData } = await supabase
@@ -99,6 +120,7 @@ export default async function SettingsUsersPage() {
       callerRole={callerRole}
       callerOrgIds={callerOrgIds}
       currentUserId={currentUserId}
+      appsByUser={appsByUser}
     />
   );
 }

@@ -152,6 +152,20 @@ was dropped (`20261118100100_tenant_role_access.sql`).
   reads nothing of the unit. When they keep another unit or a staff row,
   their session stays. Their account is kept either way, and access can be
   given again.
+- **End app** (#273) is `POST /api/tenants/[id]/access/[accessId]/apps/end`
+  with `{ client_id }`, described as `community.end-tenant-app`. Under each
+  address the tenant record lists the person's connected apps (the
+  command line, the assistant bridge), read through
+  `fn_client_grants_of_tenant` by access id, and End app signs one out at
+  once wherever it is signed in and revokes its consent, so it can sign in
+  as them again only after they approve it again. It goes through
+  `fn_client_app_end_for_tenant_access` with the manager's own client,
+  which names the person by their access row, never a user id, and
+  reaches only a person whose rows are all tenant rows: a tenant who also
+  holds a staff row is reached from the Users page instead, under its own
+  rule, so giving someone a unit gives no manager a way to end a super
+  admin's or another organization's apps. The person's access and other
+  apps are not changed, and it works while the tenant app is off.
 - The Users page never touches tenant rows. Removing someone's staff access
   there leaves the units they rent. Inviting an address whose only rows
   are tenant rows is a role change, so only a super admin's invitation
