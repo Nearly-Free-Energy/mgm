@@ -4573,7 +4573,7 @@
           "gui-host"
         ],
         "summary": "Where an assistant may read: the person's organizations where the assistant is on",
-        "description": "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.\n\nIt lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
+        "description": "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.\n\nIt lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.\n\n`units` lists the person's own units, by tenant id only, where the tenant app and the assistant plugin are both on for the unit's organization, each with the tenant views (id and path pattern) an assistant's client signed in as that tenant may read about it. A unit whose organization has either off is left out, and a person who rents no unit gets none.\n\nThis route is not part of this release: middleware answers every request to it 404, with a plain-text body and no code, before the route runs.",
         "responses": {
           "200": {
             "description": "The organizations and places.",
@@ -5390,7 +5390,7 @@
           "gui-host"
         ],
         "summary": "One contributed view",
-        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is `gui_not_found`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in `withheld`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (`assistant_reference_refused`).",
+        "description": "The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes `unit=<tenant id>` in that path's query when the person rents several units.\n\nThe organization the person last used (a cookie MGM sets) is a hint when the request names none; like `org`, it only chooses among the organizations the person can see.\n\nAn assistant's client (an agent client) may call this route. Each of its requests about one organization is refused while the assistant plugin is off there (`assistant_disabled`). It must name the organization with `org`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is `gui_not_found`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in `withheld`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (`assistant_reference_refused`).\n\nA tenant view is read by an assistant's client only when it is signed in as that tenant, about one of the person's own units: it gives no `org` (`gui_bad_request` with one), names the unit with `unit=` in `href` as on the page, and is refused while the assistant plugin or the tenant app is off for the unit's organization (`assistant_disabled`, `tenant_app_disabled`). Its AssistantView has `org` null and `unit`, and its model may name that tenant as its entity and nothing else about any tenant. A staff member's assistant reads no tenant view.",
         "parameters": [
           {
             "name": "href",
@@ -5493,7 +5493,7 @@
             ]
           },
           "409": {
-            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
+            "description": "- `assistant_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `billing_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n- `tenant_app_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5505,7 +5505,8 @@
               "assistant_disabled",
               "billing_disabled",
               "gui_view_refused",
-              "metering_disabled"
+              "metering_disabled",
+              "tenant_app_disabled"
             ]
           },
           "429": {
@@ -5539,7 +5540,7 @@
             ]
           },
           "503": {
-            "description": "- `assistant_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
+            "description": "- `assistant_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `billing_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `gui_unavailable`: Something the answer needs could not be read right now. Nothing was written; try again.\n- `gui_view_refused`: The view's loader refused, for a reason other than not finding its record. The status and the message are the loader's.\n- `metering_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.\n- `tenant_app_gate_unavailable`: Whether the plugin is on could not be read, so nothing was done. Try again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5552,7 +5553,8 @@
               "billing_gate_unavailable",
               "gui_unavailable",
               "gui_view_refused",
-              "metering_gate_unavailable"
+              "metering_gate_unavailable",
+              "tenant_app_gate_unavailable"
             ]
           }
         },
@@ -13398,11 +13400,49 @@
               ],
               "additionalProperties": false
             }
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "views": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "path"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "views"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
           "type",
-          "organizations"
+          "organizations",
+          "units"
         ],
         "additionalProperties": false
       },
@@ -13819,6 +13859,17 @@
             "$ref": "#/components/schemas/Id"
           },
           "org": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
             "type": "string",
             "minLength": 1
           },
@@ -18540,6 +18591,26 @@
     },
     {
       "code": "payments_gate_unavailable",
+      "status": [
+        503
+      ],
+      "reasons": [
+        "healthy"
+      ],
+      "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "tenant_app_disabled",
+      "status": [
+        409
+      ],
+      "reasons": [
+        "enabled"
+      ],
+      "meaning": "The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins."
+    },
+    {
+      "code": "tenant_app_gate_unavailable",
       "status": [
         503
       ],

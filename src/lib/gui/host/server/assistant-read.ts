@@ -59,9 +59,23 @@ import "server-only";
  * dispatchView comes to check `within` after a gate or a load, or a read is
  * added here that does not take `org`, revisit.
  *
+ * A tenant view (ADR-007 decision 10, RFC #259 § 5) is read with `unit`, the
+ * tenant id of one of the caller's own units, in place of `org`: only by an
+ * agent client signed in as that tenant, only a tenant view marked and
+ * listed with `agentClient`, and only about that unit (dispatchView's
+ * `unit`, which asks the assistant plugin's and the tenant app's gates about
+ * the unit's organization before the loader runs). A staff member's
+ * assistant, holding no tenant row for the unit, gets the answer a path
+ * that names no view gets, and an organization's read never serves a tenant
+ * view. In such a view the model may name the tenant as its entity, by the
+ * unit's own id, which the reference check lets through there alone
+ * (findRefusedReference's `own`); any other tenant reference, and any link
+ * to a tenant view, is still refused. The unit label and display name it
+ * may carry are text, which the view's list entry's review covers.
+ *
  * Precondition: the caller has asked the assistant plugin's own gate, with
- * `access: "write"`, for the organization it passes as `org` (ADR-007
- * decision 5), and holds a HostContext, which hostContext issues only after
+ * `access: "write"`, for the organization it passes as `org`, or for the
+ * organization of the unit it passes as `unit` (ADR-007 decision 5), and holds a HostContext, which hostContext issues only after
  * a getUser()-backed access read. Its one caller today is ./agent-read.ts
  * (agentView and agentSignals, which ask assistantGate through admitted()
  * before the read), which serves an agent client (the person's own assistant, through the assistant
@@ -85,6 +99,7 @@ import { isDeepStrictEqual } from "node:util";
 import { rolesIncludeStaff } from "@/lib/auth/access";
 import type { GateDecision } from "@/lib/runtime/gate";
 import { ASSISTANT_READS, type AssistantRead } from "../../assistant-reads";
+import { tenantUnitIds } from "../shared/tenant-units";
 import type { Id, Signal, ViewModel } from "../../contract";
 import { requireIssued, type HostContext } from "./access";
 import { findRefusedReference } from "./assistant-references";
@@ -112,9 +127,14 @@ export const ASSISTANT_READ_MAX_CHARS = 200_000;
 
 /**
  * `org` is the organization whose assistant gate the caller asked (the
- * module's precondition); every read is tied to it.
+ * module's precondition); every read is tied to it. A tenant view is read
+ * with `unit` instead, the tenant id of the caller's own unit whose
+ * organization's assistant gate the caller asked.
  */
-export type AssistantReadRequest = { type: "view"; href: string; org: string } | { type: "signals"; org: string };
+export type AssistantReadRequest =
+  | { type: "view"; href: string; org: string }
+  | { type: "view"; href: string; unit: string }
+  | { type: "signals"; org: string };
 
 export type AssistantOutcome<T> = { ok: true; value: T } | HostFailure;
 
@@ -137,7 +157,10 @@ export type AssistantViewModel = OmitEach<ViewModel, "attached" | "signals" | "l
 export type AssistantView = {
   type: "assistant-view";
   view: Id;
-  org: string;
+  /** The organization the view was read in; null for a tenant view, which is about a unit. */
+  org: string | null;
+  /** For a tenant view only: the unit (a `tenants.id`) it is about, the caller's own. */
+  unit?: string;
   cost: "db" | "vendor";
   /** The ext's schema and version (`<id>@<n>`), or null for a view with none. */
   ext: `${Id}@${number}` | null;
@@ -189,12 +212,16 @@ function listed(ctx: HostContext, kind: "view" | "watcher", id: string): boolean
 
 /**
  * Whether an assistant may read `view`: marked, listed as a view (for
- * `ctx`'s caller), and about an organization. A tenant view is never one:
- * ADR-007 decision 10's exception (a tenant view for an agent client signed
- * in as that tenant) is #259 D2's, and would be decided here.
+ * `ctx`'s caller), and either about an organization or a tenant view read
+ * by an agent client signed in as a tenant (ADR-007 decision 10): never by
+ * an assistant in the person's own session, nor by an agent client that
+ * holds no tenant row. Which unit is the read's own (dispatchView's `unit`).
  */
 export function readableView(ctx: HostContext, { def }: RegisteredView): boolean {
-  return def.agent === "read" && listed(ctx, "view", def.id) && (def.scope ?? "organization") === "organization";
+  if (def.agent !== "read" || !listed(ctx, "view", def.id)) return false;
+  const scope = def.scope ?? "organization";
+  if (scope === "organization") return true;
+  return scope === "tenant" && ctx.caller.kind === "agent" && tenantUnitIds(ctx.access.roles).length > 0;
 }
 
 /** Whether an assistant may read `watcher`'s signals: marked, and listed as a watcher (for `ctx`'s caller). */
@@ -496,14 +523,63 @@ async function readSignals(ctx: HostContext, org: string): Promise<AssistantOutc
 }
 
 /**
+ * A tenant view, `href`, about the caller's own unit `unit`, for an agent
+ * client signed in as its tenant (the module's comment). Anything else, a
+ * staff member's assistant included, gets the answer a path that names no
+ * view gets, before any read.
+ */
+async function readTenantView(ctx: HostContext, href: string, unit: unknown): Promise<AssistantOutcome<AssistantView>> {
+  const own = typeof unit === "string" ? unit.toLowerCase() : null;
+  if (own === null || !tenantUnitIds(ctx.access.roles).includes(own)) return NOT_FOUND;
+  const parsed = parseHref(href);
+  if (!parsed) return fail(400, "gui_bad_request", "The link is not valid.");
+  if (!isPageHref(href)) return NOT_FOUND;
+  const snapshot = await surfaceSnapshot();
+  const match = matchView(snapshot.views, parsed.path);
+  if (!match || match.view.def.scope !== "tenant") return NOT_FOUND;
+  const readable = new Set(snapshot.views.filter((v) => v.def.scope === "tenant" && readableView(ctx, v)).map((v) => v.def.id));
+  if (!readable.has(match.view.def.id)) return ctx.caller.kind === "agent" ? NOT_FOUND : NOT_LISTED;
+  const out = await dispatchView(ctx, href, { depth: 0, admit: (id) => readable.has(id), unit: own });
+  if (!out.ok) return out;
+  const loaded = out.value;
+  if (loaded.view !== match.view.def.id || loaded.org !== null) return VIEW_FAILED;
+
+  const { attached: _attached, signals: _signals, live: _live, ...rest } = loaded;
+  void [_attached, _signals, _live];
+  const stripped = stripActions(rest) as Record<string, unknown>;
+  const refusal = findRefusedReference(stripped, snapshot.views, { tenant: own });
+  if (refusal) {
+    console.error(`[gui] assistant read ${match.view.def.id}: a ${refusal.kind} reference at ${refusal.path}`);
+    return REFERENCE_REFUSED;
+  }
+  const withheld: AssistantWithheld[] = [];
+  const applied = applyEntry(stripped, snapshot, "", withheld);
+  if (!applied.ok) return applied;
+  const model = applied.model as AssistantViewModel;
+  return bounded({
+    type: "assistant-view",
+    view: match.view.def.id,
+    org: null,
+    unit: own,
+    cost: match.view.def.cost,
+    ext: model.ext?.schema ?? null,
+    model,
+    attached: [],
+    withheld,
+  });
+}
+
+/**
  * What an assistant may read for `ctx`'s person in `request.org`, the
  * organization whose assistant gate the caller asked: a view, by its page
  * href, or the organization's signals. A view in another organization, or
  * an `org` the person cannot see, is a 404: a view's after its path is
  * resolved and before its plugin gate is asked or its loader runs, signals
- * before any watcher runs.
+ * before any watcher runs. A tenant view is read with `request.unit`
+ * instead (readTenantView), and never with `org`.
  */
 export async function readForAssistant(ctx: HostContext, request: { type: "view"; href: string; org: string }): Promise<AssistantOutcome<AssistantView>>;
+export async function readForAssistant(ctx: HostContext, request: { type: "view"; href: string; unit: string }): Promise<AssistantOutcome<AssistantView>>;
 export async function readForAssistant(ctx: HostContext, request: { type: "signals"; org: string }): Promise<AssistantOutcome<AssistantSignals>>;
 export async function readForAssistant(ctx: HostContext, request: AssistantReadRequest): Promise<AssistantOutcome<AssistantView | AssistantSignals>>;
 export async function readForAssistant(
@@ -511,9 +587,10 @@ export async function readForAssistant(
   request: AssistantReadRequest,
 ): Promise<AssistantOutcome<AssistantView | AssistantSignals>> {
   requireIssued(ctx);
+  if (request.type === "view" && "unit" in request) return readTenantView(ctx, request.href, request.unit);
   // A person whose rows are all tenant rows reaches no organization (RFC
-  // mgm#197), and decision 10's own-tenant reading is not built: they get
-  // the host's own answers, before any read.
+  // mgm#197): they get the host's own answers, before any read. Their own
+  // units' tenant views are read with `unit` (readTenantView).
   if (!rolesIncludeStaff(ctx.access.roles)) {
     return request.type === "view" ? NOT_FOUND : fail(403, "gui_no_access", "Your account has no organization yet.");
   }
@@ -537,7 +614,10 @@ export async function readForAssistant(
   const snapshot = await surfaceSnapshot();
   const match = matchView(snapshot.views, parsed.path);
   if (!match) return NOT_FOUND;
-  const readable = new Set(snapshot.views.filter((v) => readableView(ctx, v)).map((v) => v.def.id));
+  // An organization's views only: a tenant view is read with `unit`.
+  const readable = new Set(
+    snapshot.views.filter((v) => (v.def.scope ?? "organization") === "organization" && readableView(ctx, v)).map((v) => v.def.id),
+  );
   // Checked before dispatch, so an unlisted view's loader never runs;
   // dispatchView's admit refuses it again. An agent client gets the answer
   // a path that names no view gets, so it cannot learn by asking which

@@ -14,7 +14,20 @@ import "server-only";
  * - the ids and path patterns of the views, and the ids of the watchers, on
  *   ASSISTANT_READS that an agent client may read there: marked, listed with
  *   `agentClient` (readableView and readableWatcher in ./assistant-read.ts)
- *   and with their plugin on for that organization.
+ *   and with their plugin on for that organization;
+ * - for an agent client signed in as a tenant (RFC #259 § 5, ADR-007
+ *   decision 10), each of the person's own units, by its tenant id alone,
+ *   with the ids and path patterns of the tenant views on ASSISTANT_READS it
+ *   may read there, only where the assistant plugin and the tenant app are
+ *   both on for the unit's organization (tenantAgentGate in ./agent.ts,
+ *   about the organization `fn_tenant_home` names for the unit). A unit
+ *   whose organization has either off is left out, unnamed. The units are
+ *   the person's tenant rows (readTenantUnits in ./units.ts), so another
+ *   tenant's unit is never listed, and a staff member who rents nothing is
+ *   listed none and shown no tenant view: an organization lists only its
+ *   organization views. The unit's label and the tenant's name are left
+ *   out: ADR-007 decision 6 lets them reach a model only inside a tenant
+ *   view read by that tenant.
  *
  * It carries no email, no user id and no signal, and no other column of
  * these tables. Every read runs on the agent's own client, as the database
@@ -38,13 +51,14 @@ import "server-only";
 import { rolesIncludeStaff } from "@/lib/auth/access";
 import type { Id } from "../../contract";
 import { requireIssued, type HostContext } from "./access";
-import { AGENT_ONLY, assistantGate, isAgentCaller } from "./agent";
+import { AGENT_ONLY, assistantGate, isAgentCaller, tenantAgentGate } from "./agent";
 import { agentPlacesSchema } from "./agent-schema";
 import { readableView, readableWatcher } from "./assistant-read";
 import { pluginGate } from "./gate-state";
 import { visibleOrganizations, type VisibleOrganization } from "./organization";
 import { parseOrFail } from "./parse";
 import { surfaceSnapshot } from "./snapshot";
+import { readTenantUnits } from "./units";
 import type { SurfaceSnapshot } from "./surface-registry";
 import type { HostFailure, HostOutcome } from "./view";
 
@@ -63,6 +77,8 @@ export type AgentPlaces = {
     watchers: Id[];
     truncated: boolean;
   }[];
+  /** The person's own units, by tenant id, where the tenant app and the assistant are on, with the tenant views it may read. */
+  units: { id: string; views: { id: Id; path: string }[] }[];
 };
 
 const fail = (status: number, code: string, message: string): HostFailure => ({ ok: false, status, code, message });
@@ -88,7 +104,8 @@ async function assistantOn(ctx: HostContext, organizations: readonly VisibleOrga
 /** The views and watchers an agent client may read in `org`: listed for it, and with their plugin on there. */
 async function readable(ctx: HostContext, snapshot: SurfaceSnapshot, org: string): Promise<{ views: { id: Id; path: string }[]; watchers: Id[] }> {
   const gate = pluginGate(ctx, org);
-  const views = snapshot.views.filter((v) => readableView(ctx, v));
+  // An organization's views only: a tenant view is listed under its unit.
+  const views = snapshot.views.filter((v) => (v.def.scope ?? "organization") === "organization" && readableView(ctx, v));
   const watchers = snapshot.signals.filter((s) => readableWatcher(ctx, s));
   const [viewOn, watcherOn] = await Promise.all([
     Promise.all(views.map(async (v) => (await gate(v.plugin)).ok)),
@@ -161,38 +178,70 @@ async function readPlaces(ctx: HostContext, orgs: readonly string[]) {
   return { communitiesOf, truncated };
 }
 
+/** The organizations where the assistant is on, with their places and what an agent client may read there. */
+async function listOrganizations(ctx: HostContext, snapshot: () => Promise<SurfaceSnapshot>): Promise<AgentPlaces["organizations"]> {
+  // A person whose rows are all tenant rows reaches no organization (RFC mgm#197).
+  if (!rolesIncludeStaff(ctx.access.roles)) return [];
+  const on = await assistantOn(ctx, await visibleOrganizations(ctx));
+  if (on.length === 0) return [];
+  const surface = await snapshot();
+  const [{ communitiesOf, truncated }, reads] = await Promise.all([
+    readPlaces(
+      ctx,
+      on.map((org) => org.id),
+    ),
+    Promise.all(on.map((org) => readable(ctx, surface, org.id))),
+  ]);
+  return on.map((org, i) => ({
+    id: org.id,
+    name: org.name,
+    communities: communitiesOf.get(org.id) ?? [],
+    views: reads[i].views,
+    watchers: reads[i].watchers,
+    truncated,
+  }));
+}
+
+/**
+ * The person's own units where the assistant and the tenant app are both
+ * on, each with the tenant views an agent client may read there, by tenant
+ * id. Throws when a gate's state cannot be read for one of them, as
+ * assistantOn does: the listing does not guess whether an organization
+ * chose to have an assistant.
+ */
+async function listUnits(ctx: HostContext, snapshot: () => Promise<SurfaceSnapshot>): Promise<AgentPlaces["units"]> {
+  const units = await readTenantUnits(ctx);
+  if (units.length === 0) return [];
+  const refusals = await Promise.all(units.map((unit) => tenantAgentGate(ctx, unit)));
+  const on = units.filter((_unit, i) => {
+    const refused = refusals[i];
+    if (refused && refused.status !== 409) throw new Error("GUI host: a unit's plugin state could not be read");
+    return refused === null;
+  });
+  if (on.length === 0) return [];
+  // Their plugin is the tenant app, whose gate was just asked for each unit.
+  const views = (await snapshot()).views
+    .filter((v) => v.def.scope === "tenant" && readableView(ctx, v))
+    .map((v) => ({ id: v.def.id, path: v.def.path }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return on.map((unit) => ({ id: unit.tenantId, views: views.map((v) => ({ ...v })) })).sort((a, b) => a.id.localeCompare(b.id));
+}
+
 /** What the agent listing answers `ctx`'s agent client. Anyone else is refused (AGENT_ONLY) before anything is read. */
 export async function agentPlaces(ctx: HostContext): Promise<HostOutcome<AgentPlaces>> {
   requireIssued(ctx);
   if (!isAgentCaller(ctx)) return AGENT_ONLY;
-  // A person whose rows are all tenant rows reaches no organization (RFC
-  // mgm#197); a tenant's own assistant is #259 D2's.
-  if (!rolesIncludeStaff(ctx.access.roles)) return { ok: true, value: { type: "agent-places", organizations: [] } };
 
-  let listed: AgentPlaces["organizations"];
+  let listed: Omit<AgentPlaces, "type">;
   try {
-    const on = await assistantOn(ctx, await visibleOrganizations(ctx));
-    if (on.length === 0) return { ok: true, value: { type: "agent-places", organizations: [] } };
-    const snapshot = await surfaceSnapshot();
-    const [{ communitiesOf, truncated }, reads] = await Promise.all([
-      readPlaces(
-        ctx,
-        on.map((org) => org.id),
-      ),
-      Promise.all(on.map((org) => readable(ctx, snapshot, org.id))),
-    ]);
-    listed = on.map((org, i) => ({
-      id: org.id,
-      name: org.name,
-      communities: communitiesOf.get(org.id) ?? [],
-      views: reads[i].views,
-      watchers: reads[i].watchers,
-      truncated,
-    }));
+    let surface: Promise<SurfaceSnapshot> | null = null;
+    const snapshot = () => (surface ??= surfaceSnapshot());
+    const [organizations, units] = await Promise.all([listOrganizations(ctx, snapshot), listUnits(ctx, snapshot)]);
+    listed = { organizations, units };
   } catch {
     console.error("[gui] agent places: could not be listed");
     return UNAVAILABLE;
   }
-  const parsed = parseOrFail(agentPlacesSchema, { type: "agent-places", organizations: listed }, "agent places");
+  const parsed = parseOrFail(agentPlacesSchema, { type: "agent-places", ...listed }, "agent places");
   return parsed.ok ? { ok: true, value: parsed.value } : OUTPUT_INVALID;
 }

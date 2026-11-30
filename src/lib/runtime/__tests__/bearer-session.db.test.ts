@@ -395,7 +395,7 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
 
     const off = await GET(new NextRequest(url, { headers }));
     expect(off.status).toBe(200);
-    expect(await off.json()).toEqual({ type: "agent-places", organizations: [] });
+    expect(await off.json()).toEqual({ type: "agent-places", organizations: [], units: [] });
 
     const { error } = await svc.from("mgm_plugins").insert({ org_id: F.org, plugin_name: "assistant", enabled: true, version: "0.1.0" });
     expect(error).toBeNull();
@@ -418,6 +418,8 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
             truncated: false,
           },
         ],
+        // The person rents no unit.
+        units: [],
       });
       const text = JSON.stringify(body);
       expect(text).not.toContain(EMAIL.staff);

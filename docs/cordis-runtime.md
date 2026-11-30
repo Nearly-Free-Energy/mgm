@@ -464,12 +464,26 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   each entry's withheld fields and links applied, and a model with a
   tenant, billing-period or payment reference refused. `dispatchView`
   refuses an agent client any view asked for outside that interface.
+- A tenant view (RFC #259 § 5, ADR-007 decision 10) goes only to an agent
+  client signed in as that tenant, about one of the person's own units. It
+  takes no `org`: the unit is the one the href names with `unit=`, or the
+  person's only unit, chosen among their tenant rows, and read with
+  `fn_tenant_home`, whose organization is the only one asked about
+  (`unitAssistantGate`). The read interface reads it with `unit`, and
+  `dispatchTenantView` asks the assistant's gate and then the tenant app's
+  about that organization before the loader runs (`tenantAgentGate`), so
+  it is refused while either is off. A staff member's assistant, holding no
+  tenant row for the unit, reaches no tenant view. In such a view the model
+  may name that tenant as its entity, and nothing else about any tenant.
 - The agent listing, `GET /api/gui/agent/places` (`agent-places.ts`, only
   for agent clients, `403 gui_agent_only` for anyone else), lists the
   person's organizations where the assistant plugin is on. Each comes with
   its communities, microgrids and edges by id and name, and the views (id
   and path pattern) and watchers it may read there. An organization where
-  the assistant is off is left out. It carries no email, no user id and no
+  the assistant is off is left out. It also lists the person's own units,
+  by tenant id alone, where the tenant app and the assistant are both on
+  for the unit's organization, each with the tenant views it may read. It
+  carries no email, no user id, no unit label or tenant name and no
   signal.
 - `prepareAction` refuses it, whatever route calls it.
 
@@ -918,8 +932,10 @@ and `scope: "tenant"` a view about one unit the caller rents (RFC mgm#197 §
 4). A tenant view's path has no segments; the host picks the unit from the
 caller's own tenant rows (`?unit=<tenants.id>`, or their only unit,
 `chooseTenantUnit` in `src/lib/gui/host/shared/tenant-units.ts`), reads
-nothing of an organization, asks no gate, offers no action and never embeds
-it in another view. Its loader gets a `TenantRequest` and authorizes the unit
+nothing of an organization, offers no action and never embeds it in another
+view. For a person's own session it asks no gate; for an agent client it
+asks the assistant's and the tenant app's about the unit's organization
+(see "Who is calling"). Its loader gets a `TenantRequest` and authorizes the unit
 itself through `composeTenantApp`, which also refuses while the tenant app is
 off for the unit's organization. Nav entries carry an audience, `staff` by
 default, `super-admin` or `tenant`; a tenant entry names a tenant view, and

@@ -8,7 +8,9 @@ import "server-only";
  * value always gets the same answer.
  *
  * Refused, at any depth outside the data subtrees (DATA_KEYS in ./parse.ts:
- * `ext`, `prefill`, `params`):
+ * `ext`, `prefill`, `params`), except the model's own entity naming the
+ * reader's own unit in a tenant view read by that tenant's agent client
+ * (findRefusedReference's `own`, ADR-007 decision 10):
  *
  * - an entity reference (`entity`, each of `related`, and `ref` on a Value
  *   with `t: "ref"`) of a kind in ASSISTANT_REFUSED_KINDS (tenant, device,
@@ -126,6 +128,17 @@ function refusedPlugin(plugin: string): boolean {
   return (ASSISTANT_READING as Readonly<Record<string, string>>)[plugin] !== "per view";
 }
 
+/** Whether `ref` names the tenant `own` names: the reader's own unit, by its id. */
+function isOwnTenant(ref: unknown, own: { tenant: string } | undefined): boolean {
+  return (
+    own !== undefined &&
+    isPlain(ref) &&
+    ref.kind === "tenant" &&
+    typeof ref.id === "string" &&
+    ref.id.toLowerCase() === own.tenant.toLowerCase()
+  );
+}
+
 function entityRefusal(ref: unknown): string | null {
   if (!isPlain(ref) || typeof ref.kind !== "string") return null;
   return refusedKind(ref.kind) ? ref.kind : null;
@@ -134,8 +147,19 @@ function entityRefusal(ref: unknown): string | null {
 /**
  * The first reference in `value` an assistant may not be given, or null.
  * `value` is a view model or a signal that has passed its schema.
+ *
+ * `own` is given only for a tenant view read by an agent client signed in as
+ * that tenant (readTenantView in ./assistant-read.ts; ADR-007 decisions 6, 7
+ * and 10): the model's own `entity`, at its top level, may then name that
+ * tenant, by `own.tenant`, the unit's id, and nothing else about any tenant
+ * is let through, another tenant's id, a tenant elsewhere in the model and a
+ * link to a tenant view included.
  */
-export function findRefusedReference(value: unknown, views: readonly RegisteredView[]): ReferenceRefusal | null {
+export function findRefusedReference(
+  value: unknown,
+  views: readonly RegisteredView[],
+  own?: { tenant: string },
+): ReferenceRefusal | null {
   let found: ReferenceRefusal | null = null;
   const refuse = (path: (string | number)[], kind: string) => {
     found ??= { path: path.join(".") || "(value)", kind };
@@ -160,7 +184,7 @@ export function findRefusedReference(value: unknown, views: readonly RegisteredV
         }
         if (key === "entity" || (key === "ref" && node.t === "ref")) {
           const kind = entityRefusal(child);
-          if (kind !== null) refuse(at, kind);
+          if (kind !== null && !(key === "entity" && path.length === 0 && isOwnTenant(child, own))) refuse(at, kind);
         }
         if (key === "related" && Array.isArray(child)) {
           child.forEach((ref, i) => {

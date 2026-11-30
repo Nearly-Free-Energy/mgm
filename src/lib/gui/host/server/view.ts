@@ -28,12 +28,13 @@ import { resolveSegments, type Scope } from "./entities";
 import { pluginGate, type PluginGate } from "./gate-state";
 import { isPageHref, parseHref } from "./hrefs";
 import { checkClientVendorRead } from "@/lib/runtime/client-limits";
-import { assistantGate, isAgentCaller } from "./agent";
+import { assistantGate, isAgentCaller, tenantAgentGate } from "./agent";
 import { resolveActions } from "./merge";
 import { viewModelSchema } from "./model-schema";
 import { selectOrganization } from "./organization";
 import { organizationSignals } from "./signals";
 import { matchView } from "./match-view";
+import { readTenantUnits } from "./units";
 import { MODEL_CAPS, parseOrFail, strictParseModel } from "./parse";
 import { surfaceSnapshot } from "./snapshot";
 import type { RegisteredView, SurfaceSnapshot } from "./surface-registry";
@@ -322,14 +323,24 @@ async function embedViews<B>(
  * same 404 as a page that does not exist; a person with several units who
  * names none gets UNIT_REQUIRED, so the host can offer a choice.
  *
- * The host reads nothing of an organization for it: no segments resolve, no
- * organization is chosen and the host asks no gate, since a tenant reaches
- * neither organizations nor the gate's staff reads. The loader composes
- * through composeTenantApp, which authorizes the unit with the caller's own
- * session and refuses while the tenant app is off for the unit's organization
- * (a 409 the loader passes on, which this answers with NOT_RELEASED); if a
- * tenant view's loader ever reads without that composer, this function must
- * ask the gate. A tenant view's loader may read an organization's records on
+ * The host reads nothing of an organization for it: no segments resolve and
+ * no organization is chosen, since a tenant reaches neither organizations
+ * nor the gate's staff reads. For a person's own session it asks no gate:
+ * the loader composes through composeTenantApp, which authorizes the unit
+ * with the caller's own session and refuses while the tenant app is off for
+ * the unit's organization (a 409 the loader passes on, which this answers
+ * with NOT_RELEASED); if a tenant view's loader ever reads without that
+ * composer, this function must ask the gate.
+ *
+ * An agent client reaches a tenant view only through the assistant read
+ * interface (./assistant-read.ts), only when it is signed in as the unit's
+ * tenant and only for the unit `unit` names, the one whose gates its caller
+ * asked (RFC #259 § 5, ADR-007 decision 10); a staff member's assistant,
+ * holding no tenant row, gets NOT_FOUND here as a person with no unit does.
+ * Before the loader runs, it asks the assistant plugin's gate and then the
+ * tenant app's about the unit's organization, which `fn_tenant_home` names
+ * (readTenantUnits in ./units.ts), and passes either refusal on (tenantAgentGate in
+ * ./agent.ts), so a read is refused while either plugin is off there. A tenant view's loader may read an organization's records on
  * the server, after composeTenantApp, to work out the unit's own figures,
  * only if it asks the gate of each plugin whose records it reads, and none
  * of those records may reach the model: the usage source
@@ -350,10 +361,25 @@ async function dispatchTenantView(
   def: Extract<ViewDef, { scope: "tenant" }>,
   search: URLSearchParams,
   depth: 0 | 1,
+  asked?: string,
 ): Promise<HostOutcome<ViewModel>> {
   if (depth !== 0) return NOT_FOUND;
   const unit = chooseTenantUnit(ctx.access.roles, search.getAll(TENANT_UNIT_PARAM));
   if (!unit.ok) return unit.reason === "choose" ? UNIT_REQUIRED : NOT_FOUND;
+  if (isAgentCaller(ctx)) {
+    // Only the unit whose gates the read interface's caller asked.
+    if (asked === undefined || asked.toLowerCase() !== unit.tenantId) return NOT_FOUND;
+    let refused: HostFailure | null;
+    try {
+      const home = (await readTenantUnits(ctx)).find((u) => u.tenantId === unit.tenantId);
+      // No row: the access was removed, or the unit deleted, since the role read.
+      if (!home) return NOT_FOUND;
+      refused = await tenantAgentGate(ctx, home);
+    } catch {
+      return fail(503, "gui_unavailable", "This view could not be loaded right now.");
+    }
+    if (refused) return refused;
+  }
   // Counted before the loader, whose composeTenantApp is what asks the
   // tenant app's gate, so a load refused there is still counted.
   const limited = vendorReadRefused(ctx, def.cost);
@@ -436,11 +462,15 @@ async function takenSignals(ctx: HostContext, organizationId: string): Promise<S
  * page. It decides nothing about attached views, which are only listed here;
  * the read interface withholds those itself, from attachmentCandidates. If
  * it stops doing so, decide attached views here with `admit`.
+ *
+ * `unit` is for the read interface too: the unit (a `tenants.id`) whose
+ * assistant and tenant app gates its caller asked, the only one an agent
+ * client's tenant view may be about (dispatchTenantView).
  */
 export async function dispatchView(
   ctx: HostContext,
   href: string,
-  o: { depth?: 0 | 1; within?: string | null; preferred?: string | null; admit?: Admit } = {},
+  o: { depth?: 0 | 1; within?: string | null; preferred?: string | null; admit?: Admit; unit?: string } = {},
 ): Promise<HostOutcome<ViewModel>> {
   requireIssued(ctx);
   const depth = o.depth ?? 0;
@@ -460,14 +490,14 @@ export async function dispatchView(
   // that names none (an assistant in the person's own session gets
   // NOT_LISTED for one `admit` refuses, below). So no path
   // serves it a view without the interface's withholding, links and
-  // reference checks (ADR-007 decision 7). A tenant view cannot carry the
-  // mark (TenantViewDef's agent?: never; tenant agent clients are #259
-  // D2's), and an installation view has no organization whose assistant
-  // gate could be asked.
+  // reference checks (ADR-007 decision 7). A tenant view it may read is
+  // served for the unit `unit` names only (dispatchTenantView), and an
+  // installation view has no organization whose assistant gate could be
+  // asked.
   const agent = isAgentCaller(ctx);
   if (agent && (!o.admit || !o.admit(def.id) || def.agent !== "read" || def.scope === "installation")) return NOT_FOUND;
   if (o.admit && !o.admit(def.id)) return NOT_LISTED;
-  if (def.scope === "tenant") return dispatchTenantView(ctx, view, def, parsed.search, depth);
+  if (def.scope === "tenant") return dispatchTenantView(ctx, view, def, parsed.search, depth, o.unit);
   // Every other view is staff's: about an organization, or the whole
   // installation. A person with only tenant rows (RFC mgm#197) gets the
   // answer a page that does not exist gets, before any read.
