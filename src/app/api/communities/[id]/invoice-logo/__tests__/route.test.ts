@@ -15,9 +15,9 @@
  * and, since the upload also sets the logo (Aaron's decision on #310, 29 Nov),
  * how it sets the logo: through fn_set_invoice_logo with the caller's own
  * client, nothing stored when the image is already stored, the "already the
- * logo" answer when the function changed nothing, and its refusals; and
- * that a request a browser says comes from another site is refused before
- * anything is read.
+ * logo" answer when the function changed nothing, and its refusals.
+ * Middleware takes this route's writes from MGM's own pages only
+ * (src/lib/__tests__/middleware-cross-site.test.ts names this route).
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -225,36 +225,6 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
       params: Promise.resolve({ id: COMMUNITY_ID }),
     });
     await expectFileRefused(res, "Choose an image to upload, in the multipart field `file`.");
-  });
-
-  it.each([
-    ["Sec-Fetch-Site cross-site", { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" }],
-    ["Sec-Fetch-Site same-site", { "sec-fetch-site": "same-site", origin: "https://other.localhost" }],
-    ["an Origin of another site, without Sec-Fetch-Site", { origin: "https://elsewhere.example" }],
-    ["Origin null, without Sec-Fetch-Site", { origin: "null" }],
-  ])("refuses a request sent from another site (%s) before reading anything", async (_name, headers) => {
-    const fd = new FormData();
-    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
-    const { POST } = await import("../route");
-    const res = await POST(makePostRequest(fd, COMMUNITY_ID, headers), { params: Promise.resolve({ id: COMMUNITY_ID }) });
-    expect(res.status).toBe(403);
-    expect((await res.json()).code).toBe("cross_site_request");
-    expect(mockFrom).not.toHaveBeenCalled();
-    expect(uploadMock).not.toHaveBeenCalled();
-    expect(rpcMock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["from the same origin", { "sec-fetch-site": "same-origin", origin: "http://localhost" }],
-    ["typed into the address bar (Sec-Fetch-Site none)", { "sec-fetch-site": "none" }],
-    ["with the request's own Origin, without Sec-Fetch-Site", { origin: "http://localhost" }],
-    ["from a client that is not a browser (neither header)", {}],
-  ])("takes a request %s", async (_name, headers) => {
-    const fd = new FormData();
-    fd.append("file", new File([pngBlob()], "logo.png", { type: "image/png" }));
-    const { POST } = await import("../route");
-    const res = await POST(makePostRequest(fd, COMMUNITY_ID, headers), { params: Promise.resolve({ id: COMMUNITY_ID }) });
-    expect(res.status).toBe(200);
   });
 
   it("(5) cross-org → 403 and NO upload attempted (permission-FIRST)", async () => {

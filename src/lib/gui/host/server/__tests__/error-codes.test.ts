@@ -215,6 +215,7 @@ describe("listedCodes", () => {
       "assistant_output_too_large",
       "assistant_reference_refused",
       "billing_disabled",
+      "cross_site_request",
       "invalid_body",
       "payments_gate_unavailable",
       "zz_changed",
@@ -224,7 +225,7 @@ describe("listedCodes", () => {
   });
 
   it("refuses a prepare-again code that is also the host's, the gate's or the body's", () => {
-    for (const code of ["gui_not_found", "billing_disabled", "invalid_body"]) {
+    for (const code of ["gui_not_found", "billing_disabled", "invalid_body", "cross_site_request"]) {
       expect(() => listedCodes([["billing", "disabled"]], [code]), code).toThrow(code);
     }
   });

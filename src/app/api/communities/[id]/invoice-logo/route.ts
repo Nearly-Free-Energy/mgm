@@ -5,7 +5,6 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
 import { gateRoute } from "@/lib/runtime/gate";
 import { INVOICE_LOGO_EXTENSIONS, INVOICE_LOGO_FILE, invoiceLogoTypeOf } from "@/lib/billing/invoice-logo";
-import { isCrossSiteRequest } from "@/lib/security/cross-site";
 
 /**
  * POST /api/communities/[id]/invoice-logo — Upload an invoice-logo image and
@@ -34,11 +33,11 @@ import { isCrossSiteRequest } from "@/lib/security/cross-site";
  * `field: "file"`, as parseJsonBody refuses a JSON action's body, so the GUI
  * host shows it at the file picker.
  *
- * Sent from a page of another site or origin, as the browser marks it:
- * refused with 403 `cross_site_request` before anything is read
- * (isCrossSiteRequest), so the route takes a browser's upload from MGM's own
- * pages only. A client that is not a browser sends neither header and is
- * taken.
+ * A browser's upload is taken from MGM's own pages only: middleware answers
+ * 403 `cross_site_request` before this route runs, as it does for every
+ * write under /api without a bearer token (ownPagesOnlyRefusal,
+ * src/lib/security/cross-site.ts). If this route is ever listed in
+ * OWN_PAGES_EXEMPT_WRITES there, it needs a check of its own again.
  *
  * Path schema: `{community.id}/{sha256 of the bytes}.{ext}`. Named by its
  * content, so an identical upload finds its object already stored and
@@ -82,14 +81,6 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
   const { id: communityId } = await params;
-
-  // (0) Only this site's own pages, or a client that is not a browser.
-  if (isCrossSiteRequest(request)) {
-    return NextResponse.json(
-      { error: "Upload the logo from MGM's own pages.", code: "cross_site_request" },
-      { status: 403 },
-    );
-  }
 
   // (1) UUID parse.
   if (!UUID_RE.test(communityId)) {
