@@ -42,7 +42,7 @@ const DEFAULT_ROW = {
  * decrypted) and `overrides` for the list; rpc is fn_ems_encrypt_secret.
  */
 function callerClient(row: Record<string, unknown> | null, overrides: Record<string, unknown>[] = []) {
-  const rpc = vi.fn(async (_name: string, _args: unknown) => ({ data: "encrypted-test-secret", error: null as { message: string } | null }));
+  const rpc = vi.fn<(name: string, args: unknown) => Promise<{ data: string; error: { message: string } | null }>>(async () => ({ data: "encrypted-test-secret", error: null }));
   const client = {
     from: (table: string) => {
       expect(table).toBe("payment_merchant_accounts");
@@ -64,7 +64,7 @@ function callerClient(row: Record<string, unknown> | null, overrides: Record<str
 }
 
 function writerClient() {
-  const rpc = vi.fn(async (_name: string, _args: unknown) => ({ data: ACCOUNT as string | null, error: null as { message: string } | null }));
+  const rpc = vi.fn<(name: string, args: unknown) => Promise<{ data: string | null; error: { message: string } | null }>>(async () => ({ data: ACCOUNT, error: null }));
   return { client: { rpc } as unknown as SupabaseClient, rpc };
 }
 
@@ -173,7 +173,7 @@ describe("saveMerchantAccount through the Supabase repository", () => {
 
   it("answers 500 and saves nothing when the secret cannot be encrypted", async () => {
     const { cap, caller, writer } = build(DEFAULT_ROW);
-    caller.rpc.mockResolvedValue({ data: null as never, error: { message: "no key" } });
+    caller.rpc.mockResolvedValue({ data: null as unknown as string, error: { message: "no key" } });
     expect(await cap.saveMerchantAccount({ consumerKey: "replacement", consumerSecret: "candidate", sandbox: true })).toMatchObject({
       ok: false,
       status: 500,
