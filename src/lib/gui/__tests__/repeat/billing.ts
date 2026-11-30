@@ -164,7 +164,7 @@ export const BILLING_CASES: CaseModule = {
       },
     ],
     // The microgrid's newest version already has these figures: 200, the
-    // version it found, nothing stored (sameSchedule). Each case's tiers
+    // version it found, nothing stored (fn_rate_schedule_save_version). Each case's tiers
     // differ from the seeded schedule's and from the other's, so whichever
     // runs first, its first send stores a version.
     "billing.create-rate-schedule": [

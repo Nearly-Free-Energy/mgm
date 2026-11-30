@@ -8,11 +8,11 @@
  *     (a) PUT 200 happy path — valid tiers, service_charge, tax_rate
  *     (b) PUT 400 non-contiguous tiers
  *     (c) PUT 400 tax_rate > 1
- *     (c4, c5) the newest version with the same figures stores nothing (#310)
+ *     (c4) saves through fn_rate_schedule_save_version, which compares with the newest version (#310)
  *
  *   POST /api/rate-schedules
  *     (d) POST 200 creation happy path
- *     (d2, d3) the newest version with the same figures stores nothing (#310)
+ *     (d2, d3) the function's answer is the route's; a refusal is 403 (#310)
  *     (e) POST 400 missing or malformed microgrid_id, unknown keys
  *
  *   Historical invariant
@@ -26,14 +26,10 @@ import { NextRequest } from "next/server";
 
 const mockSingle = vi.fn();
 const mockMaybeSingle = vi.fn();
-/** The microgrid's newest version, which the routes compare the body with (#310); none by default. */
-const mockNewest = vi.fn(async () => ({ data: null as unknown, error: null as unknown }));
-/** select().eq() answers the schedule lookup (maybeSingle) and the newest version (order().order().limit().maybeSingle()). */
-type Ordered = { order: () => Ordered; limit: () => { maybeSingle: typeof mockNewest } };
-const ordered: Ordered = { order: () => ordered, limit: () => ({ maybeSingle: mockNewest }) };
+/** select().eq().maybeSingle() answers PUT's schedule lookup. */
 const selectChain = () => ({
   single: mockSingle,
-  eq: () => ({ maybeSingle: mockMaybeSingle, order: () => ordered }),
+  eq: () => ({ maybeSingle: mockMaybeSingle }),
 });
 const mockSelect = vi.fn(selectChain);
 const mockUpdate = vi.fn(() => ({ eq: mockEqUpdate }));
@@ -44,10 +40,18 @@ const mockFrom = vi.fn(() => ({
   update: mockUpdate,
   insert: mockInsert,
 }));
+/** rpc("fn_rate_schedule_save_version", args).single(): the save, which compares and stores in the database (#310). */
+const mockRpc = vi.fn((_name: string, _args: Record<string, unknown>) => ({ single: mockSingle }));
 
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({ from: mockFrom }),
+  createClient: async () => ({ from: mockFrom, rpc: mockRpc }),
 }));
+
+/** What the routes pass the save function for a microgrid and figures. */
+const saveArgs = (microgrid: string, tiers: unknown, service_charge: number, tax_rate: number) => [
+  "fn_rate_schedule_save_version",
+  { _microgrid_id: microgrid, _tiers: tiers, _service_charge: service_charge, _tax_rate: tax_rate },
+];
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -92,7 +96,6 @@ function makePostRequest(body: unknown): NextRequest {
 describe("PUT /api/rate-schedules/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockNewest.mockResolvedValue({ data: null, error: null });
     mockMaybeSingle.mockResolvedValue({ data: { id: VALID_ID, microgrid_id: MICROGRID_ID }, error: null });
     // Reset chain: update().eq().select().single()
     mockSingle.mockReset();
@@ -119,14 +122,10 @@ describe("PUT /api/rate-schedules/[id]", () => {
     const json = await res.json();
     expect(json).toEqual(SAVED_SCHEDULE);
 
-    // Supabase should have been called correctly
+    // The lookup reads the schedule; the function saves the version.
     expect(mockFrom).toHaveBeenCalledWith("rate_schedules");
-    expect(mockInsert).toHaveBeenCalledWith({
-      microgrid_id: MICROGRID_ID,
-      tiers: CONTIGUOUS_TIERS,
-      service_charge: 2000,
-      tax_rate: 0.18,
-    });
+    expect(mockRpc).toHaveBeenCalledWith(...saveArgs(MICROGRID_ID, CONTIGUOUS_TIERS, 2000, 0.18));
+    expect(mockInsert).not.toHaveBeenCalled();
     expect(mockUpdate).not.toHaveBeenCalled();
   });
 
@@ -197,9 +196,10 @@ describe("PUT /api/rate-schedules/[id]", () => {
       params: Promise.resolve({ id: VALID_ID }),
     });
     expect(res.status).toBe(200);
-    expect(mockInsert).toHaveBeenCalledWith({ microgrid_id: MICROGRID_ID, tiers, service_charge: 0, tax_rate: 0 });
+    expect(mockRpc).toHaveBeenCalledWith(...saveArgs(MICROGRID_ID, tiers, 0, 0));
 
     mockFrom.mockClear();
+    mockRpc.mockClear();
     const refused = await PUT(
       makePutRequest(VALID_ID, { tiers: [{ ...tiers[0], note: "kept" }, tiers[1]], service_charge: 0, tax_rate: 0 }),
       { params: Promise.resolve({ id: VALID_ID }) },
@@ -207,40 +207,32 @@ describe("PUT /api/rate-schedules/[id]", () => {
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({ error: "Tier 1: unknown field: note", field: "tiers", code: "invalid_body" });
     expect(mockFrom).not.toHaveBeenCalled();
+    expect(mockRpc).not.toHaveBeenCalled();
   });
 
-  it("(c4) stores nothing when the microgrid's newest version already has these figures, and answers it", async () => {
-    const newest = { ...SAVED_SCHEDULE, id: "newest-id", service_charge: 2000, tax_rate: 0.18, service_charge_description: null };
-    mockNewest.mockResolvedValueOnce({ data: newest, error: null });
+  it("(c4) saves for the looked-up schedule's microgrid and answers the version the function returns", async () => {
+    // The function answers the newest version when it has these figures already.
+    const newest = { ...SAVED_SCHEDULE, id: "newest-id" };
+    mockSingle.mockResolvedValueOnce({ data: newest, error: null });
     const { PUT } = await import("../[id]/route");
     const res = await PUT(makePutRequest(VALID_ID, { tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }), {
       params: Promise.resolve({ id: VALID_ID }),
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(newest);
-    expect(mockInsert).not.toHaveBeenCalled();
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(mockRpc).toHaveBeenCalledWith(...saveArgs(MICROGRID_ID, CONTIGUOUS_TIERS, 2000, 0.18));
   });
 
-  it("(c5) stores a new version when the newest differs in any figure", async () => {
+  it("(c5) answers 404 with no save when the schedule in the path is not found", async () => {
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null });
     const { PUT } = await import("../[id]/route");
-    const differing = [
-      { ...SAVED_SCHEDULE, service_charge: 1999 },
-      { ...SAVED_SCHEDULE, tax_rate: 0.1 },
-      { ...SAVED_SCHEDULE, tiers: CONTIGUOUS_TIERS.slice(1) },
-      { ...SAVED_SCHEDULE, tiers: [{ ...CONTIGUOUS_TIERS[0], label: "Lifeline" }, ...CONTIGUOUS_TIERS.slice(1)] },
-      { ...SAVED_SCHEDULE, tiers: [{ ...CONTIGUOUS_TIERS[0], note: "kept" }, ...CONTIGUOUS_TIERS.slice(1)] },
-      { ...SAVED_SCHEDULE, service_charge_description: "Meter rental" },
-    ];
-    for (const newest of differing) {
-      mockInsert.mockClear();
-      mockNewest.mockResolvedValueOnce({ data: newest, error: null });
-      mockSingle.mockResolvedValueOnce({ data: SAVED_SCHEDULE, error: null });
-      const res = await PUT(makePutRequest(VALID_ID, { tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }), {
-        params: Promise.resolve({ id: VALID_ID }),
-      });
-      expect(res.status, JSON.stringify(newest)).toBe(200);
-      expect(mockInsert, JSON.stringify(newest)).toHaveBeenCalledTimes(1);
-    }
+    const res = await PUT(makePutRequest(VALID_ID, { tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }), {
+      params: Promise.resolve({ id: VALID_ID }),
+    });
+    expect(res.status).toBe(404);
+    expect(mockRpc).not.toHaveBeenCalled();
+    mockMaybeSingle.mockResolvedValue({ data: { id: VALID_ID, microgrid_id: MICROGRID_ID }, error: null });
   });
 });
 
@@ -249,7 +241,6 @@ describe("PUT /api/rate-schedules/[id]", () => {
 describe("POST /api/rate-schedules", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockNewest.mockResolvedValue({ data: null, error: null });
     mockSingle.mockReset();
     mockSelect.mockImplementation(selectChain);
     mockEqUpdate.mockReturnValue({ select: mockSelect });
@@ -276,13 +267,8 @@ describe("POST /api/rate-schedules", () => {
     const json = await res.json();
     expect(json).toEqual(createdSchedule);
 
-    expect(mockFrom).toHaveBeenCalledWith("rate_schedules");
-    expect(mockInsert).toHaveBeenCalledWith({
-      microgrid_id: MICROGRID_ID,
-      tiers: CONTIGUOUS_TIERS,
-      service_charge: 2000,
-      tax_rate: 0.18,
-    });
+    expect(mockRpc).toHaveBeenCalledWith(...saveArgs(MICROGRID_ID, CONTIGUOUS_TIERS, 2000, 0.18));
+    expect(mockInsert).not.toHaveBeenCalled();
   });
 
   // (e) POST 400 missing microgrid_id
@@ -322,24 +308,25 @@ describe("POST /api/rate-schedules", () => {
     const microgrid_id = "00000000-0000-0000-0000-000000000001";
     const res = await POST(makePostRequest({ microgrid_id, tiers: CONTIGUOUS_TIERS, service_charge: 0, tax_rate: 0 }));
     expect(res.status).toBe(200);
-    expect(mockInsert).toHaveBeenCalledWith({ microgrid_id, tiers: CONTIGUOUS_TIERS, service_charge: 0, tax_rate: 0 });
+    expect(mockRpc).toHaveBeenCalledWith(...saveArgs(microgrid_id, CONTIGUOUS_TIERS, 0, 0));
   });
 
-  it("(d2) stores nothing when the microgrid's newest version already has these figures, and answers it", async () => {
-    mockNewest.mockResolvedValueOnce({ data: SAVED_SCHEDULE, error: null });
+  it("(d2) answers the version the function returns, which is the newest one when it has these figures", async () => {
+    mockSingle.mockResolvedValueOnce({ data: SAVED_SCHEDULE, error: null });
     const { POST } = await import("../route");
     const res = await POST(makePostRequest({ microgrid_id: MICROGRID_ID, tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(SAVED_SCHEDULE);
-    expect(mockInsert).not.toHaveBeenCalled();
+    expect(mockRpc).toHaveBeenCalledTimes(1);
   });
 
-  it("(d3) answers 503 when the newest version cannot be read, storing nothing", async () => {
-    mockNewest.mockResolvedValueOnce({ data: null, error: { message: "down" } });
+  it("(d3) answers 403 when the function refuses the caller's access, and 500 for any other failure", async () => {
     const { POST } = await import("../route");
-    const res = await POST(makePostRequest({ microgrid_id: MICROGRID_ID, tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 }));
-    expect(res.status).toBe(503);
-    expect(mockInsert).not.toHaveBeenCalled();
+    const body = { microgrid_id: MICROGRID_ID, tiers: CONTIGUOUS_TIERS, service_charge: 2000, tax_rate: 0.18 };
+    mockSingle.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "Not authorized to create a rate schedule for this microgrid" } });
+    expect((await POST(makePostRequest(body))).status).toBe(403);
+    mockSingle.mockResolvedValueOnce({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } });
+    expect((await POST(makePostRequest(body))).status).toBe(500);
   });
 
   it("(e4) refuses an unknown top-level key with 400 before any query", async () => {
@@ -356,6 +343,7 @@ describe("POST /api/rate-schedules", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "Unknown field: service_charge_description", code: "invalid_body" });
     expect(mockFrom).not.toHaveBeenCalled();
+    expect(mockRpc).not.toHaveBeenCalled();
   });
 });
 
@@ -408,7 +396,7 @@ describe("Historical invariant: closed period tier_breakdown is unchanged after 
     // Editing creates a new schedule version; old period references stay valid.
     expect(res.status).toBe(200);
     expect(mockUpdate).not.toHaveBeenCalled();
-    expect(mockInsert).toHaveBeenCalledWith(expect.objectContaining({ microgrid_id: MICROGRID_ID, tiers: updatedTiers }));
+    expect(mockRpc).toHaveBeenCalledWith(...saveArgs(MICROGRID_ID, updatedTiers, 2000, 0.18));
 
     // Step 3: The closed line item's tier_breakdown snapshot is UNCHANGED.
     // The PUT route only writes to rate_schedules — it does NOT touch billing_line_items.

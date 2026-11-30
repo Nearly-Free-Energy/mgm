@@ -5,7 +5,9 @@
  * `billing.grid-tariff` entity kind resolves a version only for a manager
  * of its organization, through the manager's own client, so another
  * organization's manager gets 404; and prepare finds the version only on
- * the microgrid the path names, as the route does.
+ * the microgrid the path names, as the route does. And the rate schedule
+ * routes' save, fn_rate_schedule_save_version, stores one version for two
+ * identical copies sent at the same moment.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -147,5 +149,63 @@ describe.skipIf(shouldSkip())("billing's prepared grid tariff delete (live datab
     const svc = await serviceClient();
     const { data } = await svc.from("grid_tariffs").select("id").in("id", [TARIFF, OTHER_TARIFF]).order("id");
     expect(data).toEqual([{ id: TARIFF }, { id: OTHER_TARIFF }]);
+  });
+});
+
+describe.skipIf(shouldSkip())("saving a rate schedule version (live database)", () => {
+  const tiers = [
+    { label: "Lifeline", min_kwh: 1, max_kwh: 20, rate_per_kwh: 300 },
+    { label: "Standard", min_kwh: 21, max_kwh: null, rate_per_kwh: 800 },
+  ];
+  const save = (who: TestUser, microgrid: string, figures: { tiers: unknown; service_charge: number; tax_rate: number }) =>
+    who.client
+      .rpc("fn_rate_schedule_save_version", {
+        _microgrid_id: microgrid,
+        _tiers: figures.tiers as never,
+        _service_charge: figures.service_charge,
+        _tax_rate: figures.tax_rate,
+      })
+      .single<{ id: string; created_at: string }>();
+  async function versions(microgrid: string) {
+    const svc = await serviceClient();
+    const { data, error } = await svc
+      .from("rate_schedules")
+      .select("id, tax_rate")
+      .eq("microgrid_id", microgrid)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
+    if (error) throw new Error(`[billing actions.db] rate_schedules: ${error.message}`);
+    return data;
+  }
+
+  it("stores one version for two identical copies sent at the same moment, and answers it to both", async () => {
+    const figures = { tiers, service_charge: 1000, tax_rate: 0.18 };
+    const sent = await Promise.all(Array.from({ length: 4 }, () => save(manager, SIBLING_MG, figures)));
+    for (const out of sent) expect(out.error).toBeNull();
+    const stored = await versions(SIBLING_MG);
+    expect(stored).toHaveLength(1);
+    expect(new Set(sent.map((out) => out.data!.id))).toEqual(new Set([stored[0].id]));
+  });
+
+  it("stores a version for each copy whose figures differ, the one saved last the newest", async () => {
+    const before = (await versions(SIBLING_MG)).length;
+    const first = await save(manager, SIBLING_MG, { tiers, service_charge: 1000, tax_rate: 0.1 });
+    const second = await save(manager, SIBLING_MG, { tiers, service_charge: 1000, tax_rate: 0.05 });
+    expect(first.error).toBeNull();
+    expect(second.error).toBeNull();
+    const stored = await versions(SIBLING_MG);
+    expect(stored).toHaveLength(before + 2);
+    expect(stored[0].id).toBe(second.data!.id);
+    // The same figures as an older version, not the newest, store again.
+    const again = await save(manager, SIBLING_MG, { tiers, service_charge: 1000, tax_rate: 0.1 });
+    expect(again.data!.id).not.toBe(first.data!.id);
+    expect((await versions(SIBLING_MG))[0].id).toBe(again.data!.id);
+  });
+
+  it("refuses a manager of another organization with 42501, storing nothing", async () => {
+    const before = (await versions(SIBLING_MG)).length;
+    const out = await save(otherManager, SIBLING_MG, { tiers, service_charge: 0, tax_rate: 0 });
+    expect(out.error?.code).toBe("42501");
+    expect(await versions(SIBLING_MG)).toHaveLength(before);
   });
 });

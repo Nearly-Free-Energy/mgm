@@ -3,7 +3,6 @@ import { createClient } from "@/lib/supabase/server";
 import { gateRoute } from "@/lib/runtime/gate";
 import { ReviseRateScheduleBody } from "@/lib/billing/schemas";
 import { parseJsonBody } from "@/lib/validation/parse-body";
-import { sameSchedule } from "@/lib/billing/rate-schedules";
 import type { TierConfig } from "@/lib/types/domain";
 
 /**
@@ -26,13 +25,15 @@ import type { TierConfig } from "@/lib/types/domain";
  * schedule's. The body is checked before the plugin gate and the lookup, so
  * a malformed body answers 400 whatever the caller's access.
  *
- * When the microgrid's newest version already has exactly these figures
- * (sameSchedule, `@/lib/billing/rate-schedules`), nothing is stored and that
- * version is answered, so an identical second send writes nothing, whichever
- * version the path names. Two sends at the same moment may both store.
+ * Saved through fn_rate_schedule_save_version (migration 20261129120000),
+ * as the caller: when the microgrid's newest version already has exactly
+ * these figures, nothing is stored and that version is answered, so an
+ * identical second send writes nothing, whichever version the path names,
+ * and the function's per-microgrid lock makes two copies sent at the same
+ * moment store one version.
  *
  * RLS: rate_schedules FOR ALL policy (00002_rls.sql:161) enforces microgrid access
- * via user_can_access_microgrid(). No additional handler-side check needed.
+ * via user_can_access_microgrid(), which the function also checks first.
  *
  * Returns the new RateSchedule row, or the newest one it matched, on success (200).
  */
@@ -71,30 +72,13 @@ export async function PUT(
     return NextResponse.json({ error: "Rate schedule not found" }, { status: 404 });
   }
 
-  const { data: newest, error: newestError } = await supabase
-    .from("rate_schedules")
-    .select("*")
-    .eq("microgrid_id", existing.microgrid_id)
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (newestError) {
-    return NextResponse.json({ error: "Could not load rate schedule" }, { status: 503 });
-  }
-  if (newest && sameSchedule(newest, parsed.data)) {
-    return NextResponse.json(newest, { status: 200 });
-  }
-
   const { data, error } = await supabase
-    .from("rate_schedules")
-    .insert({
-      microgrid_id: existing.microgrid_id,
-      tiers,
-      service_charge,
-      tax_rate,
+    .rpc("fn_rate_schedule_save_version", {
+      _microgrid_id: existing.microgrid_id,
+      _tiers: tiers,
+      _service_charge: service_charge,
+      _tax_rate: tax_rate,
     })
-    .select("*")
     .single();
 
   if (error) {
