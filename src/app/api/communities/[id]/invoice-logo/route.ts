@@ -34,11 +34,11 @@ import { isCrossSiteRequest } from "@/lib/security/cross-site";
  * `field: "file"`, as parseJsonBody refuses a JSON action's body, so the GUI
  * host shows it at the file picker.
  *
- * Sent from another site: refused with 403 `cross_site_request` before
- * anything is read (isCrossSiteRequest). A multipart body, unlike JSON with
- * its content type, needs no CORS preflight, so a page elsewhere could post
- * this form; the session cookie's SameSite=Lax keeps it off a request from
- * another site, but not from another subdomain of the same site.
+ * Sent from a page of another site or origin, as the browser marks it:
+ * refused with 403 `cross_site_request` before anything is read
+ * (isCrossSiteRequest), so the route takes a browser's upload from MGM's own
+ * pages only. A client that is not a browser sends neither header and is
+ * taken.
  *
  * Path schema: `{community.id}/{sha256 of the bytes}.{ext}`. Named by its
  * content, so an identical upload finds its object already stored and

@@ -229,7 +229,7 @@ describe("POST /api/communities/[id]/invoice-logo", () => {
 
   it.each([
     ["Sec-Fetch-Site cross-site", { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" }],
-    ["Sec-Fetch-Site same-site (another subdomain)", { "sec-fetch-site": "same-site", origin: "https://other.localhost" }],
+    ["Sec-Fetch-Site same-site", { "sec-fetch-site": "same-site", origin: "https://other.localhost" }],
     ["an Origin of another site, without Sec-Fetch-Site", { origin: "https://elsewhere.example" }],
     ["Origin null, without Sec-Fetch-Site", { origin: "null" }],
   ])("refuses a request sent from another site (%s) before reading anything", async (_name, headers) => {

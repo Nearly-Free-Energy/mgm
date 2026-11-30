@@ -14,11 +14,8 @@ import { getAppOrigin } from "@/lib/config/app-url";
  * pages' requests, as the consent page's approvals route does, refuses a
  * request without either too, and uses its own check.
  *
- * For a route whose body a page on another site can send without a CORS
- * preflight (multipart/form-data, as an HTML form posts it). The session
- * cookie's SameSite=Lax (@supabase/ssr's default) keeps it off a POST from
- * another site, but not from another subdomain of the same site, which
- * counts as same-site.
+ * A route that takes a cookie session's write from MGM's own pages only
+ * calls it before it reads anything.
  */
 export function isCrossSiteRequest(request: Request & { nextUrl?: URL }): boolean {
   const site = request.headers.get("sec-fetch-site");
