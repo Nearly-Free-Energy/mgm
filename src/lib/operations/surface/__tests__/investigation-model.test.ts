@@ -603,7 +603,9 @@ describe("the investigation view's ext, from the captured cases", () => {
     // Flat rows: a meter is a row with `device`, not a key.
     expect(paths).toContain("records.rows.device");
     expect(paths).toContain("records.evidence");
-    expect(paths.some((path) => /capturedBy|createdBy|endedBy|name$/.test(path))).toBe(false);
+    // Two checks, not one alternation: the person columns anywhere in a path, and a key called "name" at its end.
+    expect(paths.some((path) => /capturedBy|createdBy|endedBy/.test(path))).toBe(false);
+    expect(paths.some((path) => /name$/.test(path))).toBe(false);
   });
 
   it("puts the meters last, one row for each device of the readings and the outcomes together", () => {
