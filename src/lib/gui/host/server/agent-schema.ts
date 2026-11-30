@@ -53,7 +53,8 @@ const withheldSchema = z.discriminatedUnion("what", [
 export const assistantViewSchema: z.ZodType = z.strictObject({
   type: z.literal("assistant-view"),
   view: idSchema,
-  org: z.string().min(1),
+  org: z.string().min(1).nullable(),
+  unit: z.string().min(1).optional(),
   cost: z.enum(["db", "vendor"]),
   ext: extSchemaName.nullable(),
   model: assistantViewModelSchema,
@@ -102,4 +103,5 @@ export const agentPlacesSchema = z.strictObject({
       truncated: z.boolean(),
     }),
   ),
+  units: z.array(z.strictObject({ id: z.string().min(1), views: z.array(z.strictObject({ id: idSchema, path: z.string().min(1) })) })),
 });

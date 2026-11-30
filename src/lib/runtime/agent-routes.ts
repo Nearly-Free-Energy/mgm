@@ -6,16 +6,22 @@
  *   refused, decided on #259 for D1);
  * - the view route, only through the assistant read interface: views on
  *   ASSISTANT_READS that an agent client may read, with what the interface
- *   withholds;
+ *   withholds, and, for an agent client signed in as a tenant, the tenant
+ *   views on that list about the person's own units (RFC #259 § 5, ADR-007
+ *   decision 10), never another unit's and never for a staff member's
+ *   assistant;
  * - the signals route, only from watchers on ASSISTANT_READS that an agent
  *   client may read;
  * - the agent listing, the organizations where the assistant plugin is on
- *   with their places and the views and watchers it may read there, and no
- *   email or user id.
+ *   with their places and the views and watchers it may read there, and the
+ *   person's own units where the tenant app and the assistant are both on,
+ *   with the tenant views it may read there, and no email or user id.
  *
  * Each asks the assistant plugin's gate for the organization before any
- * other gate, available(), loader or watcher; the listing leaves out the
- * organizations where it refuses (src/lib/gui/host/server/agent.ts).
+ * other gate, available(), loader or watcher, and for a tenant view the
+ * organization is the unit's; the listing leaves out the organizations and
+ * units where it refuses (src/lib/gui/host/server/agent.ts). Each entry's
+ * `serves` says what the route gives an assistant.
  * Middleware refuses an agent client every other request, whatever its
  * method, before any route runs (403 `agent_route_refused`), and the GUI
  * host's routes refuse it again unless they opt in (openHostRequest in
@@ -33,11 +39,19 @@
  * assistant can reach on the person's behalf: it needs the same review as a
  * change to the data boundary (ADR-007 decision 6).
  */
-export const AGENT_ROUTES: readonly Readonly<{ method: "GET"; path: string }>[] = Object.freeze([
-  Object.freeze({ method: "GET", path: "/api/gui/agent/places" }),
-  Object.freeze({ method: "GET", path: "/api/gui/catalog" }),
-  Object.freeze({ method: "GET", path: "/api/gui/signals" }),
-  Object.freeze({ method: "GET", path: "/api/gui/view" }),
+export const AGENT_ROUTES: readonly Readonly<{ method: "GET"; path: string; serves: string }>[] = Object.freeze([
+  Object.freeze({
+    method: "GET",
+    path: "/api/gui/agent/places",
+    serves: "the organizations where the assistant is on, with their places, and the person's own units, with the tenant views it may read",
+  }),
+  Object.freeze({ method: "GET", path: "/api/gui/catalog", serves: "one organization's action catalog" }),
+  Object.freeze({ method: "GET", path: "/api/gui/signals", serves: "one organization's signals from listed watchers" }),
+  Object.freeze({
+    method: "GET",
+    path: "/api/gui/view",
+    serves: "listed organization views, and, to a tenant's own agent client, listed tenant views about the person's own units",
+  }),
 ]);
 
 /** True only for a request an agent client may make: an exact method and path on the list. */
