@@ -16,6 +16,13 @@ import "server-only";
  * (@/lib/gui/host/server/view) relies on that, and if a model ever carries
  * one of those records, that function must check it.
  *
+ * The month's model and ext are also read by the tenant's own agent client
+ * (its entry on src/lib/gui/assistant-reads.ts, ADR-007 decisions 6 and 10),
+ * which pins its keys and ext paths but not its text: a title, subtitle,
+ * note or label that comes to carry anything but the unit label or display
+ * name, dates, MGM's fixed copy and figures is a change to that entry's
+ * review too.
+ *
  * The models carry no LinkRef or row href yet: the navigation is in the ext,
  * which is data. If they gain row links, Gridtop's renderers join them with
  * the ext's links (Controls in src/gui/gridtop/renderers/tenant-usage/
