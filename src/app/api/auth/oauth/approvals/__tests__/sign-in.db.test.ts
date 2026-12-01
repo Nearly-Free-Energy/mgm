@@ -19,7 +19,10 @@
  * a token; a second sign-in, which Supabase Auth approves without asking,
  * gets no token without the record and one through the consent page; the
  * route refuses a bearer token, a client's token in the cookie and a
- * cross-site request, and writes nothing for any of them.
+ * cross-site request, and writes nothing for any of them; the connected-app
+ * notice (#273) goes once per sign-in the record wrote, not for a second
+ * click. The work the route leaves for after() is caught and run by hand,
+ * and the send is a mock: the notice itself is connected-app-notice.test.ts.
  *
  * ACM A6 extends this test to call a route with the token and to revoke.
  *
@@ -48,6 +51,11 @@ import { approveSignIn } from "@/app/oauth/consent/approve";
 
 let cookieClient: SupabaseClient | null = null;
 let svc: SupabaseClient | null = null;
+
+const mail = vi.hoisted(() => ({ after: vi.fn(), sendNotice: vi.fn() }));
+vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<object>()), after: mail.after }));
+vi.mock("@/lib/runtime/root", () => ({ getMgmRuntime: async () => ({ mailTransports: {} }) }));
+vi.mock("@/lib/email/notices", () => ({ sendNotice: mail.sendNotice }));
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => {
@@ -191,6 +199,17 @@ function approvals(userId: string): { authorization_id: string | null; used: boo
   return JSON.parse(result.stdout);
 }
 
+/** Runs the work the route left for after(), and answers to whom each notice went. */
+async function noticesSent(): Promise<string[]> {
+  mail.sendNotice.mockClear();
+  for (const [task] of mail.after.mock.calls) await task();
+  mail.after.mockClear();
+  return mail.sendNotice.mock.calls.map(([input]) => {
+    expect(input.orgId).toBeNull();
+    return input.message.to as string;
+  });
+}
+
 /** A whole first sign-in through the consent page, ending in a token. */
 async function signIn(person: Person) {
   const { verifier, state, authorizationId } = await startLogin();
@@ -224,6 +243,7 @@ describe.skipIf(skip)("signing in through the OAuth server and MGM's consent pag
 
   beforeAll(async () => {
     await assertEnvironmentReady();
+    mail.sendNotice.mockResolvedValue({ ok: true, via: "deployment" });
     svc = await serviceClient();
     await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
 
@@ -270,6 +290,32 @@ describe.skipIf(skip)("signing in through the OAuth server and MGM's consent pag
     await staffSignedIn();
   });
 
+  it("emails the connected-app notice once per sign-in the record wrote, not for a second click", async () => {
+    await noticesSent();
+    const { authorizationId } = await startLogin();
+    const body = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ authorization_id: authorizationId }),
+    };
+    const first = await postApproval(tenant, body);
+    expect(first.status).toBe(201);
+    expect(await noticesSent()).toEqual([EMAIL.tenant]);
+    // The same sign-in again, as a second click or a reload sends it.
+    const again = await postApproval(tenant, body);
+    expect(again.status).toBe(201);
+    expect(await noticesSent()).toEqual([]);
+    expect(approvals(tenant.userId).filter((a) => a.authorization_id === authorizationId)).toEqual([
+      { authorization_id: authorizationId, used: false },
+    ]);
+    // The hook uses up any unused record of the person and client, so this
+    // one, whose sign-in nothing completes, is removed before the next case.
+    const removed = runAsDatabaseOwner(
+      `DELETE FROM public.mgm_client_approvals WHERE authorization_id = '${authorizationId}' RETURNING 1 AS n`
+    );
+    expect(removed.ok, removed.output).toBe(true);
+  });
+
   it("gives a person whose rows are all tenant rows a token the same way", async () => {
     await signIn(tenant);
   });
@@ -303,9 +349,13 @@ describe.skipIf(skip)("signing in through the OAuth server and MGM's consent pag
     const next = await startLogin();
     const approve = vi.spyOn(staff.browser.auth.oauth, "approveAuthorization");
     try {
+      await noticesSent();
       const result = await connect(staff, next.authorizationId);
       expect(result).toMatchObject({ ok: true });
       expect(approve).not.toHaveBeenCalled();
+      // A new sign-in of an app approved before is a fresh record, and the
+      // person hears of it (#273).
+      expect(await noticesSent()).toEqual([EMAIL.staff]);
       const token = await exchange(pastedFrom((result as { redirectUrl: string }).redirectUrl), next.state, next.verifier);
       expect(token.status, JSON.stringify(token.body)).toBe(200);
     } finally {
@@ -317,6 +367,7 @@ describe.skipIf(skip)("signing in through the OAuth server and MGM's consent pag
   it("refuses a bearer token, a client's token in the cookie and a cross-site request, and records nothing", async () => {
     const staffToken = await staffSignedIn();
     const { authorizationId } = await startLogin();
+    mail.after.mockClear();
     const body = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -342,5 +393,6 @@ describe.skipIf(skip)("signing in through the OAuth server and MGM's consent pag
     expect(crossSite.status).toBe(403);
 
     expect(approvals(staff.userId).filter((a) => a.authorization_id === authorizationId)).toEqual([]);
+    expect(mail.after).not.toHaveBeenCalled();
   });
 });

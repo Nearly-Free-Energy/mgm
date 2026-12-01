@@ -2043,6 +2043,7 @@ export type Database = {
           kind: string
           label: string
           outcome: string
+          recorded_now: boolean
         }[]
       }
       fn_client_authorization_read: {
