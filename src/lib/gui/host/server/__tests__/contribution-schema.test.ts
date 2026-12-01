@@ -532,13 +532,66 @@ describe("assistant reading", () => {
 
   // ADR-007 decision 8: A1's pull requests add the first entries, one each,
   // with the mark. Each of them changes this.
-  it("lists metering.site-day, metering.connection, tenant.home and tenant.usage-month and nothing else", () => {
+  it("lists metering.site-day, metering.connection and the three tenant views and nothing else", () => {
     expect(ASSISTANT_READS.map((r) => `${r.kind} ${r.id}`)).toEqual([
       "view metering.site-day",
       "watcher metering.connection",
       "view tenant.home",
       "view tenant.usage-month",
+      "view tenant.usage-day",
     ]);
+  });
+
+  describe("tenant.usage-day's entry (#302)", () => {
+    const listed = ASSISTANT_READS.find((r) => r.id === "tenant.usage-day") as Extract<AssistantRead, { kind: "view" }>;
+    const others = ASSISTANT_READS.filter((r) => r.id !== "tenant.usage-day");
+
+    it("is the real contribution's, which registers with the real list", () => {
+      expect(TENANT_APP_SURFACE.views?.[2]).toMatchObject({ id: "tenant.usage-day", scope: "tenant", agent: "read" });
+      expect(() => parseContribution(TENANT_APP_SURFACE, CATALOG)).not.toThrow();
+      // The same as the view declares and the walk finds today: the entry is pasted, never computed.
+      expect([...listed.declares.keys].sort()).toEqual([...TENANT_USAGE_DAY_KEYS].sort());
+      expect(listed.declares.ext).toEqual({ schema: TENANT_USAGE_DAY_EXT_SCHEMA, paths: extKeyPaths(TenantUsageDayExt) });
+    });
+
+    it("hands an assistant no link, withholds nothing, and serves the tenant's own agent client", () => {
+      expect(listed.links).toEqual([]);
+      expect(listed).not.toHaveProperty("withhold");
+      expect(listed.agentClient).toBe(true);
+    });
+
+    it("refuses the real contribution with one more key", () => {
+      const error = refusal((c) => (c.views[2].declares.keys = [...c.views[2].declares.keys, "meter"]), CATALOG, TENANT_APP_SURFACE, ASSISTANT_READS);
+      expect(error.issues).toEqual([
+        issue(
+          ["views", 2, "declares", "keys"],
+          `"tenant.usage-day"'s declaration differs from its entry in src/lib/gui/assistant-reads.ts: keys (not in the entry: meter)`,
+        ),
+      ]);
+    });
+
+    it("refuses the real contribution with a field added to its ext", () => {
+      const wider = TenantUsageDayExt.extend({ meterIds: z.array(z.string().max(64)).max(50).optional() });
+      const error = refusal((c) => (c.views[2].ext = { ...c.views[2].ext, zod: wider }), CATALOG, TENANT_APP_SURFACE, ASSISTANT_READS);
+      expect(error.issues).toEqual([
+        issue(
+          ["views", 2, "ext", "zod"],
+          `"tenant.usage-day"'s declaration differs from its entry in src/lib/gui/assistant-reads.ts: ext paths (not in the entry: meterIds)`,
+        ),
+      ]);
+    });
+
+    it("refuses the real contribution if its hours go under a key prefix", () => {
+      const error = refusal((c) => (c.views[2].declares.prefixes = ["hour."]), CATALOG, TENANT_APP_SURFACE, ASSISTANT_READS);
+      expect(error.issues).toContainEqual(
+        issue(["views", 2, "agent"], "a view an assistant may read declares its keys by name, not by prefix"),
+      );
+    });
+
+    it("refuses the real contribution without its entry", () => {
+      const error = refusal(() => {}, CATALOG, TENANT_APP_SURFACE, others);
+      expect(error.issues).toEqual([issue(["views", 2, "agent"], unlisted("views", "tenant.usage-day"))]);
+    });
   });
 
   describe("tenant.usage-month's entry (#302)", () => {
@@ -829,9 +882,11 @@ describe("assistant reading", () => {
     // that tenant (dispatchTenantView in ../view.ts).
     describe("a tenant view", () => {
       /**
-       * tenant.usage-day's entry, pinning what the view declares today. The
-       * day view is the one tenant view not yet marked (#302), so it stands
-       * in for any tenant view here.
+       * tenant.usage-day's entry, pinning what the view declares today, as
+       * any tenant view's would. All three tenant views are marked and
+       * listed (#302), so the day view stands in for an unmarked one here:
+       * UNMARKED_TENANT is the real contribution with its mark taken off,
+       * checked against the real list without its entry.
        */
       const dayEntry = (): Extract<AssistantRead, { kind: "view" }> => ({
         kind: "view",
@@ -842,25 +897,32 @@ describe("assistant reading", () => {
         },
         links: [],
       });
+      const UNMARKED_TENANT = (() => {
+        const c = copy(TENANT_APP_SURFACE) as Draft;
+        delete c.views[2].agent;
+        return c;
+      })();
       const markDay = (c: Draft) => (c.views[2].agent = "read");
-      /** The real list, which tenant.home and tenant.usage-month, marked in the real contribution, need. */
-      const withDay = (entry: AssistantRead) => [...ASSISTANT_READS, entry];
+      /** The real list without the day's entry, which tenant.home and tenant.usage-month, marked in the real contribution, need. */
+      const WITHOUT_DAY = ASSISTANT_READS.filter((r) => r.id !== "tenant.usage-day");
+      const withDay = (entry: AssistantRead) => [...WITHOUT_DAY, entry];
 
       it("may carry the mark once listed and pinned, as any view may", () => {
-        expect(TENANT_APP_SURFACE.views![2]).toMatchObject({ id: "tenant.usage-day", scope: "tenant" });
-        expect(TENANT_APP_SURFACE.views![2]).not.toHaveProperty("agent");
-        const c = copy(TENANT_APP_SURFACE) as Draft;
+        expect(UNMARKED_TENANT.views[2]).toMatchObject({ id: "tenant.usage-day", scope: "tenant" });
+        expect(UNMARKED_TENANT.views[2]).not.toHaveProperty("agent");
+        expect(() => parseContribution(UNMARKED_TENANT, CATALOG, WITHOUT_DAY)).not.toThrow();
+        const c = copy(UNMARKED_TENANT) as Draft;
         markDay(c);
         expect(parseContribution(c, CATALOG, withDay(dayEntry())).contribution.views?.[2].agent).toBe("read");
       });
 
       it("is refused the mark while it is not on the list", () => {
-        const error = refusal(markDay, CATALOG, TENANT_APP_SURFACE, ASSISTANT_READS);
+        const error = refusal(markDay, CATALOG, UNMARKED_TENANT, WITHOUT_DAY);
         expect(error.issues).toEqual([issue(["views", 2, "agent"], unlisted("views", "tenant.usage-day"))]);
       });
 
       it("is refused the mark while its declaration differs from its entry", () => {
-        const error = refusal(markDay, CATALOG, TENANT_APP_SURFACE, withDay({ ...dayEntry(), declares: { ...dayEntry().declares, keys: [] } }));
+        const error = refusal(markDay, CATALOG, UNMARKED_TENANT, withDay({ ...dayEntry(), declares: { ...dayEntry().declares, keys: [] } }));
         expect(error.issues).toContainEqual(expect.objectContaining({ path: ["views", 2, "declares", "keys"] }));
       });
 
@@ -871,7 +933,7 @@ describe("assistant reading", () => {
             c.views[2].declares.prefixes = ["hour."];
           },
           CATALOG,
-          TENANT_APP_SURFACE,
+          UNMARKED_TENANT,
           withDay(dayEntry()),
         );
         expect(error.issues).toContainEqual(

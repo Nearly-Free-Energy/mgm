@@ -2,8 +2,9 @@
  * The tenant app's GUI contribution (RFC mgm#197 § 3–5): `tenant.home`, a
  * tenant view of the caller's own unit at /my, and `tenant.usage-month` and
  * `tenant.usage-day`, its use at /my/usage and /my/usage/day, with nav
- * entries for the tenant audience, accepted by the registry, never readable
- * by an assistant, with examples a GUI can be tested against; and the home's
+ * entries for the tenant audience, accepted by the registry, read by an
+ * assistant only as the tenant's own agent client (all three are marked and
+ * listed, #302), with examples a GUI can be tested against; and the home's
  * loader, which reads through composeTenantApp and always disposes it. The
  * usage views' models and loaders have tests of their own
  * (usage-model.test.ts, usage-loader.test.ts).
@@ -105,9 +106,9 @@ describe("TENANT_APP_SURFACE", () => {
   });
 
   it.each([
-    ["tenant.usage-month", "/my/usage", "month", TENANT_USAGE_MONTH_KEYS, TENANT_USAGE_MONTH_EXT_SCHEMA, TenantUsageMonthExt, loadTenantUsageMonth, true],
-    ["tenant.usage-day", "/my/usage/day", "date", TENANT_USAGE_DAY_KEYS, TENANT_USAGE_DAY_EXT_SCHEMA, TenantUsageDayExt, loadTenantUsageDay, false],
-  ] as const)("contributes %s as a tenant collection at %s, read from the metering source by its one parameter", (id, path, param, keys, schema, zod, load, read) => {
+    ["tenant.usage-month", "/my/usage", "month", TENANT_USAGE_MONTH_KEYS, TENANT_USAGE_MONTH_EXT_SCHEMA, TenantUsageMonthExt, loadTenantUsageMonth],
+    ["tenant.usage-day", "/my/usage/day", "date", TENANT_USAGE_DAY_KEYS, TENANT_USAGE_DAY_EXT_SCHEMA, TenantUsageDayExt, loadTenantUsageDay],
+  ] as const)("contributes %s as a tenant collection at %s, read from the metering source by its one parameter", (id, path, param, keys, schema, zod, load) => {
     expect(viewById(id)).toMatchObject({
       kind: "collection",
       scope: "tenant",
@@ -122,10 +123,8 @@ describe("TENANT_APP_SURFACE", () => {
     // Never attached, never polled, no entity segment, and no key prefix.
     for (const key of ["attach", "live", "entity"]) expect(viewById(id)).not.toHaveProperty(key);
     expect(viewById(id).declares).not.toHaveProperty("prefixes");
-    // The month is read by the tenant's own agent client (ADR-007 decision
-    // 10, #302); the day is not marked yet.
-    if (read) expect(viewById(id)).toHaveProperty("agent", "read");
-    else expect(viewById(id)).not.toHaveProperty("agent");
+    // Read by the tenant's own agent client (ADR-007 decision 10, #302).
+    expect(viewById(id)).toHaveProperty("agent", "read");
   });
 
   it("names the home and the month from tenant nav entries, on released catalog pages served by their views", () => {

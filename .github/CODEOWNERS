@@ -96,8 +96,8 @@
 /src/lib/tenant-app/surface/home.ts     @tushabe @arindahills @dismasfriday
 /src/lib/tenant-app/surface/home-model.ts @tushabe @arindahills @dismasfriday
 /src/lib/tenant-app/infrastructure/supabase-repository.ts @tushabe @arindahills @dismasfriday
-# The tenant's month of use (#302): its loader, its model and its ext's
-# schema (the day view's share these files).
+# The tenant's month and day of use (#302): the two views share their
+# loaders, their models and their exts' schemas.
 /src/lib/tenant-app/surface/usage.ts       @tushabe @arindahills @dismasfriday
 /src/lib/tenant-app/surface/usage-model.ts @tushabe @arindahills @dismasfriday
 /src/lib/tenant-app/surface/usage-ext.ts   @tushabe @arindahills @dismasfriday
