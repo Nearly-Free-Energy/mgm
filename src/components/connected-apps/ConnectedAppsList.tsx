@@ -157,7 +157,7 @@ export function ConnectedAppsList({ apps }: ConnectedAppsListProps) {
         title={revoking ? `Revoke ${appName(revoking)}?` : "Revoke this app?"}
         body={
           revoking ? (
-            // ADR-008 decision 9. "At once" holds while middleware asks
+            // ADR-008 decisions 4 and 6. "At once" holds while middleware asks
             // Supabase Auth about every bearer token (verifyBearer) and the
             // revoke deletes the app's sessions; "up to an hour" is the
             // project's JWT expiry (one hour by default). If any changes, revisit.
