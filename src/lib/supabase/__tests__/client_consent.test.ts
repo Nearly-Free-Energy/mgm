@@ -1,7 +1,7 @@
 /**
  * client_consent.test.ts — #271, ADR-008 decisions 2 and 3; migrations
  * 20261126150000 (fn_client_authorization_read, fn_client_approval_record,
- * mgm_client_approvals.authorization_id) and 20261130140000 (the record's
+ * mgm_client_approvals.authorization_id) and 20261201120000 (the record's
  * recorded_now, #273).
  *
  * Against the local Supabase, with real authorizations made by Supabase
@@ -53,7 +53,7 @@ type Answer = {
   client_id: string | null;
   kind: string | null;
   label: string | null;
-  /** The record's alone (20261130140000). */
+  /** The record's alone (20261201120000). */
   recorded_now?: boolean;
 };
 
@@ -208,7 +208,7 @@ describe.skipIf(skip)("client consent: the consent page's read and record (#271)
     });
   });
 
-  it("keeps the record's comment and gives it recorded_now as its fifth column (20261130140000)", () => {
+  it("keeps the record's comment and gives it recorded_now as its fifth column (20261201120000)", () => {
     const [row] = ownerRows<{ result: string; comment: string | null }>(
       `SELECT pg_get_function_result(p.oid) AS result, obj_description(p.oid, 'pg_proc') AS comment
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

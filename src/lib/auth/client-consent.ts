@@ -42,7 +42,7 @@ export type ConsentRead =
 
 /**
  * The record's answer: the read's, and on ok whether this call wrote the
- * record (20261130140000), which the approvals route emails the notice on.
+ * record (20261201120000), which the approvals route emails the notice on.
  */
 export type ConsentRecord =
   | { outcome: "ok"; client: ConsentClient; recordedNow: boolean }
@@ -138,7 +138,7 @@ export async function recordClientApproval(
   const read = toRead(rows);
   if (read.outcome !== "ok") return read;
   const row = rows?.[0];
-  // A database without 20261130140000 answers no recorded_now column: the
+  // A database without 20261201120000 answers no recorded_now column: the
   // approval stands and no notice is sent (the ADR-008 amendment sets the
   // deploy order). Once every installation has run it, treat a missing
   // column as an error again.

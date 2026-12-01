@@ -1,7 +1,7 @@
 /**
  * The consent helpers (#271): the authorization id's shape, the code page
  * check the consent page follows, and how the two database answers are read,
- * recorded_now included (20261130140000).
+ * recorded_now included (20261201120000).
  * The functions themselves run in client_consent.test.ts.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -76,7 +76,7 @@ describe("the database answers", () => {
   );
 
   it("recordClientApproval answers ok with recordedNow false when the database predates recorded_now", async () => {
-    // A function from before 20261130140000 answers no recorded_now column:
+    // A function from before 20261201120000 answers no recorded_now column:
     // the approval still stands, and no notice goes out.
     const { client } = service({ data: [ok], error: null });
     expect(await recordClientApproval(client, ID, "user-1")).toEqual({

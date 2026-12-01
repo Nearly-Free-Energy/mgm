@@ -36,7 +36,7 @@
  * (20261126090000). Staff and tenant-only people alike may approve; nothing
  * here reads a role.
  *
- * When this call wrote the record (recorded_now, 20261130140000), the
+ * When this call wrote the record (recorded_now, 20261201120000), the
  * person is emailed which app was approved, when, and where to revoke it
  * (ADR-008 decision 3, #273): once per sign-in, a new `mgm login` on another
  * machine included, never for a second click or a reload. It goes through
