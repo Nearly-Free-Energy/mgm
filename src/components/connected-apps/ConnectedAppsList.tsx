@@ -103,7 +103,7 @@ export function ConnectedAppsList({ apps, headingLevel = 2 }: ConnectedAppsListP
       ) : (
         <>
           <p className="text-dense text-muted-foreground">
-            These apps can sign in to MGM as you. Revoke one to sign it out everywhere at once.
+            These apps can sign in to MGM as you. Revoke one and MGM stops accepting it at once.
           </p>
           <ul className="divide-y divide-border rounded-lg border border-border bg-card">
             {apps.map((app) => (
@@ -154,12 +154,15 @@ export function ConnectedAppsList({ apps, headingLevel = 2 }: ConnectedAppsListP
         title={revoking ? `Revoke ${appName(revoking)}?` : "Revoke this app?"}
         body={
           revoking ? (
-            // "At once" holds while middleware asks Supabase Auth about every
-            // bearer token (verifyBearer) and the revoke deletes the app's
-            // sessions; if either changes, revisit.
+            // ADR-008 decision 9. "At once" holds while middleware asks
+            // Supabase Auth about every bearer token (verifyBearer) and the
+            // revoke deletes the app's sessions; "up to an hour" is the
+            // project's JWT expiry (one hour by default). If any changes, revisit.
             <p>
-              <span className="break-words">{revoking.label ?? "This app"}</span> is signed out of MGM at
-              once, wherever it is signed in. To use it again, sign in with it and approve it.
+              MGM refuses <span className="break-words">{revoking.label ?? "this app"}</span> at once,
+              and it can no longer refresh its sign-in. A token it already holds still works at the
+              database API until it expires (up to an hour). To use it again, sign in with it and
+              approve it.
             </p>
           ) : undefined
         }
