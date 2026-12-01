@@ -137,9 +137,15 @@ export async function recordClientApproval(
   const rows = data as (Row & { recorded_now?: unknown })[] | null;
   const read = toRead(rows);
   if (read.outcome !== "ok") return read;
-  const recordedNow = rows?.[0]?.recorded_now;
+  const row = rows?.[0];
+  // A database without 20261130140000 answers no recorded_now column: the
+  // approval stands and no notice is sent (the ADR-008 amendment sets the
+  // deploy order). Once every installation has run it, treat a missing
+  // column as an error again.
+  if (!row || !("recorded_now" in row)) return { ...read, recordedNow: false };
+  const recordedNow = row.recorded_now;
   if (typeof recordedNow !== "boolean") {
-    throw new Error("Unexpected consent answer: no recorded_now");
+    throw new Error("Unexpected consent answer: recorded_now is not a boolean");
   }
   return { ...read, recordedNow };
 }

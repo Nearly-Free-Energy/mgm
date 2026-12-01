@@ -75,8 +75,18 @@ describe("the database answers", () => {
     }
   );
 
+  it("recordClientApproval answers ok with recordedNow false when the database predates recorded_now", async () => {
+    // A function from before 20261130140000 answers no recorded_now column:
+    // the approval still stands, and no notice goes out.
+    const { client } = service({ data: [ok], error: null });
+    expect(await recordClientApproval(client, ID, "user-1")).toEqual({
+      outcome: "ok",
+      client: { id: "c-1", kind: "operator", label: "MGM CLI" },
+      recordedNow: false,
+    });
+  });
+
   it.each([
-    ["no recorded_now", undefined],
     ["a recorded_now that is not a boolean", "t"],
     ["a null recorded_now", null],
   ])("recordClientApproval throws on an ok with %s rather than guess", async (_name, recordedNow) => {
