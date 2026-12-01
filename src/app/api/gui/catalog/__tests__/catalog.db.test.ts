@@ -88,6 +88,7 @@ const ACTION_IDS = [
   "community.delete-community",
   "community.delete-microgrid",
   "community.delete-tenant",
+  "community.end-tenant-app",
   "community.grant-tenant-access",
   "community.revoke-tenant-access",
   "community.update-community",
@@ -106,6 +107,7 @@ const ACTION_IDS = [
   "operations.start-investigation",
   "org.change-role",
   "org.delete-organization",
+  "org.end-user-app",
   "org.invite-user",
   "org.remove-email-sender",
   "org.remove-user",
@@ -124,7 +126,7 @@ const ACTION_IDS = [
 /** The actions no organization holds (installation: "only"), listed only in the installation's catalog. */
 const INSTALLATION_ONLY_IDS = ["org.create-organization"];
 /** The actions on people, which the installation also holds (installation: "also"). */
-const PERSON_ACTION_IDS = ["org.change-role", "org.remove-user", "org.resend-invite", "org.update-profile"];
+const PERSON_ACTION_IDS = ["org.change-role", "org.end-user-app", "org.remove-user", "org.resend-invite", "org.update-profile"];
 /** Payments actions whose routes take them while Payments is off (whilePluginOff: "enabled"). */
 const KEPT_WHILE_PAYMENTS_OFF = [
   "payments.accept-receipts",
@@ -392,7 +394,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
     const { body, text } = await answer(`?entity=org.user:${manager.userId}`);
     expect(body).toMatchObject({ org: ORG, entities: [{ kind: "org.user", id: manager.userId }] });
     const actions = byId(body);
-    expect([...actions.keys()].sort()).toEqual(["org.change-role", "org.remove-user", "org.resend-invite", "org.update-profile"]);
+    expect([...actions.keys()].sort()).toEqual(PERSON_ACTION_IDS);
     // Their own profile: available() answers for them.
     expect(actions.get("org.update-profile")!.availability).toEqual({ available: true, reasons: [], unchecked: ["configured", "authorized"] });
     expect(text).not.toContain(EMAIL);

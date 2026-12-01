@@ -46,6 +46,8 @@ import {
   UPDATE_PROFILE_REFUSALS,
   UpdateOrganizationBody,
   UpdateProfileBody,
+  END_USER_APP_BODY_VERSION,
+  EndUserAppBody,
 } from "../schemas";
 
 type Answer = { status: number; body: Record<string, unknown> } | { ok: unknown };
@@ -442,6 +444,28 @@ const SHAPES: Record<string, Record<number, unknown>> = {
     },
   },
   RemoveUserBody: { 1: typedOnly },
+  EndUserAppBody: {
+    1: {
+      $schema: SCHEMA,
+      type: "object",
+      properties: {
+        client_id: {
+          type: "string",
+          pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          title: "App",
+          description: "The app's client id, as the person's connected apps list it.",
+        },
+        confirmation: {
+          type: "object",
+          properties: { acknowledged: { maxItems: 20, type: "array", items: { type: "string", maxLength: 64 } } },
+          required: ["acknowledged"],
+          additionalProperties: false,
+        },
+      },
+      required: ["client_id"],
+      additionalProperties: false,
+    },
+  },
 };
 
 describe("pinned input versions", () => {
@@ -457,6 +481,7 @@ describe("pinned input versions", () => {
     ["ChangeRoleBody", ChangeRoleBody, CHANGE_ROLE_BODY_VERSION, "CHANGE_ROLE_BODY_VERSION"],
     ["UpdateProfileBody", UpdateProfileBody, UPDATE_PROFILE_BODY_VERSION, "UPDATE_PROFILE_BODY_VERSION"],
     ["RemoveUserBody", RemoveUserBody, REMOVE_USER_BODY_VERSION, "REMOVE_USER_BODY_VERSION"],
+    ["EndUserAppBody", EndUserAppBody, END_USER_APP_BODY_VERSION, "END_USER_APP_BODY_VERSION"],
   ] as const)("%s matches the shape pinned for its version", (name, schema, version, constant) => {
     expect(version).toBe(1);
     expect(

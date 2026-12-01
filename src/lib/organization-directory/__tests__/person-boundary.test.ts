@@ -79,6 +79,7 @@ describe("a person (org.user) and assistants", () => {
     // The list is not empty, so the checks below are not vacuous.
     expect(naming.map(({ def }) => def.id).sort()).toEqual([
       "org.change-role",
+      "org.end-user-app",
       "org.remove-user",
       "org.resend-invite",
       "org.update-profile",

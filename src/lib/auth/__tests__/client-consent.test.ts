@@ -1,6 +1,7 @@
 /**
  * The consent helpers (#271): the authorization id's shape, the code page
- * check the consent page follows, and how the two database answers are read.
+ * check the consent page follows, and how the two database answers are read,
+ * recorded_now included (20261201120000).
  * The functions themselves run in client_consent.test.ts.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -52,16 +53,53 @@ describe("isCodePageUrl", () => {
 describe("the database answers", () => {
   const ok = { outcome: "ok", client_id: "c-1", kind: "operator", label: "MGM CLI" };
 
-  it.each([
-    ["readClientAuthorization", readClientAuthorization, "fn_client_authorization_read"],
-    ["recordClientApproval", recordClientApproval, "fn_client_approval_record"],
-  ] as const)("%s calls %s for the person and names the client", async (_name, call, fn) => {
+  it("readClientAuthorization calls fn_client_authorization_read for the person and names the client", async () => {
     const { client, rpc } = service({ data: [ok], error: null });
-    expect(await call(client, ID, "user-1")).toEqual({
+    expect(await readClientAuthorization(client, ID, "user-1")).toEqual({
       outcome: "ok",
       client: { id: "c-1", kind: "operator", label: "MGM CLI" },
     });
-    expect(rpc).toHaveBeenCalledWith(fn, { _authorization_id: ID, _user_id: "user-1" });
+    expect(rpc).toHaveBeenCalledWith("fn_client_authorization_read", { _authorization_id: ID, _user_id: "user-1" });
+  });
+
+  it.each([true, false])(
+    "recordClientApproval calls fn_client_approval_record for the person and passes on recorded_now %s",
+    async (recordedNow) => {
+      const { client, rpc } = service({ data: [{ ...ok, recorded_now: recordedNow }], error: null });
+      expect(await recordClientApproval(client, ID, "user-1")).toEqual({
+        outcome: "ok",
+        client: { id: "c-1", kind: "operator", label: "MGM CLI" },
+        recordedNow,
+      });
+      expect(rpc).toHaveBeenCalledWith("fn_client_approval_record", { _authorization_id: ID, _user_id: "user-1" });
+    }
+  );
+
+  it("recordClientApproval answers ok with recordedNow false when the database predates recorded_now", async () => {
+    // A function from before 20261201120000 answers no recorded_now column:
+    // the approval still stands, and no notice goes out.
+    const { client } = service({ data: [ok], error: null });
+    expect(await recordClientApproval(client, ID, "user-1")).toEqual({
+      outcome: "ok",
+      client: { id: "c-1", kind: "operator", label: "MGM CLI" },
+      recordedNow: false,
+    });
+  });
+
+  it.each([
+    ["a recorded_now that is not a boolean", "t"],
+    ["a null recorded_now", null],
+  ])("recordClientApproval throws on an ok with %s rather than guess", async (_name, recordedNow) => {
+    const { client } = service({ data: [{ ...ok, recorded_now: recordedNow }], error: null });
+    await expect(recordClientApproval(client, ID, "user-1")).rejects.toThrow(/Unexpected consent answer/);
+  });
+
+  it.each(Object.keys(CONSENT_PROBLEMS))("recordClientApproval passes on the refusal %s alone", async (outcome) => {
+    const { client } = service({
+      data: [{ outcome, client_id: null, kind: null, label: null, recorded_now: false }],
+      error: null,
+    });
+    expect(await recordClientApproval(client, ID, "user-1")).toEqual({ outcome });
   });
 
   it.each(Object.keys(CONSENT_PROBLEMS))("passes on the refusal %s", async (outcome) => {
