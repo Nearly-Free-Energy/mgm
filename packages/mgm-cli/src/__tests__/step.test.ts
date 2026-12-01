@@ -94,7 +94,7 @@ describe("parsePrepared", () => {
     const body: Record<string, unknown> = { ...(prepared() as unknown as Record<string, unknown>), ...overrides };
     const spec = (overrides as { spec?: object }).spec;
     if (spec) body.spec = { ...(prepared().spec as unknown as Record<string, unknown>), ...spec };
-    expect(read(body)).toThrow(new RegExp(`cannot read \\(${field.replace(/[.]/g, "\\.")}`));
+    expect(read(body)).toThrow(`cannot read (${field}`);
   });
 });
 
