@@ -8,57 +8,61 @@
  * (session.ts): two commands never refresh with the same token.
  *
  * The lock is `<token file>.lock`, holding the holder's process id, host
- * name, when it was taken and a random tag. It is written whole to a
- * temporary file first and then linked into place, which fails when a lock
- * is there, so a lock is never seen half-written, even after a command is
- * killed while taking it.
+ * name, boot id (thisBoot), when it was taken and a random tag. It is
+ * written whole to a temporary file first and then linked into place, which
+ * fails when a lock is there, so a lock is never seen half-written, even
+ * after a command is killed while taking it.
  *
- * When a lock is stale, never while its holder runs:
- * - Taken on this computer: once its process is gone, or when it was taken
- *   before this computer last started. Its age does not count, so a holder
- *   that is slow, suspended (Ctrl-Z) or waiting on the network keeps its
- *   lock however long it takes.
- * - Taken on another computer (a config folder on a network disk), whose
- *   process cannot be seen from here, or a lock whose record cannot be read:
- *   once the file has not been touched for STALE_MS by this computer's
+ * When a lock is stale, never while its holder runs and keeps touching it:
+ * - Taken during this boot of this computer (the same host name and boot
+ *   id): once its process is gone. Its age does not count, so a holder that
+ *   is slow, suspended (Ctrl-Z) or waiting on the network keeps its lock
+ *   however long it takes. No clock is read, so setting the clock while the
+ *   holder runs changes nothing.
+ * - Any other lock (taken on another computer, with a config folder on a
+ *   network disk, or on one with the same host name; taken on this one
+ *   before it last started; taken where the boot id cannot be read; or with
+ *   a record that cannot be read): once this waiter has seen the same file
+ *   (inode, tag and modification time) unchanged for STALE_MS by its own
  *   clock. A holder touches its lock every HEARTBEAT_MS while it holds it,
- *   so only a holder that has stopped, or stalled for STALE_MS, loses it.
+ *   which changes the modification time, so only a holder that has stopped,
+ *   or stalled for STALE_MS, loses it. The time a touch writes is never
+ *   compared with the waiter's clock, so computers whose clocks differ judge
+ *   each other's locks correctly. A waiter that has not yet seen such a lock
+ *   change waits past WAIT_MS until it can judge it, so it does not give up
+ *   on a lock it was about to find stale (judging).
  *
  * Removing a lock is a rename aside, a check of what was moved, and a
- * delete only of the lock judged removable (same inode and tag, and still
- * stale; or, for its holder, still its own). Anything else that was moved
- * is linked back into place; if another command took the place meanwhile,
- * it is left aside, never deleted, since it may be a running command's.
- * A holder releases its lock the same way, so it never deletes a lock that
- * replaced its own.
+ * delete only of the lock judged removable (the same inode, tag and
+ * modification time and, on this boot, its process still gone; or, for its
+ * holder, still its own). Anything else that was moved is linked back into
+ * place; if another command took the place meanwhile, it is left aside,
+ * never deleted, since it may be a running command's. A holder releases its
+ * lock the same way, so it never deletes a lock that replaced its own.
  *
  * Taking over a stale lock (takeOver) is done by one waiter at a time: the
  * waiter first takes `<token file>.lock.break`, by the same rules as the
  * lock itself, then checks again that the lock is the stale one it saw. A
  * break lock whose holder stalls is not taken from it while it runs; other
- * waiters wait, and give up after WAIT_MS saying so. A stale lock that
- * cannot be moved (a file system that refuses) is retried until WAIT_MS and
- * then named in the error, so the person can delete it.
+ * waiters wait, and give up after WAIT_MS naming the break lock. A stale
+ * lock that cannot be moved (a file system that refuses) is retried until
+ * WAIT_MS and then named in the error, so the person can delete it.
  */
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, readFileSync } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
-import { hostname, uptime } from "node:os";
+import { hostname } from "node:os";
 import { CliError, messageOf } from "./errors.ts";
 
-/** Another computer's lock, or one whose record cannot be read, is stale once untouched for this long. */
+/** A lock not taken during this boot of this computer is stale once seen unchanged for this long. */
 export const STALE_MS = 60_000;
 /** How often a holder touches its lock while it holds it. */
 export const HEARTBEAT_MS = 10_000;
-/** How long a command waits for another to finish before giving up. */
+/** How long a command waits for another to finish before giving up (see judging). */
 export const WAIT_MS = 30_000;
-/**
- * A lock taken on this computer more than this long before it last started
- * is stale, whatever process has its id now. The margin covers clock changes.
- */
-const BOOT_MARGIN_MS = 5 * 60_000;
 
-type Holder = { pid: number; host: string | null; created: number; tag: string };
+type Holder = { pid: number; host: string | null; boot: string | null; created: number; tag: string };
 
 export type LockOptions = {
   now?: () => number;
@@ -70,9 +74,39 @@ export type LockOptions = {
   heartbeatMs?: number;
   /** This computer's name, as locks record it (os.hostname()). */
   host?: string;
-  /** When this computer last started, in milliseconds since the epoch. */
-  bootedAt?: () => number;
+  /** This boot's id, as locks record it (thisBoot()); null when it cannot be read. */
+  boot?: string | null;
 };
+
+let bootId: string | null | undefined;
+
+/**
+ * An id of this boot of this computer, which changes when it restarts and
+ * not when its clock is set: Linux's `/proc/sys/kernel/random/boot_id`, or
+ * macOS's `kern.bootsessionuuid`, read with `/usr/sbin/sysctl` (an argument
+ * array and no shell). Null when it cannot be read; every lock is then
+ * judged by whether it changes (see the top of this file). Read once per
+ * process.
+ */
+export function thisBoot(): string | null {
+  if (bootId !== undefined) return bootId;
+  let id = "";
+  try {
+    if (process.platform === "linux") id = readFileSync("/proc/sys/kernel/random/boot_id", "utf8");
+    else if (process.platform === "darwin") {
+      id = execFileSync("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+      });
+    }
+  } catch {
+    id = "";
+  }
+  id = id.trim();
+  bootId = /^[0-9A-Za-z-]{8,64}$/.test(id) ? id : null;
+  return bootId;
+}
 
 function processAlive(pid: number): boolean {
   try {
@@ -87,7 +121,13 @@ function parseHolder(text: string): Holder | null {
   try {
     const holder = JSON.parse(text) as Partial<Holder>;
     if (typeof holder.pid !== "number" || typeof holder.created !== "number" || typeof holder.tag !== "string") return null;
-    return { pid: holder.pid, host: typeof holder.host === "string" ? holder.host : null, created: holder.created, tag: holder.tag };
+    return {
+      pid: holder.pid,
+      host: typeof holder.host === "string" ? holder.host : null,
+      boot: typeof holder.boot === "string" ? holder.boot : null,
+      created: holder.created,
+      tag: holder.tag,
+    };
   } catch {
     return null;
   }
@@ -166,8 +206,9 @@ async function create(lockPath: string, holder: Holder): Promise<boolean> {
   return true;
 }
 
-function same(a: Seen, b: Seen): boolean {
-  return a.ino === b.ino && (a.holder?.tag ?? null) === (b.holder?.tag ?? null);
+/** Whether `a` and `b` are the same lock, not touched in between. */
+function unchanged(a: Seen, b: Seen): boolean {
+  return a.ino === b.ino && (a.holder?.tag ?? null) === (b.holder?.tag ?? null) && a.mtimeMs === b.mtimeMs;
 }
 
 /**
@@ -200,22 +241,83 @@ async function removeIf(path: string, accept: (moved: Seen) => boolean): Promise
   return false;
 }
 
-type Rules = { now: () => number; alive: (pid: number) => boolean; here: string; bootedAt: () => number };
+/**
+ * A lock as this waiter has seen it, unchanged, since `since` by its own
+ * clock. `firstLook` when it is the first lock the waiter saw at that path
+ * (not one that replaced, or followed, another).
+ */
+type Watch = { seen: Seen; since: number; firstLook: boolean };
 
-/** Whether the lock `seen` is stale (see the top of this file). */
-function isStale(seen: Seen, rules: Rules): boolean {
-  const { holder } = seen;
-  if (holder !== null && holder.host === rules.here) {
-    return !rules.alive(holder.pid) || holder.created < rules.bootedAt() - BOOT_MARGIN_MS;
+type Rules = {
+  now: () => number;
+  alive: (pid: number) => boolean;
+  here: string;
+  boot: string | null;
+  started: number;
+  /** What this waiter has seen at each lock path (the lock and its break lock). */
+  watched: Map<string, Watch>;
+  /** Paths at which this waiter has seen a lock, to tell a first look from a later one. */
+  looked: Set<string>;
+};
+
+/** Whether `holder` took its lock during this boot of this computer, so its process can be checked. */
+function onThisBoot(holder: Holder | null, rules: Rules): holder is Holder {
+  return holder !== null && rules.boot !== null && holder.host === rules.here && holder.boot === rules.boot;
+}
+
+/** Records that the lock at `path` is `seen` now (null: none), and returns how long it has been seen unchanged. */
+function observe(path: string, seen: Seen | null, rules: Rules): number {
+  const at = rules.now();
+  if (seen === null) {
+    rules.watched.delete(path);
+    return 0;
   }
-  return rules.now() - seen.mtimeMs > STALE_MS;
+  const watch = rules.watched.get(path);
+  if (watch && unchanged(watch.seen, seen)) return at - watch.since;
+  rules.watched.set(path, { seen, since: at, firstLook: !rules.looked.has(path) });
+  rules.looked.add(path);
+  return 0;
+}
+
+/** Whether the lock `seen` at `path` is stale (see the top of this file). */
+function isStale(path: string, seen: Seen, rules: Rules): boolean {
+  const quiet = observe(path, seen, rules);
+  if (onThisBoot(seen.holder, rules)) return !rules.alive(seen.holder.pid);
+  return quiet >= STALE_MS;
+}
+
+/** Whether `moved`, the lock moved aside, is still the stale lock `seen`. */
+function stillStale(moved: Seen, seen: Seen, rules: Rules): boolean {
+  if (!unchanged(moved, seen)) return false;
+  return onThisBoot(moved.holder, rules) ? !rules.alive(moved.holder.pid) : true;
+}
+
+/** The longest a waiter waits for anything (see judging). */
+const LONGEST_WAIT_MS = WAIT_MS + 2 * STALE_MS;
+
+/**
+ * Whether the waiter, past its WAIT_MS, is still judging a lock it cannot
+ * check by process: one it has seen unchanged since its first look, which
+ * it can find stale only once STALE_MS has passed. It then waits on, so a
+ * command does not give up on a lock left by a command that stopped
+ * elsewhere just before it could take it over, while one that changes (a
+ * holder touching it) still ends the wait at WAIT_MS. Never past
+ * LONGEST_WAIT_MS.
+ */
+function judging(rules: Rules): boolean {
+  const at = rules.now();
+  if (at - rules.started > LONGEST_WAIT_MS) return false;
+  for (const watch of rules.watched.values()) {
+    if (watch.firstLook && !onThisBoot(watch.seen.holder, rules) && at < watch.since + STALE_MS) return true;
+  }
+  return false;
 }
 
 /** Releases the lock at `path` if it is still the one tagged `tag`. */
 async function release(path: string, tag: string): Promise<void> {
   const seen = await inspect(path);
   if (seen?.holder?.tag !== tag) return;
-  await removeIf(path, (moved) => same(moved, seen)).catch(() => {});
+  await removeIf(path, (moved) => moved.ino === seen.ino && moved.holder?.tag === tag).catch(() => {});
 }
 
 /** Touches the lock at `path`, through one open of it, if it is still the one tagged `tag`. */
@@ -229,7 +331,11 @@ async function touch(path: string, tag: string, now: () => number): Promise<void
   try {
     const st = await handle.stat();
     if (!st.isFile() || parseHolder(await handle.readFile("utf8"))?.tag !== tag) return;
-    const at = new Date(now());
+    // Only that the time changes matters, since waiters compare it with what
+    // they saw before and never with their own clock: so it moves forward
+    // even when this computer's clock stands still or goes back, by more
+    // than a coarse file system's two-second resolution.
+    const at = new Date(Math.max(now(), st.mtimeMs + 2_000));
     await handle.utimes(at, at);
   } catch {
     // The next touch tries again.
@@ -238,43 +344,58 @@ async function touch(path: string, tag: string, now: () => number): Promise<void
   }
 }
 
+/** What a takeOver did: removed the stale lock, or not, naming the break lock that was in the way. */
+type TakeOver = { removed: true } | { removed: false; breaker: Seen | null };
+
 /**
  * Removes the stale lock at `lockPath`, one waiter at a time (see the top of
- * this file). True only when it removed it; false when another waiter holds
- * the break lock or the lock is no longer stale, so the caller waits before
- * it tries again. Throws when the stale lock cannot be moved.
+ * this file). Says whether it removed it; when it did not (another waiter
+ * holds the break lock, named in the answer, or the lock is no longer
+ * stale), the caller waits before it tries again. Throws when the stale lock
+ * cannot be moved.
  */
-async function takeOver(lockPath: string, rules: Rules, holder: () => Holder): Promise<boolean> {
+async function takeOver(lockPath: string, rules: Rules, holder: () => Holder): Promise<TakeOver> {
   const breakPath = `${lockPath}.break`;
   const mine = holder();
   if (!(await create(breakPath, mine))) {
     const breaker = await inspect(breakPath);
-    if (breaker && isStale(breaker, rules)) {
-      await removeIf(breakPath, (moved) => same(moved, breaker) && isStale(moved, rules));
+    if (breaker === null) observe(breakPath, null, rules);
+    else if (isStale(breakPath, breaker, rules)) {
+      await removeIf(breakPath, (moved) => stillStale(moved, breaker, rules));
     }
-    return false;
+    return { removed: false, breaker };
   }
+  observe(breakPath, null, rules);
   try {
     const seen = await inspect(lockPath);
-    if (!seen || !isStale(seen, rules)) return false;
-    return await removeIf(lockPath, (moved) => same(moved, seen) && isStale(moved, rules));
+    if (!seen || !isStale(lockPath, seen, rules)) return { removed: false, breaker: null };
+    return { removed: await removeIf(lockPath, (moved) => stillStale(moved, seen, rules)), breaker: null };
   } finally {
     await release(breakPath, mine.tag);
   }
 }
 
-function busy(lockPath: string, seen: Seen | null, here: string, stuck: unknown): CliError {
+function whoHolds(seen: Seen | null, rules: Rules): string {
+  const holder = seen?.holder ?? null;
+  return onThisBoot(holder, rules) ? `Another mgm command (process ${holder.pid})` : "Another mgm command";
+}
+
+function busy(lockPath: string, seen: Seen | null, breaker: Seen | null, rules: Rules, stuck: unknown): CliError {
   if (stuck !== null) {
     return new CliError(
       "stale_lock",
       `mgm could not remove ${lockPath}, left by an mgm command that has stopped (${messageOf(stuck)}). Delete it yourself, then try again.`,
     );
   }
-  const holder = seen?.holder;
-  const who = holder && holder.host === here ? `Another mgm command (process ${holder.pid})` : "Another mgm command";
+  if (breaker !== null) {
+    return new CliError(
+      "busy",
+      `${whoHolds(breaker, rules)} is taking over this sign-in's lock from a command that stopped, and has not finished. Wait for it, then try again. If no mgm command is running, delete ${lockPath}.break.`,
+    );
+  }
   return new CliError(
     "busy",
-    `${who} is using this sign-in. Wait for it to finish, then try again. If no mgm command is running, delete ${lockPath}.`,
+    `${whoHolds(seen, rules)} is using this sign-in. Wait for it to finish, then try again. If no mgm command is running, delete ${lockPath}.`,
   );
 }
 
@@ -286,11 +407,19 @@ export async function withFileLock<T>(path: string, fn: () => Promise<T>, option
     now,
     alive: options.alive ?? processAlive,
     here: options.host ?? hostname(),
-    bootedAt: options.bootedAt ?? (() => Date.now() - uptime() * 1000),
+    boot: options.boot !== undefined ? options.boot : thisBoot(),
+    started: now(),
+    watched: new Map(),
+    looked: new Set(),
   };
   const lockPath = `${path}.lock`;
-  const record = (): Holder => ({ pid: process.pid, host: rules.here, created: now(), tag: randomBytes(12).toString("hex") });
-  const started = now();
+  const record = (): Holder => ({
+    pid: process.pid,
+    host: rules.here,
+    boot: rules.boot,
+    created: now(),
+    tag: randomBytes(12).toString("hex"),
+  });
   const mine = record();
   let pause = 25;
   let stuck: unknown = null;
@@ -298,14 +427,20 @@ export async function withFileLock<T>(path: string, fn: () => Promise<T>, option
   for (;;) {
     if (await create(lockPath, mine)) break;
     const seen = await inspect(lockPath);
-    if (now() - started > (options.waitMs ?? WAIT_MS)) throw busy(lockPath, seen, rules.here, stuck);
-    if (seen && isStale(seen, rules)) {
+    let breaker: Seen | null = null;
+    if (seen === null) observe(lockPath, null, rules);
+    else if (isStale(lockPath, seen, rules)) {
       try {
-        if (await takeOver(lockPath, rules, record)) continue;
+        const outcome = await takeOver(lockPath, rules, record);
+        if (outcome.removed) continue;
+        breaker = outcome.breaker;
         stuck = null;
       } catch (error) {
         stuck = error;
       }
+    }
+    if (now() - rules.started > (options.waitMs ?? WAIT_MS) && !judging(rules)) {
+      throw busy(lockPath, seen, breaker, rules, stuck);
     }
     await sleep(pause);
     pause = Math.min(pause * 2, 500);

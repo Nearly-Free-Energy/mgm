@@ -140,7 +140,7 @@ its session live, with a refresh token others may have read, in no file
 it and ends that session. A file that is not a token file at all (empty,
 from another version, or naming an address `mgm` will not send a token to)
 is replaced, with a note that the session it held, if any, may still be
-live.
+live, and that revoking the MGM command line from Connected apps ends it.
 
 ### `mgm whoami`
 
@@ -465,10 +465,13 @@ A token file holds the installation, its Supabase URL, anon key and token
 endpoint, the client id and kind, the access and refresh tokens, when the
 access token expires, and who it is signed in as. Every read checks the
 three addresses with the rules `mgm login` checked them by (https, or http
-only on this computer, and no user name or password in them), and that a
-file under `installations/` names the installation its folder is named
-for. A file that fails is refused before its token is sent anywhere, by
-every command.
+only on this computer, and no user name or password in them), that the
+token endpoint is on the Supabase URL's origin, and that a file under
+`installations/` names the installation its folder is named for. A file
+that fails is refused before its token is sent anywhere, by every command.
+Which Supabase an installation uses cannot be checked from the file
+without asking the installation, so the Supabase URL itself is held only
+to those address rules.
 
 Only you can read them. What `mgm` checks is the owner, the mode bits and,
 on macOS, the access list, of the files and of the folders from the base
@@ -488,12 +491,14 @@ on macOS, the access list, of the files and of the folders from the base
 - On macOS the mode bits do not show an access list, and an entry inherited
   from a folder can let others read a `0600` file. So `mgm` also reads each
   file's and folder's access list (`/bin/ls -led`) and refuses one with an
-  entry that allows anyone anything, saying to run `chmod -N <path>`; when
-  it writes, it removes such a list from its own folders and new file
+  entry that allows anyone but you anything, saying to run `chmod -N <path>`;
+  when it writes, it removes such a list from its own folders and new file
   (`/bin/chmod -N`) and saves nothing if one stays. Entries that only deny,
-  like the `group:everyone deny delete` macOS puts on your home folder, are
-  left alone. On Linux, an access list shows in the group bits, which the
-  mode check already refuses.
+  like the `group:everyone deny delete` macOS puts on your home folder, and
+  your own `user:<you> allow` entries are left alone. A list `mgm` cannot
+  read whole (an entry it cannot place under a file, a line in a shape it
+  does not know) is refused rather than passed over. On Linux, an access
+  list shows in the group bits, which the mode check already refuses.
 - Windows is refused for now: Node.js reports every file there as readable
   by everyone, so the check cannot be made from the mode, and checking the
   file's access list instead is not decided (#297). Use `mgm` from WSL.
@@ -511,23 +516,40 @@ refresh token before it, which Supabase Auth accepts again, so the next
 command usually gets the sign-in back; run `mgm login` only if it says the
 sign-in has ended.
 
-A lock is never taken from a command that is still running:
+A lock records the host name and boot id of the computer that took it (on
+Linux `/proc/sys/kernel/random/boot_id`, on macOS `kern.bootsessionuuid`;
+both change when the computer restarts and not when its clock is set).
 
-- A lock taken on this computer is taken over only once the command that
-  holds it has stopped, or when it was taken before the computer last
-  started. How old it is does not matter: a command that is slow, suspended
-  (Ctrl-Z) or waiting on the network keeps it.
-- A lock taken on another computer, as with a config folder on a network
-  disk, whose process cannot be seen from here, is taken over once its file
-  has not been touched for 60 seconds. The command holding a lock touches it
-  every 10 seconds, so only one that has stopped, or stalled for a minute
-  (a laptop asleep), loses it.
+- A lock taken on this computer since it last started (the same host name
+  and boot id) is taken over only once the command that holds it has
+  stopped. How old it is, or what the clock said when it was taken, does
+  not matter: a command that is slow, suspended (Ctrl-Z) or waiting on the
+  network keeps it for as long as it runs.
+- Any other lock (taken on another computer, as with a config folder on a
+  network disk, including one with the same host name; taken on this one
+  before it last started; or taken where the boot id cannot be read) has a
+  process that cannot be checked from here. It is taken over once the
+  waiting command has seen it unchanged for 60 seconds by its own clock.
+  The command holding a lock touches it every 10 seconds, which changes the
+  file, so only one that has stopped, or stalled for a minute (a laptop
+  asleep), loses it. The time a touch writes is never compared with the
+  waiting command's clock, so computers whose clocks differ do not take
+  each other's locks.
 - A lock is written whole to a temporary file and then linked into place,
   so a command killed while taking it leaves no lock behind.
 
+Two limits: two computers that share a config folder and report the same
+host name and boot id (containers given the same host name on one
+computer, each with its own process ids) would check each other's process
+ids among their own; and a process id the system gives to another program
+after the holder stopped keeps its lock until you delete it.
+
 A command waits up to 30 seconds for another's lock, then says so, naming
 the lock file and, for a command on this computer, its process id; delete
-the lock only if no `mgm` command is running.
+the lock only if no `mgm` command is running. While the lock in the way is
+one whose process it cannot check and that has not changed since it
+started waiting, it waits on until it can judge it (up to the 60 seconds),
+rather than giving up just before it could take it over.
 
 Only one waiting command takes over a stale lock at a time: it first takes a
 second lock, `<file>.lock.break`, under the same rules, checks again that the
@@ -537,9 +559,16 @@ another command took the place meanwhile, it is left beside the lock as
 `<file>.lock.stale.<random>` rather than deleted, since it may be a running
 command's. A command releases its own lock the same way, so it never deletes
 a lock that replaced its own. While the command taking over a lock is
-stalled, others wait for it. A stale lock that cannot be moved (a file
-system that refuses) is tried again until the 30 seconds are up, and the
-error then names it so you can delete it.
+stalled, others wait for it, and give up after 30 seconds naming
+`<file>.lock.break`. A stale lock that cannot be moved (a file system that
+refuses) is tried again until the 30 seconds are up, and the error then
+names it so you can delete it.
+
+So beside a token file you may find, rarely, a `<file>.lock.stale.<random>`
+left as above, or a `<file>.lock.<random>.new`, the record of a command
+killed in the moment between writing it and linking it into place. Neither
+is a lock, and `mgm` never reads either; delete them when no `mgm` command
+is running.
 
 When a refresh is refused (you revoked the app, or the session ended), the
 command says to run `mgm login` again. Only a 400 or 401 whose code says the

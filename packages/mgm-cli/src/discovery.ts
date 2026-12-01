@@ -85,6 +85,13 @@ export async function fetchDiscovery(fetch: Fetch, origin: string): Promise<Disc
   for (const key of ["supabase_url", "authorize_url", "token_url", "redirect_uri"] as const) {
     if (!usableUrl(body[key])) throw invalid(origin, `${key} is not an https address`);
   }
+  // MGM builds both endpoints from its Supabase URL (src/app/api/auth/discovery/route.ts),
+  // so one elsewhere is not MGM's answer. Store.readToken holds a token file to the
+  // same rule; if the route ever names endpoints on another origin, revisit both.
+  const auth = new URL(body.supabase_url as string).origin;
+  for (const key of ["authorize_url", "token_url"] as const) {
+    if (new URL(body[key] as string).origin !== auth) throw invalid(origin, `${key} is not on the origin of its supabase_url`);
+  }
   const own = new URL(body.redirect_uri as string).origin;
   if (own !== from) {
     throw new CliError(

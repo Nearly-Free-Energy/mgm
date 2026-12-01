@@ -25,8 +25,9 @@
  *   a folder others can write to is refused instead, since its files may
  *   have been changed.
  * - On macOS each file and folder's access list is checked too
- *   (access-list.ts): an entry that allows anyone anything is refused on a
- *   read and removed from what mgm owns on a write.
+ *   (access-list.ts): an entry that allows anyone but this user anything is
+ *   refused on a read and removed from what mgm owns on a write, and a list
+ *   mgm cannot read whole is refused.
  *
  * Windows is refused for now (assertSupportedPlatform): Node reports every
  * file there as readable by everyone, so the owner-only check cannot be made
@@ -36,6 +37,7 @@
 import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
+import { userInfo } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { ClientKind } from "../../../src/lib/auth/discovery-answer.ts";
 import { type Runner, allowEntries, removeAccessList, runProgram } from "./access-list.ts";
@@ -117,8 +119,19 @@ type Config = { current: string | null; aliases: Record<string, string> };
 const FILE_MODE = 0o600;
 const DIRECTORY_MODE = 0o700;
 
-/** Where the store runs: the platform, and how it runs a program (for macOS access lists). */
-export type StoreOptions = { platform?: string; run?: Runner };
+/**
+ * Where the store runs: the platform, how it runs a program, and the user
+ * name whose own entries an access list may carry (for macOS access lists).
+ */
+export type StoreOptions = { platform?: string; run?: Runner; user?: string | null };
+
+function currentUserName(): string | null {
+  try {
+    return userInfo().username;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The checks and writes, for one user. `uid` is the user's id, or
@@ -129,12 +142,14 @@ export class Store {
   private readonly uid: number | undefined;
   private readonly platform: string;
   private readonly run: Runner;
+  private readonly user: string | null;
 
   constructor(base: string, uid: number | undefined, options: StoreOptions = {}) {
     this.base = base;
     this.uid = uid;
     this.platform = options.platform ?? process.platform;
     this.run = options.run ?? runProgram;
+    this.user = options.user !== undefined ? options.user : currentUserName();
   }
 
   /**
@@ -166,11 +181,11 @@ export class Store {
     return dirs;
   }
 
-  /** On macOS, the access-list entries that allow anything, by path (access-list.ts); nothing elsewhere. */
+  /** On macOS, the access-list entries that allow anyone but this user anything, by path (access-list.ts); nothing elsewhere. */
   private accessAllowed(paths: string[]): Map<string, string[]> {
     if (this.platform !== "darwin") return new Map();
     try {
-      return allowEntries(this.run, paths);
+      return allowEntries(this.run, paths, this.user);
     } catch (error) {
       throw new CliError("unsafe_file", `mgm could not read the access list of ${paths.join(", ")} (${messageOf(error)}), so it will not use them.`);
     }
@@ -178,7 +193,7 @@ export class Store {
 
   /**
    * On macOS, removes the access list of each of `paths` (all mgm's own)
-   * that allows anyone anything, and refuses one whose list stays.
+   * that allows anyone but this user anything, and refuses one whose list stays.
    */
   private narrowAccessLists(paths: string[], code: "unsafe_directory" | "unsafe_file"): void {
     const found = this.accessAllowed(paths);
@@ -202,7 +217,7 @@ export class Store {
   /**
    * Makes `dir` and every directory between it and the base, 0700 (see
    * directories), and on macOS removes any access list of theirs that
-   * allows anyone anything.
+   * allows anyone but this user anything.
    */
   async privateDirectory(dir: string): Promise<void> {
     await mkdir(dir, { recursive: true, mode: DIRECTORY_MODE });
@@ -241,7 +256,7 @@ export class Store {
    * The text of `path`, or null when there is none. Refuses a symbolic link,
    * a file of another user's, a file others can read or write, and a file in
    * a folder that directories refuses; on macOS also a file or folder whose
-   * access list allows anyone anything.
+   * access list allows anyone but this user anything.
    */
   async readPrivate(path: string): Promise<string | null> {
     let handle;
@@ -346,6 +361,16 @@ export class Store {
           `${path} names ${JSON.stringify(file[key])} as its ${key}, an address mgm will not send a token to (https only, or http on this computer), so it will not use the file. Delete it and run mgm login again.`,
         );
       }
+    }
+    // Supabase Auth's token endpoint is on the origin of the file's Supabase
+    // URL, as mgm login checked it (discovery.ts). Which Supabase an
+    // installation uses cannot be checked from the file without asking it,
+    // so the Supabase URL itself is held only to the address rules.
+    if (new URL(file.token_url).origin !== new URL(file.supabase_url).origin) {
+      throw new CliError(
+        "bad_token_file",
+        `${path} names a token endpoint (${file.token_url}) that is not on its Supabase URL's origin (${file.supabase_url}), so mgm will not send its token. Delete the file and run mgm login again.`,
+      );
     }
     // A file under installations/ belongs to the installation its folder is named for.
     const folder = dirname(path);

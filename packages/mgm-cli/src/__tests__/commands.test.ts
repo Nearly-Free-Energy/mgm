@@ -142,6 +142,16 @@ describe("mgm login", () => {
     expect(site.state.opened).toEqual([]);
   });
 
+  it.each(["authorize_url", "token_url"])("refuses a discovery answer whose %s is not on its Supabase URL's origin", async (key) => {
+    site.state.others["https://alias.example.org"] = () =>
+      json({ ...discoveryAnswer("https://alias.example.org/oauth/code"), [key]: "https://elsewhere.example.net/auth/v1/oauth/x" });
+    await expect(login(depsFor(site, store), { url: "https://alias.example.org" })).rejects.toMatchObject({
+      code: "bad_discovery",
+      message: expect.stringContaining(`${key} is not on the origin of its supabase_url`),
+    });
+    expect(site.state.opened).toEqual([]);
+  });
+
   it("stops after a few redirects", async () => {
     site.state.others["https://loop.example.org"] = (url) => new Response(null, { status: 302, headers: { location: url.toString() } });
     await expect(login(depsFor(site, store), { url: "https://loop.example.org" })).rejects.toMatchObject({ code: "bad_redirect" });
@@ -188,7 +198,7 @@ describe("mgm login", () => {
     await writeFile(tokenPath(), "{}", { mode: 0o600 });
     const notes: string[] = [];
     await login(depsFor(site, store, { notes }), { url: ORIGIN });
-    expect(notes.join("\n")).toMatch(/is not a token file this mgm can read\. mgm login replaces it/);
+    expect(notes.join("\n")).toMatch(/is not a token file this mgm can read\. mgm login replaces it.*may still be live.*Revoking the MGM command line from Connected apps/);
     expect((await store.readToken(tokenPath()))?.refresh_token).toBe("refresh-2");
   });
 
@@ -432,6 +442,7 @@ describe("mgm logout", () => {
     ["Supabase over plain http", { supabase_url: "http://abc.supabase.co" }],
     ["a token endpoint with a password in it", { token_url: "https://user:pass@abc.supabase.co/auth/v1/oauth/token" }],
     ["a token endpoint over plain http", { token_url: "http://abc.supabase.co/auth/v1/oauth/token" }],
+    ["a token endpoint off its Supabase URL's origin", { token_url: "https://elsewhere.example.net/auth/v1/oauth/token" }],
     ["no Supabase URL", { supabase_url: undefined }],
   ])("refuses a token file naming %s before sending its token anywhere, for every command", async (_, change) => {
     const stored = (await store.readToken(tokenPath()))!;

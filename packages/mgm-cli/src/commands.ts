@@ -137,7 +137,7 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
   if (installation !== typed) deps.note(`${typed} leads to ${installation}; signing in there.`);
   const path = tokenFilePath(deps.store.base, installation, kind);
   // A token file the store refuses is not replaced, before anything is asked.
-  await replaceable(deps, path);
+  await replaceable(deps, path, kind);
 
   const verifier = newVerifier();
   const state = newState();
@@ -222,7 +222,7 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
     previous = await deps.store.withLock(
       path,
       async () => {
-        const old = await replaceable(deps, path);
+        const old = await replaceable(deps, path, kind);
         await deps.store.writeToken(path, file);
         return old;
       },
@@ -251,12 +251,14 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
  * others and in no file mgm could end it from; once the file is fixed, the
  * next `mgm login` reads it and ends that session (endReplaced).
  */
-async function replaceable(deps: Deps, path: string): Promise<TokenFile | null> {
+async function replaceable(deps: Deps, path: string, kind: ClientKind): Promise<TokenFile | null> {
   try {
     return await deps.store.readToken(path);
   } catch (error) {
     if (error instanceof CliError && error.code === "bad_token_file") {
-      deps.note(`${error.message.replace(/ (Run|Delete) .*$/, "")} mgm login replaces it; if it held a sign-in, that session may still be live until it expires.`);
+      deps.note(
+        `${error.message.replace(/ (Run|Delete) .*$/, "")} mgm login replaces it; if it held a sign-in, that session may still be live until it expires. Revoking ${appName(kind)} from Connected apps in MGM ends it, and this new sign-in too.`,
+      );
       return null;
     }
     if (error instanceof CliError && (error.code === "unsafe_file" || error.code === "unsafe_directory")) {

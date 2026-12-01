@@ -2,7 +2,8 @@
  * The token store's owner-only rules (RFC #259 decision 15): files 0600 and
  * directories 0700, a file others could read refused on write and on every
  * read, a symbolic link never followed, macOS access lists, and one file and
- * one lock per client kind, never taken from a holder that still runs.
+ * one lock per client kind, never taken from a holder that still runs and
+ * touches it.
  */
 import { execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
@@ -75,6 +76,8 @@ vi.mock("node:fs/promises", async (original) => {
 });
 
 const ORIGIN = "https://mgm.example.org";
+/** The boot id the tests give withFileLock, and write in the locks they make as this computer's. */
+const BOOT = "test-boot-0000";
 
 function tokenFile(kind: "operator" | "agent" = "operator"): TokenFile {
   return {
@@ -266,19 +269,26 @@ describe.skipIf(process.platform === "win32")("one file and one lock per client"
   it("takes over a lock whose command has stopped", async () => {
     const operator = tokenFilePath(store.base, ORIGIN, "operator");
     await store.writeToken(operator, tokenFile());
-    await writeFile(`${operator}.lock`, JSON.stringify({ pid: 999_999, host: hostname(), created: Date.now(), tag: "gone" }));
-    const ran = await withFileLock(operator, async () => "ran", { alive: () => false, waitMs: 200 });
+    await writeFile(`${operator}.lock`, JSON.stringify({ pid: 999_999, host: hostname(), boot: BOOT, created: Date.now(), tag: "gone" }));
+    const ran = await withFileLock(operator, async () => "ran", { alive: () => false, waitMs: 200, boot: BOOT });
     expect(ran).toBe("ran");
     expect((await readdir(dirname(operator))).sort()).toEqual(["operator.json"]);
   });
 
-  it("counts a lock taken on another computer as held until it is old, whatever its process id", async () => {
+  it("counts a lock taken on another computer as held until it has been seen unchanged for STALE_MS, whatever its process id", async () => {
     const operator = tokenFilePath(store.base, ORIGIN, "operator");
     await store.writeToken(operator, tokenFile());
-    await writeFile(`${operator}.lock`, JSON.stringify({ pid: 999_999, host: "another-computer", created: Date.now(), tag: "there" }));
-    await expect(withFileLock(operator, async () => "ran", { alive: () => false, waitMs: 200 })).rejects.toThrow(/Another mgm command/);
-    const later = () => Date.now() + 61_000;
-    expect(await withFileLock(operator, async () => "ran", { alive: () => false, now: later })).toBe("ran");
+    // Old by any clock: only how long this waiter has seen it unchanged counts.
+    await writeFile(`${operator}.lock`, JSON.stringify({ pid: 999_999, host: "another-computer", boot: "b", created: 0, tag: "there" }));
+    const clock = { t: Date.now() };
+    const started = clock.t;
+    const sleep = async () => {
+      clock.t += 5_000;
+    };
+    // It waits past waitMs for a lock it has not seen change, until it can judge it.
+    const ranAt = await withFileLock(operator, async () => clock.t, { alive: () => false, now: () => clock.t, sleep, waitMs: 200, boot: BOOT });
+    expect(ranAt - started).toBeGreaterThanOrEqual(STALE_MS);
+    expect(ranAt - started).toBeLessThan(STALE_MS + 10_000);
   });
 
   it("lets only one of several waiters take over one stale lock at a time", async () => {
@@ -287,7 +297,7 @@ describe.skipIf(process.platform === "win32")("one file and one lock per client"
     const STOPPED = 999_999;
     const alive = (pid: number) => pid !== STOPPED;
     for (let round = 0; round < 20; round += 1) {
-      await writeFile(`${operator}.lock`, JSON.stringify({ pid: STOPPED, host: hostname(), created: Date.now(), tag: `gone-${round}` }));
+      await writeFile(`${operator}.lock`, JSON.stringify({ pid: STOPPED, host: hostname(), boot: BOOT, created: Date.now(), tag: `gone-${round}` }));
       let inside = 0;
       let most = 0;
       const holder = async () => {
@@ -296,7 +306,7 @@ describe.skipIf(process.platform === "win32")("one file and one lock per client"
         await new Promise((resolve) => setTimeout(resolve, 5));
         inside -= 1;
       };
-      await Promise.all(Array.from({ length: 6 }, () => withFileLock(operator, holder, { alive, sleep: () => new Promise((r) => setImmediate(r)) })));
+      await Promise.all(Array.from({ length: 6 }, () => withFileLock(operator, holder, { alive, boot: BOOT, sleep: () => new Promise((r) => setImmediate(r)) })));
       expect(most).toBe(1);
     }
     expect((await readdir(dirname(operator))).sort()).toEqual(["operator.json"]);
@@ -387,6 +397,44 @@ describe.skipIf(process.platform === "win32")("macOS access lists", () => {
     expect(await readdir(dirname(path))).toEqual([]);
   });
 
+  it("refuses an access-list entry it cannot place under a path, rather than passing it over", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(path, tokenFile());
+    // ls names the file differently from how it was given, as a newline in it would.
+    const run: Runner = (program, args) =>
+      args
+        .slice(2)
+        .map((target) =>
+          target === path
+            ? `-rw-------  1 person  staff  10 Dec  1 10:00 ${target.slice(0, -2)}\n${target.slice(-2)}\n 0: group:everyone allow read`
+            : `drwx------  3 person  staff  96 Dec  1 10:00 ${target}`,
+        )
+        .join("\n")
+        .concat("\n");
+    await expect(darwinStore(run).readToken(path)).rejects.toMatchObject({ code: "unsafe_file", message: expect.stringMatching(/could not read the access list/) });
+    // Nor an entry before any file is named, nor a file ls does not list at all.
+    const entryFirst: Runner = () => " 0: group:everyone allow read\n";
+    await expect(darwinStore(entryFirst).readToken(path)).rejects.toMatchObject({ code: "unsafe_file" });
+    const missing: Runner = (program, args) => `-rw-------  1 person  staff  10 Dec  1 10:00 ${args[2]}\n`;
+    await expect(darwinStore(missing).readToken(path)).rejects.toMatchObject({ code: "unsafe_file", message: expect.stringMatching(/did not list/) });
+  });
+
+  it("passes the owner's own entries, and reads allow or deny by where it stands in the entry", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(path, tokenFile());
+    const lists = new Map([
+      [path, ["user:person allow read,write"]],
+      [dirname(path), ["user:person inherited allow list,search,file_inherit", "group:allow deny delete"]],
+    ]);
+    const mac = new Store(store.base, process.getuid?.(), { platform: "darwin", run: accessLists(lists).run, user: "person" });
+    await expect(mac.readToken(path)).resolves.not.toBeNull();
+    // Another user's entry is still refused, and so is a user named like an allow.
+    lists.set(path, ["user:someone allow read"]);
+    await expect(mac.readToken(path)).rejects.toMatchObject({ code: "unsafe_file", message: expect.stringMatching(/user:someone allow read/) });
+    lists.set(path, ["user:person deny x allow read"]);
+    await expect(mac.readToken(path)).rejects.toMatchObject({ code: "unsafe_file" });
+  });
+
   it("runs nothing on Linux, where the mode bits show an access list", async () => {
     const fake = accessLists(new Map());
     const linux = new Store(store.base, process.getuid?.(), { platform: "linux", run: fake.run });
@@ -414,25 +462,81 @@ describe.skipIf(process.platform === "win32")("a lock whose holder still runs", 
   const STOPPED = 999_999;
   const alive = (pid: number) => pid !== STOPPED;
   const lockOf = (path: string) => `${path}.lock`;
-  const holder = (tag: string, o: { pid?: number; host?: string; created?: number } = {}) =>
-    JSON.stringify({ pid: o.pid ?? process.pid, host: o.host ?? hostname(), created: o.created ?? Date.now(), tag });
+  const holder = (tag: string, o: { pid?: number; host?: string; boot?: string; created?: number } = {}) =>
+    JSON.stringify({ pid: o.pid ?? process.pid, host: o.host ?? hostname(), boot: o.boot ?? BOOT, created: o.created ?? Date.now(), tag });
+  /** A clock that each sleep moves on by five seconds, letting the event loop run. */
+  const steppingClock = () => {
+    const clock = { t: Date.now() };
+    return {
+      clock,
+      now: () => clock.t,
+      sleep: async () => {
+        clock.t += 5_000;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      },
+    };
+  };
   const tagAt = async (path: string) => (JSON.parse(await readFile(path, "utf8")) as { tag: string }).tag;
 
   it("never takes a lock on this computer from a running holder, however old the lock is", async () => {
     const operator = tokenFilePath(store.base, ORIGIN, "operator");
     await store.writeToken(operator, tokenFile());
     await writeFile(lockOf(operator), holder("running", { created: Date.now() - 10 * STALE_MS }));
-    const waiter = withFileLock(operator, async () => "ran", { alive, waitMs: 300, bootedAt: () => 0 });
-    await expect(waiter).rejects.toMatchObject({ code: "busy", message: expect.stringMatching(new RegExp(`process ${process.pid}.*delete .*\\.lock`)) });
+    const waiter = withFileLock(operator, async () => "ran", { alive, waitMs: 300, boot: BOOT });
+    await expect(waiter).rejects.toMatchObject({ code: "busy", message: expect.stringMatching(new RegExp(`process ${process.pid}.*delete .*\\.lock\\.$`)) });
     expect(await tagAt(lockOf(operator))).toBe("running");
   });
 
-  it("takes over a lock on this computer taken before it last started, whatever process has its id now", async () => {
+  it("keeps a running holder's lock whatever the clock said when it was taken, as after the clock is set forward", async () => {
     const operator = tokenFilePath(store.base, ORIGIN, "operator");
     await store.writeToken(operator, tokenFile());
-    await writeFile(lockOf(operator), holder("before-restart", { created: Date.now() - 3_600_000 }));
-    const ran = await withFileLock(operator, async () => "ran", { alive, waitMs: 300, bootedAt: () => Date.now() - 60_000 });
-    expect(ran).toBe("ran");
+    // Taken, by this boot's clock, long before this computer started.
+    await writeFile(lockOf(operator), holder("running", { created: 0 }));
+    const { now, sleep } = steppingClock();
+    await expect(withFileLock(operator, async () => "ran", { alive, now, sleep, waitMs: 3 * STALE_MS, boot: BOOT })).rejects.toMatchObject({ code: "busy" });
+    expect(await tagAt(lockOf(operator))).toBe("running");
+  });
+
+  it("takes over a lock this computer's name took during another boot only once it has seen it unchanged for STALE_MS, whatever process has its id now", async () => {
+    const operator = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(operator, tokenFile());
+    await writeFile(lockOf(operator), holder("before-restart", { boot: "an-earlier-boot" }));
+    const { clock, now, sleep } = steppingClock();
+    const started = clock.t;
+    const ranAt = await withFileLock(operator, async () => clock.t, { alive, now, sleep, waitMs: 300, boot: BOOT });
+    expect(ranAt - started).toBeGreaterThanOrEqual(STALE_MS);
+  });
+
+  it("never takes a lock from a running holder on another computer with the same name", async () => {
+    const operator = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(operator, tokenFile());
+    const { now, sleep } = steppingClock();
+    let release!: () => void;
+    const held = withFileLock(operator, () => new Promise<void>((resolve) => (release = resolve)), { now, heartbeatMs: 5, boot: "computer-a-boot" });
+    await vi.waitFor(() => lstat(lockOf(operator)));
+    // Its process id is no process here.
+    const waiter = withFileLock(operator, async () => "ran", { alive: () => false, now, sleep, waitMs: 3 * STALE_MS, boot: "computer-b-boot" });
+    await expect(waiter).rejects.toMatchObject({ code: "busy", message: expect.not.stringMatching(/process \d/) });
+    expect(await readFile(lockOf(operator), "utf8")).toContain("computer-a-boot");
+    release();
+    await held;
+  });
+
+  it("keeps a lock taken on another computer whose clock is behind, while its holder touches it", async () => {
+    const operator = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(operator, tokenFile());
+    let release!: () => void;
+    const behind = () => Date.now() - 2 * STALE_MS;
+    const held = withFileLock(operator, () => new Promise<void>((resolve) => (release = resolve)), { now: behind, host: "computer-a", heartbeatMs: 5 });
+    await vi.waitFor(() => lstat(lockOf(operator)));
+    const { clock, now, sleep } = steppingClock();
+    const waiter = withFileLock(operator, async () => "ran", { now, sleep, host: "computer-b", waitMs: 3 * STALE_MS });
+    await expect(waiter).rejects.toMatchObject({ code: "busy" });
+    expect(clock.t - Date.now()).toBeGreaterThan(2 * STALE_MS);
+    expect(await readFile(lockOf(operator), "utf8")).toContain("computer-a");
+    release();
+    await held;
+    expect((await readdir(dirname(operator))).sort()).toEqual(["operator.json"]);
   });
 
   it("keeps a lock taken on another computer while its holder touches it, past STALE_MS", async () => {
@@ -461,12 +565,16 @@ describe.skipIf(process.platform === "win32")("a lock whose holder still runs", 
     await store.writeToken(operator, tokenFile());
     await writeFile(lockOf(operator), holder("gone", { pid: STOPPED }));
     await writeFile(`${lockOf(operator)}.break`, holder("stalled-breaker", { created: Date.now() - 10 * STALE_MS }));
-    await expect(withFileLock(operator, async () => "ran", { alive, waitMs: 300, bootedAt: () => 0 })).rejects.toMatchObject({ code: "busy" });
+    // The error names the command in the way, the breaker, and the break lock.
+    await expect(withFileLock(operator, async () => "ran", { alive, waitMs: 300, boot: BOOT })).rejects.toMatchObject({
+      code: "busy",
+      message: expect.stringMatching(new RegExp(`process ${process.pid}\\) is taking over .*delete .*\\.lock\\.break\\.$`)),
+    });
     expect(await tagAt(lockOf(operator))).toBe("gone");
     expect(await tagAt(`${lockOf(operator)}.break`)).toBe("stalled-breaker");
     // The breaker stops.
     await writeFile(`${lockOf(operator)}.break`, holder("stalled-breaker", { pid: STOPPED }));
-    expect(await withFileLock(operator, async () => "ran", { alive, waitMs: 1_000, bootedAt: () => 0 })).toBe("ran");
+    expect(await withFileLock(operator, async () => "ran", { alive, waitMs: 1_000, boot: BOOT })).toBe("ran");
     expect((await readdir(dirname(operator))).sort()).toEqual(["operator.json"]);
   });
 
@@ -480,7 +588,7 @@ describe.skipIf(process.platform === "win32")("a lock whose holder still runs", 
       sleeps += 1;
       return new Promise<void>((resolve) => setTimeout(resolve, ms));
     };
-    await expect(withFileLock(operator, async () => "ran", { alive, waitMs: 300, sleep })).rejects.toMatchObject({
+    await expect(withFileLock(operator, async () => "ran", { alive, waitMs: 300, sleep, boot: BOOT })).rejects.toMatchObject({
       code: "stale_lock",
       message: expect.stringMatching(/could not remove .*\.lock, left by an mgm command that has stopped \(EPERM.*Delete it yourself/),
     });
@@ -526,7 +634,7 @@ describe.skipIf(process.platform === "win32")("a lock whose holder still runs", 
         await writeFile(lockOf(operator), holder("third"), { flag: "wx" });
       }
     };
-    await expect(withFileLock(operator, async () => "ran", { alive, waitMs: 300, bootedAt: () => 0 })).rejects.toMatchObject({ code: "busy" });
+    await expect(withFileLock(operator, async () => "ran", { alive, waitMs: 300, boot: BOOT })).rejects.toMatchObject({ code: "busy" });
     expect(did).toEqual({ rename: true, link: true });
     expect(await tagAt(lockOf(operator))).toBe("third");
     const aside = (await readdir(dirname(operator))).filter((name) => name.includes(".lock.stale."));
