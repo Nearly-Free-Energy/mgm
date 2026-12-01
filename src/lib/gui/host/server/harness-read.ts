@@ -83,12 +83,18 @@ import "server-only";
  * checks every answer (a row that is not a plain record, an evidence id that
  * is not an id or a pointer, is `adapter_failed`).
  *
- * Not here, by design. The per-person database guard on harness reads
- * belongs to A3-8: client-limits.ts counts no browser session, and a read
- * made here runs in the operator's browser session or an operator client's,
- * so it is bounded only by the run's own tool-call budget (ADR-009 decision
- * 6), per request. If A3-8's guard lands, say so here; if a read is ever
- * made in a loop outside a run's budget, this module has no limit of its own.
+ * Not here, by design. There is no per-person limit on harness reads:
+ * client-limits.ts counts no browser session, and a read made here runs in
+ * the operator's browser session or an operator client's. It is bounded by
+ * the run's own tool-call budget (ADR-009 decision 6, 8 tool calls shared with
+ * `investigate_stored`), by one run per
+ * investigation and by the organization's 24-hour cap on assisted runs, both
+ * counted in the database (operation_agent_runs, #133 A3-9), which the assist
+ * route reserves before the first call (A3-8). ADR-009 names no per-person limit
+ * (its other limits are on the run: model calls, wall clock, tokens and cost),
+ * and A3-8 added none. If those bounds prove too loose, a limit per person goes
+ * in client-limits.ts and the assist route, not here; if a read is ever made
+ * in a loop outside a run's budget, this module has no limit of its own.
  *
  * It opens no Cordis scope, provides no service and never uses the service
  * role. If the read interface gains a signal or another way to cancel, pass

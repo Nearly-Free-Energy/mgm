@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   dispose: vi.fn(async () => {}),
   start: vi.fn(),
   continueOn: vi.fn(),
+  assistantGate: vi.fn(),
   getUser: vi.fn(),
   from: vi.fn(),
   ops: {
@@ -28,6 +29,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/operations/compose", () => ({
   composeOperations: (...args: unknown[]) => mocks.compose(...args),
+}));
+vi.mock("@/lib/operations/assist-gate", () => ({
+  assistantGateDecision: (...args: unknown[]) => mocks.assistantGate(...args),
 }));
 vi.mock("@/lib/operations/start", () => ({
   startInvestigation: (...args: unknown[]) => mocks.start(...args),
@@ -81,6 +85,7 @@ beforeEach(() => {
     ok: true,
     data: { operations: mocks.ops, dispose: mocks.dispose },
   });
+  mocks.assistantGate.mockResolvedValue({ ok: true, organizationId: ORG });
   mocks.start.mockResolvedValue({ ok: true, data: { outcome: "completed", investigation: investigation({ status: "completed" }) } });
   mocks.ops.getInvestigation.mockResolvedValue({ ok: true, data: { investigation: investigation(), evidence: [] } });
   mocks.ops.cancelInvestigation.mockResolvedValue({ ok: true, data: investigation({ status: "cancelled" }) });
@@ -157,6 +162,50 @@ describe("POST /api/microgrids/[id]/investigations", () => {
     });
     expect(mocks.start).toHaveBeenCalledWith(mocks.ops, { microgrid_id: MG, date: "2026-09-04" });
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the choice to ask the assistant: the gate first, then a start that stops after its capture, answered as captured", async () => {
+    mocks.start.mockResolvedValue({ ok: true, data: { outcome: "captured", investigation: investigation() } });
+    const res = await startWith(MG, { date: "2026-09-04", assist: true });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({
+      investigation_id: OP,
+      status: "running",
+      failure_code: null,
+      outcome: "captured",
+      message: expect.stringContaining("ask the assistant on its page"),
+      href: `/microgrids/${MG}/investigations/${OP}`,
+    });
+    expect(mocks.assistantGate).toHaveBeenCalledWith(expect.anything(), ORG);
+    expect(mocks.start).toHaveBeenCalledWith(mocks.ops, { microgrid_id: MG, date: "2026-09-04" }, { stopAfterCapture: true });
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses the choice with the gate's own code while the assistant is off, creating nothing", async () => {
+    mocks.assistantGate.mockResolvedValue({ ok: false, status: 409, code: "assistant_disabled", message: "Assistant is disabled for this organization." });
+    const res = await startWith(MG, { date: "2026-09-04", assist: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "Assistant is disabled for this organization.", code: "assistant_disabled" });
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+    mocks.assistantGate.mockResolvedValue({ ok: false, status: 503, code: "assistant_gate_unavailable", message: "Retry." });
+    expect((await startWith(MG, { date: "2026-09-04", assist: true })).status).toBe(503);
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it("is a plain start without the choice, or with it false: the assistant's gate is not asked, and no option is passed", async () => {
+    mocks.assistantGate.mockResolvedValue({ ok: false, status: 409, code: "assistant_disabled", message: "off" });
+    for (const body of [{ date: "2026-09-04" }, { date: "2026-09-04", assist: false }]) {
+      const res = await startWith(MG, body);
+      expect(res.status).toBe(201);
+      expect(mocks.start).toHaveBeenLastCalledWith(mocks.ops, { microgrid_id: MG, date: "2026-09-04" });
+    }
+    expect(mocks.assistantGate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a choice that is not a boolean", async () => {
+    for (const assist of ["true", 1, null]) expect((await startWith(MG, { date: "2026-09-04", assist })).status).toBe(400);
+    expect(mocks.start).not.toHaveBeenCalled();
   });
 
   it("answers a refused step with its status and code, naming the investigation when one was created", async () => {

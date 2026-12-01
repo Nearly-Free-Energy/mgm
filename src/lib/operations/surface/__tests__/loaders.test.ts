@@ -32,6 +32,13 @@ vi.mock("../../compose", () => ({
   composeOperationsReader: (options: unknown) => compose(options),
 }));
 
+// The assistant plugin's state, which the investigation loader reads to offer Ask the assistant.
+const pluginOn = vi.fn<(client: unknown, org: string, plugin: string) => Promise<boolean>>();
+vi.mock("@/lib/plugins/state", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plugins/state")>()),
+  isPluginEnabledForOrg: (client: unknown, org: string, plugin: string) => pluginOn(client, org, plugin),
+}));
+
 import { loadInvestigation, operationOrganization } from "../investigation";
 import { loadInvestigations } from "../investigations";
 import { INVESTIGATION_REFUSALS } from "../refusals";
@@ -79,6 +86,7 @@ beforeEach(() => {
   compose.mockResolvedValue({ ok: true, data: { operations: reader, scope: {}, dispose } });
   reader.getInvestigation.mockResolvedValue({ ok: true, data: detail() });
   reader.listInvestigations.mockResolvedValue({ ok: true, data: [example(1)] });
+  pluginOn.mockReset().mockResolvedValue(false);
 });
 
 describe("loadInvestigation", () => {
@@ -88,6 +96,30 @@ describe("loadInvestigation", () => {
     expect(compose).toHaveBeenCalledWith({ supabase: expect.anything(), organizationId: ORG });
     expect(reader.getInvestigation).toHaveBeenCalledWith(OP);
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Ask the assistant on a running investigation only while the assistant plugin is on, reading its state for this organization", async () => {
+    const actions = async () => {
+      const loaded = await loadInvestigation(request());
+      if (!loaded.ok) throw new Error("not loaded");
+      return loaded.model.actions.map((a) => a.action);
+    };
+    pluginOn.mockResolvedValue(true);
+    expect(await actions()).toEqual(["operations.assist-investigation", "operations.continue-investigation", "operations.cancel-investigation"]);
+    expect(pluginOn).toHaveBeenCalledWith(expect.anything(), ORG, "assistant");
+    pluginOn.mockResolvedValue(false);
+    expect(await actions()).toEqual(["operations.continue-investigation", "operations.cancel-investigation"]);
+    // A state that cannot be read is not on: the action is not offered on a guess.
+    pluginOn.mockRejectedValue(new Error("down"));
+    expect(await actions()).toEqual(["operations.continue-investigation", "operations.cancel-investigation"]);
+  });
+
+  it("does not read the assistant plugin's state for an investigation that is not running", async () => {
+    reader.getInvestigation.mockResolvedValue({ ok: true, data: { investigation: example(1, { status: "completed", result: null }), evidence: [] } });
+    pluginOn.mockResolvedValue(true);
+    const loaded = await loadInvestigation(request());
+    expect(loaded).toMatchObject({ ok: true, model: { actions: [] } });
+    expect(pluginOn).not.toHaveBeenCalled();
   });
 
   it("does not find an investigation under another microgrid's path, however it is spelled", async () => {

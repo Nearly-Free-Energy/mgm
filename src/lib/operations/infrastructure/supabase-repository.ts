@@ -17,6 +17,7 @@ import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type { Json } from "@/lib/types/database.gen";
 import type {
   Operation,
+  OperationAgentRun,
   OperationCaptureResult,
   OperationEvidence,
 } from "@/lib/types/domain";
@@ -151,6 +152,33 @@ export function createSupabaseOperationsRepository(supabase: SupabaseClient): Op
       return outcome(
         await supabase.rpc("fn_operation_result", { _operation_id: operationId, _result: result as Json })
       ) as RepositoryOutcome<Operation>;
+    },
+
+    async reserveAgentRun(input) {
+      return outcome<OperationAgentRun>(
+        await supabase.rpc("fn_operation_agent_run_reserve", {
+          _operation_id: input.operationId,
+          _harness_id: input.harnessId,
+          _harness_version: input.harnessVersion,
+          _model_config_id: input.modelConfigId,
+        })
+      );
+    },
+
+    async finishAgentRun(input) {
+      return outcome<OperationAgentRun>(
+        await supabase.rpc("fn_operation_agent_run_finish", {
+          _run_id: input.runId,
+          _status: input.status,
+          _steps: input.steps,
+          _tool_calls: input.toolCalls,
+          _input_tokens: input.inputTokens,
+          _output_tokens: input.outputTokens,
+          _cost_micro: input.costMicro,
+          _latency_ms: input.latencyMs,
+          _trace: input.trace as Json,
+        })
+      );
     },
 
     async transition(operationId, to, failureCode) {

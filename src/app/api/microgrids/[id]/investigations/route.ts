@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { assistantGateDecision } from "@/lib/operations/assist-gate";
 import { composeOperations } from "@/lib/operations/compose";
+import { operationsFailure } from "@/lib/operations/repository";
 import { failureAnswer, startedAnswer } from "@/lib/operations/responses";
 import { StartInvestigationBody } from "@/lib/operations/schemas";
 import { startInvestigation } from "@/lib/operations/start";
@@ -14,8 +16,16 @@ const UUID_RE =
  * day of the microgrid, as `operations.start-investigation`
  * (#133 A2-13; docs/investigation-evidence.md § 3).
  *
- * The body is StartInvestigationBody (`@/lib/operations/schemas`): `{ date }`.
- * A body of another shape answers 400 `invalid_body`.
+ * The body is StartInvestigationBody (`@/lib/operations/schemas`): `{ date,
+ * assist? }`. A body of another shape answers 400 `invalid_body`.
+ *
+ * With `assist: true` (#133 A3-8) the person asks for the assistant instead of
+ * the standard result: the assistant plugin's gate is asked first (409
+ * `assistant_disabled`, nothing created), then the investigation is created
+ * and its day captured and kept, and the answer is `outcome: "captured"`: it
+ * is running with no result, and the person asks the assistant on its page
+ * (the assist route). The deterministic investigator does not run. This
+ * route runs no model and has no `maxDuration` of its own.
  *
  * The microgrid's organization is read with the caller's own client (row
  * level security), then composeOperations checks the session, the caller's
@@ -34,7 +44,8 @@ const UUID_RE =
  * Response: 201 `{ investigation_id, status, failure_code, outcome, message,
  * href }`, where `outcome` is `completed`, `failed` (the investigation ended
  * and says why: metering refused the person, the capture was too large, the
- * zone changed, ...) or `waiting` (the day had only just ended). Any other
+ * zone changed, ...), `waiting` (the day had only just ended) or, for
+ * `assist: true`, `captured` (kept and running, waiting for the assistant). Any other
  * refusal is `{ error, code, field?, reason? }`, with `investigation_id` and
  * `href` when it came after the investigation was created: the
  * investigation is then still running and can be cancelled.
@@ -78,10 +89,19 @@ export async function POST(
     return NextResponse.json(answer.body, { status: answer.status });
   }
   try {
-    const started = await startInvestigation(composed.data.operations, {
-      microgrid_id: microgridId,
-      date: parsed.data.date,
-    });
+    const assist = parsed.data.assist === true;
+    if (assist) {
+      // Before anything is created: a person who asked for an assistant that is off gets the gate's answer.
+      const decision = await assistantGateDecision(supabase, microgrid.communities.org_id);
+      if (!decision.ok) {
+        const answer = failureAnswer(operationsFailure({ status: decision.status, code: decision.code, message: decision.message }));
+        return NextResponse.json(answer.body, { status: answer.status });
+      }
+    }
+    const query = { microgrid_id: microgridId, date: parsed.data.date };
+    const started = assist
+      ? await startInvestigation(composed.data.operations, query, { stopAfterCapture: true })
+      : await startInvestigation(composed.data.operations, query);
     const answer = started.ok
       ? startedAnswer(started.data)
       : failureAnswer(
