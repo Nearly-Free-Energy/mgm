@@ -176,7 +176,8 @@ describe("readForAssistant: a stored investigation", () => {
     expect(out.value.model.entity).toMatchObject({ kind: "operations.operation", id: OP });
     expect(JSON.stringify(out.value)).not.toContain("operations.continue-investigation");
     expect(JSON.stringify(out.value)).not.toContain("operations.cancel-investigation");
-    // The microgrid's name labels the trail; no other name is in the answer.
+    // The microgrid's name labels the trail, which the host fills and ADR-007 decision 6 admits (the names of the
+    // organization, community, microgrid and edges); no other name is in the answer.
     expect(JSON.stringify(out.value.model.trail)).toContain("Kiwumu");
     expect(dispose).toHaveBeenCalled();
   });

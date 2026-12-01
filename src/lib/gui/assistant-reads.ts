@@ -233,6 +233,15 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    *   copy, and a result's findings, causes and limits as fixed copy plus
    *   citations written as plain pointers over ids, codes and device ids.
    *   `entity.id` is the operation's id and the one link is the list.
+   * - The page's trail, which the host (not the view) fills, is the names of
+   *   the microgrid's community and the microgrid, each linking to its page,
+   *   as `metering.site-day`'s title is the microgrid's name. Decision 6
+   *   admits the names of the organization, community, microgrid and edges,
+   *   so the trail is not stripped; an operator who names a microgrid after a
+   *   person has put that name where decision 6 already lets it reach a model,
+   *   and is not covered by this entry. "No name" below is about the view's
+   *   own fields and ext paths. If decision 6 stops admitting those names,
+   *   revisit this entry and the trail of every listed view together.
    * - The ext `operations.investigation@1` carries each stored snapshot's
    *   items as flat rows under the record's evidence id, and every string in
    *   it is a closed code, a date, an IANA zone name, an id of the kinds

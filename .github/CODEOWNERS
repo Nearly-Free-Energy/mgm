@@ -103,6 +103,10 @@
 /src/lib/operations/surface/names.ts    @tushabe @arindahills @dismasfriday
 /src/lib/operations/surface/refusals.ts @tushabe @arindahills @dismasfriday
 /src/lib/operations/copy.ts             @tushabe @arindahills @dismasfriday
+# The tools the installation's harness registers (#133 A3-1, A3-5): each is a
+# reviewed addition, since a tool is what puts a view's answer in front of a
+# model and its parameter mapping decides which path it reads.
+/src/lib/assistant/harness/production.ts @tushabe @arindahills @dismasfriday
 # The tenant's home (#302): its surface, loader and model, and the
 # repository that decides which device column labels a meter for an agent
 # client (its component id, never its name).
