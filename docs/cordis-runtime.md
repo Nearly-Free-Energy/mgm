@@ -373,12 +373,17 @@ runs, after the release allowlist:
   browser sessions keep working, since middleware's `getClaims()` also
   verifies an RSA key and falls back to asking Auth for any other, where
   `verifyBearer` refuses. The keys are fetched again
-  every ten minutes (`KEYS_TTL_MS`), so a key the project stops publishing
-  stops verifying within ten minutes; a token naming a key id the cached set
+  every ten minutes (`KEYS_TTL_MS`), so a key the key-set endpoint stops
+  serving stops verifying within ten minutes while the set still lists a
+  usable key (otherwise the last keys stay, and Auth refuses the dropped
+  key's tokens at `GET /user`); a token naming a key id the cached set
   lacks fetches them again first, once the set is at least 30 seconds old
-  (`KEYS_RETRY_MS`), so a newly rotated key is picked up within about 30
-  seconds, and the keys are fetched at most once per 30 seconds per
-  instance whatever key ids callers send. An answer with no usable key (an
+  (`KEYS_RETRY_MS`), so a key is picked up within about 30 seconds of the
+  endpoint serving it, and the keys are fetched at most once per 30
+  seconds per instance whatever key ids callers send. Supabase's edge
+  caches the endpoint for 10 minutes, so it serves a new key, and stops
+  serving a revoked one, up to 10 minutes late (`docs/setup.md`, "Rotating
+  the signing key"). An answer with no usable key (an
   error, a body that is not a key set, or a set with no ES256 P-256 signing
   key) never replaces the last keys fetched; it is logged, and tried again
   after 30 seconds. With no keys fetched yet, a set with no usable key

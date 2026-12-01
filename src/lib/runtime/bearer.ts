@@ -34,15 +34,20 @@ export type BearerCheck =
  * getClaims() note (auth-js v2's behaviour; if it stops falling back,
  * revisit both).
  *
- * A set is used for KEYS_TTL_MS, then fetched again, so a key the project no
- * longer publishes stops verifying tokens within KEYS_TTL_MS. A token naming
- * a key id the set lacks fetches the keys again first, once the set is at
- * least KEYS_RETRY_MS old (newKeyMayBePublished), so a key the project starts
- * signing with is picked up within about KEYS_RETRY_MS of its first token,
- * and the keys are fetched at most once per KEYS_RETRY_MS whatever key ids
- * callers send. That relies on Supabase publishing a key before it signs
- * with it; if a token's key could be published only after the token is
- * used, revisit.
+ * A set is used for KEYS_TTL_MS, then fetched again, so a key the endpoint
+ * stops serving stops verifying tokens within KEYS_TTL_MS, provided the
+ * answer still lists a usable key (an answer with none keeps the last set,
+ * and Supabase Auth then refuses the dropped key's tokens at GET /user). A
+ * token naming a key id the set lacks fetches the keys again first, once the
+ * set is at least KEYS_RETRY_MS old (newKeyMayBePublished), so a key is
+ * picked up within about KEYS_RETRY_MS of the endpoint serving it, and the
+ * keys are fetched at most once per KEYS_RETRY_MS whatever key ids callers
+ * send. The endpoint lags the project: Supabase's edge caches it for 10
+ * minutes (its signing keys guide), so docs/setup.md's rotation note keeps a
+ * standby key published for that plus KEYS_TTL_MS before rotating; if that
+ * cache's lifetime changes, revisit the note. This relies on Supabase
+ * publishing a key before it signs with it; if a token's key could be
+ * published only after the token is used, revisit.
  */
 export const KEYS_TTL_MS = 10 * 60_000;
 /**

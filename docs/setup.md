@@ -437,18 +437,24 @@ the version a project runs with `curl <supabase-url>/auth/v1/health -H
   prints `"alg":"ES256"` and a `kid` the key set lists.
 
   *Rotating the signing key.* Create the new ES256 key as a standby key
-  first, check that `/auth/v1/.well-known/jwks.json` lists it, and only
-  then rotate to it. MGM fetches the keys again every ten minutes
-  (`KEYS_TTL_MS` in `src/lib/runtime/bearer.ts`), so a standby key
-  published at least that long before the rotation, and at least as long
-  as Supabase itself advises, is already known and no client token is
-  refused for it. Rotate sooner and MGM fetches the keys
-  when it first sees a token naming the new key, unless it fetched them in
-  the last 30 seconds (`KEYS_RETRY_MS`): a client token of the new key may
-  be refused with `401` for up to about 30 seconds per server instance. A
-  key the project no longer publishes (revoked) stops verifying client
-  tokens within ten minutes at most, so revoke the previous key only once
-  its tokens have expired (`jwt_expiry`, one hour by default).
+  first, check that `/auth/v1/.well-known/jwks.json` lists it, and keep it
+  as the standby key for at least 20 minutes before rotating to it.
+  Supabase's edge caches that endpoint for 10 minutes (Supabase's signing
+  keys guide), and MGM fetches the keys again every ten minutes
+  (`KEYS_TTL_MS` in `src/lib/runtime/bearer.ts`), so after 20 minutes every
+  server instance already knows the key and no client token is refused for
+  it. Rotate sooner and MGM fetches the keys when it first sees a token
+  naming the new key, unless it fetched them in the last 30 seconds
+  (`KEYS_RETRY_MS`); while the edge still serves the old key set, that
+  fetch does not find the key either, so a client token of the new key may
+  be refused with `401` for up to about ten and a half minutes per server
+  instance. A key the project no longer publishes (revoked) stops verifying
+  client tokens in MGM within about 20 minutes (the edge cache plus
+  `KEYS_TTL_MS`) while the key set still lists a usable ES256 key; if it
+  lists none, MGM keeps the last keys it fetched, and Supabase Auth refuses
+  the revoked key's tokens when MGM asks it about them (`GET /user`).
+  Revoke the previous key only once its tokens have expired (`jwt_expiry`,
+  one hour by default).
 - *Docker mode:* the OAuth server stays off, so no client can sign in.
 
 If the access-token hook is not on, or the migrations up to
@@ -671,18 +677,21 @@ checks each bearer token at Supabase Auth's `GET /user`, which Auth
 v2.198.0 still answers for a client's token as a temporary exception. When
 an Auth version stops answering it, every bearer request is refused with
 `401 unauthenticated`, closed, and browser sessions are unaffected. A
-hosted project upgrades Auth without a release of MGM; the fix is a release of MGM that checks tokens at `GET
-/oauth/userinfo` instead (ADR-008 decision 6). A `503` with
-`"code":"auth_unavailable"` is different: Supabase Auth did not answer in
-time or answered with an error of its own, and the client may try again.
+hosted project upgrades Auth without a release of MGM; the fix is a
+release of MGM that checks tokens at `GET /oauth/userinfo` instead
+(ADR-008 decision 6). A `503` with `"code":"auth_unavailable"` is
+different: Supabase Auth did not answer in time or answered with an error
+of its own, and the client may try again.
 
-The signing key: MGM accepts client tokens signed with ES256 only (step 1, "Hosted"). If the key set at
-`/auth/v1/.well-known/jwks.json` lists no EC P-256 key with `alg` ES256, or
-the project's current key is an RSA key or the legacy shared secret, every
-client token is refused. Move the project to an ES256 key as step 1 says;
-MGM picks it up within about 30 seconds of the first token signed with it.
-When the key set answers with no usable key, MGM's server log has a line
-starting `[bearer] the project's signing keys gave no usable key`.
+The signing key: MGM accepts client tokens signed with ES256 only (step 1,
+"Hosted"). If the key set at `/auth/v1/.well-known/jwks.json` lists no EC
+P-256 key with `alg` ES256, or the project's current key is an RSA key or
+the legacy shared secret, every client token is refused. Move the project
+to an ES256 key as step 1 says; MGM picks it up within about 30 seconds of
+the first token signed with it once the endpoint serves it, which
+Supabase's edge cache can delay by up to 10 minutes. When the key set
+answers with no usable key, MGM's server log has a line starting
+`[bearer] the project's signing keys gave no usable key`.
 
 **A client request answers `429`.** MGM limits each person's client to 120
 requests a minute (`CLIENT_REQUESTS_PER_WINDOW`), and to 20 loads a minute
