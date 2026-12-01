@@ -23,13 +23,27 @@ function routeFiles(dir: string): string[] {
 
 describe("AGENT_ROUTES", () => {
   it("is the agent listing, the catalog, the signals route and the view route, read with GET, and nothing else", () => {
-    expect(AGENT_ROUTES).toEqual([
+    expect(AGENT_ROUTES.map(({ method, path }) => ({ method, path }))).toEqual([
       { method: "GET", path: "/api/gui/agent/places" },
       { method: "GET", path: "/api/gui/catalog" },
       { method: "GET", path: "/api/gui/signals" },
       { method: "GET", path: "/api/gui/view" },
     ]);
     expect(Object.isFrozen(AGENT_ROUTES)).toBe(true);
+  });
+
+  // RFC #259 § 5 (D2): the tenant's own assistant uses two listed routes, no
+  // new one, so their entries say so. Widening what a route serves changes
+  // its entry here, under the same review as a new route.
+  it("says what each route serves an assistant, the tenant's own included", () => {
+    expect(Object.fromEntries(AGENT_ROUTES.map((r) => [r.path, r.serves]))).toEqual({
+      "/api/gui/agent/places":
+        "the organizations where the assistant is on, with their places, and the person's own units, with the tenant views it may read",
+      "/api/gui/catalog": "one organization's action catalog",
+      "/api/gui/signals": "one organization's signals from listed watchers",
+      "/api/gui/view": "listed organization views, and, to a tenant's own agent client, listed tenant views about the person's own units",
+    });
+    for (const route of AGENT_ROUTES) expect(Object.isFrozen(route), route.path).toBe(true);
   });
 
   it("matches only the exact method and path", () => {

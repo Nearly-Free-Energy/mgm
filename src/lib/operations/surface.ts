@@ -19,8 +19,12 @@ import "server-only";
  * Neither view is marked `agent: "read"`: no model reads an investigation
  * until the pull request that lists the investigation view in
  * src/lib/gui/assistant-reads.ts does (A3, ADR-007 decision 9), which pins
- * the keys written out in ./surface/investigation-model.ts and decides
+ * the keys written out in ./surface/investigation-model.ts and the ext's
+ * schema id and key paths (./surface/investigation-ext.ts), and decides
  * whether the view keeps the unreadable-record and unreadable-result lines.
+ * The investigation view's ext carries the stored records' items as rows
+ * (A3-4) so that mark has something to cite; no renderer reads it, so the
+ * page is the sections it always was.
  *
  * The list is attached to the microgrid as a tab. A plugin that is off is
  * left out of an entity's tabs, and this one is off for every organization
@@ -56,6 +60,7 @@ import {
 } from "./schemas";
 import { INVESTIGATION_EXAMPLES } from "./surface/investigation-examples";
 import { loadInvestigation, operationOrganization } from "./surface/investigation";
+import { InvestigationExt, INVESTIGATION_EXT_SCHEMA } from "./surface/investigation-ext";
 import { INVESTIGATION_KEYS } from "./surface/investigation-model";
 import { INVESTIGATIONS_EXAMPLES } from "./surface/investigations-examples";
 import { loadInvestigations } from "./surface/investigations";
@@ -92,6 +97,9 @@ export const OPERATIONS_SURFACE: Contribution = {
       entity: "operationId",
       cost: "db",
       declares: { keys: INVESTIGATION_KEYS },
+      // The stored records' items as rows (./surface/investigation-ext.ts): what a later
+      // assistant entry pins with the keys. No renderer reads it yet.
+      ext: { schema: INVESTIGATION_EXT_SCHEMA, zod: InvestigationExt },
       examples: INVESTIGATION_EXAMPLES,
       load: loadInvestigation,
     },
