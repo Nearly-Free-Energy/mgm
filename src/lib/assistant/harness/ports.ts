@@ -60,6 +60,8 @@ export const READ_REFUSALS = [
   "no_access",
   /** The host could not give the answer and has no closer code: unavailable, a view that failed to load, an answer its schema refused. */
   "read_failed",
+  /** A plugin the view needs, not the assistant's own, is off for the organization (the operations plugin, for the investigation view). */
+  "plugin_disabled",
 ] as const;
 export type ReadRefusalCode = (typeof READ_REFUSALS)[number];
 export type ReadRefusal = { readonly ok: false; readonly code: ReadRefusalCode };

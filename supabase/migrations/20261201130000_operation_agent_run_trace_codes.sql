@@ -1,14 +1,17 @@
--- The trace check learns two read refusals (#133 A3-6b). It follows
+-- The trace check learns three read refusals (#133 A3-6b). It follows
 -- 20261130120000_operation_agent_runs.sql and re-issues only
 -- public.fn_operation_agent_run_trace_shape_error.
 --
 -- What changes: the closed list of read-refusal codes a stored trace may
--- carry (c_codes) gains `no_access` and `read_failed`, the two codes the host
--- reader (src/lib/gui/host/server/harness-read.ts) adds to READ_REFUSALS in
--- src/lib/assistant/harness/ports.ts. Without them a run whose read was
--- refused for either would fail the shape check, and its finish would record
--- the run as an error with an empty trace (header item 8 of the run-record
--- migration). Nothing else in the function changes; the two lists stay in step
+-- carry (c_codes) gains `no_access`, `read_failed` and `plugin_disabled`, the
+-- three codes the host reader (src/lib/gui/host/server/harness-read.ts) adds
+-- to READ_REFUSALS in src/lib/assistant/harness/ports.ts. Without them a run
+-- whose read was refused for any of them would fail the shape check, and its
+-- finish would record the run as an error with an empty trace (header item 8
+-- of the run-record migration). `plugin_disabled` is a plugin the view needs
+-- being off, kept apart from `assistant_disabled` so a trace never says the
+-- assistant is off when it is the operations plugin. Nothing else in the
+-- function changes; the two lists stay in step
 -- through src/lib/assistant/harness/__tests__/trace-sql-mirror.test.ts, which
 -- reads the newest migration that defines the function, this one.
 --
@@ -46,7 +49,7 @@ DECLARE
   c_reasons      CONSTANT TEXT[] := ARRAY['unknown_tool', 'arguments_not_accepted'];
   c_codes        CONSTANT TEXT[] := ARRAY[
     'assistant_disabled', 'gate_unavailable', 'not_listed', 'refused_reference', 'output_too_large',
-    'no_access', 'read_failed'];
+    'no_access', 'read_failed', 'plugin_disabled'];
   c_budgets      CONSTANT TEXT[] := ARRAY['model_calls', 'tool_calls', 'wall_clock', 'tokens', 'cost'];
   v_event JSONB;
   v_kind  TEXT;

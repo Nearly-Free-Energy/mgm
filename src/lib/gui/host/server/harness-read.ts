@@ -126,10 +126,11 @@ export const wholeViewProjection: ViewProjection = (view) => ({ rows: [view as u
 /**
  * The closed code for a host refusal, from its status and code and never its
  * message. The assistant's own refusals come first, since the not-listed one
- * is a 403. Any 409 is a plugin that is off for the organization: the
- * assistant's own, asked first, is the usual case, and a plugin the view
- * needs is the other, which the harness's closed codes do not tell apart
- * (a trace names no plugin). A 503 from a gate is `gate_unavailable`.
+ * is a 403. A 409 `assistant_disabled` is the assistant's own plugin, asked
+ * first; any other `<plugin>_disabled` is a plugin the view needs and is
+ * `plugin_disabled`, so a trace never says the assistant is off when it is
+ * the operations plugin that is (a trace names no plugin). A 503 from a gate
+ * is `gate_unavailable`.
  * If a host refusal needs its own code, add it to READ_REFUSALS
  * (src/lib/assistant/harness/ports.ts) and here.
  */
@@ -137,7 +138,9 @@ export function readRefusalFor(failure: Pick<HostFailure, "status" | "code">): R
   if (failure.code === "assistant_not_listed") return "not_listed";
   if (failure.code === "assistant_reference_refused") return "refused_reference";
   if (failure.code === "assistant_output_too_large") return "output_too_large";
-  if (failure.status === 409) return "assistant_disabled";
+  if (failure.status === 409 && failure.code === "assistant_disabled") return "assistant_disabled";
+  // A plugin the view needs is off (`<plugin>_disabled`): not the assistant's own, which the line above names.
+  if (failure.status === 409 && failure.code.endsWith("_disabled")) return "plugin_disabled";
   if (failure.status === 503 && failure.code.endsWith("_gate_unavailable")) return "gate_unavailable";
   if (failure.status === 401 || failure.status === 403) return "no_access";
   // A path that names no view, or a view of another organization, as the host answers a page that does not exist.
