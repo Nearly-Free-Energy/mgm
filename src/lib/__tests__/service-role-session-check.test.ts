@@ -215,6 +215,11 @@ const MODULES: Record<string, Module> = {
     reason:
       "Reads through readForAssistant for an agent client. agentView and agentSignals take a HostContext, which hostContext issues only from a getUser()-backed access read, and ask the assistant plugin's gate first.",
   },
+  "src/lib/gui/host/server/harness-read.ts": {
+    privilegedExports: ["hostReadPort"],
+    reason:
+      "Reads through readForAssistant for the harness, in the person's own session. hostReadPort takes a HostContext, which hostContext issues only from a getUser()-backed access read (it throws for one that was not, and for an agent client's), and every read asks the assistant plugin's gate for its organization first. readRefusalFor and wholeViewProjection read nothing. If the harness is ever run outside a request that checked the session, list what checks it here.",
+  },
   "src/lib/gui/host/server/agent-places.ts": {
     privilegedExports: ["agentPlaces"],
     reason:
