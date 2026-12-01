@@ -200,18 +200,24 @@ interface ViewDefBase<K extends ViewKind> {
 }
 /**
  * A view about the caller's own unit, for the `tenant` nav audience. Its path
- * has no segments, since the unit is the caller's, not a record a path names;
- * it is never attached to another view, and never read by an assistant: it
- * carries a tenant's name and unit, which #133's data boundary keeps from any
- * model (RFC mgm#197 § 3). The host serves it with no actions, since every
- * action is a staff route (dispatchView in host/server/view.ts).
+ * has no segments, since the unit is the caller's, not a record a path names,
+ * and it is never attached to another view. The host serves it with no
+ * actions, since every action is a staff route (dispatchView in
+ * host/server/view.ts).
+ *
+ * It may carry `agent: "read"`, with one meaning (RFC #259 § 5, ADR-007
+ * decision 10): an agent client signed in as that tenant may read it, for
+ * one of the tenant's own units, while the tenant app and the assistant are
+ * both on for the unit's organization. A staff member's assistant never
+ * reads a tenant view, which carries the tenant's own name and unit label.
+ * The mark needs the view's entry on ./assistant-reads.ts, as any view's
+ * does.
  */
 type TenantViewDef<K extends ViewKind> = {
   scope: "tenant";
   params: Record<string, never>;
   entity?: never;
   attach?: never;
-  agent?: never;
   load(req: TenantRequest): Promise<Loaded<LoadedModel<K>>>;
 };
 export type ViewDefOf<K extends ViewKind> = ViewDefBase<K> & (

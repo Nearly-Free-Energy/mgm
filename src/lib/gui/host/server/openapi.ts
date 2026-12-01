@@ -448,6 +448,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     description: [
       "Only an assistant's client (an agent client) calls this route; anyone else is refused (`gui_agent_only`). It takes no parameters.",
       "It lists the organizations the person reaches where the assistant plugin is on, each with its communities, their microgrids and their edges by id and name, and the views (id and path pattern) and watchers (id) an assistant's client may read there. An organization where the assistant is off is left out. It carries no email, no user id and no signal.",
+      "`units` lists the person's own units, by tenant id only, where the tenant app and the assistant plugin are both on for the unit's organization, each with the tenant views (id and path pattern) an assistant's client signed in as that tenant may read about it. A unit whose organization has either off is left out, and a person who rents no unit gets none.",
     ].join("\n\n"),
     answer: { schema: schemaRef("AgentPlaces"), description: "The organizations and places." },
     codes: ["gui_agent_only", "gui_bad_request", "gui_no_access", "gui_output_invalid", "gui_unauthenticated", "gui_unavailable"],
@@ -552,6 +553,7 @@ export const HOST_ROUTES: readonly HostRoute[] = [
       `The view a page's path names, as the page renders it, for the signed-in person. A tenant view takes \`${TENANT_UNIT_PARAM}=<tenant id>\` in that path's query when the person rents several units.`,
       ORG_HINT,
       `${FOR_AN_ASSISTANT} It must name the organization with \`org\`, and gets AssistantView, read for an assistant: only a view an assistant's client may read (any other is \`gui_not_found\`, as a path that names no view is), in that organization only, with its actions removed, the views attached to or embedded in it that an assistant may not read withheld and named in \`withheld\`, and the fields MGM withholds from an assistant emptied. A model naming a tenant, a billing period or a payment is refused whole (\`assistant_reference_refused\`).`,
+      `A tenant view is read by an assistant's client only when it is signed in as that tenant, about one of the person's own units: it gives no \`org\` (\`gui_bad_request\` with one), names the unit with \`${TENANT_UNIT_PARAM}=\` in \`href\` as on the page, and is answered \`gui_not_found\` while the assistant plugin or the tenant app is off for the unit's organization, as a unit that is not the person's is, since the agent listing leaves such a unit out. Its AssistantView has \`org\` null and \`unit\`, and its model may name that tenant as its entity and nothing else about any tenant. A staff member's assistant reads no tenant view.`,
     ].join("\n\n"),
     query: [
       { name: "href", required: true, description: "The page's path on this site, with its own query.", schema: { type: "string" } },
@@ -583,11 +585,18 @@ export const HOST_ROUTES: readonly HostRoute[] = [
     ],
     // A view that calls an outside system is refused while its plugin is off
     // or its state cannot be read (dispatchView in ./view.ts); any other view
-    // loads with a notice. A tenant view asks no gate, and an installation
-    // view has no organization to ask it for. If dispatchView changes which
-    // views the gate refuses, revisit these codes.
+    // loads with a notice. A tenant view asks no gate for a person's own
+    // session, but for an assistant's client it asks the assistant's gate and
+    // then its own plugin's about the unit's organization (dispatchTenantView),
+    // whose 409 it answers as gui_not_found (unitPluginOff in ./view.ts), so
+    // only the gate's 503 is listed for its plugin; the assistant's 409 stays
+    // listed for organization views. An installation view has no organization
+    // to ask it for. If dispatchView changes which views the gate refuses, or
+    // unitPluginOff stops answering a 409 as gui_not_found, revisit these codes.
     *gate(surface) {
       yield* assistantGate();
+      for (const plugin of new Set(surface.views.filter((v) => v.def.scope === "tenant" && NON_CORE.has(v.plugin)).map((v) => v.plugin)))
+        yield [plugin, "unavailable"] as const;
       for (const { plugin, def } of surface.views) {
         if (def.cost !== "vendor" || def.scope === "tenant" || def.scope === "installation" || !NON_CORE.has(plugin)) continue;
         yield [plugin, "disabled"] as const;
