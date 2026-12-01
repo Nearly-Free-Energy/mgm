@@ -55,6 +55,14 @@
  * investigation that already holds records of other keys and is meant to
  * capture again, this key must change with it.
  *
+ * Starting for an assistant (#133 A3-7, ADR-009 decision 1): `stopAfterCapture`
+ * makes a start stop once a record is stored, leaving the result to the
+ * assisted step (`./assisted-step.ts`), which proposes one and has it written
+ * through the same capability. The investigator's result is not written, and
+ * the operation stays running for whoever takes it from there; it is never
+ * the fallback of a stopped assistant run, which is a person's choice to
+ * continue. The option changes nothing a start without it does.
+ *
  * No clock, no database and no framework import of its own: it takes the
  * capability and runs the investigator, whose own purity test holds.
  */
@@ -90,13 +98,38 @@ const evidenceUnusable = (): OperationsFailure =>
     reason: "calculation_failed",
   });
 
+/**
+ * What a start with `stopAfterCapture` answers where a start would have
+ * written the result: the investigation as it stands, running with its
+ * record stored. A start that ended or paused at the capture answers as a
+ * start does (`failed`, `waiting`).
+ */
+export type CapturedInvestigation = { investigation: Investigation; outcome: "captured" };
+
+export type CaptureStopResult = StartResult | { ok: true; data: CapturedInvestigation };
+
+export type StartOptions = {
+  /** Stop once a record is stored, without writing the investigator's result. */
+  stopAfterCapture?: boolean;
+};
+
 export async function startInvestigation(
   operations: OperationsCapabilityContract,
   query: { microgrid_id: string; date: string }
-): Promise<StartResult> {
+): Promise<StartResult>;
+export async function startInvestigation(
+  operations: OperationsCapabilityContract,
+  query: { microgrid_id: string; date: string },
+  options: StartOptions
+): Promise<CaptureStopResult>;
+export async function startInvestigation(
+  operations: OperationsCapabilityContract,
+  query: { microgrid_id: string; date: string },
+  options: StartOptions = {}
+): Promise<CaptureStopResult> {
   const created = await operations.createInvestigation(query);
   if (!created.ok) return { ok: false, failure: created, investigationId: null };
-  return captureAndFinish(operations, created.data.id);
+  return captureStep(operations, created.data.id, undefined, options.stopAfterCapture === true);
 }
 
 /**
@@ -140,6 +173,23 @@ async function captureAndFinish(
   id: string,
   attemptKey?: string
 ): Promise<StartResult> {
+  // Without `stopAfterCapture` the step never answers `captured`.
+  return (await captureStep(operations, id, attemptKey, false)) as StartResult;
+}
+
+/**
+ * The capture step of a start or a continue, and what follows it: the
+ * investigator's result from what was stored, or, with `stopAfterCapture`,
+ * the investigation as it stands. The assisted step takes its capture here
+ * too, with a continue's attempt key, so repeated or overlapping assisted
+ * steps make one record, as continues do.
+ */
+export async function captureStep(
+  operations: OperationsCapabilityContract,
+  id: string,
+  attemptKey: string | undefined,
+  stopAfterCapture: boolean
+): Promise<CaptureStopResult> {
   const stopped = (failure: OperationsFailure): StartResult => ({ ok: false, failure, investigationId: id });
   const captured = await operations.captureEvidence(id, attemptKey === undefined ? undefined : { attemptKey });
   if (!captured.ok) return stopped(captured);
@@ -154,6 +204,7 @@ async function captureAndFinish(
   // capability, which parses each snapshot through its schema (E7).
   const detail = await operations.getInvestigation(id);
   if (!detail.ok) return stopped(detail);
+  if (stopAfterCapture) return { ok: true, data: { investigation: detail.data.investigation, outcome: "captured" } };
   return resultFrom(operations, id, detail.data.evidence);
 }
 

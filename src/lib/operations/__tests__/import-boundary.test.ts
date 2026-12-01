@@ -16,7 +16,17 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
-const GUARDED = ["capability.ts", "reader.ts", "repository.ts", "types.ts", "errors.ts", "site-day-result.ts"];
+const GUARDED = [
+  "capability.ts",
+  "reader.ts",
+  "repository.ts",
+  "types.ts",
+  "errors.ts",
+  "site-day-result.ts",
+  // The assisted step's orchestration and registration are pure; the gate and composer are wiring (A3-7).
+  "assisted-step.ts",
+  "assisted-wiring.ts",
+];
 
 // Runtime import specifiers the domain layer must never touch.
 const FORBIDDEN = [

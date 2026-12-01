@@ -129,7 +129,10 @@ describe("KitView: collection", () => {
         ],
       }),
     );
-    expect(screen.getByRole("link", { name: "Aisha" }).getAttribute("href")).toBe("/tenants/h1");
+    const row = screen.getByRole("link", { name: "Aisha" });
+    expect(row.getAttribute("href")).toBe("/tenants/h1");
+    // inline-flex brings the link under globals.css's 44 px touch rule.
+    expect(row.className.split(/\s+/)).toContain("inline-flex");
     expect(within(screen.getByText("M-7").closest("td")!).queryByRole("link")).toBeNull();
   });
 

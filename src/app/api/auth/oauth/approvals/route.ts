@@ -35,32 +35,34 @@
  * approvals table has no grant to any signed-in role
  * (20261126090000). Staff and tenant-only people alike may approve; nothing
  * here reads a role.
+ *
+ * When this call wrote the record (recorded_now, 20261201120000), the
+ * person is emailed which app was approved, when, and where to revoke it
+ * (ADR-008 decision 3, #273): once per sign-in, a new `mgm login` on another
+ * machine included, never for a second click or a reload. It goes through
+ * the deployment's sender only (no organization's), in after(), once the
+ * response has gone, so a slow or failed send never changes the answer.
+ * Logs carry the outcome only.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { getAppOrigin } from "@/lib/config/app-url";
-import { CONSENT_PROBLEMS, isAuthorizationId, recordClientApproval } from "@/lib/auth/client-consent";
+import { getMgmRuntime } from "@/lib/runtime/root";
+import { sendNotice } from "@/lib/email/notices";
+import { fromThisSite } from "@/lib/auth/same-site";
+import {
+  CONSENT_PROBLEMS,
+  isAuthorizationId,
+  recordClientApproval,
+  type ConsentClient,
+} from "@/lib/auth/client-consent";
+import { connectedAppNotice } from "@/lib/auth/connected-app-notice";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
 function answer(body: object, status: number): NextResponse {
   return NextResponse.json(body, { status, headers: NO_STORE });
-}
-
-/** True when the request comes from one of this site's own pages. */
-function fromThisSite(request: NextRequest): boolean {
-  const site = request.headers.get("sec-fetch-site");
-  if (site !== null) return site === "same-origin";
-  const origin = request.headers.get("origin");
-  if (origin === null) return false;
-  const allowed = new Set([request.nextUrl.origin]);
-  try {
-    allowed.add(getAppOrigin());
-  } catch {
-    // MGM_APP_URL unset or invalid: the request's own origin only.
-  }
-  return allowed.has(origin);
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -94,10 +96,45 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return answer({ error: "Sign in to MGM in this browser, then try again." }, 401);
   }
 
-  const result = await recordClientApproval(createServiceClient(), authorizationId, user.id);
+  const service = createServiceClient();
+  const result = await recordClientApproval(service, authorizationId, user.id);
   if (result.outcome !== "ok") {
     const problem = CONSENT_PROBLEMS[result.outcome];
     return answer({ error: problem.message, outcome: result.outcome }, problem.status);
   }
+  const to = user.email;
+  if (result.recordedNow && to) {
+    const client = result.client;
+    const at = new Date();
+    after(() => sendConnectedAppNotice({ service, to, client, at }));
+  }
   return answer({ client_id: result.client.id, kind: result.client.kind }, 201);
+}
+
+function logNotice(outcome: string): void {
+  console.info(JSON.stringify({ event: "auth.connected_app_notice", outcome }));
+}
+
+/**
+ * The notice through the deployment's sender: sendNotice with no
+ * organization never reads or decrypts an organization's sender.
+ */
+async function sendConnectedAppNotice(input: {
+  service: SupabaseClient;
+  to: string;
+  client: ConsentClient;
+  at: Date;
+}): Promise<void> {
+  try {
+    const runtime = await getMgmRuntime();
+    const sent = await sendNotice({
+      service: input.service,
+      transports: runtime.mailTransports,
+      orgId: null,
+      message: connectedAppNotice({ to: input.to, client: input.client, at: input.at }),
+    });
+    logNotice(sent.ok ? "sent" : `not_sent_${sent.reason}`);
+  } catch (error) {
+    logNotice(`error_${(error as Error).name}`);
+  }
 }

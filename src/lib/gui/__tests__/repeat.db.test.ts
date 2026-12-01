@@ -192,18 +192,18 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
 
     const orgs = [fixture.orgId, ...(fixture.otherOrgIds ?? [])];
     const file = c.file?.();
-    const before = await snapshot(orgs);
+    const before = await snapshot(orgs, fixture.appUsers);
     const first = await send(handler, def, c.params, body, file);
     expect(first.status, first.text).toBe(c.first);
     if (c.firstAnswer) expect(JSON.parse(first.text), "the first answer").toMatchObject(c.firstAnswer);
-    const once = await snapshot(orgs);
+    const once = await snapshot(orgs, fixture.appUsers);
     // Compared as the second send is, so a first send that moved only an
     // ignored column does not count as having written.
     expect(without(once, c.ignore), "the first send must write, or the case shows nothing").not.toEqual(without(before, c.ignore));
 
     const second = await send(handler, def, c.params, body, file);
     expect(second.status, second.text).toBe(c.second);
-    const twice = await snapshot(orgs);
+    const twice = await snapshot(orgs, fixture.appUsers);
     expect(absentIgnores(twice, c.ignore), "each ignored column must be one of a row the snapshot reads").toEqual([]);
     expect(without(twice, c.ignore), "the second send changed a row").toEqual(without(once, c.ignore));
   }, 60_000);

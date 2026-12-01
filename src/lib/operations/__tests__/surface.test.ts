@@ -1,8 +1,9 @@
 /**
  * The operations plugin's GUI contribution (#133 A2-13; ADR-007 decision 9):
- * it passes the host's registration rules as the catalog stands, its two
- * views are not marked for an assistant (A3 lists the investigation view
- * later), its kind is its own, and no other plugin may use it.
+ * it passes the host's registration rules as the catalog stands, its
+ * investigation view is the one view marked for an assistant (A3-5) and the
+ * list's entry is pinned to it, its list view is not marked, its kind is its
+ * own, and no other plugin may use it.
  *
  * What the files and the compiler can check (the routes, the schemas, the
  * loaders' reads) is gui-surface.test.ts's, which boots the same contribution
@@ -10,7 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ASSISTANT_READS } from "@/lib/gui/assistant-reads";
+import { ASSISTANT_READS, type AssistantRead } from "@/lib/gui/assistant-reads";
 import {
   SurfaceContributionError,
   parseContribution,
@@ -82,17 +83,78 @@ describe("OPERATIONS_SURFACE", () => {
     expect(OPERATIONS_SURFACE.nav).toBeUndefined();
   });
 
-  it("marks neither view for an assistant, and the read list names none of them: A3 lists the investigation view", () => {
-    for (const view of OPERATIONS_SURFACE.views ?? []) {
-      expect(view.agent, view.id).toBeUndefined();
-      expect(ASSISTANT_READS.some((r) => r.kind === "view" && r.id === view.id), view.id).toBe(false);
-    }
-    // The mark would be refused anyway, for the plugin and for the list.
-    const marked = refused(OPERATIONS_SURFACE, (c) => (c.views[1].agent = "read"));
-    expect(marked).toEqual([
-      "a operations view cannot be read by an assistant",
-      '"operations.investigation" is not on the list of views an assistant may read (src/lib/gui/assistant-reads.ts)',
+  it("marks the investigation view for an assistant and nothing else, and the read list names exactly that view", () => {
+    const [list, one] = OPERATIONS_SURFACE.views!;
+    expect(list.agent).toBeUndefined();
+    expect(one.agent).toBe("read");
+    expect(ASSISTANT_READS.filter((r) => r.id.startsWith("operations.")).map((r) => [r.kind, r.id])).toEqual([
+      ["view", "operations.investigation"],
     ]);
+    // No signals, so no watcher to mark; none of the actions is a read.
+    expect(OPERATIONS_SURFACE.signals).toBeUndefined();
+  });
+
+  it("refuses the mark on the list view: the plugin is read per view, and the list view is not on the list", () => {
+    const marked = refused(OPERATIONS_SURFACE, (c) => (c.views[0].agent = "read"));
+    expect(marked).toEqual(['"operations.investigations" is not on the list of views an assistant may read (src/lib/gui/assistant-reads.ts)']);
+  });
+
+  it("refuses the investigation view's mark without its entry, and while the entry is not for a view", () => {
+    const noEntry = (reads: AssistantRead[]) => {
+      try {
+        parseContribution(OPERATIONS_SURFACE, CATALOG, reads);
+      } catch (error) {
+        if (error instanceof SurfaceContributionError) return error.issues.map((i) => i.message);
+        throw error;
+      }
+      return [];
+    };
+    const unlisted = '"operations.investigation" is not on the list of views an assistant may read (src/lib/gui/assistant-reads.ts)';
+    expect(noEntry([])).toEqual([unlisted]);
+    expect(noEntry([{ kind: "watcher", id: "operations.investigation" }])).toEqual([unlisted]);
+  });
+
+  // The plugin is read per view and the view is listed, so each of these is the
+  // check that is left to refuse the mark, and each still does.
+  it.each([
+    ["a tenant segment", (c: Draft) => {
+      c.views[1].params.id = "tenant";
+    }, "a view whose path names a tenant cannot be read by an assistant"],
+    ["a device segment", (c: Draft) => {
+      c.views[1].params.id = "device";
+    }, "a view whose path names a device cannot be read by an assistant"],
+    ["a billing period segment", (c: Draft) => {
+      c.views[1].params.id = "billingPeriod";
+    }, "a view whose path names a billingPeriod cannot be read by an assistant"],
+    ["a payment attempt segment", (c: Draft) => {
+      c.views[1].params.id = "paymentAttempt";
+    }, "a view whose path names a paymentAttempt cannot be read by an assistant"],
+    ["a key prefix", (c: Draft) => {
+      c.views[1].declares.prefixes = ["finding_"];
+    }, "a view an assistant may read declares its keys by name, not by prefix"],
+    ["signals", (c: Draft) => {
+      c.views[1].takesSignals = true;
+    }, "a view that takes signals cannot be read by an assistant"],
+  ] as const)("still refuses the investigation view's mark with %s, though it is listed", (_what, change, message) => {
+    const out = refused(OPERATIONS_SURFACE, change);
+    expect(out).toContain(message);
+    expect(out).not.toContain('"operations.investigation" is not on the list of views an assistant may read (src/lib/gui/assistant-reads.ts)');
+  });
+
+  it("still refuses the mark from configure or system navigation", () => {
+    for (const group of ["configure", "system"]) {
+      const out = refused(OPERATIONS_SURFACE, (c) => {
+        c.nav = [{ id: "operations.investigation-nav", title: "Investigation", icon: "devices", group, order: 1, view: "operations.investigation" }];
+      });
+      expect(out).toContain(`a view reached from ${group} navigation cannot be read by an assistant`);
+    }
+  });
+
+  it("still refuses the mark on every view of billing, payments and Pesapal", () => {
+    // The investigation view contributed by another plugin is refused by the plugin's reading, listed or not.
+    for (const plugin of ["billing", "payments", "pesapal"]) {
+      expect(refused(OPERATIONS_SURFACE, (c) => (c.plugin = plugin))).toContain(`a ${plugin} view cannot be read by an assistant`);
+    }
   });
 
   it("attaches the list to a microgrid as a tab, and the investigation to nothing", () => {

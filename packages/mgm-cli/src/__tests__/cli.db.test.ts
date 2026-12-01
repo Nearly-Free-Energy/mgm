@@ -16,9 +16,11 @@
  *     and pastes the code page's string (encodePastedCode);
  *   - its token store is in a temporary directory.
  * Only next/headers is stood in for (with the headers middleware passed
- * on), and the approvals route's cookie client (the person's browser
- * session). The routes go through the real release allowlist, which lists
- * them (#300).
+ * on), next/server's after() (which throws outside Next.js's request scope;
+ * here it holds the work, and approveInBrowser runs it once the approvals
+ * route has answered, as Next.js does), and the approvals route's cookie
+ * client (the person's browser session). The routes go through the real
+ * release allowlist, which lists them (#300).
  *
  * Cases: a staff member signs in, is named by whoami (with the
  * installation's contract from its manifest), refreshes without a second
@@ -74,6 +76,17 @@ let forwarded = new Headers();
 vi.mock("next/headers", () => ({
   headers: async () => forwarded,
   cookies: async () => ({ getAll: () => [], get: () => undefined, set: () => {} }),
+}));
+/**
+ * Work a route leaves for after() (the approvals route's connected-app
+ * notice, #273), run once its response is made, as Next.js runs it.
+ */
+const afterResponse = vi.hoisted(() => ({ tasks: [] as (() => unknown)[] }));
+vi.mock("next/server", async (original) => ({
+  ...(await original<object>()),
+  after: (task: () => unknown) => {
+    afterResponse.tasks.push(task);
+  },
 }));
 /** The approvals route's cookie session: the person's browser, while Connect runs. */
 let cookieClient: SupabaseClient | null = null;
@@ -190,6 +203,7 @@ async function approveInBrowser(person: Person, address: string): Promise<string
         );
       } finally {
         cookieClient = null;
+        for (const task of afterResponse.tasks.splice(0)) await task();
       }
     },
     oauth: person.browser.auth.oauth,

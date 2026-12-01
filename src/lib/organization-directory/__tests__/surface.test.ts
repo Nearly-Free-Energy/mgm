@@ -12,7 +12,7 @@ import type { ActionDef, InstallationRequest, SurfaceRequest } from "@/lib/gui/s
 import type { UserRoleRecord } from "@/lib/types/domain";
 import { ORGANIZATION_DIRECTORY_SURFACE, USER_KIND } from "../surface";
 import { prepareSaveEmailSender } from "../surface/organizations";
-import { prepareChangeRole, prepareRemoveUser, userInInstallation, userOrganization } from "../surface/users";
+import { prepareChangeRole, prepareEndUserApp, prepareRemoveUser, userInInstallation, userOrganization } from "../surface/users";
 
 const ACTIONS = ORGANIZATION_DIRECTORY_SURFACE.actions as ActionDef[];
 const action = (id: string) => ACTIONS.find((a) => a.id === id)!;
@@ -34,6 +34,7 @@ describe("the organization directory's actions", () => {
       ["org.change-role", "PATCH", "/api/users/[id]/role", USER_KIND, user, "also", "write", "ceremony", "unsafe", true, false],
       ["org.update-profile", "PATCH", "/api/users/[id]/profile", USER_KIND, user, "also", "write", "none", "safe", false, true],
       ["org.remove-user", "DELETE", "/api/users/[id]", USER_KIND, user, "also", "destructive", "typed", "safe", true, false],
+      ["org.end-user-app", "POST", "/api/users/[id]/apps/end", USER_KIND, user, "also", "destructive", "ceremony", "safe", true, false],
     ]);
   });
 
@@ -117,6 +118,15 @@ describe("prepare refusals that read nothing", () => {
       ok: false,
       status: 403,
       message: "Only super admins can change roles.",
+    });
+  });
+
+  it("refuses ending one's own app, as the function does, before reading anyone", async () => {
+    const req = reading({ user: { id: SELF }, roles: [role("super_admin", null)] });
+    expect(await prepareEndUserApp(req, { params: { id: SELF.toUpperCase() } })).toEqual({
+      ok: false,
+      status: 409,
+      message: "Revoke your own apps from Connected apps.",
     });
   });
 
@@ -220,5 +230,68 @@ describe("userInInstallation (the org.user kind's heldByInstallation)", () => {
     expect(await userInInstallation(req, OTHER)).toBe(false);
     expect(asked).toEqual([]);
     await expect(userInInstallation(request(SUPER, new Error("boom")).req, OTHER)).rejects.toThrow("boom");
+  });
+});
+
+describe("prepareEndUserApp (org.end-user-app's step)", () => {
+  const CLIENT = "44444444-4444-4444-8444-444444444444";
+  const OTHER_CLIENT = "55555555-5555-4555-8555-555555555555";
+  const app = (over: Record<string, unknown>) => ({
+    user_id: OTHER,
+    client_id: CLIENT,
+    kind: "operator",
+    label: "MGM CLI",
+    granted_at: "2026-11-30T10:00:00Z",
+    sessions: 2,
+    ...over,
+  });
+  /** A request whose client answers the two lists the step reads. */
+  function request(apps: unknown[] | Error) {
+    const supabase = {
+      rpc: async (fn: string) => {
+        if (fn === "fn_client_grants_visible") return apps instanceof Error ? { data: null, error: apps } : { data: apps, error: null };
+        if (fn === "fn_list_visible_users") {
+          return { data: [{ user_id: OTHER, email: "peer@example.test", role: "org_manager", scope_type: "org", scope_id: ORG }], error: null };
+        }
+        throw new Error(`unexpected ${fn}`);
+      },
+    };
+    return {
+      supabase,
+      user: { id: SELF },
+      roles: [role("org_manager", ORG)],
+      fmt: { text: (v: string) => ({ kind: "text", text: v }) },
+    } as unknown as SurfaceRequest;
+  }
+
+  it("names the person and the app chosen, with its sessions", async () => {
+    const out = await prepareEndUserApp(request([app({})]), { params: { id: OTHER }, body: { client_id: CLIENT.toUpperCase() } });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.model.statement).toContain("End Command line for peer@example.test.");
+    expect(out.model.facts.map((f) => f.label)).toEqual(["Email address", "Command line, MGM CLI"]);
+    expect(out.model.facts[1].value).toEqual({ kind: "text", text: "2 sessions signed in" });
+    expect(out.model.acknowledgements).toEqual([]);
+    expect(out.model.typed).toBeUndefined();
+  });
+
+  it("lists every app of the person before one is chosen", async () => {
+    const out = await prepareEndUserApp(request([app({}), app({ client_id: OTHER_CLIENT, kind: "agent", label: null, sessions: 0 })]), {
+      params: { id: OTHER },
+      body: {},
+    });
+    expect(out.ok && out.model.facts.map((f) => f.label)).toEqual(["Email address", "Command line, MGM CLI", "Assistant"]);
+  });
+
+  it("refuses alike a person with nothing connected and one the caller does not reach, and an app they do not have", async () => {
+    const none = { ok: false, status: 404, message: "This person has no connected app you can end." };
+    expect(await prepareEndUserApp(request([]), { params: { id: OTHER }, body: {} })).toEqual(none);
+    expect(await prepareEndUserApp(request([app({ user_id: SELF })]), { params: { id: OTHER }, body: {} })).toEqual(none);
+    expect(await prepareEndUserApp(request([app({})]), { params: { id: OTHER }, body: { client_id: OTHER_CLIENT } })).toEqual({
+      ok: false,
+      status: 404,
+      message: "This app is not connected to this person's account.",
+    });
+    expect(await prepareEndUserApp(request(new Error("down")), { params: { id: OTHER }, body: {} })).toMatchObject({ ok: false, status: 503 });
   });
 });

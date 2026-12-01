@@ -16,15 +16,19 @@ import "server-only";
  * disables both actions then. Both are read only, from the database, and
  * show what is stored: no metering source is asked to load them.
  *
- * Neither view is marked `agent: "read"`: no model reads an investigation
- * until the pull request that lists the investigation view in
- * src/lib/gui/assistant-reads.ts does (A3, ADR-007 decision 9), which pins
- * the keys written out in ./surface/investigation-model.ts and the ext's
- * schema id and key paths (./surface/investigation-ext.ts), and decides
- * whether the view keeps the unreadable-record and unreadable-result lines.
- * The investigation view's ext carries the stored records' items as rows
- * (A3-4) so that mark has something to cite; no renderer reads it, so the
- * page is the sections it always was.
+ * The investigation view is marked `agent: "read"` (A3-5, ADR-007 decision
+ * 9) and is the one operations view that is: it is listed in
+ * src/lib/gui/assistant-reads.ts, whose entry pins the keys written out in
+ * ./surface/investigation-model.ts and the ext's schema id and key paths
+ * (./surface/investigation-ext.ts) and keeps the unreadable-record and
+ * unreadable-result lines. The list view is not marked and not listed, and
+ * stays out of an assistant's reach. Reading is in the operator's own
+ * session only: the entry sets no `agentClient`. The view's ext carries the
+ * stored records' items as rows (A3-4) so that a citation has a value to
+ * read; no renderer reads it, so the page is the sections it always was.
+ * What these files emit reaches a model, so they are code-owned
+ * (.github/CODEOWNERS): this file, ./surface/investigation.ts, the model,
+ * ext, rows and names files, ./surface/refusals.ts and ../copy.ts.
  *
  * The list is attached to the microgrid as a tab. A plugin that is off is
  * left out of an entity's tabs, and this one is off for every organization
@@ -96,8 +100,10 @@ export const OPERATIONS_SURFACE: Contribution = {
       params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
       entity: "operationId",
       cost: "db",
+      // Readable by an assistant, as listed in src/lib/gui/assistant-reads.ts (#133 A3-5).
+      agent: "read",
       declares: { keys: INVESTIGATION_KEYS },
-      // The stored records' items as rows (./surface/investigation-ext.ts): what a later
+      // The stored records' items as rows (./surface/investigation-ext.ts): what the
       // assistant entry pins with the keys. No renderer reads it yet.
       ext: { schema: INVESTIGATION_EXT_SCHEMA, zod: InvestigationExt },
       examples: INVESTIGATION_EXAMPLES,

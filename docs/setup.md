@@ -225,7 +225,7 @@ browser bundle or the image. The decision is recorded in
 | `MGM_PUBLIC_SUPABASE_COOKIE_NAME` | when `SUPABASE_INTERNAL_URL` is on another host | yes | Fixed auth cookie name, so server, middleware and browser find the same session. Without it, Supabase derives the cookie name from the URL each side uses; MGM refuses to start a request when the internal and public hosts differ and this is unset |
 | `SUPABASE_INTERNAL_URL` | no | no | Server-only Supabase URL override, e.g. `http://kong:8000` inside a container network |
 | `MGM_APP_URL` | for sign-in and payments | no | Public origin of this installation (`https://mgm.example.org`, no path). Must be `https`, except for `localhost`, `127.0.0.1` and `[::1]`. Builds sign-in links (`/auth/confirm`), payment links, the provider return URL `/payment/callback`, and the notification URL `/api/payments/ipn` registered with the payment provider |
-| `MGM_SMTP_URL` | for sign-in by email | no | The deployment's own mail server (RFC #186): the only sender of sign-in links, and the fallback for organizations' notices. `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS required); percent-encode `@`, `/` and `:` in the user or password. Plaintext `smtp://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, for the local mail catcher: `smtp://127.0.0.1:54325`, then read the mail at http://127.0.0.1:54324; or for a container-network name with no dot when `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL=1`. Errors name the variable, never its value. Without it the "Email me a sign-in link" button sends nothing and the server logs why |
+| `MGM_SMTP_URL` | for sign-in by email | no | The deployment's own mail server (RFC #186): the only sender of sign-in links and of the notice that an app was connected (ADR-008 decision 3), and the fallback for organizations' notices. `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS required); percent-encode `@`, `/` and `:` in the user or password. Plaintext `smtp://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, for the local mail catcher: `smtp://127.0.0.1:54325`, then read the mail at http://127.0.0.1:54324; or for a container-network name with no dot when `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL=1`. Errors name the variable, never its value. Without it the "Email me a sign-in link" button sends nothing and the server logs why |
 | `MGM_MAIL_FROM` | with `MGM_SMTP_URL` | no | The From of the deployment's emails: `MGM <no-reply@example.org>` or a bare address |
 | `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL` | no | no | `1` allows `MGM_SMTP_URL` to be plaintext `smtp://` to a name with no dot, such as docker compose's `smtp://mailpit:1025`. Set it only where that name is a mail catcher in the same container network, never in production: sign-in links are credentials, and a dotless name may resolve to another machine |
 | `MGM_GUI` | no | no | Which compiled-in interface (`src/gui/meta.ts`) serves this installation's pages. Unset or blank means `gridtop`, the default. The interface pages read it and link that interface's stylesheet; payment and sign-in pages do not |
@@ -370,6 +370,14 @@ else. A new client sign-in counts only after MGM's own consent page has
 recorded the person's approval (`public.mgm_client_approvals`, written by
 MGM's server); the hook uses that record up, and a refresh needs none. A
 browser sign-in has no client and is unchanged.
+
+**Mail.** Each approval the consent page records emails the person which
+app was approved and when, and links to `/oauth/apps` to revoke it
+(ADR-008 decision 3). It goes only through the deployment's sender
+(`MGM_SMTP_URL` and `MGM_MAIL_FROM`, under "Runtime configuration"), never an organization's.
+Without them the approval and the sign-in still work, and the server logs
+`auth.connected_app_notice` with the outcome `not_sent_not_configured`.
+Locally the notice lands in the mail catcher (http://127.0.0.1:54324).
 
 **Supabase Auth v2.198.0 or later only** (ADR-008 decision 1). Older versions
 accept a client's token on Supabase Auth's own account endpoints. Check
@@ -597,11 +605,17 @@ at all leaves the agent client out of the table.
 Only a revoke ends a client's sessions (ADR-008 decision 4): a person who
 revokes the app ends its sessions for them, and MGM's routes refuse its
 token on the next request, since middleware asks Supabase Auth about every
-bearer token. A person will revoke from MGM's Connected apps page, which
-has not shipped yet. Until it does, MGM offers no page that ends one
-client's sessions (Supabase Auth's own `DELETE /user/oauth/grants`, called
-with the person's browser session, still does); to stop every client at
-MGM's routes, turn client tokens off.
+bearer token. Staff revoke from Settings → Connected apps
+(`/settings/connected-apps`), which lists each app they have approved by
+its kind ("Command line", "Assistant") and its `mgm_clients` label, with
+the sessions of it not yet ended. Revoke there calls
+`DELETE /api/auth/connected-apps/<client id>`, which takes only the
+person's browser session from MGM's own pages and asks Supabase Auth's
+`DELETE /user/oauth/grants` with it. Everyone, tenants included, has the
+same list and Revoke at `/oauth/apps`, which the tenant app's Connected
+apps view (`/my/apps`) links to. The access token the app already
+holds keeps working at the database API until it expires. To stop every
+client at MGM's routes at once, turn client tokens off.
 
 **Turning client tokens off** (ADR-008 decision 9). Set
 `MGM_CLIENT_TOKENS=off` on the server and redeploy or restart it (on
@@ -959,7 +973,11 @@ The tenant lands on their home, `/my`, and the smoke opens a past month and
 one of its days, checks that
 neither scrolls sideways and that every link and button in `main` is at
 least 44 × 44 px, and follows the links from the month to a day, to the
-day before and back up to the month.
+day before and back up to the month. It then approves a client of its own
+as the tenant through the consent page (the one write it allows there),
+opens their Connected apps view, `/my/apps` (#273), and follows the app's
+row to `/oauth/apps`, checking both pages the same way and that Revoke is
+at least 44 px; it never presses Revoke.
 
 `e2e/oauth.spec.ts` signs a client in through the consent and code pages
 (#271), once as the organization manager and once as the tenant: it

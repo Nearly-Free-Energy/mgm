@@ -133,11 +133,14 @@ function accessList(count: number) {
 }
 
 let accessAnswer: () => Promise<{ data: unknown; error: unknown }>;
+/** fn_client_grants_of_tenant's answer (#273). */
+let appsAnswer: { data: unknown; error: unknown };
 let tenantAppAnswer: { data: boolean | null; error: { message: string } | null };
 
 /** The RPCs the page makes, by name. */
 function rpcByName(fn: string) {
   if (fn === "fn_tenant_access_list") return accessAnswer();
+  if (fn === "fn_client_grants_of_tenant") return Promise.resolve(appsAnswer);
   if (fn === "mgm_plugin_enabled_for_org") return Promise.resolve(tenantAppAnswer);
   throw new Error(`Unexpected RPC: ${fn}`);
 }
@@ -194,6 +197,7 @@ describe("TenantDetailPage", () => {
     vi.clearAllMocks();
     vi.stubEnv("MGM_APP_URL", "https://mgm.example.test");
     accessAnswer = () => accessList(0);
+    appsAnswer = { data: [], error: null };
     tenantAppAnswer = { data: true, error: null };
     mockRpc.mockImplementation(rpcByName);
   });
@@ -491,6 +495,7 @@ describe("TenantDetailPage", () => {
         entries: [
           { accessId: "access-0", email: "person-0@example.org", createdAt: "2026-11-18T00:00:00Z" },
         ],
+        appsByAccess: {},
         suggestedEmail: "aisha.m@example.org",
         canManage: true,
         tenantAppOn: true,
@@ -501,6 +506,35 @@ describe("TenantDetailPage", () => {
         _org_id: "org-1",
         _plugin_name: "tenant-app",
       });
+    });
+
+    it("passes each tenant's connected apps the caller may end, by access row (#273)", async () => {
+      withMicrogrid();
+      accessAnswer = () => accessList(1);
+      appsAnswer = {
+        data: [
+          { access_id: "access-0", client_id: "c-1", kind: "operator", label: "MGM CLI", granted_at: "2026-11-30T00:00:00Z", sessions: 1 },
+        ],
+        error: null,
+      };
+      const html = await render();
+
+      expect(mockRpc).toHaveBeenCalledWith("fn_client_grants_of_tenant", { _tenant_id: "hh-1" });
+      expect(sectionProps.mock.calls[0][0].appsByAccess).toEqual({
+        "access-0": [
+          { accessId: "access-0", clientId: "c-1", kind: "operator", label: "MGM CLI", grantedAt: "2026-11-30T00:00:00Z", sessions: 1 },
+        ],
+      });
+      expect(html).toContain("End Command line for person-0@example.org");
+    });
+
+    it("shows no apps, and still the access list, when the apps cannot be read", async () => {
+      withMicrogrid();
+      accessAnswer = () => accessList(1);
+      appsAnswer = { data: null, error: { code: "42501", message: "denied" } };
+      await render();
+      expect(sectionProps.mock.calls[0][0].appsByAccess).toEqual({});
+      expect(sectionProps.mock.calls[0][0].entries).toHaveLength(1);
     });
 
     it("passes null, never an empty list, when the list cannot be read", async () => {

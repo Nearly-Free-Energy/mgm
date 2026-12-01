@@ -51,6 +51,8 @@ import {
   CreateOrganizationBody,
   DELETE_ORGANIZATION_BODY_VERSION,
   DeleteOrganizationBody,
+  END_USER_APP_BODY_VERSION,
+  EndUserAppBody,
   INVITE_USER_BODY_VERSION,
   InviteUserBody,
   REMOVE_EMAIL_SENDER_BODY_VERSION,
@@ -76,6 +78,7 @@ import {
 } from "./surface/organizations";
 import {
   prepareChangeRole,
+  prepareEndUserApp,
   prepareInviteUser,
   prepareRemoveUser,
   prepareResendInvite,
@@ -328,6 +331,31 @@ const ACTIONS: ActionDef[] = [
     prepare: prepareRemoveUser,
     ...SHARED,
   },
+  // A ceremony (#273): the person and the app, with nothing to tick or type.
+  // Destructive: MGM refuses the app at once and it can no longer refresh (a
+  // token it holds works at the database API until it expires, ADR-008
+  // decisions 4 and 6), and it cannot sign in as them again until they approve it again. Who may end whose is
+  // fn_client_app_end_for_user's alone, the rule the Users page lists apps
+  // by; the caller's own id is refused, as a person revokes their own apps
+  // from Connected apps. A second send ends nothing: no session and no
+  // unrevoked consent is left, so it answers 200 with 0 and false.
+  {
+    id: "org.end-user-app",
+    title: "End app",
+    target: USER_KIND,
+    input: EndUserAppBody,
+    inputVersion: END_USER_APP_BODY_VERSION,
+    method: "POST",
+    path: "/api/users/[id]/apps/end",
+    bind: { path: { id: USER_KIND } },
+    installation: "also",
+    risk: "destructive",
+    confirm: "ceremony",
+    repeat: "safe",
+    prepare: prepareEndUserApp,
+    prepareWithValues: true,
+    ...SHARED,
+  },
 ];
 
 export const ORGANIZATION_DIRECTORY_SURFACE: Contribution = {
@@ -337,6 +365,7 @@ export const ORGANIZATION_DIRECTORY_SURFACE: Contribution = {
     { id: "org.plugins", title: "Plugins", icon: "plugins", group: "system", order: 10, href: "/settings/plugins", needs: [], legacy: true },
     { id: "org.users", title: "Users", icon: "users", group: "system", order: 20, href: "/settings/users", needs: [], legacy: true },
     { id: "org.profile", title: "Profile", icon: "profile", group: "system", order: 30, href: "/settings/profile", needs: [], legacy: true },
+    { id: "org.connected-apps", title: "Connected apps", icon: "share", group: "system", order: 35, href: "/settings/connected-apps", needs: [], legacy: true },
     {
       id: "org.organizations",
       title: "Organizations",

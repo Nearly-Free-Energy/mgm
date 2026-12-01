@@ -9,6 +9,8 @@ import { DialogFooter, DialogOverlay, DialogPanel } from "@/components/ui/dialog
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { LocalDate } from "@/components/format/local-date";
+import { EndAppList } from "@/components/connected-apps/EndAppList";
+import type { ConnectedApp } from "@/lib/auth/connected-apps";
 import { cn } from "@/lib/utils";
 
 /** One person who can sign in to this unit's tenant pages (fn_tenant_access_list). */
@@ -22,6 +24,11 @@ export interface TenantAccessSectionProps {
   tenantId: string;
   /** null: the list could not be read. Never shown as "nobody has access". */
   entries: TenantAccessEntry[] | null;
+  /**
+   * The connected apps of each entry the caller may end, by access id
+   * (fn_client_grants_of_tenant, #273); an entry with none shows none.
+   */
+  appsByAccess?: Record<string, ConnectedApp[]>;
   /** The tenant record's email, offered in the dialog. Nothing is granted from it. */
   suggestedEmail: string | null;
   canManage: boolean;
@@ -52,13 +59,16 @@ const FOCUS_TARGET = "rounded-sm focus-visible:outline-none focus-visible:ring-2
  * this unit's tenant pages, Give access and Remove. Give access posts the
  * address to POST /api/tenants/[id]/access, which finds or creates the
  * account and sends the notice; Remove calls
- * DELETE /api/tenants/[id]/access/[accessId]. The empty state owns the
+ * DELETE /api/tenants/[id]/access/[accessId]. Under each address, its
+ * connected apps the caller may end, each with End app (<EndAppList>,
+ * POST /api/tenants/[id]/access/[accessId]/apps/end, #273). The empty state owns the
  * Give access button while nobody has access, the list's header once
  * someone has (design rule 6).
  */
 export function TenantAccessSection({
   tenantId,
   entries,
+  appsByAccess,
   suggestedEmail,
   canManage,
   tenantAppOn,
@@ -194,7 +204,7 @@ export function TenantAccessSection({
               {entries.map((entry) => (
                 <li
                   key={entry.accessId}
-                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0">
                     <p className="break-all text-body text-foreground">{entry.email}</p>
@@ -215,6 +225,16 @@ export function TenantAccessSection({
                     >
                       Remove
                     </button>
+                  )}
+                  {canManage && (appsByAccess?.[entry.accessId]?.length ?? 0) > 0 && (
+                    <div className="border-t border-border pt-2 sm:basis-full">
+                      <p className="mb-2 text-caption font-medium text-muted-foreground">Connected apps</p>
+                      <EndAppList
+                        apps={appsByAccess![entry.accessId]}
+                        person={entry.email}
+                        endPath={`/api/tenants/${tenantId}/access/${entry.accessId}/apps/end`}
+                      />
+                    </div>
                   )}
                 </li>
               ))}
