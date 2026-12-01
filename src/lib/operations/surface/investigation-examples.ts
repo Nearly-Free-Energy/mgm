@@ -84,7 +84,7 @@ export const INVESTIGATION_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
       resultSize: 300,
       ...ended,
     }),
-    evidence: [record(9)],
+    evidence: [record(9, { zone: "fallback" })],
     fmt,
   }),
 ];

@@ -13,8 +13,9 @@ import type { ActionLink } from "@/lib/gui/surface";
 import { OPERATIONS_DISABLED_MESSAGE } from "../errors";
 import type { SiteDayResult } from "../site-day-result";
 import type { Investigation } from "../types";
+import { exampleReadSnapshot, exampleRefusedSnapshot } from "./evidence-examples";
 import { CANCEL_INVESTIGATION_ACTION, CONTINUE_INVESTIGATION_ACTION, START_INVESTIGATION_ACTION } from "./names";
-import type { EvidenceShown } from "./investigation-model";
+import { evidenceShown, type EvidenceShown } from "./investigation-model";
 
 export const EXAMPLE_ORG = "00000000-0000-4000-8000-0000000000a0";
 export const EXAMPLE_MICROGRID = { id: "00000000-0000-4000-8000-0000000000a1", name: "Example site" };
@@ -42,15 +43,30 @@ export const investigation = (n: number, over: Partial<Investigation> = {}): Inv
   ...over,
 });
 
-export const record = (n: number, over: Partial<EvidenceShown> = {}): EvidenceShown => ({
-  id: ev(n),
-  outcome: "read",
-  size: 41_286,
-  capturedAt: "2026-11-21T08:30:04Z",
-  readable: true,
-  refusal: null,
-  ...over,
-});
+/**
+ * A stored record as the view shows it, built the way the loader builds one
+ * (evidenceShown): a read shaped like the evidence document's example, a
+ * refused read for `refusal`, or, with `readable: false`, content that does
+ * not parse.
+ */
+export const record = (
+  n: number,
+  over: { outcome?: EvidenceShown["outcome"]; size?: number; readable?: boolean; refusal?: string; zone?: "microgrid" | "fallback" } = {}
+): EvidenceShown =>
+  evidenceShown({
+    id: ev(n),
+    attemptKey: "00000000-0000-4000-8000-0000000000aa",
+    schemaName: "site-day-evidence/1",
+    outcome: over.outcome ?? "read",
+    size: over.size ?? 41_286,
+    capturedAt: "2026-11-21T08:30:04Z",
+    snapshot:
+      over.readable === false
+        ? null
+        : over.refusal !== undefined
+          ? exampleRefusedSnapshot(over.refusal)
+          : exampleReadSnapshot(over.zone === "fallback" ? { tz: "UTC", zone: "fallback" } : {}),
+  });
 
 /** A result shaped like docs/investigation-evidence.md § 5's first example: findings, causes and what limits the answer. */
 export const ESCALATION_RESULT = (evidenceId: string): SiteDayResult => ({
