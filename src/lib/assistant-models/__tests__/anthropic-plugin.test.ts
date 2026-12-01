@@ -141,19 +141,4 @@ describe("the assistant plugin", () => {
     expect(isEnabledByDefault(ASSISTANT_PLUGIN)).toBe(false);
     expect(MGM_BUNDLED_PLUGINS).toContain(ASSISTANT_PLUGIN);
   });
-
-  it("states in Settings what leaves and to whom", () => {
-    const copy = ASSISTANT_PLUGIN.description;
-    for (const text of [
-      "Anthropic (api.anthropic.com)",
-      "readings",
-      "ids of this organization, community, microgrid, edges and devices",
-      "never sends tenant names, ids or contact details, device names, payment data, the EMS address or user name",
-      "Anthropic's own terms",
-      "never what was sent or answered",
-      "Off until an organization manager turns it on",
-    ]) {
-      expect(copy).toContain(text);
-    }
-  });
 });

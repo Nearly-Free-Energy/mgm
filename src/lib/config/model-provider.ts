@@ -22,7 +22,7 @@ import type { RuntimeEnv } from "./public-runtime-config";
  * it there, since a refusal here is silent until the start-up log is read.
  */
 export const MODEL_CREDENTIAL_VARIABLE = "MGM_ANTHROPIC_API_KEY";
-/** The host the key is sent to, named in the start-up log and the Settings copy (ADR-009 decision 5). */
+/** The host the key is sent to, named in the start-up log, and in the Settings copy once ADR-009 decision 5's consent is settled. */
 export const ANTHROPIC_HOST = "api.anthropic.com";
 
 const USABLE = /^[\x21-\x7e]{1,512}$/;

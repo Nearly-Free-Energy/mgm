@@ -727,17 +727,17 @@ part of MGM works unchanged.
    turn the assistant on will send data to (`api.anthropic.com`), or that the
    value is not usable. Neither line holds the key.
 
-Setting the key does not send anything. The assistant plugin is off for every
-organization until its manager turns it on in Settings, then Plugins, whose
-description says what leaves and to whom (ADR-009 decision 5): each model call
-carries MGM's fixed instructions, the investigation's readings and values
-calculated from them, device types, dates, the time zone and the ids of the
-organization, community, microgrid, edges and devices, to Anthropic at
-`api.anthropic.com`. It never carries tenant names, ids or contact details,
-device names, payment data, the EMS address or user name, staff ids, free text
-typed by a person or any credential. MGM stores a closed record of each run and
-never what was sent or answered. How long Anthropic keeps a call is Anthropic's
-own terms, which the installation accepts by setting the key.
+Setting the key does not send anything, and no call is made yet: the harness
+that would make one (A3-12) is not built, and a model port made from the
+provider refuses every step. What an organization consents to before MGM's own
+assistant sends its data to Anthropic is still open (ADR-009 decision 5: a
+consent of the harness's own, or one assistant plugin switch for both). The
+plugin's Settings copy keeps describing only the person's own assistant until
+that is settled, and the change that settles it also changes that copy, states
+what leaves (ADR-009 decision 5 lists it) and says what organizations that
+already have the plugin on are told. Until then, setting the key must not be
+read as any organization's consent. How long Anthropic keeps a call is
+Anthropic's own terms, which the installation accepts by setting the key.
 
 The provider is a platform plugin (`src/lib/assistant-models/anthropic-plugin.ts`)
 that registers into the runtime's `modelProviders` registry only while the key
