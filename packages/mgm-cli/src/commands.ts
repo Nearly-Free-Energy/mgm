@@ -8,9 +8,9 @@ import { decodePastedCode } from "../../../src/lib/auth/pasted-code.ts";
 import { canonicalOrigin, clientFor, fetchDiscovery, installationOrigin } from "./discovery.ts";
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { type Fetch, readRefusal, send } from "./http.ts";
-import { CLI_CONTRACT, type Identity, appName, authUser, contractNote, whoIs } from "./identity.ts";
+import { CLI_CONTRACT, type Identity, appName, contractNote, whoIs } from "./identity.ts";
 import { TokenRefused, authorizeAddress, challengeFor, claimsOf, exchangeCode, newState, newVerifier, refreshTokens } from "./oauth.ts";
-import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, checkTokenFile, freshTokenFile, refreshedUnderLock } from "./session.ts";
+import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, checkTokenFile, freshTokenFile } from "./session.ts";
 import { type ClientKind, type Store, type TokenFile, assertSupportedPlatform, tokenFilePath } from "./store.ts";
 import type { Input, Output } from "./act/terminal.ts";
 
@@ -283,23 +283,7 @@ async function endReplaced(deps: Deps, old: TokenFile, installation: string): Pr
     deps.note(kept);
     return;
   }
-  let current = old;
-  try {
-    if (old.expires_at - deps.now() <= REFRESH_MARGIN_MS) {
-      const tokens = await refreshTokens(
-        deps.fetch,
-        { tokenUrl: old.token_url, anonKey: old.anon_key, clientId: old.client_id },
-        old.refresh_token,
-        deps.now,
-      );
-      current = { ...old, access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_at: tokens.expiresAt };
-    }
-  } catch (error) {
-    if (error instanceof TokenRefused) return; // It had ended already.
-    deps.note(kept);
-    return;
-  }
-  const outcome = await endSession(deps, current).catch((error: unknown) => ({ session: "not_confirmed" as const, why: messageOf(error) }));
+  const outcome = await endSession(deps, old).catch((error: unknown): Ending => ({ session: "not_confirmed", why: messageOf(error) }));
   if (outcome.session === "ended") deps.note(`${whose} earlier sign-in to ${installation} is ended.`);
   else if (outcome.session === "not_confirmed") deps.note(kept);
 }
@@ -349,10 +333,10 @@ export type LoggedOut = {
   installation: string;
   token_file: string;
   /**
-   * `ended`: MGM ended the session. `already_ended`: it had ended before
-   * (the refresh was refused, or MGM and Supabase Auth both refused the
-   * token). `not_confirmed`: the session may still be live until it is
-   * revoked or expires. `not_signed_in`: there was no file. `left_live`
+   * `ended`: MGM ended the session. `already_ended`: it had ended before:
+   * MGM refused the token (401) and Supabase Auth's token endpoint refused
+   * its refresh token outright (endSession). `not_confirmed`: the session
+   * may still be live until it is revoked or expires. `not_signed_in`: there was no file. `left_live`
    * (`--agent` only): the bridge's file was deleted and nothing was sent,
    * since MGM's logout route does not take an agent client's token.
    */
@@ -369,14 +353,27 @@ const AGENT_REVOKE_ADVICE =
 
 type Ending = { session: "ended" | "already_ended" } | { session: "not_confirmed"; why: string };
 
-/**
- * Asks MGM to end the session of `file`'s token (POST /api/auth/logout),
- * sending the token only to the installation the file belongs to. A 401
- * from MGM is not taken as the session having ended until Supabase Auth
- * refuses the same token too (authUser): MGM also answers 401 while it
- * cannot reach Auth.
- */
-async function endSession(deps: Deps, file: TokenFile): Promise<Ending> {
+/** What the token endpoint said of a refresh token: a new token, a definite refusal, or nothing definite. */
+type Refreshed = { file: TokenFile } | { refused: string } | { unclear: string };
+
+async function refreshOnce(deps: Deps, file: TokenFile): Promise<Refreshed> {
+  try {
+    const tokens = await refreshTokens(
+      deps.fetch,
+      { tokenUrl: file.token_url, anonKey: file.anon_key, clientId: file.client_id },
+      file.refresh_token,
+      deps.now,
+    );
+    return { file: { ...file, access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_at: tokens.expiresAt } };
+  } catch (error) {
+    if (error instanceof TokenRefused) return { refused: error.message };
+    if (error instanceof Unreachable || error instanceof CliError) return { unclear: error.message };
+    throw error;
+  }
+}
+
+/** MGM's answer to POST /api/auth/logout with `file`'s token: 204, 401, or anything else (with why). */
+async function askLogout(deps: Deps, file: TokenFile): Promise<{ answer: "ended" | "refused" } | { answer: "other"; why: string }> {
   let res: Response;
   try {
     res = await send(deps.fetch, `${file.installation}/api/auth/logout`, {
@@ -384,37 +381,81 @@ async function endSession(deps: Deps, file: TokenFile): Promise<Ending> {
       headers: { authorization: `Bearer ${file.access_token}`, accept: "application/json" },
     });
   } catch (error) {
-    if (error instanceof Unreachable) return { session: "not_confirmed", why: `MGM could not end the session (${error.message}).` };
+    if (error instanceof Unreachable) return { answer: "other", why: `MGM could not end the session (${error.message}).` };
     throw error;
   }
-  if (res.status === 204) return { session: "ended" };
+  if (res.status === 204) return { answer: "ended" };
   const refusal = await readRefusal(res);
-  if (res.status === 401) {
-    try {
-      if ((await authUser(deps.fetch, file)) === null) return { session: "already_ended" };
-      return { session: "not_confirmed", why: "MGM did not accept the token, but Supabase Auth still does, so the session was not ended." };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        return { session: "not_confirmed", why: `MGM did not accept the token, and Supabase Auth could not be asked whether the session had ended (${error.message}).` };
-      }
-      throw error;
-    }
-  }
-  return { session: "not_confirmed", why: `MGM did not end the session (${res.status}${refusal.error ? `: ${refusal.error}` : ""}).` };
+  if (res.status === 401) return { answer: "refused" };
+  return { answer: "other", why: `MGM did not end the session (${res.status}${refusal.error ? `: ${refusal.error}` : ""}).` };
 }
 
 /**
- * `mgm logout`: under the token file's lock, refreshes the token if it is
- * about to expire, asks MGM to end this session (endSession), and deletes
- * the file. The file is deleted whatever MGM answers; unless the session is
- * known to have ended, it says to revoke the app from Connected apps.
+ * Ends the session of `stored`'s token, whose tokens are in no file any
+ * more (logout deleted it, or login replaced it under the file's lock), so
+ * no other command can refresh with them and this may refresh with no lock.
+ * The token is sent only to the installation and Supabase Auth the file
+ * names (checked when it was read, Store.readToken).
+ *
+ * 1. A token with less than a minute left is refreshed first.
+ * 2. MGM is asked to end the session (POST /api/auth/logout): 204 is
+ *    `ended`.
+ * 3. A 401 from MGM is `already_ended` only when Supabase Auth confirms it:
+ *    its token endpoint refuses the refresh token outright (TokenRefused).
+ *    MGM answers 401 for a token Auth refuses, but its route's own getUser()
+ *    can also turn an Auth outage into a 401 (middleware answers 503
+ *    auth_unavailable for one, src/lib/runtime/bearer.ts; if it stops, this
+ *    still holds). So when the token was not refreshed in step 1, it is
+ *    refreshed now: a refusal is `already_ended`, and a new token is sent to
+ *    MGM once more.
+ * 4. Anything else is `not_confirmed`: MGM unreachable or refusing in
+ *    another way, Auth accepting the token MGM refused, or the token
+ *    endpoint answering anything but 200 or a definite refusal.
+ */
+async function endSession(deps: Deps, stored: TokenFile): Promise<Ending> {
+  let file = stored;
+  let auth: Refreshed | null = null;
+  if (file.expires_at - deps.now() <= REFRESH_MARGIN_MS) {
+    auth = await refreshOnce(deps, file);
+    if ("file" in auth) file = auth.file;
+  }
+  let mgm = await askLogout(deps, file);
+  if (mgm.answer === "refused" && auth === null) {
+    auth = await refreshOnce(deps, file);
+    if ("file" in auth) {
+      file = auth.file;
+      mgm = await askLogout(deps, file);
+    }
+  }
+  if (mgm.answer === "ended") return { session: "ended" };
+  if (mgm.answer === "other") return { session: "not_confirmed", why: mgm.why };
+  if (auth !== null && "refused" in auth) return { session: "already_ended" };
+  if (auth !== null && "file" in auth) {
+    return { session: "not_confirmed", why: "MGM did not accept the token, but Supabase Auth still accepts its refresh token, so the session was not ended." };
+  }
+  return {
+    session: "not_confirmed",
+    why: `MGM did not accept the token, and Supabase Auth gave no definite answer about its session${auth !== null && "unclear" in auth ? ` (${auth.unclear})` : ""}.`,
+  };
+}
+
+/**
+ * `mgm logout`: under the token file's lock, reads the file and deletes it,
+ * sending nothing; then, with the lock released, ends the session of the
+ * token it read (endSession). The lock is held for those file operations
+ * only, never across a request, and once the file is gone no other command
+ * can refresh with its tokens. The file is deleted whatever MGM answers;
+ * the session counts as already ended only when MGM and Supabase Auth both
+ * say so, and unless it is known to have ended, logout says to revoke the
+ * app from Connected apps.
  *
  * With `--agent` it deletes the assistant bridge's file (agent.json) under
  * its lock and sends nothing: MGM's logout route refuses an agent client
  * (AGENT_ROUTES in src/lib/runtime/agent-routes.ts), so it says to revoke
  * the bridge from Connected apps instead. If the route comes to take agent
  * clients, end the bridge's session there too. Either way a file holding
- * the other kind's token is refused before anything is sent.
+ * the other kind's token, or naming another installation, is refused
+ * before anything is sent (checkTokenFile).
  */
 export async function logout(deps: Deps, o: { url?: string; kind?: ClientKind }): Promise<LoggedOut> {
   assertSupportedPlatform(deps.platform);
@@ -428,33 +469,24 @@ export async function logout(deps: Deps, o: { url?: string; kind?: ClientKind })
   });
 
   if (!(await deps.store.readToken(path))) return answer("not_signed_in");
-  return deps.store.withLock(
+  const stored = await deps.store.withLock(
     path,
     async () => {
-      const stored = await deps.store.readToken(path);
-      if (!stored) return answer("not_signed_in");
-      checkTokenFile(stored, path, installation, kind);
-      if (kind === "agent") {
-        await deps.store.remove(path);
-        return answer("left_live", AGENT_REVOKE_ADVICE);
-      }
-      try {
-        let file: TokenFile;
-        try {
-          file = await refreshedUnderLock(deps, path, stored);
-        } catch (error) {
-          if (error instanceof SignedOut) return answer("already_ended");
-          if (error instanceof Unreachable) return answer("not_confirmed", `mgm could not reach the sign-in server (${error.message}). ${REVOKE_ADVICE}`);
-          throw error;
-        }
-        const ending = await endSession(deps, file);
-        return ending.session === "not_confirmed" ? answer("not_confirmed", `${ending.why} ${REVOKE_ADVICE}`) : answer(ending.session);
-      } catch (error) {
-        throw new CliError("logout_failed", `${messageOf(error)} The token file was deleted. ${REVOKE_ADVICE}`);
-      } finally {
-        await deps.store.remove(path);
-      }
+      const current = await deps.store.readToken(path);
+      if (!current) return null;
+      checkTokenFile(current, path, installation, kind);
+      await deps.store.remove(path);
+      return current;
     },
     deps.lock,
   );
+  if (!stored) return answer("not_signed_in");
+  if (kind === "agent") return answer("left_live", AGENT_REVOKE_ADVICE);
+  let ending: Ending;
+  try {
+    ending = await endSession(deps, stored);
+  } catch (error) {
+    throw new CliError("logout_failed", `${messageOf(error)} The token file was deleted. ${REVOKE_ADVICE}`);
+  }
+  return ending.session === "not_confirmed" ? answer("not_confirmed", `${ending.why} ${REVOKE_ADVICE}`) : answer(ending.session);
 }

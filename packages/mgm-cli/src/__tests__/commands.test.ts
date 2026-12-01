@@ -192,6 +192,17 @@ describe("mgm login", () => {
     expect((await store.readToken(tokenPath()))?.refresh_token).toBe("refresh-2");
   });
 
+  it("says the replaced session may still be live when the token endpoint gives no definite answer", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const stored = (await store.readToken(tokenPath()))!;
+    await store.writeToken(tokenPath(), { ...stored, expires_at: Date.now() });
+    site.state.refreshAnswer = () => json({ code: 404, error_code: "feature_disabled", msg: "OAuth server is disabled" }, 404);
+    site.state.logoutStatus = 401;
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    expect(notes.join("\n")).toMatch(/earlier sign-in .* was replaced and may still be live[\s\S]*Connected apps/);
+  });
+
   it("says when the installation's release does not offer it", async () => {
     const result = await mgm(["login", "--url", "https://other.example.org"], {
       ...depsFor(site, store),
@@ -316,31 +327,96 @@ describe("mgm logout", () => {
     expect(await store.readToken(tokenPath())).toBeNull();
   });
 
-  it("treats a session MGM and Supabase Auth both refuse, or a refresh refused, as already ended", async () => {
+  it("counts a session as already ended only when MGM refuses the token and Supabase Auth refuses its refresh", async () => {
     site.state.logoutStatus = 401;
-    site.state.authRefusesToken = true;
-    expect(await logout(depsFor(site, store), {})).toMatchObject({ session: "already_ended", advice: null });
-    expect(site.state.userCalls).toBe(1);
+    site.state.refuseRefresh = true;
+    const result = await mgm(["logout"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toBe(`Signed out of ${ORIGIN}: the session had already ended. The token file is deleted.\n`);
+    expect(site.state.refreshCalls).toBe(1);
+    expect(site.state.userCalls).toBe(0);
     expect(await store.readToken(tokenPath())).toBeNull();
-    site.state.authRefusesToken = false;
 
+    // An expired token whose refresh is refused is still taken to MGM, which must refuse it too.
+    site.state.refuseRefresh = false;
     await login(depsFor(site, store), { url: ORIGIN });
     site.state.refuseRefresh = true;
-    expect(await logout(depsFor(site, store, { now: () => Date.now() + 7_200_000 }), {})).toMatchObject({ session: "already_ended" });
+    expect(await logout(depsFor(site, store, { now: () => Date.now() + 7_200_000 }), {})).toMatchObject({ session: "already_ended", advice: null });
+    expect(site.state.logoutCalls).toHaveLength(2);
+
+    // MGM not answering is no confirmation, whatever Auth says.
+    site.state.refuseRefresh = false;
+    await login(depsFor(site, store), { url: ORIGIN });
+    site.state.refuseRefresh = true;
+    site.state.mgmDown = true;
+    expect(await logout(depsFor(site, store, { now: () => Date.now() + 7_200_000 }), {})).toMatchObject({
+      session: "not_confirmed",
+      advice: expect.stringContaining("Connected apps"),
+    });
     expect(await store.readToken(tokenPath())).toBeNull();
   });
 
-  it("does not take MGM's 401 as the end of a session Supabase Auth still accepts", async () => {
+  it("does not take MGM's 401 as the end of a session whose refresh Supabase Auth still accepts, even when GET /user refuses the token", async () => {
     site.state.logoutStatus = 401;
     site.state.logoutBody = JSON.stringify({ error: "Authentication required", code: "unauthenticated" });
+    site.state.authRefusesToken = true;
     const result = await mgm(["logout", "--json"]);
     expect(result.code).toBe(1);
     expect(JSON.parse(result.out)).toMatchObject({
       session: "not_confirmed",
-      advice: expect.stringMatching(/Supabase Auth still does[\s\S]*Connected apps/),
+      advice: expect.stringMatching(/Supabase Auth still accepts its refresh token[\s\S]*Connected apps/),
     });
-    expect(site.state.userCalls).toBeGreaterThan(0);
+    // The refreshed token is taken to MGM once more before giving up.
+    expect(site.state.refreshCalls).toBe(1);
+    expect(site.state.logoutCalls).toHaveLength(2);
     expect(await store.readToken(tokenPath())).toBeNull();
+  });
+
+  it("ends the session with the refreshed token when MGM refused one that had just expired", async () => {
+    let calls = 0;
+    site.state.logoutStatus = 401;
+    const fetch = site.fetch;
+    const deps = {
+      ...depsFor(site, store),
+      fetch: async (input: string, init?: RequestInit) => {
+        if (input.endsWith("/api/auth/logout") && (calls += 1) === 2) site.state.logoutStatus = 204;
+        return fetch(input, init);
+      },
+    };
+    expect(await logout(deps, {})).toMatchObject({ session: "ended" });
+    expect(site.state.logoutCalls).toHaveLength(2);
+  });
+
+  it.each([
+    ["a redirect", () => new Response(null, { status: 302, headers: { location: "https://elsewhere.example.net/" } })],
+    ["the OAuth server turned off", () => json({ code: 404, error_code: "feature_disabled", msg: "OAuth server is disabled" }, 404)],
+    ["a proxy's page", () => new Response("<html>Forbidden</html>", { status: 403, headers: { "content-type": "text/html" } })],
+    ["an unknown refusal", () => json({ error: "invalid_client" }, 401)],
+  ])("does not count %s from the token endpoint as the session having ended", async (_, answer) => {
+    site.state.logoutStatus = 401;
+    site.state.refreshAnswer = answer;
+    const result = await mgm(["logout", "--json"], depsFor(site, store, { now: () => Date.now() + 7_200_000 }));
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({
+      session: "not_confirmed",
+      advice: expect.stringMatching(/no definite answer[\s\S]*Connected apps/),
+    });
+    expect(await store.readToken(tokenPath())).toBeNull();
+  });
+
+  it("holds the token file's lock only to read and delete the file, never across a request", async () => {
+    const order: string[] = [];
+    const fetch = site.fetch;
+    const lock = `${tokenPath()}.lock`;
+    const deps = {
+      ...depsFor(site, store, { now: () => Date.now() + 3_590_000 }),
+      fetch: async (input: string, init?: RequestInit) => {
+        order.push(`${new URL(input).pathname} ${(await store.exists(lock)) ? "locked" : "unlocked"}`);
+        return fetch(input, init);
+      },
+    };
+    expect(await logout(deps, {})).toMatchObject({ session: "ended" });
+    expect(order).toEqual(["/auth/v1/oauth/token unlocked", "/api/auth/logout unlocked"]);
   });
 
   it("sends the token only to the installation its file names", async () => {

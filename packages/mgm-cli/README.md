@@ -180,17 +180,28 @@ It sends the token only to the installation and the Supabase Auth the
 token file names, after checking them as `mgm login` did (see the token
 store below).
 
+It takes the token file's lock only to read the file and delete it, and
+makes its requests after releasing it: once the file is gone no other
+command can refresh with its tokens, so `mgm logout` needs the lock for no
+longer than that.
+
 When MGM answers that it does not accept the token (401), `mgm` asks
-Supabase Auth itself (`GET /user`) before saying the session had already
-ended, since MGM answers 401 to every app request while it cannot reach
-Supabase Auth. The session counts as already ended only when Supabase Auth
-refuses the token too.
+Supabase Auth's token endpoint whether the session is still there, by
+refreshing the token it holds (no other command can be using it, since the
+file is deleted). The session counts as already ended (exit status 0) only
+when MGM refuses the token and the token endpoint refuses its refresh token
+outright (`invalid_grant`, or one of the codes Supabase Auth uses for a
+refresh token it no longer has). When the refresh works, `mgm` asks MGM
+once more with the new token. Any other answer from the token endpoint (a
+redirect, a 404 while its OAuth server is off, a proxy's page) is no answer
+about the session.
 
 If MGM cannot be reached, or does not answer that the session ended (its
 release has no logout route, client tokens are turned off, or Supabase Auth
-still accepts a token MGM refused), `mgm` still deletes the token file,
-exits with status 1, and says to revoke the MGM command line from Connected
-apps in MGM, which ends every session of it at once.
+still accepts a token MGM refused, or gives no definite answer), `mgm`
+still deletes the token file, exits with status 1, and says to revoke the
+MGM command line from Connected apps in MGM, which ends every session of it
+at once.
 
 ## The read commands
 
@@ -494,8 +505,9 @@ after the project's reuse window (`refresh_token_reuse_interval`, 10 seconds
 locally; a hosted project's own setting governs) signs you out. So a command
 whose access token has less than a minute left takes the file's lock, reads
 the file again, and refreshes only if no other command did so meanwhile.
-If a refresh works but the new file cannot be saved, the file still holds
-the refresh token before it, which Supabase Auth accepts again, so the next
+`mgm logout` holds the lock only while it reads and deletes the file. If a
+refresh works but the new file cannot be saved, the file still holds the
+refresh token before it, which Supabase Auth accepts again, so the next
 command usually gets the sign-in back; run `mgm login` only if it says the
 sign-in has ended.
 
@@ -530,7 +542,10 @@ system that refuses) is tried again until the 30 seconds are up, and the
 error then names it so you can delete it.
 
 When a refresh is refused (you revoked the app, or the session ended), the
-command says to run `mgm login` again.
+command says to run `mgm login` again. Only a 400 or 401 whose code says the
+refresh token is no good counts as a refusal; any other answer from the token
+endpoint (a redirect, a 404, a proxy's page) is reported as Supabase Auth not
+answering, and the token file is kept as it is.
 
 ## The assistant bridge: `mgm mcp`
 
