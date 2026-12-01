@@ -98,7 +98,7 @@ export function EndAppList({ apps, person, endPath }: EndAppListProps) {
         title={ending ? `End ${connectedAppName(ending)}?` : "End this app?"}
         body={
           ending ? (
-            // ADR-008 decision 9. "At once" holds while middleware asks
+            // ADR-008 decisions 4, 5 and 6. "At once" holds while middleware asks
             // Supabase Auth about every bearer token (verifyBearer) and the end
             // deletes the app's sessions; "up to an hour" is the project's JWT
             // expiry (one hour by default). If any changes, revisit.

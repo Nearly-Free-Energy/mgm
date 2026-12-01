@@ -156,8 +156,10 @@ was dropped (`20261118100100_tenant_role_access.sql`).
   with `{ client_id }`, described as `community.end-tenant-app`. Under each
   address the tenant record lists the person's connected apps (the
   command line, the assistant bridge), read through
-  `fn_client_grants_of_tenant` by access id, and End app signs one out at
-  once wherever it is signed in and revokes its consent, so it can sign in
+  `fn_client_grants_of_tenant` by access id, and End app makes MGM refuse it
+  at once (it can no longer refresh its sign-in; a token it already holds
+  still works at the database API until it expires, up to an hour) and
+  revokes its consent, so it can sign in
   as them again only after they approve it again. It goes through
   `fn_client_app_end_for_tenant_access` with the manager's own client,
   which names the person by their access row, never a user id, and

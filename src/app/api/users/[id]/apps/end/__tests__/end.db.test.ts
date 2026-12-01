@@ -232,7 +232,7 @@ describe.skipIf(skip)("an administrator ends another person's connected app (#27
     if (svc) await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
   }, 60_000);
 
-  it("from the Users page: signs the app out everywhere at once, and the next sign-in asks again", async () => {
+  it("from the Users page: ends every session of the app and revokes its consent, and the next sign-in asks again", async () => {
     const first = await signIn(peer);
     const second = await signIn(peer);
     expect(first.asked).toBe(true);
