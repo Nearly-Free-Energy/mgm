@@ -5,7 +5,7 @@ import "server-only";
  * organization of one person (the `org.user` entity kind the user routes'
  * paths name), and the availability and confirmation steps of inviting,
  * resending an invitation, changing a role, editing a profile and removing
- * a person's staff access.
+ * a person's staff access, and ending one of their connected apps.
  *
  * Who may learn about whom. Every read of a person is through the caller's
  * own client and fn_list_visible_users, the function the Users page lists
@@ -30,6 +30,7 @@ import "server-only";
 import type { Ceremony } from "@/lib/gui/contract";
 import type { ActionRequest, InstallationRequest, Loaded, SurfaceRequest } from "@/lib/gui/surface";
 import { rolesIncludeSuperAdmin } from "@/lib/auth/access";
+import { connectedAppName, listStaffConnectedApps, sessionsText, type StaffConnectedApp } from "@/lib/auth/connected-apps";
 import { ORG_MANAGER, SCOPE_ORG, SUPER_ADMIN, TENANT } from "@/lib/roles";
 
 type Refusal = Extract<Loaded<never>, { ok: false }>;
@@ -324,6 +325,65 @@ export async function prepareRemoveUser(req: ActionRequest, input: Input): Promi
       warnings: ["Their account and profile are kept. Access they have to a unit they rent is not changed."],
       acknowledgements: [],
       typed: row.email,
+    },
+  };
+}
+
+// ── Ending a connected app ──
+
+/** POST /api/users/[id]/apps/end's copy for the caller's own id (own_app); if the route's changes, change this. */
+const OWN_APP: Refusal = { ok: false, status: 409, message: "Revoke your own apps from Connected apps." };
+/**
+ * Said alike for a person the caller may not reach and one with nothing
+ * connected: fn_client_grants_visible lists neither, so the step tells no one
+ * whether someone they cannot reach has an app.
+ */
+const NO_APPS: Refusal = { ok: false, status: 404, message: "This person has no connected app you can end." };
+const NO_SUCH_APP: Refusal = { ok: false, status: 404, message: "This app is not connected to this person's account." };
+
+/**
+ * org.end-user-app's step (#273): the person, and the app ending, with how
+ * many of its sessions are signed in. Refused for the caller themselves
+ * before anything is read, as fn_client_app_end_for_user refuses them: a
+ * person revokes their own apps from Connected apps. The apps are read with
+ * the caller's own client through fn_client_grants_visible, the rule the
+ * function ends by, so a person the step names is one the route may reach.
+ * Prepared again with the form's values (`prepareWithValues`): before an app
+ * is chosen, the step lists the person's apps; once one is, it names that
+ * app, or refuses one the person does not have.
+ */
+export async function prepareEndUserApp(req: ActionRequest, input: Input): Promise<Loaded<Ceremony>> {
+  const id = input.params.id;
+  if (id.toLowerCase() === req.user.id.toLowerCase()) return OWN_APP;
+  let apps: StaffConnectedApp[];
+  try {
+    apps = (await listStaffConnectedApps(req.supabase)).get(id.toLowerCase()) ?? [];
+  } catch {
+    return UNAVAILABLE;
+  }
+  if (apps.length === 0) return NO_APPS;
+  const row = await person(req, id);
+  if (refused(row)) return row;
+
+  const body = (input.body ?? {}) as Record<string, unknown>;
+  const chosen = typeof body.client_id === "string" ? body.client_id.toLowerCase() : null;
+  const app = chosen === null ? null : apps.find((a) => a.clientId.toLowerCase() === chosen);
+  if (chosen !== null && !app) return NO_SUCH_APP;
+  const who = row.email ?? "this person";
+  const appFacts: Ceremony["facts"] = (app ? [app] : apps).map((a) => ({
+    label: a.label ? `${connectedAppName(a)}, ${a.label}` : connectedAppName(a),
+    value: req.fmt.text(sessionsText(a.sessions)),
+  }));
+  return {
+    ok: true,
+    model: {
+      type: "ceremony",
+      statement: app
+        ? `End ${connectedAppName(app)} for ${who}. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`
+        : `End one of ${who}'s connected apps. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`,
+      facts: [...personFacts(req, row), ...appFacts],
+      warnings: ["Their MGM access is not changed, and their other apps stay connected."],
+      acknowledgements: [],
     },
   };
 }

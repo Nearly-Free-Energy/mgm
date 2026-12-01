@@ -36,6 +36,8 @@ import {
   DeleteCommunityBody,
   DeleteMicrogridBody,
   DeleteTenantBody,
+  END_TENANT_APP_BODY_VERSION,
+  EndTenantAppBody,
   REVOKE_TENANT_ACCESS_BODY_VERSION,
   RevokeTenantAccessBody,
   TENANT_ACCESS_GRANT_BODY_VERSION,
@@ -50,6 +52,7 @@ import {
 import { prepareDeleteCommunity, prepareDeleteMicrogrid, prepareDeleteTenant } from "./surface/deletes";
 import {
   grantTenantAccessAvailable,
+  prepareEndTenantApp,
   prepareGrantTenantAccess,
   prepareRevokeTenantAccess,
   tenantAccessOrganization,
@@ -281,6 +284,31 @@ const ACTIONS: ActionDef[] = [
     confirm: "ceremony",
     repeat: "safe",
     prepare: prepareRevokeTenantAccess,
+    ...SHARED,
+  },
+  // A ceremony (#273): the address, the unit and the app, with nothing to
+  // tick or type. Destructive: MGM refuses the app at once and it can no
+  // longer refresh (a token it holds works at the database API until it
+  // expires, ADR-008 decisions 4 and 6), and it cannot sign in as them again until they approve it again. Only a person
+  // whose rows are all tenant rows is reached this way
+  // (fn_client_app_end_for_tenant_access); the caller's own row is refused.
+  // A second send ends nothing: no session and no unrevoked consent is left,
+  // so it answers 200 with 0 and false. Allowed while the tenant app is off,
+  // as removing access is.
+  {
+    id: "community.end-tenant-app",
+    title: "End app",
+    target: "tenant",
+    input: EndTenantAppBody,
+    inputVersion: END_TENANT_APP_BODY_VERSION,
+    method: "POST",
+    path: "/api/tenants/[id]/access/[accessId]/apps/end",
+    bind: { path: { id: "tenant", accessId: TENANT_ACCESS_KIND } },
+    risk: "destructive",
+    confirm: "ceremony",
+    repeat: "safe",
+    prepare: prepareEndTenantApp,
+    prepareWithValues: true,
     ...SHARED,
   },
 ];

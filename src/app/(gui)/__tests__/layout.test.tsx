@@ -345,8 +345,11 @@ describe("GuiLayout sends a person whose rows are all tenant rows to tenant page
   const CATALOG_PAGES = MGM_BUNDLED_PLUGINS.flatMap((plugin) => plugin.pages.map((page) => page.path));
   const HOST_PAGES = hostPages();
   const ALL_PAGES = [...new Set([...CATALOG_PAGES, ...HOST_PAGES])].sort();
-  /** The pages a contributed tenant view serves: the tenant home, and the unit's use by month and by day. */
-  const TENANT_PAGES = [TENANT_START_PAGE, "/my/usage", "/my/usage/day"];
+  /**
+   * The pages a contributed tenant view serves: the tenant home, the unit's
+   * use by month and by day, and the person's connected apps.
+   */
+  const TENANT_PAGES = [TENANT_START_PAGE, "/my/usage", "/my/usage/day", "/my/apps"];
   const STAFF_PAGES = ALL_PAGES.filter((page) => !TENANT_PAGES.includes(page));
 
   /** Where the layout sends `roles` from `path`, or null when it renders the page. */
@@ -405,6 +408,7 @@ describe("GuiLayout sends a person whose rows are all tenant rows to tenant page
     "/my/usage?month=2026-11",
     `/my/usage?month=2026-11&unit=${UNIT}`,
     "/my/usage/day?date=2026-11-18",
+    "/my/apps",
   ])("renders %s, a tenant view's page, in the shell", async (path) => {
     // A unit that is not theirs is the view's to refuse (renderView), not the layout's.
     expect(await opens(path, tenantRows)).toBeNull();

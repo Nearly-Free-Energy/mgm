@@ -397,3 +397,34 @@ describe("TenantAccessSection: Remove", () => {
     expect(confirmSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("TenantAccessSection: connected apps (#273)", () => {
+  const ENTRY = { accessId: "access-1", email: "renter@example.test", createdAt: "2026-11-18T00:00:00Z" };
+  const CLI = {
+    clientId: "7c0f3a5e-1b2d-4e8f-9a6b-3c4d5e6f7a8b",
+    kind: "operator" as const,
+    label: "MGM CLI",
+    grantedAt: "2026-11-30T10:00:00Z",
+    sessions: 1,
+    accessId: "access-1",
+  };
+
+  it("lists a person's apps under their address, each with End app sent for their access row", async () => {
+    renderSection({ entries: [ENTRY], appsByAccess: { "access-1": [CLI] } });
+    const item = screen.getAllByRole("listitem")[0];
+    expect(item.textContent).toContain("Connected apps");
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { sessions_ended: 1, consent_revoked: true }));
+    fireEvent.click(within(item).getByRole("button", { name: "End Command line for renter@example.test" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "End app" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(`/api/tenants/${TENANT_ID}/access/access-1/apps/end`, expect.objectContaining({ method: "POST" }))
+    );
+  });
+
+  it("offers no End app to a caller who cannot manage the unit, or for a person with none", () => {
+    renderSection({ entries: [ENTRY], appsByAccess: { "access-1": [CLI] }, canManage: false });
+    expect(screen.queryByRole("button", { name: /^End / })).toBeNull();
+    expect(screen.queryByText("Connected apps")).toBeNull();
+  });
+});

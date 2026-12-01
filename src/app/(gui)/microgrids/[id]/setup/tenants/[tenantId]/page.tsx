@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { StatusChip } from "@/components/ui/status-chip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { currentUserCanAccessMicrogrid } from "@/lib/auth/access";
+import { listTenantConnectedApps, type TenantConnectedApp } from "@/lib/auth/connected-apps";
 import { computeAssignmentGaps } from "@/lib/metering/assignment-gaps";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -115,6 +116,27 @@ export default async function TenantDetailPage({
         email: row.email,
         createdAt: row.created_at,
       }));
+
+  // Query 2b — the connected apps of the unit's tenants (#273), by access
+  // row, through fn_client_grants_of_tenant: only people whose rows are all
+  // tenant rows, never the caller, the rule
+  // POST /api/tenants/[id]/access/[accessId]/apps/end ends by. A refusal or
+  // an error shows no apps; the access list itself is unaffected.
+  const appsByAccess: Record<string, TenantConnectedApp[]> = {};
+  try {
+    const read = await listTenantConnectedApps(supabase, tenantId);
+    if (read.outcome === "ok") {
+      for (const app of read.apps) (appsByAccess[app.accessId] ??= []).push(app);
+    }
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "tenant_page.connected_apps_error",
+        message: error instanceof Error ? error.message : String(error),
+        at: new Date().toISOString(),
+      })
+    );
+  }
 
   // Query 3 — last 3 closed billing periods' line items for this tenant.
   const { data: lineItems } = await supabase
@@ -276,6 +298,7 @@ export default async function TenantDetailPage({
       <TenantAccessSection
         tenantId={tenantId}
         entries={accessEntries}
+        appsByAccess={appsByAccess}
         suggestedEmail={tenant.primary_email}
         canManage={canManage}
         tenantAppOn={tenantAppOn}

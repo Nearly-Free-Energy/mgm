@@ -98,8 +98,8 @@ function problemsIn(file: string, text: string): string[] {
 }
 
 describe("community management's write routes give every refusal a code", () => {
-  it("scans the routes of all eleven actions", () => {
-    expect(ACTIONS).toHaveLength(11);
+  it("scans the routes of all twelve actions", () => {
+    expect(ACTIONS).toHaveLength(12);
     expect(routeFiles(ACTIONS).map((f) => path.relative(APP, f))).toEqual([
       "api/communities/route.ts",
       "api/communities/[id]/route.ts",
@@ -109,6 +109,7 @@ describe("community management's write routes give every refusal a code", () => 
       "api/tenants/[id]/route.ts",
       "api/tenants/[id]/access/route.ts",
       "api/tenants/[id]/access/[accessId]/route.ts",
+      "api/tenants/[id]/access/[accessId]/apps/end/route.ts",
     ]);
   });
 

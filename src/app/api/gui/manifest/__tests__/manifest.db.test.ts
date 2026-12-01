@@ -40,7 +40,7 @@ const EMAIL = "gui-manifest-route-manager@test.local";
 const TENANT_EMAIL = "gui-manifest-route-tenant@test.local";
 
 /** The tenant app's navigation entries, the only ones with the tenant audience today. */
-const TENANT_NAV = ["tenant.home", "tenant.usage"];
+const TENANT_NAV = ["tenant.apps", "tenant.home", "tenant.usage"];
 
 let manager: TestUser;
 let tenantUser: TestUser;

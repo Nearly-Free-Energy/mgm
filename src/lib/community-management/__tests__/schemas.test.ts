@@ -57,6 +57,8 @@ import {
   UpdateCommunityBody,
   UpdateMicrogridBody,
   UpdateTenantBody,
+  END_TENANT_APP_BODY_VERSION,
+  EndTenantAppBody,
 } from "../schemas";
 
 describe("TenantAccessGrantBody", () => {
@@ -618,6 +620,28 @@ const SHAPES: Record<string, Record<number, unknown>> = {
   DeleteMicrogridBody: { 1: deleteShape(true) },
   DeleteTenantBody: { 1: deleteShape(true) },
   RevokeTenantAccessBody: { 1: deleteShape(false) },
+  EndTenantAppBody: {
+    1: {
+      $schema: SCHEMA,
+      type: "object",
+      properties: {
+        client_id: {
+          type: "string",
+          pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          title: "App",
+          description: "The app's client id, as the unit's access list lists it.",
+        },
+        confirmation: {
+          type: "object",
+          properties: { acknowledged: { maxItems: 20, type: "array", items: { type: "string", maxLength: 64 } } },
+          required: ["acknowledged"],
+          additionalProperties: false,
+        },
+      },
+      required: ["client_id"],
+      additionalProperties: false,
+    },
+  },
 };
 
 describe("pinned input versions", () => {
@@ -633,6 +657,7 @@ describe("pinned input versions", () => {
     ["DeleteMicrogridBody", DeleteMicrogridBody, DELETE_MICROGRID_BODY_VERSION, "DELETE_MICROGRID_BODY_VERSION"],
     ["DeleteTenantBody", DeleteTenantBody, DELETE_TENANT_BODY_VERSION, "DELETE_TENANT_BODY_VERSION"],
     ["RevokeTenantAccessBody", RevokeTenantAccessBody, REVOKE_TENANT_ACCESS_BODY_VERSION, "REVOKE_TENANT_ACCESS_BODY_VERSION"],
+    ["EndTenantAppBody", EndTenantAppBody, END_TENANT_APP_BODY_VERSION, "END_TENANT_APP_BODY_VERSION"],
   ] as const)("%s matches the shape pinned for its version", (name, schema, version, constant) => {
     expect(version).toBe(1);
     expect(

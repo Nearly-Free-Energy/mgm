@@ -547,3 +547,29 @@ export const RevokeTenantAccessBody = z.strictObject(
   { error: bodyError }
 );
 export const REVOKE_TENANT_ACCESS_BODY_VERSION = 1;
+
+const CLIENT_ID = "client_id must be an app's id, as Connected apps lists it.";
+const END_APP_CONFIRMATION = "confirmation is ending an app's, with nothing to tick or type";
+
+/**
+ * POST /api/tenants/[id]/access/[accessId]/apps/end (#273): end one
+ * connected app of the person holding that access to the unit. The unit and
+ * the access come from the path; `client_id` is the app, as
+ * fn_client_grants_of_tenant lists it on the tenant page. `confirmation` is a
+ * ceremony's with nothing to tick or type (community.end-tenant-app's
+ * prepare asks for neither), so the route has nothing in it to check. A new
+ * route, so a refused body gets the generic 400.
+ */
+export const EndTenantAppBody = z.strictObject(
+  {
+    client_id: z
+      .string({ error: CLIENT_ID })
+      .regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, { error: CLIENT_ID })
+      .meta({ title: "App", description: "The app's client id, as the unit's access list lists it." }),
+    confirmation: z
+      .strictObject({ acknowledged: acknowledged(END_APP_CONFIRMATION) }, { error: END_APP_CONFIRMATION })
+      .optional(),
+  },
+  { error: bodyError }
+);
+export const END_TENANT_APP_BODY_VERSION = 1;
