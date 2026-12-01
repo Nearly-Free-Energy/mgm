@@ -35,11 +35,11 @@
  * organization with its places, read as `mgm_agent`, once it is on, leaving
  * out a second organization of the same person where it stays off, which the
  * same token cannot read through the database API either; a tenant's agent
- * token lists its own unit, by id, with tenant.home and tenant.usage-month,
- * only once the tenant app and the assistant are both on for its
- * organization, reads the home as `mgm_agent`, and is answered gui_not_found
- * for it while either is off, never the gates' 409; a browser session's token
- * is refused as a bearer;
+ * token lists its own unit, by id, with its three marked tenant views, only
+ * once the tenant app and the assistant are both on for its organization,
+ * reads the home as `mgm_agent`, and is answered gui_not_found for it while
+ * either is off, never the gates' 409; a browser session's token is refused
+ * as a bearer;
  * a live token with a mark set by hand, as on a route middleware skipped, is
  * refused by the route's createClient.
  *
@@ -502,11 +502,20 @@ describe.skipIf(skip)("a client's bearer token at MGM's routes (#272)", { timeou
       expect(await home()).toEqual(NOT_FOUND);
       expect((await svc.from("mgm_plugins").insert(rows[1])).error).toBeNull();
       const body = await list();
-      // tenant.home and tenant.usage-month are the marked tenant views (#302).
+      // tenant.home, tenant.usage-month and tenant.usage-day are the marked tenant views (#302), listed by id.
       expect(body).toEqual({
         type: "agent-places",
         organizations: [],
-        units: [{ id: F.unit, views: [{ id: "tenant.home", path: "/my" }, { id: "tenant.usage-month", path: "/my/usage" }] }],
+        units: [
+          {
+            id: F.unit,
+            views: [
+              { id: "tenant.home", path: "/my" },
+              { id: "tenant.usage-day", path: "/my/usage/day" },
+              { id: "tenant.usage-month", path: "/my/usage" },
+            ],
+          },
+        ],
       });
       const text = JSON.stringify(body);
       for (const absent of ["Renter", "A1", EMAIL.tenant, tenant.userId, F.org]) expect(text).not.toContain(absent);
