@@ -4,6 +4,7 @@
  * the evidence it captured and the answer of a capture step. Pure types: no
  * database, no clock.
  */
+import type { StopReason } from "@/lib/assistant/harness/ports";
 import type { SiteDayEvidence } from "@/lib/metering/site-day-evidence";
 import type {
   OperationAgentRunStatus,
@@ -123,4 +124,52 @@ export type AssistantRunFigures = {
   latencyMs: number;
   /** Closed events only (src/lib/assistant/harness/trace.ts); the database checks its shape and size. */
   trace: unknown;
+};
+
+/**
+ * What a run's own stop was, as the view says it: the harness's closed
+ * reasons, and the one the harness does not know of, a proposal that was made
+ * and not stored (`proposal_not_stored`: the database refused it, or the
+ * investigation had ended, or the write failed). Read from the last event of
+ * the run's closed trace (./assistant-run.ts); null for a run that stored its
+ * result, one that is still running, and one whose trace holds no last event.
+ */
+export type AssistantRunStop = StopReason | "proposal_not_stored";
+
+/**
+ * One assisted run as the investigation page shows it (#133 A3-10): the run
+ * record's closed columns and nothing that names a person. `started_by` is not
+ * read, and the trace is read only to find `stop`. Every figure is a number the
+ * run counted and every identity a token (migration 20261130120000, items 3
+ * and 9); no prompt, model text or tool answer is stored to read.
+ */
+export type AssistantRunRecord = {
+  id: string;
+  status: OperationAgentRunStatus;
+  harnessId: string;
+  harnessVersion: string;
+  modelConfigId: string;
+  steps: number;
+  toolCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  /** Millionths of the provider's currency unit. */
+  costMicro: number;
+  latencyMs: number;
+  startedAt: string;
+  endedAt: string | null;
+  stop: AssistantRunStop | null;
+};
+
+/**
+ * An investigation (the operation row, as `Investigation` has it), its run if
+ * any, and the organization's count of runs that
+ * started in the last 24 hours (the table's own cap counts every one,
+ * whatever its status). `cap` is not here: the database holds it and
+ * ./assistant-run.ts mirrors it.
+ */
+export type AssistantRunHistory = {
+  investigation: Investigation;
+  run: AssistantRunRecord | null;
+  startedLast24h: number;
 };
