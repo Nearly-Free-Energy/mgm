@@ -8,7 +8,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { CALCULATIONS } from "@/lib/assistant/harness/calculations";
 import { createHarness } from "@/lib/assistant/harness/runner";
-import type { GateCheck, Harness } from "@/lib/assistant/harness/ports";
+import type { GateCheck, Harness, ReadPort } from "@/lib/assistant/harness/ports";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import type { SiteDayEvidence } from "@/lib/metering/site-day-evidence";
 import { CASES } from "@/lib/metering/__tests__/investigation-cases.pins";
@@ -16,7 +16,7 @@ import { siteDayResultSchema } from "../site-day-result";
 import { captureAllCases } from "../investigator/__tests__/case-evidence";
 import { investigate } from "../investigator";
 import { runAssistedStep, type AssistedStepDeps } from "../assisted-step";
-import { REGISTERED_BUDGETS, REGISTERED_HARNESS_KINDS, registeredHarness } from "../assisted-wiring";
+import { REGISTERED_BUDGETS, REGISTERED_HARNESS_KINDS, REGISTERED_RUN_IDENTITY, registeredHarness } from "../assisted-wiring";
 import { operationsFailure, type OperationsCapabilityContract } from "../repository";
 import { continueAttemptKey, startInvestigation } from "../start";
 import type { Investigation, InvestigationDetail, InvestigationEvidence } from "../types";
@@ -41,7 +41,7 @@ const inv = (over: Partial<Investigation> = {}): Investigation => ({
   ...over,
 });
 const ok = <T,>(data: T) => ({ ok: true as const, data });
-const refuse = (status: 400 | 403 | 404 | 409 | 500 | 503, code: string) => operationsFailure({ status, code, message: `${code} message` });
+const refuse = (status: 400 | 403 | 404 | 409 | 422 | 500 | 503, code: string) => operationsFailure({ status, code, message: `${code} message` });
 
 const storedAs = (records: { id: string; snapshot: SiteDayEvidence }[]): InvestigationEvidence[] =>
   records.map((r) => ({
@@ -67,11 +67,21 @@ beforeAll(async () => {
   }
 });
 
-type Answers = Partial<Record<"getInvestigation" | "captureEvidence" | "writeResult", unknown>>;
+type Answers = Partial<Record<"getInvestigation" | "captureEvidence" | "writeResult" | "reserveAssistantRun" | "finishAssistantRun", unknown>>;
 
-/** A capability whose reads answer from a queue (the last answer repeats) and whose calls are kept, in order. */
+const RUN_ID = "00000000-0000-4000-8000-0000000000d1";
+const runRecord = (status = "running") => ({ id: RUN_ID, operationId: OP, status, startedAt: "2026-11-25T06:00:05Z" });
+/** The reads the helper's harness never uses (it reads through the capability). */
+const NO_READS: ReadPort = { read: async () => ({ ok: false, code: "not_listed" }) };
+
+/**
+ * A capability whose reads answer from a queue (the last answer repeats) and whose calls are kept, in order.
+ * The run record's two calls are kept apart (`reserved`, `finished`), so `calls` is the investigation's own steps.
+ */
 function fake(answers: Answers & { gets?: unknown[] } = {}) {
   const calls: string[] = [];
+  const finished: Record<string, unknown>[] = [];
+  const reserved: unknown[][] = [];
   const gets = answers.gets ?? [ok({ investigation: inv(), evidence } satisfies InvestigationDetail)];
   let got = 0;
   const capability = {
@@ -87,17 +97,32 @@ function fake(answers: Answers & { gets?: unknown[] } = {}) {
       calls.push("result");
       return answers.writeResult ?? ok(inv({ status: "completed" }));
     }),
+    reserveAssistantRun: vi.fn(async (...args: unknown[]) => {
+      reserved.push(args);
+      return answers.reserveAssistantRun ?? ok(runRecord());
+    }),
+    finishAssistantRun: vi.fn(async (_id: string, figures: Record<string, unknown>) => {
+      finished.push(figures);
+      return answers.finishAssistantRun ?? ok(runRecord(String(figures.status)));
+    }),
     cancelInvestigation: vi.fn(),
     createInvestigation: vi.fn(),
     listInvestigations: vi.fn(),
   } as unknown as OperationsCapabilityContract;
-  return { capability, calls };
+  return { capability, calls, finished, reserved };
 }
 
 const allow: GateCheck = () => "allow";
 
 function deps(capability: OperationsCapabilityContract, over: Partial<AssistedStepDeps> = {}, harness = echoHarness()): AssistedStepDeps {
-  return { operations: capability, harness: harness({ operations: capability }), budgets: BUDGETS, gate: allow, ...over };
+  return {
+    operations: capability,
+    identity: REGISTERED_RUN_IDENTITY,
+    harness: harness({ operations: capability, reads: NO_READS }),
+    budgets: BUDGETS,
+    gate: allow,
+    ...over,
+  };
 }
 
 describe("runAssistedStep", () => {
@@ -229,8 +254,8 @@ describe("runAssistedStep", () => {
 
   it("leaves the operation running and writes nothing for each way the harness stops", async () => {
     const stops: [name: string, harness: () => Harness, reason: string, budgets?: typeof BUDGETS][] = [
-      ["a budget", () => echoHarness()({ operations: fake().capability }), "budget_model_calls", { ...BUDGETS, modelCalls: 1 }],
-      ["a refused tool", () => echoHarness({ calls: ["nope"] })({ operations: fake().capability }), "tool_refused"],
+      ["a budget", () => echoHarness()({ operations: fake().capability, reads: NO_READS }), "budget_model_calls", { ...BUDGETS, modelCalls: 1 }],
+      ["a refused tool", () => echoHarness({ calls: ["nope"] })({ operations: fake().capability, reads: NO_READS }), "tool_refused"],
       [
         "a provider that fails",
         () => createHarness({ registry: testRegistry(), reads: { read: async () => { throw new Error("x"); } }, model: { next: async () => { throw new Error("provider"); } } }),
@@ -249,7 +274,7 @@ describe("runAssistedStep", () => {
     ];
     for (const [name, make, reason, budgets] of stops) {
       const { capability, calls } = fake();
-      const answer = await runAssistedStep({ operations: capability, harness: make(), budgets: budgets ?? BUDGETS, gate: allow }, OP);
+      const answer = await runAssistedStep({ operations: capability, identity: REGISTERED_RUN_IDENTITY, harness: make(), budgets: budgets ?? BUDGETS, gate: allow }, OP);
       expect(answer, name).toMatchObject({ ok: true, data: { outcome: "stopped", reason, investigation: { status: "running" } } });
       expect(calls, name).not.toContain("result");
       expect(calls, name).not.toContain("capture");
@@ -303,12 +328,206 @@ describe("runAssistedStep", () => {
   it("answers a harness that throws as a refusal that names the investigation, writing nothing", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const { capability, calls } = fake();
-    const answer = await runAssistedStep({ operations: capability, harness: { run: async () => { throw new TypeError("secret detail"); } }, budgets: BUDGETS, gate: allow }, OP);
+    const answer = await runAssistedStep(
+      { operations: capability, identity: REGISTERED_RUN_IDENTITY, harness: { run: async () => { throw new TypeError("secret detail"); } }, budgets: BUDGETS, gate: allow },
+      OP
+    );
     expect(answer).toMatchObject({ ok: false, failure: { status: 500, code: "operations_assist_failed" }, investigationId: OP });
     expect(JSON.stringify(answer)).not.toContain("secret detail");
     expect(log).toHaveBeenCalledWith("MGM assisted step failed", { name: "TypeError" });
     expect(calls).not.toContain("result");
     log.mockRestore();
+  });
+});
+
+describe("the run record (ADR-009 decision 6)", () => {
+  it("reserves the one run after the capture and before the first model call, naming the harness", async () => {
+    const order: string[] = [];
+    const { capability } = fake({ gets: [ok({ investigation: inv(), evidence: [] }), ok({ investigation: inv(), evidence })] });
+    (capability.captureEvidence as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      order.push("capture");
+      return ok({ disposition: "stored", evidence: { id: "x", outcome: "read", size: 1 }, investigation: { status: "running", failureCode: null } });
+    });
+    (capability.reserveAssistantRun as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      order.push("reserve");
+      return ok(runRecord());
+    });
+    const gate = vi.fn<GateCheck>((step) => {
+      if (step >= 1) order.push(`model ${step}`);
+      return "allow";
+    });
+    await runAssistedStep(deps(capability, { gate }), OP);
+    expect(order.slice(0, 3)).toEqual(["capture", "reserve", "model 1"]);
+    expect((capability.reserveAssistantRun as ReturnType<typeof vi.fn>).mock.calls).toEqual([[OP, REGISTERED_RUN_IDENTITY]]);
+  });
+
+  it("refuses a second run, or one past the cap, before any model call, naming the running investigation and recording nothing", async () => {
+    for (const code of ["agent_run_exists", "agent_run_cap_reached"]) {
+      const { capability, finished, calls } = fake({ reserveAssistantRun: refuse(409, code) });
+      const harness = vi.fn(() => ({ run: vi.fn() }) as unknown as Harness);
+      const answer = await runAssistedStep(deps(capability, {}, harness as never), OP);
+      expect(answer, code).toMatchObject({ ok: false, failure: { status: 409, code }, investigationId: OP });
+      expect(finished, code).toEqual([]);
+      expect(calls, code).not.toContain("result");
+    }
+  });
+
+  it("answers an investigation that ended before the reservation as not running, with no id", async () => {
+    const { capability } = fake({ reserveAssistantRun: refuse(409, "operation_not_running") });
+    expect(await runAssistedStep(deps(capability), OP)).toMatchObject({ ok: false, failure: { code: "operation_not_running" }, investigationId: null });
+  });
+
+  it("reserves nothing for a capture that ended the investigation or found the day not over", async () => {
+    for (const disposition of ["operation_failed", "waiting"] as const) {
+      const { capability, reserved } = fake({
+        gets: [ok({ investigation: inv(), evidence: [] }), ok({ investigation: inv(), evidence: [] })],
+        captureEvidence: ok({ disposition, investigation: { status: "running", failureCode: null } }),
+      });
+      await runAssistedStep(deps(capability), OP);
+      expect(reserved).toEqual([]);
+    }
+  });
+
+  it("ends the run as completed with the run's own counts, once, and says it was recorded", async () => {
+    const { capability, finished } = fake();
+    const answer = await runAssistedStep(deps(capability), OP);
+    expect(finished).toHaveLength(1);
+    expect(finished[0]).toMatchObject({ status: "completed", steps: 3, toolCalls: 2, inputTokens: 0, outputTokens: 0, costMicro: 0 });
+    expect(Array.isArray(finished[0].trace)).toBe(true);
+    expect((finished[0].trace as { kind: string }[]).map((event) => event.kind)).toContain("proposed_result");
+    expect((capability.finishAssistantRun as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe(RUN_ID);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "completed", run: { recorded: true } } });
+  });
+
+  it("records each way a run stops under the status the table has for it", async () => {
+    const budget = fake();
+    await runAssistedStep(deps(budget.capability, { budgets: { ...BUDGETS, modelCalls: 1 } }), OP);
+    expect(budget.finished[0]).toMatchObject({ status: "stopped_budget", steps: 1 });
+
+    const refused = fake({ writeResult: refuse(422, "result_citation_invalid") });
+    await runAssistedStep(deps(refused.capability), OP);
+    expect(refused.finished[0]).toMatchObject({ status: "error" });
+
+    const refusedTool = fake();
+    await runAssistedStep(deps(refusedTool.capability, {}, echoHarness({ calls: ["nope"] })), OP);
+    expect(refusedTool.finished[0]).toMatchObject({ status: "error" });
+
+    const denied = fake();
+    await runAssistedStep(deps(denied.capability, { gate: (step) => (step >= 2 ? "deny" : "allow") }), OP);
+    expect(denied.finished[0]).toMatchObject({ status: "error" });
+  });
+
+  it("records a run that a cancel ended, mid-run or before the write, as stopped by the cancel", async () => {
+    const running = ok({ investigation: inv(), evidence });
+    const cancelled = ok({ investigation: inv({ status: "cancelled" }), evidence });
+    const between = fake({ gets: [running, running, running, cancelled] });
+    expect(await runAssistedStep(deps(between.capability), OP)).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied" } });
+    expect(between.finished[0]).toMatchObject({ status: "stopped_cancel" });
+
+    const before = fake({ gets: [running, running, running, running, running, cancelled] });
+    expect(await runAssistedStep(deps(before.capability), OP)).toMatchObject({ ok: false, failure: { code: "operation_not_running" } });
+    expect(before.finished[0]).toMatchObject({ status: "stopped_cancel" });
+
+    const late = fake({ writeResult: refuse(409, "operation_not_running") });
+    await runAssistedStep(deps(late.capability), OP);
+    expect(late.finished[0]).toMatchObject({ status: "stopped_cancel" });
+  });
+
+  it("records a harness that threw as an error with no figures, and still answers the refusal", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { capability, finished } = fake();
+    const answer = await runAssistedStep(
+      { operations: capability, identity: REGISTERED_RUN_IDENTITY, harness: { run: async () => { throw new TypeError("x"); } }, budgets: BUDGETS, gate: allow },
+      OP
+    );
+    expect(answer).toMatchObject({ ok: false, failure: { code: "operations_assist_failed" } });
+    expect(finished).toEqual([expect.objectContaining({ status: "error", steps: 0, toolCalls: 0, trace: [] })]);
+    log.mockRestore();
+  });
+
+  it("ends the run even when the step itself throws, and does not hide the error", async () => {
+    const { capability, finished } = fake();
+    // The read before the write throws.
+    (capability.writeResult as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      throw new Error("boom");
+    });
+    await expect(runAssistedStep(deps(capability), OP)).rejects.toThrow("boom");
+    expect(finished).toEqual([expect.objectContaining({ status: "error" })]);
+  });
+
+  it("answers as it would when the run's end is refused (the plugin was turned off, say), saying it was not recorded", async () => {
+    const { capability } = fake({ finishAssistantRun: refuse(409, "operations_disabled") });
+    expect(await runAssistedStep(deps(capability), OP)).toMatchObject({ ok: true, data: { outcome: "completed", run: { recorded: false } } });
+    // A finish that throws is the same: never an error of the step.
+    const throwing = fake();
+    (throwing.capability.finishAssistantRun as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("down"));
+    expect(await runAssistedStep(deps(throwing.capability), OP)).toMatchObject({ ok: true, data: { outcome: "completed", run: { recorded: false } } });
+  });
+
+  it("cuts each figure to the table's bounds, so a figure past one is not the reason a run reads as an error", async () => {
+    const { capability, finished } = fake();
+    const heavy: Harness = {
+      run: async () => ({
+        status: "stopped",
+        reason: "budget_tokens",
+        trace: [],
+        usage: { modelCalls: 40, toolCalls: 30, tokens: 5e12, cost: 9e12 },
+      }),
+    };
+    await runAssistedStep(deps(capability, {}, (() => heavy) as never), OP);
+    expect(finished[0]).toMatchObject({
+      status: "stopped_budget",
+      steps: 12,
+      toolCalls: 8,
+      inputTokens: 1_000_000_000,
+      costMicro: 1_000_000_000,
+    });
+  });
+
+  it("keeps a trace that is too long for the record by leaving out the evidence pointers of its tool calls, not its events", async () => {
+    const { capability, finished } = fake();
+    const pointer = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}#/items/meter_readings/${"d".repeat(48)}`;
+    const pointers = Array.from({ length: 200 }, (_, n) => pointer(n));
+    const long: Harness = {
+      run: async () => ({
+        status: "stopped",
+        reason: "budget_tool_calls",
+        usage: { modelCalls: 2, toolCalls: 2, tokens: 0, cost: 0 },
+        trace: [
+          { kind: "step_start", step: 1 },
+          { kind: "tool_call", step: 1, tool: "read_investigation", evidence: pointers },
+          { kind: "tool_call", step: 1, tool: "investigate_stored", evidence: pointers },
+          { kind: "budget_stop", step: 2, budget: "tool_calls" },
+        ],
+      }),
+    };
+    await runAssistedStep(deps(capability, {}, (() => long) as never), OP);
+    const trace = finished[0].trace as { kind: string; evidence?: unknown[] }[];
+    expect(trace.map((event) => event.kind)).toEqual(["step_start", "tool_call", "tool_call", "budget_stop"]);
+    expect(trace.filter((event) => event.kind === "tool_call").every((event) => event.evidence?.length === 0)).toBe(true);
+    expect(JSON.stringify(trace).length).toBeLessThan(16_000);
+    // A trace that fits is kept whole.
+    const small = fake();
+    await runAssistedStep(deps(small.capability), OP);
+    expect((small.finished[0].trace as { evidence?: unknown[] }[]).some((event) => (event.evidence?.length ?? 0) > 0)).toBe(true);
+  });
+
+  it("measures latency with the clock it is given", async () => {
+    const { capability, finished } = fake();
+    let t = 1_000;
+    await runAssistedStep(deps(capability, { now: () => (t += 250) }), OP);
+    expect((finished[0].latencyMs as number) % 250).toBe(0);
+    expect(finished[0].latencyMs).toBeGreaterThan(0);
+  });
+
+  it("answers an investigation that belongs to another microgrid as not found, before anything else is called", async () => {
+    const { capability, calls, reserved } = fake();
+    const answer = await runAssistedStep(deps(capability, { microgridId: "00000000-0000-4000-8000-0000000000ff" }), OP);
+    expect(answer).toMatchObject({ ok: false, failure: { status: 404, code: "operations_not_found" }, investigationId: null });
+    expect(calls).toEqual(["get"]);
+    expect(reserved).toEqual([]);
+    // The path's own microgrid, in either case, is accepted.
+    expect(await runAssistedStep(deps(fake().capability, { microgridId: MICROGRID.toUpperCase() }), OP)).toMatchObject({ ok: true });
   });
 });
 
@@ -417,14 +636,21 @@ describe("what the installation registers", () => {
     expect(REGISTERED_HARNESS_KINDS).toEqual(["scripted"]);
   });
 
-  it("stops a run at its first tool call, leaving the operation running, since the registered reads refuse everything", async () => {
+  it("reads through the reader it is given, and stops at the first read that reader refuses, leaving the operation running", async () => {
     const { capability, calls } = fake();
     const answer = await runAssistedStep(
-      { operations: capability, harness: registeredHarness({ operations: capability }), budgets: REGISTERED_BUDGETS, gate: allow },
+      { operations: capability, identity: REGISTERED_RUN_IDENTITY, harness: registeredHarness({ operations: capability, reads: NO_READS }), budgets: REGISTERED_BUDGETS, gate: allow },
       OP
     );
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "read_refused", investigation: { status: "running" } } });
     expect(calls).not.toContain("result");
+  });
+
+  it("names the run in the table's own tokens", () => {
+    expect(REGISTERED_RUN_IDENTITY).toEqual({ harnessId: "scripted", harnessVersion: "1", modelConfigId: "scripted-echo" });
+    expect(REGISTERED_RUN_IDENTITY.harnessId).toMatch(/^[a-z0-9][a-z0-9._:/-]{0,63}$/);
+    expect(REGISTERED_RUN_IDENTITY.harnessVersion).toMatch(/^(?=.*[0-9])[a-z0-9]+([._-][a-z0-9]+){0,4}$/);
+    expect(REGISTERED_RUN_IDENTITY.modelConfigId).toMatch(/^[a-z0-9][a-z0-9._:/-]{0,63}$/);
   });
 
   it("holds no way to reach a model in the assistant or operations code: no network call, no vendor address, no credential", () => {

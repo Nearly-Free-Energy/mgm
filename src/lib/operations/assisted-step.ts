@@ -12,12 +12,19 @@
  *     step that is refused spends nothing, then captures the day if no record
  *     is stored, with the continue attempt key (`continueAttemptKey`):
  *     repeated or overlapping steps make one record, as continues do.
- *  3. Runs the injected harness on the operation's own microgrid and id,
+ *  3. Reserves the assistant's one run of the investigation in the database
+ *     (`reserveAssistantRun`, ADR-009 decision 6) before the first model
+ *     call: the database refuses a second run of the operation (two tabs, a
+ *     second click) and one past the organization's cap, in one lock, before
+ *     anything is spent. Whatever happens next, the run is ended with its
+ *     figures and a closed trace (`finishAssistantRun`), so the record exists
+ *     for a success, a limit, a cancel, a refusal and a harness that threw.
+ *  4. Runs the injected harness on the operation's own microgrid and id,
  *     chosen here and never by a model. The gate is asked again before every
  *     model call, and the operation is read again each time, so a Cancel
  *     stops the next call. The harness's reads go through its own `ReadPort`:
  *     this module reads no evidence for it and hands it none.
- *  4. Asks the gate once more and reads the operation's state again
+ *  5. Asks the gate once more and reads the operation's state again
  *     immediately before the write (a call in flight when consent is
  *     withdrawn finishes, but its proposal is not stored), and writes the proposal through `writeResult`, which checks its shape and
  *     that each citation resolves in the operation's own evidence.
@@ -44,11 +51,20 @@ import type { TraceEvent } from "@/lib/assistant/harness/trace";
 import { refusal } from "./errors";
 import { operationsFailure, type OperationsCapabilityContract, type OperationsFailure } from "./repository";
 import { captureStep, continueAttemptKey } from "./start";
-import type { Investigation } from "./types";
+import type { AssistantRunFigures, AssistantRunIdentity, Investigation } from "./types";
 
 export type AssistedStepDeps = {
   /** The person's own capability, composed for this request. */
   operations: OperationsCapabilityContract;
+  /** What the run record names as who ran: the harness, its version and the model configuration. */
+  identity: AssistantRunIdentity;
+  /**
+   * The microgrid the request's path names. The investigation must belong to
+   * it (404 `operations_not_found` otherwise, as continue answers): an
+   * investigation is never reachable under another microgrid's path. Omitted
+   * by a caller that has no path to check.
+   */
+  microgridId?: string;
   /** Whatever answers the run's model and reads: the scripted double, today. */
   harness: Harness;
   budgets: Budgets;
@@ -68,7 +84,13 @@ export type AssistedStepDeps = {
 /** Why a step that did not finish stopped: the harness's reasons, and a proposal the database refused. */
 export type AssistedStepStopReason = StopReason | "proposal_refused";
 
-export type AssistedStepRun = { usage: Usage; trace: readonly TraceEvent[] };
+/**
+ * What the run reported. `recorded` is whether the database holds the run's
+ * end: false when `finishAssistantRun` was refused (the plugin turned off
+ * during the run, say), in which case the reservation expires by itself
+ * (migration 20261130120000, item 6) and still counts toward the cap.
+ */
+export type AssistedStepRun = { usage: Usage; trace: readonly TraceEvent[]; recorded: boolean };
 
 export type AssistedStepResult =
   | {
@@ -114,11 +136,52 @@ export function assistantStepRefused(): OperationsFailure {
 
 const notRunning = (): AssistedStepResult => ({ ok: false, failure: refusal("operation_not_running"), investigationId: null });
 
+const notFound = (): AssistedStepResult => ({
+  ok: false,
+  failure: operationsFailure({ status: 404, code: "operations_not_found", message: "No such investigation." }),
+  investigationId: null,
+});
+
+/**
+ * The run record's bounds (migration 20261130120000, item 9). A figure past
+ * its bound is not refused by the database: the run is recorded as `error`
+ * with the figure cut, so a run that did succeed would be recorded as a
+ * failure. The step cuts each figure to its bound itself, so what the record
+ * says is the run's own outcome. If the table's bounds change, change these.
+ */
+const RUN_BOUNDS = { steps: 12, toolCalls: 8, tokens: 1_000_000_000, costMicro: 1_000_000_000, latencyMs: 300_000 } as const;
+/** The stored trace's size bound (the migration's item 7), in the characters of its JSON text. */
+const TRACE_MAX_CHARS = 16_000;
+
+const cut = (value: number, max: number): number => (Number.isFinite(value) ? Math.min(max, Math.max(0, Math.round(value))) : 0);
+
+/**
+ * The trace as the run record stores it: whole when it fits, otherwise with
+ * the evidence pointers of its tool calls left out (the one part that grows
+ * with the investigation: a result's citations), so a large result does not
+ * turn a completed run into an `error` record. The kinds, steps and tool ids
+ * stay.
+ */
+function fitTrace(trace: readonly TraceEvent[]): readonly TraceEvent[] {
+  if (JSON.stringify(trace).length <= TRACE_MAX_CHARS) return trace;
+  return trace.map((event) => (event.kind === "tool_call" ? { ...event, evidence: [] } : event));
+}
+
+/** How a reserved run ended, as the run record says it. */
+type Ending = { status: AssistantRunFigures["status"]; usage?: Usage; trace?: readonly TraceEvent[] };
+
+/** The status a stop is recorded under: a limit is `stopped_budget`, a cancel `stopped_cancel`, the rest `error`. */
+function stopStatus(reason: AssistedStepStopReason, ended: boolean): AssistantRunFigures["status"] {
+  if (ended) return "stopped_cancel";
+  return reason.startsWith("budget_") ? "stopped_budget" : "error";
+}
+
 export async function runAssistedStep(deps: AssistedStepDeps, operationId: string): Promise<AssistedStepResult> {
   const { operations } = deps;
   const detail = await operations.getInvestigation(operationId);
   if (!detail.ok) return { ok: false, failure: detail, investigationId: null };
   const { investigation } = detail.data;
+  if (deps.microgridId !== undefined && investigation.microgridId !== deps.microgridId.toLowerCase()) return notFound();
   if (investigation.status !== "running") return notRunning();
   const id = investigation.id;
   const stopped = (failure: OperationsFailure): AssistedStepResult => ({ ok: false, failure, investigationId: id });
@@ -143,80 +206,142 @@ export async function runAssistedStep(deps: AssistedStepDeps, operationId: strin
     }
   }
 
-  // Before each model call: the caller's gate, then the operation's own state
-  // (cooperative cancel: a call already in flight finishes, ADR-009 decision 6).
-  const gate: GateCheck = async (step, callSignal) => {
-    if ((await deps.gate(step, callSignal)) !== "allow") return "deny";
-    const current = await operations.getInvestigation(id);
-    return current.ok && current.data.investigation.status === "running" ? "allow" : "deny";
-  };
+  // The run is reserved after the capture (a day that was refused, or is not
+  // over, spends no run) and before the first model call. The database's
+  // answers stand as they are: a second run of the investigation, the cap, or
+  // an investigation that ended in between.
+  const reserved = await operations.reserveAssistantRun(id, deps.identity);
+  if (!reserved.ok) {
+    return reserved.code === "operation_not_running" ? { ok: false, failure: reserved, investigationId: null } : stopped(reserved);
+  }
+  const runId = reserved.data.id;
+  const clock = deps.now ?? Date.now;
+  const startedAt = clock();
 
-  let outcome: Awaited<ReturnType<Harness["run"]>>;
+  let ending: Ending = { status: "error" };
+  let produced: AssistedStepResult;
   try {
-    outcome = await deps.harness.run(
-      { scope: { microgridId: investigation.microgridId, operationId: id } },
-      { budgets: deps.budgets, signal, gate, ...(deps.now ? { now: deps.now } : {}) }
-    );
+    ({ result: produced, ending } = await runReserved());
   } catch (error) {
-    // The runner turns a port's or a model's failure into a stop; what reaches
-    // here is a misconfigured run (budgets, scope) or a defect. Nothing was
-    // written. The class is logged, never its message.
-    console.error("MGM assisted step failed", { name: error instanceof Error ? error.name : typeof error });
-    return stopped(
-      operationsFailure({
-        status: 500,
-        code: "operations_assist_failed",
-        message: "The assistant's step could not run. The investigation is unchanged.",
-        reason: "internal_error",
-      })
-    );
+    // Whatever threw leaves the run recorded as an error, and is not hidden.
+    await finish(ending);
+    throw error;
+  }
+  const recorded = await finish(ending);
+  if (produced.ok && "run" in produced.data) produced.data.run.recorded = recorded;
+  return produced;
+
+  /** Ends the run with its figures. Never throws: a refused end leaves the reservation to expire. */
+  async function finish(end: Ending): Promise<boolean> {
+    const usage = end.usage ?? { modelCalls: 0, toolCalls: 0, tokens: 0, cost: 0 };
+    try {
+      const done = await operations.finishAssistantRun(runId, {
+        status: end.status,
+        steps: cut(usage.modelCalls, RUN_BOUNDS.steps),
+        toolCalls: cut(usage.toolCalls, RUN_BOUNDS.toolCalls),
+        // The runner counts one token figure; the double reports none. A model adapter that reports input and output apart
+        // changes `Usage` and this with it (A3-12).
+        inputTokens: cut(usage.tokens, RUN_BOUNDS.tokens),
+        outputTokens: 0,
+        // The runner's cost is in the provider's unit; the record keeps millionths of it. Zero for the double.
+        costMicro: cut(usage.cost, RUN_BOUNDS.costMicro),
+        latencyMs: cut(clock() - startedAt, RUN_BOUNDS.latencyMs),
+        trace: end.trace ? fitTrace(end.trace) : [],
+      });
+      return done.ok;
+    } catch {
+      return false;
+    }
   }
 
-  /** The investigation as the database holds it now, with why and how the step stopped. */
-  const stoppedAnswer = async (reason: AssistedStepStopReason, code: string | null): Promise<AssistedStepResult> => {
-    const current = await operations.getInvestigation(id);
-    if (!current.ok) return stopped(current);
-    return {
-      ok: true,
-      data: {
-        outcome: "stopped",
-        reason,
-        refusal: code,
-        investigation: current.data.investigation,
-        run: { usage: outcome.usage, trace: outcome.trace },
-      },
+  async function runReserved(): Promise<{ result: AssistedStepResult; ending: Ending }> {
+    // Before each model call: the caller's gate, then the operation's own state
+    // (cooperative cancel: a call already in flight finishes, ADR-009 decision 6).
+    const gate: GateCheck = async (step, callSignal) => {
+      if ((await deps.gate(step, callSignal)) !== "allow") return "deny";
+      const current = await operations.getInvestigation(id);
+      return current.ok && current.data.investigation.status === "running" ? "allow" : "deny";
     };
-  };
 
-  if (outcome.status === "stopped") return stoppedAnswer(outcome.reason, null);
+    let outcome: Awaited<ReturnType<Harness["run"]>>;
+    try {
+      outcome = await deps.harness.run(
+        { scope: { microgridId: investigation.microgridId, operationId: id } },
+        { budgets: deps.budgets, signal, gate, ...(deps.now ? { now: deps.now } : {}) }
+      );
+    } catch (error) {
+      // The runner turns a port's or a model's failure into a stop; what reaches
+      // here is a misconfigured run (budgets, scope) or a defect. Nothing was
+      // written. The class is logged, never its message.
+      console.error("MGM assisted step failed", { name: error instanceof Error ? error.name : typeof error });
+      return {
+        result: stopped(
+          operationsFailure({
+            status: 500,
+            code: "operations_assist_failed",
+            message: "The assistant's step could not run. The investigation is unchanged.",
+            reason: "internal_error",
+          })
+        ),
+        ending: { status: "error" },
+      };
+    }
+    const run = { usage: outcome.usage, trace: outcome.trace };
 
-  // The gate once more before the write, so consent withdrawn or access lost
-  // during the last model call (which is allowed to finish) does not store a
-  // proposal. The step number is the next model call's, which is not made.
-  if (!(await asked(outcome.usage.modelCalls + 1))) return stoppedAnswer("gate_denied", null);
+    /** The investigation as the database holds it now, with why and how the step stopped. */
+    const stoppedAnswer = async (reason: AssistedStepStopReason, code: string | null) => {
+      const current = await operations.getInvestigation(id);
+      if (!current.ok) return { result: stopped(current), ending: { status: "error" as const, ...run } };
+      return {
+        result: {
+          ok: true as const,
+          data: {
+            outcome: "stopped" as const,
+            reason,
+            refusal: code,
+            investigation: current.data.investigation,
+            run: { ...run, recorded: false },
+          },
+        },
+        // A cancel (or any other end) of the investigation while the run was in flight is the run's `stopped_cancel`.
+        ending: { status: stopStatus(reason, current.data.investigation.status !== "running"), ...run },
+      };
+    };
 
-  // Immediately before the write: a cancel or another request that ended the
-  // investigation while the model ran. The database refuses a result for an
-  // ended one too (`operation_not_running`), so this saves a write, and is
-  // not what makes a late proposal safe.
-  const current = await operations.getInvestigation(id);
-  if (!current.ok) return stopped(current);
-  if (current.data.investigation.status !== "running") return notRunning();
+    if (outcome.status === "stopped") return stoppedAnswer(outcome.reason, null);
 
-  // The caller's abort may arrive while the gate or the read above is pending,
-  // after the harness has stopped observing it: an aborted step stores nothing.
-  if (signal.aborted) return stoppedAnswer("aborted", null);
+    // The gate once more before the write, so consent withdrawn or access lost
+    // during the last model call (which is allowed to finish) does not store a
+    // proposal. The step number is the next model call's, which is not made.
+    if (!(await asked(outcome.usage.modelCalls + 1))) return stoppedAnswer("gate_denied", null);
 
-  const written = await operations.writeResult(id, outcome.proposal);
-  if (!written.ok) {
-    // Another request completed or cancelled it between the read and the
-    // write; it is not running, so the answer carries no id (as a continue's).
-    if (written.code === "operation_not_running") return { ok: false, failure: written, investigationId: null };
-    if (PROPOSAL_REFUSALS.includes(written.code)) return stoppedAnswer("proposal_refused", written.code);
-    return stopped(written);
+    // Immediately before the write: a cancel or another request that ended the
+    // investigation while the model ran. The database refuses a result for an
+    // ended one too (`operation_not_running`), so this saves a write, and is
+    // not what makes a late proposal safe.
+    const current = await operations.getInvestigation(id);
+    if (!current.ok) return { result: stopped(current), ending: { status: "error" as const, ...run } };
+    if (current.data.investigation.status !== "running") {
+      return { result: notRunning(), ending: { status: "stopped_cancel" as const, ...run } };
+    }
+
+    // The caller's abort may arrive while the gate or the read above is pending,
+    // after the harness has stopped observing it: an aborted step stores nothing.
+    if (signal.aborted) return stoppedAnswer("aborted", null);
+
+    const written = await operations.writeResult(id, outcome.proposal);
+    if (!written.ok) {
+      // Another request completed or cancelled it between the read and the
+      // write; it is not running, so the answer carries no id (as a continue's).
+      if (written.code === "operation_not_running") {
+        return { result: { ok: false, failure: written, investigationId: null }, ending: { status: "stopped_cancel" as const, ...run } };
+      }
+      if (PROPOSAL_REFUSALS.includes(written.code)) return stoppedAnswer("proposal_refused", written.code);
+      return { result: stopped(written), ending: { status: "error" as const, ...run } };
+    }
+    return {
+      result: { ok: true, data: { outcome: "completed", investigation: written.data, run: { ...run, recorded: false } } },
+      ending: { status: "completed" as const, ...run },
+    };
   }
-  return {
-    ok: true,
-    data: { outcome: "completed", investigation: written.data, run: { usage: outcome.usage, trace: outcome.trace } },
-  };
 }

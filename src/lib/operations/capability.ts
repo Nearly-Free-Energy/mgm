@@ -32,7 +32,7 @@ import {
 } from "@/lib/metering/site-day-evidence";
 import { resolveSiteZone } from "@/lib/metering/site-zone";
 import { dayKeyInZone, isCalendarDateKey } from "@/lib/timezone/day-key";
-import type { Operation, OperationCaptureResult } from "@/lib/types/domain";
+import type { Operation, OperationAgentRun, OperationCaptureResult } from "@/lib/types/domain";
 import {
   fromDatabaseRefusal,
   operationsDisabled,
@@ -51,7 +51,14 @@ import {
 } from "./repository";
 import { siteDayResultProblem } from "./site-day-result";
 import { OperationsReader, toInvestigation, UUID_RE } from "./reader";
-import type { CaptureOutcome, Investigation, InvestigationState } from "./types";
+import type {
+  AssistantRun,
+  AssistantRunFigures,
+  AssistantRunIdentity,
+  CaptureOutcome,
+  Investigation,
+  InvestigationState,
+} from "./types";
 
 /** Evidence E4: at most three records an operation holds. */
 const MAX_RECORDS = 3;
@@ -325,6 +332,40 @@ export class OperationsCapability extends OperationsReader implements Operations
     return { ok: true, data: toInvestigation(written.data) };
   }
 
+  // ── The assistant's run record (ADR-009 decision 6) ─────────────────────
+
+  async reserveAssistantRun(
+    operationId: string,
+    identity: AssistantRunIdentity
+  ): Promise<OperationsResult<AssistantRun>> {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    const gated = await this.requirePlugin();
+    if (gated) return gated;
+
+    const loaded = await this.loadOperation(operationId);
+    if (!loaded.ok) return loaded;
+    if (loaded.operation.status !== "running") return refusal("operation_not_running");
+
+    // The function decides again, in its lock: the one run of the operation
+    // and the organization's cap are its answers, not this step's.
+    const reserved = await this.repo.reserveAgentRun({ operationId: loaded.operation.id, ...identity });
+    if (reserved.error) return fromDatabaseRefusal(reserved.error);
+    return { ok: true, data: toAssistantRun(reserved.data) };
+  }
+
+  async finishAssistantRun(runId: string, figures: AssistantRunFigures): Promise<OperationsResult<AssistantRun>> {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    const gated = await this.requirePlugin();
+    if (gated) return gated;
+    if (!UUID_RE.test(runId)) return this.invalidId("run_id", "run id");
+
+    const finished = await this.repo.finishAgentRun({ runId, ...figures });
+    if (finished.error) return fromDatabaseRefusal(finished.error);
+    return { ok: true, data: toAssistantRun(finished.data) };
+  }
+
   async cancelInvestigation(operationId: string): Promise<OperationsResult<Investigation>> {
     const inactive = this.ensureActive();
     if (inactive) return inactive;
@@ -340,6 +381,13 @@ export class OperationsCapability extends OperationsReader implements Operations
   }
 
 }
+
+const toAssistantRun = (row: OperationAgentRun): AssistantRun => ({
+  id: row.id,
+  operationId: row.operation_id,
+  status: row.status,
+  startedAt: row.started_at,
+});
 
 /** The capture function's answer as a step's. A composite with a null where it must hold a value is not one the function returns. */
 function answerOfCapture(answer: OperationCaptureResult): OperationsResult<CaptureOutcome> {
