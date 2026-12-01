@@ -18,6 +18,12 @@
  *    20261129100000), the plugin gate, and a refusal of every
  *    write, of every table and column not granted and of every definer
  *    function not listed.
+ * 3. As an agent token signed in as a tenant (RFC #259 § 5, #302;
+ *    20261130100000): its own unit through fn_tenant_home, which the agent
+ *    listing reads, only while the assistant and the tenant app are both on
+ *    for the unit's organization, nothing of another unit, and no row of
+ *    tenants, tenant_devices or devices. A staff member's agent token gets
+ *    no row from fn_tenant_home (section 2).
  *
  * The hook that gives an agent client's token this role is tested in
  * auth_access_token_hook_clients.test.ts, end to end included.
@@ -83,9 +89,12 @@ const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] =
  * communities call it as the caller. user_can_access_community and
  * user_can_access_microgrid: the policies on microgrids and edges call them
  * as the caller. mgm_plugin_enabled_for_org: the plugin gate and the
- * composers.
+ * composers. fn_tenant_home: the host's units, which the agent listing
+ * reads for a tenant's own assistant (20261130100000), answered to this
+ * role only where the assistant and the tenant app are both on.
  */
 const DEFINER_FUNCTIONS = [
+  "public.fn_tenant_home(uuid)",
   "public.is_super_admin()",
   "public.mgm_plugin_enabled_for_org(uuid, text)",
   "public.user_can_access_community(uuid)",
@@ -251,6 +260,7 @@ const EMAILS = {
   superAdmin: `agent-role-super-${RUN}@test.local`,
   manager: `agent-role-manager-${RUN}@test.local`,
   otherManager: `agent-role-other-${RUN}@test.local`,
+  tenant: `agent-role-tenant-${RUN}@test.local`,
 };
 const ORG = randomUUID();
 const OTHER_ORG = randomUUID();
@@ -266,6 +276,10 @@ const PLACES = {
 let superAdmin: TestUser;
 let manager: TestUser;
 let otherManager: TestUser;
+let tenant: TestUser;
+
+/** Two units on OTHER_ORG's microgrid: the tenant's own and another tenant's (20261130100000). */
+const UNITS = { own: randomUUID(), other: randomUUID() };
 
 describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeout: 120_000 }, () => {
   beforeAll(async () => {
@@ -299,8 +313,15 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       { org_id: ORG, plugin_name: "billing", version: "1", enabled: false },
       { org_id: ORG, plugin_name: "assistant", version: "1", enabled: true },
       { org_id: OTHER_ORG, plugin_name: "assistant", version: "1", enabled: true },
+      { org_id: OTHER_ORG, plugin_name: "tenant-app", version: "1", enabled: true },
     ]);
     expect(pluginError).toBeNull();
+
+    const { error: tenantsError } = await svc.from("tenants").insert([
+      { id: UNITS.own, microgrid_id: PLACES[OTHER_ORG].microgrid, display_name: "Own renter", unit_label: "A1", primary_phone: "+256700000302" },
+      { id: UNITS.other, microgrid_id: PLACES[OTHER_ORG].microgrid, display_name: "Other renter", unit_label: "B2", primary_phone: "+256700000303" },
+    ]);
+    expect(tenantsError).toBeNull();
 
     superAdmin = await createTestUser({ email: EMAILS.superAdmin, role: "super_admin" });
     manager = await createTestUser({
@@ -318,6 +339,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       scopeId: OTHER_ORG,
       extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: OFF_ORG }],
     });
+    tenant = await createTestUser({ email: EMAILS.tenant, role: "tenant", scopeId: UNITS.own });
   }, 60_000);
 
   afterAll(async () => {
@@ -843,7 +865,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       const calls: [string, Record<string, unknown>][] = [
         ["fn_list_visible_users", { _target_user_ids: null }],
         ["user_can_access_tenant", { _tenant_id: randomUUID() }],
-        ["fn_tenant_home", { _tenant_id: randomUUID() }],
+        ["fn_tenant_shared_meter_days", { _tenant_id: randomUUID(), _from_date: "2026-11-01", _to_date: "2026-11-30" }],
         ["fn_tenant_access_list", { _tenant_id: randomUUID() }],
       ];
       for (const [fn, args] of calls) {
@@ -853,6 +875,77 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       // The same call with the browser token is answered.
       const { error } = await superAdmin.client.rpc("user_can_access_tenant", { _tenant_id: randomUUID() });
       expect(error).toBeNull();
+    });
+
+    it("gets no row from fn_tenant_home, a super admin's and a manager of the unit's organization included", async () => {
+      // fn_tenant_home answers only a caller holding a tenant row for the
+      // unit (user_can_access_tenant, which has no staff branch), and both
+      // plugins are on for the unit's organization, OTHER_ORG, so nothing
+      // but the tenant row decides this.
+      for (const [label, user] of [
+        ["super admin", superAdmin],
+        ["manager", manager],
+      ] as const) {
+        const agent = await agentOf(user);
+        const { data, error } = await agent.rpc("fn_tenant_home", { _tenant_id: UNITS.own });
+        expect(error, label).toBeNull();
+        expect(data, label).toEqual([]);
+      }
+    });
+  });
+
+  // ── 3. A tenant's own assistant (#302) ──────────────────────────────────
+
+  describe("through the database API, as an agent token signed in as a tenant", () => {
+    const agentOf = async (user: TestUser) => clientAs(await mintAgentJwt(user.userId));
+
+    it("reads its own unit through fn_tenant_home, as the agent listing does, and nothing of another unit", async () => {
+      const agent = await agentOf(tenant);
+      const own = await agent.rpc("fn_tenant_home", { _tenant_id: UNITS.own });
+      expect(own.error).toBeNull();
+      expect(own.data).toEqual([expect.objectContaining({ tenant_id: UNITS.own, organization_id: OTHER_ORG })]);
+      const other = await agent.rpc("fn_tenant_home", { _tenant_id: UNITS.other });
+      expect(other.error).toBeNull();
+      expect(other.data).toEqual([]);
+    });
+
+    it("gets no row from fn_tenant_home while the assistant or the tenant app is off for the unit's organization", async () => {
+      const svc = await serviceClient();
+      const agent = await agentOf(tenant);
+      for (const plugin of ["assistant", "tenant-app"]) {
+        const off = await svc.from("mgm_plugins").update({ enabled: false }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+        expect(off.error, plugin).toBeNull();
+        try {
+          const { data, error } = await agent.rpc("fn_tenant_home", { _tenant_id: UNITS.own });
+          expect(error, plugin).toBeNull();
+          expect(data, plugin).toEqual([]);
+          // The tenant's own browser token is answered as before.
+          const browser = await tenant.client.rpc("fn_tenant_home", { _tenant_id: UNITS.own });
+          expect(browser.data, plugin).toEqual([expect.objectContaining({ tenant_id: UNITS.own })]);
+        } finally {
+          const on = await svc.from("mgm_plugins").update({ enabled: true }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+          expect(on.error, plugin).toBeNull();
+        }
+      }
+      const { data } = await agent.rpc("fn_tenant_home", { _tenant_id: UNITS.own });
+      expect(data).toEqual([expect.objectContaining({ tenant_id: UNITS.own })]);
+    });
+
+    it("reads only its own role row, the one the host's units start from", async () => {
+      const agent = await agentOf(tenant);
+      const { data, error } = await agent.from("user_roles").select("user_id, role, scope_type, scope_id");
+      expect(error).toBeNull();
+      expect(data).toEqual([{ user_id: tenant.userId, role: "tenant", scope_type: "tenant", scope_id: UNITS.own }]);
+    });
+
+    it("is refused, with 42501, tenants, tenant_devices and devices, its own unit's included", async () => {
+      const agent = await agentOf(tenant);
+      for (const table of ["tenants", "tenant_devices", "devices"]) {
+        const { error } = await agent.from(table).select("id").limit(1);
+        expect(error?.code, table).toBe("42501");
+      }
+      const browser = await tenant.client.from("tenants").select("id");
+      expect(browser.data).toEqual([{ id: UNITS.own }]);
     });
   });
 });

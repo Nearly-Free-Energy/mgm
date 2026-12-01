@@ -141,10 +141,7 @@ describe("OPERATIONS_SURFACE", () => {
     expect(out).not.toContain('"operations.investigation" is not on the list of views an assistant may read (src/lib/gui/assistant-reads.ts)');
   });
 
-  it("still refuses the mark for a tenant view, and from configure or system navigation", () => {
-    expect(refused(OPERATIONS_SURFACE, (c) => Object.assign(c.views[1], { scope: "tenant", params: {}, entity: undefined }))).toContain(
-      "a tenant view cannot be read by an assistant",
-    );
+  it("still refuses the mark from configure or system navigation", () => {
     for (const group of ["configure", "system"]) {
       const out = refused(OPERATIONS_SURFACE, (c) => {
         c.nav = [{ id: "operations.investigation-nav", title: "Investigation", icon: "devices", group, order: 1, view: "operations.investigation" }];
@@ -153,9 +150,9 @@ describe("OPERATIONS_SURFACE", () => {
     }
   });
 
-  it("still refuses the mark on every view of billing, payments, Pesapal and the tenant app", () => {
+  it("still refuses the mark on every view of billing, payments and Pesapal", () => {
     // The investigation view contributed by another plugin is refused by the plugin's reading, listed or not.
-    for (const plugin of ["billing", "payments", "pesapal", "tenant-app"]) {
+    for (const plugin of ["billing", "payments", "pesapal"]) {
       expect(refused(OPERATIONS_SURFACE, (c) => (c.plugin = plugin))).toContain(`a ${plugin} view cannot be read by an assistant`);
     }
   });

@@ -8,14 +8,17 @@ import "server-only";
  * value always gets the same answer.
  *
  * Refused, at any depth outside the data subtrees (DATA_KEYS in ./parse.ts:
- * `ext`, `prefill`, `params`):
+ * `ext`, `prefill`, `params`), except the model's own entity naming the
+ * reader's own unit in a tenant view read by that tenant's agent client
+ * (findRefusedReference's `own`, ADR-007 decision 10):
  *
  * - an entity reference (`entity`, each of `related`, and `ref` on a Value
  *   with `t: "ref"`) of a kind in ASSISTANT_REFUSED_KINDS (tenant, device,
  *   rate schedule, billing period, line item, payment attempt, community
  *   management's tenant access, the organization directory's person), or of a
  *   plugin's own kind whose alias names no plugin in the catalog or a plugin
- *   ASSISTANT_READING refuses (./contribution-schema.ts). Devices are refused
+ *   ASSISTANT_READING refuses (./contribution-schema.ts), or of the tenant
+ *   app, whose own kinds would be about a tenant. Devices are refused
  *   because an EntityRef's label is a device's name, which decision 6 keeps
  *   out of every staff view;
  * - an href (HREF_KEYS in ./parse.ts: `href`, `link`, `next`) that is not a
@@ -26,12 +29,13 @@ import "server-only";
  *   a fragment, which can name a record; a page path that names no
  *   contributed view and no catalog page; a page path whose view or catalog
  *   page belongs to a plugin ASSISTANT_READING refuses (billing, payments,
- *   Pesapal, the tenant app), bare or with any parameter, since
+ *   Pesapal), bare or with any parameter, since
  *   nobody reviews such a plugin's pages or their `query` against ADR-007
  *   (its views can never be on ASSISTANT_READS) and its parameters can name
  *   a tenant or a bill (`?tenant_id=`, `?bill=`); a tenant view's path (`scope:
  *   "tenant"`), bare or with any parameter (`?unit=` names the unit); a page
- *   path with a segment of a refused kind; and a page path with a search
+ *   path with a segment of a refused kind; a tenant app page no view serves;
+ *   and a page path with a search
  *   parameter other than its view's declared `query` names and `org` (a
  *   catalog page that no view serves takes none), since a parameter such as
  *   `?tenant=` names a record the path does not. A declared parameter of a
@@ -55,7 +59,7 @@ import "server-only";
  * person, billing or payment record, or a view scope other than "tenant"
  * comes to be about a tenant's own unit, revisit this rule.
  */
-import { CORE_ENTITY_KINDS, getPluginByAlias, matchCatalogPage } from "@/lib/plugins/bundled";
+import { CORE_ENTITY_KINDS, getPluginByAlias, matchCatalogPage, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { isSameOriginPath } from "../shared/href";
 import { ASSISTANT_READING, ASSISTANT_REFUSED_KINDS } from "./contribution-schema";
 import { matchView } from "./match-view";
@@ -82,7 +86,10 @@ export function refusedKind(kind: string): boolean {
   const dot = kind.indexOf(".");
   if (dot <= 0) return true;
   const plugin = getPluginByAlias(kind.slice(0, dot));
-  return plugin === undefined || refusedPlugin(plugin.name);
+  // The tenant app's views may be read (by a tenant's own assistant, ADR-007
+  // decision 10), but a kind of its own would be about a tenant's unit,
+  // which no reference may name.
+  return plugin === undefined || refusedPlugin(plugin.name) || plugin.name === TENANT_APP_PLUGIN_NAME;
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -111,12 +118,25 @@ export function hrefRefusal(href: string, views: readonly RegisteredView[]): str
   if (!page) return "unknown page";
   for (const kind of Object.values(page.page.params)) if (refusedKind(kind)) return kind;
   if (refusedPlugin(page.plugin.name)) return "refused plugin";
+  // Every tenant app page is about the caller's own unit, as a tenant view is.
+  if (page.plugin.name === TENANT_APP_PLUGIN_NAME) return "tenant page";
   return names.length === 0 ? null : "search parameter";
 }
 
 /** Whether ASSISTANT_READING refuses `plugin`'s reading; a name missing from it is refused. */
 function refusedPlugin(plugin: string): boolean {
   return (ASSISTANT_READING as Readonly<Record<string, string>>)[plugin] !== "per view";
+}
+
+/** Whether `ref` names the tenant `own` names: the reader's own unit, by its id. */
+function isOwnTenant(ref: unknown, own: { tenant: string } | undefined): boolean {
+  return (
+    own !== undefined &&
+    isPlain(ref) &&
+    ref.kind === "tenant" &&
+    typeof ref.id === "string" &&
+    ref.id.toLowerCase() === own.tenant.toLowerCase()
+  );
 }
 
 function entityRefusal(ref: unknown): string | null {
@@ -127,8 +147,19 @@ function entityRefusal(ref: unknown): string | null {
 /**
  * The first reference in `value` an assistant may not be given, or null.
  * `value` is a view model or a signal that has passed its schema.
+ *
+ * `own` is given only for a tenant view read by an agent client signed in as
+ * that tenant (readTenantView in ./assistant-read.ts; ADR-007 decisions 6, 7
+ * and 10): the model's own `entity`, at its top level, may then name that
+ * tenant, by `own.tenant`, the unit's id, and nothing else about any tenant
+ * is let through, another tenant's id, a tenant elsewhere in the model and a
+ * link to a tenant view included.
  */
-export function findRefusedReference(value: unknown, views: readonly RegisteredView[]): ReferenceRefusal | null {
+export function findRefusedReference(
+  value: unknown,
+  views: readonly RegisteredView[],
+  own?: { tenant: string },
+): ReferenceRefusal | null {
   let found: ReferenceRefusal | null = null;
   const refuse = (path: (string | number)[], kind: string) => {
     found ??= { path: path.join(".") || "(value)", kind };
@@ -153,7 +184,7 @@ export function findRefusedReference(value: unknown, views: readonly RegisteredV
         }
         if (key === "entity" || (key === "ref" && node.t === "ref")) {
           const kind = entityRefusal(child);
-          if (kind !== null) refuse(at, kind);
+          if (kind !== null && !(key === "entity" && path.length === 0 && isOwnTenant(child, own))) refuse(at, kind);
         }
         if (key === "related" && Array.isArray(child)) {
           child.forEach((ref, i) => {

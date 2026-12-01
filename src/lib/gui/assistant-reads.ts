@@ -8,12 +8,23 @@ import "server-only";
  * with its kind; the contribution check (host/server/contribution-schema.ts)
  * refuses the mark on anything else when the contribution registers. Being
  * listed does not lift that check's other refusals: a view or watcher of a
- * plugin whose reading is refused there (billing, payments, Pesapal, the
- * tenant app), a view whose path names a tenant, device or billing or
- * payment record, a view that takes signals, a view that declares a key
- * prefix, a tenant view and a view
- * reached from configure or system navigation are refused the mark whether
- * listed or not.
+ * plugin whose reading is refused there (billing, payments, Pesapal), a view
+ * whose path names a tenant, device or billing or payment record, a view
+ * that takes signals, a view that declares a key prefix and a view reached
+ * from configure or system navigation are refused the mark whether listed
+ * or not.
+ *
+ * A tenant view (`scope: "tenant"`) may be listed and marked like any other
+ * view, with one meaning (ADR-007 decision 10, RFC #259 § 5): the host
+ * serves it only to an agent client signed in as that tenant, for one of
+ * their own units, while the tenant app and the assistant are both on for
+ * the unit's organization (dispatchTenantView in host/server/view.ts), and
+ * never to a staff member's assistant. Its entry sets `agentClient`:
+ * without it no reader is served the view, since the in-process read
+ * interface never serves a tenant view (readableView in
+ * host/server/assistant-read.ts). The tenant's own id, as the view's
+ * entity, and the unit label and display name are the only things about a
+ * tenant its model may carry (ADR-007 decision 6).
  *
  * The list is the review that no mechanical check can make: whether a view's
  * cells and fields carry only what ADR-007 decision 6 lets reach a model.
@@ -36,9 +47,9 @@ import "server-only";
  *
  * ADR-007's first list is the view `metering.site-day`, the watcher
  * `metering.connection`, the investigation view (`operations.investigation`,
- * A3-5), and on decision 10's condition the tenant views `tenant.home`,
- * `tenant.usage-month` and `tenant.usage-day`; A1's and A3's pull requests
- * add them, one entry each.
+ * A3-5), and the tenant views `tenant.home`, `tenant.usage-month` and
+ * `tenant.usage-day` (decision 10, read only by the tenant's own agent
+ * client); A1's, A3's and #259 D2's pull requests add them, one entry each.
  */
 
 /**

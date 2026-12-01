@@ -470,12 +470,32 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   each entry's withheld fields and links applied, and a model with a
   tenant, billing-period or payment reference refused. `dispatchView`
   refuses an agent client any view asked for outside that interface.
+- A tenant view (RFC #259 § 5, ADR-007 decision 10) goes only to an agent
+  client signed in as that tenant, about one of the person's own units. It
+  takes no `org`: the unit is the one the href names with `unit=`, or the
+  person's only unit, chosen among their tenant rows, and read with
+  `fn_tenant_home`, whose organization is the only one asked about
+  (`unitAssistantGate`). The read interface reads it with `unit`, and
+  `dispatchTenantView` asks the assistant's gate and then the tenant app's
+  about that organization before the loader runs (`tenantAgentGate`), so
+  it is refused while either is off. That refusal is `404 gui_not_found`,
+  never the gates' `409`: `fn_tenant_home` answers an agent token no row
+  for a unit whose organization has either plugin off, so the unit is not
+  found before a gate is asked, as the agent listing leaves it out, and a
+  gate's `409`, which comes only from a plugin turned off between the two
+  reads, is answered the same way (`unitPluginOff` in `view.ts`); a gate's
+  `503` is passed on. A staff member's assistant, holding no
+  tenant row for the unit, reaches no tenant view. In such a view the model
+  may name that tenant as its entity, and nothing else about any tenant.
 - The agent listing, `GET /api/gui/agent/places` (`agent-places.ts`, only
   for agent clients, `403 gui_agent_only` for anyone else), lists the
   person's organizations where the assistant plugin is on. Each comes with
   its communities, microgrids and edges by id and name, and the views (id
   and path pattern) and watchers it may read there. An organization where
-  the assistant is off is left out. It carries no email, no user id and no
+  the assistant is off is left out. It also lists the person's own units,
+  by tenant id alone, where the tenant app and the assistant are both on
+  for the unit's organization, each with the tenant views it may read. It
+  carries no email, no user id, no unit label or tenant name and no
   signal.
 - `prepareAction` refuses it, whatever route calls it.
 
@@ -488,7 +508,12 @@ microgrids and edges in the organizations where the assistant plugin is
 on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
 each of the three tables asks the plugin for the row's organization, so a
 direct database read with the token finds no place where it is off. Other
-columns of those tables stay closed. A view's loader or a watcher reads under the role only
+columns of those tables stay closed. Since `20261130100000` it also runs
+`fn_tenant_home`, with which the agent listing reads a tenant's own units,
+and which answers the role only for a unit whose organization has the
+assistant and the tenant app both on, so a direct database call with the
+token finds no unit where either is off; it reads no row of `tenants`,
+`tenant_devices` or `devices`. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
 test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
@@ -923,15 +948,19 @@ and `scope: "tenant"` a view about one unit the caller rents (RFC mgm#197 §
 4). A tenant view's path has no segments; the host picks the unit from the
 caller's own tenant rows (`?unit=<tenants.id>`, or their only unit,
 `chooseTenantUnit` in `src/lib/gui/host/shared/tenant-units.ts`), reads
-nothing of an organization, asks no gate, offers no action and never embeds
-it in another view. Its loader gets a `TenantRequest` and authorizes the unit
+nothing of an organization, offers no action and never embeds it in another
+view. For a person's own session it asks no gate; for an agent client it
+asks the assistant's and the tenant app's about the unit's organization
+(see "Who is calling"). Its loader gets a `TenantRequest` and authorizes the unit
 itself through `composeTenantApp`, which also refuses while the tenant app is
 off for the unit's organization. Nav entries carry an audience, `staff` by
 default, `super-admin` or `tenant`; a tenant entry names a tenant view, and
 any entry that leads to a tenant view is a tenant entry. A tenant view is
-never attached to another view and never read by an assistant (#133's data
-boundary). `contribution-schema.ts` refuses a contribution that breaks any of
-these, and `credential-canary.db.test.ts` dispatches each tenant view as a
+never attached to another view. It is read by an assistant only with one
+meaning (RFC #259 § 5, ADR-007 decision 10): marked and listed, it is served
+to an agent client signed in as that tenant, for their own unit, and never
+to a staff member's assistant. `contribution-schema.ts` refuses a
+contribution that breaks any of these, and `credential-canary.db.test.ts` dispatches each tenant view as a
 tenant of every seeded unit.
 
 Tenant entries are shown by the plugin state of the caller's own units'
@@ -1038,9 +1067,9 @@ a view or watcher another way, revisit this.
   `ASSISTANT_READING` refuses; any `/api` path; a page path with a fragment,
   one no view or catalog page serves, or one with a segment of a refused
   kind; a page path whose view or catalog page belongs to a plugin whose
-  reading is refused (billing, payments, Pesapal, the tenant app), or whose
-  view is a tenant view, bare or with any search
-  parameter, declared or not; a search parameter other than `org` and the
+  reading is refused (billing, payments, Pesapal), or whose
+  view is a tenant view or whose page is the tenant app's, bare or with any
+  search parameter, declared or not; a search parameter other than `org` and the
   view's declared `query` names on any other page path (a catalog page no
   view serves takes none); an outside link; a share or a download. An
   answer over 200 000 characters of JSON is refused. The host's own refusals pass
