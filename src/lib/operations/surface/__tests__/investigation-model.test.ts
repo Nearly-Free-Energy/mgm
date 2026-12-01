@@ -3,13 +3,16 @@
  * real captured cases (docs/investigation-cases.md § 2: each is rebuilt as
  * the regeneration test rebuilds it, its snapshot captured and its result
  * written by the deterministic investigator), plus the shapes no case
- * reaches: a running, failed and cancelled investigation, a record that does
- * not parse and a result that does not.
+ * reaches: a running, failed and cancelled investigation (a cancelled one
+ * with nothing captured and with a stored record), a record that does not
+ * parse and a result that does not.
  *
- * What the view may show, and may not: the status, the window, the records
- * (outcome, size, capture time, a refusal's closed reason in words), and the
- * result's findings, causes and limits as plain pointers. Never a device's
- * name, a tenant's, a stored error text or the raw reason code.
+ * What the view may show, and may not: the status, the window, when the
+ * investigation started and, once it has, when it ended (both in the
+ * window's zone, or in UTC for a zone this runtime does not know), the
+ * records (outcome, size, capture time, a refusal's closed reason in words),
+ * and the result's findings, causes and limits as plain pointers. Never a
+ * device's name, a tenant's, a stored error text or the raw reason code.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFmt } from "@/lib/gui/fmt";
@@ -203,6 +206,8 @@ describe("the investigation view's model, for investigations the cases do not re
     expect(textOf(field(built, "status")?.value)).toBe("Running");
     expect(textOf(field(built, "evidence_note")?.value)).toBe("Nothing has been captured yet.");
     expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.noResultYet);
+    // It has not ended, so it names no end.
+    expect(field(built, "ended")).toBeUndefined();
     expect(built.actions).toEqual([
       { action: "operations.continue-investigation", params: { id: MICROGRID, operationId: OP } },
       { action: "operations.cancel-investigation", params: { id: MICROGRID, operationId: OP } },
@@ -295,11 +300,88 @@ describe("the investigation view's model, for investigations the cases do not re
       });
       expect(field(built, "failure")?.value).toMatchObject({ t: "status", v: code });
       expect(textOf(field(built, "failure_note")?.value), code).toBe(FAILURE_WORDS[code]);
+      expect(field(built, "ended")?.value, code).toEqual(fmt.datetime("2026-11-25T06:00:02Z", "Africa/Kampala"));
       expect(built.actions).toEqual([]);
       expect(textOf(field(built, "evidence_note")?.value)).toBe("Nothing was captured.");
       expect(textOf(field(built, "result_note")?.value)).toBe("None: the investigation ended without a result.");
       expect(strictParseModel(VIEW, built).ok, code).toBe(true);
     }
+  });
+
+  it("shows a cancelled investigation with when it started and ended, no reason, no result and no actions", () => {
+    const built = model({ investigation: investigation({ status: "cancelled", endedAt: "2026-11-25T07:15:00Z" }), evidence: [], fmt });
+    expect(textOf(field(built, "status")?.value)).toBe("Cancelled");
+    // A cancelled investigation has no failure code (operations_failed_has_code), so no reason is shown.
+    expect(field(built, "failure")).toBeUndefined();
+    expect(field(built, "failure_note")).toBeUndefined();
+    expect(built.body.sections[0].fields.map((f) => f.key)).toEqual(["status", "day", "zone", "started", "ended"]);
+    expect(field(built, "started")).toEqual({ key: "started", label: "Started", value: fmt.datetime("2026-11-25T06:00:00Z", "Africa/Kampala") });
+    expect(field(built, "ended")).toEqual({ key: "ended", label: "Ended", value: fmt.datetime("2026-11-25T07:15:00Z", "Africa/Kampala") });
+    expect(textOf(field(built, "evidence_note")?.value)).toBe("Nothing was captured.");
+    expect(textOf(field(built, "result_note")?.value)).toBe("None: the investigation ended without a result.");
+    expect(built.actions).toEqual([]);
+    expect(strictParseModel(VIEW, built).ok).toBe(true);
+  });
+
+  it("shows a cancelled investigation's stored record, and still no result and no actions", () => {
+    const { evidence } = completed("C14");
+    const built = model({ investigation: investigation({ status: "cancelled", endedAt: "2026-11-25T07:15:00Z" }), evidence, fmt });
+    expect(textOf(field(built, "status")?.value)).toBe("Cancelled");
+    expect(built.body.sections.map((s) => s.title)).toEqual(["Investigation", "Record 1", "Result"]);
+    expect(field(built, "evidence_note")).toBeUndefined();
+    expect(textOf(field(built, "evidence_outcome")?.value)).toBe("Refused");
+    expect(textOf(field(built, "evidence_reason")?.value)).toBe(REFUSAL_WORDS.metering_disabled);
+    expect(textOf(field(built, "result_note")?.value)).toBe("None: the investigation ended without a result.");
+    expect(field(built, "result_outcome")).toBeUndefined();
+    expect(built.actions).toEqual([]);
+    expect(strictParseModel(VIEW, built).ok).toBe(true);
+  });
+
+  it("names when it started, and when it ended once it has, in the window's zone", () => {
+    const createdAt = "2026-11-25T06:00:00Z";
+    const running = model({ investigation: investigation(), evidence: [], fmt });
+    expect(field(running, "started")?.value).toEqual(fmt.datetime(createdAt, "Africa/Kampala"));
+    expect(field(running, "ended")).toBeUndefined();
+    // The zone is applied: 06:00 UTC is 09:00 in Kampala.
+    expect(textOf(field(running, "started")?.value)).toContain("09:00");
+    expect(textOf(field(running, "started")?.value)).not.toBe(fmt.datetime(createdAt, "UTC").text);
+
+    const failed = model({
+      investigation: investigation({ status: "failed", failureCode: "access_refused", endedAt: "2026-11-25T06:00:02Z" }),
+      evidence: [],
+      fmt,
+    });
+    expect(field(failed, "started")?.value).toEqual(fmt.datetime(createdAt, "Africa/Kampala"));
+    expect(field(failed, "ended")?.value).toEqual(fmt.datetime("2026-11-25T06:00:02Z", "Africa/Kampala"));
+
+    // completed() ends in the same minute it starts, so the two texts match; the stored times (v) do not.
+    const { investigation: inv, evidence } = completed("C01");
+    const done = model({ investigation: inv, evidence, fmt });
+    expect(field(done, "started")?.value).toEqual(fmt.datetime(createdAt, "Africa/Kampala"));
+    expect(field(done, "ended")?.value).toEqual(fmt.datetime("2026-11-25T06:00:09Z", "Africa/Kampala"));
+    expect(field(done, "ended")?.value).toMatchObject({ v: "2026-11-25T06:00:09Z" });
+  });
+
+  it("names when it started and ended in UTC for a zone this runtime does not know, and for the fallback zone", () => {
+    const unknown = model({
+      investigation: investigation({ windowTz: "Mars/Olympus", status: "cancelled", endedAt: "2026-11-25T07:15:00Z" }),
+      evidence: [],
+      fmt,
+    });
+    expect(field(unknown, "started")?.value).toEqual(fmt.datetime("2026-11-25T06:00:00Z", "UTC"));
+    expect(field(unknown, "ended")?.value).toEqual(fmt.datetime("2026-11-25T07:15:00Z", "UTC"));
+    expect(textOf(field(unknown, "started")?.value)).toContain("06:00");
+    // The zone field still names the window's zone as it is stored.
+    expect(textOf(field(unknown, "zone")?.value)).toBe("Mars/Olympus");
+
+    const fallback = model({
+      investigation: investigation({ windowTz: "UTC", windowZone: "fallback", status: "cancelled", endedAt: "2026-11-25T07:15:00Z" }),
+      evidence: [],
+      fmt,
+    });
+    expect(field(fallback, "started")?.value).toMatchObject({ t: "datetime", tz: "UTC", v: "2026-11-25T06:00:00Z" });
+    expect(field(fallback, "ended")?.value).toMatchObject({ t: "datetime", tz: "UTC", v: "2026-11-25T07:15:00Z" });
+    expect(textOf(field(fallback, "zone_note")?.value)).toBe(ZONE_FALLBACK_NOTE);
   });
 
   it("has words for every failure code, refusal reason, category, cause, role and way to confirm", () => {

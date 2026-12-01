@@ -330,13 +330,13 @@ Operation failure codes, kept on the operation since no snapshot can hold them (
 
 ## 9. Export, restore and deletion
 
-Tables in `public` go into `data.sql` (scripts/backup/export-database.sh:628, 652-657) and the row-count check (backup-and-restore.md:897-919). No Storage bucket, Vault secret or scheduled job.
+Tables in `public` go into `data.sql` (scripts/backup/export-database.sh:628, 652-658) and the row-count check (backup-and-restore.md:1184-1206). No Storage bucket, Vault secret or scheduled job.
 
-A2's runbook text (A2 exit; coordinate with #50, which owns export coverage under #30's M4 bullet) is the section "Investigation records" of docs/runbooks/backup-and-restore.md, written against the migrations through `20261126210000`; if a later migration changes what it says about sizes, the budget, retention or privileges, change it there. It must cover:
+A2's runbook text (A2 exit; coordinate with #50, which owns export coverage under #30's M4 bullet) is the section "Investigation records" of docs/runbooks/backup-and-restore.md, written against the migrations through `20261130120000` (and checked against `20261201130000`, which changes only the codes a stored trace may carry); if a later migration changes what it says about sizes, the budget, retention or privileges, change it there. It must cover:
 
-1. **Recovery inputs** (:20-35): operations and evidence are exported: site telemetry, tenant meter readings by device id, staff user ids as capturers and, in the run records of § 9, as starters, no tenant names or contact details; confidential like the rest (:49-55). Old export files keep rows past retention; the operator decides their life.
-2. **The load.** Triggers do not run in the replica-mode load (:536-545). Verification confirms each stored size matches its content and counted bytes are within budget.
-3. **Investigations open or finished after the export,** like "Billing periods closed after the export" (:746-779): an operation comes back in its state at `data_dump_started_utc`, so one that ended after it is `running` again, without the records and result written after it. An authorised person continues or cancels each `running` operation (O4), never editing by SQL; operations created after `data_dump_started_utc` are missing and rerun if needed.
+1. **Recovery inputs** (:20-35): operations and evidence are exported: site telemetry, tenant meter readings by device id, staff user ids as capturers and, in the run records of § 9, as starters, no tenant names or contact details; confidential like the rest (:50-55). Old export files keep rows past retention; the operator decides their life.
+2. **The load.** Triggers do not run in the replica-mode load (:540-550). Verification confirms each stored size matches its content and counted bytes are within budget.
+3. **Investigations open or finished after the export,** like "Billing periods closed after the export" (:755-787): an operation comes back in its state at `data_dump_started_utc`, so one that ended after it is `running` again, without the records and result written after it. An authorised person continues or cancels each `running` operation (O4), never editing by SQL; operations created after `data_dump_started_utc` are missing and rerun if needed.
 4. **Expired rows** from an old export are removed by the retention passes of the next creations, within the per-pass bound (§8), rehearsals included.
 5. **Assisted-run records** (`operation_agent_runs`, A3-9) are exported and restored with the operations they belong to. A run restored as `running` is ended as `expired` by the next reservation in its organization; see the runbook's "Assisted-run records".
 
