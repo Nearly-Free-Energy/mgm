@@ -295,7 +295,11 @@ export async function middleware(request: NextRequest) {
   // finds them through the import graph, and a new one that does not breaks
   // this. Local verification needs an asymmetric signing key (the project's
   // is ES256); with a shared-secret key getClaims() falls back to getUser()
-  // and saves nothing. If the project's key type changes, revisit.
+  // and saves nothing. verifyBearer (src/lib/runtime/bearer.ts) checks client
+  // tokens against the same published keys but has no such fallback and
+  // accepts ES256 only: unless the project's current key is ES256, it
+  // refuses every bearer token as auth_refused (401) while browser sessions
+  // keep working. If the project's key type changes, revisit both.
   //
   // A client's token in the session cookie counts as signed out
   // (callerFromClaims): the cookie is a browser's session, and a client's

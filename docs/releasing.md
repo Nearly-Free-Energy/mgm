@@ -23,7 +23,11 @@ holds `SELECT` and `DELETE` on `auth.sessions` and `SELECT` and `UPDATE` on
 administrator's End app uses all four, #273). If the project has turned
 row-level security on for `auth.sessions` or `auth.oauth_consents`, the
 functions' owner must still read them (for example by holding `BYPASSRLS`),
-or Connected apps lists nothing.
+or Connected apps lists nothing. Check too that the project's current JWT
+signing key is ES256 and that `/auth/v1/.well-known/jwks.json` lists it, as
+[docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says:
+MGM refuses every client token signed with any other key, while browser
+sessions keep working.
 Then turn on the OAuth server as
 [docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says,
 only once the access-token hook is on.
