@@ -542,7 +542,7 @@ export const ASSISTANT_PLUGIN: BundledPlugin = {
   version: ASSISTANT_PLUGIN_VERSION,
   displayName: "Assistant",
   description:
-    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. What it reads goes to that assistant's model provider. Off until an organization manager turns it on.",
+    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. What it reads goes to that assistant's model provider. Where this installation also holds a key for the Claude API, it is also what lets MGM's own assistant investigate a finished site day. Each call sends Anthropic (api.anthropic.com) MGM's fixed instructions, the investigation's readings and values calculated from them, device types, dates, the time zone, and the ids of this organization, community, microgrid, edges and devices. It never sends tenant names, ids or contact details, device names, payment data, the EMS address or user name, staff ids or anything a person typed. Anthropic's own terms govern how long it keeps a call. MGM stores only a record of each run, never what was sent or answered. Off until an organization manager turns it on.",
   // None. It reads only through the GUI host, which asks the gate of each
   // view's and watcher's own plugin as for a page, and no other plugin
   // depends on it (ADR-007 decision 5). If it comes to read a plugin's
@@ -555,8 +555,11 @@ export const ASSISTANT_PLUGIN: BundledPlugin = {
   provides: [],
   // Its route is the GUI host's (GET /api/gui/agent/places, under /api/gui,
   // which the organization directory owns), and it has no page, view or
-  // table. MGM's own model provider, which ADR-007 decision 5 registers only
-  // when the installation's model credential is set, is not part of it yet.
+  // table. MGM's own model provider registers into the root's
+  // `modelProviders` only while the installation's model credential is set
+  // (src/lib/assistant-models/anthropic-plugin.ts, ADR-007 decision 5), so it
+  // is not part of this entry: the description above states what it sends,
+  // and must change with ADR-009 decision 5's list of what leaves.
   routes: [],
   pages: [],
   tables: [],

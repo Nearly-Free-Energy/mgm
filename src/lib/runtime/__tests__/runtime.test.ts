@@ -90,11 +90,15 @@ describe("MGM root runtime", () => {
       "pesapal",
       "mail-transports",
       "smtp",
+      "model-providers",
+      "anthropic-model",
     ]);
     expect(runtime.catalog.plugins).toBe(MGM_BUNDLED_PLUGINS);
     expect(runtime.meteringProviders.names()).toEqual(["openems"]);
     expect(runtime.paymentProviders.names()).toEqual(["pesapal"]);
     expect(runtime.mailTransports.has("smtp")).toBe(true);
+    // No model provider without the installation's credential (ADR-007 decision 5).
+    expect(runtime.modelProviders.names()).toEqual([]);
     // Each contribution or compiled-in GUI added later shows up here.
     expect(runtime.mgmSurface.snapshot().views.map((v) => `${v.plugin} ${v.def.id}`)).toEqual([
       "organization-directory org.today",

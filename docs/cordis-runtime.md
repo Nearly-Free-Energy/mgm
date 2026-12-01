@@ -23,9 +23,11 @@ loads the platform plugins into it:
 | `pesapal` | registers the `pesapal` factory | `paymentProviders` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
+| `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
+| `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable (`src/lib/assistant-models/anthropic-plugin.ts`); the credential is held in an opaque `ModelCredential` and registration makes no network call | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
 
-Platform plugins hold no request data, credentials, or database clients.
+Platform plugins hold no request data, organization credentials, or database clients. The one credential one holds is the installation's own model key (`anthropic-model`, from the server's environment, kept in an opaque `ModelCredential` that prints as a placeholder); if a platform plugin comes to hold an organization's credential, revisit this.
 A mail transport is built for one send from settings its caller has already
 authorized and decrypted (an organization's email sender, read by
 `PUT /api/organizations/[id]/email-sender` after its access check); the
