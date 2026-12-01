@@ -199,7 +199,7 @@ registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
 `operations.investigation` view at
 `/microgrids/[id]/investigations/[operationId]`, both read from the database
 through the reader composer (so they load while the plugin is off, under the
-gate's notice, with their actions disabled), and three actions on three routes,
+gate's notice, with their actions disabled), and four actions on four routes,
 `operations.start-investigation` (`POST /api/microgrids/[id]/investigations`,
 repeat "unsafe": the create function takes no request key, so a second send
 makes a second running investigation, bounded at 10 per microgrid) and
@@ -208,12 +208,40 @@ makes a second running investigation, bounded at 10 per microgrid) and
 capturing when nothing is stored and by writing the result from what is, never
 making a second record when one exists, and a second send after it completes
 the investigation is refused) and `operations.cancel-investigation`
-(`POST …/[operationId]/cancel`, repeat "safe"). All three routes compose
-`composeOperations`, so the gate refuses them while the plugin is off (409). Starting runs `startInvestigation`
+(`POST …/[operationId]/cancel`, repeat "safe") and
+`operations.assist-investigation` (`POST …/[operationId]/assist`, repeat
+"safe", #133 A3-8: the assistant's one run of a running investigation, below).
+All four routes compose `composeOperations`, so the gate refuses them while the
+plugin is off (409). Starting runs `startInvestigation`
 (`src/lib/operations/start.ts`): create, capture through metering's
 `captureSiteDay`, the investigator, the result, each through the capability,
 and records a failure as the evidence document says; `continueInvestigation`
-runs the steps after the creation from what the database holds. The investigation
+runs the steps after the creation from what the database holds. A start with
+`assist: true` (the start action's input version 2) asks the assistant plugin's
+gate first (409 `assistant_disabled`, nothing created) and stops after the
+capture (`stopAfterCapture`): the day is kept, no result is written and the
+investigation runs, for the assist route. The assist route is human only: an
+agent client is refused (403 `operations_agent_refused`, and by middleware, since
+`AGENT_ROUTES` stays four GETs). It is the one route with `maxDuration` set (300 s,
+the host's limit the run record's stale margin is built on); the loop's own limit
+is 120 s. Its order is the access and the operations gate (`composeOperations`),
+then the assistant plugin's gate (`assistedStep`,
+`src/lib/operations/assisted-compose.ts`), the investigation checked against the
+path's microgrid, the capture when nothing is stored, the run reserved in the
+database (`fn_operation_agent_run_reserve`: one per investigation, a cap per
+organization per day), the scripted double through `hostReadPort` over the
+person's own session with the investigation projection
+(`assisted-projection.ts`, `snapshotFromRows` per record), the gate asked again
+before every model call and before the write, and the proposal written through
+`writeResult`, which the database checks for form and citations; the run is ended
+with its figures and closed trace whatever happens
+(`fn_operation_agent_run_finish`). Any stop leaves the investigation running
+(200 `outcome: "stopped"`): Continue stores the standard result, Cancel ends it.
+The slice is not releasable as a feature until A3-10 (history, provenance and
+the run cap in the view), and nothing reaches a model: the only harness is the
+double. The page offers Ask the assistant only while the assistant plugin is on
+(`assistant-state.ts`) and says of a running investigation with a record and no
+result that the assistant's step is in progress or stopped. The investigation
 view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
 ADR-007 decision 9), for the operator's own session only (no `agentClient`);
 the list view is neither. Their
@@ -1134,9 +1162,14 @@ same interface in the person's own session through `harness-read.ts`
   code, never by message. It is generic over the target; which view a run
   reads is the harness's registry and the list. The model adapter, not the
   reader, wraps what the model reads as untrusted data (ADR-009 decision 7).
-  The per-person database guard on these reads is A3-8's: `client-limits.ts`
-  counts no browser session. If a reader is added, it asks that gate first
-  too and goes into `ASSISTANT_READERS` with a test that pins the order.
+  There is no per-person limit on these reads: `client-limits.ts` counts no
+  browser session, and A3-8 decided against adding one, since ADR-009 decision
+  6 bounds a run by its tool-call budget (8 reads), one run per investigation
+  and the organization's cap per 24 hours in the database, and names no other
+  limit. If those prove too loose, a limit per person belongs in
+  `client-limits.ts` and the assist route. If a reader is added, it asks that
+  gate first too and goes into `ASSISTANT_READERS` with a test that pins the
+  order.
 
 ### The OpenAPI document
 
