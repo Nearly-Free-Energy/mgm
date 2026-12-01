@@ -103,3 +103,10 @@
 /src/lib/operations/surface/names.ts    @tushabe @arindahills @dismasfriday
 /src/lib/operations/surface/refusals.ts @tushabe @arindahills @dismasfriday
 /src/lib/operations/copy.ts             @tushabe @arindahills @dismasfriday
+# The tenant's home (#302): its surface, loader and model, and the
+# repository that decides which device column labels a meter for an agent
+# client (its component id, never its name).
+/src/lib/tenant-app/surface.ts          @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/home.ts     @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/home-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/infrastructure/supabase-repository.ts @tushabe @arindahills @dismasfriday
