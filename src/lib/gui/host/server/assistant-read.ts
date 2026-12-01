@@ -76,13 +76,13 @@ import "server-only";
  * Precondition: the caller has asked the assistant plugin's own gate, with
  * `access: "write"`, for the organization it passes as `org`, or for the
  * organization of the unit it passes as `unit` (ADR-007 decision 5), and holds a HostContext, which hostContext issues only after
- * a getUser()-backed access read. Its one caller today is ./agent-read.ts
+ * a getUser()-backed access read. Its callers today are ./agent-read.ts
  * (agentView and agentSignals, which ask assistantGate through admitted()
- * before the read), which serves an agent client (the person's own assistant, through the assistant
+ * before the read) and ./harness-read.ts (the harness's reader, which asks it first on every read). The first serves an agent client (the person's own assistant, through the assistant
  * bridge, in the person's session as the database role mgm_agent) on GET
  * /api/gui/view and GET /api/gui/signals, after that gate. For an agent
- * client only entries that set `agentClient` are served (listed below). A3's
- * harness adapter will call it too, in the operator's own session.
+ * client only entries that set `agentClient` are served (listed below). The
+ * second runs in the operator's own session.
  * gui-boundary.test.ts lets only modules on its allow-list import it. If a
  * caller is added without that gate, asks it for another organization than
  * the `org` it passes, or runs in a session other than the person's,

@@ -1014,7 +1014,7 @@ describe("GUI import boundaries in this repository", () => {
     expect(byRule("gui-installed")).toEqual([]);
   });
 
-  it("only the host and its pages import the host's read functions, and nothing yet the assistant read interface", () => {
+  it("only the host and its pages import the host's read functions, and only the listed readers the assistant read interface", () => {
     expect(byRule("host-reads")).toEqual([]);
   });
 

@@ -323,6 +323,35 @@ describe("hostReadPort, refusals", () => {
     expect(JSON.stringify(out)).not.toContain(CANARY);
   });
 
+  it("refuses a target whose filled path fits a sibling view's path better, before the sibling's loader runs", async () => {
+    // "new" is a plain word, so it fills [id]; matchView prefers the fixed segment of the sibling.
+    const sibling = view("ops.sibling", "/microgrids/new/operations", { agent: "read", params: {} });
+    snapshot = snapshotOf([inv, sibling]);
+    list(viewEntry(VIEW), viewEntry("ops.sibling"));
+    const out = await port().read({ view: VIEW, params: { id: "new" } }, signal());
+    expect(out).toEqual({ ok: false, code: "not_listed" });
+    expect(readForAssistant).not.toHaveBeenCalled();
+    for (const v of [inv, sibling]) expect(loadOf(v)).not.toHaveBeenCalled();
+    // The sibling itself is still read by its own name.
+    expect(await port().read({ view: "ops.sibling", params: {} }, signal())).toMatchObject({ ok: true });
+  });
+
+  it("refuses an answer that is another view than the target's, whatever the read interface resolved", async () => {
+    const real = await readForAssistant(ctx(), { type: "view", href: `/microgrids/${MG}/operations`, org: ORG_A });
+    if (!real.ok) throw new Error("refused");
+    vi.mocked(readForAssistant).mockResolvedValueOnce({ ok: true, value: { ...real.value, view: "ops.other" } });
+    expect(await port().read(TARGET, signal())).toEqual({ ok: false, code: "not_listed" });
+  });
+
+  it("refuses an answer the strict schema does not know, even when the read interface served it", async () => {
+    const real = await readForAssistant(ctx(), { type: "view", href: `/microgrids/${MG}/operations`, org: ORG_A });
+    if (!real.ok) throw new Error("refused");
+    vi.mocked(readForAssistant).mockResolvedValueOnce({ ok: true, value: { ...real.value, surprise: CANARY } as never });
+    const out = await port().read(TARGET, signal());
+    expect(out).toEqual({ ok: false, code: "read_failed" });
+    expect(JSON.stringify(out)).not.toContain(CANARY);
+  });
+
   it("refuses an answer over the size cap", async () => {
     const tiles = Array.from({ length: 100 }, () => ({ key: "soc", label: "x".repeat(200), value: { t: "text", text: "y".repeat(2_500) } }));
     inv = view(VIEW, "/microgrids/[id]/operations", { agent: "read", model: { title: "x", actions: [], body: { tiles } } });

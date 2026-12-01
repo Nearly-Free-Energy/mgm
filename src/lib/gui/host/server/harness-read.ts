@@ -12,7 +12,10 @@ import "server-only";
  *
  * 1. refuses a person whose rows are all tenant rows, and an organization the
  *    person's roles do not reach, as `no_access`, before anything is asked or
- *    read: a tenant reaches no organization (RFC mgm#197);
+ *    read: a tenant reaches no organization (RFC mgm#197). The roles are those
+ *    frozen when the context was issued (hostContext), so a role removed
+ *    mid-run is seen by the next run's context, not this one; the gate and the
+ *    database's own checks in the person's session still apply to every read;
  * 2. asks the assistant plugin's gate for the organization the port was made
  *    for, as a write (assistantGate, ./agent.ts), BEFORE anything is read
  *    from the surface or the database: the precondition readForAssistant
@@ -22,12 +25,15 @@ import "server-only";
  * 3. checks the organization is one the person's session still sees
  *    (selectOrganization), as agent-read.ts does;
  * 4. finds the target's view on the surface and fills its path from the
- *    target's parameters, which must be exactly the path's own segments;
+ *    target's parameters, which must be exactly the path's own segments, and
+ *    refuses (`not_listed`) when the filled path fits another view's path
+ *    better, so the read never reaches a sibling's loader;
  * 5. calls readForAssistant with that organization, which serves only a view
  *    that is marked `agent: "read"` and on the code-owned list, loads it only
  *    in that organization, strips every action, withholds what the entry
  *    withholds, refuses a refused reference and an answer over its size cap;
- * 6. parses the answer with the strict schema agent-read.ts uses
+ * 6. refuses an answer that is not the target's view (`not_listed`), then
+ *    parses it with the strict schema agent-read.ts uses
  *    (assistantViewSchema), so a model the schema does not know is refused
  *    here as it is for an agent client, and copies it through JSON so that
  *    what leaves is plain data that shares nothing with the host.
@@ -95,6 +101,7 @@ import { requireIssued, type HostContext } from "./access";
 import { assistantGate, isAgentCaller } from "./agent";
 import { assistantViewSchema } from "./agent-schema";
 import { readForAssistant, type AssistantView } from "./assistant-read";
+import { matchView } from "./match-view";
 import { organizationHint, selectOrganization } from "./organization";
 import { parseOrFail } from "./parse";
 import { surfaceSnapshot } from "./snapshot";
@@ -197,19 +204,33 @@ export function hostReadPort(ctx: HostContext, organizationId: string, options: 
       signal.throwIfAborted();
 
       // 4. The target's view and path, from the surface.
-      let path: string | undefined;
+      let href: string | null = null;
+      let found = false;
+      let named = false;
       try {
-        path = (await surfaceSnapshot()).views.find((v) => v.def.id === target?.view)?.def.path;
+        const { views } = await surfaceSnapshot();
+        const path = views.find((v) => v.def.id === target?.view)?.def.path;
+        found = path !== undefined;
+        href = path === undefined ? null : fillPath(path, target.params);
+        // The path the read interface resolves must be this view's own: matchView
+        // prefers a fixed segment to a bracketed one, so a filled value (any word,
+        // such as "new") can fit a sibling view's path instead. Refused before any
+        // loader runs, so a sibling's loader is never paid for. If matchView's
+        // ranking stops being what readForAssistant resolves with, revisit.
+        named = href !== null && matchView(views, href)?.view.def.id === target.view;
       } catch {
         return refuse("read_failed");
       }
-      if (path === undefined) return refuse("not_listed");
-      const href = fillPath(path, target.params);
+      if (!found) return refuse("not_listed");
       if (href === null) return refuse("read_failed");
+      if (!named) return refuse("not_listed");
 
       // 5. The assistant read interface, in the organization the gate was asked for.
       const out = await readForAssistant(ctx, { type: "view", href, org });
       if (!out.ok) return refuse(readRefusalFor(out));
+      // The answer is the target's view and no other, whatever the read interface resolved
+      // the href to: the harness's tool guarantee is that `target.view` names the one view read.
+      if (out.value.view !== target.view) return refuse("not_listed");
 
       // 6. The strict parse, then plain data.
       const parsed = parseOrFail(assistantViewSchema, out.value, `assistant view ${out.value.view}`);
