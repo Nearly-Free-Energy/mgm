@@ -22,15 +22,15 @@ import "server-only";
  * it is served to an agent client signed in as that tenant, for their own
  * unit, while the tenant app and the assistant are both on for the unit's
  * organization, and never to a staff member's assistant
- * (dispatchTenantView in src/lib/gui/host/server/view.ts). None of these
- * views carries the mark yet: each gets it, with its entry, in a pull
- * request of its own.
+ * (dispatchTenantView in src/lib/gui/host/server/view.ts). `tenant.home`
+ * carries the mark, with its entry; the usage views get theirs, each in a
+ * pull request of its own.
  */
 import type { Contribution } from "@/lib/gui/surface";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { TENANT_HOME_EXAMPLES } from "./surface/examples";
 import { loadTenantHome } from "./surface/home";
-import { TENANT_HOME_KEYS, TENANT_METER_PREFIX } from "./surface/home-model";
+import { TENANT_HOME_KEYS } from "./surface/home-model";
 import { loadTenantUsageDay, loadTenantUsageMonth } from "./surface/usage";
 import { TenantUsageDayExt, TenantUsageMonthExt } from "./surface/usage-ext";
 import { TENANT_USAGE_DAY_EXAMPLES, TENANT_USAGE_MONTH_EXAMPLES } from "./surface/usage-examples";
@@ -81,9 +81,14 @@ export const TENANT_APP_SURFACE: Contribution = {
       // use so far from the microgrid's metering source (OpenEMS), cached
       // and limited with the month view's read.
       cost: "vendor",
-      declares: { keys: TENANT_HOME_KEYS, prefixes: [TENANT_METER_PREFIX] },
+      declares: { keys: TENANT_HOME_KEYS },
       examples: TENANT_HOME_EXAMPLES,
       load: loadTenantHome,
+      // Read by an agent client signed in as this tenant, for their own unit
+      // only, while the tenant app and the assistant are both on for the
+      // unit's organization (ADR-007 decision 10; its entry on
+      // src/lib/gui/assistant-reads.ts).
+      agent: "read",
     },
     {
       id: "tenant.usage-month",
