@@ -1,7 +1,7 @@
 -- #273 (ACM A7): an administrator ends another person's connected app.
 --
 -- A connected app is a person's consent to a client that is not a browser
--- (20261130120000). Ending it for someone else does what
+-- (20261201100000). Ending it for someone else does what
 -- fn_client_sessions_end does with no session (20261126170000, ADR-008
 -- decision 5): every session the person has for the client is deleted,
 -- their consent is revoked, so the next sign-in asks again, and any approval
@@ -63,7 +63,7 @@
 --
 -- The functions run as their owner (postgres), which needs SELECT on
 -- auth.oauth_consents and auth.sessions (the helpers and the lists,
--- 20261130120000), and DELETE on auth.sessions and UPDATE on
+-- 20261201100000), and DELETE on auth.sessions and UPDATE on
 -- auth.oauth_consents (fn_client_sessions_end). The local stack and CI grant
 -- them; a hosted project is checked by hand before release (ADR-008
 -- decision 9, docs/releasing.md).

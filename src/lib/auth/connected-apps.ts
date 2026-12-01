@@ -120,7 +120,7 @@ export async function listTenantConnectedApps(client: SupabaseClient, tenantId: 
 }
 
 /**
- * What ending another person's app answered (20261130130000): `ended` with
+ * What ending another person's app answered (20261201110000): `ended` with
  * what it ended (a second end answers 0 sessions and no consent), or why it
  * was refused. `self`: the caller named themselves, who revoke their own
  * apps from Connected apps. `forbidden`: the caller may not reach the
