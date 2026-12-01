@@ -1,7 +1,7 @@
 /**
  * The database's check of a stored trace mirrors trace.ts (#133 A3-9). The
  * check is `fn_operation_agent_run_trace_shape_error` in
- * supabase/migrations/20261130110000_operation_agent_runs.sql, a pure SQL
+ * supabase/migrations/20261130120000_operation_agent_runs.sql, a pure SQL
  * function that holds the closed lists in the database. Nothing else ties its
  * lists to the schema this module owns, so this reads the newest migration
  * that defines it and compares: a kind, a code or a pattern added to

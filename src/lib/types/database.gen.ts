@@ -1948,6 +1948,7 @@ export type Database = {
       }
     }
     Functions: {
+      agent_can_read_device: { Args: { _device_id: string }; Returns: boolean }
       fn_apply_payment_event: {
         Args: {
           _actor_kind?: string

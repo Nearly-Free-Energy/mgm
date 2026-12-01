@@ -888,8 +888,8 @@ and before anyone renders a bill in the target (logical restore, step 11):
 ## Investigation records
 
 The operations plugin stores investigations in three tables in `public`,
-`operations`, `operation_evidence` and, from `20261130110000`,
-`operation_agent_runs` (migrations `20261126190000` to `20261130110000`; the
+`operations`, `operation_evidence` and, from `20261130120000`,
+`operation_agent_runs` (migrations `20261126190000` to `20261130120000`; the
 design is in
 [investigation-evidence.md](../investigation-evidence.md), § 9). They go into
 `data.sql` and the row-count check like every other table in `public`: no
@@ -919,7 +919,7 @@ from the credential key. It is exported, restored and deleted with the rest
 (a run goes with its operation by `ON DELETE CASCADE`, as evidence does, and
 the retention pass needs no change for it). The table has the same grants as
 the other two and nothing new is granted to any role, so there is nothing new
-to re-grant after a restore. A source before `20261130110000` has no such
+to re-grant after a restore. A source before `20261130120000` has no such
 table, and the check below that names it does not apply to it. A run restored
 as `running` was running at `data_dump_started_utc`: nothing finishes it (its
 figures were never written), and it is ended as `expired` by the next
@@ -1084,14 +1084,14 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    ```
 
 6. Privileges. The first statement lists exactly four rows (six from
-   `20261130110000`, with `operation_agent_runs`): `SELECT` on each table for
+   `20261130120000`, with `operation_agent_runs`): `SELECT` on each table for
    `authenticated` and for `service_role`. Any other row, whether
    `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES` or `TRIGGER`, or a
    row for `anon` or `mgm_agent`, is a restore defect: stop. The second
    statement lists privileges on single columns, which the first does not
    report: it returns no row, since no role holds a column privilege on
    these tables today. The third lists the write functions (four, six from
-   `20261130110000`), which only `authenticated` may run, and no other role: a
+   `20261130120000`), which only `authenticated` may run, and no other role: a
    row for `service_role`, `anon` or `mgm_agent` is a defect too. (A source at
    `20261126210000` or later has the first four functions; see the note at the
    start of this section.)
@@ -1124,7 +1124,7 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    ORDER BY 2, 1;
    ```
 
-7. Assisted runs (a source at `20261130110000` or later). The first statement
+7. Assisted runs (a source at `20261130120000` or later). The first statement
    returns no row: a run without its operation (the load skips the foreign
    keys), a run whose microgrid or organization differs from its operation's,
    or a finished run with a trace over 16 KiB. The second counts runs by
