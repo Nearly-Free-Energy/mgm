@@ -366,7 +366,7 @@ const ENTRIES: Record<string, Entry> = {
   "src/app/api/auth/oauth/approvals/route.ts": {
     kind: "session",
     reason:
-      "Middleware answers a bearer request it does not accept and a client's token in the cookie first; the route itself refuses any Authorization header and a cross-site request before reading anything, then getUser() answers 401, and a client's token in the cookie 401, before fn_client_approval_record writes the approval for that user's id as the service role (ADR-008 decision 2).",
+      "Middleware answers a bearer request it does not accept and a client's token in the cookie first; the route itself refuses any Authorization header and a cross-site request before reading anything, then getUser() answers 401, and a client's token in the cookie 401, before fn_client_approval_record writes the approval for that user's id as the service role (ADR-008 decision 2), then, for a record that call wrote, emails the connected-app notice to that user's address through the deployment's sender (sendNotice with no organization, so no organization's sender is read or decrypted) after the response (ADR-008 decision 3, #273).",
   },
   "src/app/api/users/invite/route.ts": {
     kind: "session",
