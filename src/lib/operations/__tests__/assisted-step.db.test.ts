@@ -57,7 +57,8 @@ import { MeteringCapability } from "@/lib/metering/capability";
 import { ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import { assistedStep } from "../assisted-compose";
-import type { AssistedStepResult } from "../assisted-step";
+import type { TraceEvent } from "@/lib/assistant/harness/trace";
+import { traceStoredBytes, type AssistedStepResult } from "../assisted-step";
 import { composeOperations } from "../compose";
 import { investigate } from "../investigator";
 import { captureAllCases, type CapturedCase } from "../investigator/__tests__/case-evidence";
@@ -527,6 +528,25 @@ desc("repeated and overlapping steps", () => {
     expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "failed", investigation: { status: "failed", failureCode: "access_refused" } } });
     expect(await runRows(operationId)).toEqual([]);
   }, 120_000);
+});
+
+desc("the stored trace's size", () => {
+  it("is measured as the database measures it: the step's byte count equals octet_length of the jsonb text", () => {
+    const pointer = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}#/items/meter_readings/d`;
+    const trace: TraceEvent[] = [
+      { kind: "step_start", step: 1 },
+      { kind: "tool_call", step: 1, tool: "read_investigation", evidence: Array.from({ length: 30 }, (_, n) => pointer(n)) },
+      { kind: "tool_call", step: 2, tool: "investigate_stored", evidence: [] },
+      { kind: "tool_refused", step: 2, reason: "unknown_tool" },
+      { kind: "budget_stop", step: 3, budget: "tool_calls" },
+    ];
+    for (const value of [[], trace.slice(0, 1), trace]) {
+      const json = JSON.stringify(value);
+      const answer = runAsDatabaseOwner(`SELECT octet_length('${json}'::jsonb::text) AS n`);
+      expect(answer.ok).toBe(true);
+      expect((JSON.parse(answer.stdout) as { n: number }[])[0].n).toBe(traceStoredBytes(value));
+    }
+  });
 });
 
 desc("the installation's registered double", () => {

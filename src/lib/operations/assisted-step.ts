@@ -150,10 +150,34 @@ const notFound = (): AssistedStepResult => ({
  * says is the run's own outcome. If the table's bounds change, change these.
  */
 const RUN_BOUNDS = { steps: 12, toolCalls: 8, tokens: 1_000_000_000, costMicro: 1_000_000_000, latencyMs: 300_000 } as const;
-/** The stored trace's size bound (the migration's item 7), in the characters of its JSON text. */
-const TRACE_MAX_CHARS = 16_000;
+/**
+ * The stored trace's size bound, in bytes of the text Postgres prints for the
+ * jsonb value (`octet_length(_trace::text)`, the migration's item 7, whose own
+ * bound is 16384). That text is longer than compact JSON: jsonb puts a space
+ * after every `:` and `,`. The 384 bytes between this bound and the
+ * migration's leave room for what the printing differs in beyond that (a
+ * number's form), so a trace this measures as fitting is not refused.
+ */
+const TRACE_MAX_BYTES = 16_000;
 
 const cut = (value: number, max: number): number => (Number.isFinite(value) ? Math.min(max, Math.max(0, Math.round(value))) : 0);
+
+/** The text Postgres prints for a jsonb value: JSON with `": "` and `", "` separators. */
+function jsonbText(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(jsonbText).join(", ")}]`;
+  if (value !== null && typeof value === "object") {
+    const members = Object.entries(value).filter(([, member]) => member !== undefined);
+    return `{${members.map(([key, member]) => `${JSON.stringify(key)}: ${jsonbText(member)}`).join(", ")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * The size the database measures a trace by, in bytes. If Postgres's jsonb
+ * output changes its separators, or the migration measures another form,
+ * revisit this and the test that compares it with the database.
+ */
+export const traceStoredBytes = (trace: readonly TraceEvent[]): number => new TextEncoder().encode(jsonbText(trace)).length;
 
 /**
  * The trace as the run record stores it: whole when it fits, otherwise with
@@ -162,8 +186,8 @@ const cut = (value: number, max: number): number => (Number.isFinite(value) ? Ma
  * turn a completed run into an `error` record. The kinds, steps and tool ids
  * stay.
  */
-function fitTrace(trace: readonly TraceEvent[]): readonly TraceEvent[] {
-  if (JSON.stringify(trace).length <= TRACE_MAX_CHARS) return trace;
+export function fitTrace(trace: readonly TraceEvent[]): readonly TraceEvent[] {
+  if (traceStoredBytes(trace) <= TRACE_MAX_BYTES) return trace;
   return trace.map((event) => (event.kind === "tool_call" ? { ...event, evidence: [] } : event));
 }
 

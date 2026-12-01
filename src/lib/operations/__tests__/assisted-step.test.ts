@@ -9,13 +9,14 @@ import * as path from "node:path";
 import { CALCULATIONS } from "@/lib/assistant/harness/calculations";
 import { createHarness } from "@/lib/assistant/harness/runner";
 import type { GateCheck, Harness, ReadPort } from "@/lib/assistant/harness/ports";
+import type { TraceEvent } from "@/lib/assistant/harness/trace";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import type { SiteDayEvidence } from "@/lib/metering/site-day-evidence";
 import { CASES } from "@/lib/metering/__tests__/investigation-cases.pins";
 import { siteDayResultSchema } from "../site-day-result";
 import { captureAllCases } from "../investigator/__tests__/case-evidence";
 import { investigate } from "../investigator";
-import { runAssistedStep, type AssistedStepDeps } from "../assisted-step";
+import { fitTrace, runAssistedStep, traceStoredBytes, type AssistedStepDeps } from "../assisted-step";
 import { REGISTERED_BUDGETS, REGISTERED_HARNESS_KINDS, REGISTERED_RUN_IDENTITY, registeredHarness } from "../assisted-wiring";
 import { operationsFailure, type OperationsCapabilityContract } from "../repository";
 import { continueAttemptKey, startInvestigation } from "../start";
@@ -510,6 +511,45 @@ describe("the run record (ADR-009 decision 6)", () => {
     const small = fake();
     await runAssistedStep(deps(small.capability), OP);
     expect((small.finished[0].trace as { evidence?: unknown[] }[]).some((event) => (event.evidence?.length ?? 0) > 0)).toBe(true);
+  });
+
+  it("measures a trace by the text the database prints for it (a space after every separator), not by compact JSON", () => {
+    const trace: TraceEvent[] = [
+      { kind: "step_start", step: 1 },
+      { kind: "tool_call", step: 1, tool: "read_investigation", evidence: ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002#/items/a"] },
+      { kind: "budget_stop", step: 2, budget: "tool_calls" },
+    ];
+    // Postgres prints jsonb as {"kind": "step_start", "step": 1}.
+    expect(traceStoredBytes([trace[0]])).toBe(`[{"kind": "step_start", "step": 1}]`.length);
+    expect(traceStoredBytes(trace)).toBeGreaterThan(JSON.stringify(trace).length);
+    expect(traceStoredBytes([])).toBe(2);
+  });
+
+  it("strips a trace whose compact JSON fits the database's bound but whose stored text does not", () => {
+    // Pointers of one length, so the trace can be tuned to the byte: past the
+    // bound (16,000) by the stored text's separators, under it as compact JSON.
+    const pointer = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const make = (pointers: number) =>
+      Array.from({ length: 4 }, (_, i) => ({
+        kind: "tool_call" as const,
+        step: i + 1,
+        tool: "read_investigation",
+        evidence: Array.from({ length: Math.floor(pointers / 4) }, (_, n) => pointer(i * 1000 + n)),
+      }));
+    let count = 4;
+    while (traceStoredBytes(make(count)) <= 16_000) count += 4;
+    const over = make(count);
+    // The first trace over the bound as the database prints it is still under it as compact JSON.
+    expect(JSON.stringify(over).length).toBeLessThanOrEqual(16_000);
+    expect(traceStoredBytes(over)).toBeGreaterThan(16_000);
+    expect(traceStoredBytes(over)).toBeLessThanOrEqual(16_384);
+    expect(fitTrace(over).every((event) => event.kind !== "tool_call" || event.evidence.length === 0)).toBe(true);
+    // One pointer fewer per event, and it is kept whole.
+    const under = make(count - 4);
+    expect(traceStoredBytes(under)).toBeLessThanOrEqual(16_000);
+    expect(fitTrace(under)).toBe(under);
+    // Whatever it keeps is under the database's own bound.
+    expect(traceStoredBytes(fitTrace(over))).toBeLessThan(16_384);
   });
 
   it("measures latency with the clock it is given", async () => {
