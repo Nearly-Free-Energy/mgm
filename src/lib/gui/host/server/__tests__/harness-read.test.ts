@@ -360,7 +360,7 @@ describe("hostReadPort, refusals", () => {
   });
 
   it.each([
-    ["is off (409)", { ok: false, status: 409, code: "metering_disabled", message: CANARY }, "assistant_disabled"],
+    ["is off (409)", { ok: false, status: 409, code: "metering_disabled", message: CANARY }, "plugin_disabled"],
     ["cannot be read (503)", { ok: false, status: 503, code: "metering_gate_unavailable", message: CANARY }, "gate_unavailable"],
   ])("maps a vendor view whose own plugin %s to a closed code, without its message or a load", async (_label, decision, code) => {
     const vendor = view("ops.vendor", "/microgrids/[id]/setup/edges", { agent: "read" });
@@ -418,7 +418,9 @@ describe("readRefusalFor", () => {
     [{ status: 500, code: "assistant_reference_refused" }, "refused_reference"],
     [{ status: 500, code: "assistant_output_too_large" }, "output_too_large"],
     [{ status: 409, code: "assistant_disabled" }, "assistant_disabled"],
-    [{ status: 409, code: "metering_disabled" }, "assistant_disabled"],
+    [{ status: 409, code: "metering_disabled" }, "plugin_disabled"],
+    [{ status: 409, code: "operations_disabled" }, "plugin_disabled"],
+    [{ status: 409, code: "gui_conflict" }, "read_failed"],
     [{ status: 503, code: "assistant_gate_unavailable" }, "gate_unavailable"],
     [{ status: 503, code: "operations_gate_unavailable" }, "gate_unavailable"],
     [{ status: 503, code: "gui_unavailable" }, "read_failed"],
