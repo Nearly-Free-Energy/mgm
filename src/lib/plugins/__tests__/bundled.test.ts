@@ -261,7 +261,7 @@ describe("MGM bundled plugins", () => {
           servedBy: "view",
         },
       ],
-      tables: ["operations", "operation_evidence"],
+      tables: ["operations", "operation_evidence", "operation_agent_runs"],
     });
     // On with metering off: an investigation records metering's refusal as
     // evidence (docs/investigation-cases.md, case C14).

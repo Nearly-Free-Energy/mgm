@@ -1,5 +1,5 @@
 /**
- * connected_apps.test.ts — #273 (ACM A7), migration 20261130120000: the
+ * connected_apps.test.ts — #273 (ACM A7), migration 20261201100000: the
  * lists behind Connected apps, through the wrappers in
  * src/lib/auth/connected-apps.ts and the database API.
  *
