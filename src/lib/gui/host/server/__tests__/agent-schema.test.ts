@@ -63,7 +63,14 @@ describe("assistantViewSchema", () => {
 describe("agentPlacesSchema", () => {
   it("refuses a key the listing does not name, such as an email", () => {
     const org = { id: ORG, name: "Alpha", communities: [], views: [], watchers: [], truncated: false };
-    expect(agentPlacesSchema.safeParse({ type: "agent-places", organizations: [org] }).success).toBe(true);
-    expect(agentPlacesSchema.safeParse({ type: "agent-places", organizations: [{ ...org, email: "m@test.local" }] }).success).toBe(false);
+    expect(agentPlacesSchema.safeParse({ type: "agent-places", organizations: [org], units: [] }).success).toBe(true);
+    expect(agentPlacesSchema.safeParse({ type: "agent-places", organizations: [{ ...org, email: "m@test.local" }], units: [] }).success).toBe(false);
+  });
+
+  it("names a unit by its id alone, refusing its label or the tenant's name", () => {
+    const unit = { id: "e7100000-0000-4000-8009-000000000001", views: [{ id: "tenant.home", path: "/my" }] };
+    expect(agentPlacesSchema.safeParse({ type: "agent-places", organizations: [], units: [unit] }).success).toBe(true);
+    for (const extra of [{ label: "A1" }, { name: "Renter" }, { organization: ORG }])
+      expect(agentPlacesSchema.safeParse({ type: "agent-places", organizations: [], units: [{ ...unit, ...extra }] }).success).toBe(false);
   });
 });

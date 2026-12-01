@@ -28,9 +28,9 @@ const reads: AssistantRead[] = vi.hoisted(() => []);
 vi.mock("@/lib/gui/assistant-reads", () => ({ ASSISTANT_READS: reads }));
 
 import { agentSignals, agentView } from "../agent-read";
-import { WITHHELD_NOTE } from "../assistant-read";
+import { WITHHELD_NOTE, readForAssistant } from "../assistant-read";
 import { WITHHELD_EMBED } from "../view";
-import { AGENT_CALLER, ORG_A, ORG_B, contextFor, managerOf, tableClient, tenantOf } from "./host-fakes";
+import { AGENT_CALLER, ORG_A, ORG_B, contextFor, managerOf, tableClient, tenantHomes, tenantOf } from "./host-fakes";
 
 const TENANT = "e7100000-0000-4000-8009-000000000001";
 const CANARY = "CANARY-77f1";
@@ -238,6 +238,175 @@ describe("agentView", () => {
 
   it("serves only an agent client", async () => {
     await expect(agentView(agent({ kind: "browser" } as never), `/organizations?org=${ORG_A}`, ORG_A)).rejects.toThrow(/agent client/);
+  });
+});
+
+// RFC #259 § 5, ADR-007 decision 10: a tenant view, read only by an agent
+// client signed in as that tenant, about one of their own units, while the
+// assistant and the tenant app are both on for the unit's organization. No
+// real tenant view is marked yet, so the view here is a test one, listed
+// with agentClient.
+describe("agentView, a tenant view", () => {
+  const UNIT = TENANT;
+  const OTHER_UNIT = "e7100000-0000-4000-8009-000000000002";
+  /** Another tenant's unit, which this person holds no row for. */
+  const STRANGER = "e7100000-0000-4000-8009-000000000003";
+  /** Whether `gates` has `plugin` off (409). */
+  const off = (plugin: string) => {
+    const d = gates.get(plugin);
+    return d?.ok === false && d.status === 409;
+  };
+  /**
+   * fn_tenant_home as it answers an agent token (20261130100000): no row
+   * while the assistant or the tenant app is off, which `gates` sets here for
+   * every organization. `racing` makes it answer as if the plugins were on,
+   * as when one is turned off after the function read them.
+   */
+  let racing = false;
+  const homes = tenantHomes(
+    [
+      { id: UNIT, name: "Renter", unitLabel: "A1", orgId: ORG_A },
+      { id: OTHER_UNIT, name: "Renter", unitLabel: "B2", orgId: ORG_B },
+      { id: STRANGER, name: "Someone else", unitLabel: "C3", orgId: ORG_A },
+    ],
+    () => racing || (!off("assistant") && !off("tenant-app")),
+  );
+  const TENANT_OFF: GateDecision = { ok: false, status: 409, code: "tenant_app_disabled", message: "The tenant app is disabled for this organization." };
+  let home: RegisteredView;
+  let model: Record<string, unknown>;
+
+  function tenantAgent(caller = AGENT_CALLER) {
+    const newClient = vi.fn(async () => tableClient({}, homes).client as SupabaseClient);
+    return contextFor(roles, newClient, caller);
+  }
+  const loadHome = () => home.def.load as unknown as ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    racing = false;
+    roles = [tenantOf(UNIT)];
+    model = { title: "A1", entity: { kind: "tenant", id: UNIT, label: "A1" }, actions: [], body: { tiles: [] } };
+    home = {
+      plugin: "tenant-app" as MgmPluginName,
+      def: {
+        id: "tenant.home",
+        path: "/my",
+        kind: "metrics",
+        scope: "tenant",
+        params: {},
+        cost: "db",
+        declares: { keys: ["x"] },
+        examples: [{ title: "Home" }],
+        agent: "read",
+        load: vi.fn(async () => ({ ok: true, model })),
+      } as unknown as ViewDef,
+    };
+    snapshot = snapshotOf([day, home]);
+    list(viewEntry("metering.day"), viewEntry("tenant.home"));
+  });
+
+  it("reads the tenant's own unit, naming the tenant as its entity, with org null", async () => {
+    const out = await agentView(tenantAgent(), "/my", null);
+    expect(out).toMatchObject({
+      ok: true,
+      value: { type: "assistant-view", view: "tenant.home", org: null, unit: UNIT, attached: [], withheld: [], model: { entity: { kind: "tenant", id: UNIT } } },
+    });
+    expect(loadHome()).toHaveBeenCalledWith(expect.objectContaining({ tenantId: UNIT, organizationId: null }));
+    // Every gate asked was about the unit's organization, as fn_tenant_home names it, the assistant's first.
+    expect(asked()[0]).toBe("assistant");
+    expect(asked()).toContain("tenant-app");
+    expect(checkGate.mock.calls.every(([, r]) => (r as { target: { id: string } }).target.id === ORG_A)).toBe(true);
+  });
+
+  it("reads the unit its href names, among several", async () => {
+    roles = [tenantOf(UNIT), tenantOf(OTHER_UNIT)];
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 400, code: "gui_unit_required" });
+    model = { ...model, entity: { kind: "tenant", id: OTHER_UNIT, label: "B2" } };
+    const out = await agentView(tenantAgent(), `/my?unit=${OTHER_UNIT}`, null);
+    expect(out).toMatchObject({ ok: true, value: { unit: OTHER_UNIT } });
+    expect(checkGate.mock.calls.every(([, r]) => (r as { target: { id: string } }).target.id === ORG_B)).toBe(true);
+  });
+
+  // fn_tenant_home answers an agent token no row there, so the unit is a page
+  // that does not exist before any gate is asked, as the agent listing leaves
+  // it out (bearer-session.db.test.ts sends a real agent token through it).
+  it.each([
+    ["the assistant", "assistant", OFF],
+    ["the tenant app", "tenant-app", TENANT_OFF],
+  ])("answers a unit as a page that does not exist while %s is off for its organization", async (_name, plugin, decision) => {
+    gates.set(plugin, decision);
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(await agentView(tenantAgent(), `/my?unit=${UNIT}`, null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(loadHome()).not.toHaveBeenCalled();
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  // Turned off after fn_tenant_home read the plugins on: the gates read it
+  // off, and the answer is the one the function would now give.
+  it.each([
+    ["the assistant", "assistant", OFF],
+    ["the tenant app", "tenant-app", TENANT_OFF],
+  ])("answers the same while %s is turned off during the read, without loading", async (_name, plugin, decision) => {
+    racing = true;
+    gates.set(plugin, decision);
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(asked()).toContain(plugin);
+    expect(loadHome()).not.toHaveBeenCalled();
+  });
+
+  it.each(["assistant", "tenant-app"])("passes on the %s gate's 503, without loading", async (plugin) => {
+    const unavailable: GateDecision = { ok: false, status: 503, code: `${plugin.replace("-", "_")}_gate_unavailable`, message: "?" };
+    gates.set(plugin, unavailable);
+    expect(await agentView(tenantAgent(), "/my", null)).toEqual(unavailable);
+    expect(loadHome()).not.toHaveBeenCalled();
+  });
+
+  it("answers another tenant's unit as a page that does not exist, asking no gate", async () => {
+    expect(await agentView(tenantAgent(), `/my?unit=${STRANGER}`, null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(loadHome()).not.toHaveBeenCalled();
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  it("gives a staff member's assistant no tenant view", async () => {
+    roles = [managerOf(ORG_A)];
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(await agentView(tenantAgent(), `/my?unit=${UNIT}`, null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(loadHome()).not.toHaveBeenCalled();
+    // Nor through an organization's read, which serves organization views only.
+    expect(await readForAssistant(tenantAgent(), { type: "view", href: "/my", org: ORG_A })).toMatchObject({ ok: false, status: 404 });
+    expect(loadHome()).not.toHaveBeenCalled();
+  });
+
+  it("takes no org: a tenant view names its unit, never an organization", async () => {
+    expect(await agentView(tenantAgent(), "/my", ORG_A)).toMatchObject({ ok: false, status: 400, code: "gui_bad_request" });
+    expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  it("answers a tenant view not listed for an agent client as a path that names no view", async () => {
+    list(viewEntry("tenant.home", { agentClient: false }));
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 404, code: "gui_not_found" });
+    expect(loadHome()).not.toHaveBeenCalled();
+  });
+
+  it("is never read in the person's own session, only by an agent client", async () => {
+    const browser = tenantAgent({ kind: "browser" } as never);
+    expect(await readForAssistant(browser, { type: "view", href: "/my", unit: UNIT })).toMatchObject({ ok: false, status: 403, code: "assistant_not_listed" });
+    expect(loadHome()).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another tenant as its entity", () => (model.entity = { kind: "tenant", id: STRANGER, label: "C3" })],
+    ["its own tenant anywhere but its entity", () => (model.body = { tiles: [{ key: "x", label: "x", value: { t: "ref", text: "A1", ref: { kind: "tenant", id: UNIT, label: "A1" } } }] })],
+    ["a link to a tenant view", () => (model.links = [{ id: "tenant.month", label: "Month", href: "/my" }])],
+  ])("refuses a model naming %s", async (_name, change) => {
+    change();
+    expect(await agentView(tenantAgent(), "/my", null)).toMatchObject({ ok: false, status: 500, code: "assistant_reference_refused" });
+  });
+
+  it("refuses the unit's id through a read with another unit", async () => {
+    // The read interface's caller asked the gates of `unit`; an href naming another unit is not that read.
+    roles = [tenantOf(UNIT), tenantOf(OTHER_UNIT)];
+    expect(await readForAssistant(tenantAgent(), { type: "view", href: `/my?unit=${OTHER_UNIT}`, unit: UNIT })).toMatchObject({ ok: false, status: 404 });
+    expect(loadHome()).not.toHaveBeenCalled();
   });
 });
 

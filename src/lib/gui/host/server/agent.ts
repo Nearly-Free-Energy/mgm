@@ -22,11 +22,16 @@ import "server-only";
  *   for outside that interface;
  * - the agent listing (./agent-places.ts) lists the organizations where the
  *   assistant plugin is on, with their places and the views and watchers it
- *   may read there, and no email or user id;
+ *   may read there, and the person's own units where the tenant app and the
+ *   assistant are both on, with their marked tenant views, and no email or
+ *   user id;
  * - each of them asks the assistant plugin's gate for the organization, as a
  *   write, before any other gate, available(), loader or watcher
  *   (assistantGate below); the listing asks it for each organization and
- *   leaves out those where it refuses.
+ *   leaves out those where it refuses. For a tenant view, read only by an
+ *   agent client signed in as that tenant (ADR-007 decision 10), the
+ *   organization is the unit's, which `fn_tenant_home` names
+ *   (unitAssistantGate below), never one taken from the request.
  *
  * prepareAction (./prepare.ts) refuses an agent client too, so no proposal
  * an assistant makes is prepared in its own session.
@@ -36,9 +41,10 @@ import "server-only";
  * plugin's state, which is no more than the person could read (ADR-007
  * decision 5, ADR-008 Consequences).
  */
-import { ASSISTANT_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import { ASSISTANT_PLUGIN_NAME, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import type { GateDecision } from "@/lib/runtime/gate";
 import { requireIssued, type HostContext } from "./access";
-import { pluginGate } from "./gate-state";
+import { pluginGate, unitPluginGate } from "./gate-state";
 import type { HostFailure } from "./view";
 
 /** The assistant plugin's catalog name (ADR-007 decision 5). */
@@ -80,4 +86,39 @@ export async function assistantGate(ctx: HostContext, organizationId: string): P
   requireIssued(ctx);
   const decision = await pluginGate(ctx, organizationId)(ASSISTANT_PLUGIN_NAME);
   return decision.ok ? null : { ok: false, status: decision.status, code: decision.code, message: decision.message };
+}
+
+const refusalOf = (decision: GateDecision): HostFailure | null =>
+  decision.ok ? null : { ok: false, status: decision.status, code: decision.code, message: decision.message };
+
+/**
+ * assistantGate for one of the caller's own units, for an agent client
+ * signed in as its tenant (RFC #259 § 5, ADR-007 decision 10): asked about
+ * the unit's organization, as a write. `unit.organizationId` must be what
+ * `fn_tenant_home` returned for the unit on this request (readTenantUnits in
+ * ./units.ts), never an organization the request names; unitPluginGate
+ * (./gate-state.ts) throws unless the caller holds a tenant row for the unit.
+ */
+export async function unitAssistantGate(
+  ctx: HostContext,
+  unit: { tenantId: string; organizationId: string },
+): Promise<HostFailure | null> {
+  requireIssued(ctx);
+  return refusalOf(await unitPluginGate(ctx, unit)(ASSISTANT_PLUGIN_NAME));
+}
+
+/**
+ * Null when an agent client signed in as the unit's tenant may read the
+ * unit's tenant views, else the first refusal: the assistant plugin's gate
+ * first (ADR-007 decision 5), then the tenant app's, both asked about the
+ * unit's organization on one gate (unitPluginGate), so each is read once.
+ * The same preconditions as unitAssistantGate.
+ */
+export async function tenantAgentGate(
+  ctx: HostContext,
+  unit: { tenantId: string; organizationId: string },
+): Promise<HostFailure | null> {
+  requireIssued(ctx);
+  const gate = unitPluginGate(ctx, unit);
+  return refusalOf(await gate(ASSISTANT_PLUGIN_NAME)) ?? refusalOf(await gate(TENANT_APP_PLUGIN_NAME));
 }
