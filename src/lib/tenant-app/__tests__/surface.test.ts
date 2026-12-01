@@ -105,9 +105,9 @@ describe("TENANT_APP_SURFACE", () => {
   });
 
   it.each([
-    ["tenant.usage-month", "/my/usage", "month", TENANT_USAGE_MONTH_KEYS, TENANT_USAGE_MONTH_EXT_SCHEMA, TenantUsageMonthExt, loadTenantUsageMonth],
-    ["tenant.usage-day", "/my/usage/day", "date", TENANT_USAGE_DAY_KEYS, TENANT_USAGE_DAY_EXT_SCHEMA, TenantUsageDayExt, loadTenantUsageDay],
-  ] as const)("contributes %s as a tenant collection at %s, read from the metering source by its one parameter", (id, path, param, keys, schema, zod, load) => {
+    ["tenant.usage-month", "/my/usage", "month", TENANT_USAGE_MONTH_KEYS, TENANT_USAGE_MONTH_EXT_SCHEMA, TenantUsageMonthExt, loadTenantUsageMonth, true],
+    ["tenant.usage-day", "/my/usage/day", "date", TENANT_USAGE_DAY_KEYS, TENANT_USAGE_DAY_EXT_SCHEMA, TenantUsageDayExt, loadTenantUsageDay, false],
+  ] as const)("contributes %s as a tenant collection at %s, read from the metering source by its one parameter", (id, path, param, keys, schema, zod, load, read) => {
     expect(viewById(id)).toMatchObject({
       kind: "collection",
       scope: "tenant",
@@ -119,8 +119,13 @@ describe("TENANT_APP_SURFACE", () => {
       ext: { schema, zod },
       load,
     });
-    // Never attached, never polled, never readable by an assistant, no entity segment.
-    for (const key of ["attach", "live", "agent", "entity"]) expect(viewById(id)).not.toHaveProperty(key);
+    // Never attached, never polled, no entity segment, and no key prefix.
+    for (const key of ["attach", "live", "entity"]) expect(viewById(id)).not.toHaveProperty(key);
+    expect(viewById(id).declares).not.toHaveProperty("prefixes");
+    // The month is read by the tenant's own agent client (ADR-007 decision
+    // 10, #302); the day is not marked yet.
+    if (read) expect(viewById(id)).toHaveProperty("agent", "read");
+    else expect(viewById(id)).not.toHaveProperty("agent");
   });
 
   it("names the home and the month from tenant nav entries, on released catalog pages served by their views", () => {

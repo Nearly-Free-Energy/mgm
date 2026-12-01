@@ -534,12 +534,16 @@ unit's meters. A tenant-only person's assistant reads no
 unit's `id` and `microgrid_id` only. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
-test (ADR-008 decisions 7 and 8). Only `tenant.home`'s sets it: its loader
-labels an agent client's meters by component id and type and never selects
-a device's name (`tenant-home-agent.db.test.ts` loads it with an agent
-token). Site-day and the connection watcher read columns the role is not
-granted. `bearer-session.db.test.ts` sends a real agent token to the
-catalog, the view route (`tenant.home` included) and the agent listing.
+test (ADR-008 decisions 7 and 8). Only `tenant.home`'s and
+`tenant.usage-month`'s set it. The home's loader labels an agent client's
+meters by component id and type and never selects a device's name
+(`tenant-home-agent.db.test.ts` loads it with an agent token). The month's
+loader makes the same reads as the home's month so far, so it needs no grant
+of its own, and no meter appears in its model or ext
+(`tenant-usage-month-agent.db.test.ts`). Site-day and the connection watcher
+read columns the role is not granted. `bearer-session.db.test.ts` sends a
+real agent token to the catalog, the view route (`tenant.home` included)
+and the agent listing, which lists both tenant views for the unit.
 
 A view whose `cost` is `vendor` calls an outside system on every load, so
 the host counts a client's loads of one again, per person and client, at a
