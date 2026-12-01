@@ -29,10 +29,15 @@ export const testRegistry = () =>
 
 export const BUDGETS: Budgets = { modelCalls: 12, toolCalls: 8, wallClockMs: 60_000, tokens: 1_000_000, cost: 1_000_000 };
 
-/** The rows of the records `evidence` holds that parse, as the calculation takes them. */
+/**
+ * The rows of the records `evidence` holds that parse, as the calculation takes them, each with the count of
+ * records the investigation holds: a record without a snapshot is left out of the rows and still counted.
+ */
 export const evidenceRows = (evidence: readonly InvestigationEvidence[]) =>
   evidence.flatMap((record) =>
-    record.snapshot ? [{ kind: "evidence_record", evidence: record.id, snapshot: record.snapshot as never }] : [],
+    record.snapshot
+      ? [{ kind: "evidence_record", evidence: record.id, snapshot: record.snapshot as never, records: evidence.length }]
+      : [],
   );
 
 /** Reads the investigation the run is about, by the id the runner filled in from its scope. */

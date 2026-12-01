@@ -50,7 +50,12 @@ describe("assistantStepGate", () => {
     expect(authorizeOrganization).toHaveBeenCalledWith(supabase, ORG);
     const asked = checkGate.mock.calls.map(([, request]) => request);
     expect(asked.map((r) => r.plugin).sort()).toEqual([ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME].sort());
-    for (const request of asked) expect(request).toMatchObject({ access: "write", target: { kind: "organization", id: ORG } });
+    // `access` alone decides: `method` is "GET" and says nothing about it, as runtime/__tests__/gate.test.ts pins
+    // ("honours an explicit access override"). The request is exactly this, so a change that leaves `access` out, or
+    // that reads the check as the method's, fails here instead of silently asking the gate as a read.
+    for (const request of asked) {
+      expect(request).toEqual({ plugin: expect.any(String), target: { kind: "organization", id: ORG }, method: "GET", access: "write" });
+    }
   });
 
   it("denies when the person's access is gone, whatever the plugins say", async () => {

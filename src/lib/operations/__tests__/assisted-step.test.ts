@@ -367,13 +367,33 @@ describe("investigate_stored", () => {
   it("fails closed on no rows, a row of another kind, and a snapshot that is not stored evidence", () => {
     expect(() => CALCULATIONS.investigate_stored([])).toThrow();
     expect(() => CALCULATIONS.investigate_stored([{ site: "synthetic", n: 1 }])).toThrow();
-    expect(() => CALCULATIONS.investigate_stored([{ kind: "evidence_record", evidence: evidence[0].id, snapshot: { schema: "nope" } }])).toThrow();
+    expect(() => CALCULATIONS.investigate_stored([{ kind: "evidence_record", evidence: evidence[0].id, snapshot: { schema: "nope" }, records: 1 }])).toThrow();
     expect(() => CALCULATIONS.investigate_stored([...rows(), { kind: "other" }])).toThrow();
+  });
+
+  it("never answers from a partial input: fewer distinct records than the rows say, or rows that disagree, or no count, stop the run", () => {
+    // An investigation of two records (no captured case holds more than one), so one can be dropped.
+    const [a, b] = [captured.C01.records[0], captured.C14.records[0]];
+    expect(a.id).not.toBe(b.id);
+    const row = (r: { id: string; snapshot: unknown }) => ({ kind: "evidence_record", evidence: r.id, snapshot: r.snapshot as never, records: 2 });
+    const all = [row(a), row(b)];
+    // A record dropped on the way in: the rows still say how many there were.
+    expect(() => CALCULATIONS.investigate_stored(all.slice(1))).toThrow(/of the investigation's/);
+    expect(() => CALCULATIONS.investigate_stored(all.slice(0, 1))).toThrow(/of the investigation's/);
+    // A repeat of one record is not a second record.
+    expect(() => CALCULATIONS.investigate_stored([all[0], all[0]])).toThrow(/of the investigation's/);
+    // Rows that disagree, a missing count, and one that is not a count.
+    expect(() => CALCULATIONS.investigate_stored([all[0], { ...all[1], records: all.length + 1 }])).toThrow(/disagree/);
+    for (const records of [undefined, 0, -1, 1.5, "2", null]) {
+      expect(() => CALCULATIONS.investigate_stored(all.map((row) => ({ ...row, records })) as never)).toThrow(/count of the investigation/);
+    }
+    // All of them is the whole input.
+    expect(() => CALCULATIONS.investigate_stored(all)).not.toThrow();
   });
 
   it("counts a record once however often the run read it: repeated rows give the investigator's result for each of the 24 cases", async () => {
     for (const [id, { records }] of Object.entries(captured)) {
-      const once = records.map((r) => ({ kind: "evidence_record", evidence: r.id, snapshot: r.snapshot as never }));
+      const once = records.map((r) => ({ kind: "evidence_record", evidence: r.id, snapshot: r.snapshot as never, records: records.length }));
       const single = await CALCULATIONS.investigate_stored(once);
       expect(await CALCULATIONS.investigate_stored([...once, ...once]), id).toEqual(single);
       expect(await CALCULATIONS.investigate_stored([...once, ...once, ...once]), id).toEqual(single);
@@ -383,7 +403,7 @@ describe("investigate_stored", () => {
 
   it("stops the run when a repeated evidence id carries a different snapshot", () => {
     const [a, b] = [captured.C01.records[0], captured.C14.records[0]];
-    const row = (id: string, snapshot: unknown) => ({ kind: "evidence_record", evidence: id, snapshot: snapshot as never });
+    const row = (id: string, snapshot: unknown) => ({ kind: "evidence_record", evidence: id, snapshot: snapshot as never, records: 1 });
     expect(() => CALCULATIONS.investigate_stored([row(a.id, a.snapshot), row(a.id, b.snapshot)])).toThrow(TypeError);
   });
 
