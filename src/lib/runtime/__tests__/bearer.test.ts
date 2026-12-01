@@ -4,10 +4,20 @@
  * when Auth answers for the subject its claims name. A refusal by Auth and no
  * answer from it are told apart; both refuse.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTH_TIMEOUT_MS, KEYS_RETRY_MS, KEYS_TTL_MS, resetSigningKeysForTests, verifyBearer } from "../bearer";
 import { generateKeyPairSync } from "node:crypto";
-import { CLIENT_ID, USER_ID, agentClaims, browserClaims, jwksAnswer, operatorClaims, signedToken, tokenWith } from "./token-fixtures";
+import {
+  CLIENT_ID,
+  JWKS_BODY,
+  USER_ID,
+  agentClaims,
+  browserClaims,
+  jwksAnswer,
+  operatorClaims,
+  signedToken,
+  tokenWith,
+} from "./token-fixtures";
 
 const SETTINGS = { url: "http://127.0.0.1:54321", anonKey: "sb_publishable_test" };
 
@@ -22,9 +32,15 @@ function authAnswers(status: number, body: object) {
 }
 const user = (id = USER_ID) => ({ id, aud: "authenticated", role: "authenticated", app_metadata: {}, user_metadata: {}, created_at: "" });
 
+// A key-set answer with no usable key is logged; keep the test output quiet.
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   resetSigningKeysForTests();
 });
 
@@ -167,7 +183,7 @@ describe("verifyBearer", () => {
       expect(await verifyBearer(token, SETTINGS)).toMatchObject({ ok: true });
     });
 
-    it("fetches the keys once for many requests, including ones naming unknown key ids, and again after KEYS_TTL_MS", async () => {
+    it("fetches the keys once for many requests, including ones naming unknown key ids while the set is younger than KEYS_RETRY_MS, and again after KEYS_TTL_MS", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       const fetch = authAnswers(200, user());
       await Promise.all([1, 2, 3].map(() => verifyBearer(tokenWith(operatorClaims()), SETTINGS)));
@@ -206,6 +222,164 @@ describe("verifyBearer", () => {
       expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toMatchObject({ ok: true });
       expect(await verifyBearer(signedToken(operatorClaims(), {}, other), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
       expect(keyCalls(fetch)).toHaveLength(1);
+    });
+  });
+
+  describe("the signing-key cache", () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    /** Answers the key set with `keySet()`, and GET /user for USER_ID. */
+    function keySetAnswers(keySet: () => Response) {
+      const fetch = vi.fn(async (input: RequestInfo | URL) =>
+        new URL(String(input)).pathname.endsWith("/jwks.json") ? keySet() : json(user()),
+      );
+      vi.stubGlobal("fetch", fetch);
+      return fetch;
+    }
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+    // A key the project starts signing with after MGM first fetched its keys.
+    const rotated = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const ROTATED_KID = "rotated-key";
+    const rotatedJwk = { ...(rotated.publicKey.export({ format: "jwk" }) as object), kid: ROTATED_KID, alg: "ES256", use: "sig" };
+    const withRotated = { keys: [...JWKS_BODY.keys, rotatedJwk] };
+    const rotatedToken = () => signedToken(operatorClaims(), { kid: ROTATED_KID }, rotated.privateKey);
+
+    const testJwk = JWKS_BODY.keys[0] as Record<string, unknown>;
+    const otherCurve = generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey.export({ format: "jwk" }) as object;
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ format: "jwk" }) as object;
+
+    it.each([
+      ["an empty object", {}],
+      ["an empty array", []],
+      ["keys that are not a list", { keys: "x" }],
+      ["an empty list of keys", { keys: [] }],
+      [
+        "only keys MGM cannot use (another curve, RSA, use enc, alg ES384, coordinates that do not import)",
+        {
+          keys: [
+            { ...otherCurve, kid: "p384", alg: "ES384" },
+            { ...rsa, kid: "rsa", alg: "RS256" },
+            { ...testJwk, use: "enc" },
+            { ...testJwk, alg: "ES384" },
+            { ...testJwk, x: "AAAA", y: "AAAA" },
+          ],
+        },
+      ],
+    ])(
+      "keeps the last keys when a refresh answers 200 with %s, logs it once, and fetches again only after KEYS_RETRY_MS",
+      async (_label, unusable) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        let answer: unknown = JWKS_BODY;
+        const fetch = keySetAnswers(() => json(answer));
+        const token = tokenWith(operatorClaims());
+        expect(await verifyBearer(token, SETTINGS)).toMatchObject({ ok: true });
+        later(KEYS_TTL_MS);
+        answer = unusable;
+        expect(await verifyBearer(token, SETTINGS)).toMatchObject({ ok: true });
+        expect(keyCalls(fetch)).toHaveLength(2);
+        expect(console.error).toHaveBeenCalledTimes(1);
+        expect(String(vi.mocked(console.error).mock.calls[0][0])).not.toContain(token.split(".")[1]);
+        // Neither a valid token nor an unknown key id fetches again within KEYS_RETRY_MS.
+        later(KEYS_RETRY_MS - 1);
+        expect(await verifyBearer(token, SETTINGS)).toMatchObject({ ok: true });
+        expect(await verifyBearer(signedToken(operatorClaims(), { kid: "unknown" }), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+        expect(keyCalls(fetch)).toHaveLength(2);
+        expect(console.error).toHaveBeenCalledTimes(1);
+        later(1);
+        expect(await verifyBearer(token, SETTINGS)).toMatchObject({ ok: true });
+        expect(keyCalls(fetch)).toHaveLength(3);
+        expect(console.error).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("with no keys cached, refuses as auth_refused while the project lists no usable key, and fetches again after KEYS_RETRY_MS rather than KEYS_TTL_MS", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let answer: unknown = { keys: [] };
+      const fetch = keySetAnswers(() => json(answer));
+      const token = tokenWith(operatorClaims());
+      expect(await verifyBearer(token, SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      later(KEYS_RETRY_MS - 1);
+      expect(await verifyBearer(token, SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      expect(keyCalls(fetch)).toHaveLength(1);
+      expect(userCalls(fetch)).toHaveLength(0);
+      expect(console.error).toHaveBeenCalledTimes(1);
+      later(1);
+      answer = JWKS_BODY;
+      expect(await verifyBearer(token, SETTINGS)).toMatchObject({ ok: true });
+      expect(keyCalls(fetch)).toHaveLength(2);
+    });
+
+    it("with no keys cached, refuses as auth_unavailable when the answer is not a key set at all", async () => {
+      const fetch = keySetAnswers(() => json({}));
+      expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toEqual({ ok: false, reason: "auth_unavailable" });
+      expect(userCalls(fetch)).toHaveLength(0);
+    });
+
+    it("refuses an unknown key id without fetching while the set is younger than KEYS_RETRY_MS, and fetches once it is not", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let answer: unknown = JWKS_BODY;
+      const fetch = keySetAnswers(() => json(answer));
+      expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toMatchObject({ ok: true });
+      answer = withRotated;
+      later(KEYS_RETRY_MS - 1);
+      expect(await verifyBearer(rotatedToken(), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      expect(keyCalls(fetch)).toHaveLength(1);
+      expect(userCalls(fetch)).toHaveLength(1);
+      later(1);
+      expect(await verifyBearer(rotatedToken(), SETTINGS)).toMatchObject({ ok: true, userId: USER_ID });
+      expect(keyCalls(fetch)).toHaveLength(2);
+    });
+
+    it("shares one fetch among many concurrent requests naming a new key id, and accepts the new key", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let answer: unknown = JWKS_BODY;
+      const fetch = keySetAnswers(() => json(answer));
+      expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toMatchObject({ ok: true });
+      answer = withRotated;
+      later(KEYS_RETRY_MS);
+      const results = await Promise.all(Array.from({ length: 8 }, () => verifyBearer(rotatedToken(), SETTINGS)));
+      for (const result of results) expect(result).toMatchObject({ ok: true, userId: USER_ID });
+      expect(keyCalls(fetch)).toHaveLength(2);
+      // The old key is still published, and still verifies.
+      expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toMatchObject({ ok: true });
+      expect(keyCalls(fetch)).toHaveLength(2);
+    });
+
+    it("refuses a key id still missing after the fetch without asking Auth, and fetches no more within KEYS_RETRY_MS", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const fetch = keySetAnswers(() => json(JWKS_BODY));
+      expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toMatchObject({ ok: true });
+      later(KEYS_RETRY_MS);
+      const unknown = (i: number) => signedToken(operatorClaims(), { kid: `unknown-${i}` });
+      expect(await verifyBearer(unknown(1), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      expect(keyCalls(fetch)).toHaveLength(2);
+      later(KEYS_RETRY_MS - 1);
+      for (let i = 2; i < 6; i++) expect(await verifyBearer(unknown(i), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      expect(keyCalls(fetch)).toHaveLength(2);
+      expect(userCalls(fetch)).toHaveLength(1);
+      later(1);
+      expect(await verifyBearer(unknown(6), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      expect(keyCalls(fetch)).toHaveLength(3);
+    });
+
+    it("does not fetch for an unknown key id within KEYS_RETRY_MS of a fetch that failed, and keeps the last keys", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      let answer = () => json(JWKS_BODY);
+      const fetch = keySetAnswers(() => answer());
+      expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toMatchObject({ ok: true });
+      later(KEYS_RETRY_MS);
+      answer = () => json({ message: "Bad gateway" }, 502);
+      expect(await verifyBearer(rotatedToken(), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      expect(keyCalls(fetch)).toHaveLength(2);
+      expect(await verifyBearer(tokenWith(operatorClaims()), SETTINGS)).toMatchObject({ ok: true });
+      answer = () => json(withRotated);
+      later(KEYS_RETRY_MS - 1);
+      expect(await verifyBearer(rotatedToken(), SETTINGS)).toEqual({ ok: false, reason: "auth_refused" });
+      expect(keyCalls(fetch)).toHaveLength(2);
+      later(1);
+      expect(await verifyBearer(rotatedToken(), SETTINGS)).toMatchObject({ ok: true });
+      expect(keyCalls(fetch)).toHaveLength(3);
     });
   });
 });
