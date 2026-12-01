@@ -60,7 +60,7 @@ export const INVESTIGATION_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     fmt,
   }),
   build({ investigation: investigation(5), evidence: [], fmt }),
-  // Running with a record and the assistant on: the step is in progress or stopped; Ask the assistant, Continue, Cancel.
+  // Running with a record and the assistant on: the assistant may not have been asked, may be running or may have stopped; Ask the assistant, Continue, Cancel.
   build({ investigation: investigation(0, { status: "running" }), evidence: [record(0)], fmt, assistant: true }),
   build({
     investigation: investigation(6, { status: "failed", failureCode: "access_refused", ...ended }),

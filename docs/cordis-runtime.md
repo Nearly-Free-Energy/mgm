@@ -241,7 +241,8 @@ The slice is not releasable as a feature until A3-10 (history, provenance and
 the run cap in the view), and nothing reaches a model: the only harness is the
 double. The page offers Ask the assistant only while the assistant plugin is on
 (`assistant-state.ts`) and says of a running investigation with a record and no
-result that the assistant's step is in progress or stopped. The investigation
+result that the assistant may not have been asked yet, may be running or may
+have stopped (A3-10 reads the run record and makes the line exact). The investigation
 view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
 ADR-007 decision 9), for the operator's own session only (no `agentClient`);
 the list view is neither. Their

@@ -273,19 +273,23 @@ function resultSections(result: SiteDayResult, ordinals: ReadonlyMap<string, num
  * running or can have stopped: the record is left by a start or a continue
  * that failed after its capture, and the line says only that the readings are
  * kept. With a record and no result and the assistant on, the state alone
- * cannot say whether the assistant's step is in progress (the step runs inside one request of the person's
- * session and leaves nothing to show while it runs) or stopped before it
- * wrote one (a limit, a cancelled request, a refusal): both leave the
- * investigation running with its record, and the page says so in one line
- * with the way out of each, rather than guess. Run history and the run's own
- * outcome are A3-10's.
+ * cannot say which of three things holds: the assistant has not been asked
+ * yet (a start that asked for it, a plain start or a Continue that captured
+ * answers before any run is reserved), its step is in progress (the step runs
+ * inside one request of the person's session and leaves nothing to show while
+ * it runs), or it stopped before it wrote a result (a limit, a cancelled
+ * request, a refusal). All three leave the investigation running with its
+ * record, and the page says so in one line with the way out of each, rather
+ * than guess or claim that a step is running. A3-10 reads the run record and
+ * makes the line exact; until then it names all three. Run history and the
+ * run's own outcome are A3-10's.
  */
 export const RUNNING_NOTES = {
   nothingCaptured: "Nothing has been captured yet.",
   noResultYet: "Not written yet. Continue reads the day and stores the standard result, or cancel.",
   readingsKept: "Not written yet. The day's readings are kept. Continue stores the standard result, or cancel.",
-  assistantStepOrStopped:
-    "Not written yet. The day's readings are kept. The assistant's step is in progress, or it stopped before writing a result: wait for it, or continue to store the standard result, or cancel.",
+  assistantPending:
+    "Not written yet. The day's readings are kept. The assistant may not have been asked yet, or its step may be in progress or have stopped before writing a result: ask the assistant if it has not been asked, or continue to store the standard result, or cancel.",
 } as const;
 
 export function buildInvestigationModel({
@@ -357,7 +361,7 @@ export function buildInvestigationModel({
         : evidence.length === 0
           ? RUNNING_NOTES.noResultYet
           : assistant
-            ? RUNNING_NOTES.assistantStepOrStopped
+            ? RUNNING_NOTES.assistantPending
             : RUNNING_NOTES.readingsKept;
     sections.push({ title: "Result", fields: [{ key: "result_note", label: "Result", value: fmt.text(note) }] });
   }

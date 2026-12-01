@@ -229,12 +229,16 @@ describe("the investigation view's model, for investigations the cases do not re
     }
   });
 
-  it("says of a running investigation that holds a record and no result that the assistant's step is in progress or stopped, with the ways out", () => {
+  it("says of a running investigation that holds a record and no result that the assistant may not have been asked, may be running or may have stopped, with the ways out", () => {
     const { evidence } = completed("C01");
     const built = model({ investigation: investigation(), evidence, fmt, assistant: true });
-    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.assistantStepOrStopped);
-    const note = RUNNING_NOTES.assistantStepOrStopped;
-    expect(note).toMatch(/in progress, or it stopped/);
+    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.assistantPending);
+    const note = RUNNING_NOTES.assistantPending;
+    expect(note).toMatch(/may not have been asked yet/);
+    expect(note).toMatch(/may be in progress or have stopped/);
+    expect(note).toMatch(/ask the assistant if it has not been asked/);
+    // It does not say a step is running, or tell the person to wait for one.
+    expect(note).not.toMatch(/\bwait\b/i);
     expect(note).toMatch(/continue to store the standard result/);
     expect(note).toMatch(/cancel/);
     // The one line about the assistant is the one for a stored record: with none, nothing has been read to hand it.
