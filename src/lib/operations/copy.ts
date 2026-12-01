@@ -174,6 +174,18 @@ export const RUN_NEXT_STEP =
   "The assistant has had its one run on this investigation. Continue stores the standard result, or cancel.";
 export const NO_RUN_WORDS = "The assistant has not been asked about this investigation.";
 export const NO_RUN_NEXT_STEP = "Ask the assistant to propose the result, or continue to store the standard one.";
+/** The same step while the assistant is off (or its state could not be read), when Ask is not offered. */
+export const NO_RUN_ASSISTANT_OFF_NEXT_STEP = "Continue stores the standard result, or cancel.";
+/**
+ * A run still `running` on an investigation that has already ended (a Continue
+ * or a Cancel from another tab): its proposal can no longer be stored, and its
+ * record says so once it reports its end (`stopped_cancel`).
+ */
+export const RUN_ENDED_WHILE_WORKING_WORDS =
+  "The investigation ended while the assistant was working. Its run has not reported an end yet, and its proposal will not be stored.";
+/** Said in place of the figures of a run that has not reported an end: the record holds zeros there, not what was spent. */
+export const RUN_FIGURES_NOT_RECORDED_WORDS =
+  "Not recorded: a run writes its figures when it ends, and this one has not reported an end.";
 /** The reasons Ask the assistant is not available while the assistant is on (./surface.ts, `available()`). */
 export const ASSIST_RUN_EXISTS_REASON =
   "The assistant has already had its one run on this investigation. Continue stores the standard result, or cancel.";

@@ -44,6 +44,7 @@ import { loadInvestigation, operationOrganization } from "../investigation";
 import { loadInvestigationRun } from "../investigation-run";
 import { run } from "../investigation-run-examples";
 import { ASSISTANT_RUN_CAP } from "../../assistant-run";
+import { NO_RUN_ASSISTANT_OFF_NEXT_STEP, NO_RUN_NEXT_STEP } from "../../copy";
 import { loadInvestigations } from "../investigations";
 import { INVESTIGATION_REFUSALS } from "../refusals";
 
@@ -259,11 +260,34 @@ describe("loadInvestigationRun", () => {
     expect(loaded).toMatchObject({ ok: true, model: { title: "Assistant run" } });
     expect(compose).toHaveBeenCalledWith({ supabase: expect.anything(), organizationId: ORG });
     expect(reader.getAssistantRunHistory).toHaveBeenCalledWith(OP);
-    // The run is all it reads: no evidence, no plugin state.
+    // The run is all it reads: no evidence, and no plugin state for an investigation that has a run.
     expect(reader.getInvestigation).not.toHaveBeenCalled();
     expect(pluginOn).not.toHaveBeenCalled();
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(loaded)).toContain("9 of 50");
+  });
+
+  it("tells a person with no run to ask the assistant only while the assistant is on, the way the investigation offers Ask", async () => {
+    reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({ run: null, startedLast24h: 3 }) });
+    pluginOn.mockResolvedValue(true);
+    const on = JSON.stringify(await loadInvestigationRun(request()));
+    expect(pluginOn).toHaveBeenCalledWith(expect.anything(), ORG, "assistant");
+    expect(on).toContain(NO_RUN_NEXT_STEP);
+    for (const off of [() => pluginOn.mockResolvedValue(false), () => pluginOn.mockRejectedValue(new Error("down"))]) {
+      off();
+      const said = JSON.stringify(await loadInvestigationRun(request()));
+      expect(said).toContain(NO_RUN_ASSISTANT_OFF_NEXT_STEP);
+      expect(said).not.toContain(NO_RUN_NEXT_STEP);
+    }
+    // A spent cap is no reason to say Ask while the assistant is off.
+    reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({ run: null, startedLast24h: ASSISTANT_RUN_CAP }) });
+    expect(JSON.stringify(await loadInvestigationRun(request()))).toContain(NO_RUN_ASSISTANT_OFF_NEXT_STEP);
+  });
+
+  it("does not read the assistant's state for an investigation that has ended", async () => {
+    reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({ investigation: example(1, { microgridId: MICROGRID, status: "cancelled", endedAt: "2026-11-21T08:30:09Z" }) }) });
+    await loadInvestigationRun(request());
+    expect(pluginOn).not.toHaveBeenCalled();
   });
 
   it("does not find an investigation under another microgrid's path", async () => {

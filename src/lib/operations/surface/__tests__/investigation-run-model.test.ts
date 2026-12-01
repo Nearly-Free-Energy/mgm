@@ -14,11 +14,14 @@ import { OPERATION_ENTITY_KIND } from "@/lib/plugins/bundled";
 import { OPERATIONS_SURFACE } from "../../surface";
 import { ASSISTANT_RUN_CAP } from "../../assistant-run";
 import {
+  NO_RUN_ASSISTANT_OFF_NEXT_STEP,
   NO_RUN_NEXT_STEP,
   NO_RUN_WORDS,
   RESULT_SOURCE_NOTES,
   RESULT_SOURCE_WORDS,
   RUN_CAP_SPENT_WORDS,
+  RUN_ENDED_WHILE_WORKING_WORDS,
+  RUN_FIGURES_NOT_RECORDED_WORDS,
   RUN_NEXT_STEP,
   RUN_STATUS_WORDS,
   RUN_STOP_WORDS,
@@ -35,11 +38,13 @@ const NOW = EXAMPLE_NOW.getTime();
 const ended = { endedAt: "2026-11-21T08:30:09Z" } as const;
 
 const textOf = (value: Value | undefined): string => (value && "text" in value ? value.text : "");
-const build = (history: AssistantRunHistory, nowMs = NOW) => buildInvestigationRunModel({ history, nowMs, fmt });
+const build = (history: AssistantRunHistory, nowMs = NOW, assistant = true) =>
+  buildInvestigationRunModel({ history, assistant, nowMs, fmt });
 const fields = (model: ReturnType<typeof build>) => model.body.sections.flatMap((section) => section.fields);
 const field = (model: ReturnType<typeof build>, key: string) => fields(model).find((f) => f.key === key);
 const keys = (model: ReturnType<typeof build>) => fields(model).map((f) => f.key);
 const titles = (model: ReturnType<typeof build>) => model.body.sections.map((s) => s.title);
+const FIGURE_KEYS = ["run_steps", "run_tool_calls", "run_usage_in", "run_usage_out", "run_cost", "run_latency"];
 const hist = (inv: ReturnType<typeof investigation>, record: AssistantRunRecord | null, startedLast24h = 3): AssistantRunHistory => ({
   investigation: inv,
   run: record,
@@ -64,9 +69,23 @@ describe("no run", () => {
     expect(textOf(field(built, "run_cap")?.value)).toBe(`${ASSISTANT_RUN_CAP} of ${ASSISTANT_RUN_CAP}`);
   });
 
+  it("does not tell a person to ask the assistant while it is off, whatever the cap: Continue or cancel", () => {
+    for (const startedLast24h of [3, ASSISTANT_RUN_CAP]) {
+      const built = build(hist(investigation(1), null, startedLast24h), NOW, false);
+      expect(textOf(field(built, "run_next")?.value)).toBe(NO_RUN_ASSISTANT_OFF_NEXT_STEP);
+      expect(NO_RUN_ASSISTANT_OFF_NEXT_STEP).not.toMatch(/ask/i);
+      expect(textOf(field(built, "run_note")?.value)).toBe(NO_RUN_WORDS);
+      expect(textOf(field(built, "run_cap")?.value)).toBe(`${startedLast24h} of ${ASSISTANT_RUN_CAP}`);
+    }
+    // With the assistant on, the three combinations of the page's offer are each said once.
+    expect(textOf(field(build(hist(investigation(1), null, 3), NOW, true), "run_next")?.value)).toBe(NO_RUN_NEXT_STEP);
+    expect(textOf(field(build(hist(investigation(1), null, ASSISTANT_RUN_CAP), NOW, true), "run_next")?.value)).toBe(RUN_CAP_SPENT_WORDS);
+  });
+
   it("says nothing of what to do next for an investigation that has ended", () => {
     for (const inv of [investigation(2, { status: "cancelled", ...ended }), investigation(3, { status: "failed", failureCode: "access_refused", ...ended })]) {
       expect(keys(build(hist(inv, null)))).not.toContain("run_next");
+      expect(keys(build(hist(inv, null), NOW, false))).not.toContain("run_next");
     }
   });
 
@@ -107,6 +126,9 @@ describe("a run", () => {
     expect(textOf(field(built, "run_note")?.value)).toBe(RUN_STATUS_WORDS.running);
     expect(keys(built)).not.toContain("run_ended");
     expect(keys(built)).not.toContain("run_next");
+    // The row holds zeros until the run ends: none is shown as a figure.
+    expect(keys(built)).toEqual(expect.not.arrayContaining(FIGURE_KEYS));
+    expect(textOf(field(built, "run_figures")?.value)).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
   });
 
   it("reads a reservation 10 minutes old or more as expired, whatever the row says, and says what is left to do", () => {
@@ -115,6 +137,10 @@ describe("a run", () => {
     expect(field(built, "run_status")?.value).toMatchObject({ v: "expired", text: "Expired" });
     expect(textOf(field(built, "run_note")?.value)).toBe(RUN_STATUS_WORDS.expired);
     expect(textOf(field(built, "run_next")?.value)).toBe(RUN_NEXT_STEP);
+    // It very likely spent tokens before it died, and the row holds none: no zero is shown as what it spent.
+    for (const key of FIGURE_KEYS) expect(keys(built), key).not.toContain(key);
+    expect(textOf(field(built, "run_figures")?.value)).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
+    expect(keys(built)).toEqual(expect.arrayContaining(["run_harness", "run_model", "run_started"]));
     // The same row, a minute younger, is in progress.
     expect(field(build(hist(investigation(7), stale), NOW - 60_000), "run_status")?.value).toMatchObject({ v: "running" });
   });
@@ -125,6 +151,33 @@ describe("a run", () => {
     expect(textOf(field(built, "run_stop")?.value)).toBe(RUN_STOP_WORDS.budget_model_calls);
     expect(textOf(field(built, "run_next")?.value)).toBe(RUN_NEXT_STEP);
     expect(field(built, "run_steps")?.value).toMatchObject({ v: 12 });
+    expect(keys(built)).not.toContain("run_figures");
+  });
+
+  it("shows the figures of every run that reported an end, and the line about unrecorded ones for none of them", () => {
+    for (const status of ["completed", "stopped_budget", "stopped_cancel", "error"] as const) {
+      const built = build(hist(investigation(8), run(8, { status })));
+      expect(keys(built), status).toEqual(expect.arrayContaining(FIGURE_KEYS));
+      expect(keys(built), status).not.toContain("run_figures");
+    }
+  });
+
+  it("says a run still in flight on an investigation that has ended was cut short, and that its proposal will not be stored", () => {
+    const young = run(14, { status: "running", steps: 0, toolCalls: 0, latencyMs: 0, endedAt: null, startedAt: new Date(NOW - 2 * 60_000).toISOString() });
+    const inv = (n: number, status: "completed" | "cancelled") =>
+      investigation(n, status === "completed" ? { status, result: ANSWERED_RESULT(IDS.ev(n)), resultSize: 300, ...ended } : { status, ...ended });
+    for (const status of ["completed", "cancelled"] as const) {
+      const built = build(hist(inv(14, status), young));
+      expect(textOf(field(built, "run_note")?.value), status).toBe(RUN_ENDED_WHILE_WORKING_WORDS);
+      expect(textOf(field(built, "run_note")?.value), status).not.toBe(RUN_STATUS_WORDS.running);
+      expect(keys(built), status).not.toContain("run_next");
+    }
+    // Still running, on a running investigation, it is the assistant at work.
+    expect(textOf(field(build(hist(investigation(14), young)), "run_note")?.value)).toBe(RUN_STATUS_WORDS.running);
+    // The stored source of a completed investigation does not contradict it.
+    expect(textOf(field(build(hist(inv(14, "completed"), young)), "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.investigator);
+    // Stale, the same run reads as expired, on an ended investigation as on any.
+    expect(textOf(field(build(hist(inv(14, "cancelled"), young), NOW + 10 * 60_000), "run_note")?.value)).toBe(RUN_STATUS_WORDS.expired);
   });
 
   it.each([

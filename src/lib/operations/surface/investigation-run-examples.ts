@@ -2,8 +2,9 @@ import "server-only";
 
 /**
  * Examples of the `operations.investigation-run` view, so every GUI can be
- * tested against it: no run yet (with room under the cap, and with the cap
- * spent), a run in progress, one whose reservation is stale and reads as
+ * tested against it: no run yet (with room under the cap, with the cap spent,
+ * and with the assistant off), a run in progress, a run in flight on an
+ * investigation that has ended, one whose reservation is stale and reads as
  * expired, a completed run with the result it proposed, and the runs that
  * stopped: at a limit, in an error, and by the investigation ending, the last
  * with the standard result of a Continue from another tab. Built at import the
@@ -48,7 +49,8 @@ const history = (investigationRow: AssistantRunHistory["investigation"], runRow:
   startedLast24h,
 });
 
-const build = (h: AssistantRunHistory, at = nowMs) => buildInvestigationRunModel({ history: h, nowMs: at, fmt });
+const build = (h: AssistantRunHistory, at = nowMs, assistant = true) =>
+  buildInvestigationRunModel({ history: h, assistant, nowMs: at, fmt });
 
 /** The models as the loader returns them, before the host fills its fields. */
 export const INVESTIGATION_RUN_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
@@ -72,6 +74,16 @@ export const INVESTIGATION_RUN_LOADED_EXAMPLES: readonly LoadedModel<"record">[]
   build(history(investigation(8, { status: "completed", result: ANSWERED_RESULT(IDS.ev(8)), resultSize: 300, ...ended }), null, 0)),
   // Cancelled with no run.
   build(history(investigation(9, { status: "cancelled", ...ended }), null, 0)),
+  // No run yet with the assistant off: the page does not tell a person to ask it.
+  build(history(investigation(10, { status: "running" }), null), nowMs, false),
+  // A run still in flight on an investigation another tab's Continue already completed.
+  build(
+    history(
+      investigation(11, { status: "completed", result: ANSWERED_RESULT(IDS.ev(11)), resultSize: 300, ...ended }),
+      run(11, { status: "running", steps: 0, toolCalls: 0, latencyMs: 0, endedAt: null, startedAt: new Date(nowMs - 2 * 60_000).toISOString() }),
+      11
+    )
+  ),
 ];
 
 function asReceived(loaded: LoadedModel<"record">, disabled = false): ModelOf<"record"> {

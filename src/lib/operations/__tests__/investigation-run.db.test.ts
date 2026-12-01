@@ -24,8 +24,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   assertEnvironmentReady,
   cleanupTestData,
+  clientAs,
   createTestUser,
   LOCAL_SUPABASE_URL,
+  mintAgentJwt,
   mintServiceRoleJwt,
   runAsDatabaseOwner,
   serviceClient,
@@ -47,9 +49,12 @@ import type { AssistedStepResult } from "../assisted-step";
 import { composeOperations } from "../compose";
 import {
   ASSIST_RUN_EXISTS_REASON,
+  NO_RUN_ASSISTANT_OFF_NEXT_STEP,
   NO_RUN_NEXT_STEP,
   RESULT_SOURCE_WORDS,
   RUN_CAP_SPENT_WORDS,
+  RUN_ENDED_WHILE_WORKING_WORDS,
+  RUN_FIGURES_NOT_RECORDED_WORDS,
   RUN_NEXT_STEP,
   RUN_STATUS_WORDS,
   RUN_STOP_WORDS,
@@ -67,13 +72,21 @@ const OTHER_ORG = "0c5b0000-0000-4000-8000-0000000000b4";
 const COMMUNITY = "0c5b0000-0000-4000-8001-0000000000b3";
 const OTHER_COMMUNITY = "0c5b0000-0000-4000-8001-0000000000b4";
 const OTHER_MICROGRID = "0c5b0000-0000-4000-8002-0000000009b4";
+const TENANT = "0c5b0000-0000-4000-8004-0000000000b3";
 const microgridOf = (id: CaseId) => `0c5b0000-0000-4000-8002-0000000008${id.slice(1)}`;
 
 const STAMP = Date.now();
-const EMAIL = { manager: `run-hist-mgr-${STAMP}@test.local`, other: `run-hist-oth-${STAMP}@test.local` };
+const EMAIL = {
+  manager: `run-hist-mgr-${STAMP}@test.local`,
+  other: `run-hist-oth-${STAMP}@test.local`,
+  tenant: `run-hist-ten-${STAMP}@test.local`,
+};
+/** The figures a run writes when it ends. */
+const FIGURE_KEYS = ["run_steps", "run_tool_calls", "run_usage_in", "run_usage_out", "run_cost", "run_latency"];
 
 let manager: TestUser;
 let other: TestUser;
+let tenant: TestUser;
 let cases: Record<CaseId, CapturedCase>;
 
 beforeAll(async () => {
@@ -116,7 +129,9 @@ beforeAll(async () => {
   await setPlugin(ORG, ASSISTANT_PLUGIN_NAME, true);
   await setPlugin(OTHER_ORG, OPERATIONS_PLUGIN_NAME, true);
   await setPlugin(OTHER_ORG, ASSISTANT_PLUGIN_NAME, true);
+  await insert("tenants", { id: TENANT, microgrid_id: microgridOf("C04"), display_name: "Unit T", primary_phone: "+000000000001" });
   manager = await createTestUser({ email: EMAIL.manager, role: "org_manager", scopeId: ORG });
+  tenant = await createTestUser({ email: EMAIL.tenant, role: "tenant", scopeId: TENANT });
   other = await createTestUser({ email: EMAIL.other, role: "org_manager", scopeId: OTHER_ORG });
 
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -426,6 +441,9 @@ desc("a run's record, and what the page reads of it", () => {
     expect(young.fields.run_status).toMatchObject({ v: "running" });
     expect(textOf(young.fields.run_note)).toBe(RUN_STATUS_WORDS.running);
     expect(young.fields.run_next).toBeUndefined();
+    // The row holds zeros until the run ends, and the page does not show them as what the run spent.
+    for (const key of FIGURE_KEYS) expect(young.fields[key], key).toBeUndefined();
+    expect(textOf(young.fields.run_figures)).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
     expect(await offered(operationId)).toEqual([CONTINUE, CANCEL]);
 
     // The same reservation 11 minutes on, still `running` in the table (no reserve has swept it): the page reads it
@@ -444,9 +462,52 @@ desc("a run's record, and what the page reads of it", () => {
     expect(stale.fields.run_status).toMatchObject({ v: "expired" });
     expect(textOf(stale.fields.run_note)).toBe(RUN_STATUS_WORDS.expired);
     expect(textOf(stale.fields.run_next)).toBe(RUN_NEXT_STEP);
+    for (const key of FIGURE_KEYS) expect(stale.fields[key], key).toBeUndefined();
+    expect(textOf(stale.fields.run_figures)).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
     // An expired run still holds the investigation's one run: the page does not offer Ask and the database refuses it.
     expect(await offered(operationId)).toEqual([CONTINUE, CANCEL]);
     expect(await assist(operationId)).toMatchObject({ ok: false, failure: { status: 409, code: "agent_run_exists" } });
+  }, 120_000);
+
+  it("says a run still in flight on an investigation another tab ended was cut short, whichever way it ended", async () => {
+    for (const ending of ["continue", "cancel"] as const) {
+      const operationId = await startCase("C04");
+      must(await step((ops) => ops.reserveAssistantRun(operationId, { harnessId: "scripted", harnessVersion: "1", modelConfigId: "scripted-echo" })));
+      if (ending === "continue") {
+        expect(await step((ops) => continueInvestigation(ops, operationId))).toMatchObject({ ok: true, data: { outcome: "completed" } });
+      } else {
+        await step(async (ops) => must(await ops.cancelInvestigation(operationId)));
+      }
+      // The reservation is young and still `running` in the table: the page does not say the assistant is working.
+      expect((await runRows(operationId)).map((r) => r.status)).toEqual(["running"]);
+      const page = pageOf(await runPage(operationId));
+      expect(page.fields.run_status, ending).toMatchObject({ v: "running" });
+      expect(textOf(page.fields.run_note), ending).toBe(RUN_ENDED_WHILE_WORKING_WORDS);
+      expect(page.fields.run_next, ending).toBeUndefined();
+      expect(textOf(page.fields.run_figures), ending).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
+      if (ending === "continue") expect(textOf(page.fields.result_source)).toBe(RESULT_SOURCE_WORDS.investigator);
+      else expect(page.fields.result_source).toBeUndefined();
+    }
+  }, 120_000);
+
+  it("does not tell a person to ask the assistant while it is off, and Ask is not offered", async () => {
+    const operationId = await startCase("C04");
+    await setPlugin(ORG, ASSISTANT_PLUGIN_NAME, false);
+    const page = pageOf(await runPage(operationId));
+    expect(textOf(page.fields.run_next)).toBe(NO_RUN_ASSISTANT_OFF_NEXT_STEP);
+    expect(await offered(operationId)).toEqual([CONTINUE, CANCEL]);
+    // On again, the page says to ask and offers it.
+    await setPlugin(ORG, ASSISTANT_PLUGIN_NAME, true);
+    expect(textOf(pageOf(await runPage(operationId)).fields.run_next)).toBe(NO_RUN_NEXT_STEP);
+    expect(await offered(operationId)).toEqual([ASK, CONTINUE, CANCEL]);
+  }, 120_000);
+
+  it("shows the figures of a run that ended, and the line about unrecorded figures for none", async () => {
+    const operationId = await startCase("C04");
+    expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    const page = pageOf(await runPage(operationId));
+    for (const key of FIGURE_KEYS) expect(page.fields[key], key).toBeDefined();
+    expect(page.fields.run_figures).toBeUndefined();
   }, 120_000);
 
   it("shows no run for an investigation the assistant was not asked about, and Ask is offered", async () => {
@@ -540,6 +601,27 @@ desc("who reads the history", () => {
     const svc = await serviceClient();
     const { count } = await svc.from("operation_agent_runs").select("id", { count: "exact", head: true }).eq("org_id", OTHER_ORG);
     expect(count).toBe(0);
+  }, 120_000);
+
+  it("gives a tenant-only person and an assistant's token nothing of an investigation or its run", async () => {
+    const operationId = await startCase("C04");
+    expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    const microgrid = (await operationRow(operationId)).microgrid_id;
+    // A person whose only role row is a tenant's has no access to the organization, so the reader refuses (the host answers 404 before it
+    // gets here), and the table has no tenant policy to read through.
+    expect(await runPage(operationId, tenant)).toMatchObject({ refused: 403 });
+    // An assistant's token (mgm_agent) holds no grant on the table, so the read is refused and no model is built.
+    const agent: TestUser = { ...manager, client: clientAs(await mintAgentJwt(manager.userId)) };
+    const refused = await loadInvestigationRun(request(operationId, microgrid, agent));
+    expect(refused.ok).toBe(false);
+    expect(JSON.stringify(refused)).not.toMatch(/run_status|Assistant run|scripted/);
+    // The same for the table itself, through the database API.
+    for (const [who, client] of [["tenant", tenant.client], ["agent", agent.client]] as const) {
+      const direct = await client.from("operation_agent_runs").select("id").eq("operation_id", operationId);
+      expect(direct.data ?? [], who).toEqual([]);
+    }
+    // The staff session reads it, so the refusals above are the policies', not a missing row.
+    expect(pageOf(await runPage(operationId)).fields.run_status).toMatchObject({ v: "completed" });
   }, 120_000);
 
   it("still reads a stored run while the operations plugin is off, as the investigation is", async () => {
