@@ -11,19 +11,29 @@ import "server-only";
  * the tenant, the summed kWh the usage views show, and whether a meter is
  * also another unit's primary today (never which unit), and no organization
  * or microgrid id: the view never links to a staff page.
+ *
+ * The view is marked for an assistant (src/lib/gui/assistant-reads.ts, read
+ * only by an agent client signed in as this tenant, ADR-007 decision 10), so
+ * its keys are fixed and pinned there: the meters are one list under one key,
+ * `meters` (decided on #302), and an agent client's meters are labelled by
+ * component id and type, never by the device's name (meterLabel below; the
+ * repository reads no name for it). A new field, or a meter label read from
+ * another column, changes what reaches an assistant: revisit that entry.
  */
 import type { Value } from "@/lib/gui/contract";
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import { statusEntry } from "@/lib/gui/status-maps";
-import type { TenantHome } from "../types";
+import type { TenantHome, TenantMeter } from "../types";
 
-/** Each meter's field is keyed by this prefix and its device id. */
-export const TENANT_METER_PREFIX = "meter.";
 /**
- * Every other key the view emits; `meters` stands for "no meter today",
- * `month` is the month's use so far and `monthNote` what it leaves out.
+ * Every key the view emits: `month` is the month's use so far, `monthNote`
+ * what it leaves out, and `meters` the unit's meters today, each labelled
+ * with its role, as one list, or "no meter today".
  */
 export const TENANT_HOME_KEYS = ["unit", "microgrid", "today", "month", "monthNote", "meters"] as const;
+
+/** Between two meters in the `meters` list. */
+export const METER_SEPARATOR = "; ";
 
 /**
  * The label on use from a meter that is also the primary of another unit,
@@ -52,6 +62,19 @@ export function unitTitle(tenant: TenantHome["tenant"]): string {
 }
 
 /**
+ * What a meter is called: its name, as staff wrote it, for a person's own
+ * session; for an agent client, which reads no name, its component id and
+ * type, such as "meter1 (Consumption meter)". A meter with neither is called
+ * by its type.
+ */
+export function meterLabel(meter: TenantMeter): string {
+  const type = statusEntry("deviceType", meter.deviceType)?.label ?? meter.deviceType;
+  if (meter.name !== undefined) return meter.name.trim() || type;
+  const component = meter.componentId?.trim();
+  return component ? `${component} (${type})` : type;
+}
+
+/**
  * `month` is null when the month's use could not be read at all (its links
  * read failed): the home still loads, and says so.
  */
@@ -60,17 +83,14 @@ export function buildTenantHomeModel(home: TenantHome, fmt: Fmt, month: TenantHo
     { key: "month", label: "This month so far", value: month ? month.value : fmt.text("No data") },
     ...(month?.note ? [{ key: "monthNote", label: "Note", value: fmt.text(month.note) }] : []),
   ];
-  const meters = home.meters.map((meter) => ({
-    key: `${TENANT_METER_PREFIX}${meter.deviceId}`,
-    label: meter.name,
-    // The role's label from the staff pages' map, without its tone: a
-    // tenant's own meter is not a state to draw attention to.
-    value: fmt.text(
-      [statusEntry("tenantDeviceRole", meter.role)?.label ?? meter.role, meter.shared ? SHARED_USE_NOTE : ""]
-        .filter(Boolean)
-        .join(" · ")
-    ),
-  }));
+  // Each meter with its role's label from the staff pages' map, without its
+  // tone (a tenant's own meter is not a state to draw attention to), and the
+  // shared-use note where it applies.
+  const meters = home.meters.map((meter) =>
+    [meterLabel(meter), statusEntry("tenantDeviceRole", meter.role)?.label ?? meter.role, meter.shared ? SHARED_USE_NOTE : ""]
+      .filter(Boolean)
+      .join(" · ")
+  );
   return {
     title: unitTitle(home.tenant),
     entity: { kind: "tenant", id: home.tenant.id, label: unitTitle(home.tenant) },
@@ -87,10 +107,13 @@ export function buildTenantHomeModel(home: TenantHome, fmt: Fmt, month: TenantHo
         },
         {
           title: "Meters",
-          fields:
-            meters.length > 0
-              ? meters
-              : [{ key: "meters", label: "Meters", value: fmt.text("No meter is assigned to this unit today") }],
+          fields: [
+            {
+              key: "meters",
+              label: "Meters",
+              value: fmt.text(meters.length > 0 ? meters.join(METER_SEPARATOR) : "No meter is assigned to this unit today"),
+            },
+          ],
         },
       ],
     },

@@ -36,10 +36,15 @@ import "server-only";
  * prepareAction (./prepare.ts) refuses an agent client too, so no proposal
  * an assistant makes is prepared in its own session.
  *
- * The switch holds at MGM's routes, not at the database: an agent token
- * reads through the database API what mgm_agent is granted whatever the
- * plugin's state, which is no more than the person could read (ADR-007
- * decision 5, ADR-008 Consequences).
+ * The switch holds at MGM's routes, and the database holds it for the rows
+ * of places: RESTRICTIVE policies TO mgm_agent (20261129100000,
+ * 20261130110000) and fn_tenant_home (20261130100000) give an agent token
+ * no community, microgrid, edge, device, unit or meter assignment of an
+ * organization where the assistant is off, and none of a unit where the
+ * tenant app is off. What else it reads through the database API is no
+ * more than the person could read (ADR-007 decision 5, ADR-008
+ * Consequences). If a grant to mgm_agent reaches another table that
+ * belongs to an organization, give it the same RESTRICTIVE policy.
  */
 import { ASSISTANT_PLUGIN_NAME, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import type { GateDecision } from "@/lib/runtime/gate";
