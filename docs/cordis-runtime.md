@@ -213,8 +213,10 @@ the investigation is refused) and `operations.cancel-investigation`
 (`src/lib/operations/start.ts`): create, capture through metering's
 `captureSiteDay`, the investigator, the result, each through the capability,
 and records a failure as the evidence document says; `continueInvestigation`
-runs the steps after the creation from what the database holds. Neither view is marked
-`agent: "read"`; A3 lists the investigation view (ADR-007 decision 9). Their
+runs the steps after the creation from what the database holds. The investigation
+view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
+ADR-007 decision 9), for the operator's own session only (no `agentClient`);
+the list view is neither. Their
 pages and routes are released (`released-routes.ts`) because an action's route
 must be, and the plugin is off for every organization until a manager turns it
 on.
@@ -1095,7 +1097,7 @@ same interface in the person's own session through `harness-read.ts`
   `ASSISTANT_READING` refuses; any `/api` path; a page path with a fragment,
   one no view or catalog page serves, or one with a segment of a refused
   kind; a page path whose view or catalog page belongs to a plugin whose
-  reading is refused (billing, payments, Pesapal, operations), or whose
+  reading is refused (billing, payments, Pesapal), or whose
   view is a tenant view or whose page is the tenant app's, bare or with any
   search parameter, declared or not; a search parameter other than `org` and the
   view's declared `query` names on any other page path (a catalog page no
