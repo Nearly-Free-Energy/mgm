@@ -523,7 +523,9 @@ const MUTATIONS: Mutation[] = [
   },
 ];
 
-describe("a sweep of mutations of valid row lists", () => {
+// Each sweep runs thousands of rebuilds: about 4 s alone, so under a loaded runner it passed vitest's
+// 5 s default only by luck and timed out once. 30 s is far above any honest run; a hang still fails.
+describe("a sweep of mutations of valid row lists", { timeout: 30_000 }, () => {
   /** Built when a test runs, after beforeAll has captured the cases. */
   let list: [string, StoredRecordExt][] | undefined;
   const records = (): [string, StoredRecordExt][] =>
