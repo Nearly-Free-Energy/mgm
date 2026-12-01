@@ -43,6 +43,9 @@
  * command line reads, and the agent listing, which `mgm mcp` reads with an
  * agent client's token. The release that carries the command line's archive
  * releases them.
+ * Connected apps (#273): Settings → Connected apps, where a person sees the
+ * apps that are not a browser they have approved, and the route that revokes
+ * one with their browser session.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -52,7 +55,7 @@ const RELEASE_1_PAGE_ROUTES = [
   /^\/communities(?:\/[^/]+)?$/,
   /^\/microgrids(?:\/[^/]+)?$/,
   /^\/microgrids\/[^/]+\/setup\/tenants$/,
-  /^\/settings\/(?:profile|plugins|users)$/,
+  /^\/settings\/(?:profile|plugins|users|connected-apps)$/,
 ];
 
 const RELEASE_2_PAGE_ROUTES = [
@@ -210,8 +213,9 @@ const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\
 const CLIENT_SIGN_IN_PAGE_ROUTES = [/^\/oauth\/(?:consent|code)$/];
 
 // What `mgm login` asks before anyone is signed in, the route that records
-// the person's approval on the consent page, and `mgm logout`'s route.
-const CLIENT_SIGN_IN_API_ROUTES = [/^\/api\/auth\/(?:discovery|logout|oauth\/approvals)$/];
+// the person's approval on the consent page, `mgm logout`'s route, and the
+// route Connected apps revokes one app through (DELETE, by the client's id).
+const CLIENT_SIGN_IN_API_ROUTES = [/^\/api\/auth\/(?:discovery|logout|oauth\/approvals|connected-apps\/[^/]+)$/];
 
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";

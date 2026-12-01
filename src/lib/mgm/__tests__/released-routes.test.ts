@@ -127,6 +127,8 @@ describe("isReleasedRoute", () => {
     "/api/auth/discovery",
     "/api/auth/logout",
     "/api/auth/oauth/approvals",
+    "/api/auth/connected-apps/7c0f3a5e-1b2d-4e8f-9a6b-3c4d5e6f7a8b",
+    "/settings/connected-apps",
   ])("allows released route %s", (path) => {
     expect(isReleasedRoute(path)).toBe(true);
   });
@@ -210,6 +212,9 @@ describe("isReleasedRoute", () => {
     "/api/auth/oauth/approvals/x",
     "/api/auth/discovery/extra",
     "/api/auth/logouts",
+    "/api/auth/connected-apps",
+    "/api/auth/connected-apps/x/y",
+    "/settings/connected-apps/x",
     // The agent listing is exactly its path.
     "/api/gui/agent",
     "/api/gui/agent/places/x",

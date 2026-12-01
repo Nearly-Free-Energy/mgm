@@ -597,11 +597,15 @@ at all leaves the agent client out of the table.
 Only a revoke ends a client's sessions (ADR-008 decision 4): a person who
 revokes the app ends its sessions for them, and MGM's routes refuse its
 token on the next request, since middleware asks Supabase Auth about every
-bearer token. A person will revoke from MGM's Connected apps page, which
-has not shipped yet. Until it does, MGM offers no page that ends one
-client's sessions (Supabase Auth's own `DELETE /user/oauth/grants`, called
-with the person's browser session, still does); to stop every client at
-MGM's routes, turn client tokens off.
+bearer token. Staff revoke from Settings → Connected apps
+(`/settings/connected-apps`), which lists each app they have approved by
+its kind ("Command line", "Assistant") and its `mgm_clients` label, with
+the sessions of it not yet ended. Revoke there calls
+`DELETE /api/auth/connected-apps/<client id>`, which takes only the
+person's browser session from MGM's own pages and asks Supabase Auth's
+`DELETE /user/oauth/grants` with it. The access token the app already
+holds keeps working at the database API until it expires. To stop every
+client at MGM's routes at once, turn client tokens off.
 
 **Turning client tokens off** (ADR-008 decision 9). Set
 `MGM_CLIENT_TOKENS=off` on the server and redeploy or restart it (on

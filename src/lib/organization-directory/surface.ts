@@ -332,6 +332,7 @@ export const ORGANIZATION_DIRECTORY_SURFACE: Contribution = {
     { id: "org.plugins", title: "Plugins", icon: "plugins", group: "system", order: 10, href: "/settings/plugins", needs: [], legacy: true },
     { id: "org.users", title: "Users", icon: "users", group: "system", order: 20, href: "/settings/users", needs: [], legacy: true },
     { id: "org.profile", title: "Profile", icon: "profile", group: "system", order: 30, href: "/settings/profile", needs: [], legacy: true },
+    { id: "org.connected-apps", title: "Connected apps", icon: "share", group: "system", order: 35, href: "/settings/connected-apps", needs: [], legacy: true },
     {
       id: "org.organizations",
       title: "Organizations",

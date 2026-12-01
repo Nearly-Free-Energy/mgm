@@ -170,6 +170,7 @@ export default defineConfig({
             "src/app/api/auth/oauth/approvals/__tests__/sign-in.db.test.ts",
             "src/lib/supabase/__tests__/agent_role.test.ts",
             "src/app/api/auth/logout/__tests__/logout.db.test.ts",
+            "src/app/api/auth/connected-apps/[clientId]/__tests__/revoke.db.test.ts",
             "src/lib/runtime/__tests__/bearer-session.db.test.ts",
             "src/lib/supabase/__tests__/operation_records.test.ts",
             "src/lib/supabase/__tests__/operation_capture.test.ts",
@@ -235,6 +236,7 @@ export default defineConfig({
           exclude: [
             "src/app/api/auth/oauth/approvals/__tests__/sign-in.db.test.ts",
             "src/app/api/auth/logout/__tests__/logout.db.test.ts",
+            "src/app/api/auth/connected-apps/[clientId]/__tests__/revoke.db.test.ts",
             "src/app/api/users/[id]/resend-invite/__tests__/rls-route.test.ts",
             "src/app/api/users/invite/__tests__/rls-route.test.ts",
             "src/app/api/gui/view/__tests__/site-day.db.test.ts",

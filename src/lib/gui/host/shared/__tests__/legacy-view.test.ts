@@ -73,6 +73,7 @@ const CURRENT_APP: Record<string, Id | null> = {
   "/settings/profile": "org.profile",
   "/settings/users": "org.users",
   "/settings/plugins": "org.plugins",
+  "/settings/connected-apps": "org.connected-apps",
   "/communities": "community.communities",
   "/communities/[id]": "community.communities",
   "/microgrids": "community.microgrids",
