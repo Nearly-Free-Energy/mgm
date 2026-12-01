@@ -97,7 +97,7 @@ BEGIN
     RAISE EXCEPTION 'Revoke your own apps from Connected apps.'
       USING ERRCODE = '42501', DETAIL = 'self';
   END IF;
-  IF NOT fn_client_app_staff_target(_user_id) THEN
+  IF fn_client_app_staff_target(_user_id) IS NOT TRUE THEN
     RAISE EXCEPTION 'You do not have permission to end this person''s apps.'
       USING ERRCODE = '42501';
   END IF;
@@ -149,7 +149,7 @@ BEGIN
     JOIN communities co ON co.id = mg.community_id
    WHERE t.id = _tenant_id;
 
-  IF NOT user_can_access_microgrid(v_microgrid) THEN
+  IF user_can_access_microgrid(v_microgrid) IS NOT TRUE THEN
     RAISE EXCEPTION 'You do not have permission to manage access to this tenant.'
       USING ERRCODE = '42501';
   END IF;
@@ -157,7 +157,7 @@ BEGIN
     RAISE EXCEPTION 'Tenant not found.'
       USING ERRCODE = 'P0002', DETAIL = 'tenant_not_found';
   END IF;
-  IF NOT mgm_plugin_enabled_for_org(v_org, 'community-management') THEN
+  IF mgm_plugin_enabled_for_org(v_org, 'community-management') IS NOT TRUE THEN
     RAISE EXCEPTION 'community_management_disabled: community management is turned off for this organization'
       USING ERRCODE = '55000', DETAIL = 'community_management_disabled';
   END IF;
@@ -181,7 +181,7 @@ BEGIN
   -- nothing ended, so the unit's access list tells no caller which of its
   -- people hold a staff row anywhere, as fn_client_grants_of_tenant lists
   -- neither; if that list comes to show such a person, revisit this.
-  IF NOT fn_client_app_tenant_only(v_user) THEN
+  IF fn_client_app_tenant_only(v_user) IS NOT TRUE THEN
     RETURN QUERY SELECT 'ended'::TEXT, 0, false;
     RETURN;
   END IF;

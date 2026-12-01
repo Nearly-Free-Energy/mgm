@@ -221,8 +221,8 @@ export async function prepareEndTenantApp(req: SurfaceRequest, input: Input): Pr
     model: {
       type: "ceremony",
       statement: app
-        ? `End ${connectedAppName(app)} for ${entry.email}. It is signed out at once wherever it is signed in, and it can sign in as them again only after they approve it again.`
-        : `End one of ${entry.email}'s connected apps. It is signed out at once wherever it is signed in, and it can sign in as them again only after they approve it again.`,
+        ? `End ${connectedAppName(app)} for ${entry.email}. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`
+        : `End one of ${entry.email}'s connected apps. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`,
       facts: [
         { label: "Address", value: req.fmt.text(entry.email) },
         { label: "Unit", value: req.fmt.text(unit) },

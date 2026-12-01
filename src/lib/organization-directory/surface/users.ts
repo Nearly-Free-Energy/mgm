@@ -379,8 +379,8 @@ export async function prepareEndUserApp(req: ActionRequest, input: Input): Promi
     model: {
       type: "ceremony",
       statement: app
-        ? `End ${connectedAppName(app)} for ${who}. It is signed out at once wherever it is signed in, and it can sign in as them again only after they approve it again.`
-        : `End one of ${who}'s connected apps. It is signed out at once wherever it is signed in, and it can sign in as them again only after they approve it again.`,
+        ? `End ${connectedAppName(app)} for ${who}. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`
+        : `End one of ${who}'s connected apps. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`,
       facts: [...personFacts(req, row), ...appFacts],
       warnings: ["Their MGM access is not changed, and their other apps stay connected."],
       acknowledgements: [],

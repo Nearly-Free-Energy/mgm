@@ -464,7 +464,7 @@ export function EditUserDialog(props: EditUserDialogProps) {
                 <div className="border-t border-border pt-4">
                   <h3 className="text-dense font-semibold text-foreground">Connected apps</h3>
                   <p className="mb-3 mt-1 text-caption text-muted-foreground">
-                    Apps that can sign in to MGM as this person. End one to sign it out everywhere at once.
+                    Apps that can sign in to MGM as this person. End one and MGM stops accepting it at once.
                   </p>
                   <EndAppList apps={props.apps} person={t.email} endPath={`/api/users/${t.user_id}/apps/end`} />
                 </div>

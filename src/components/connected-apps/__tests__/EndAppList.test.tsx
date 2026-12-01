@@ -71,7 +71,8 @@ describe("EndAppList", () => {
   it("asks first, then posts the app with the ceremony's empty confirmation and refreshes", async () => {
     render(<EndAppList apps={[CLI]} person={PERSON} endPath={PATH} />);
     const dialog = await end("Command line", answer(200, { sessions_ended: 2, consent_revoked: true }));
-    expect(dialog.textContent).toContain("signed out of MGM at once");
+    expect(dialog.textContent).toContain("at once, and it can no longer refresh its sign-in");
+    expect(dialog.textContent).toContain("still works at the database API until it expires");
     expect(dialog.textContent).toContain(PERSON);
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledWith(PATH, {
