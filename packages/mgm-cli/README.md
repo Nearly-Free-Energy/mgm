@@ -2,8 +2,9 @@
 
 `mgm` signs in to an MGM installation as you and acts as you from a terminal
 (RFC #259). It has `login`, `whoami` and `logout` (#297), the read commands
-`places`, `view`, `actions`, `signals`, `search` and `open` (#298), and the
-assistant bridge `mgm mcp` (#301). `mgm do` (#299) builds on them.
+`places`, `view`, `actions`, `signals`, `search` and `open` (#298), the
+assistant bridge `mgm mcp` (#301), and `mgm do` (#299), which runs an action
+with its confirmation step on the terminal.
 
 **The release that carries the archive releases what `mgm` needs.** An
 installation answers the routes `mgm` needs (`/api/auth/discovery`,
@@ -73,6 +74,7 @@ standard output. Prompts and progress always go to standard error.
 | `mgm signals` | Shows what needs attention in an organization, and which sources did not answer | `--org <id>` |
 | `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
+| `mgm do <action>` | Runs an action as you, with its confirmation step on this terminal ([below](#running-an-action-mgm-do)) | `--entity <kind>:<id>` or `--org <id>`, or `--from <link>` with `--param <name>=<value>`; `--input <json>` or `--input-file <path>`; `--file <path>`; `--yes` |
 | `mgm mcp` | Runs the assistant bridge, a local MCP server for your own assistant | `--url` picks the installation |
 | `mgm --version` | Prints this `mgm`'s version | |
 
@@ -222,7 +224,10 @@ organization; with `--json` it prints `{ installation, href, url, opened }`.
   beside its text (numbers, money in minor units, energy, dates). An export
   is printed as its full link. With `--org`, the link is given `?org=`; a
   link that already names another organization is refused, and so is a
-  view about no organization, since `--org` could not apply to it.
+  view about no organization, since `--org` could not apply to it. Under
+  "Actions in this view" it lists every control the view offers (a row's,
+  a flow step's, an empty state's and the view's own), each with the
+  `mgm do … --from <link>` command that runs it, or why it cannot run now.
 - `mgm actions` lists each action with its id, title, risk, confirmation
   level, whether only a person may start it or a client may too, what a
   repeat does, and whether it is available. An unavailable action is
@@ -230,7 +235,7 @@ organization; with `--json` it prints `{ installation, href, url, opened }`.
   Available means only that no check refused it: the checks MGM reports
   in `unchecked` (always `configured` and `authorized`, and often `state`)
   are listed as not decided.
-  Running an action is `mgm do` (#299).
+  Running an action is `mgm do` (below).
 - `mgm signals` lists the signals, says when MGM counted more than it sent,
   and names the sources that did not answer in time. "No signals" with a
   source unchecked is not "nothing needs you", and it says so. When MGM
@@ -294,6 +299,115 @@ otherwise than this `mgm` expects, as in an answer from another contract
 version, cannot always be shown as text. `mgm` then refuses it with `code`
 `bad_answer`, adds the contract note, and says that `--json` prints the
 answer as it came.
+
+## Running an action: `mgm do`
+
+`mgm do` runs one contributed action as you, the way MGM's pages run it: it
+asks MGM to prepare the action (`POST /api/gui/prepare`), shows the
+confirmation step on this terminal, and sends the write once to the
+action's own route, which checks the confirmation again. It holds no
+knowledge of the actions themselves: what each takes and asks comes from
+the installation at run time.
+
+It runs as the command line's own sign-in (`operator.json`), never the
+assistant bridge's: it does not take `--agent`, and `mgm mcp` has no tool
+that prepares or writes anything.
+
+### Where an action starts
+
+- **By id**, with the records it acts on:
+  `mgm do billing.delete-period --entity billingPeriod:<id>`. `mgm actions`
+  lists the ids, and each action's bound kinds come from `--entity` (or the
+  organization from `--org`). An action no organization holds, such as
+  creating an organization, is looked up in the installation's own catalog,
+  which MGM lists to a super admin only.
+- **From a view**, for an action whose starting values or explaining steps
+  are a view's (its catalog entry says `startsFrom: "view"`; from an
+  installation older than that field, any action that is not targeted):
+  `mgm do billing.close-period --from <link>`. `mgm view <link>` lists the
+  view's controls with this command ready to paste. When a view offers the
+  action more than once, `--param <name>=<value>` picks one (the listing
+  adds them). By id, such an action is refused with `needs_view`.
+- A control MGM marks as not available now is refused with its reason. A
+  control that an assistant or a watcher proposed is refused with
+  `proposal_ref`: `mgm` never sends a proposal as your own action; review it
+  on the page. An action whose sends repeat by key is refused
+  (`repeat_key_unsupported`); no installation lists one yet.
+
+### Values
+
+- `--input '<json object>'` or `--input-file <path>` gives the action's
+  values, as JSON. The route checks them; its refusal of a field is shown
+  with the field's name. `--input-file -` reads them from standard input,
+  but then there is no terminal for a step that needs one, so it is taken
+  only where no question is asked (a none-level action, or confirm with
+  `--yes`).
+- `--file <path>` gives the file of an action that sends one, such as an
+  invoice logo; it is sent alone, after `mgm` checks its type (from its
+  extension) and size against what the action declares.
+- A secret field (marked `writeOnly`, such as a password) is never taken
+  from `--input`, since a command line shows in the process list and shell
+  history (`secret_on_command_line`). Give it in an `--input-file` readable
+  only by you, or leave it out and `mgm` asks for it without echo when the
+  action requires it. A secret is never printed, never in `--json`, never
+  sent to prepare, and never written to disk.
+
+### The confirmation step
+
+Every level asks each acknowledgement the step lists (`Tick: … [y/N]`)
+before anything else, and every step it shows ends with an explicit
+`Send <title>? [y/N]`; only `y` or `yes` sends.
+
+| Level | What `mgm do` asks | `--yes` |
+|-------|--------------------|---------|
+| `none` | Nothing, unless the step lists acknowledgements: it sends at once, as a click does on the page. | Not needed |
+| `confirm` | The last question. | Answers it, when there is nothing to tick |
+| `typed` | The name to type (trimmed, then matched exactly, as on the page), then the last question. | Answers nothing |
+| `ceremony` | The statement, facts and warnings; each acknowledgement; the name when the step names one; then the last question. A ceremony with nothing to tick and no name still asks the last question. | Answers nothing |
+
+Anything to tick or type needs an interactive terminal (standard input and
+standard error both a TTY); no flag stands in for one. Without one,
+`mgm do` sends nothing and says where to finish instead: the view's page
+for `--from`, or the installation's address and the `mgm actions` command
+that lists the action. A confirm-level action without a terminal needs
+`--yes`. A step whose name or acknowledgement the terminal cannot show as it
+is (a control character) is refused with `use_the_page`. The confirmation
+sent (the step's digest, every acknowledgement and the name) is built only
+from what MGM prepared, and only for the typed and ceremony levels, as the
+page builds it. `--json` changes only what is printed: every question is
+still asked, on standard error.
+
+### Preparing again
+
+When the route answers 409 with a code the prepared action lists (for
+example, a period whose totals changed after you reviewed them), `mgm`
+prepares the same control again and, if MGM answers with the same action
+at no weaker level, shows the new step as a new round, with the route's
+message as a note and every tick and the name asked afresh. Nothing is sent
+until you answer it, and `--yes` answers only the first round. Any other
+409, the plugin gate's included, ends the action, and so does a refused
+prepare.
+
+### When the answer is lost
+
+`mgm` sends a write once and never again on its own. When it cannot tell
+whether the write landed (no answer within 60 seconds, a dropped
+connection, or a server error from the route), it exits with status 3,
+says which view or listing to check, and says what a second send would do:
+for a `safe` action it writes nothing more, though its answer may differ
+from the first (a 404, a 409 or `no_op`), so read the view rather than
+trust it; for any other, it may write again. A redirect, or a connection
+that was never made, means the route did not run; that is exit status 1.
+
+### The known limit
+
+A terminal prompt does not prove a person is typing: a script can drive a
+terminal, and an assistant with shell access can read the commands
+`mgm view` lists and run them. What keeps a human-only action from an
+assistant is the client's kind, which MGM checks (the bridge's agent client
+can neither prepare nor write; ADR-007 decision 4), not the prompt. The
+terminal rule keeps a piped script from answering a typed name or an
+acknowledgement, and keeps the step in front of whoever runs the command.
 
 ## The token store
 
@@ -479,7 +593,14 @@ then says the installation lists no app for the assistant bridge.
 `mgm` prints `mgm: <what went wrong and what to do>` on standard error, or
 `{ "error", "code" }` with `--json`, and exits with status 1 (2 for a usage
 mistake, such as an option the command does not take: `whoami` and
-`logout` refuse `--no-browser`, which only `login` takes). It reads MGM's
+`logout` refuse `--no-browser`, which only `login` takes; 3 when `mgm do`
+cannot tell whether its write landed). `mgm do`'s own codes include
+`needs_view`, `needs_terminal`, `needs_confirmation`, `cancelled`,
+`proposal_ref`, `not_offered`, `ambiguous_ref`, `unavailable`,
+`secret_on_command_line`, `use_the_page`, `repeat_key_unsupported`,
+`no_actions`, `not_sent` and `answer_lost`; a route's refusal keeps the
+route's own code (null when it gave none) and status. A plain-text 404 from
+a route means the installation's release does not offer the action. It reads MGM's
 refusals as `{ error, code }` where the route gives a code, `{ error }`
 where it does not, and plain text for a path the installation's release
 does not include, so it never depends on a code being there. A read
@@ -518,6 +639,13 @@ text MGM sent.
   tools and their routes, and runs the command from its sources over real
   standard input and output, against the stand-in served by a small HTTP
   server on this computer.
-  `src/__tests__/cli.db.test.ts` runs `login`, `whoami` and `logout` against a
-  local Supabase with the installation's routes in process; it runs in the
-  `rls` project.
+  `src/__tests__/do.test.ts` runs `mgm do` against the stand-in with a
+  scripted terminal, and the command from its sources with piped standard
+  input, which is no terminal; `src/__tests__/step.test.ts` tests the step's
+  pure parts and the no-echo prompt.
+  `src/__tests__/cli.db.test.ts` runs `login`, `whoami` and `logout`, and
+  `mgm do` on a human-only typed action, against a local Supabase with the
+  installation's routes in process; it runs in the `rls` project.
+- `src/act/` holds every rule `mgm do` runs an action by, and is code-owned
+  (`.github/CODEOWNERS`): the terminal's counterpart of the browser's action
+  host.

@@ -25,7 +25,11 @@
  * refresh when two commands need one at once, and logs out, after which the
  * session's refresh fails and the browser session is untouched; a person
  * whose rows are all tenant rows does the same; logout with MGM unreachable
- * deletes the file and says to revoke the app from Connected apps.
+ * deletes the file and says to revoke the app from Connected apps; and
+ * `mgm do` (#299) runs billing.delete-period, a human-only typed action, with
+ * the operator client's token through the bearer resolver, the catalog,
+ * prepare and the route, with a scripted terminal typing the name, while
+ * the route refuses the same token's write without the confirmation.
  *
  * Opt-out: SKIP_RLS_TESTS=1, for running without a local Supabase.
  */
@@ -54,6 +58,7 @@ import { run } from "../cli.ts";
 import type { Deps } from "../commands.ts";
 import type { Fetch } from "../http.ts";
 import { type Store, tokenFilePath } from "../store.ts";
+import type { Terminal } from "../act/terminal.ts";
 import { temporaryStore } from "./fake-installation.ts";
 
 /** The headers middleware passed on, which the routes read through next/headers. */
@@ -77,6 +82,7 @@ const F = {
   community: "29710000-0000-4000-8001-000000000001",
   microgrid: "29710000-0000-4000-8002-000000000001",
   unit: "29710000-0000-4000-8005-000000000001",
+  period: "29710000-0000-4000-8006-000000000001",
 };
 const EMAIL = { staff: "mgm-cli-staff@test.local", tenant: "mgm-cli-tenant@test.local" };
 
@@ -129,6 +135,13 @@ async function installation(input: string, init: RequestInit = {}): Promise<Resp
   const route = `${method} ${new URL(input).pathname}`;
   if (route === "GET /api/auth/discovery") return (await import("@/app/api/auth/discovery/route")).GET(passed);
   if (route === "GET /api/gui/manifest") return (await import("@/app/api/gui/manifest/route")).GET(passed);
+  if (route === "GET /api/gui/catalog") return (await import("@/app/api/gui/catalog/route")).GET(passed);
+  if (route === "POST /api/gui/prepare") return (await import("@/app/api/gui/prepare/route")).POST(passed);
+  const period = route.match(/^DELETE \/api\/billing-periods\/([^/]+)$/);
+  if (period) {
+    const { DELETE } = await import("@/app/api/billing-periods/[periodId]/route");
+    return DELETE(passed, { params: Promise.resolve({ periodId: period[1] }) });
+  }
   if (route === "POST /api/auth/logout") return (await import("@/app/api/auth/logout/route")).POST(passed);
   return new Response("Not found", { status: 404 });
 }
@@ -181,7 +194,7 @@ async function approveInBrowser(person: Person, address: string): Promise<string
 }
 
 /** `mgm` as `person` would run it, at this installation, with `store`. */
-async function mgm(argv: string[], person: Person, store: Store, o: { counts?: Counts; mgmDown?: boolean } = {}) {
+async function mgm(argv: string[], person: Person, store: Store, o: { counts?: Counts; mgmDown?: boolean; terminal?: Terminal } = {}) {
   let opened = "";
   const deps: Deps = {
     fetch: cliFetch(o.counts ?? { refreshes: 0 }, o),
@@ -194,6 +207,7 @@ async function mgm(argv: string[], person: Person, store: Store, o: { counts?: C
       return true;
     },
     prompt: () => approveInBrowser(person, opened),
+    ...(o.terminal ? { terminal: o.terminal } : {}),
   };
   const out: string[] = [];
   const err: string[] = [];
@@ -324,6 +338,54 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
       expect(after.code).toBe(1);
       expect(after.err).toContain(`You are not signed in to ${APP}. Run: mgm login --url ${APP}`);
     } finally {
+      await cleanup();
+    }
+  });
+
+  it("runs a human-only typed action with the operator client's token, and the route checks its confirmation (#299)", async () => {
+    const { store, cleanup } = await temporaryStore();
+    const periodExists = async () => ((await svc.from("billing_periods").select("id").eq("id", F.period)).data ?? []).length === 1;
+    try {
+      await svc.from("billing_periods").delete().eq("id", F.period);
+      const { error } = await svc
+        .from("billing_periods")
+        .insert({ id: F.period, microgrid_id: F.microgrid, start_date: "2026-12-01", end_date: "2026-12-31", timezone: "Africa/Kampala" });
+      expect(error).toBeNull();
+      expect((await mgm(["login", "--url", APP], staff, store)).code).toBe(0);
+      const token = (await store.readToken(tokenFilePath(store.base, APP, "operator")))!;
+
+      // The same token's write without the confirmation: the route refuses it and asks for the name.
+      const bare = await installation(`${APP}/api/billing-periods/${F.period}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${token.access_token}`, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(bare.status).toBe(428);
+      expect(await bare.json()).toMatchObject({ code: "billing_delete_confirmation_required" });
+      expect(await periodExists()).toBe(true);
+
+      const asked: string[] = [];
+      const answers = ["December 2026", "y"];
+      const terminal: Terminal = {
+        ask: async (question) => {
+          asked.push(question);
+          return answers.shift() ?? null;
+        },
+        askSecret: async () => null,
+      };
+      const done = await mgm(["do", "billing.delete-period", "--entity", `billingPeriod:${F.period}`, "--json"], staff, store, { terminal });
+      expect(done.err).toBe("");
+      expect(done.code).toBe(0);
+      expect(asked).toEqual(["Type December 2026 to confirm: ", "Send Delete period? [y/N] "]);
+      expect(JSON.parse(done.out)).toMatchObject({
+        action: "billing.delete-period",
+        method: "DELETE",
+        path: `/api/billing-periods/${F.period}`,
+        result: { message: "Deleted the draft period December 2026." },
+      });
+      expect(await periodExists()).toBe(false);
+    } finally {
+      await svc.from("billing_periods").delete().eq("id", F.period);
       await cleanup();
     }
   });

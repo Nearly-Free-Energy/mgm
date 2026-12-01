@@ -21,12 +21,23 @@
  * assistant's gate (409 `assistant_disabled` while it is off) and answer
  * the assistant's shapes (src/lib/gui/host/server/agent-*.ts). One view is
  * listed for an assistant: a microgrid's, `/microgrids/<id>`.
+ *
+ * For `mgm do` (#299) it answers POST /api/gui/prepare from
+ * `state.prepared` (a prepared action per id, a list answered in turn, or a
+ * function of the request) and the write routes a test lists in
+ * `state.routes`, recording each write in `state.writes`. It refuses an
+ * agent token on both, as middleware does. With `state.loseAnswer`, a write
+ * is recorded and then fails as a dropped connection would. The close
+ * checklist of PERIOD (`closeChecklistHref`) is a flow whose last step
+ * offers `billing.close-period`, and `closePeriodPrepared` is what prepare
+ * answers for it, as the billing capability does.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
+import type { Terminal } from "../act/terminal.ts";
 import type { Deps } from "../commands.ts";
 import type { Fetch } from "../http.ts";
 import { Store } from "../store.ts";
@@ -48,6 +59,9 @@ export const COMMUNITY_A = "e5e5e5e5-0000-4000-8000-000000000005";
 export const MICROGRID_A = "f6f6f6f6-0000-4000-8000-000000000006";
 /** A microgrid of ORG_B: a view of it is ORG_B's whatever ?org= says. */
 export const MICROGRID_B = "a7a7a7a7-0000-4000-8000-000000000007";
+/** A draft billing period of MICROGRID_A. */
+export const PERIOD = "b8b8b8b8-0000-4000-8000-000000000008";
+export const closeChecklistHref = `/microgrids/${MICROGRID_A}/billing/${PERIOD}/close`;
 
 /** An access token with these claims (unsigned: the stand-ins never check it). */
 export function accessToken(claims: Record<string, unknown>): string {
@@ -108,7 +122,7 @@ function placesOf(orgId: string): Json[] {
   return [{ kind: "microgrid", id: MICROGRID_B, label: "Lakeside Grid", href: `/microgrids/${MICROGRID_B}` }];
 }
 
-function catalogEntry(id: string, title: string, available: boolean): Json {
+export function catalogEntry(id: string, title: string, available: boolean, overrides: Json = {}): Json {
   return {
     id,
     title,
@@ -132,7 +146,45 @@ function catalogEntry(id: string, title: string, available: boolean): Json {
           reasons: [{ check: "enabled", code: "gui_plugin_off", message: "Billing is turned off for this organization." }],
           unchecked: ["configured", "authorized"],
         },
+    ...overrides,
   };
+}
+
+/** A prepared action as prepare answers it, with `overrides` over a confirm-level POST that takes no values. */
+export function preparedAction(id: string, title: string, overrides: Json = {}): Json {
+  const spec = { type: "spec", id, title, confirm: overrides.confirm ?? "confirm", inputVersion: 1, input: { type: "object", properties: {} } };
+  return {
+    type: "prepared",
+    spec: { ...spec, ...((overrides.spec as Json | undefined) ?? {}) },
+    confirm: "confirm",
+    method: "POST",
+    path: "/api/things",
+    bound: {},
+    ceremony: null,
+    tone: "neutral",
+    prepareAgainOn: [],
+    repeat: "unsafe",
+    ...Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== "spec")),
+  };
+}
+
+/** What prepare answers for billing.close-period on PERIOD: a ceremony with an acknowledgement, a name and a digest. */
+export function closePeriodPrepared(digest = "digest-1", note = "1 tenant has no bill for October 2026."): Json {
+  return preparedAction("billing.close-period", "Close period", {
+    confirm: "ceremony",
+    path: `/api/billing-periods/${PERIOD}/close`,
+    ceremony: {
+      type: "ceremony",
+      statement: "Close October 2026. Its bills become final and cannot be changed.",
+      facts: [{ label: "Total billed", value: { t: "money", v: 4216800, currency: "UGX", text: "UGX 4,216,800" } }],
+      warnings: [note],
+      acknowledgements: [{ id: "tenants_without_bill", label: "Tenants with no bill get none for this period" }],
+      typed: "October 2026",
+      digest,
+    },
+    prepareAgainOn: ["billing_period_totals_changed"],
+    repeat: "safe",
+  });
 }
 
 export function fakeInstallation() {
@@ -150,8 +202,22 @@ export function fakeInstallation() {
     refusals: {} as Record<string, () => Response>,
     /** Signals' `count`, when it should differ from what `top` holds. */
     signalCount: 3,
-    /** Requests to the GUI host's routes. */
-    guiCalls: [] as { path: string; params: URLSearchParams; authorization: string | null }[],
+    /** Requests to the GUI host's routes, with the parsed JSON body of a POST. */
+    guiCalls: [] as { path: string; params: URLSearchParams; authorization: string | null; method: string; body: unknown }[],
+    /** What prepare answers, by action id: a prepared action, a list answered in turn (the last again), or a function of the request. */
+    prepared: {} as Record<string, Json | Json[] | ((request: Json) => Response)>,
+    /** Answers of write routes, by "METHOD /path": a list answered in turn (the last again). */
+    routes: {} as Record<string, (() => Response)[]>,
+    /** Every request to a route in `routes`, with its body as sent. */
+    writes: [] as { method: string; path: string; authorization: string | null; contentType: string | null; body: unknown }[],
+    /** A write is recorded, then fails as a dropped connection would. */
+    loseAnswer: false,
+    /** The organization catalog's actions, in place of its own two. */
+    catalogActions: null as Json[] | null,
+    /** The installation scope's actions (a super admin's), or what anyone else gets: a 403, or a tenant's 404. */
+    installationCatalog: "forbidden" as Json[] | "forbidden",
+    /** Views a test adds, by path. */
+    views: {} as Record<string, Json>,
     contract: "0.2.3",
     logoutStatus: 204,
     logoutBody: "",
@@ -220,8 +286,18 @@ export function fakeInstallation() {
       if (caller === "agent" && url.pathname.startsWith("/api/") && !(AGENT_PATHS.includes(url.pathname) && (init.method ?? "GET") === "GET")) {
         return json({ error: "An assistant cannot use this route.", code: "agent_route_refused" }, 403);
       }
+      const routeKey = `${init.method ?? "GET"} ${url.pathname}`;
+      if (state.routes[routeKey]) {
+        const contentType = headers.get("content-type");
+        const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body instanceof FormData ? init.body : null;
+        state.writes.push({ method: init.method ?? "GET", path: url.pathname, authorization: headers.get("authorization"), contentType, body });
+        if (state.loseAnswer) throw new TypeError("fetch failed");
+        const answers = state.routes[routeKey];
+        return (answers.length > 1 ? answers.shift()! : answers[0])();
+      }
       if (url.pathname.startsWith("/api/gui/")) {
-        state.guiCalls.push({ path: url.pathname, params: url.searchParams, authorization: headers.get("authorization") });
+        const body = init.method === "POST" && typeof init.body === "string" ? JSON.parse(init.body) : null;
+        state.guiCalls.push({ path: url.pathname, params: url.searchParams, authorization: headers.get("authorization"), method: init.method ?? "GET", body });
         if (url.pathname === "/api/gui/manifest" && state.manifest === "unreleased") return unreleased();
         const refusal = state.refusals[url.pathname];
         if (refusal) return refusal();
@@ -295,9 +371,44 @@ export function fakeInstallation() {
     };
   }
 
+  /** POST /api/gui/prepare: the request checked as the host checks it, then what `state.prepared` holds for the action. */
+  function prepare(request: Json | null): Response {
+    if (!request || typeof request.action !== "string" || typeof request.params !== "object") return hostRefusal(400, "gui_bad_request", "The request is not valid.");
+    const extra = Object.keys(request).filter((key) => !["action", "params", "body", "provenance"].includes(key));
+    if (extra.length > 0) return hostRefusal(400, "gui_bad_request", "The request is not valid.");
+    const answer = state.prepared[request.action];
+    if (answer === undefined) return hostRefusal(404, "gui_not_found", "This action could not be found.");
+    if (typeof answer === "function") return answer(request);
+    if (Array.isArray(answer)) return json(answer.length > 1 ? answer.shift()! : answer[0]);
+    return json(answer);
+  }
+
   function view(href: string): Response {
     const link = new URL(href, ORIGIN);
     const base = { type: "view", trail: [], actions: [], links: [], attached: [] };
+    const added = state.views[link.pathname];
+    if (added) return json({ ...base, ...added });
+    if (link.pathname === closeChecklistHref && state.person === "staff") {
+      return json({
+        ...base,
+        view: "billing.close-checklist",
+        kind: "flow",
+        title: "Close October 2026",
+        org: ORG_A.id,
+        body: {
+          steps: [
+            { id: "bills", title: "Every tenant has a bill", state: "done" },
+            { id: "review", title: "Review the totals", state: "done", href: `/microgrids/${MICROGRID_A}/billing/${PERIOD}` },
+            {
+              id: "close",
+              title: "Close the period",
+              state: "current",
+              action: { action: "billing.close-period", params: { periodId: PERIOD }, label: "Close period", enabled: true },
+            },
+          ],
+        },
+      });
+    }
     if (state.person === "tenant") {
       if (link.pathname !== "/my") return hostRefusal(404, "gui_not_found", "This page could not be found.");
       return json({
@@ -457,6 +568,8 @@ export function fakeInstallation() {
         return hostRefusal(403, "gui_agent_only", "Only an assistant uses this.");
       case "/api/gui/manifest":
         return json(manifest(params.get("org")));
+      case "/api/gui/prepare":
+        return prepare(state.guiCalls[state.guiCalls.length - 1].body as Json);
       case "/api/gui/view": {
         const href = params.get("href");
         return href ? view(href) : hostRefusal(400, "gui_bad_request", "href is required.");
@@ -464,19 +577,28 @@ export function fakeInstallation() {
       case "/api/gui/catalog": {
         const org = params.get("org");
         const entities = params.getAll("entity");
+        if (params.get("scope") === "installation") {
+          // A list stands for a super admin, whose switcher may be empty too, on an installation with no organization yet.
+          if (state.installationCatalog === "forbidden") {
+            return state.person === "tenant"
+              ? hostRefusal(404, "gui_not_found", "This could not be found.")
+              : hostRefusal(403, "gui_no_access", "Only a super admin can list the installation's actions.");
+          }
+          return json({ type: "catalog", contract: state.contract, scope: "installation", org: null, entities: [], actions: state.installationCatalog });
+        }
         if (state.person === "tenant") {
           if (org !== null || entities.length > 0) return hostRefusal(404, "gui_not_found", "This could not be found.");
           return json({ type: "catalog", contract: state.contract, org: null, entities: [], actions: [] });
         }
         if (org !== null && !state.orgs.some((o) => o.id === org)) return hostRefusal(404, "gui_not_found", "This could not be found.");
-        const known = [COMMUNITY_A, MICROGRID_A, MICROGRID_B];
+        const known = [COMMUNITY_A, MICROGRID_A, MICROGRID_B, PERIOD];
         if (entities.some((e) => !known.includes(e.slice(e.indexOf(":") + 1)))) return hostRefusal(404, "gui_not_found", "This could not be found.");
         return json({
           type: "catalog",
           contract: state.contract,
           org: picked(org).id,
           entities: entities.map((e) => ({ kind: e.slice(0, e.indexOf(":")), id: e.slice(e.indexOf(":") + 1) })),
-          actions: [catalogEntry("billing.create-period", "Start a billing period", true), catalogEntry("billing.import", "Import readings", false)],
+          actions: state.catalogActions ?? [catalogEntry("billing.create-period", "Start a billing period", true), catalogEntry("billing.import", "Import readings", false)],
         });
       }
       case "/api/gui/signals": {
@@ -538,7 +660,7 @@ export async function temporaryStore(): Promise<{ store: Store; dir: string; cle
 export function depsFor(
   installation: ReturnType<typeof fakeInstallation>,
   store: Store,
-  o: { paste?: () => string; now?: () => number; notes?: string[] } = {},
+  o: { paste?: () => string; now?: () => number; notes?: string[]; terminal?: Terminal | null } = {},
 ): Deps {
   return {
     fetch: installation.fetch,
@@ -551,5 +673,6 @@ export function depsFor(
       return true;
     },
     prompt: async () => (o.paste ?? (() => installation.approve()))(),
+    ...(o.terminal === undefined ? {} : { terminal: o.terminal }),
   };
 }

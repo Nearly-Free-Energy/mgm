@@ -39,6 +39,15 @@ describe("CODEOWNERS", () => {
     expect(tracked.some((f) => f.startsWith("src/lib/gui/conformance/"))).toBe(true);
   });
 
+  // The command line's confirmation step (#299): when there is a terminal,
+  // the levels and --yes, the confirmation sent and where an action starts.
+  it("owns the command line's confirmation step by its own pattern", () => {
+    expect(patterns()).toContain("/packages/mgm-cli/src/act/");
+    for (const file of ["do.ts", "terminal.ts", "step.ts", "refs.ts", "prepared.ts", "send.ts"]) {
+      expect(tracked).toContain(`packages/mgm-cli/src/act/${file}`);
+    }
+  });
+
   const owned = (file: string) =>
     patterns().some((pattern) => {
       const rel = pattern.replace(/^\//, "");

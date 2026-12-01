@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { type Deps, type LoggedOut, type SignedIn, type WhoAmI, login, logout, whoami } from "./commands.ts";
 import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { CLI_CONTRACT, kindLabel } from "./identity.ts";
+import { type DoAnswer, doneText, runDo } from "./act/do.ts";
 import { serveMcp, streamWriter } from "./mcp.ts";
 import { HostRefused, type ReadBase, actions, open, places, search, signals, view } from "./reads.ts";
 import { actionsText, jsonSafe, openedText, placesText, searchText, signalsText, terminalSafe, viewText } from "./reads-text.ts";
@@ -39,6 +40,8 @@ Commands:
   signals          Show what needs attention in an organization, and which sources did not answer
   search <query>   Search: @<text> for places and people, "#<text>" for records
   open <link>      Print a link's full address and open it in your browser
+  do <action>      Run an action as you, with its confirmation step on this terminal:
+                   by id, or --from the view that offers it (mgm view lists them)
   mcp              Run the assistant bridge: a local MCP server on standard input and output,
                    for your own assistant, with its own sign-in (mgm login --agent)
 
@@ -46,7 +49,15 @@ Options:
   --url <address>        The address you open MGM at (login needs it the first time)
   --org <id>             The organization to read (places, view, actions, signals, search);
                          without it, MGM answers for your first organization
-  --entity <kind>:<id>   A record to list actions on, up to four of different kinds (actions)
+  --entity <kind>:<id>   A record to list actions on, or to run one on, up to four of different
+                         kinds (actions, do)
+  --from <link>          The view whose control starts the action (do)
+  --param <name>=<value> Picks one of the view's controls of the action, when it has several (do)
+  --input <json>         The action's values, as one JSON object; never a secret (do)
+  --input-file <path>    The action's values from a file (do)
+  --file <path>          The file an action that takes one sends (do)
+  --yes                  Answers the last "Send ...?" question of a confirm-level action with
+                         nothing to tick; never a typed name or an acknowledgement (do)
   --json                 Print the answer as JSON
   --no-browser           Print the sign-in address without opening a browser (login)
   --agent                Sign in, say who is signed in, or sign out, as the assistant bridge
@@ -108,13 +119,15 @@ const COMMANDS: Record<string, { options: string[]; args: [min: number, max: num
   search: { options: ["org"], args: [1, Infinity] },
   open: { options: ["print"], args: [1, 1] },
   mcp: { options: [], args: [0, 0] },
+  // Never --agent: mgm do runs as the command line's own sign-in (act/do.ts).
+  do: { options: ["org", "entity", "from", "param", "input", "input-file", "file", "yes"], args: [1, 1] },
 };
 
 /** Refuses an option a command does not take, and a missing or extra argument, as a usage mistake. */
 function checkArguments(command: string, extra: string[], values: Record<string, unknown>): void {
   const spec = COMMANDS[command];
   if (!spec) return; // run() answers an unknown command.
-  for (const name of ["org", "entity", "no-browser", "print", "agent"]) {
+  for (const name of ["org", "entity", "no-browser", "print", "agent", "from", "param", "input", "input-file", "file", "yes"]) {
     const value = values[name];
     const given = Array.isArray(value) ? value.length > 0 : value !== undefined && value !== false;
     if (given && !spec.options.includes(name)) throw new CliError("usage", `mgm ${command} does not take --${name}.`, 2);
@@ -122,7 +135,15 @@ function checkArguments(command: string, extra: string[], values: Record<string,
   // mgm mcp's standard output carries only MCP messages.
   if (command === "mcp" && values.json === true) throw new CliError("usage", "mgm mcp does not take --json: its standard output carries only MCP messages.", 2);
   if (extra.length > spec.args[1]) throw new CliError("usage", `Unexpected argument: ${extra[spec.args[1]]}`, 2);
-  if (extra.length < spec.args[0]) throw new CliError("usage", `mgm ${command} needs ${command === "search" ? "a query" : "a link"}. Run mgm --help.`, 2);
+  const needs = command === "search" ? "a query" : command === "do" ? "an action's id" : "a link";
+  if (extra.length < spec.args[0]) throw new CliError("usage", `mgm ${command} needs ${needs}. Run mgm --help.`, 2);
+}
+
+/** All of `stream`, as text. */
+async function readAll(stream: NodeJS.ReadableStream): Promise<string> {
+  let text = "";
+  for await (const chunk of stream) text += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+  return text;
 }
 
 /** Runs `mgm` with `argv` (the arguments after the command name) and answers the exit code. */
@@ -137,6 +158,12 @@ export async function run(argv: string[], deps: Deps, output: Output, about: Abo
         url: { type: "string" },
         org: { type: "string" },
         entity: { type: "string", multiple: true },
+        from: { type: "string" },
+        param: { type: "string", multiple: true },
+        input: { type: "string" },
+        "input-file": { type: "string" },
+        file: { type: "string" },
+        yes: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         "no-browser": { type: "boolean", default: false },
         print: { type: "boolean", default: false },
@@ -251,6 +278,23 @@ export async function run(argv: string[], deps: Deps, output: Output, about: Abo
         const answer = await open(deps, { ...options, href: extra[0], print: values.print === true });
         print(answer, () => openedText(answer));
         if (!json && !values.print) deps.note(answer.opened ? "Your browser should be showing it now." : "No browser to open here: open the address above on any device where you can sign in to MGM.");
+        return 0;
+      }
+      case "do": {
+        const answer: DoAnswer = await runDo(deps, extra[0], {
+          ...options,
+          org,
+          entity: values.entity,
+          from: values.from,
+          param: values.param,
+          input: values.input,
+          inputFile: values["input-file"],
+          file: values.file,
+          yes: values.yes === true,
+          readStdin: output.input ? () => readAll(output.input!) : undefined,
+        });
+        print(answer, () => doneText(answer));
+        if (!json && answer.contract_note) output.err(`mgm: ${terminalSafe(answer.contract_note)}\n`);
         return 0;
       }
       case "mcp": {

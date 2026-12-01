@@ -4,7 +4,8 @@
  * by their `text`, which the installation formatted for the person's
  * locale, currency and time zone; the typed values are in --json.
  */
-import type { CatalogEntry, Inline, LinkRef, Rich, Signal, Value, ViewModel } from "../../../src/lib/gui/contract.ts";
+import type { ActionRef, CatalogEntry, Inline, LinkRef, Rich, Signal, Value, ViewModel } from "../../../src/lib/gui/contract.ts";
+import { refSlots } from "./act/refs.ts";
 import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, type SignalsAnswer, type ViewAnswer, orgLabel } from "./reads.ts";
 
 /**
@@ -159,6 +160,20 @@ function bodyText(model: ViewModel): string[] {
   return lines;
 }
 
+/**
+ * How to run one of a view's controls: a ready `mgm do … --from` command,
+ * with a --param for each of its params when the view offers the action
+ * more than once, or why it cannot run now. A proposal is never offered as
+ * a command (act/refs.ts refuses it).
+ */
+function refCommand(ref: ActionRef, refs: readonly ActionRef[], href: string): string {
+  if (ref.provenance) return "proposed: review it on the page";
+  if (!ref.enabled) return `not now: ${ref.reason ?? "unavailable"}`;
+  const several = refs.filter((r) => r.action === ref.action).length > 1;
+  const params = several ? Object.entries(ref.params).map(([name, value]) => ` --param ${shellWord(`${name}=${value}`)}`) : [];
+  return `mgm do ${ref.action} --from ${shellWord(href)}${params.join("")}`;
+}
+
 export function viewText(answer: ViewAnswer): string[] {
   const { model, installation } = answer;
   const lines = [model.title];
@@ -172,9 +187,10 @@ export function viewText(answer: ViewAnswer): string[] {
     lines.push("", "Links:");
     lines.push(...table(model.links.map((l) => [l.download ? `${l.label} (${l.download.filename})` : l.label, linkTarget(l, installation)])));
   }
-  if (model.actions.length > 0) {
-    lines.push("", "Actions here (mgm actions lists them with their checks):");
-    lines.push(...table(model.actions.map((a) => [a.label, a.action, a.enabled ? "" : `not now: ${a.reason ?? "unavailable"}`])));
+  const refs = refSlots(model);
+  if (refs.length > 0) {
+    lines.push("", "Actions in this view:");
+    lines.push(...table(refs.map((ref) => [ref.label, ref.action, refCommand(ref, refs, answer.href)])));
   }
   if (model.attached.length > 0) {
     lines.push("", "Attached views:");

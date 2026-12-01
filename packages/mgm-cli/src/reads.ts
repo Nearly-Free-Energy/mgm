@@ -34,7 +34,7 @@ import { type ClientKind, type TokenFile, assertSupportedPlatform } from "./stor
 
 const MANIFEST = "/api/gui/manifest";
 const VIEW = "/api/gui/view";
-const CATALOG = "/api/gui/catalog";
+export const CATALOG = "/api/gui/catalog";
 const SIGNALS = "/api/gui/signals";
 const SEARCH = "/api/gui/search";
 
@@ -91,7 +91,7 @@ function usage(message: string): CliError {
  * src/lib/gui/host/server/error-codes.ts, apiRefusal in src/middleware.ts);
  * if one comes to answer without, it is shown as not answering.
  */
-async function refusalOf(res: Response, installation: string, route: string, kind: ClientKind): Promise<HostRefused | Unreachable> {
+export async function refusalOf(res: Response, installation: string, route: string, kind: ClientKind): Promise<HostRefused | Unreachable> {
   const text = await res.text().catch(() => "");
   let body: unknown = null;
   try {
@@ -304,7 +304,7 @@ function orgMismatch(asked: string, answered: ReadBase["org"], what: string): Cl
  * at least its own organization). If a staff manifest can ever come with an
  * empty switcher, or the tenant manifest gains one, revisit this.
  */
-function isTenantManifest(manifest: Manifest): boolean {
+export function isTenantManifest(manifest: Manifest): boolean {
   return manifest.orgs.length === 0;
 }
 
