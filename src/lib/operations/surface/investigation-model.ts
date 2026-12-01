@@ -75,6 +75,7 @@ import type { Investigation, InvestigationEvidence } from "../types";
 import { INVESTIGATION_EXT_SCHEMA, type RecordExt } from "./investigation-ext";
 import { investigationExt, readableSnapshot, recordExt } from "./investigation-rows";
 import {
+  ASSIST_INVESTIGATION_ACTION,
   CANCEL_INVESTIGATION_ACTION,
   CONTINUE_INVESTIGATION_ACTION,
   INVESTIGATIONS_LINK,
@@ -261,15 +262,44 @@ function resultSections(result: SiteDayResult, ordinals: ReadonlyMap<string, num
   return sections;
 }
 
+/**
+ * What the page says of a running investigation that holds no result, by what
+ * is stored (#133 A3-8). Fixed lines, so the progress of an assisted run
+ * needs no new key: they are the values of `evidence_note` and `result_note`,
+ * which the view already has, and a reader that pins keys is unaffected.
+ *
+ * With no record, nothing has been read: Continue reads the day. With a
+ * record and no result, the state alone cannot say whether the assistant's
+ * step is in progress (the step runs inside one request of the person's
+ * session and leaves nothing to show while it runs) or stopped before it
+ * wrote one (a limit, a cancelled request, a refusal): both leave the
+ * investigation running with its record, and the page says so in one line
+ * with the way out of each, rather than guess. Run history and the run's own
+ * outcome are A3-10's.
+ */
+export const RUNNING_NOTES = {
+  nothingCaptured: "Nothing has been captured yet.",
+  noResultYet: "Not written yet. Continue reads the day and stores the standard result, or cancel.",
+  assistantStepOrStopped:
+    "Not written yet. The day's readings are kept. The assistant's step is in progress, or it stopped before writing a result: wait for it, or continue to store the standard result, or cancel.",
+} as const;
+
 export function buildInvestigationModel({
   investigation: inv,
   evidence,
   fmt,
+  assistant = false,
 }: {
   investigation: Investigation;
   /** Oldest first, as `getInvestigation` returns them (evidenceShown). */
   evidence: readonly EvidenceShown[];
   fmt: Fmt;
+  /**
+   * Whether the assistant plugin is on for the organization, so that a
+   * running investigation offers Ask the assistant. The loader asks the
+   * gate (./investigation.ts); a model built without it never offers it.
+   */
+  assistant?: boolean;
 }): LoadedModel<"record"> {
   const tz = zoneOf(inv.windowTz);
   const title = `Investigation of ${fmt.date(inv.windowDate).text}`;
@@ -304,7 +334,7 @@ export function buildInvestigationModel({
         {
           key: "evidence_note",
           label: "Records",
-          value: fmt.text(inv.status === "running" ? "Nothing has been captured yet." : "Nothing was captured."),
+          value: fmt.text(inv.status === "running" ? RUNNING_NOTES.nothingCaptured : "Nothing was captured."),
         },
       ],
     });
@@ -318,7 +348,11 @@ export function buildInvestigationModel({
     else sections.push({ title: "Result", fields: [{ key: "result_note", label: "Result", value: fmt.text(UNREADABLE_RESULT) }] });
   } else {
     const note =
-      inv.status === "running" ? "Not written yet." : "None: the investigation ended without a result.";
+      inv.status !== "running"
+        ? "None: the investigation ended without a result."
+        : evidence.length === 0
+          ? RUNNING_NOTES.noResultYet
+          : RUNNING_NOTES.assistantStepOrStopped;
     sections.push({ title: "Result", fields: [{ key: "result_note", label: "Result", value: fmt.text(note) }] });
   }
 
@@ -330,10 +364,15 @@ export function buildInvestigationModel({
     ext: { schema: INVESTIGATION_EXT_SCHEMA, data: investigationExt(evidence.map((record) => record.ext)) },
     // Only a running investigation can be continued or cancelled; the routes
     // refuse an ended one (409 operation_not_running) and the host shows the
-    // actions for the person's role and the plugin's state.
+    // actions for the person's role and the plugin's state. Asking the
+    // assistant is offered first, and only while the assistant plugin is on;
+    // after a run that stopped the database refuses a second one (409
+    // `agent_run_exists`), and the page does not read the run to hide it
+    // (A3-10's section does).
     actions:
       inv.status === "running"
         ? [
+            ...(assistant ? [{ action: ASSIST_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } }] : []),
             { action: CONTINUE_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
             { action: CANCEL_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
           ]
