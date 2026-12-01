@@ -1,16 +1,17 @@
 /**
  * The token store's owner-only rules (RFC #259 decision 15): files 0600 and
  * directories 0700, a file others could read refused on write and on every
- * read, a symbolic link never followed, and one file and one lock per
- * client kind, never taken from a holder that still runs.
+ * read, a symbolic link never followed, macOS access lists, and one file and
+ * one lock per client kind, never taken from a holder that still runs.
  */
 import { execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Runner } from "../access-list.ts";
 import { STALE_MS, withFileLock } from "../lock.ts";
-import { type Store, type TokenFile, assertSupportedPlatform, configBase, installationKey, tokenFilePath } from "../store.ts";
+import { Store, type TokenFile, assertSupportedPlatform, configBase, installationKey, tokenFilePath } from "../store.ts";
 import { temporaryStore } from "./fake-installation.ts";
 
 /**
@@ -197,6 +198,32 @@ describe.skipIf(process.platform === "win32")("owner-only files", () => {
     await expect(store.writeToken(path, tokenFile())).rejects.toThrow(/Others can write to .*chmod 700/);
   });
 
+  it("refuses to read a token file in a folder others can write to", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(path, tokenFile());
+    await chmod(join(store.base, "installations"), 0o777);
+    await expect(store.readToken(path)).rejects.toMatchObject({ code: "unsafe_directory", message: expect.stringMatching(/Others can write to .*chmod 700/) });
+    await expect(store.currentInstallation()).resolves.toBeNull();
+  });
+
+  it("narrows a folder of its own that others can list to 0700 when it writes", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await mkdir(join(store.base, "installations"), { recursive: true, mode: 0o755 });
+    await chmod(store.base, 0o755);
+    await chmod(join(store.base, "installations"), 0o755);
+    await store.writeToken(path, tokenFile());
+    expect((await lstat(store.base)).mode & 0o777).toBe(0o700);
+    expect((await lstat(join(store.base, "installations"))).mode & 0o777).toBe(0o700);
+  });
+
+  it("refuses a FIFO in the file's place without waiting on it", { timeout: 10_000 }, async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    execFileSync("mkfifo", ["-m", "600", path]);
+    await expect(store.readToken(path)).rejects.toMatchObject({ code: "unsafe_file", message: expect.stringMatching(/not a plain file/) });
+    expect(fs.handles).toBe(0);
+  });
+
   it("reads no file as not signed in, and refuses one it cannot read", async () => {
     const path = tokenFilePath(store.base, ORIGIN, "operator");
     expect(await store.readToken(path)).toBeNull();
@@ -273,6 +300,113 @@ describe.skipIf(process.platform === "win32")("one file and one lock per client"
       expect(most).toBe(1);
     }
     expect((await readdir(dirname(operator))).sort()).toEqual(["operator.json"]);
+  });
+});
+
+/**
+ * A stand-in for /bin/ls and /bin/chmod -N on macOS: `lists` holds the
+ * access-list entries of each path, and `stuck` the paths chmod -N cannot
+ * clear.
+ */
+function accessLists(lists: Map<string, string[]>, stuck = new Set<string>()) {
+  const calls: string[][] = [];
+  const run: Runner = (program, args) => {
+    calls.push([program, ...args]);
+    if (program === "/bin/ls") {
+      expect(args.slice(0, 2)).toEqual(["-led", "--"]);
+      return args
+        .slice(2)
+        .map((path) => [`-rw-------  1 person  staff  10 Dec  1 10:00 ${path}`, ...(lists.get(path) ?? []).map((entry, i) => ` ${i}: ${entry}`)].join("\n"))
+        .join("\n")
+        .concat("\n");
+    }
+    if (program === "/bin/chmod") {
+      expect(args[0]).toBe("-N");
+      if (!stuck.has(args[1])) lists.delete(args[1]);
+      return "";
+    }
+    throw new Error(`unexpected ${program}`);
+  };
+  return { run, calls };
+}
+
+describe.skipIf(process.platform === "win32")("macOS access lists", () => {
+  const darwinStore = (run: Runner) => new Store(store.base, process.getuid?.(), { platform: "darwin", run });
+
+  it("refuses to read a 0600 file whose access list lets others read it, and says how to fix it", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(path, tokenFile());
+    const lists = new Map([[path, ["group:everyone inherited allow read,execute"]]]);
+    await expect(darwinStore(accessLists(lists).run).readToken(path)).rejects.toMatchObject({
+      code: "unsafe_file",
+      message: expect.stringMatching(/Others may read .*group:everyone inherited allow read.*chmod -N[\s\S]*Connected apps/),
+    });
+  });
+
+  it("refuses to read a file in a folder whose access list lets others in", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(path, tokenFile());
+    const lists = new Map([[join(store.base, "installations"), ["group:everyone allow list,search,file_inherit,directory_inherit"]]]);
+    await expect(darwinStore(accessLists(lists).run).readToken(path)).rejects.toMatchObject({
+      code: "unsafe_directory",
+      message: expect.stringMatching(/access list of .*installations lets others in .*chmod -N/),
+    });
+  });
+
+  it("leaves deny entries, which give no one access, alone", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await store.writeToken(path, tokenFile());
+    const lists = new Map([[store.base, ["group:everyone deny delete"]]]);
+    const fake = accessLists(lists);
+    await expect(darwinStore(fake.run).readToken(path)).resolves.not.toBeNull();
+    await darwinStore(fake.run).writeToken(path, tokenFile());
+    expect(fake.calls.filter(([program]) => program === "/bin/chmod")).toEqual([]);
+  });
+
+  it("removes the access lists that let others in from its own folders and new file when it writes", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const inherited = "group:everyone inherited allow list,search,file_inherit,directory_inherit";
+    const lists = new Map([
+      [store.base, [inherited]],
+      [dirname(path), [inherited]],
+    ]);
+    const fake = accessLists(lists);
+    const mac = darwinStore(fake.run);
+    await mac.writeToken(path, tokenFile());
+    expect(fake.calls.filter(([program]) => program === "/bin/chmod").map(([, , target]) => target)).toEqual([store.base, dirname(path)]);
+    await expect(mac.readToken(path)).resolves.not.toBeNull();
+  });
+
+  it("saves nothing when an access list cannot be removed", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const lists = new Map([[dirname(path), ["group:staff allow read"]]]);
+    const mac = darwinStore(accessLists(lists, new Set([dirname(path)])).run);
+    await expect(mac.writeToken(path, tokenFile())).rejects.toMatchObject({ code: "unsafe_directory", message: expect.stringMatching(/could not remove the access list/) });
+    expect(await readdir(dirname(path))).toEqual([]);
+  });
+
+  it("runs nothing on Linux, where the mode bits show an access list", async () => {
+    const fake = accessLists(new Map());
+    const linux = new Store(store.base, process.getuid?.(), { platform: "linux", run: fake.run });
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    await linux.writeToken(path, tokenFile());
+    await linux.readToken(path);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== "darwin")("reads a real access list with /bin/ls", async () => {
+    const path = tokenFilePath(store.base, ORIGIN, "operator");
+    const mac = new Store(store.base, process.getuid?.());
+    await mac.writeToken(path, tokenFile());
+    await expect(mac.readToken(path)).resolves.not.toBeNull();
+    execFileSync("/bin/chmod", ["+a", "group:everyone allow read", path]);
+    expect((await lstat(path)).mode & 0o777).toBe(0o600);
+    await expect(mac.readToken(path)).rejects.toMatchObject({ code: "unsafe_file", message: expect.stringMatching(/group:everyone allow read/) });
+    // A write replaces it with a file that has no access list.
+    await mac.writeToken(path, tokenFile());
+    await expect(mac.readToken(path)).resolves.not.toBeNull();
   });
 });
 

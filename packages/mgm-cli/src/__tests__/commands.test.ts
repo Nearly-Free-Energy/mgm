@@ -3,7 +3,7 @@
  * (fake-installation.ts): what each writes, says and sends. Against a real
  * installation and Supabase Auth: cli.db.test.ts.
  */
-import { lstat, readdir } from "node:fs/promises";
+import { chmod, lstat, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { run } from "../cli.ts";
@@ -164,6 +164,34 @@ describe("mgm login", () => {
     expect(later.join("\n")).toMatch(/earlier sign-in .* was replaced and may still be live[\s\S]*Connected apps/);
   });
 
+  it("does not replace a token file others can read, asks nothing, and ends its session once it is fixed", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const first = (await store.readToken(tokenPath()))!;
+    await chmod(tokenPath(), 0o644);
+    site.state.opened.length = 0;
+    const result = await mgm(["login", "--url", ORIGIN]);
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/Others can read .*chmod 600[\s\S]*Connected apps[\s\S]*does not replace a token file it refuses/);
+    expect(site.state.opened).toEqual([]);
+    expect(site.state.exchanges).toBe(1);
+    await chmod(tokenPath(), 0o600);
+    expect((await store.readToken(tokenPath()))?.refresh_token).toBe(first.refresh_token);
+
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    expect(site.state.logoutCalls.map((call) => call.authorization)).toEqual([`Bearer ${first.access_token}`]);
+    expect(notes).toContain(`This terminal's earlier sign-in to ${ORIGIN} is ended.`);
+  });
+
+  it("replaces a file that is not a token file, and says so", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    await writeFile(tokenPath(), "{}", { mode: 0o600 });
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    expect(notes.join("\n")).toMatch(/is not a token file this mgm can read\. mgm login replaces it/);
+    expect((await store.readToken(tokenPath()))?.refresh_token).toBe("refresh-2");
+  });
+
   it("says when the installation's release does not offer it", async () => {
     const result = await mgm(["login", "--url", "https://other.example.org"], {
       ...depsFor(site, store),
@@ -320,6 +348,25 @@ describe("mgm logout", () => {
     await store.writeToken(tokenPath(), { ...stored!, installation: "https://elsewhere.example.net" });
     await expect(logout(depsFor(site, store), {})).rejects.toMatchObject({ code: "bad_token_file" });
     expect(site.state.logoutCalls).toEqual([]);
+  });
+
+  it.each([
+    ["an installation elsewhere", { installation: "https://elsewhere.example.net" }],
+    ["an installation over plain http", { installation: "http://mgm.example.org" }],
+    ["Supabase over plain http", { supabase_url: "http://abc.supabase.co" }],
+    ["a token endpoint with a password in it", { token_url: "https://user:pass@abc.supabase.co/auth/v1/oauth/token" }],
+    ["a token endpoint over plain http", { token_url: "http://abc.supabase.co/auth/v1/oauth/token" }],
+    ["no Supabase URL", { supabase_url: undefined }],
+  ])("refuses a token file naming %s before sending its token anywhere, for every command", async (_, change) => {
+    const stored = (await store.readToken(tokenPath()))!;
+    await store.writeToken(tokenPath(), { ...stored, ...change, expires_at: Date.now() } as typeof stored);
+    const before = site.state.requests.length;
+    for (const command of ["whoami", "logout", "places"]) {
+      const result = await mgm([command, "--url", ORIGIN, "--json"]);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.out)).toMatchObject({ code: "bad_token_file" });
+    }
+    expect(site.state.requests.slice(before)).toEqual([]);
   });
 
   it("answers plainly when there is nothing to sign out of", async () => {

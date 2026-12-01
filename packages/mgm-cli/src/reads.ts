@@ -210,9 +210,8 @@ function readManifest(body: unknown, installation: string): Manifest {
  * with an access token good for a minute, refreshed under the file's lock
  * when it is not (freshTokenFile). A file that names another installation
  * is refused before any refresh, so its tokens are sent nowhere, as logout
- * refuses it; it is checked again after a refresh, which reads the file
- * anew under the lock. With `discover: false` (installationFor) it sends
- * nothing to find the file.
+ * refuses it (checkTokenFile, on each read of the file). With
+ * `discover: false` (installationFor) it sends nothing to find the file.
  */
 export async function signedInFile(
   deps: Deps,
@@ -222,16 +221,7 @@ export async function signedInFile(
 ): Promise<TokenFile> {
   assertSupportedPlatform(deps.platform);
   const { installation, path } = await installationFor(deps, url, kind, options);
-  const refuse = (other: string) =>
-    new CliError(
-      "bad_token_file",
-      `${path} holds a sign-in to ${other}, not ${installation}, so mgm will not send its token. Delete the file and run: ${loginCommand(installation, kind)}`,
-    );
-  const stored = await deps.store.readToken(path);
-  if (stored && stored.installation !== installation) throw refuse(stored.installation);
-  const file = await freshTokenFile(deps, path, installation, kind);
-  if (file.installation !== installation) throw refuse(file.installation);
-  return file;
+  return freshTokenFile(deps, path, installation, kind);
 }
 
 /**

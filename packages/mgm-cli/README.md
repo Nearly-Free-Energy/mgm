@@ -131,6 +131,17 @@ old file held, as `mgm logout` would; when it cannot, it says that the
 earlier session may still be live until it expires, and that revoking the
 MGM command line from Connected apps ends it (and the new one too).
 
+`mgm login` does not replace a token file the token store refuses (others
+can read it, it is a symbolic link or another user's, or its folder is
+refused; see the token store below). It says why and how to fix it, before
+it opens the browser, and signs nothing in. Replacing the file would leave
+its session live, with a refresh token others may have read, in no file
+`mgm` could end it from; once the file is fixed, the next `mgm login` reads
+it and ends that session. A file that is not a token file at all (empty,
+from another version, or naming an address `mgm` will not send a token to)
+is replaced, with a note that the session it held, if any, may still be
+live.
+
 ### `mgm whoami`
 
 Names the installation, the signed-in person, the client kind and the file
@@ -165,7 +176,9 @@ What it does not end:
   keeps working there until it expires: the project's JWT expiry, one hour
   by default (ADR-008 decision 4). MGM's own routes refuse it at once.
 
-It sends the token only to the installation the token file names.
+It sends the token only to the installation and the Supabase Auth the
+token file names, after checking them as `mgm login` did (see the token
+store below).
 
 When MGM answers that it does not accept the token (401), `mgm` asks
 Supabase Auth itself (`GET /user`) before saying the session had already
@@ -439,19 +452,37 @@ Where the files are:
 
 A token file holds the installation, its Supabase URL, anon key and token
 endpoint, the client id and kind, the access and refresh tokens, when the
-access token expires, and who it is signed in as.
+access token expires, and who it is signed in as. Every read checks the
+three addresses with the rules `mgm login` checked them by (https, or http
+only on this computer, and no user name or password in them), and that a
+file under `installations/` names the installation its folder is named
+for. A file that fails is refused before its token is sent anywhere, by
+every command.
 
-Only you can read them:
+Only you can read them. What `mgm` checks is the owner, the mode bits and,
+on macOS, the access list, of the files and of the folders from the base
+(`…/mgm`) down; it does not check the folders above the base.
 
 - `mgm` makes its directories `0700` and its files `0600`, and refuses a
   directory that is a symbolic link, belongs to someone else or that others
-  can write to.
+  can write to. When it writes, a folder of its own that others can only
+  list or enter is made `0700`.
 - It writes a file to a new temporary file, checks it, and renames it over
   the old one. If the file system left it readable by others (some report
   every file as `0777`), it deletes it and saves nothing.
-- It checks the file again on every read, without following a symbolic link,
-  and refuses one that is not yours or that others can read or write, saying
+- It checks the file and its folders again on every read, without following
+  a symbolic link (and without waiting on a FIFO in the file's place), and
+  refuses a file that is not yours or that others can read or write, saying
   why and how to fix it (`chmod 600 <file>`).
+- On macOS the mode bits do not show an access list, and an entry inherited
+  from a folder can let others read a `0600` file. So `mgm` also reads each
+  file's and folder's access list (`/bin/ls -led`) and refuses one with an
+  entry that allows anyone anything, saying to run `chmod -N <path>`; when
+  it writes, it removes such a list from its own folders and new file
+  (`/bin/chmod -N`) and saves nothing if one stays. Entries that only deny,
+  like the `group:everyone deny delete` macOS puts on your home folder, are
+  left alone. On Linux, an access list shows in the group bits, which the
+  mode check already refuses.
 - Windows is refused for now: Node.js reports every file there as readable
   by everyone, so the check cannot be made from the mode, and checking the
   file's access list instead is not decided (#297). Use `mgm` from WSL.
@@ -463,6 +494,10 @@ after the project's reuse window (`refresh_token_reuse_interval`, 10 seconds
 locally; a hosted project's own setting governs) signs you out. So a command
 whose access token has less than a minute left takes the file's lock, reads
 the file again, and refreshes only if no other command did so meanwhile.
+If a refresh works but the new file cannot be saved, the file still holds
+the refresh token before it, which Supabase Auth accepts again, so the next
+command usually gets the sign-in back; run `mgm login` only if it says the
+sign-in has ended.
 
 A lock is never taken from a command that is still running:
 

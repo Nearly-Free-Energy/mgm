@@ -10,7 +10,7 @@ import { CliError, Unreachable, messageOf } from "./errors.ts";
 import { type Fetch, readRefusal, send } from "./http.ts";
 import { CLI_CONTRACT, type Identity, appName, authUser, contractNote, whoIs } from "./identity.ts";
 import { TokenRefused, authorizeAddress, challengeFor, claimsOf, exchangeCode, newState, newVerifier, refreshTokens } from "./oauth.ts";
-import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, freshTokenFile, loginCommand, refreshedUnderLock } from "./session.ts";
+import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, checkTokenFile, freshTokenFile, refreshedUnderLock } from "./session.ts";
 import { type ClientKind, type Store, type TokenFile, assertSupportedPlatform, tokenFilePath } from "./store.ts";
 import type { Input, Output } from "./act/terminal.ts";
 
@@ -135,6 +135,9 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
   const installation = canonicalOrigin(discovery);
   const clientId = clientFor(discovery, installation, kind);
   if (installation !== typed) deps.note(`${typed} leads to ${installation}; signing in there.`);
+  const path = tokenFilePath(deps.store.base, installation, kind);
+  // A token file the store refuses is not replaced, before anything is asked.
+  await replaceable(deps, path);
 
   const verifier = newVerifier();
   const state = newState();
@@ -210,18 +213,25 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
   if (!identity) throw new CliError("code_refused", "The new sign-in was refused at once. Run mgm login again.");
   file.user = { id: identity.userId, email: identity.email };
 
-  const path = tokenFilePath(deps.store.base, installation, kind);
   // The file this replaces, read and replaced under its lock, so no other
-  // command refreshes with its refresh token from here on.
-  const previous = await deps.store.withLock(
-    path,
-    async () => {
-      const old = await deps.store.readToken(path).catch(() => null);
-      await deps.store.writeToken(path, file);
-      return old;
-    },
-    deps.lock,
-  );
+  // command refreshes with its refresh token from here on. A file the store
+  // came to refuse meanwhile is left as it is, and the new session, whose
+  // tokens are then in no file, is ended.
+  let previous: TokenFile | null;
+  try {
+    previous = await deps.store.withLock(
+      path,
+      async () => {
+        const old = await replaceable(deps, path);
+        await deps.store.writeToken(path, file);
+        return old;
+      },
+      deps.lock,
+    );
+  } catch (error) {
+    await endSession(deps, file).catch(() => null);
+    throw error;
+  }
   // The bridge's sign-in does not move the command line's current
   // installation, which plain mgm places and mgm whoami use; mgm mcp is
   // given --url in an assistant's configuration (README).
@@ -229,6 +239,34 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
   else await deps.store.setCurrentInstallation(installation, typed);
   if (previous) await endReplaced(deps, previous, installation);
   return signedIn(file, path, identity);
+}
+
+/**
+ * The token file at `path` that a new `mgm login` may replace, or null when
+ * there is none or it is not a token file at all (said in a note). A file
+ * the store refuses as unsafe (others can read it, it is a symbolic link or
+ * another user's, or a folder above it is refused) is not replaced: login
+ * stops before it signs in, with the store's advice. Replacing it would
+ * leave the session it holds live, with its refresh token possibly read by
+ * others and in no file mgm could end it from; once the file is fixed, the
+ * next `mgm login` reads it and ends that session (endReplaced).
+ */
+async function replaceable(deps: Deps, path: string): Promise<TokenFile | null> {
+  try {
+    return await deps.store.readToken(path);
+  } catch (error) {
+    if (error instanceof CliError && error.code === "bad_token_file") {
+      deps.note(`${error.message.replace(/ (Run|Delete) .*$/, "")} mgm login replaces it; if it held a sign-in, that session may still be live until it expires.`);
+      return null;
+    }
+    if (error instanceof CliError && (error.code === "unsafe_file" || error.code === "unsafe_directory")) {
+      throw new CliError(
+        error.code,
+        `${error.message} mgm login does not replace a token file it refuses, so nothing was signed in: once it is fixed, signing in again ends the session that file holds.`,
+      );
+    }
+    throw error;
+  }
 }
 
 /**
@@ -395,18 +433,7 @@ export async function logout(deps: Deps, o: { url?: string; kind?: ClientKind })
     async () => {
       const stored = await deps.store.readToken(path);
       if (!stored) return answer("not_signed_in");
-      if (stored.installation !== installation) {
-        throw new CliError(
-          "bad_token_file",
-          `${path} holds a sign-in to ${stored.installation}, not ${installation}, so mgm will not send its token. Delete the file and run mgm login again.`,
-        );
-      }
-      if (stored.kind !== kind) {
-        throw new CliError(
-          "bad_token_file",
-          `${path} holds a sign-in of the ${stored.kind} kind, not ${kind}, so mgm will not send its token. Delete the file and run: ${loginCommand(installation, kind)}`,
-        );
-      }
+      checkTokenFile(stored, path, installation, kind);
       if (kind === "agent") {
         await deps.store.remove(path);
         return answer("left_live", AGENT_REVOKE_ADVICE);
