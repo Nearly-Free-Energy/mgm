@@ -140,11 +140,11 @@ function checkArguments(command: string, extra: string[], values: Record<string,
   if (extra.length < spec.args[0]) throw new CliError("usage", `mgm ${command} needs ${needs}. Run mgm --help.`, 2);
 }
 
-/** All of `stream`, as text. */
-async function readAll(stream: NodeJS.ReadableStream): Promise<string> {
-  let text = "";
-  for await (const chunk of stream) text += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-  return text;
+/** All of `stream`, as text. The bytes are joined before they are decoded, so a character split across chunks survives. */
+export async function readAll(stream: NodeJS.ReadableStream): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk));
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** Runs `mgm` with `argv` (the arguments after the command name) and answers the exit code. */
