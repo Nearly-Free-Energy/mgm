@@ -32,6 +32,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@supabase/supabase-js";
 import { SignJWT } from "jose";
 import { addDaysToDateKey, dayKeyInZone } from "@/lib/timezone/day-key";
+import { READ_REFUSALS } from "@/lib/assistant/harness/ports";
 import type { OperationAgentRun } from "@/lib/types/domain";
 import {
   assertEnvironmentReady,
@@ -1187,6 +1188,12 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
       ["evidence 201 pointers", events(traceOf(Array(201).fill(EV))), "event_evidence"],
       ["reason in prose", events([{ kind: "tool_refused", step: 1, reason: "the model asked for /api/secret" }]), "event_reason"],
       ["code in prose", events([{ kind: "read_refused", step: 1, tool: "read_site_day", code: "free text" }]), "event_code"],
+      // Every code the read port can refuse with, including those 20261201130000 added (no_access, read_failed).
+      ...READ_REFUSALS.map((code): [string, string, string | null] => [
+        `code ${code}`,
+        events([{ kind: "read_refused", step: 1, tool: "read_site_day", code }]),
+        null,
+      ]),
       ["budget in prose", events([{ kind: "budget_stop", step: 1, budget: "a sentence" }]), "event_budget"],
     ];
     const rows = ownerRows<{ label: string; err: string | null }>(
@@ -1196,6 +1203,14 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     );
     expect(rows).toHaveLength(cases.length);
     rows.forEach((row, i) => expect(row.err, cases[i][0]).toBe(cases[i][2]));
+  });
+
+  it("finish stores a trace that holds each read refusal the host reader can answer with", async () => {
+    const trace = READ_REFUSALS.map((code, i) => ({ kind: "read_refused", step: i + 1, tool: "read_investigation", code }));
+    const run = await reserveA();
+    const { data, error } = await finish(managerA.client, run.id, { _trace: trace });
+    expect(error).toBeNull();
+    expect(data).toMatchObject({ status: "completed", trace });
   });
 
   it("finish records a run whose trace fails the shape check as an error with an empty trace, and keeps its figures", async () => {
