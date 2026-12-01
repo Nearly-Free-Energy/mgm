@@ -128,7 +128,7 @@ describe("GUI contract types", () => {
     });
   });
 
-  it("gives a tenant view's loader its unit, and refuses segments, attachments and assistant reading on it", () => {
+  it("gives a tenant view's loader its unit, refuses segments and attachments on it, and lets it carry the read mark", () => {
     const tenantView = {
       id: "tenant.home",
       kind: "record",
@@ -149,8 +149,10 @@ describe("GUI contract types", () => {
     accept<ViewDef>({ ...tenantView, path: "/my/[id]", params: { id: "tenant" } });
     // @ts-expect-error a tenant view is never attached to another view
     accept<ViewDef>({ ...tenantView, attach: { to: "tenant", order: 1, hint: "tab" } });
-    // @ts-expect-error a tenant view is never read by an assistant
+    // Read only by an agent client signed in as that tenant (ADR-007 decision 10).
     accept<ViewDef>({ ...tenantView, agent: "read" });
+    // @ts-expect-error "read" is the only mark
+    accept<ViewDef>({ ...tenantView, agent: "write" });
     // @ts-expect-error an organization view's loader gets an organization, not a unit
     accept<ViewDef>({ ...tenantView, scope: "organization" });
   });
