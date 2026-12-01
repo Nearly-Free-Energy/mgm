@@ -1,7 +1,7 @@
 /**
  * Connected apps (#273, ADR-008 decision 4): the clients that are not a
  * browser a person has approved, read from the database's connected-apps
- * functions (20261130120000).
+ * functions (20261201100000).
  *
  * Every call takes the caller's own client (createClient from
  * @/lib/supabase/server). The functions decide who may see what from the

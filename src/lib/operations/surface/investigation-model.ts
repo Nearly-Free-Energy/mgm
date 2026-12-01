@@ -25,8 +25,10 @@
  * reader that writes citations sees the value behind each one. No renderer
  * reads it yet: the page draws the sections above, and a GUI with no
  * renderer for the view ignores an ext (pickRenderer in
- * src/lib/gui/host/shared/pick-renderer.ts). The view is not marked for an
- * assistant: this ext is what that mark would pin (ADR-007 decision 8).
+ * src/lib/gui/host/shared/pick-renderer.ts). The view is marked for an
+ * assistant (A3-5) and this ext is what that mark pins, with the keys below
+ * (ADR-007 decision 8): src/lib/gui/assistant-reads.ts. A key or ext path
+ * added here refuses the mark until the entry names it.
  *
  * Row shape, from the worst case measured in
  * __tests__/investigation-size.test.ts. A snapshot is at most 128 KiB

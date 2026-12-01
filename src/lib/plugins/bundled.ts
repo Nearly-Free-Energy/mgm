@@ -530,7 +530,7 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
       servedBy: "view",
     },
   ],
-  tables: ["operations", "operation_evidence"],
+  tables: ["operations", "operation_evidence", "operation_agent_runs"],
 };
 
 export const ASSISTANT_PLUGIN: BundledPlugin = {
