@@ -70,10 +70,12 @@
 --       agent_run_cap_reached        54000  the organization's 24-hour cap
 --       agent_run_not_running        55000  finish: the run is not running, or
 --                                           its reservation is stale (item 8)
---       agent_run_invalid            22023  finish: a status or a figure out of bounds
---       agent_run_trace_invalid      22023  finish: the trace fails item 7; the
---                                           message names the check after the code
---       agent_run_too_large          54000  finish: the trace is over 16 KiB
+--       (finish also answers operations_forbidden to a caller who did not
+--       start the run, item 8)
+--     Finish does not refuse a status, a figure or a trace that is out of
+--     bounds, invalid or over 16 KiB: it records the run as 'error' with the
+--     figures cut to their bounds and an empty trace (item 8), so a malformed
+--     finish never costs the record of a run or its slot in the cap.
 --
 --  6. fn_operation_agent_run_reserve. After the checks of item 5 and a
 --     running operation, it takes one transaction-level advisory lock keyed on
@@ -97,8 +99,9 @@
 --          migration, with the one in finish;
 --       b. refuses a second run for the operation (agent_run_exists), whatever
 --          the first run's status;
---       c. counts the organization's runs that started in the last 24 hours
---          and are not 'expired', and refuses at c_cap or more
+--       c. counts the organization's runs that started in the last 24 hours,
+--          whatever their status (an expired one included, since it very
+--          likely spent tokens before it died), and refuses at c_cap or more
 --          (agent_run_cap_reached). c_cap is 50, tushabe's number, tuned
 --          after the first runs (ADR-009 "Open, with owners"); change it
 --          here in a new migration;
@@ -107,27 +110,32 @@
 --     organization run one after the other, so each counts the other's row
 --     (operation_agent_runs.test.ts runs them in parallel). Reserves of other
 --     organizations do not wait for each other.
---     DECISION, expired rows: an expired reservation counts toward NEITHER the
---     cap NOR the end of the operation's one run. It does not count toward
---     the 24-hour cap, so a crashed run does not hold an organization's
---     place; but it still occupies the operation's one run, so a crashed run
---     cannot be retried silently on the same investigation: the operator
---     starts a new investigation. If a retry of an expired run is wanted, that
---     is a change to ADR-009 decision 6's "one assisted run per operation",
---     and to the UNIQUE constraint here.
+--     DECISION, expired rows: an expired reservation counts toward BOTH the
+--     cap AND the operation's one run. It counts toward the 24-hour cap
+--     because a run that timed out past the margin very likely spent tokens
+--     first, so a looping failure (a slow adapter, a duration limit set too
+--     low) meets the cap and not an unlimited spend (Hillary's review of
+--     PR #386); it occupies the operation's one run, so a crashed run cannot
+--     be retried silently on the same investigation: the operator starts a
+--     new investigation, which takes a new slot in the cap. The price is that
+--     a crash holds an organization's slot for 24 hours. If a retry of an
+--     expired run is wanted, that is a change to ADR-009 decision 6's "one
+--     assisted run per operation", and to the UNIQUE constraint here.
 --     This differs from ADR-009 as proposed in PR #380, which says a crash
 --     "neither leaks the cap nor blocks an operation forever" (its
 --     Consequences) and lists the record's columns as counts, tokens,
 --     milliseconds, cost, the model and configuration version and an outcome
---     (decision 6): here an expired run still blocks its operation, and the
---     row also holds a trace (item 7) and started_by (item 3). Those two
---     choices are this migration's, to be reviewed with it; until the ADR
---     names them (an amendment in #380, or a change here), a reader of the
---     ADR alone has the older text. Remove this note when the ADR agrees.
+--     (decision 6): here an expired run still counts for the cap and still
+--     blocks its operation, and the row also holds a trace (item 7) and
+--     started_by (item 3). Those choices are this migration's, to be reviewed
+--     with it; until the ADR names them (an amendment in #380, or a change
+--     here), a reader of the ADR alone has the older text. Remove this note
+--     when the ADR agrees.
 --     The expiry is written only when reserve succeeds: a reserve that is
 --     refused raises, and a raise rolls its writes back. That changes no
---     answer, since the cap count and the one-run rule read a stale running
---     row as the expired row it would become, and finish refuses it (item 8).
+--     answer, since the cap count counts every row whatever its status, the
+--     one-run rule reads a stale running row as the expired row it would
+--     become, and finish refuses it (item 8).
 --     It means a stale row can read 'running' until the next reserve of its
 --     organization that succeeds, so a view of runs (A3-10) must read a
 --     'running' row older than c_stale as expired. If a pass that always
@@ -150,7 +158,9 @@
 --     16,385 characters); a document whose pg_column_size, its binary form,
 --     is over 128 KiB (eight times the bound of 16 KiB) is refused as too
 --     large before anything scans it; the stored text's length is counted
---     after the shape check, and over 16384 bytes is agent_run_too_large. The
+--     after the shape check, and over 16384 bytes is too large. A trace that
+--     is too large or fails the shape check is never stored: finish records
+--     the run as 'error' with an empty trace instead (item 8). The
 --     lists mirror src/lib/assistant/harness/trace.ts and budgets.ts
 --     (BUDGET_KINDS) and ports.ts (READ_REFUSALS): if a kind, a field or a
 --     code is added there, this check changes with it in a new migration (a
@@ -158,7 +168,7 @@
 --     src/lib/assistant/harness/__tests__/trace-sql-mirror.test.ts fails
 --     while the lists differ. The size is an upper bound the harness must fit,
 --     not a trim: eight tool events of 200 pointers each would be over 16 KiB,
---     in which case finish refuses the record and the reservation expires.
+--     in which case finish records the run as 'error' with an empty trace.
 --     A3-8's route records fewer pointers than that (an investigation holds
 --     three evidence records and a snapshot's items are few); if a run
 --     legitimately needs more, raise the bound here or record a pointer count
@@ -176,10 +186,25 @@
 --     the run to be 'running' and not stale (agent_run_not_running): a
 --     finish after expiry is refused whether or not a reserve has written the
 --     expiry yet, so the answer does not depend on when the sweep ran.
+--     It then requires the caller to be the person who started the run
+--     (started_by = auth.uid()): any other staff member who can reach the
+--     operation's microgrid, a super admin included, is answered
+--     operations_forbidden, as for an unknown run, so a colleague cannot end
+--     another's run or write its figures through PostgREST. A run whose
+--     starter's account was deleted (started_by is NULL) can be finished by
+--     nobody and expires. Judged after the run's state, so a caller learns of
+--     the run only what the SELECT policy already shows them.
 --     It then checks the status (one of completed, stopped_budget,
 --     stopped_cancel, error: 'running' and 'expired' are not written by a
---     caller), each figure against the table's bounds, the trace (item 7), and
---     writes the figures, the trace, ended_at = now() and the status. It does
+--     caller), each figure against the table's bounds, the trace (item 7).
+--     A status, a figure or a trace that fails is NOT refused: raising would
+--     roll back the UPDATE and lose the run's cost record and its cap slot
+--     together. The run is recorded as 'error', each figure cut to its bounds
+--     (below 0 to 0, above the bound to the bound), and an invalid or
+--     over-size trace replaced by an empty one, and the row is returned, so
+--     the caller sees status 'error' where it asked for another. A valid
+--     status and figures with a valid trace are written as given: ended_at =
+--     now() and the status. It does
 --     NOT require the operation to be running: a person's Cancel ends the
 --     operation (O4), and the run that was still in flight must be recorded
 --     as stopped_cancel, so the record of what a run cost does not depend on
@@ -198,8 +223,8 @@
 --     limits, which src/lib/assistant/harness/budgets.ts leaves to the
 --     installation's configuration (A3-3 records them). They are wrong when
 --     the installation's budgets are raised past them: a run that spends more
---     is refused at finish with agent_run_invalid and expires, so raise these
---     with the budgets. input_tokens and output_tokens at most 10^9 each and
+--     is recorded at finish as 'error' with its figures cut to these bounds,
+--     so raise these with the budgets. input_tokens and output_tokens at most 10^9 each and
 --     cost_micro at most 10^9 (a thousand units of the provider's currency,
 --     in millionths): generous sanity bounds, not the run's ceilings, which
 --     the harness enforces (ADR-009: the token ceiling and cost cap are set
@@ -441,8 +466,7 @@ CREATE TRIGGER trg_operation_agent_runs_guard_update
 -- Header item 7. Pure: it reads no table, so it needs no privilege and no API
 -- role may call it; finish calls it as postgres. Returns the name of the
 -- first failed check, NULL when the trace has the form. Each name is stable:
--- operation_agent_runs.test.ts expects them in the message of
--- agent_run_trace_invalid.
+-- operation_agent_runs.test.ts calls it directly and expects them.
 
 CREATE OR REPLACE FUNCTION public.fn_operation_agent_run_trace_shape_error(_trace JSONB)
 RETURNS TEXT
@@ -649,14 +673,12 @@ BEGIN
       USING ERRCODE = '55000', DETAIL = 'agent_run_exists';
   END IF;
 
-  -- 6c. Expired runs do not count. A reservation that is stale but whose
-  -- row another transaction held (and so was skipped above) is being
-  -- finished, and counts.
+  -- 6c. Every run counts, whatever its status, an expired one included: it
+  -- very likely spent tokens before it died (header item 6).
   SELECT count(*)::integer INTO v_count
     FROM operation_agent_runs r
    WHERE r.org_id = v_op.org_id
-     AND r.started_at > now() - c_cap_span
-     AND r.status <> 'expired';
+     AND r.started_at > now() - c_cap_span;
 
   IF v_count >= c_cap THEN
     RAISE EXCEPTION 'agent_run_cap_reached: the organization has started % assisted runs in the last 24 hours', c_cap
@@ -718,8 +740,16 @@ DECLARE
   v_opid    UUID;
   v_op      public.operations%ROWTYPE;
   v_run     public.operation_agent_runs%ROWTYPE;
-  v_shape   TEXT;
-  v_row     public.operation_agent_runs%ROWTYPE;
+  v_status    TEXT;
+  v_trace     JSONB;
+  v_steps     INTEGER;
+  v_calls     INTEGER;
+  v_input     BIGINT;
+  v_output    BIGINT;
+  v_cost      BIGINT;
+  v_latency   INTEGER;
+  v_malformed BOOLEAN;
+  v_row       public.operation_agent_runs%ROWTYPE;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'operations_unauthenticated: sign in to record an assisted run'
@@ -772,46 +802,58 @@ BEGIN
       USING ERRCODE = '55000', DETAIL = 'agent_run_not_running';
   END IF;
 
-  IF _status NOT IN ('completed', 'stopped_budget', 'stopped_cancel', 'error')
-     OR _steps NOT BETWEEN 0 AND c_max_steps
-     OR _tool_calls NOT BETWEEN 0 AND c_max_calls
-     OR _input_tokens NOT BETWEEN 0 AND c_max_tokens
-     OR _output_tokens NOT BETWEEN 0 AND c_max_tokens
-     OR _cost_micro NOT BETWEEN 0 AND c_max_cost
-     OR _latency_ms NOT BETWEEN 0 AND c_max_latency THEN
-    RAISE EXCEPTION 'agent_run_invalid: a status or a figure is out of bounds'
-      USING ERRCODE = '22023', DETAIL = 'agent_run_invalid';
+  -- Header item 8: only the person who started the run ends it. The same
+  -- answer as for an unknown run.
+  IF v_run.started_by IS DISTINCT FROM v_uid THEN
+    RAISE EXCEPTION 'operations_forbidden: no such assisted run, or no access to it'
+      USING ERRCODE = '42501', DETAIL = 'operations_forbidden';
   END IF;
+
+  -- Header item 8: nothing below raises. A refusal would roll the UPDATE
+  -- back and lose the run's cost record and its cap slot together, so a
+  -- status, a figure or a trace that fails is recorded as 'error' with the
+  -- figures cut to their bounds and an empty trace.
+  v_status  := _status;
+  v_trace   := _trace;
+  v_steps   := LEAST(GREATEST(_steps, 0), c_max_steps);
+  v_calls   := LEAST(GREATEST(_tool_calls, 0), c_max_calls);
+  v_input   := LEAST(GREATEST(_input_tokens, 0), c_max_tokens);
+  v_output  := LEAST(GREATEST(_output_tokens, 0), c_max_tokens);
+  v_cost    := LEAST(GREATEST(_cost_micro, 0), c_max_cost);
+  v_latency := LEAST(GREATEST(_latency_ms, 0), c_max_latency);
+
+  v_malformed := _status NOT IN ('completed', 'stopped_budget', 'stopped_cancel', 'error')
+    OR v_steps <> _steps OR v_calls <> _tool_calls OR v_input <> _input_tokens
+    OR v_output <> _output_tokens OR v_cost <> _cost_micro OR v_latency <> _latency_ms;
 
   -- A document over the gate is too large whatever it holds, judged before
   -- the shape check scans it or anything prints it (header item 7).
   IF pg_column_size(_trace) > c_gate THEN
-    RAISE EXCEPTION 'agent_run_too_large: the trace is over % bytes', c_max_trace
-      USING ERRCODE = '54000', DETAIL = 'agent_run_too_large';
-  END IF;
-
-  v_shape := fn_operation_agent_run_trace_shape_error(_trace);
-  IF v_shape IS NOT NULL THEN
-    RAISE EXCEPTION 'agent_run_trace_invalid: %', v_shape
-      USING ERRCODE = '22023', DETAIL = 'agent_run_trace_invalid';
-  END IF;
-
+    v_malformed := true;
+    v_trace := '[]'::jsonb;
+  ELSIF fn_operation_agent_run_trace_shape_error(_trace) IS NOT NULL THEN
+    v_malformed := true;
+    v_trace := '[]'::jsonb;
   -- Only a trace that passed the shape check is printed, so no number in it
   -- prints longer than the check allows.
-  IF octet_length(_trace::text) > c_max_trace THEN
-    RAISE EXCEPTION 'agent_run_too_large: the trace is over % bytes', c_max_trace
-      USING ERRCODE = '54000', DETAIL = 'agent_run_too_large';
+  ELSIF octet_length(_trace::text) > c_max_trace THEN
+    v_malformed := true;
+    v_trace := '[]'::jsonb;
+  END IF;
+
+  IF v_malformed THEN
+    v_status := 'error';
   END IF;
 
   UPDATE operation_agent_runs
-     SET status = _status::public.operation_agent_run_status,
-         steps = _steps,
-         tool_calls = _tool_calls,
-         input_tokens = _input_tokens,
-         output_tokens = _output_tokens,
-         cost_micro = _cost_micro,
-         latency_ms = _latency_ms,
-         trace = _trace,
+     SET status = v_status::public.operation_agent_run_status,
+         steps = v_steps,
+         tool_calls = v_calls,
+         input_tokens = v_input,
+         output_tokens = v_output,
+         cost_micro = v_cost,
+         latency_ms = v_latency,
+         trace = v_trace,
          ended_at = now()
    WHERE id = v_run.id
   RETURNING * INTO v_row;

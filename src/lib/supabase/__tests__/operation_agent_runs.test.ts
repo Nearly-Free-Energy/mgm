@@ -862,10 +862,10 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     expect((await reserve(superAdmin.client, opId("b", 1))).error).toBeNull();
   });
 
-  it("stale reservations expire: they stop counting toward the cap, and an expired run still holds its operation", async () => {
+  it("stale reservations expire when a reserve succeeds, and an expired run still holds its operation", async () => {
     // 10 stale reservations (operations 1 to 10 of C, ten minutes old), 10 just inside the margin
     // (operations 11 to 20, nine minutes 50 seconds old: still alive, so a margin shorter than ten
-    // minutes fails here) and 30 fresh ones make the cap only once the stale ones are read as expired.
+    // minutes fails here) and 20 fresh ones.
     ownerBlock(
       `DELETE FROM public.operation_agent_runs WHERE org_id = '${F.orgC}';
        INSERT INTO public.operation_agent_runs
@@ -874,10 +874,10 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
               CASE WHEN n <= 10 THEN now() - interval '10 minutes 1 second'
                    WHEN n <= 20 THEN now() - interval '9 minutes 50 seconds'
                    ELSE now() END
-         FROM generate_series(1, 50) AS n`,
+         FROM generate_series(1, 40) AS n`,
     );
     const before = ownerRows<{ n: number }>(`SELECT count(*)::int AS n FROM public.operation_agent_runs WHERE org_id = '${F.orgC}' AND status = 'running'`);
-    expect(before).toEqual([{ n: 50 }]);
+    expect(before).toEqual([{ n: 40 }]);
 
     const { data, error } = await reserve(superAdmin.client, opId("c", 51));
     expect(error).toBeNull();
@@ -886,7 +886,7 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
       `SELECT * FROM public.operation_agent_runs WHERE org_id = '${F.orgC}' AND status = 'expired' ORDER BY operation_id`,
     );
     expect(stale).toHaveLength(10);
-    // The ones inside the margin were not swept, and still count.
+    // The ones inside the margin were not swept.
     expect(
       ownerRows<{ n: number }>(
         `SELECT count(*)::int AS n FROM public.operation_agent_runs WHERE org_id = '${F.orgC}' AND status = 'running' AND started_at < now() - interval '9 minutes'`,
@@ -898,6 +898,46 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     }
     // An expired run still occupies the operation's one run, so no silent retry.
     expectRefusal((await reserve(superAdmin.client, opId("c", 1))).error, "55000", "agent_run_exists");
+    // 41 runs are there, the 10 expired among them: 9 more make 50, and the next is refused.
+    ownerRun(
+      `INSERT INTO public.operation_agent_runs
+         (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, status, ended_at)
+       SELECT ('a39a0000-0000-4000-9000-c' || lpad(n::text, 11, '0'))::uuid, '${F.mgC}', '${F.orgC}', 'h', '1.0', 'm', 'completed', now()
+         FROM generate_series(41, 49) AS n`,
+    );
+    expectRefusal((await reserve(superAdmin.client, opId("c", 52))).error, "54000", "agent_run_cap_reached");
+  });
+
+  it("expired runs count toward the 24-hour cap, so a looping failure meets it", async () => {
+    ownerBlock(
+      `DELETE FROM public.operation_agent_runs WHERE org_id = '${F.orgC}';
+       INSERT INTO public.operation_agent_runs
+         (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, status, started_at, ended_at)
+       SELECT ('a39a0000-0000-4000-9000-c' || lpad(n::text, 11, '0'))::uuid, '${F.mgC}', '${F.orgC}', 'h', '1.0', 'm',
+              'expired', now() - interval '2 hours', now() - interval '1 hour 50 minutes'
+         FROM generate_series(1, 50) AS n`,
+    );
+    expectRefusal((await reserve(superAdmin.client, opId("c", 53))).error, "54000", "agent_run_cap_reached");
+    // Reservations that are stale but not yet swept count the same.
+    ownerBlock(
+      `DELETE FROM public.operation_agent_runs WHERE org_id = '${F.orgC}';
+       INSERT INTO public.operation_agent_runs
+         (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_at)
+       SELECT ('a39a0000-0000-4000-9000-c' || lpad(n::text, 11, '0'))::uuid, '${F.mgC}', '${F.orgC}', 'h', '1.0', 'm',
+              now() - interval '11 minutes'
+         FROM generate_series(1, 50) AS n`,
+    );
+    expectRefusal((await reserve(superAdmin.client, opId("c", 54))).error, "54000", "agent_run_cap_reached");
+    // Once they started more than 24 hours ago they stop counting.
+    ownerBlock(
+      `DELETE FROM public.operation_agent_runs WHERE org_id = '${F.orgC}';
+       INSERT INTO public.operation_agent_runs
+         (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, status, started_at, ended_at)
+       SELECT ('a39a0000-0000-4000-9000-c' || lpad(n::text, 11, '0'))::uuid, '${F.mgC}', '${F.orgC}', 'h', '1.0', 'm',
+              'expired', now() - interval '25 hours', now() - interval '24 hours 50 minutes'
+         FROM generate_series(1, 50) AS n`,
+    );
+    expect((await reserve(superAdmin.client, opId("c", 55))).error).toBeNull();
   });
 
   it("an expiry a refused reserve began is rolled back, and finish still refuses the stale run", async () => {
@@ -977,7 +1017,7 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     }
   });
 
-  it("finish refuses in order: sign-in, arguments, access before the plugin, the plugin, the run's state, the status, the figures", async () => {
+  it("finish refuses in order: sign-in, arguments, access before the plugin, the plugin, the run's state, the starter", async () => {
     const run = await reserveA();
 
     expectRefusal((await finish(await noSubjectClient(), run.id)).error, "42501", "operations_unauthenticated");
@@ -998,24 +1038,20 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     }
     expect(runRow(run.id)?.status).toBe("running");
 
-    for (const status of ["running", "expired", "bogus", "COMPLETED", ""]) {
-      expectRefusal((await finish(managerA.client, run.id, { _status: status })).error, "22023", "agent_run_invalid");
+    // Only the person who started the run ends it: another staff member who reaches the microgrid, a
+    // super admin included, is answered as for an unknown run and writes nothing, not even a stop.
+    for (const who of [superAdmin]) {
+      expectRefusal((await finish(who.client, run.id)).error, "42501", "operations_forbidden");
+      expectRefusal((await finish(who.client, run.id, { _status: "stopped_cancel", _steps: 0, _tool_calls: 0 })).error, "42501", "operations_forbidden");
     }
-    const over: [string, Figures][] = [
-      ["steps", { _steps: 13 }],
-      ["steps below", { _steps: -1 }],
-      ["tool calls", { _tool_calls: 9 }],
-      ["input tokens", { _input_tokens: 1000000001 }],
-      ["output tokens", { _output_tokens: -1 }],
-      ["cost", { _cost_micro: 1000000001 }],
-      ["latency", { _latency_ms: 300001 }],
-    ];
-    for (const [label, figures] of over) {
-      expectRefusal((await finish(managerA.client, run.id, figures)).error, "22023", "agent_run_invalid");
-      expect(runRow(run.id)?.status, label).toBe("running");
-    }
+    expect(runRow(run.id)).toMatchObject({ status: "running", steps: 0, input_tokens: 0 });
+    // A run whose starter's account is gone (started_by NULL) is finished by nobody.
+    const orphan = await reserveA();
+    ownerRun(`UPDATE public.operation_agent_runs SET started_by = NULL WHERE id = '${orphan.id}'`);
+    expectRefusal((await finish(managerA.client, orphan.id)).error, "42501", "operations_forbidden");
+    expectRefusal((await finish(superAdmin.client, orphan.id)).error, "42501", "operations_forbidden");
 
-    // Every bound is allowed at its edge.
+    // Every bound is allowed at its edge, and written as given.
     const edge = await finish(managerA.client, run.id, {
       _status: "stopped_budget",
       _steps: 12,
@@ -1026,11 +1062,40 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
       _latency_ms: 300000,
     });
     expect(edge.error).toBeNull();
+    expect(runRow(run.id)).toMatchObject({ status: "stopped_budget", steps: 12, tool_calls: 8, cost_micro: 1000000000 });
 
-    // An ended run is not finished twice, and that is judged before the status.
+    // An ended run is not finished twice, and that is judged before the starter and the status.
     expectRefusal((await finish(managerA.client, run.id)).error, "55000", "agent_run_not_running");
+    expectRefusal((await finish(superAdmin.client, run.id)).error, "55000", "agent_run_not_running");
     expectRefusal((await finish(managerA.client, run.id, { _status: "bogus" })).error, "55000", "agent_run_not_running");
     expect(runRow(run.id)).toMatchObject({ status: "stopped_budget", steps: 12 });
+  });
+
+  it("finish records a malformed status or figure as an error with the figures cut to their bounds, and keeps the run", async () => {
+    for (const status of ["running", "expired", "bogus", "COMPLETED", ""]) {
+      const run = await reserveA();
+      const { data, error } = await finish(managerA.client, run.id, { _status: status, _steps: 5, _input_tokens: 900 });
+      expect(error, status).toBeNull();
+      expect(data, status).toMatchObject({ status: "error", steps: 5, input_tokens: 900, trace: [] });
+      expect(runRow(run.id)?.ended_at, status).not.toBeNull();
+    }
+    const over: [string, Figures, Record<string, number>][] = [
+      ["steps", { _steps: 13 }, { steps: 12 }],
+      ["steps below", { _steps: -1 }, { steps: 0 }],
+      ["tool calls", { _tool_calls: 9 }, { tool_calls: 8 }],
+      ["input tokens", { _input_tokens: 1000000001 }, { input_tokens: 1000000000 }],
+      ["output tokens", { _output_tokens: -1 }, { output_tokens: 0 }],
+      ["cost", { _cost_micro: 1000000001 }, { cost_micro: 1000000000 }],
+      ["latency", { _latency_ms: 300001 }, { latency_ms: 300000 }],
+    ];
+    for (const [label, figures, cut] of over) {
+      const run = await reserveA();
+      const { data, error } = await finish(managerA.client, run.id, { _status: "completed", ...figures });
+      expect(error, label).toBeNull();
+      // Recorded as an error, the one out-of-bounds figure cut, the others as sent.
+      expect(data, label).toMatchObject({ status: "error", input_tokens: label === "input tokens" ? 1000000000 : 1200, ...cut });
+      expect(runRow(run.id)?.status, label).toBe("error");
+    }
   });
 
   it("finish records a run after its operation was cancelled, or ended any other way", async () => {
@@ -1058,8 +1123,8 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     const op = freshA();
     ownerRun(
       `INSERT INTO public.operation_agent_runs
-         (id, operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_at)
-       VALUES ('a39a0000-0000-4000-a000-000000000005', '${op}', '${F.mgA}', '${F.orgA}', 'h', '1.0', 'm', now() - interval '9 minutes 50 seconds')`,
+         (id, operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_at, started_by)
+       VALUES ('a39a0000-0000-4000-a000-000000000005', '${op}', '${F.mgA}', '${F.orgA}', 'h', '1.0', 'm', now() - interval '9 minutes 50 seconds', '${managerA.userId}')`,
     );
     expect((await finish(managerA.client, "a39a0000-0000-4000-a000-000000000005")).error).toBeNull();
     expect(runRow("a39a0000-0000-4000-a000-000000000005")?.status).toBe("completed");
@@ -1133,21 +1198,26 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     rows.forEach((row, i) => expect(row.err, cases[i][0]).toBe(cases[i][2]));
   });
 
-  it("finish refuses a trace that fails the shape check, naming the check, and stores nothing", async () => {
-    const run = await reserveA();
-    for (const [trace, check] of [
-      [[{ kind: "step_start", step: 1, text: "a prompt" }], "event_keys"],
-      [[{ kind: "tool_call", step: 1, tool: "Read the operation", evidence: [] }], "event_tool"],
-      [{}, "not_an_array"],
-      [[{ kind: "note", step: 1 }], "event_kind"],
-    ] as const) {
-      expectRefusal((await finish(managerA.client, run.id, { _trace: trace })).error, "22023", "agent_run_trace_invalid", check);
+  it("finish records a run whose trace fails the shape check as an error with an empty trace, and keeps its figures", async () => {
+    for (const trace of [
+      [{ kind: "step_start", step: 1, text: "a prompt" }],
+      [{ kind: "tool_call", step: 1, tool: "Read the operation", evidence: [] }],
+      {},
+      [{ kind: "note", step: 1 }],
+    ]) {
+      const run = await reserveA();
+      const { data, error } = await finish(managerA.client, run.id, { _trace: trace, _input_tokens: 777, _cost_micro: 888 });
+      expect(error).toBeNull();
+      expect(data).toMatchObject({ status: "error", trace: [], input_tokens: 777, cost_micro: 888 });
+      expect(runRow(run.id)).toMatchObject({ status: "error", trace: [], input_tokens: 777, cost_micro: 888 });
     }
-    expect(runRow(run.id)).toMatchObject({ status: "running", trace: [] });
-    expect((await finish(managerA.client, run.id, { _trace: [] })).error).toBeNull();
+    const run = await reserveA();
+    const ok = await finish(managerA.client, run.id, { _trace: [] });
+    expect(ok.error).toBeNull();
+    expect(ok.data).toMatchObject({ status: "completed" });
   });
 
-  it("finish stores a trace of exactly 16 KiB and refuses one byte more, and a document past the binary gate", async () => {
+  it("finish stores a trace of exactly 16 KiB, and records one byte more, a long one and a document past the binary gate as errors with an empty trace", async () => {
     const atBound = traceOfSize(16384);
     const overBound = traceOfSize(16385);
     expect(textSize(atBound)).toBe(16384);
@@ -1156,23 +1226,17 @@ desc("20261130120000_operation_agent_runs.sql", { timeout: 120_000 }, () => {
     const run = await reserveA();
     const stored = await finish(managerA.client, run.id, { _trace: atBound });
     expect(stored.error).toBeNull();
-    expect((stored.data as OperationAgentRun).trace).toEqual(atBound);
+    expect(stored.data).toMatchObject({ status: "completed", trace: atBound });
 
-    const second = await reserveA();
-    expectRefusal((await finish(managerA.client, second.id, { _trace: overBound })).error, "54000", "agent_run_too_large");
     // A valid shape at the pointer cap is still over the size: the bound is the harness's to fit.
-    expectRefusal(
-      (await finish(managerA.client, second.id, { _trace: traceOf(Array(200).fill(pointer(64))) })).error,
-      "54000",
-      "agent_run_too_large",
-    );
     // Over eight times the bound in binary form is refused before anything scans it, whatever it holds.
-    expectRefusal(
-      (await finish(managerA.client, second.id, { _trace: traceOf(Array(3000).fill(pointer(64))) })).error,
-      "54000",
-      "agent_run_too_large",
-    );
-    expect(runRow(second.id)).toMatchObject({ status: "running", trace: [] });
+    for (const trace of [overBound, traceOf(Array(200).fill(pointer(64))), traceOf(Array(3000).fill(pointer(64)))]) {
+      const over = await reserveA();
+      const { data, error } = await finish(managerA.client, over.id, { _trace: trace, _output_tokens: 4321 });
+      expect(error).toBeNull();
+      expect(data).toMatchObject({ status: "error", trace: [], output_tokens: 4321 });
+      expect(runRow(over.id)).toMatchObject({ status: "error", trace: [] });
+    }
   });
 
   // ── Cascade and retention ──────────────────────────────────────────────

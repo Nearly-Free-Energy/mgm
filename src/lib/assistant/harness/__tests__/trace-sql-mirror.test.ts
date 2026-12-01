@@ -6,7 +6,7 @@
  * lists to the schema this module owns, so this reads the newest migration
  * that defines it and compares: a kind, a code or a pattern added to
  * `traceEventSchema` and not to the migration fails here, instead of a run's
- * finish being refused in production.
+ * finish being recorded as an error with an empty trace in production.
  *
  * It reads the migration file only. If the function is re-issued by a later
  * migration, this reads that one (the newest that defines it).
