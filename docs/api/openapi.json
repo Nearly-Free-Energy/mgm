@@ -3554,7 +3554,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
-            "startsFrom": "view",
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -10982,7 +10982,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
-            "startsFrom": "view",
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"

@@ -35,7 +35,7 @@ const STARTS_FROM: Readonly<Record<Id, StartsFrom>> = {
   "billing.mark-unpaid": "view",
   "billing.record-usage": "view",
   "billing.regenerate-bill": "any",
-  "billing.revise-rate-schedule": "view",
+  "billing.revise-rate-schedule": "any",
   "billing.save-invoice-settings": "view",
   "billing.savings-settings": "view",
   "billing.upload-invoice-logo": "any",
@@ -77,7 +77,7 @@ const STARTS_FROM: Readonly<Record<Id, StartsFrom>> = {
   "payments.record-adjustment": "any",
   "payments.refresh-attempt": "any",
   "payments.save-merchant-account": "any",
-  "payments.set-community-account": "view",
+  "payments.set-community-account": "any",
 };
 
 describe("where each action starts", () => {

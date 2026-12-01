@@ -294,8 +294,8 @@ export const PAYMENTS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
-      // A PUT of the community's choice; no view offers it yet.
-      startsFrom: "view",
+      // No view offers it; the body is the community's whole choice.
+      startsFrom: "any",
       whilePluginOff: "enabled",
     },
     // Typed, the community's name, which the route requires: its payments

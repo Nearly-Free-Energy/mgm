@@ -773,8 +773,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
-      // A new version starts from the schedule's stored tiers.
-      startsFrom: "view",
+      // No view offers it; the body is the whole schedule, as create's is.
+      startsFrom: "any",
     },
   ],
   signals: [

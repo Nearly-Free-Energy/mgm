@@ -157,7 +157,9 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "unsafe",
       targeted: false,
-      // A PUT of the whole connection; the OpenEMS Backend page saves it.
+      // Not started through the described API until a view links it: no
+      // view does, and the kit draws no field for known_edge_ids
+      // (../schemas.ts). If a view comes to link it, that view starts it.
       startsFrom: "view",
       prepare: prepareSaveConnection,
       prepareAgainOn: ["metering_connection_name_required"],
