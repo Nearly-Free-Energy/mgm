@@ -212,4 +212,164 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    * runs the watcher with an agent token (ADR-008 decision 7).
    */
   { kind: "watcher", id: "metering.connection" },
+  /*
+   * The tenant's home (#259 D2, #302), on ADR-007's first list with decision
+   * 10's meaning: served only to an agent client signed in as that tenant,
+   * for one of their own units, while the tenant app and the assistant are
+   * both on for the unit's organization (dispatchTenantView in
+   * src/lib/gui/host/server/view.ts), never to a staff member's assistant,
+   * and never by the in-process read interface. What its fields carry
+   * (src/lib/tenant-app/surface/home-model.ts, which CODEOWNERS covers):
+   *
+   * - `unit`, and the title and entity label: the unit label, else the
+   *   tenant's display name, and the entity is the tenant's own id, the
+   *   three things about a tenant decision 6 lets this view carry; both
+   *   come from fn_tenant_home, never a read of `tenants`;
+   * - `microgrid`: the microgrid's name; `today`: the date in its zone;
+   * - `month` and `monthNote`: the unit's own summed kWh so far this month
+   *   and what it leaves out, as the usage views show them;
+   * - `meters`: the unit's primary consumption meters in force today, one
+   *   list under this one key (decided on #302), each labelled by its
+   *   component id and type, never by `devices.name`, which the repository
+   *   does not select for an agent client
+   *   (src/lib/tenant-app/infrastructure/supabase-repository.ts), with its
+   *   role and whether it is also another unit's primary today, never which
+   *   unit.
+   *
+   * No ext and no links. The grants its loader needs under mgm_agent, the
+   * twins of the tenant policies it reads and the RESTRICTIVE policies of
+   * ADR-008 decision 8 are 20261130110000's, and an agent token signed in
+   * as the tenant loads it in
+   * src/app/api/gui/view/__tests__/tenant-home-agent.db.test.ts.
+   */
+  {
+    kind: "view",
+    id: "tenant.home",
+    declares: { keys: ["unit", "microgrid", "today", "month", "monthNote", "meters"], ext: null },
+    links: [],
+    agentClient: true,
+  },
+  /*
+   * The tenant's month of use (#259 D2, #302), on ADR-007's first list with
+   * decision 10's meaning, served as `tenant.home` is: only to an agent
+   * client signed in as that tenant, for one of their own units, while the
+   * tenant app and the assistant are both on for the unit's organization,
+   * never to a staff member's assistant, and never by the in-process read
+   * interface. What it carries (src/lib/tenant-app/surface/usage-model.ts
+   * builds the model and ext, usage-ext.ts holds the ext's schema; CODEOWNERS
+   * covers both):
+   *
+   * - the title (the month, "November 2026") and the subtitle, which starts
+   *   with the unit label, else the tenant's display name, and adds MGM's
+   *   fixed copy for why there are no figures or when kept ones were read;
+   *   the entity is the tenant's own id with that label, the three things
+   *   about a tenant decision 6 lets this view carry, from fn_tenant_home;
+   * - rows of `date`, `usage` and `note`: each day of the month up to today,
+   *   the unit's own summed kWh for it from its primary consumption meters,
+   *   and fixed copy ("So far today", "No meter on this day", and the
+   *   shared-use label, which says a meter is also another unit's primary,
+   *   never which unit); the totals hold the month's sum and what it leaves
+   *   out;
+   * - the ext, `tenant.usage-month@1`: the month, the date today and the
+   *   microgrid's IANA zone, each day's state, kWh, the same printed text
+   *   and notes and a shade tier, the total, whether the figures are
+   *   synthetic or an earlier read and when MGM read them, a problem as a
+   *   closed code with its fixed copy, and same-origin /my/usage hrefs built
+   *   from dates and, for a person with several units, the unit's own id.
+   *
+   * No meter appears in it, by id, component id or name: the usage source
+   * reads the meters' edges and the microgrid's OpenEMS connection on the
+   * server after composeTenantApp's getUser()-backed check
+   * (src/lib/tenant-app/infrastructure/usage-source.ts), and none of it
+   * reaches the model. No links (its navigation is in the ext) and nothing
+   * withheld. Its loader reads under mgm_agent only what 20261130100000 and
+   * 20261130110000 grant for `tenant.home`, whose month so far is the same
+   * read, and an agent token signed in as the tenant loads it in
+   * src/app/api/gui/view/__tests__/tenant-usage-month-agent.db.test.ts.
+   */
+  {
+    kind: "view",
+    id: "tenant.usage-month",
+    declares: {
+      keys: ["date", "usage", "note"],
+      ext: {
+        schema: "tenant.usage-month@1",
+        paths: [
+          "days", "days.date", "days.day", "days.href", "days.kwh", "days.note", "days.state", "days.text", "days.tier",
+          "firstWeekday", "href", "month",
+          "next", "next.href", "next.label", "next.month",
+          "previous", "previous.href", "previous.label", "previous.month",
+          "problem", "problem.kind", "problem.message", "problem.title",
+          "readAt", "readAt.at", "readAt.label",
+          "stale", "synthetic", "timezone", "title", "today",
+          "total", "total.kwh", "total.note", "total.text", "total.withoutData",
+        ],
+      },
+    },
+    links: [],
+    agentClient: true,
+  },
+  /*
+   * The tenant's day of use (#259 D2, #302), on ADR-007's first list with
+   * decision 10's meaning, served as `tenant.home` and `tenant.usage-month`
+   * are: only to an agent client signed in as that tenant, for one of their
+   * own units, while the tenant app and the assistant are both on for the
+   * unit's organization, never to a staff member's assistant, and never by
+   * the in-process read interface. What it carries (usage-model.ts builds
+   * the model and ext, usage-ext.ts holds the ext's schema, both in
+   * src/lib/tenant-app/surface/; CODEOWNERS covers both):
+   *
+   * - the title (the date, "Wednesday 18 November 2026") and the subtitle,
+   *   which starts with the unit label, else the tenant's display name, and
+   *   adds MGM's fixed copy for why there are no figures or when kept ones
+   *   were read; the entity is the tenant's own id with that label, the
+   *   three things about a tenant decision 6 lets this view carry, from
+   *   fn_tenant_home;
+   * - rows of `hour`, `usage` and `note`: each local hour of the day up to
+   *   now, as a clock time in the microgrid's zone, the unit's own summed
+   *   kWh for it from its primary consumption meters, and fixed copy ("So
+   *   far", "Not read yet"); the totals hold the day's sum and what it
+   *   leaves out, with the shared-use label, which says a meter is also
+   *   another unit's primary, never which unit;
+   * - the ext, `tenant.usage-day@1`: the date, the date today and the
+   *   microgrid's IANA zone, how many of the unit's own meters were in
+   *   force on the day (a count, never which), each hour's start, clock
+   *   label, state, kWh and the same printed text and note, the total,
+   *   whether the figures are synthetic or an earlier read and when MGM read
+   *   them, a problem as a closed code with its fixed copy, and same-origin
+   *   /my/usage hrefs built from dates and, for a person with several
+   *   units, the unit's own id.
+   *
+   * No meter appears in it by id, component id or name: the usage source
+   * reads the meters' edges and the microgrid's OpenEMS connection on the
+   * server after composeTenantApp's getUser()-backed check
+   * (src/lib/tenant-app/infrastructure/usage-source.ts), and none of it
+   * reaches the model. No links (its navigation is in the ext) and nothing
+   * withheld. Its loader makes the month's reads for one day, so it reads
+   * under mgm_agent only what 20261130100000 and 20261130110000 grant, and
+   * an agent token signed in as the tenant loads it in
+   * src/app/api/gui/view/__tests__/tenant-usage-day-agent.db.test.ts.
+   */
+  {
+    kind: "view",
+    id: "tenant.usage-day",
+    declares: {
+      keys: ["hour", "usage", "note"],
+      ext: {
+        schema: "tenant.usage-day@1",
+        paths: [
+          "date", "hours", "hours.kwh", "hours.label", "hours.note", "hours.start", "hours.state", "hours.text",
+          "href", "meters", "month", "month.href", "month.label", "month.month",
+          "next", "next.date", "next.href", "next.label",
+          "previous", "previous.date", "previous.href", "previous.label",
+          "problem", "problem.kind", "problem.message", "problem.title",
+          "readAt", "readAt.at", "readAt.label",
+          "stale", "synthetic", "timezone", "title", "today",
+          "total", "total.kwh", "total.note", "total.text", "total.withoutData",
+        ],
+      },
+    },
+    links: [],
+    agentClient: true,
+  },
 ];

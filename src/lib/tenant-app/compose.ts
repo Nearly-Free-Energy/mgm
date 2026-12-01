@@ -22,6 +22,7 @@ import "server-only";
 import type { Context, Plugin } from "cordis";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { TENANT_APP_PLUGIN_NAME, TENANT_APP_PLUGIN_VERSION } from "@/lib/plugins/bundled";
+import { callerOf } from "@/lib/runtime/caller";
 import { checkGate, type GateDecision } from "@/lib/runtime/gate";
 import { SCOPE_TENANT, TENANT } from "@/lib/roles";
 import { authorizeTenant, openOrganizationScope } from "@/lib/runtime/scope";
@@ -208,7 +209,12 @@ export async function composeTenantApp(options: {
       { audience: "tenant" }
     );
     await requestScope.load(TenantAppPlugin, {
-      repository: createSupabaseTenantAppRepository(options.supabase),
+      // An agent client, the person's own assistant, reads its meters by
+      // component id, never by name (decided on #302): its token runs as
+      // mgm_agent, which is not granted devices.name (20261130110000).
+      repository: createSupabaseTenantAppRepository(options.supabase, {
+        meterLabels: callerOf(options.supabase).kind === "agent" ? "component" : "name",
+      }),
       unit: access.unit,
       now: options.now,
     });
