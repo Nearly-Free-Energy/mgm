@@ -269,8 +269,11 @@ function resultSections(result: SiteDayResult, ordinals: ReadonlyMap<string, num
  * which the view already has, and a reader that pins keys is unaffected.
  *
  * With no record, nothing has been read: Continue reads the day. With a
- * record and no result, the state alone cannot say whether the assistant's
- * step is in progress (the step runs inside one request of the person's
+ * record and no result and the assistant plugin off, no assistant step can be
+ * running or can have stopped: the record is left by a start or a continue
+ * that failed after its capture, and the line says only that the readings are
+ * kept. With a record and no result and the assistant on, the state alone
+ * cannot say whether the assistant's step is in progress (the step runs inside one request of the person's
  * session and leaves nothing to show while it runs) or stopped before it
  * wrote one (a limit, a cancelled request, a refusal): both leave the
  * investigation running with its record, and the page says so in one line
@@ -280,6 +283,7 @@ function resultSections(result: SiteDayResult, ordinals: ReadonlyMap<string, num
 export const RUNNING_NOTES = {
   nothingCaptured: "Nothing has been captured yet.",
   noResultYet: "Not written yet. Continue reads the day and stores the standard result, or cancel.",
+  readingsKept: "Not written yet. The day's readings are kept. Continue stores the standard result, or cancel.",
   assistantStepOrStopped:
     "Not written yet. The day's readings are kept. The assistant's step is in progress, or it stopped before writing a result: wait for it, or continue to store the standard result, or cancel.",
 } as const;
@@ -352,7 +356,9 @@ export function buildInvestigationModel({
         ? "None: the investigation ended without a result."
         : evidence.length === 0
           ? RUNNING_NOTES.noResultYet
-          : RUNNING_NOTES.assistantStepOrStopped;
+          : assistant
+            ? RUNNING_NOTES.assistantStepOrStopped
+            : RUNNING_NOTES.readingsKept;
     sections.push({ title: "Result", fields: [{ key: "result_note", label: "Result", value: fmt.text(note) }] });
   }
 

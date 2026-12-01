@@ -214,9 +214,24 @@ describe("the investigation view's model, for investigations the cases do not re
     expect(strictParseModel(VIEW, built).ok).toBe(true);
   });
 
-  it("says of a running investigation that holds a record and no result that the assistant's step is in progress or stopped, with the ways out", () => {
+  it("does not mention the assistant for a running investigation that holds a record when the assistant is off: nothing is in progress then", () => {
     const { evidence } = completed("C01");
     const built = model({ investigation: investigation(), evidence, fmt });
+    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.readingsKept);
+    expect(textOf(field(built, "result_note")?.value)).not.toMatch(/assistant|in progress/i);
+    expect(built.actions).toEqual([
+      { action: "operations.continue-investigation", params: { id: MICROGRID, operationId: OP } },
+      { action: "operations.cancel-investigation", params: { id: MICROGRID, operationId: OP } },
+    ]);
+    // With no record the line is the one that says Continue reads the day, assistant or not.
+    for (const assistant of [false, true]) {
+      expect(textOf(field(model({ investigation: investigation(), evidence: [], fmt, assistant }), "result_note")?.value)).toBe(RUNNING_NOTES.noResultYet);
+    }
+  });
+
+  it("says of a running investigation that holds a record and no result that the assistant's step is in progress or stopped, with the ways out", () => {
+    const { evidence } = completed("C01");
+    const built = model({ investigation: investigation(), evidence, fmt, assistant: true });
     expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.assistantStepOrStopped);
     const note = RUNNING_NOTES.assistantStepOrStopped;
     expect(note).toMatch(/in progress, or it stopped/);
@@ -224,6 +239,7 @@ describe("the investigation view's model, for investigations the cases do not re
     expect(note).toMatch(/cancel/);
     // The one line about the assistant is the one for a stored record: with none, nothing has been read to hand it.
     expect(RUNNING_NOTES.noResultYet).not.toMatch(/assistant/i);
+    expect(RUNNING_NOTES.readingsKept).not.toMatch(/assistant/i);
     expect(RUNNING_NOTES.nothingCaptured).not.toMatch(/assistant/i);
     // It is the value of a key the view already had, so no key and no ext path is added.
     expect(INVESTIGATION_KEYS).toContain("result_note");
@@ -586,7 +602,7 @@ describe("the investigation view's ext, from the captured cases", () => {
   it("shows the evidence of a running investigation that has no result yet", () => {
     const { evidence } = completed("C01");
     const built = model({ investigation: investigation({ status: "running" }), evidence, fmt });
-    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.assistantStepOrStopped);
+    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.readingsKept);
     const data = extOf(built);
     expect(data.records).toHaveLength(1);
     expect(data.records[0]).toMatchObject({ state: "stored", outcome: "read" });

@@ -283,6 +283,13 @@ describe("maxDuration", () => {
     expect(maxDuration).toBe(300);
   });
 
+  it("is checked against the installation's function limit before a release, as docs/releasing.md says", () => {
+    const releasing = readFileSync(path.resolve(__dirname, "../../../../../../../../../docs/releasing.md"), "utf8");
+    expect(releasing).toMatch(/assist route/);
+    expect(releasing).toMatch(/maxDuration/);
+    expect(releasing).toMatch(/Fluid compute/);
+  });
+
   it("is set on none of the plugin's other routes: a start, a continue and a cancel are short and keep the platform's default", () => {
     const root = path.resolve(__dirname, "../../../../../../../..", "app/api/microgrids/[id]/investigations");
     const routes = (dir: string): string[] =>

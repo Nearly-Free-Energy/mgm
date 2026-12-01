@@ -15,9 +15,12 @@ import { parseJsonBody } from "@/lib/validation/parse-body";
 /**
  * The longest the host lets this one request run, in seconds: the loop's
  * own limit is 120 s (ADR-009 decision 6) and the host's function limit is
- * 300 s (unverified here: re-read it where the installation is deployed, and
- * if it is lower, lower this and the run record's stale margin, which is the
- * 300 s limit plus a margin, migration 20261130120000 item 6a). It is set on
+ * taken to be 300 s, which is NOT VERIFIED: on Vercel Hobby it holds only
+ * with Fluid compute on (60 s without), and the project's settings cannot be
+ * read from here. The release check is in docs/releasing.md, "Deploying an
+ * asset": if the limit where the installation runs is lower, lower this, the
+ * loop's limit and the run record's stale margin, which is the 300 s limit
+ * plus a margin (migration 20261130120000 item 6a), together. It is set on
  * this route and no other of the plugin's: a start, a continue and a cancel are
  * short, and assist/__tests__/route.test.ts pins that.
  */
