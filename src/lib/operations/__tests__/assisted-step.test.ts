@@ -417,13 +417,13 @@ describe("what the installation registers", () => {
     expect(REGISTERED_HARNESS_KINDS).toEqual(["scripted"]);
   });
 
-  it("stops a run at its first tool call, leaving the operation running, since no view is listed and nothing can be read", async () => {
+  it("stops a run at its first tool call, leaving the operation running, since the registered reads refuse everything", async () => {
     const { capability, calls } = fake();
     const answer = await runAssistedStep(
       { operations: capability, harness: registeredHarness({ operations: capability }), budgets: REGISTERED_BUDGETS, gate: allow },
       OP
     );
-    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "tool_refused", investigation: { status: "running" } } });
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "read_refused", investigation: { status: "running" } } });
     expect(calls).not.toContain("result");
   });
 

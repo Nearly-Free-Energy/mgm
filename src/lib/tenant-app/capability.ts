@@ -201,7 +201,9 @@ export class TenantAppCapability implements TenantAppCapabilityContract {
         meters: [...meters].sort(
           (a, b) =>
             ROLE_ORDER[a.role] - ROLE_ORDER[b.role] ||
-            a.name.localeCompare(b.name) ||
+            // By whichever label the repository read: the name, or for an
+            // agent client the component id.
+            (a.name ?? a.componentId ?? "").localeCompare(b.name ?? b.componentId ?? "") ||
             a.deviceId.localeCompare(b.deviceId)
         ),
       },

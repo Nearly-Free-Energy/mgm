@@ -105,7 +105,8 @@ const HOST_PAGES = "src/app/";
 /**
  * The files that may import readForAssistant (rule 13): agent-read.ts, which
  * serves an agent client after asking the assistant plugin's gate for the
- * organization it passes as the read's `org` (ADR-007 decision 5), and later
+ * organization it passes as the read's `org`, or for the organization of the
+ * unit it passes as `unit` (ADR-007 decision 5), and later
  * A3's harness adapter. A file added here takes on that precondition, stated
  * in src/lib/gui/host/server/assistant-read.ts.
  */

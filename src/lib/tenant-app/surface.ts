@@ -16,15 +16,22 @@ import "server-only";
  * pages. If a page stops being released, its entry leaves the manifest and
  * middleware answers it with 404.
  *
- * Not readable by an assistant, and never will be: a tenant view carries the
- * tenant's own name and unit, which #133's data boundary keeps from any
- * model. contribution-schema.ts refuses `agent` on any tenant view.
+ * A tenant view carries the tenant's own name and unit label, so it is read
+ * by an assistant only with one meaning (RFC #259 § 5, ADR-007 decisions 6
+ * and 10): marked `agent: "read"` and listed on src/lib/gui/assistant-reads.ts,
+ * it is served to an agent client signed in as that tenant, for their own
+ * unit, while the tenant app and the assistant are both on for the unit's
+ * organization, and never to a staff member's assistant
+ * (dispatchTenantView in src/lib/gui/host/server/view.ts). All three,
+ * `tenant.home`, `tenant.usage-month` and `tenant.usage-day`, carry the
+ * mark, each with its entry; a tenant view added later is unmarked until
+ * its own entry is reviewed.
  */
 import type { Contribution } from "@/lib/gui/surface";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { TENANT_HOME_EXAMPLES } from "./surface/examples";
 import { loadTenantHome } from "./surface/home";
-import { TENANT_HOME_KEYS, TENANT_METER_PREFIX } from "./surface/home-model";
+import { TENANT_HOME_KEYS } from "./surface/home-model";
 import { loadTenantUsageDay, loadTenantUsageMonth } from "./surface/usage";
 import { TenantUsageDayExt, TenantUsageMonthExt } from "./surface/usage-ext";
 import { TENANT_USAGE_DAY_EXAMPLES, TENANT_USAGE_MONTH_EXAMPLES } from "./surface/usage-examples";
@@ -75,9 +82,14 @@ export const TENANT_APP_SURFACE: Contribution = {
       // use so far from the microgrid's metering source (OpenEMS), cached
       // and limited with the month view's read.
       cost: "vendor",
-      declares: { keys: TENANT_HOME_KEYS, prefixes: [TENANT_METER_PREFIX] },
+      declares: { keys: TENANT_HOME_KEYS },
       examples: TENANT_HOME_EXAMPLES,
       load: loadTenantHome,
+      // Read by an agent client signed in as this tenant, for their own unit
+      // only, while the tenant app and the assistant are both on for the
+      // unit's organization (ADR-007 decision 10; its entry on
+      // src/lib/gui/assistant-reads.ts).
+      agent: "read",
     },
     {
       id: "tenant.usage-month",
@@ -94,6 +106,11 @@ export const TENANT_APP_SURFACE: Contribution = {
       ext: { schema: TENANT_USAGE_MONTH_EXT_SCHEMA, zod: TenantUsageMonthExt },
       examples: TENANT_USAGE_MONTH_EXAMPLES,
       load: loadTenantUsageMonth,
+      // Read by an agent client signed in as this tenant, for their own unit
+      // only, while the tenant app and the assistant are both on for the
+      // unit's organization (ADR-007 decision 10; its entry on
+      // src/lib/gui/assistant-reads.ts).
+      agent: "read",
     },
     {
       id: "tenant.usage-day",
@@ -107,6 +124,11 @@ export const TENANT_APP_SURFACE: Contribution = {
       ext: { schema: TENANT_USAGE_DAY_EXT_SCHEMA, zod: TenantUsageDayExt },
       examples: TENANT_USAGE_DAY_EXAMPLES,
       load: loadTenantUsageDay,
+      // Read by an agent client signed in as this tenant, for their own unit
+      // only, while the tenant app and the assistant are both on for the
+      // unit's organization (ADR-007 decision 10; its entry on
+      // src/lib/gui/assistant-reads.ts).
+      agent: "read",
     },
   ],
 };

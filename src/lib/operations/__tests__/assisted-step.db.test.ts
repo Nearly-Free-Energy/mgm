@@ -446,10 +446,10 @@ desc("repeated and overlapping steps", () => {
 });
 
 desc("the installation's registered double", () => {
-  it("reaches no model and cannot read anything: a step stops at its first tool call and leaves the operation running", async () => {
+  it("reaches no model and cannot read anything: a step stops at its first read, which is refused, and leaves the operation running", async () => {
     const operationId = await startCase("C01");
     const answer = await composeAssistedStep({ supabase: manager.client, organizationId: ORG, operationId });
-    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "tool_refused", investigation: { status: "running" } } });
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "read_refused", investigation: { status: "running" } } });
     expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
   }, 120_000);
 });

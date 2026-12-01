@@ -3,21 +3,23 @@
  * decision 4): the scripted double and nothing else. No model provider, no
  * credential and no network call exists in MGM yet (A3-11 and A3-12 add
  * them), so the harness this returns cannot reach a model. It is the
- * double over the production tool list, which is empty until the
- * investigation view is listed for assistants (A3-5), so a run of it stops at
- * its first tool call (`tool_refused`) and leaves the operation running. The
- * reads it is given refuse everything.
+ * double over the production tool list (one read of the investigation view,
+ * A3-5), with the real read list naming the views it may read. The reads it
+ * is given refuse everything, since nothing yet reads for it (A3-6's reader
+ * is wired by A3-8), so a run of it stops at its first tool call
+ * (`read_refused`) and leaves the operation running.
  *
  * `REGISTERED_HARNESS_KINDS` is what the registration test pins: a second
  * entry is a new implementation reaching production, which belongs to the
  * pull request that adds the provider, with its own review.
  *
- * Pure: no clock, no network, no server-only import.
+ * Pure: no clock, no network. It reads the assistant read list, a constant.
  */
 import { assertBudgets, type Budgets } from "@/lib/assistant/harness/budgets";
+import { ASSISTANT_READS } from "@/lib/gui/assistant-reads";
 import type { Harness, ReadPort } from "@/lib/assistant/harness/ports";
 import { PRODUCTION_TOOLS } from "@/lib/assistant/harness/production";
-import { ToolRegistry } from "@/lib/assistant/harness/registry";
+import { ToolRegistry, readableViewIds } from "@/lib/assistant/harness/registry";
 import { createHarness } from "@/lib/assistant/harness/runner";
 import { echoModel } from "@/lib/assistant/harness/scripted";
 import type { OperationsCapabilityContract } from "./repository";
@@ -35,12 +37,12 @@ export const REGISTERED_DOUBLE_CALLS = ["read_investigation", "investigate_store
 export type HarnessContext = { operations: OperationsCapabilityContract };
 export type HarnessFactory = (context: HarnessContext) => Harness;
 
-/** A port that answers every read with a refusal: nothing is listed for the installation's double to read. */
+/** A port that answers every read with a refusal: nothing reads for the installation's double yet (A3-8 wires A3-6's reader). */
 const refusingReads: ReadPort = { read: async () => ({ ok: false, code: "not_listed" }) };
 
 export const registeredHarness: HarnessFactory = () =>
   createHarness({
-    registry: ToolRegistry.define(PRODUCTION_TOOLS, new Set()),
+    registry: ToolRegistry.define(PRODUCTION_TOOLS, readableViewIds(ASSISTANT_READS)),
     reads: refusingReads,
     model: echoModel({ calls: REGISTERED_DOUBLE_CALLS, from: "investigate_stored" }),
   });

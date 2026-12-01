@@ -213,8 +213,10 @@ the investigation is refused) and `operations.cancel-investigation`
 (`src/lib/operations/start.ts`): create, capture through metering's
 `captureSiteDay`, the investigator, the result, each through the capability,
 and records a failure as the evidence document says; `continueInvestigation`
-runs the steps after the creation from what the database holds. Neither view is marked
-`agent: "read"`; A3 lists the investigation view (ADR-007 decision 9). Their
+runs the steps after the creation from what the database holds. The investigation
+view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
+ADR-007 decision 9), for the operator's own session only (no `agentClient`);
+the list view is neither. Their
 pages and routes are released (`released-routes.ts`) because an action's route
 must be, and the plugin is off for every organization until a manager turns it
 on.
@@ -451,10 +453,15 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   watcher. The assistant plugin (`assistant`, RFC #259 D1) is non-core and
   off until an organization's manager turns it on, so the step is refused
   with `409 assistant_disabled` there. The switch holds at MGM's routes and
-  the bridge, not at the database: an agent token reads through the
-  database API what `mgm_agent` is granted, whatever the switch says. An
-  installation that wants no assistant at all removes the agent client from
-  `mgm_clients`.
+  the bridge, and the database holds it for every row that belongs to a
+  place: an agent token reads through the database API no community,
+  microgrid, edge, device, unit or meter assignment of an organization
+  where the assistant is off, and `fn_tenant_home` and
+  `fn_tenant_shared_meter_days` answer it nothing there (`RESTRICTIVE`
+  policies `TO mgm_agent`, `20261129100000`, `20261130100000` and
+  `20261130110000`). What it still reads there is the person's own role
+  rows, the organization's id and name and the plugin gate's answers. An installation that wants no
+  assistant at all removes the agent client from `mgm_clients`.
 - The catalog gives it an organization's catalog only. It must name the
   organization with `org` (`400` without it, so its first organization is
   never chosen for it), and any `entity=` is refused, so no tenant, bill, payment, tenant access or person (`org.user`)
@@ -468,12 +475,32 @@ agent client gets less (`src/lib/gui/host/server/agent.ts`):
   each entry's withheld fields and links applied, and a model with a
   tenant, billing-period or payment reference refused. `dispatchView`
   refuses an agent client any view asked for outside that interface.
+- A tenant view (RFC #259 § 5, ADR-007 decision 10) goes only to an agent
+  client signed in as that tenant, about one of the person's own units. It
+  takes no `org`: the unit is the one the href names with `unit=`, or the
+  person's only unit, chosen among their tenant rows, and read with
+  `fn_tenant_home`, whose organization is the only one asked about
+  (`unitAssistantGate`). The read interface reads it with `unit`, and
+  `dispatchTenantView` asks the assistant's gate and then the tenant app's
+  about that organization before the loader runs (`tenantAgentGate`), so
+  it is refused while either is off. That refusal is `404 gui_not_found`,
+  never the gates' `409`: `fn_tenant_home` answers an agent token no row
+  for a unit whose organization has either plugin off, so the unit is not
+  found before a gate is asked, as the agent listing leaves it out, and a
+  gate's `409`, which comes only from a plugin turned off between the two
+  reads, is answered the same way (`unitPluginOff` in `view.ts`); a gate's
+  `503` is passed on. A staff member's assistant, holding no
+  tenant row for the unit, reaches no tenant view. In such a view the model
+  may name that tenant as its entity, and nothing else about any tenant.
 - The agent listing, `GET /api/gui/agent/places` (`agent-places.ts`, only
   for agent clients, `403 gui_agent_only` for anyone else), lists the
   person's organizations where the assistant plugin is on. Each comes with
   its communities, microgrids and edges by id and name, and the views (id
   and path pattern) and watchers it may read there. An organization where
-  the assistant is off is left out. It carries no email, no user id and no
+  the assistant is off is left out. It also lists the person's own units,
+  by tenant id alone, where the tenant app and the assistant are both on
+  for the unit's organization, each with the tenant views it may read. It
+  carries no email, no user id, no unit label or tenant name and no
   signal.
 - `prepareAction` refuses it, whatever route calls it.
 
@@ -486,13 +513,41 @@ microgrids and edges in the organizations where the assistant plugin is
 on, which the agent listing reads: a RESTRICTIVE policy `TO mgm_agent` on
 each of the three tables asks the plugin for the row's organization, so a
 direct database read with the token finds no place where it is off. Other
-columns of those tables stay closed. A view's loader or a watcher reads under the role only
+columns of those tables stay closed. Since `20261130100000` it also runs
+`fn_tenant_home`, with which the agent listing reads a tenant's own units,
+and which answers the role only for a unit whose organization has the
+assistant and the tenant app both on, so a direct database call with the
+token finds no unit where either is off. Since `20261130110000`, for
+`tenant.home`, it also reads the tenant's own meter assignments and the
+devices' ids, edges, types and component ids, under twins of the tenant
+policies and `RESTRICTIVE` policies on `tenants` and `tenant_devices` that
+leave a staff member's assistant no tenant row and no link but those of a
+unit the person rents, and none of a unit whose organization has the
+assistant or the tenant app off, and a `RESTRICTIVE` policy on `devices`
+(through `agent_can_read_device`) that leaves it no device but those of
+the person's own units, and none of those where the assistant or the
+tenant app is off, and runs `fn_tenant_shared_meter_days`, which refuses
+it a unit whose organization has the assistant off; no device name
+and no device config. The staff policy on `devices` names no role, so
+`agent_can_read_device` has no staff branch: a staff member's assistant
+reads no `devices` row, and one who also rents a unit reads only that
+unit's meters. A tenant-only person's assistant reads no
+`tenants` row; one who is also staff of the unit's organization reads that
+unit's `id` and `microgrid_id` only. A view's loader or a watcher reads under the role only
 what is granted, so an entry on `ASSISTANT_READS` sets `agentClient` only in
 the pull request that makes that true, with its grants and an agent-token
-test (ADR-008 decisions 7 and 8). No entry sets it yet: site-day and the
-connection watcher read columns the role is not granted.
+test (ADR-008 decisions 7 and 8). Only the three tenant views' entries,
+`tenant.home`'s, `tenant.usage-month`'s and `tenant.usage-day`'s, set it.
+The home's loader labels an agent client's meters by component id and type
+and never selects a device's name (`tenant-home-agent.db.test.ts` loads it
+with an agent token). The month's loader makes the same reads as the home's
+month so far, and the day's makes the month's for one day, so neither needs
+a grant of its own, and no meter appears in their models or exts
+(`tenant-usage-month-agent.db.test.ts`, `tenant-usage-day-agent.db.test.ts`).
+Site-day and the connection watcher read columns the role is not granted.
 `bearer-session.db.test.ts` sends a real agent token to the catalog, the
-view route and the agent listing.
+view route (`tenant.home` included) and the agent listing, which lists the
+three tenant views for the unit.
 
 A view whose `cost` is `vendor` calls an outside system on every load, so
 the host counts a client's loads of one again, per person and client, at a
@@ -921,15 +976,19 @@ and `scope: "tenant"` a view about one unit the caller rents (RFC mgm#197 §
 4). A tenant view's path has no segments; the host picks the unit from the
 caller's own tenant rows (`?unit=<tenants.id>`, or their only unit,
 `chooseTenantUnit` in `src/lib/gui/host/shared/tenant-units.ts`), reads
-nothing of an organization, asks no gate, offers no action and never embeds
-it in another view. Its loader gets a `TenantRequest` and authorizes the unit
+nothing of an organization, offers no action and never embeds it in another
+view. For a person's own session it asks no gate; for an agent client it
+asks the assistant's and the tenant app's about the unit's organization
+(see "Who is calling"). Its loader gets a `TenantRequest` and authorizes the unit
 itself through `composeTenantApp`, which also refuses while the tenant app is
 off for the unit's organization. Nav entries carry an audience, `staff` by
 default, `super-admin` or `tenant`; a tenant entry names a tenant view, and
 any entry that leads to a tenant view is a tenant entry. A tenant view is
-never attached to another view and never read by an assistant (#133's data
-boundary). `contribution-schema.ts` refuses a contribution that breaks any of
-these, and `credential-canary.db.test.ts` dispatches each tenant view as a
+never attached to another view. It is read by an assistant only with one
+meaning (RFC #259 § 5, ADR-007 decision 10): marked and listed, it is served
+to an agent client signed in as that tenant, for their own unit, and never
+to a staff member's assistant. `contribution-schema.ts` refuses a
+contribution that breaks any of these, and `credential-canary.db.test.ts` dispatches each tenant view as a
 tenant of every seeded unit.
 
 Tenant entries are shown by the plugin state of the caller's own units'
@@ -1036,9 +1095,9 @@ a view or watcher another way, revisit this.
   `ASSISTANT_READING` refuses; any `/api` path; a page path with a fragment,
   one no view or catalog page serves, or one with a segment of a refused
   kind; a page path whose view or catalog page belongs to a plugin whose
-  reading is refused (billing, payments, Pesapal, the tenant app,
-  operations), or whose view is a tenant view, bare or with any search
-  parameter, declared or not; a search parameter other than `org` and the
+  reading is refused (billing, payments, Pesapal), or whose
+  view is a tenant view or whose page is the tenant app's, bare or with any
+  search parameter, declared or not; a search parameter other than `org` and the
   view's declared `query` names on any other page path (a catalog page no
   view serves takes none); an outside link; a share or a download. An
   answer over 200 000 characters of JSON is refused. The host's own refusals pass
