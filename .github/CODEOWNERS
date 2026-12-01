@@ -117,6 +117,16 @@
 # reviewed addition, since a tool is what puts a view's answer in front of a
 # model and its parameter mapping decides which path it reads.
 /src/lib/assistant/harness/production.ts @tushabe @arindahills @dismasfriday
+# The installation's model credential and the registry its providers register
+# into (ADR-009 decision 5): where the key is read, who may reveal it and which
+# files may do so (model-provider-boundary.test.ts lists them), and the
+# providers' adapters. A new adapter, or a change to what one sends, decides
+# where the key goes, so each is a reviewed change.
+/src/lib/config/model-provider.ts       @tushabe @arindahills @dismasfriday
+/src/lib/assistant/model/               @tushabe @arindahills @dismasfriday
+/src/lib/assistant-models/              @tushabe @arindahills @dismasfriday
+# The start-up checks of the deployment's settings, including the key's.
+/src/instrumentation.ts                 @tushabe @arindahills @dismasfriday
 # The tenant's home (#302): its surface, loader and model, and the
 # repository that decides which device column labels a meter for an agent
 # client (its component id, never its name).
