@@ -2,8 +2,9 @@
  * The tenant app's GUI contribution (RFC mgm#197 § 3–5): `tenant.home`, a
  * tenant view of the caller's own unit at /my, and `tenant.usage-month` and
  * `tenant.usage-day`, its use at /my/usage and /my/usage/day, with nav
- * entries for the tenant audience, accepted by the registry, never readable
- * by an assistant, with examples a GUI can be tested against; and the home's
+ * entries for the tenant audience, accepted by the registry, read by an
+ * assistant only as the tenant's own agent client (all three are marked and
+ * listed, #302), with examples a GUI can be tested against; and the home's
  * loader, which reads through composeTenantApp and always disposes it. The
  * usage views' models and loaders have tests of their own
  * (usage-model.test.ts, usage-loader.test.ts), as does tenant.connected-apps
@@ -29,7 +30,7 @@ import { TENANT_CONNECTED_APPS_EXAMPLES } from "../surface/connected-apps-exampl
 import { TENANT_CONNECTED_APPS_KEYS } from "../surface/connected-apps-model";
 import { TENANT_HOME_EXAMPLES, TENANT_HOME_LOADED_EXAMPLES } from "../surface/examples";
 import { loadTenantHome, TENANT_HOME_REFUSALS, tenantHomeRefusal } from "../surface/home";
-import { buildTenantHomeModel, TENANT_HOME_KEYS, TENANT_METER_PREFIX } from "../surface/home-model";
+import { buildTenantHomeModel, meterLabel, TENANT_HOME_KEYS } from "../surface/home-model";
 import { loadTenantUsageDay, loadTenantUsageMonth } from "../surface/usage";
 import { TenantUsageDayExt, TenantUsageMonthExt } from "../surface/usage-ext";
 import {
@@ -102,11 +103,15 @@ describe("TENANT_APP_SURFACE", () => {
       params: {},
       // The month's use so far reads the metering source (RFC mgm#197 § 3).
       cost: "vendor",
-      declares: { keys: TENANT_HOME_KEYS, prefixes: [TENANT_METER_PREFIX] },
+      declares: { keys: TENANT_HOME_KEYS },
       load: loadTenantHome,
+      // Read by the tenant's own agent client (ADR-007 decision 10), so its
+      // keys are fixed: no prefix (decided on #302).
+      agent: "read",
     });
-    // Never attached, never polled, never readable by an assistant, no query.
-    for (const key of ["attach", "live", "agent", "query", "ext", "entity"]) expect(view).not.toHaveProperty(key);
+    expect(view.declares).not.toHaveProperty("prefixes");
+    // Never attached, never polled, no query.
+    for (const key of ["attach", "live", "query", "ext", "entity"]) expect(view).not.toHaveProperty(key);
   });
 
   it.each([
@@ -124,8 +129,11 @@ describe("TENANT_APP_SURFACE", () => {
       ext: { schema, zod },
       load,
     });
-    // Never attached, never polled, never readable by an assistant, no entity segment.
-    for (const key of ["attach", "live", "agent", "entity"]) expect(viewById(id)).not.toHaveProperty(key);
+    // Never attached, never polled, no entity segment, and no key prefix.
+    for (const key of ["attach", "live", "entity"]) expect(viewById(id)).not.toHaveProperty(key);
+    expect(viewById(id).declares).not.toHaveProperty("prefixes");
+    // Read by the tenant's own agent client (ADR-007 decision 10, #302).
+    expect(viewById(id)).toHaveProperty("agent", "read");
   });
 
   it("contributes tenant.connected-apps as a tenant collection at /my/apps, read from the database", () => {
@@ -197,7 +205,7 @@ describe("the tenant.home model and examples", () => {
           },
           {
             title: "Meters",
-            fields: [{ key: `meter.${HOME.meters[0].deviceId}`, label: "House meter", value: { t: "text", text: "Primary meter" } }],
+            fields: [{ key: "meters", label: "Meters", value: { t: "text", text: "House meter · Primary meter" } }],
           },
         ],
       },
@@ -216,7 +224,10 @@ describe("the tenant.home model and examples", () => {
   });
 
   it("are a unit with two meters and one with none, which pass the view's strict parse as the loader returns them", () => {
-    expect(TENANT_HOME_LOADED_EXAMPLES.map((m) => m.body.sections[1].fields.length)).toEqual([2, 1]);
+    expect(TENANT_HOME_LOADED_EXAMPLES.map((m) => m.body.sections[1].fields)).toEqual([
+      [{ key: "meters", label: "Meters", value: { t: "text", text: "House meter · Primary meter; Shop meter · Secondary meter" } }],
+      [{ key: "meters", label: "Meters", value: { t: "text", text: "No meter is assigned to this unit today" } }],
+    ]);
     for (const model of TENANT_HOME_LOADED_EXAMPLES) expect(strictParseModel(view, model)).toMatchObject({ ok: true });
     for (const model of TENANT_HOME_EXAMPLES) {
       expect(model).toMatchObject({ type: "view", view: "tenant.home", kind: "record", org: null, trail: [], attached: [], actions: [] });
@@ -233,8 +244,8 @@ describe("the tenant.home model and examples", () => {
   });
 });
 
-describe("the home's meters (D12)", () => {
-  it("labels a meter that is also another unit's primary today", () => {
+describe("the home's meters", () => {
+  it("labels a meter that is also another unit's primary today (D12)", () => {
     const [first] = HOME.meters;
     const plain = buildTenantHomeModel({ ...HOME, meters: [first] }, fmt, null);
     const shared = buildTenantHomeModel({ ...HOME, meters: [{ ...first, shared: true }] }, fmt, null);
@@ -243,6 +254,39 @@ describe("the home's meters (D12)", () => {
       t: "text",
       text: `${field(plain).value.text} · Shared with another unit, not only yours`,
     });
+  });
+
+  it("lists every meter under the one key `meters`, whatever their number (decided on #302)", () => {
+    const [first] = HOME.meters;
+    const second = { ...first, deviceId: "550e8400-e29b-41d4-a716-4466554400d2", name: "Shop meter", shared: true as const };
+    const model = buildTenantHomeModel({ ...HOME, meters: [first, second] }, fmt, null);
+    expect(model.body.sections[1].fields).toEqual([
+      {
+        key: "meters",
+        label: "Meters",
+        value: { t: "text", text: "House meter · Primary meter; Shop meter · Primary meter · Shared with another unit, not only yours" },
+      },
+    ]);
+    const keys = model.body.sections.flatMap((section) => section.fields.map((f) => f.key));
+    for (const key of keys) expect(TENANT_HOME_KEYS).toContain(key);
+  });
+
+  it("labels an agent client's meter by component id and type, as the repository reads it with no name", () => {
+    const [first] = HOME.meters;
+    const unnamed = { ...first };
+    delete unnamed.name;
+    const byComponent = { ...unnamed, componentId: "meter1" };
+    expect(meterLabel(byComponent)).toBe("meter1 (Consumption meter)");
+    expect(meterLabel({ ...unnamed, componentId: null })).toBe("Consumption meter");
+    expect(meterLabel({ ...unnamed, componentId: "  " })).toBe("Consumption meter");
+    const model = buildTenantHomeModel({ ...HOME, meters: [byComponent] }, fmt, null);
+    expect(model.body.sections[1].fields[0].value).toEqual({ t: "text", text: "meter1 (Consumption meter) · Primary meter" });
+    expect(JSON.stringify(model)).not.toContain("House meter");
+  });
+
+  it("labels a person's own meter by its name, or by its type when the name is blank", () => {
+    expect(meterLabel(HOME.meters[0])).toBe("House meter");
+    expect(meterLabel({ ...HOME.meters[0], name: " " })).toBe("Consumption meter");
   });
 });
 

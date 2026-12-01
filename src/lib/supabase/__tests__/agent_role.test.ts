@@ -19,11 +19,18 @@
  *    write, of every table and column not granted and of every definer
  *    function not listed.
  * 3. As an agent token signed in as a tenant (RFC #259 § 5, #302;
- *    20261130100000): its own unit through fn_tenant_home, which the agent
- *    listing reads, only while the assistant and the tenant app are both on
- *    for the unit's organization, nothing of another unit, and no row of
- *    tenants, tenant_devices or devices. A staff member's agent token gets
- *    no row from fn_tenant_home (section 2).
+ *    20261130100000 and 20261130110000): its own unit through
+ *    fn_tenant_home, which the agent listing reads, only while the assistant
+ *    and the tenant app are both on for the unit's organization; the reads
+ *    tenant.home's loader makes, for the tenant's own unit, by column and
+ *    never a device's name; nothing of another unit; and, for a tenant-only
+ *    person, no tenants row, its own included. A staff member's agent token
+ *    gets no row from fn_tenant_home (section 2), and no tenant row, no
+ *    tenant_devices row and no devices row but those of a unit the person
+ *    also rents, read by the granted columns only: no device it reaches as
+ *    staff, a super admin's included. The reads of a unit return nothing
+ *    while the assistant or the tenant app is off for its organization
+ *    (20261130110000 §§ 4 and 5).
  *
  * The hook that gives an agent client's token this role is tested in
  * auth_access_token_hook_clients.test.ts, end to end included.
@@ -66,12 +73,20 @@ const TABLE_GRANTS = [{ relation: "public.user_roles", privilege: "SELECT" }];
  * 20261129100000) reads the ids and names of the communities, microgrids
  * and edges, with the column linking each to its parent; a microgrid's
  * address, coordinates and connection settings and an edge's OpenEMS id stay
- * out.
+ * out. tenant.home's loader (20261130110000) reads a tenant's own meter
+ * assignments and the devices' ids, edges, types and component ids, never
+ * devices.name or devices.config; tenants is granted only the two columns
+ * the staff policy on tenant_devices reads as the caller, never a tenant's
+ * name, unit label, phone or notes (ADR-008 decision 7).
  */
 const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] = [
   { relation: "public.communities", column: "id", privilege: "SELECT" },
   { relation: "public.communities", column: "name", privilege: "SELECT" },
   { relation: "public.communities", column: "org_id", privilege: "SELECT" },
+  { relation: "public.devices", column: "device_type", privilege: "SELECT" },
+  { relation: "public.devices", column: "edge_id", privilege: "SELECT" },
+  { relation: "public.devices", column: "id", privilege: "SELECT" },
+  { relation: "public.devices", column: "openems_component_id", privilege: "SELECT" },
   { relation: "public.edges", column: "id", privilege: "SELECT" },
   { relation: "public.edges", column: "microgrid_id", privilege: "SELECT" },
   { relation: "public.edges", column: "name", privilege: "SELECT" },
@@ -80,6 +95,13 @@ const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] =
   { relation: "public.microgrids", column: "name", privilege: "SELECT" },
   { relation: "public.organizations", column: "id", privilege: "SELECT" },
   { relation: "public.organizations", column: "name", privilege: "SELECT" },
+  { relation: "public.tenant_devices", column: "device_id", privilege: "SELECT" },
+  { relation: "public.tenant_devices", column: "effective_from", privilege: "SELECT" },
+  { relation: "public.tenant_devices", column: "effective_to", privilege: "SELECT" },
+  { relation: "public.tenant_devices", column: "role", privilege: "SELECT" },
+  { relation: "public.tenant_devices", column: "tenant_id", privilege: "SELECT" },
+  { relation: "public.tenants", column: "id", privilege: "SELECT" },
+  { relation: "public.tenants", column: "microgrid_id", privilege: "SELECT" },
 ];
 
 /**
@@ -92,14 +114,25 @@ const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] =
  * composers. fn_tenant_home: the host's units, which the agent listing
  * reads for a tenant's own assistant (20261130100000), answered to this
  * role only where the assistant and the tenant app are both on.
+ * user_can_access_tenant and user_is_tenant_of_device: the tenant policies'
+ * twins and the RESTRICTIVE policies on tenants and tenant_devices, which
+ * also call fn_tenant_home for the unit's organization.
+ * fn_tenant_shared_meter_days: tenant.home's month so far (20261130110000),
+ * answered to this role only where the assistant is on (its § 6).
+ * agent_can_read_device: the RESTRICTIVE policy on devices (20261130110000),
+ * granted to this role alone.
  */
 const DEFINER_FUNCTIONS = [
+  "public.agent_can_read_device(uuid)",
   "public.fn_tenant_home(uuid)",
+  "public.fn_tenant_shared_meter_days(uuid, date, date)",
   "public.is_super_admin()",
   "public.mgm_plugin_enabled_for_org(uuid, text)",
   "public.user_can_access_community(uuid)",
   "public.user_can_access_microgrid(uuid)",
   "public.user_can_access_org(uuid)",
+  "public.user_can_access_tenant(uuid)",
+  "public.user_is_tenant_of_device(uuid)",
 ];
 
 /**
@@ -110,7 +143,13 @@ const DEFINER_FUNCTIONS = [
  * microgrids and edges (20261129100000), so an agent token reads a place
  * only in an organization where the assistant plugin is on (ADR-007
  * decision 5), through a microgrid's community and an edge's microgrid and
- * community. A table granted later gets a RESTRICTIVE policy only where
+ * community. On tenants and tenant_devices, a RESTRICTIVE read policy each
+ * limits the role to the person's own units in organizations where the
+ * assistant and the tenant app are both on (ADR-008 decision 8), on devices
+ * a RESTRICTIVE read policy limits it to the devices of those units, with
+ * no staff branch, and on tenant_devices and devices a twin of the tenant policy
+ * tenant.home reads (20261130110000); tenants has no twin, so no agent token reads its own
+ * tenant row (decided on #302). A table granted later gets a RESTRICTIVE policy only where
  * CLAUDE.md asks for one (tenants and tenant_devices, checked through
  * RESTRICTED_ON_FIRST_GRANT, and the assistant's switch on place tables);
  * otherwise it gets twins TO mgm_agent of its TO authenticated policies. If
@@ -123,6 +162,22 @@ const POLICIES = [
     permissive: "RESTRICTIVE",
     cmd: "SELECT",
     qual: "mgm_plugin_enabled_for_org(org_id, 'assistant'::text)",
+    with_check: null,
+  },
+  {
+    table: "devices",
+    name: "Agent tokens read only the caller's own units' devices",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: "agent_can_read_device(id)",
+    with_check: null,
+  },
+  {
+    table: "devices",
+    name: "Agent tokens read their tenant's own devices",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_is_tenant_of_device(id)",
     with_check: null,
   },
   {
@@ -157,6 +212,38 @@ const POLICIES = [
     cmd: "ALL",
     qual: "user_can_access_org(id)",
     with_check: "user_can_access_org(id)",
+  },
+  {
+    table: "tenant_devices",
+    name: "Agent tokens read only the caller's own meter assignments",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: [
+      "(user_can_access_tenant(tenant_id) AND (EXISTS ( SELECT 1",
+      "   FROM fn_tenant_home(tenant_devices.tenant_id) h(tenant_id, display_name, unit_label, microgrid_id, microgrid_name, timezone, currency, organization_id)",
+      "  WHERE (mgm_plugin_enabled_for_org(h.organization_id, 'assistant'::text) AND mgm_plugin_enabled_for_org(h.organization_id, 'tenant-app'::text)))))",
+    ].join("\n"),
+    with_check: null,
+  },
+  {
+    table: "tenant_devices",
+    name: "Agent tokens read their tenant's own meter assignments",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_can_access_tenant(tenant_id)",
+    with_check: null,
+  },
+  {
+    table: "tenants",
+    name: "Agent tokens read only the caller's own units",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: [
+      "(user_can_access_tenant(id) AND (EXISTS ( SELECT 1",
+      "   FROM fn_tenant_home(tenants.id) h(tenant_id, display_name, unit_label, microgrid_id, microgrid_name, timezone, currency, organization_id)",
+      "  WHERE (mgm_plugin_enabled_for_org(h.organization_id, 'assistant'::text) AND mgm_plugin_enabled_for_org(h.organization_id, 'tenant-app'::text)))))",
+    ].join("\n"),
+    with_check: null,
   },
   {
     table: "user_roles",
@@ -261,6 +348,7 @@ const EMAILS = {
   manager: `agent-role-manager-${RUN}@test.local`,
   otherManager: `agent-role-other-${RUN}@test.local`,
   tenant: `agent-role-tenant-${RUN}@test.local`,
+  staffTenant: `agent-role-staff-tenant-${RUN}@test.local`,
 };
 const ORG = randomUUID();
 const OTHER_ORG = randomUUID();
@@ -277,9 +365,18 @@ let superAdmin: TestUser;
 let manager: TestUser;
 let otherManager: TestUser;
 let tenant: TestUser;
+/** A manager of OTHER_ORG who also rents the own unit there. */
+let staffTenant: TestUser;
 
-/** Two units on OTHER_ORG's microgrid: the tenant's own and another tenant's (20261130100000). */
+/**
+ * Two units on OTHER_ORG's microgrid, where the assistant and the tenant app
+ * are on: the tenant's own and another tenant's, each with its primary
+ * consumption meter (20261130100000, 20261130110000).
+ */
 const UNITS = { own: randomUUID(), other: randomUUID() };
+const METERS = { own: randomUUID(), other: randomUUID() };
+/** A device on OFF_ORG's edge, where the assistant stays off; every manager here reaches it. */
+const OFF_DEVICE = randomUUID();
 
 describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeout: 120_000 }, () => {
   beforeAll(async () => {
@@ -317,11 +414,34 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
     ]);
     expect(pluginError).toBeNull();
 
-    const { error: tenantsError } = await svc.from("tenants").insert([
-      { id: UNITS.own, microgrid_id: PLACES[OTHER_ORG].microgrid, display_name: "Own renter", unit_label: "A1", primary_phone: "+256700000302" },
-      { id: UNITS.other, microgrid_id: PLACES[OTHER_ORG].microgrid, display_name: "Other renter", unit_label: "B2", primary_phone: "+256700000303" },
-    ]);
-    expect(tenantsError).toBeNull();
+    const place = PLACES[OTHER_ORG];
+    for (const [table, rows] of [
+      [
+        "tenants",
+        [
+          { id: UNITS.own, microgrid_id: place.microgrid, display_name: "Own renter", unit_label: "A1", primary_phone: "+256700000302" },
+          { id: UNITS.other, microgrid_id: place.microgrid, display_name: "Other renter", unit_label: "B2", primary_phone: "+256700000303" },
+        ],
+      ],
+      [
+        "devices",
+        [
+          { id: METERS.own, edge_id: place.edge, name: "Meter named after its renter", device_type: "consumption_meter", openems_component_id: "meter1" },
+          { id: METERS.other, edge_id: place.edge, name: "Meter named after the other renter", device_type: "consumption_meter", openems_component_id: "meter2" },
+          { id: OFF_DEVICE, edge_id: PLACES[OFF_ORG].edge, name: "Meter where the assistant is off", device_type: "consumption_meter", openems_component_id: "meter3" },
+        ],
+      ],
+      [
+        "tenant_devices",
+        [
+          { tenant_id: UNITS.own, device_id: METERS.own, role: "primary_consumption_meter", effective_from: "2026-01-01" },
+          { tenant_id: UNITS.other, device_id: METERS.other, role: "primary_consumption_meter", effective_from: "2026-01-01" },
+        ],
+      ],
+    ] as const) {
+      const { error } = await svc.from(table).insert(rows as never);
+      expect(error, table).toBeNull();
+    }
 
     superAdmin = await createTestUser({ email: EMAILS.superAdmin, role: "super_admin" });
     manager = await createTestUser({
@@ -340,6 +460,12 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: OFF_ORG }],
     });
     tenant = await createTestUser({ email: EMAILS.tenant, role: "tenant", scopeId: UNITS.own });
+    staffTenant = await createTestUser({
+      email: EMAILS.staffTenant,
+      role: "org_manager",
+      scopeId: OTHER_ORG,
+      extraRoles: [{ role: "tenant", scopeType: "tenant", scopeId: UNITS.own }],
+    });
   }, 60_000);
 
   afterAll(async () => {
@@ -548,6 +674,9 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         ["public.organizations", `id IN ('${ORG}', '${OTHER_ORG}')`, 2, 1],
         ["public.user_roles", `user_id IN ('${manager.userId}', '${otherManager.userId}')`, 5, 2],
         ["public.communities", `id IN (${places})`, 3, 2],
+        // otherManager reaches both devices as staff and rents neither, so its
+        // agent token reads none (20261130110000 § 5).
+        ["public.devices", `id IN ('${METERS.own}', '${OFF_DEVICE}')`, 2, 0],
       ];
       for (const [table, rows, browser, agent] of cases) {
         const claims = (role: string) => JSON.stringify({ sub: otherManager.userId, role });
@@ -849,11 +978,21 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       expect(data).toEqual([{ role: "super_admin" }]);
     });
 
-    it("is refused, with 42501, a table it is not granted, where the browser token reads it", async () => {
+    it("is refused, with 42501, a table or column it is not granted, where the browser token reads it", async () => {
       const agent = await agentOf(superAdmin);
-      for (const table of ["tenants", "tenant_devices", "devices", "mgm_plugins"]) {
-        const { error } = await agent.from(table).select("id").limit(1);
-        expect(error?.code, table).toBe("42501");
+      for (const [table, columns] of [
+        ["mgm_plugins", "id"],
+        ["tenants", "display_name"],
+        ["tenants", "unit_label"],
+        ["tenants", "*"],
+        ["tenant_devices", "id"],
+        ["tenant_devices", "*"],
+        ["devices", "name"],
+        ["devices", "config"],
+        ["devices", "*"],
+      ] as const) {
+        const { error } = await agent.from(table).select(columns).limit(1);
+        expect(error?.code, `${table} ${columns}`).toBe("42501");
       }
       const { data, error } = await superAdmin.client.from("mgm_plugins").select("org_id").eq("org_id", ORG).eq("plugin_name", "billing");
       expect(error).toBeNull();
@@ -864,16 +1003,15 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       const agent = await agentOf(superAdmin);
       const calls: [string, Record<string, unknown>][] = [
         ["fn_list_visible_users", { _target_user_ids: null }],
-        ["user_can_access_tenant", { _tenant_id: randomUUID() }],
-        ["fn_tenant_shared_meter_days", { _tenant_id: randomUUID(), _from_date: "2026-11-01", _to_date: "2026-11-30" }],
         ["fn_tenant_access_list", { _tenant_id: randomUUID() }],
+        ["fn_tenant_access_count", { _tenant_ids: [randomUUID()] }],
       ];
       for (const [fn, args] of calls) {
         const { error } = await agent.rpc(fn, args);
         expectRefused(error, fn);
       }
       // The same call with the browser token is answered.
-      const { error } = await superAdmin.client.rpc("user_can_access_tenant", { _tenant_id: randomUUID() });
+      const { error } = await superAdmin.client.rpc("fn_tenant_access_list", { _tenant_id: UNITS.own });
       expect(error).toBeNull();
     });
 
@@ -891,6 +1029,46 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
         expect(error, label).toBeNull();
         expect(data, label).toEqual([]);
       }
+    });
+
+    // The staff policy on devices names no role, so it applies to an agent
+    // token, and a super admin passes it for every device. Only the
+    // RESTRICTIVE policy on devices (20261130110000 § 5), which has no staff
+    // branch, keeps a staff member's agent token from the devices the person
+    // reaches as staff: tenant.home needs a tenant's own meters alone.
+    it("reads no device it reaches as staff, wherever the assistant is on", async () => {
+      const all = [METERS.own, METERS.other, OFF_DEVICE];
+      const svc = await serviceClient();
+      const { error: onError } = await svc.from("mgm_plugins").insert({ org_id: OFF_ORG, plugin_name: "assistant", version: "1", enabled: true });
+      expect(onError).toBeNull();
+      try {
+        for (const [who, user] of [
+          ["manager of all three", manager],
+          ["manager of two", otherManager],
+          ["super admin", superAdmin],
+        ] as const) {
+          const agent = await agentOf(user);
+          const { data, error } = await agent.from("devices").select("id, edge_id").in("id", all);
+          expect(error, who).toBeNull();
+          expect(data, who).toEqual([]);
+          const unfiltered = await agent.from("devices").select("id").limit(1);
+          expect(unfiltered.error, who).toBeNull();
+          expect(unfiltered.data, who).toEqual([]);
+          const browser = await user.client.from("devices").select("id").in("id", all);
+          expect(browser.data!.map((r) => r.id).sort(), who).toEqual([...all].sort());
+        }
+      } finally {
+        await svc.from("mgm_plugins").delete().eq("org_id", OFF_ORG).eq("plugin_name", "assistant");
+      }
+    });
+
+    it("reads, for a staff member who also rents a unit, that unit's meters and no other device", async () => {
+      const agent = await agentOf(staffTenant);
+      const { data, error } = await agent.from("devices").select("id, edge_id").in("id", [METERS.own, METERS.other, OFF_DEVICE]);
+      expect(error).toBeNull();
+      expect(data).toEqual([{ id: METERS.own, edge_id: PLACES[OTHER_ORG].edge }]);
+      const browser = await staffTenant.client.from("devices").select("id").in("id", [METERS.own, METERS.other]);
+      expect(browser.data!.map((r) => r.id).sort()).toEqual([METERS.own, METERS.other].sort());
     });
   });
 
@@ -931,6 +1109,52 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       expect(data).toEqual([expect.objectContaining({ tenant_id: UNITS.own })]);
     });
 
+    // 20261130110000 §§ 4 and 5: the database refuses these reads itself,
+    // whatever route or direct database API call makes them.
+    it("reads none of its unit's tenant row, meter assignments or devices while the assistant or the tenant app is off for the unit's organization, and reads them again once both are on", async () => {
+      const svc = await serviceClient();
+      const asTenant = await agentOf(tenant);
+      const asStaffTenant = await agentOf(staffTenant);
+      const links = async (agent: Awaited<ReturnType<typeof agentOf>>) =>
+        (await agent.from("tenant_devices").select("tenant_id, device_id").eq("tenant_id", UNITS.own)).data;
+      const devices = async (agent: Awaited<ReturnType<typeof agentOf>>) =>
+        (await agent.from("devices").select("id").in("id", [METERS.own, METERS.other])).data!.map((r) => r.id).sort();
+      const unit = async (agent: Awaited<ReturnType<typeof agentOf>>) =>
+        (await agent.from("tenants").select("id").eq("id", UNITS.own)).data;
+      const own = [{ tenant_id: UNITS.own, device_id: METERS.own }];
+
+      expect(await links(asTenant)).toEqual(own);
+      expect(await devices(asTenant)).toEqual([METERS.own]);
+      expect(await unit(asStaffTenant)).toEqual([{ id: UNITS.own }]);
+      expect(await links(asStaffTenant)).toEqual(own);
+      expect(await devices(asStaffTenant)).toEqual([METERS.own]);
+
+      for (const plugin of ["assistant", "tenant-app"]) {
+        const off = await svc.from("mgm_plugins").update({ enabled: false }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+        expect(off.error, plugin).toBeNull();
+        try {
+          expect(await links(asTenant), plugin).toEqual([]);
+          expect(await devices(asTenant), plugin).toEqual([]);
+          expect(await unit(asStaffTenant), plugin).toEqual([]);
+          expect(await links(asStaffTenant), plugin).toEqual([]);
+          // Being a manager of OTHER_ORG reads no device either.
+          expect(await devices(asStaffTenant), plugin).toEqual([]);
+          // The tenant's own browser token reads as before.
+          const browser = await tenant.client.from("tenant_devices").select("device_id").eq("tenant_id", UNITS.own);
+          expect(browser.data, plugin).toEqual([{ device_id: METERS.own }]);
+        } finally {
+          const on = await svc.from("mgm_plugins").update({ enabled: true }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+          expect(on.error, plugin).toBeNull();
+        }
+      }
+
+      expect(await links(asTenant)).toEqual(own);
+      expect(await devices(asTenant)).toEqual([METERS.own]);
+      expect(await unit(asStaffTenant)).toEqual([{ id: UNITS.own }]);
+      expect(await links(asStaffTenant)).toEqual(own);
+      expect(await devices(asStaffTenant)).toEqual([METERS.own]);
+    });
+
     it("reads only its own role row, the one the host's units start from", async () => {
       const agent = await agentOf(tenant);
       const { data, error } = await agent.from("user_roles").select("user_id, role, scope_type, scope_id");
@@ -938,14 +1162,189 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
       expect(data).toEqual([{ user_id: tenant.userId, role: "tenant", scope_type: "tenant", scope_id: UNITS.own }]);
     });
 
-    it("is refused, with 42501, tenants, tenant_devices and devices, its own unit's included", async () => {
+    it("reads its own meter assignments with their devices, as tenant.home's loader does, and nothing of another unit", async () => {
       const agent = await agentOf(tenant);
-      for (const table of ["tenants", "tenant_devices", "devices"]) {
-        const { error } = await agent.from(table).select("id").limit(1);
-        expect(error?.code, table).toBe("42501");
+      // The loader's read for an agent client
+      // (src/lib/tenant-app/infrastructure/supabase-repository.ts),
+      // labelling a meter by component id and type rather than by name.
+      const { data, error } = await agent
+        .from("tenant_devices")
+        .select("tenant_id, device_id, role, effective_from, effective_to, devices!inner(id, openems_component_id, device_type)")
+        .in("tenant_id", [UNITS.own, UNITS.other])
+        .eq("role", "primary_consumption_meter")
+        .eq("devices.device_type", "consumption_meter");
+      expect(error).toBeNull();
+      expect(data).toEqual([
+        {
+          tenant_id: UNITS.own,
+          device_id: METERS.own,
+          role: "primary_consumption_meter",
+          effective_from: "2026-01-01",
+          effective_to: null,
+          devices: { id: METERS.own, openems_component_id: "meter1", device_type: "consumption_meter" },
+        },
+      ]);
+      // Asked for the other unit alone, it reads nothing.
+      const other = await agent.from("tenant_devices").select("device_id").eq("tenant_id", UNITS.other);
+      expect(other.error).toBeNull();
+      expect(other.data).toEqual([]);
+      // The browser loader's read, with the device's name, is refused.
+      const named = await agent.from("tenant_devices").select("device_id, devices!inner(id, name, device_type)").eq("tenant_id", UNITS.own);
+      expect(named.error?.code).toBe("42501");
+    });
+
+    it("reads its own devices' ids, edges and component ids, the usage source's read, and never a device's name or config", async () => {
+      const agent = await agentOf(tenant);
+      const { data, error } = await agent
+        .from("devices")
+        .select("id, edge_id, openems_component_id")
+        .in("id", [METERS.own, METERS.other])
+        .eq("device_type", "consumption_meter");
+      expect(error).toBeNull();
+      expect(data).toEqual([{ id: METERS.own, edge_id: PLACES[OTHER_ORG].edge, openems_component_id: "meter1" }]);
+      for (const columns of ["name", "config", "id, name", "*"]) {
+        const refused = await agent.from("devices").select(columns).eq("id", METERS.own);
+        expect(refused.error?.code, columns).toBe("42501");
       }
+    });
+
+    it("reads no tenants row, its own included, and gets its unit's names only through fn_tenant_home", async () => {
+      const agent = await agentOf(tenant);
+      const rows = await agent.from("tenants").select("id, microgrid_id").in("id", [UNITS.own, UNITS.other]);
+      expect(rows.error).toBeNull();
+      expect(rows.data).toEqual([]);
+      for (const columns of ["display_name", "unit_label", "*"]) {
+        const named = await agent.from("tenants").select(columns).eq("id", UNITS.own);
+        expect(named.error?.code, columns).toBe("42501");
+      }
+      const own = await agent.rpc("fn_tenant_home", { _tenant_id: UNITS.own });
+      expect(own.data).toEqual([expect.objectContaining({ tenant_id: UNITS.own, display_name: "Own renter", unit_label: "A1" })]);
       const browser = await tenant.client.from("tenants").select("id");
       expect(browser.data).toEqual([{ id: UNITS.own }]);
+    });
+
+    it("asks fn_tenant_shared_meter_days about its own unit only", async () => {
+      const agent = await agentOf(tenant);
+      const own = await agent.rpc("fn_tenant_shared_meter_days", { _tenant_id: UNITS.own, _from_date: "2026-11-01", _to_date: "2026-11-30" });
+      expect(own.error).toBeNull();
+      expect(own.data).toEqual([]);
+      const other = await agent.rpc("fn_tenant_shared_meter_days", { _tenant_id: UNITS.other, _from_date: "2026-11-01", _to_date: "2026-11-30" });
+      expectRefused(other.error, "another unit's shared days");
+    });
+
+    // 20261130110000 § 6: the shared days are refused to an agent token
+    // while the assistant is off, as fn_tenant_home's answer is, and to
+    // every caller while the tenant app is off, as before.
+    it("is refused fn_tenant_shared_meter_days while the assistant or the tenant app is off for the unit's organization, and answered again once both are on", async () => {
+      const svc = await serviceClient();
+      // A third unit that holds the tenant's meter as its primary in
+      // January, so the own unit's answer is not empty.
+      const sharer = randomUUID();
+      const place = PLACES[OTHER_ORG];
+      const unitInsert = await svc
+        .from("tenants")
+        .insert({ id: sharer, microgrid_id: place.microgrid, display_name: "Sharing renter", unit_label: "C3", primary_phone: "+256700000304" });
+      expect(unitInsert.error).toBeNull();
+      const linkInsert = await svc.from("tenant_devices").insert({
+        tenant_id: sharer,
+        device_id: METERS.own,
+        role: "primary_consumption_meter",
+        effective_from: "2026-01-01",
+        effective_to: "2026-02-01",
+      });
+      expect(linkInsert.error).toBeNull();
+      const range = { _tenant_id: UNITS.own, _from_date: "2026-01-01", _to_date: "2026-03-01" };
+      const shared = [{ device_id: METERS.own, effective_from: "2026-01-01", effective_to: "2026-02-01" }];
+      const agents: [string, Awaited<ReturnType<typeof agentOf>>][] = [
+        ["tenant", await agentOf(tenant)],
+        ["staff member who rents", await agentOf(staffTenant)],
+      ];
+      try {
+        for (const [who, agent] of agents) {
+          const on = await agent.rpc("fn_tenant_shared_meter_days", range);
+          expect(on.error, who).toBeNull();
+          expect(on.data, who).toEqual(shared);
+        }
+        for (const plugin of ["assistant", "tenant-app"]) {
+          const off = await svc.from("mgm_plugins").update({ enabled: false }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+          expect(off.error, plugin).toBeNull();
+          try {
+            for (const [who, agent] of agents) {
+              const refused = await agent.rpc("fn_tenant_shared_meter_days", range);
+              expectRefused(refused.error, `${who}, ${plugin} off`);
+              expect(refused.data, `${who}, ${plugin} off`).toBeNull();
+            }
+            // The tenant's own browser token is answered as before: while
+            // only the assistant is off, and not while the tenant app is.
+            const browser = await tenant.client.rpc("fn_tenant_shared_meter_days", range);
+            if (plugin === "assistant") {
+              expect(browser.error, plugin).toBeNull();
+              expect(browser.data, plugin).toEqual(shared);
+            } else {
+              expectRefused(browser.error, `browser, ${plugin} off`);
+            }
+          } finally {
+            const on = await svc.from("mgm_plugins").update({ enabled: true }).eq("org_id", OTHER_ORG).eq("plugin_name", plugin);
+            expect(on.error, plugin).toBeNull();
+          }
+        }
+        for (const [who, agent] of agents) {
+          const again = await agent.rpc("fn_tenant_shared_meter_days", range);
+          expect(again.error, who).toBeNull();
+          expect(again.data, who).toEqual(shared);
+        }
+      } finally {
+        await svc.from("tenant_devices").delete().eq("tenant_id", sharer);
+        await svc.from("tenants").delete().eq("id", sharer);
+      }
+    });
+
+    it("gives a staff member's agent token no tenant row and no tenant_devices row, where its browser token reads both", async () => {
+      const both = [UNITS.own, UNITS.other];
+      for (const [who, user] of [
+        ["manager", manager],
+        ["super admin", superAdmin],
+      ] as const) {
+        const agent = await agentOf(user);
+        const tenants = await agent.from("tenants").select("id, microgrid_id").in("id", both);
+        expect(tenants.error, who).toBeNull();
+        expect(tenants.data, who).toEqual([]);
+        const links = await agent.from("tenant_devices").select("tenant_id, device_id").in("tenant_id", both);
+        expect(links.error, who).toBeNull();
+        expect(links.data, who).toEqual([]);
+
+        const browserTenants = await user.client.from("tenants").select("id").in("id", both);
+        expect(browserTenants.data?.map((r) => r.id).sort(), who).toEqual([...both].sort());
+        const browserLinks = await user.client.from("tenant_devices").select("tenant_id").in("tenant_id", both);
+        expect(browserLinks.data, who).toHaveLength(2);
+
+        // Its devices read by id, type and component id only, never a name.
+        const named = await agent.from("devices").select("name").in("id", [METERS.own, METERS.other]);
+        expect(named.error?.code, who).toBe("42501");
+      }
+    });
+
+    it("gives a staff member who also rents a unit that unit's tenant row and links by the granted columns, and nothing of another unit", async () => {
+      // The staff policies on tenants and tenant_devices name no role and
+      // pass for a manager of the unit's organization, and the RESTRICTIVE
+      // policies pass for the unit the person rents, so the person's own
+      // unit is read, by id and microgrid_id alone, both of which they reach.
+      const both = [UNITS.own, UNITS.other];
+      const agent = await agentOf(staffTenant);
+      const tenants = await agent.from("tenants").select("id, microgrid_id").in("id", both);
+      expect(tenants.error).toBeNull();
+      expect(tenants.data).toEqual([{ id: UNITS.own, microgrid_id: PLACES[OTHER_ORG].microgrid }]);
+      for (const columns of ["display_name", "unit_label", "primary_phone", "*"]) {
+        const named = await agent.from("tenants").select(columns).eq("id", UNITS.own);
+        expect(named.error?.code, columns).toBe("42501");
+      }
+      const links = await agent.from("tenant_devices").select("tenant_id, device_id").in("tenant_id", both);
+      expect(links.error).toBeNull();
+      expect(links.data).toEqual([{ tenant_id: UNITS.own, device_id: METERS.own }]);
+
+      // Its browser token, as a manager, reads both units.
+      const browser = await staffTenant.client.from("tenants").select("id").in("id", both);
+      expect(browser.data?.map((r) => r.id).sort()).toEqual([...both].sort());
     });
   });
 });
