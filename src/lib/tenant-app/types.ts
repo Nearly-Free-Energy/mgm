@@ -85,7 +85,14 @@ export const USAGE_DEVICE_TYPE = "consumption_meter" satisfies DeviceType;
 /** A meter assigned to the tenant, with the assignment's half-open dates. */
 export type TenantMeter = {
   deviceId: string;
-  name: string;
+  /**
+   * What labels the meter, one of the two, as the repository read it
+   * (infrastructure/supabase-repository.ts): the device's name for a
+   * person's own session, or its component id, never the name, for an agent
+   * client (decided on #302). A meter with neither is labelled by its type.
+   */
+  name?: string;
+  componentId?: string | null;
   deviceType: DeviceType;
   role: TenantMeterRole;
   /** The first day the assignment is in force, `YYYY-MM-DD`. */
