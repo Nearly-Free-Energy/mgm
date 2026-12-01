@@ -106,11 +106,15 @@ const HOST_PAGES = "src/app/";
  * The files that may import readForAssistant (rule 13): agent-read.ts, which
  * serves an agent client after asking the assistant plugin's gate for the
  * organization it passes as the read's `org`, or for the organization of the
- * unit it passes as `unit` (ADR-007 decision 5), and later
- * A3's harness adapter. A file added here takes on that precondition, stated
- * in src/lib/gui/host/server/assistant-read.ts.
+ * unit it passes as `unit` (ADR-007 decision 5), and harness-read.ts, A3's
+ * in-process reader for the harness (ReadPort), which serves the person's
+ * own session after asking that gate for the one organization its port was
+ * made for, on every read (harness-read.test.ts pins the order). A file
+ * added here takes on that precondition, stated in
+ * src/lib/gui/host/server/assistant-read.ts, and needs a test of its own that
+ * the gate is asked first.
  */
-const ASSISTANT_READERS: readonly string[] = [`${HOST_SERVER}agent-read.ts`];
+const ASSISTANT_READERS: readonly string[] = [`${HOST_SERVER}agent-read.ts`, `${HOST_SERVER}harness-read.ts`];
 
 /** The host's read entry points, by the module that exports them, and who may import each (rule 13). */
 const HOST_READS: readonly { module: string; names: readonly string[]; may: (file: string) => boolean; where: string }[] = [
@@ -1010,7 +1014,7 @@ describe("GUI import boundaries in this repository", () => {
     expect(byRule("gui-installed")).toEqual([]);
   });
 
-  it("only the host and its pages import the host's read functions, and nothing yet the assistant read interface", () => {
+  it("only the host and its pages import the host's read functions, and only the listed readers the assistant read interface", () => {
     expect(byRule("host-reads")).toEqual([]);
   });
 
@@ -1675,10 +1679,26 @@ describe("the boundary checker catches each violation (self-tests)", () => {
           "src/app/api/gui/signals/route.ts": 'import { collectSignals } from "@/lib/gui/host/server/signals";',
           [`${HOST_SERVER}render.ts`]: server('import { dispatchView } from "./view";\nimport { organizationSignals } from "./signals";'),
           [`${HOST_SERVER}assistant-read.ts`]: server('import { assistantSignals } from "./signals";\nimport { dispatchView, matchView } from "./view";'),
+          [`${HOST_SERVER}agent-read.ts`]: server('import { readForAssistant } from "./assistant-read";'),
+          [`${HOST_SERVER}harness-read.ts`]: server('import { readForAssistant, type AssistantView } from "./assistant-read";'),
           "src/lib/billing/today.ts": 'import type { HostOutcome } from "@/lib/gui/host/server/view";\nimport { type AssistantView } from "@/lib/gui/host/server/assistant-read";',
           "src/lib/billing/__tests__/today.test.ts": 'import { readForAssistant } from "@/lib/gui/host/server/assistant-read";',
         }),
       ).toEqual([]);
+    });
+
+    it("lets exactly the reviewed readers import readForAssistant", () => {
+      // Adding a reader is a decision: it takes on the gate-first precondition (assistant-read.ts), so it is made here, in this list, and in the file's own test.
+      expect([...ASSISTANT_READERS].sort()).toEqual([`${HOST_SERVER}agent-read.ts`, `${HOST_SERVER}harness-read.ts`]);
+      for (const name of ["adapter.ts", "harness-reader.ts", "harness-read.tsx", "agent-read-2.ts"]) {
+        expect(
+          rulesOf(check({ [`${HOST_SERVER}${name}`]: server('import { readForAssistant } from "./assistant-read";') })),
+          name,
+        ).toContain("host-reads");
+      }
+      expect(
+        rulesOf(check({ "src/lib/operations/harness-read.ts": 'import { readForAssistant } from "@/lib/gui/host/server/assistant-read";' })),
+      ).toContain("host-reads");
     });
 
     it("refuses them anywhere else, however they are named", () => {
