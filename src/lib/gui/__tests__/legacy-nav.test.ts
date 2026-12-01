@@ -59,6 +59,7 @@ const VIEW_ROWS: Record<string, [title: string, group: NavGroup, icon: Icon, ord
   "billing.periods": ["Billing", "money", "billing", 10, "billing.periods"],
   "tenant.home": ["My home", "operate", "tenants", 80, "tenant.home"],
   "tenant.usage": ["My usage", "operate", "readings", 81, "tenant.usage-month"],
+  "tenant.apps": ["Connected apps", "operate", "accounts", 82, "tenant.connected-apps"],
 };
 
 /**

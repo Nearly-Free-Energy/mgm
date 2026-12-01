@@ -189,6 +189,13 @@ was dropped (`20261118100100_tenant_role_access.sql`).
   `fn_tenant_shared_meter_days` for the days, which reads the other units'
   primary links of the unit's meters in the database and returns dates
   only, never whose they are.
+- A tenant revokes the apps that are not a browser they have approved
+  (`mgm login`, the assistant bridge) at `/oauth/apps`, a host page outside
+  any plugin that staff use too, so it works whatever the tenant app's
+  state and however many units they rent (#273, ADR-008 decision 4). The
+  tenant app's Connected apps view (`tenant.connected-apps`, `/my/apps`)
+  lists the same apps, the person's and not the unit's, and links each to
+  that page, since a tenant view offers no action.
 
 ## Audit rows and the client
 

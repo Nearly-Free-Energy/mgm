@@ -35,6 +35,8 @@ const HOST_PAGES: Record<string, string> = {
   "/auth/confirm": "Where the sign-in email's link lands, signed out (RFC #186).",
   "/oauth/consent":
     "Where Supabase Auth sends a person who runs mgm login, before any organization is known (RFC #259 § 1); serves staff and tenant-only people alike.",
+  "/oauth/apps":
+    "The person's own connected apps and Revoke, for staff and tenant-only people alike, whatever their units' plugins (#273).",
   "/oauth/code":
     "The sign-in code for the terminal, the clients' one return address; reads no session (RFC #259 § 1).",
   "/no-access": "Shown to a signed-in user with no role.",
@@ -137,6 +139,7 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/my": "tenant-app",
   "/my/usage": "tenant-app",
   "/my/usage/day": "tenant-app",
+  "/my/apps": "tenant-app",
   "/microgrids/[id]/investigations": "operations",
   "/microgrids/[id]/investigations/[operationId]": "operations",
 };

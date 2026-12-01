@@ -113,6 +113,7 @@ describe("MGM root runtime", () => {
       "tenant-app tenant.home",
       "tenant-app tenant.usage-month",
       "tenant-app tenant.usage-day",
+      "tenant-app tenant.connected-apps",
       "operations operations.investigations",
       "operations operations.investigation",
     ]);

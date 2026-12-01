@@ -466,7 +466,7 @@ export const TENANT_APP_PLUGIN: BundledPlugin = {
   // role, and why, is in src/lib/tenant-app/infrastructure/usage-source.ts.
   // It owns no API route: its views are read through /api/gui/view. Giving
   // a tenant access is community management's (/api/tenants).
-  provides: ["tenant home", "tenant usage"],
+  provides: ["tenant home", "tenant usage", "tenant connected apps"],
   routes: [],
   // Each page's unit comes from the query, not the path, so no page has a
   // bracketed segment.
@@ -477,6 +477,9 @@ export const TENANT_APP_PLUGIN: BundledPlugin = {
     { path: "/my/usage", params: {}, servedBy: "view" },
     // One day's use per hour, as the tenant.usage-day view (?date=YYYY-MM-DD).
     { path: "/my/usage/day", params: {}, servedBy: "view" },
+    // The tenant's connected apps, as the tenant.connected-apps view; each
+    // links to /oauth/apps, a host page, to revoke (#273).
+    { path: "/my/apps", params: {}, servedBy: "view" },
   ],
   tables: [],
 };

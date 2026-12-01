@@ -7,12 +7,17 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LocalDate } from "@/components/format/local-date";
 import { CLIENT_KINDS } from "@/lib/auth/client-consent";
-import type { ConnectedApp } from "@/lib/auth/connected-apps";
+import { connectedAppName, sessionsText, type ConnectedApp } from "@/lib/auth/connected-apps";
 import { cn } from "@/lib/utils";
 
 export interface ConnectedAppsListProps {
   /** The person's own apps (fn_client_grants_list); null when the list could not be read. */
   apps: ConnectedApp[] | null;
+  /**
+   * The heading's level: 2 under a page's own heading (Settings), 1 where
+   * the list is the page (/oauth/apps).
+   */
+  headingLevel?: 1 | 2;
 }
 
 /** The route Revoke sends to; it takes only the person's browser session. */
@@ -27,18 +32,9 @@ const REVOKE_FALLBACK = "MGM could not revoke this app. Try again.";
 const UNREACHABLE = "Could not reach MGM. Check your connection and retry.";
 
 /** What the app is called on this page: its kind, as the command line names it here. */
-export function appName(app: ConnectedApp): string {
-  return app.kind ? CLIENT_KINDS[app.kind].name : "An app MGM no longer accepts";
-}
+const appName = connectedAppName;
 
-/**
- * Sessions, not devices: every session of the app not yet ended counts,
- * including one on a machine the person no longer uses, until it is revoked.
- */
-export function sessionsText(sessions: number): string {
-  if (sessions === 0) return "Not signed in now";
-  return sessions === 1 ? "1 session signed in" : `${sessions} sessions signed in`;
-}
+export { sessionsText };
 
 /**
  * Connected apps (#273, ADR-008 decision 4): the apps that are not a
@@ -46,7 +42,8 @@ export function sessionsText(sessions: number): string {
  * DELETE /api/auth/connected-apps/[clientId] with the person's browser
  * session, then refreshes the page so the list is read again.
  */
-export function ConnectedAppsList({ apps }: ConnectedAppsListProps) {
+export function ConnectedAppsList({ apps, headingLevel = 2 }: ConnectedAppsListProps) {
+  const Heading = headingLevel === 1 ? "h1" : "h2";
   const router = useRouter();
   const [revoking, setRevoking] = React.useState<ConnectedApp | null>(null);
   // Read out after a revoke, whose row and button are gone once the list refreshes.
@@ -81,14 +78,14 @@ export function ConnectedAppsList({ apps }: ConnectedAppsListProps) {
 
   return (
     <section aria-labelledby="connected-apps-heading" className="space-y-3">
-      <h2
+      <Heading
         id="connected-apps-heading"
         ref={headingRef}
         tabIndex={-1}
-        className={cn("text-title font-semibold text-foreground", FOCUS_TARGET)}
+        className={cn(headingLevel === 1 ? "text-headline" : "text-title", "font-semibold text-foreground", FOCUS_TARGET)}
       >
         Connected apps
-      </h2>
+      </Heading>
       <p aria-live="polite" className="sr-only">
         {announcement}
       </p>

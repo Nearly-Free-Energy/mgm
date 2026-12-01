@@ -36,8 +36,10 @@ const PAGES_OUTSIDE_GUI = [
   "forgot-password/page.tsx",
   "login/page.tsx",
   "no-access/page.tsx",
-  // Sign-in for clients that are not a browser (#271): reached by staff and
-  // tenant-only people alike, before any organization is known.
+  // Sign-in for clients that are not a browser (#271), and Connected apps
+  // for everyone (#273): reached by staff and tenant-only people alike, with
+  // no organization or unit.
+  "oauth/apps/page.tsx",
   "oauth/code/page.tsx",
   "oauth/consent/page.tsx",
   "reset-password/page.tsx",

@@ -82,6 +82,14 @@ describe("ConnectedAppsList: what it shows", () => {
     expect(screen.getByRole("button", { name: "Revoke An app MGM no longer accepts" })).toBeTruthy();
   });
 
+  it("heads the list at level 2 under a page's own heading, and at level 1 where it is the page", () => {
+    const { unmount } = render(<ConnectedAppsList apps={[CLI]} />);
+    expect(screen.getByRole("heading", { name: "Connected apps" }).tagName).toBe("H2");
+    unmount();
+    render(<ConnectedAppsList apps={[CLI]} headingLevel={1} />);
+    expect(screen.getByRole("heading", { name: "Connected apps" }).tagName).toBe("H1");
+  });
+
   it("counts sessions, not devices", () => {
     expect(sessionsText(0)).toBe("Not signed in now");
     expect(sessionsText(1)).toBe("1 session signed in");

@@ -11,7 +11,10 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { ClientKind } from "@/lib/auth/client-consent";
+import { CLIENT_KINDS, type ClientKind } from "@/lib/auth/client-consent";
+
+/** Where every signed-in person, staff or tenant, sees and revokes their own apps. */
+export const CONNECTED_APPS_PAGE = "/oauth/apps";
 
 /** One app a person has approved and not revoked. */
 export type ConnectedApp = {
@@ -33,6 +36,24 @@ export type TenantConnectedApp = ConnectedApp & { accessId: string };
 export type TenantAppsRead =
   | { outcome: "ok"; apps: TenantConnectedApp[] }
   | { outcome: "forbidden" | "not_found" | "disabled" };
+
+/**
+ * What an app is called on MGM's pages: its kind, as the command line names
+ * it when it says to revoke it (CLIENT_KINDS), or, for a client MGM no
+ * longer lists, a fixed phrase.
+ */
+export function connectedAppName(app: Pick<ConnectedApp, "kind">): string {
+  return app.kind ? CLIENT_KINDS[app.kind].name : "An app MGM no longer accepts";
+}
+
+/**
+ * Sessions, not devices: every session of the app not yet ended counts,
+ * including one on a machine the person no longer uses, until it is revoked.
+ */
+export function sessionsText(sessions: number): string {
+  if (sessions === 0) return "Not signed in now";
+  return sessions === 1 ? "1 session signed in" : `${sessions} sessions signed in`;
+}
 
 type Row = {
   client_id: string;

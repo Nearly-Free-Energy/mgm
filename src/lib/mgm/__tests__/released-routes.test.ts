@@ -116,6 +116,7 @@ describe("isReleasedRoute", () => {
     "/my",
     "/my/usage",
     "/my/usage/day",
+    "/my/apps",
     // Investigations: the list, one investigation, start and cancel.
     "/microgrids/abc/investigations",
     "/microgrids/abc/investigations/op-1",
@@ -124,6 +125,7 @@ describe("isReleasedRoute", () => {
     // Sign-in for clients that are not a browser and `mgm logout` (#271, #297, #300).
     "/oauth/consent",
     "/oauth/code",
+    "/oauth/apps",
     "/api/auth/discovery",
     "/api/auth/logout",
     "/api/auth/oauth/approvals",
@@ -194,6 +196,8 @@ describe("isReleasedRoute", () => {
     "/my/t-1",
     "/my/usage/extra",
     "/my/usage/day/extra",
+    "/my/apps/extra",
+    "/my/usage/apps",
     "/My",
     "/myx",
     // An investigation is read through its page, never an API route of its
@@ -207,6 +211,7 @@ describe("isReleasedRoute", () => {
     "/oauth/authorize",
     "/oauth/consent/extra",
     "/oauth/codes",
+    "/oauth/apps/x",
     "/api/auth",
     "/api/auth/oauth",
     "/api/auth/oauth/approvals/x",
