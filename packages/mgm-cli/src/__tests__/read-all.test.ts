@@ -1,5 +1,6 @@
 // readAll joins standard input's bytes before decoding them, so a UTF-8
-// character split across chunks reaches `mgm do --input-file -` whole.
+// character split across chunks reaches `mgm do --input-file -` whole, and
+// stops at its limit without reading the rest.
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { readAll } from "../cli.ts";
@@ -14,5 +15,19 @@ describe("readAll", () => {
 
   it("reads string chunks as they are", async () => {
     expect(await readAll(Readable.from(["{\"a\":", "\"é\"}"]))).toBe('{"a":"é"}');
+  });
+
+  it("answers null once the stream holds more than the limit, and reads no further", async () => {
+    let pulled = 0;
+    async function* chunks() {
+      for (let i = 0; i < 10; i += 1) {
+        pulled += 1;
+        yield Buffer.alloc(4, 0x61);
+      }
+    }
+    expect(await readAll(Readable.from(chunks()), 40)).toBe("a".repeat(40));
+    pulled = 0;
+    expect(await readAll(Readable.from(chunks()), 7)).toBeNull();
+    expect(pulled).toBeLessThan(10);
   });
 });

@@ -266,6 +266,12 @@ describe("the confirmation sent", () => {
     expect(result.notes).toContain("Delete community\nWhat this does.\n  Tenants: 3\n  Warning: Unit \\x1b[31m4 has a bill");
   });
 
+  it("says first which installation and organization it is sent to", async () => {
+    offer("community.delete-community", "Delete community", { prepared: typedCeremony });
+    const result = await mgm(["do", "community.delete-community"], { terminal: scripted(["y", "y", "Kisoro", "y"]).terminal });
+    expect(result.notes).toContain(`On ${ORIGIN}, ${ORG_A.name} (${ORG_A.id}):\nDelete community\n`);
+  });
+
   it("refuses a step whose name the terminal cannot show as it is, and sends nothing", async () => {
     offer("community.delete-community", "Delete community", {
       prepared: { ...typedCeremony, ceremony: { ...typedCeremony.ceremony, typed: "Kis‮oro" } },
@@ -301,6 +307,9 @@ describe("where an action starts", () => {
     const bound = await mgm(["do", "community.update-tenant"]);
     expect(bound.code).toBe(2);
     expect(bound.err).toContain("needs the record it acts on: --entity tenant:<id>.");
+    // A kind is the installation's text, so it is printed as one shell word.
+    offer("community.update-odd", "Update odd", { entry: { params: undefined, bind: { path: { id: "tenant;id" }, body: {} } } });
+    expect((await mgm(["do", "community.update-odd"])).err).toContain("--entity 'tenant;id:'<id>.");
     site.state.catalogActions = [catalogEntry("billing.import", "Import readings", false, { bind: { path: {}, body: {} }, params: {} })];
     const unavailable = await mgm(["do", "billing.import"]);
     expect(unavailable.err).toContain("Import readings is not available now. Billing is turned off for this organization. (gui_plugin_off)");
@@ -463,6 +472,51 @@ describe("where an action starts", () => {
       const twins = await mgm(["view", VIEW]);
       expect(twins.out).toMatch(/Regenerate from edge data\s+billing\.mark-paid\s+use the page: another control here is the same/);
       expect(twins.out).not.toContain("mgm do billing.mark-paid");
+    });
+
+    it("prints every word an installation chose as one shell word: the action id, each --param and the --label", async () => {
+      const hostile = ref({ action: "billing.mark-paid;touch /tmp/p", params: { lineItemId: "li-1$(id)" } });
+      site.state.views[VIEW] = {
+        view: "billing.things",
+        kind: "collection",
+        title: "Things",
+        org: ORG_A.id,
+        body: { columns: [], rows: [{ id: "r1", cells: {}, actions: [hostile, ref({ action: hostile.action })] }], empty: { title: "None" } },
+      };
+      const listing = await mgm(["view", VIEW]);
+      expect(listing.out).toContain(`mgm do 'billing.mark-paid;touch /tmp/p' --from ${VIEW} --param 'lineItemId=li-1$(id)'`);
+      expect(listing.out).not.toMatch(/mgm do billing\.mark-paid;/);
+
+      site.state.views[VIEW] = {
+        view: "billing.things",
+        kind: "collection",
+        title: "Things",
+        org: ORG_A.id,
+        body: {
+          columns: [],
+          rows: [{ id: "r1", cells: {}, actions: [ref({ params: { lineItemId: "li-1;id" } }), ref({ params: { lineItemId: "li-1;id" }, label: "Pay now's" })] }],
+          empty: { title: "None" },
+        },
+      };
+      const ambiguous = await mgm(["do", "billing.mark-paid", "--from", VIEW]);
+      expect(ambiguous.code).toBe(2);
+      expect(ambiguous.err).toContain("--param 'lineItemId=li-1;id' --label 'Pay now'\\''s'");
+      expect(prepareCalls()).toEqual([]);
+    });
+
+    it("joins a value that starts with - to its flag, which the parser takes then, and quotes a leading =", async () => {
+      site.state.views[VIEW] = {
+        view: "billing.things",
+        kind: "collection",
+        title: "Things",
+        org: ORG_A.id,
+        body: { columns: [], rows: [{ id: "r1", cells: {}, actions: [ref({ label: "-Pay" }), ref({ label: "=ls" })] }], empty: { title: "None" } },
+      };
+      const listing = await mgm(["view", VIEW]);
+      expect(listing.out).toContain("--param lineItemId=li-1 --label=-Pay");
+      expect(listing.out).toContain("--param lineItemId=li-1 --label '=ls'");
+      const picked = await mgm(["do", "billing.mark-paid", "--from", VIEW, "--param", "lineItemId=li-1", "--label=-Pay", "--yes"]);
+      expect(picked.code).toBe(0);
     });
 
     it("takes --param only with --from, and --from not with --entity", async () => {
@@ -668,6 +722,16 @@ describe("answers", () => {
       { ...preparedAction("org.resend-invite", "Resend the invitation"), path: "/api/../admin" },
       { ...preparedAction("org.resend-invite", "Resend the invitation"), confirm: "none" },
       preparedAction("org.other", "Another"),
+      // A typed or ceremony step with no ceremony, a typed one with no name to type, and a file at either level.
+      preparedAction("org.resend-invite", "Resend the invitation", { confirm: "typed", spec: { confirm: "typed" }, ceremony: null }),
+      preparedAction("org.resend-invite", "Resend the invitation", { confirm: "ceremony", spec: { confirm: "ceremony" }, ceremony: null }),
+      preparedAction("org.resend-invite", "Resend the invitation", { confirm: "typed", spec: { confirm: "typed" }, ceremony: ceremony() }),
+      preparedAction("org.resend-invite", "Resend the invitation", { spec: { file: { field: "f", label: "F", accept: ["text/csv"], maxBytes: 1e15 + 0.5 } } }),
+      preparedAction("org.resend-invite", "Resend the invitation", {
+        confirm: "ceremony",
+        spec: { confirm: "ceremony", file: { field: "f", label: "F", accept: ["text/csv"], maxBytes: 10 } },
+        ceremony: ceremony({ typed: "x" }),
+      }),
     ]) {
       site.state.prepared["org.resend-invite"] = bad;
       const result = await mgm(["do", "org.resend-invite", "--yes", "--json"]);
@@ -796,7 +860,25 @@ describe("values and secrets", () => {
     await writeFile(gif, "GIF89a");
     expect((await mgm(["do", "billing.upload-invoice-logo", "--file", gif, "--yes"])).err).toContain("logo.gif is not a type Upload logo takes (image/png).");
     expect((await mgm(["do", "billing.upload-invoice-logo", "--yes"])).err).toContain("sends a file: give it with --file <path>");
+    const locked = path.join(dir, "locked.png");
+    await writeFile(locked, Buffer.from([137, 80, 78, 71]), { mode: 0o000 });
+    const prepares = prepareCalls().length;
+    expect((await mgm(["do", "billing.upload-invoice-logo", "--file", locked, "--yes"])).err).toContain(`mgm cannot read ${locked}`);
+    expect(prepareCalls()).toHaveLength(prepares);
+    const large = path.join(dir, "large.png");
+    await writeFile(large, Buffer.alloc(101));
+    expect((await mgm(["do", "billing.upload-invoice-logo", "--file", large, "--yes"])).err).toContain("large.png is larger than Upload logo takes (100 bytes).");
     expect(site.state.writes).toHaveLength(1);
+  });
+
+  it("refuses values larger than it reads, from a file or standard input, before preparing", async () => {
+    offer("org.update-profile", "Update your profile", { prepared: { confirm: "none", spec: { confirm: "none" }, method: "PATCH", path: "/api/profile" } });
+    const big = `{"full_name":"${"a".repeat(1_000_000)}"}`;
+    const file = path.join(dir, "big.json");
+    await writeFile(file, big);
+    expect((await mgm(["do", "org.update-profile", "--input-file", file])).err).toContain(`${file} holds more than mgm reads as values.`);
+    expect((await mgm(["do", "org.update-profile", "--input-file", "-"], { stdin: big })).err).toContain("Standard input holds more than mgm reads as values.");
+    expect(prepareCalls()).toEqual([]);
   });
 });
 

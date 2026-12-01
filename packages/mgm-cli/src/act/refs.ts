@@ -17,6 +17,7 @@
  */
 import type { ActionRef, CatalogEntry, Repeat, ViewModel } from "../../../../src/lib/gui/contract.ts";
 import { CliError } from "../errors.ts";
+import { flagWords } from "../reads-text.ts";
 
 /** Every ActionRef in `model`'s slots, in the order a page shows them. */
 export function refSlots(model: ViewModel): ActionRef[] {
@@ -76,8 +77,8 @@ export function refSelector(ref: ActionRef, refs: readonly ActionRef[]): { param
 const selectorText = (ref: ActionRef, refs: readonly ActionRef[]) => {
   const selector = refSelector(ref, refs);
   if (!selector) return "(the same as another: use the page)";
-  const words = selector.params.map(([name, value]) => `--param ${name}=${value}`);
-  if (selector.label !== undefined) words.push(`--label '${selector.label.replace(/'/g, "'\\''")}'`);
+  const words = selector.params.map(([name, value]) => flagWords("--param", `${name}=${value}`));
+  if (selector.label !== undefined) words.push(flagWords("--label", selector.label));
   return words.join(" ");
 };
 

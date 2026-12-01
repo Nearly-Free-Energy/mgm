@@ -60,7 +60,7 @@ function specProblem(value: unknown, asked: string): string | null {
   if (!isRecord(value.input)) return "spec.input";
   if (value.file !== undefined) {
     const file = value.file;
-    if (!isRecord(file) || !isString(file.field) || !isString(file.label) || !strings(file.accept) || typeof file.maxBytes !== "number") {
+    if (!isRecord(file) || !isString(file.field) || !isString(file.label) || !strings(file.accept) || !Number.isSafeInteger(file.maxBytes) || (file.maxBytes as number) <= 0) {
       return "spec.file";
     }
   }
@@ -80,6 +80,18 @@ function preparedProblem(body: unknown, asked: string): string | null {
   if (!isRecord(body.bound) || !Object.values(body.bound).every(isString)) return "bound";
   const ceremony = ceremonyProblem(body.ceremony);
   if (ceremony) return ceremony;
+  // The host gives every typed and ceremony action a ceremony, and a typed
+  // one its name to type (ceremonyOf in src/lib/gui/host/server/prepare.ts),
+  // and registration refuses a file at either level, since the multipart
+  // body carries the file alone and no confirmation (surface.ts, `file`).
+  // An answer otherwise would be confirmed with less than the page asks,
+  // or sent without the confirmation its route reads. If the host comes to
+  // allow either, revisit this and step.ts together.
+  if (body.confirm === "typed" || body.confirm === "ceremony") {
+    if (body.ceremony === null) return "ceremony (none, at the typed or ceremony level)";
+    if (body.confirm === "typed" && (body.ceremony as { typed?: unknown }).typed === undefined) return "ceremony.typed (none, at the typed level)";
+    if ((body.spec as { file?: unknown }).file !== undefined) return "spec.file (a file, at the typed or ceremony level)";
+  }
   if (body.tone !== "neutral" && body.tone !== "danger") return "tone";
   if (!strings(body.prepareAgainOn) || body.prepareAgainOn.length > 8) return "prepareAgainOn";
   if (body.prepareWithValues !== undefined && body.prepareWithValues !== true) return "prepareWithValues";

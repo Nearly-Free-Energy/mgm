@@ -140,10 +140,20 @@ function checkArguments(command: string, extra: string[], values: Record<string,
   if (extra.length < spec.args[0]) throw new CliError("usage", `mgm ${command} needs ${needs}. Run mgm --help.`, 2);
 }
 
-/** All of `stream`, as text. The bytes are joined before they are decoded, so a character split across chunks survives. */
-export async function readAll(stream: NodeJS.ReadableStream): Promise<string> {
+/**
+ * All of `stream`, as text, or null as soon as it holds more than
+ * `maxBytes`, without reading the rest. The bytes are joined before they
+ * are decoded, so a character split across chunks survives.
+ */
+export async function readAll(stream: NodeJS.ReadableStream, maxBytes = Number.POSITIVE_INFINITY): Promise<string | null> {
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk));
+  let total = 0;
+  for await (const chunk of stream) {
+    const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
+    total += bytes.byteLength;
+    if (total > maxBytes) return null;
+    chunks.push(bytes);
+  }
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -294,7 +304,7 @@ export async function run(argv: string[], deps: Deps, output: Output, about: Abo
           inputFile: values["input-file"],
           file: values.file,
           yes: values.yes === true,
-          readStdin: output.input ? () => readAll(output.input!) : undefined,
+          readStdin: output.input ? (maxBytes) => readAll(output.input!, maxBytes) : undefined,
         });
         print(answer, () => doneText(answer));
         if (!json && answer.contract_note) output.err(`mgm: ${terminalSafe(answer.contract_note)}\n`);

@@ -38,14 +38,15 @@
  *
  * Code-owned with the rest of this folder (.github/CODEOWNERS).
  */
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import type { CatalogEntry, Confirmation, Json, PreparedAction, Repeat } from "../../../../src/lib/gui/contract.ts";
 import type { Deps } from "../commands.ts";
 import { CliError, messageOf } from "../errors.ts";
 import { send } from "../http.ts";
 import { CLI_CONTRACT, contractNote } from "../identity.ts";
-import { type ActionsAnswer, CATALOG, HostRefused, type ReadBase, actions, hostGet, refusalOf, signedInFile, view } from "../reads.ts";
+import { type ActionsAnswer, CATALOG, HostRefused, type ReadBase, actions, hostGet, orgLabel, refusalOf, signedInFile, view } from "../reads.ts";
 import { shellWord, terminalSafe } from "../reads-text.ts";
 import { loginCommand } from "../session.ts";
 import type { TokenFile } from "../store.ts";
@@ -73,8 +74,8 @@ export type DoOptions = {
   inputFile?: string;
   file?: string;
   yes?: boolean;
-  /** All of standard input, for --input-file -. */
-  readStdin?: () => Promise<string>;
+  /** All of standard input, for --input-file -, or null once it holds more than `maxBytes`. */
+  readStdin?: (maxBytes: number) => Promise<string | null>;
 };
 
 /** What `mgm do` answers when the route did the action. */
@@ -125,15 +126,15 @@ async function givenValues(o: DoOptions): Promise<Given> {
   if (o.inputFile === undefined) return { values: {}, source: "none" };
   if (o.inputFile === "-") {
     if (!o.readStdin) throw usage("--input-file - needs standard input.");
-    const text = await o.readStdin();
-    if (text.length > MAX_INPUT_BYTES) throw usage("Standard input holds more than mgm reads as values.");
+    const text = await o.readStdin(MAX_INPUT_BYTES);
+    if (text === null) throw usage("Standard input holds more than mgm reads as values.");
     return { values: parseValues(text, "Standard input"), source: "stdin" };
   }
   let text: string;
   try {
-    const bytes = await readFile(o.inputFile);
-    if (bytes.byteLength > MAX_INPUT_BYTES) throw usage(`${o.inputFile} holds more than mgm reads as values.`);
-    text = bytes.toString("utf8");
+    const bytes = await readAtMost(o.inputFile, MAX_INPUT_BYTES);
+    if (bytes === null) throw usage(`${o.inputFile} holds more than mgm reads as values.`);
+    text = Buffer.from(bytes).toString("utf8");
   } catch (error) {
     if (error instanceof CliError) throw error;
     throw usage(`mgm cannot read ${o.inputFile}: ${messageOf(error)}`);
@@ -155,17 +156,64 @@ const MEDIA_TYPES: Record<string, string> = {
   ".txt": "text/plain",
 };
 
-type Upload = { path: string; bytes: Uint8Array<ArrayBuffer>; name: string; type: string };
+/**
+ * The file at `path`, or null when it holds more than `maxBytes`: its size
+ * is checked before it is read, and no more than one byte past the limit is
+ * read, in case it grows in between.
+ */
+async function readAtMost(path: string, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error("not a file");
+    if (info.size > maxBytes) return null;
+    // Sized from the file, one byte over, so a file that grew since is seen.
+    const buffer = new Uint8Array(new ArrayBuffer(info.size + 1));
+    let length = 0;
+    while (length < buffer.byteLength) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.byteLength - length, null);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > info.size) throw new Error("it changed while being read");
+    return buffer.slice(0, length);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The file given with --file: its size, name and media type, checked before prepare; its bytes are read only once the action's own limit is known. */
+type Upload = { path: string; size: number; name: string; type: string };
 
 async function readUpload(path: string | undefined): Promise<Upload | null> {
   if (path === undefined) return null;
-  let bytes: Uint8Array<ArrayBuffer>;
+  let size: number;
   try {
-    bytes = new Uint8Array(await readFile(path));
+    // Opened, not only looked up, so a file mgm may not read is refused before prepare.
+    const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new Error("not a file");
+      size = info.size;
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     throw usage(`mgm cannot read ${path}: ${messageOf(error)}`);
   }
-  return { path, bytes, name: basename(path), type: MEDIA_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream" };
+  return { path, size, name: basename(path), type: MEDIA_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream" };
+}
+
+/** The upload's bytes, read once checkPrepared has held its size to the action's limit. */
+async function uploadBytes(upload: Upload, maxBytes: number, title: string): Promise<Uint8Array<ArrayBuffer>> {
+  let bytes: Uint8Array<ArrayBuffer> | null;
+  try {
+    bytes = await readAtMost(upload.path, maxBytes);
+  } catch (error) {
+    throw usage(`mgm cannot read ${upload.path}: ${messageOf(error)}`);
+  }
+  if (bytes === null) throw usage(`${upload.name} is larger than ${title} takes (${maxBytes} bytes).`);
+  return bytes;
 }
 
 /** The action's id: "<plugin alias>.<name>", as the catalog lists it. */
@@ -254,7 +302,7 @@ async function byId(deps: Deps, id: string, o: DoOptions): Promise<Start> {
     );
   }
   const missing = missingEntities(entry);
-  if (missing.length > 0) throw usage(`${id} needs the record${missing.length > 1 ? "s" : ""} it acts on: ${missing.map((k) => `--entity ${k}:<id>`).join(" ")}.`);
+  if (missing.length > 0) throw usage(`${id} needs the record${missing.length > 1 ? "s" : ""} it acts on: ${missing.map((k) => `--entity ${shellWord(`${k}:`)}<id>`).join(" ")}.`);
   if (!entry.availability.available) {
     const reasons = entry.availability.reasons.map((r) => `${r.message} (${r.code})`).join(" ");
     throw new CliError("unavailable", `${entry.title} is not available now. ${reasons}`.trim());
@@ -355,6 +403,9 @@ async function confirmRound(deps: Deps, terminal: Terminal | null, prepared: Pre
       throw new CliError("needs_confirmation", `${title} asks to be confirmed. Run mgm do in an interactive terminal to answer, or add --yes.`);
     }
   }
+  // Where it is sent, first: the installation and the organization it was
+  // started in, as the page shows them in its frame.
+  deps.note(terminalSafe(`On ${r.start.base.installation}, ${orgLabel(r.start.base.org)}:`));
   for (const line of stepLines(prepared, r.note)) deps.note(terminalSafe(line));
   if (r.yes && !yesAnswers) {
     deps.note(r.round > 1 ? "--yes answered only the first round: confirm this one yourself." : "--yes does not answer this step: confirm it yourself.");
@@ -387,7 +438,7 @@ function checkPrepared(prepared: PreparedAction, given: Given, upload: Upload | 
   if (declared && upload) {
     if (given.source !== "none") throw usage(`${prepared.spec.title} sends the file alone: give no --input or --input-file.`);
     if (!declared.accept.includes(upload.type)) throw usage(`${upload.name} is not a type ${prepared.spec.title} takes (${declared.accept.join(", ")}).`);
-    if (upload.bytes.byteLength > declared.maxBytes) throw usage(`${upload.name} is larger than ${prepared.spec.title} takes (${declared.maxBytes} bytes).`);
+    if (upload.size > declared.maxBytes) throw usage(`${upload.name} is larger than ${prepared.spec.title} takes (${declared.maxBytes} bytes).`);
   }
   const { writeOnly } = fieldsOf(prepared.spec.input);
   const onCommandLine = given.source === "argv" ? writeOnly.filter((key) => Object.hasOwn(given.values, key)) : [];
@@ -449,7 +500,8 @@ export async function runDo(deps: Deps, id: string | undefined, o: DoOptions): P
     let payload: Payload;
     if (upload && prepared.spec.file) {
       const form = new FormData();
-      form.append(prepared.spec.file.field, new Blob([upload.bytes], { type: upload.type }), upload.name);
+      const bytes = await uploadBytes(upload, prepared.spec.file.maxBytes, prepared.spec.title);
+      form.append(prepared.spec.file.field, new Blob([bytes], { type: upload.type }), upload.name);
       payload = { form };
     } else {
       const body: Record<string, Json> = { ...values, ...prepared.bound };

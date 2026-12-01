@@ -43,9 +43,24 @@ export function jsonSafe(json: string): string {
  * `href` as one shell word, to paste after `mgm view` or `mgm open`: as it
  * is when it holds only characters no shell reads specially, else in single
  * quotes, so a query's `?` (a glob in zsh) or `&` stays part of the link.
+ * Every word a printed command takes from an installation's answer (a
+ * link, an action id, a --param or --label value) goes through it, since
+ * the installation chooses that text and a person or an assistant may run
+ * the command as printed.
  */
 export function shellWord(href: string): string {
-  return /^[A-Za-z0-9/._:@%+=,-]+$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
+  // `=` may not lead an unquoted word: zsh replaces `=name` with the path of
+  // the command `name` (its EQUALS option, on by default).
+  return /^[A-Za-z0-9/._:@%+,-][A-Za-z0-9/._:@%+=,-]*$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * `flag` and its value as the command line reads them: one word joined by
+ * `=` when the value starts with `-`, which the command's argument parser
+ * (node:util parseArgs, strict) refuses as a separate word, else two.
+ */
+export function flagWords(flag: string, value: string): string {
+  return value.startsWith("-") ? `${flag}=${shellWord(value)}` : `${flag} ${shellWord(value)}`;
 }
 
 /** A value's display text, with the marks the contract asks for. */
@@ -173,9 +188,9 @@ function refCommand(ref: ActionRef, refs: readonly ActionRef[], href: string): s
   if (!ref.enabled) return `not now: ${ref.reason ?? "unavailable"}`;
   const selector = refSelector(ref, refs);
   if (!selector) return "use the page: another control here is the same";
-  const words = selector.params.map(([name, value]) => ` --param ${shellWord(`${name}=${value}`)}`);
-  if (selector.label !== undefined) words.push(` --label ${shellWord(selector.label)}`);
-  return `mgm do ${ref.action} --from ${shellWord(href)}${words.join("")}`;
+  const words = selector.params.map(([name, value]) => ` ${flagWords("--param", `${name}=${value}`)}`);
+  if (selector.label !== undefined) words.push(` ${flagWords("--label", selector.label)}`);
+  return `mgm do ${shellWord(ref.action)} --from ${shellWord(href)}${words.join("")}`;
 }
 
 export function viewText(answer: ViewAnswer): string[] {
