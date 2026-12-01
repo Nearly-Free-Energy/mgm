@@ -356,7 +356,7 @@ Supabase Auth and lists them in MGM's table, `public.mgm_clients`:
 | Client | Kind | Lists it when |
 |--------|------|---------------|
 | The CLI | `operator` | The installation wants the CLI |
-| The assistant bridge | `agent` | The installation runs the assistant bridge, and the migrations up to `20261126160100` are pushed: the hook gives an `agent` client's token the database role `mgm_agent`, which reads only what migrations grant it (`20261126160000`). Before `20261126160100` the hook refuses every sign-in and refresh of an `agent` client, listed or not |
+| The assistant bridge | `agent` | The installation runs the assistant bridge, and the migrations up to `20261130110000` are pushed: the hook gives an `agent` client's token the database role `mgm_agent`, which reads only what migrations grant it (`20261126160000`, `20261129100000`, `20261130100000` and `20261130110000`). Before `20261126160100` the hook refuses every sign-in and refresh of an `agent` client, listed or not |
 
 The access-token hook (above) refuses a token for a client that
 `mgm_clients` does not list, and writes the client's kind into the token as
@@ -449,11 +449,19 @@ assistant bridge"`.
 **3. List each client in MGM's table.** Locally with `supabase db query`,
 on a hosted project in the SQL editor.
 
-On a hosted project, before listing the assistant bridge, check that
-`20261126160000` and `20261126160100` were pushed (both appear in
+On a hosted project, before listing the assistant bridge, check that the
+role's migrations were pushed (`20261126160000`, `20261126160100`,
+`20261129100000`, `20261130100000` and `20261130110000` all appear in
 `supabase_migrations.schema_migrations`) and that the role reaches what
-`src/lib/supabase/__tests__/agent_role.test.ts` pins and nothing more. A
-long-lived database can differ from the migrations: enabling an extension or
+`src/lib/supabase/__tests__/agent_role.test.ts` pins and nothing more. The
+expected answers to the policy, schema, function, grant and write queries
+below are that test's lists (`POLICIES`, `USABLE_SCHEMAS`,
+`DEFINER_FUNCTIONS`, `TABLE_GRANTS`, `COLUMN_GRANTS` and `PUBLIC_WRITES`) in
+this release, and the others are checks the same test makes. A migration
+that changes the role's reach changes those lists; if they and this page
+disagree, the test of the release you run is right: compare the answers with
+its lists instead. A long-lived database can differ from the migrations:
+enabling an extension or
 turning Realtime on for a table in the dashboard changes the role's reach
 with no migration. A hosted project may also refuse the grant to
 `authenticator`; a refused grant stops the push before `20261126160100`, so
@@ -476,25 +484,43 @@ SELECT pg_get_userbyid(roleid) AS role, pg_get_userbyid(member) AS member,
   FROM pg_auth_members
  WHERE 'mgm_agent'::regrole IN (roleid, member);
 
--- Exactly two rows, both RESTRICTIVE and ALL, with the same qual and
--- with_check: organizations, user_can_access_org(id); and user_roles,
--- (user_id = auth.uid()):
+-- Exactly ten rows (POLICIES in agent_role.test.ts has each qual in full):
+--   communities     RESTRICTIVE SELECT  the assistant is on for its organization
+--   devices         RESTRICTIVE SELECT  agent_can_read_device(id)
+--   devices         PERMISSIVE  SELECT  user_is_tenant_of_device(id)
+--   edges           RESTRICTIVE SELECT  the assistant is on for its organization
+--   microgrids      RESTRICTIVE SELECT  the assistant is on for its organization
+--   organizations   RESTRICTIVE ALL     user_can_access_org(id), also with_check
+--   tenant_devices  RESTRICTIVE SELECT  user_can_access_tenant(tenant_id), and the
+--                                       assistant and tenant app on for the
+--                                       unit's organization
+--   tenant_devices  PERMISSIVE  SELECT  user_can_access_tenant(tenant_id)
+--   tenants         RESTRICTIVE SELECT  user_can_access_tenant(id), and the
+--                                       assistant and tenant app on for the
+--                                       unit's organization
+--   user_roles      RESTRICTIVE ALL     (user_id = auth.uid()), also with_check
+-- with_check is NULL on the SELECT rows:
 SELECT tablename, policyname, permissive, cmd, qual, with_check
-  FROM pg_policies WHERE 'mgm_agent' = ANY (roles);
+  FROM pg_policies WHERE 'mgm_agent' = ANY (roles) ORDER BY 1, 2;
 
 -- information_schema, pg_catalog, public, and any extension schema PUBLIC
 -- may use (net, where pg_net is enabled):
 SELECT nspname FROM pg_namespace
  WHERE has_schema_privilege('mgm_agent', oid, 'USAGE') ORDER BY 1;
 
--- Exactly is_super_admin(), mgm_plugin_enabled_for_org(uuid,text) and
--- user_can_access_org(uuid):
+-- Exactly these ten: agent_can_read_device(uuid), fn_tenant_home(uuid),
+-- fn_tenant_shared_meter_days(uuid,date,date), is_super_admin(),
+-- mgm_plugin_enabled_for_org(uuid,text), user_can_access_community(uuid),
+-- user_can_access_microgrid(uuid), user_can_access_org(uuid),
+-- user_can_access_tenant(uuid) and user_is_tenant_of_device(uuid):
 SELECT p.oid::regprocedure FROM pg_proc p
  WHERE p.prosecdef AND has_schema_privilege('mgm_agent', p.pronamespace, 'USAGE')
-   AND has_function_privilege('mgm_agent', p.oid, 'EXECUTE');
+   AND has_function_privilege('mgm_agent', p.oid, 'EXECUTE')
+ ORDER BY p.oid::regprocedure::text;
 
--- Exactly two rows: user_roles SELECT and organizations column SELECT
--- (its id and name only; the next query shows which):
+-- Exactly eight rows: column SELECT on communities, devices, edges,
+-- microgrids, organizations, tenant_devices and tenants, and user_roles
+-- SELECT (the next query shows which columns):
 SELECT c.relname, p FROM pg_class c, unnest(ARRAY['SELECT']) p
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','f')
    AND has_table_privilege('mgm_agent', c.oid, p)
@@ -502,13 +528,22 @@ UNION ALL
 SELECT c.relname, 'column ' || p FROM pg_class c, unnest(ARRAY['SELECT']) p
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','f')
    AND NOT has_table_privilege('mgm_agent', c.oid, p)
-   AND has_any_column_privilege('mgm_agent', c.oid, p);
+   AND has_any_column_privilege('mgm_agent', c.oid, p)
+ ORDER BY 1, 2;
 
--- Exactly organizations id and name:
+-- Exactly these 22 (COLUMN_GRANTS in agent_role.test.ts):
+--   communities     id, name, org_id
+--   devices         device_type, edge_id, id, openems_component_id
+--   edges           id, microgrid_id, name
+--   microgrids      community_id, id, name
+--   organizations   id, name
+--   tenant_devices  device_id, effective_from, effective_to, role, tenant_id
+--   tenants         id, microgrid_id
 SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
  WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
    AND NOT has_table_privilege('mgm_agent', c.oid, 'SELECT')
-   AND has_column_privilege('mgm_agent', c.oid, a.attnum, 'SELECT');
+   AND has_column_privilege('mgm_agent', c.oid, a.attnum, 'SELECT')
+ ORDER BY 1, 2;
 
 -- Nothing in public. Outside it, exactly what PUBLIC_WRITES in
 -- agent_role.test.ts lists: pg_settings UPDATE, and pg_net's two tables
@@ -553,7 +588,7 @@ what you found in your private operations records.
 INSERT INTO public.mgm_clients (client_id, kind, label)
 VALUES ('<client_id>', 'operator', 'MGM CLI');
 
--- The assistant bridge, once 20261126160100 is pushed and checked:
+-- The assistant bridge, once the role's migrations are pushed and checked:
 INSERT INTO public.mgm_clients (client_id, kind, label)
 VALUES ('<client_id>', 'agent', 'MGM assistant bridge');
 ```
