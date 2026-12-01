@@ -17,8 +17,38 @@
  * through `siteDayResultSchema`. A citation is shown as a plain pointer
  * ("Record 1: /items/dark_lowbat"): the page has no anchor for an item to
  * link to, so it is text, and a record is named by its place in the list,
- * never by its id. If the page comes to show a snapshot's items, a citation
- * becomes a link to its item.
+ * never by its id.
+ *
+ * The model also carries an ext, `operations.investigation@1`
+ * (./investigation-ext.ts): what each citation points at, as flat rows of
+ * the stored snapshots' items under each record's evidence id, so that a
+ * reader that writes citations sees the value behind each one. No renderer
+ * reads it yet: the page draws the sections above, and a GUI with no
+ * renderer for the view ignores an ext (pickRenderer in
+ * src/lib/gui/host/shared/pick-renderer.ts). The view is not marked for an
+ * assistant: this ext is what that mark would pin (ADR-007 decision 8).
+ *
+ * Row shape, from the worst case measured in
+ * __tests__/investigation-size.test.ts. A snapshot is at most 128 KiB
+ * stored (evidence § 8) and the rows are its items, so the largest one
+ * comes to 132,247 characters of ext and 145,296 of answer with the longest
+ * result, against the host's cap of 200,000; the one read and two refusals an
+ * operation can store fit whole. So rows carry the snapshot's items whole
+ * and not a pointer per step (the value behind a citation is the one thing a
+ * model cannot otherwise look up), with two choices that keep them about the
+ * stored size: the evidence id sits once on the record that holds its rows
+ * and not on each row, and the meters, the one part that grows with a site,
+ * are one row each, readings and outcome together, with no pointer of their
+ * own (the device id is the pointer's last token). A row for a meter's
+ * readings and another for its outcome, each with the evidence id and a
+ * pointer of its own, was about twice the stored size (about 385 bytes a
+ * meter against 190), which cannot hold a 500-meter site with its series.
+ * What would still not fit, more records at their largest than an
+ * operation can hold, is cut from the end of a record, meters first, and
+ * counted in the record's `omitted` (fitToBudget in ./investigation-rows.ts):
+ * never dropped silently and never an error. If a stored snapshot can grow
+ * past what the measurement builds, or the cap or the rest of the answer
+ * does, that test fails before this does.
  */
 import { OPERATION_ENTITY_KIND } from "@/lib/plugins/bundled";
 import type { LinkRef } from "@/lib/gui/contract";
@@ -40,6 +70,8 @@ import {
 } from "../copy";
 import { RESULT_CATEGORIES, RESULT_HYPOTHESES, siteDayResultSchema, type SiteDayResult } from "../site-day-result";
 import type { Investigation, InvestigationEvidence } from "../types";
+import { INVESTIGATION_EXT_SCHEMA, type RecordExt } from "./investigation-ext";
+import { investigationExt, readableSnapshot, recordExt } from "./investigation-rows";
 import {
   CANCEL_INVESTIGATION_ACTION,
   CONTINUE_INVESTIGATION_ACTION,
@@ -101,13 +133,15 @@ const pointers = (cites: readonly string[], ordinals: ReadonlyMap<string, number
 /**
  * What the view takes of a stored record, and all it takes: the record's id
  * (to order citations by), its outcome, size and capture time, whether it
- * reads as site-day evidence, and, for a refused read, the closed reason.
- * Nothing else of the snapshot's own fields is shown: no figure, device or
- * edge in a record's content. A citation's path is shown as written, though,
- * and for a meter it ends in the device's id (`/items/meter_outcomes/<id>`),
- * which ADR-007 decision 6 allows in what a model receives (a device id, never
- * `devices.name`). If that boundary comes to refuse device ids, strip the id
- * from `pointer` above.
+ * reads as site-day evidence, for a refused read the closed reason, and the
+ * record's ext entry (`ext`, ./investigation-rows.ts), the one place a
+ * snapshot's figures, device ids and edge and component ids leave it. The
+ * page's own fields show none of them. A citation's path is shown as
+ * written, though, and for a meter it ends in the device's id
+ * (`/items/meter_outcomes/<id>`), which ADR-007 decision 6 allows in what a
+ * model receives (a device id, never `devices.name`). If that boundary comes
+ * to refuse device ids, strip the id from `pointer` above and the device ids
+ * from the ext.
  */
 export type EvidenceShown = {
   id: string;
@@ -118,19 +152,33 @@ export type EvidenceShown = {
   readable: boolean;
   /** The refused read's closed reason; null for a read, or a record that does not parse. */
   refusal: string | null;
+  /** What the record's snapshot holds, as ext rows; only an id for a record that does not parse. */
+  ext: RecordExt;
 };
 
-/** The record as the view shows it. `snapshot` is already parsed through the schema (the capability does it). */
+/**
+ * The record as the view shows it. The capability hands over `snapshot`
+ * already parsed (toEvidence in ../reader.ts), and it is parsed again here,
+ * so a snapshot that does not parse is unreadable whoever built the record:
+ * the ext is never built from a value this has not checked. If a snapshot
+ * ever becomes expensive to parse twice (it is at most 128 KiB), have the
+ * reader mark what it parsed rather than skip this.
+ */
 export function evidenceShown(record: InvestigationEvidence): EvidenceShown {
-  const refusal =
-    record.snapshot !== null && "read" in record.snapshot.items ? record.snapshot.items.read.reason : null;
+  const snapshot = readableSnapshot(record.snapshot);
+  // A snapshot the ext cannot carry (recordExt) is shown as unreadable too, so the page renders whatever is stored.
+  const ext: RecordExt =
+    snapshot === null ? { state: "unreadable", evidence: record.id } : recordExt(record.id, record.outcome, snapshot);
+  const readable = ext.state === "stored";
+  const refusal = readable && snapshot !== null && "read" in snapshot.items ? snapshot.items.read.reason : null;
   return {
     id: record.id,
     outcome: record.outcome,
     size: record.size,
     capturedAt: record.capturedAt,
-    readable: record.snapshot !== null,
+    readable,
     refusal,
+    ext,
   };
 }
 
@@ -277,6 +325,7 @@ export function buildInvestigationModel({
     title,
     entity: { kind: OPERATION_ENTITY_KIND, id: inv.id, label: title, href: investigationHref(inv.microgridId, inv.id) },
     links: [back],
+    ext: { schema: INVESTIGATION_EXT_SCHEMA, data: investigationExt(evidence.map((record) => record.ext)) },
     // Only a running investigation can be continued or cancelled; the routes
     // refuse an ended one (409 operation_not_running) and the host shows the
     // actions for the person's role and the plugin's state.
