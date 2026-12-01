@@ -14,6 +14,7 @@
  * src/lib/metering/site-day-evidence.ts or ./site-day-result.ts, the
  * `Record` types here fail to compile until it has words.
  */
+import type { StopReason } from "@/lib/assistant/harness/ports";
 import type { SiteDayRefusalReason } from "@/lib/metering/site-day-evidence";
 import type { OperationFailureCode } from "@/lib/types/domain";
 import type { ResultCategory, ResultHypothesisCode, ResultRole } from "./site-day-result";
@@ -88,6 +89,29 @@ export const OUTCOME_NOTES = {
 
 export const ZONE_FALLBACK_NOTE =
   "The microgrid had no valid time zone saved, so the day was read in UTC. Set the zone and start a new investigation for the local day.";
+
+/**
+ * Why an assisted step stopped, in the words of the closed reasons of the
+ * harness (`StopReason`) and of the database refusing a proposal
+ * (`proposal_refused`). Fixed text chosen by a code: nothing a model or a
+ * vendor wrote reaches a person through it. A stop leaves the investigation
+ * running (ADR-009 decision 1), which the answers that use these say.
+ */
+export const STOP_WORDS: Readonly<Record<StopReason | "proposal_refused", string>> = {
+  budget_model_calls: "it reached its limit of model calls",
+  budget_tool_calls: "it reached its limit of tool calls",
+  budget_wall_clock: "it ran out of time",
+  budget_tokens: "it reached its limit of tokens",
+  budget_cost: "it reached its limit of cost",
+  aborted: "the request was interrupted",
+  gate_denied: "it was no longer allowed to go on: the assistant or Investigations was turned off, your access changed, or the investigation ended",
+  tool_refused: "it asked for something it may not use",
+  read_refused: "it was refused the investigation's readings",
+  adapter_failed: "it failed",
+  proposal_invalid: "it proposed a result that was not in the form of a result",
+  proposal_refused: "the result it proposed did not pass the checks of its form and citations",
+};
+export const UNKNOWN_STOP_WORDS = "it stopped for a reason this version of MGM does not describe";
 
 /** The words for a code, or the generic line for one a newer version added. */
 export function wordsFor<K extends string>(table: Readonly<Record<K, string>>, code: string, generic: string): string {

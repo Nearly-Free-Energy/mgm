@@ -55,6 +55,7 @@ import {
   type TestUser,
 } from "@/lib/supabase/__tests__/rls.helpers";
 import { dayKeyInZone } from "@/lib/timezone/day-key";
+import { POST as assistRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/assist/route";
 import { POST as cancelRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/cancel/route";
 import { POST as continueRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/continue/route";
 import { POST as startRoute } from "@/app/api/microgrids/[id]/investigations/route";
@@ -170,7 +171,7 @@ afterEach(async () => {
   session.caller = null;
   await setPlugin(ORG_A, true);
   const svc = await serviceClient();
-  await svc.from("mgm_plugins").delete().eq("org_id", ORG_A).eq("plugin_name", "metering");
+  await svc.from("mgm_plugins").delete().eq("org_id", ORG_A).in("plugin_name", ["metering", "assistant"]);
   // Each test starts from no investigations (and ten running ones are a
   // microgrid's limit). Written as the owner: it is test cleanup, not a path;
   // no API role can delete either table's rows.
@@ -212,7 +213,7 @@ const evidenceOf = (operationId: string) =>
 
 /** One request to a route as the signed-in person. */
 async function send(
-  handler: typeof startRoute | typeof cancelRoute | typeof continueRoute,
+  handler: typeof startRoute | typeof cancelRoute | typeof continueRoute | typeof assistRoute,
   user: TestUser,
   path: string,
   params: Record<string, string>,
@@ -232,6 +233,12 @@ async function send(
 
 const start = (user: TestUser = managerA, microgridId = MG, date = DATE) =>
   send(startRoute, user, `/api/microgrids/${microgridId}/investigations`, { id: microgridId }, { date });
+
+const startAssisted = (user: TestUser = managerA, microgridId = MG, date = DATE) =>
+  send(startRoute, user, `/api/microgrids/${microgridId}/investigations`, { id: microgridId }, { date, assist: true });
+
+const assist = (operationId: string, user: TestUser = managerA, microgridId = MG) =>
+  send(assistRoute, user, `/api/microgrids/${microgridId}/investigations/${operationId}/assist`, { id: microgridId, operationId }, {});
 
 const cancel = (operationId: string, user: TestUser = managerA, microgridId = MG) =>
   send(cancelRoute, user, `/api/microgrids/${microgridId}/investigations/${operationId}/cancel`, { id: microgridId, operationId }, {});
@@ -253,6 +260,64 @@ const surfaceRequest = (user: TestUser, params: Record<string, string>, organiza
 });
 
 const desc = describe.skipIf(shouldSkip());
+
+// ── Start, asking the assistant (#133 A3-8) ───────────────────────────
+
+desc("the start action's route with the choice to ask the assistant", () => {
+  it("reads and keeps the day, writes no result and leaves the investigation running; then the assist route finishes it with a recorded run", async () => {
+    await setPlugin(ORG_A, true, "assistant");
+    const started = await startAssisted();
+    expect(started.status).toBe(201);
+    expect(started.json).toMatchObject({ status: "running", failure_code: null, outcome: "captured" });
+    const id = started.json.investigation_id as string;
+    expect(operationsOf(MG)).toEqual([expect.objectContaining({ id, status: "running", result: null, created_by: managerA.userId })]);
+    expect(evidenceOf(id)).toEqual([{ outcome: "read", captured_by: managerA.userId }]);
+
+    // The demoable slice: the route runs the scripted double through the real reader, and the result is stored.
+    const asked = await assist(id);
+    expect(asked.status).toBe(200);
+    expect(asked.json).toMatchObject({ status: "completed", outcome: "completed", run_recorded: true });
+    const [row] = operationsOf(MG);
+    expect(row.status).toBe("completed");
+    expect(siteDayResultSchema.safeParse(row.result).success).toBe(true);
+    // One record, still: the assisted step captures only when none is stored.
+    expect(evidenceOf(id)).toHaveLength(1);
+    const runs = ownerRows<{ status: string; harness_id: string; started_by: string }>(
+      `SELECT status, harness_id, started_by FROM public.operation_agent_runs WHERE operation_id = '${id}'`
+    );
+    expect(runs).toEqual([{ status: "completed", harness_id: "scripted", started_by: managerA.userId }]);
+  }, 120_000);
+
+  it("is refused with the assistant's own 409 while the assistant is off (no state row), creating nothing", async () => {
+    const answer = await startAssisted();
+    expect(answer.status).toBe(409);
+    expect(answer.json).toMatchObject({ code: "assistant_disabled" });
+    expect(operationsOf(MG)).toEqual([]);
+    // A plain start does not ask the assistant's gate: it still works.
+    expect((await start()).status).toBe(201);
+  }, 120_000);
+
+  it("leaves a stopped assisted run for Continue: the assistant has had its one run, and Continue stores the standard result without a second record", async () => {
+    await setPlugin(ORG_A, true, "assistant");
+    const id = (await startAssisted()).json.investigation_id as string;
+    // A run that stopped before it wrote anything: reserved and ended as an error, as a refused read leaves it.
+    const reserved = await managerA.client.rpc("fn_operation_agent_run_reserve", {
+      _operation_id: id,
+      _harness_id: "scripted",
+      _harness_version: "1",
+      _model_config_id: "scripted-echo",
+    });
+    expect(reserved.error).toBeNull();
+    const second = await assist(id);
+    expect(second.status).toBe(409);
+    expect(second.json).toMatchObject({ code: "agent_run_exists", investigation_id: id, href: `/microgrids/${MG}/investigations/${id}` });
+    expect(operationsOf(MG)[0]).toMatchObject({ status: "running", result: null });
+    const continued = await continueOn(id);
+    expect(continued.status).toBe(200);
+    expect(continued.json).toMatchObject({ status: "completed", outcome: "completed" });
+    expect(evidenceOf(id)).toHaveLength(1);
+  }, 120_000);
+});
 
 // ── Start ───────────────────────────────────────────────────────────────
 

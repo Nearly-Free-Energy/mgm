@@ -8,10 +8,12 @@ import type { Href } from "@/lib/gui/contract";
 export const INVESTIGATIONS_VIEW = "operations.investigations";
 export const INVESTIGATION_VIEW = "operations.investigation";
 
-/** The three actions' ids; OPERATIONS_SURFACE (../surface.ts) defines them. */
+/** The actions' ids; OPERATIONS_SURFACE (../surface.ts) defines them. */
 export const START_INVESTIGATION_ACTION = { id: "operations.start-investigation", title: "Start an investigation" } as const;
 export const CANCEL_INVESTIGATION_ACTION = { id: "operations.cancel-investigation", title: "Cancel investigation" } as const;
 export const CONTINUE_INVESTIGATION_ACTION = { id: "operations.continue-investigation", title: "Continue investigation" } as const;
+/** The fourth, the assistant's one run of a running investigation (#133 A3-8). */
+export const ASSIST_INVESTIGATION_ACTION = { id: "operations.assist-investigation", title: "Ask the assistant" } as const;
 
 /** The link from one investigation back to the list. */
 export const INVESTIGATIONS_LINK = "operations.investigations-list";

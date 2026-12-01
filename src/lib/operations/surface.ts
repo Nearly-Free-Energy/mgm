@@ -4,9 +4,10 @@ import "server-only";
  * What the operations plugin contributes to GUIs (src/lib/gui/surface.ts), its
  * first consumer (#133 A2-13; ADR-007 decisions 2 and 9): a microgrid's
  * investigations as the `operations.investigations` view, one stored
- * investigation as the `operations.investigation` view, the three actions that
+ * investigation as the `operations.investigation` view, the four actions that
  * write (`operations.start-investigation`, `operations.continue-investigation`,
- * `operations.cancel-investigation`) and the plugin's own entity kind, `operations.operation`, so a path can name
+ * `operations.cancel-investigation`, and the assistant's
+ * `operations.assist-investigation`, #133 A3-8) and the plugin's own entity kind, `operations.operation`, so a path can name
  * an investigation and the host resolves it to its organization through
  * `operationOrganization` (./surface/investigation.ts).
  *
@@ -35,10 +36,19 @@ import "server-only";
  * until a manager turns it on, so no tab shows before then. There is no
  * navigation entry: the tab and the links between the two views reach both.
  *
- * Its actions are its three write routes (RFC #259 § 3), all `humanOnly`, and
+ * Its actions are its four write routes (RFC #259 § 3), all `humanOnly`, and
  * `targeted: false`: another plugin's view of a microgrid is no place to
  * start one, and the start form begins at the day the list's loader
  * supplies as prefill.
+ *
+ * The assist action (#133 A3-8) is the assistant's one run of a running
+ * investigation. It is offered on the investigation's page only while the
+ * assistant plugin is on for the organization (the loader reads its
+ * state, ./surface/investigation.ts), and `available()` answers the gate's own
+ * reason when it is off, so a stale page or a catalog read cannot enable it.
+ * It is human only and `targeted: false`. The start action's `assist` field
+ * asks for it at the start (./schemas.ts). A3-8 is not releasable as a
+ * feature until A3-10: the only harness is the scripted double.
  *
  * `repeat`: starting is "unsafe". The create function takes no request key
  * (evidence E4), so a second identical send makes a second running
@@ -50,11 +60,17 @@ import "server-only";
  * "safe" for the same reason once it has finished the investigation, and
  * before that it makes a record only when none is stored (a second send
  * after a waiting day reads again and stores nothing), so no second send
- * writes a second of anything.
+ * writes a second of anything. Asking the assistant is "safe" too: the
+ * database holds one run per investigation, so a second send is refused
+ * (409 `agent_run_exists`, or `operation_not_running` once the first
+ * finished it) and writes nothing, as repeat/operations.ts sends it to show.
  */
-import type { Contribution } from "@/lib/gui/surface";
+import type { ActionRequest, Contribution } from "@/lib/gui/surface";
 import { OPERATION_ENTITY_KIND, OPERATIONS_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import { ASSISTANT_OFF_REASON, ASSISTANT_UNKNOWN_REASON, assistantState } from "./assistant-state";
 import {
+  ASSIST_INVESTIGATION_BODY_VERSION,
+  AssistInvestigationBody,
   CANCEL_INVESTIGATION_BODY_VERSION,
   CancelInvestigationBody,
   CONTINUE_INVESTIGATION_BODY_VERSION,
@@ -70,12 +86,29 @@ import { INVESTIGATIONS_EXAMPLES } from "./surface/investigations-examples";
 import { loadInvestigations } from "./surface/investigations";
 import { INVESTIGATIONS_KEYS } from "./surface/investigations-model";
 import {
+  ASSIST_INVESTIGATION_ACTION,
   CANCEL_INVESTIGATION_ACTION,
   CONTINUE_INVESTIGATION_ACTION,
   INVESTIGATION_VIEW,
   INVESTIGATIONS_VIEW,
   START_INVESTIGATION_ACTION,
 } from "./surface/names";
+
+/**
+ * Whether the assistant plugin is on for the organization the action is
+ * offered in (./assistant-state.ts): true for each id, or the reason. A state
+ * that cannot be read is a reason too, so the action is not offered on a
+ * guess. The route asks the gate again (a write, with its own codes), so this
+ * only saves a person a click.
+ */
+async function assistAvailable(req: ActionRequest, ids: string[]): Promise<Record<string, true | string>> {
+  let answer: true | string = "The assistant is not available here.";
+  if (req.organizationId !== null) {
+    const state = await assistantState(req.supabase, req.organizationId);
+    answer = state === "on" ? true : state === "off" ? ASSISTANT_OFF_REASON : ASSISTANT_UNKNOWN_REASON;
+  }
+  return Object.fromEntries(ids.map((id) => [id, answer]));
+}
 
 export const OPERATIONS_SURFACE: Contribution = {
   plugin: OPERATIONS_PLUGIN_NAME,
@@ -142,6 +175,24 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+    },
+    // One confirmation: it spends the investigation's one assistant run, and
+    // a stop leaves it running for Continue or Cancel. Writes only through
+    // the same result function as Continue, which checks form and citations.
+    {
+      ...ASSIST_INVESTIGATION_ACTION,
+      target: OPERATION_ENTITY_KIND,
+      input: AssistInvestigationBody,
+      inputVersion: ASSIST_INVESTIGATION_BODY_VERSION,
+      method: "POST",
+      path: "/api/microgrids/[id]/investigations/[operationId]/assist",
+      bind: { path: { id: "microgrid", operationId: OPERATION_ENTITY_KIND } },
+      risk: "write",
+      confirm: "confirm",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+      available: assistAvailable,
     },
     // One confirmation: cancelling ends the investigation for good, and its
     // day needs a new one. Not destructive: what was captured is kept.
