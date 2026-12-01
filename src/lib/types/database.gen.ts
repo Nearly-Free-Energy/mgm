@@ -2012,6 +2012,14 @@ export type Database = {
         }
         Returns: undefined
       }
+      fn_client_app_staff_target: {
+        Args: { _user_id: string }
+        Returns: boolean
+      }
+      fn_client_app_tenant_only: {
+        Args: { _user_id: string }
+        Returns: boolean
+      }
       fn_client_approval_record: {
         Args: { _authorization_id: string; _user_id: string }
         Returns: {
@@ -2028,6 +2036,38 @@ export type Database = {
           kind: string
           label: string
           outcome: string
+        }[]
+      }
+      fn_client_grants_list: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          client_id: string
+          granted_at: string
+          kind: string
+          label: string
+          sessions: number
+        }[]
+      }
+      fn_client_grants_of_tenant: {
+        Args: { _tenant_id: string }
+        Returns: {
+          access_id: string
+          client_id: string
+          granted_at: string
+          kind: string
+          label: string
+          sessions: number
+        }[]
+      }
+      fn_client_grants_visible: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          client_id: string
+          granted_at: string
+          kind: string
+          label: string
+          sessions: number
+          user_id: string
         }[]
       }
       fn_client_sessions_end: {

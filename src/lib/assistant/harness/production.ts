@@ -8,12 +8,13 @@
  * which the server chose from the operation the operator started, so a model
  * supplies no path, no view id and no link.
  *
- * The `investigate_stored` calculation joins when the read port that feeds it
- * exists (A3-6, A3-8): until then the registered harness is the scripted
- * double and nothing reaches a model. If a second view is marked for the
- * assistant, this list does not grow by itself: each tool is a reviewed
- * addition here, and `__tests__/registry.test.ts` pins the list. Nothing
- * imports this module yet except that test.
+ * The `investigate_stored` calculation is bound (`calculations.ts`, A3-7) but
+ * joins here when the read port that feeds it exists (A3-6, A3-8). Until then
+ * the registered harness is the scripted double
+ * (`src/lib/operations/assisted-wiring.ts`) and nothing reaches a model. If a
+ * second view is marked for the assistant, this list does not grow by itself:
+ * each tool is a reviewed addition here, and `__tests__/registry.test.ts`
+ * pins the list.
  */
 import type { ToolDef } from "./registry";
 

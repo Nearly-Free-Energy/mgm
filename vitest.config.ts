@@ -84,6 +84,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/operation_agent_runs.test.ts",
             "src/lib/operations/__tests__/operations.db.test.ts",
             "src/lib/operations/__tests__/start.db.test.ts",
+            "src/lib/operations/__tests__/assisted-step.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "src/lib/operations/surface/__tests__/investigation-assistant.db.test.ts",
             // Component tests of the interface kit and host run in the
@@ -176,6 +177,7 @@ export default defineConfig({
             "src/lib/supabase/__tests__/operation_agent_runs.test.ts",
             "src/lib/operations/__tests__/operations.db.test.ts",
             "src/lib/operations/__tests__/start.db.test.ts",
+            "src/lib/operations/__tests__/assisted-step.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "src/lib/operations/surface/__tests__/investigation-assistant.db.test.ts",
             "packages/mgm-cli/src/__tests__/cli.db.test.ts",

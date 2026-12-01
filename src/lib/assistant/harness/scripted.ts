@@ -33,6 +33,32 @@ export function scriptedModel(script: Script): ModelPort {
   };
 }
 
+/**
+ * An echo double: calls the given tools in order, one per step, then proposes
+ * what the last answer of the tool named by `from` computed (A3-7). With
+ * `investigate_stored` as `from`, it proposes the deterministic investigator's
+ * result, which is what the assisted step's tests and the installation's
+ * registered double stand for. An answer that was not computed (a read's rows)
+ * or never came is proposed as nothing, which the runner refuses as an invalid
+ * proposal.
+ */
+export function echoModel(script: {
+  readonly calls: readonly string[];
+  readonly from: string;
+  readonly usagePerStep?: Pick<Usage, "tokens" | "cost">;
+}): ModelPort {
+  const usage = script.usagePerStep ?? { tokens: 0, cost: 0 };
+  return {
+    async next({ step, observations }) {
+      const call = script.calls[step - 1];
+      if (call !== undefined) return { kind: "tool_calls", calls: [{ tool: call }], usage };
+      const answered = [...observations].reverse().find((observation) => observation.tool === script.from);
+      const result = answered && "output" in answered.answer ? answered.answer.output : null;
+      return { kind: "proposal", result, usage };
+    },
+  };
+}
+
 export function scriptedHarness(deps: { registry: ToolRegistry; reads: ReadPort }, script: Script): Harness {
   return createHarness({ ...deps, model: scriptedModel(script) });
 }
