@@ -34,14 +34,20 @@
  * range's `min`, a list aligned with its ranges, a pointer resolving to the
  * value it repeats, a series as long as the window), and when `snapshotRows`
  * of it gives back the very rows it was given, so a record that is not what
- * the forward code writes (a row out of order, a meter row left out of order)
+ * the forward code writes (rows out of order, a meter's row out of its place)
  * is refused and not silently reshaped.
  *
- * What it cannot see: a meter row removed with `omitted` left at 0. Meters
- * are the one list with no row that counts it, so such a record rebuilds to a
- * snapshot with fewer meters; the host's own cut (`fitToBudget`) always
- * says so in `omitted`, and a record altered after it left the host is not
- * what this function defends against.
+ * What it cannot see: an optional item's row, or a meter row, removed with
+ * `omitted` left at 0. A `dark_cut`, `dark_lowbat`, `dark_after_lowbat`,
+ * `no_data`, `m_unreadable` or `m_id_not_storable` item is optional in the
+ * snapshot and nothing in the rows says whether it existed (the summary's
+ * nulls do not), and meters are the one list with no row that counts it, so
+ * such a record rebuilds to a snapshot with that item absent or fewer meters,
+ * and `snapshotRows` of it equals the rows given. The host's own cut
+ * (`fitToBudget`) always says so in `omitted`, and a record altered after it
+ * left the host is not what this function defends against. If a row ever
+ * counts the optional items or the meters (a new ext version), derive the
+ * check here and drop this paragraph.
  *
  * Pure: no server-only import, no clock, no I/O.
  *
@@ -324,9 +330,11 @@ function same(a: unknown, b: unknown): boolean {
  * checked here and not assumed) and never throws.
  */
 export function snapshotFromRows(record: unknown): SnapshotFromRows {
-  const state = record !== null && typeof record === "object" ? (record as { state?: unknown }).state : undefined;
-  if (state !== "stored") return { ok: false, reason: "record_unreadable" };
   try {
+    // The `state` read is inside the try too: a getter or a Proxy trap on the record can throw there, and a
+    // value whose state cannot be read is not a stored record.
+    const state = record !== null && typeof record === "object" ? (record as { state?: unknown }).state : undefined;
+    if (state !== "stored") return { ok: false, reason: "record_unreadable" };
     const parsed = storedRecordSchema.safeParse(record);
     if (!parsed.success) return { ok: false, reason: "row_invalid" };
     const stored = parsed.data;

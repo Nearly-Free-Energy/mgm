@@ -324,6 +324,65 @@ describe("what is not a stored record", () => {
     }
   });
 
+  it("never throws, whatever a record does when it is read: a getter or a proxy that throws is not a stored record", () => {
+    const record = extOf("00000000-0000-4000-8000-0000000000e1", exampleReadSnapshot());
+    const boom = (): never => {
+      throw new Error("x");
+    };
+    const hostile: unknown[] = [
+      {
+        get state(): unknown {
+          return boom();
+        },
+      },
+      new Proxy({}, { get: boom }),
+      new Proxy({}, { getPrototypeOf: boom, ownKeys: boom, has: boom, get: boom }),
+      {
+        ...record,
+        get evidence(): unknown {
+          return boom();
+        },
+      },
+      {
+        ...record,
+        get rows(): unknown {
+          return boom();
+        },
+      },
+    ];
+    for (const value of hostile) {
+      let result: ReturnType<typeof snapshotFromRows> | undefined;
+      expect(() => {
+        result = snapshotFromRows(value);
+      }).not.toThrow();
+      expect(result!.ok).toBe(false);
+      if (!result!.ok) expect(INVERSE_REFUSALS).toContain(result!.reason);
+    }
+  });
+
+  it("accepts, as documented, the removal of an optional item's row with omitted left at 0 (nothing in the rows counts them)", () => {
+    const record = extOf("00000000-0000-4000-8000-0000000000e1", exampleReadSnapshot());
+    const full = snapshotFromRows(record);
+    expect(full.ok).toBe(true);
+    let removed = 0;
+    for (const ptr of ["/items/dark_cut", "/items/dark_lowbat", "/items/no_data", "/items/m_unreadable"]) {
+      const rows = record.rows.filter((r) => !("ptr" in r && r.ptr === ptr));
+      if (rows.length === record.rows.length) continue;
+      removed++;
+      const back = snapshotFromRows({ ...record, rows });
+      expect(back.ok, ptr).toBe(true);
+      if (back.ok && full.ok) {
+        const key = ptr.slice("/items/".length);
+        expect(key in back.snapshot.items, ptr).toBe(false);
+        expect(key in full.snapshot.items, ptr).toBe(true);
+      }
+    }
+    // The summary's row is the one a snapshot always has: its loss is a cut record, not a smaller snapshot.
+    const noSummary = record.rows.filter((r) => r.row !== "summary");
+    expect(snapshotFromRows({ ...record, rows: noSummary })).toEqual({ ok: false, reason: "record_cut_for_size" });
+    expect(removed).toBeGreaterThan(0);
+  });
+
   it("answers row_invalid for a stored record the ext's own schema refuses", () => {
     const record = extOf("00000000-0000-4000-8000-0000000000e1", exampleReadSnapshot());
     for (const broken of [
