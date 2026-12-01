@@ -327,8 +327,9 @@ const ACTIONS: ActionDef[] = [
     ...SHARED,
   },
   // A ceremony (#273): the person and the app, with nothing to tick or type.
-  // Destructive: the app is signed out at once everywhere and cannot sign in
-  // as them again until they approve it again. Who may end whose is
+  // Destructive: MGM refuses the app at once and it can no longer refresh (a
+  // token it holds works at the database API until it expires, ADR-008
+  // decisions 4 and 6), and it cannot sign in as them again until they approve it again. Who may end whose is
   // fn_client_app_end_for_user's alone, the rule the Users page lists apps
   // by; the caller's own id is refused, as a person revokes their own apps
   // from Connected apps. A second send ends nothing: no session and no

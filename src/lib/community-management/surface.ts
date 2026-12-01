@@ -287,8 +287,9 @@ const ACTIONS: ActionDef[] = [
     ...SHARED,
   },
   // A ceremony (#273): the address, the unit and the app, with nothing to
-  // tick or type. Destructive: the app is signed out at once everywhere and
-  // cannot sign in as them again until they approve it again. Only a person
+  // tick or type. Destructive: MGM refuses the app at once and it can no
+  // longer refresh (a token it holds works at the database API until it
+  // expires, ADR-008 decisions 4 and 6), and it cannot sign in as them again until they approve it again. Only a person
   // whose rows are all tenant rows is reached this way
   // (fn_client_app_end_for_tenant_access); the caller's own row is refused.
   // A second send ends nothing: no session and no unrevoked consent is left,
