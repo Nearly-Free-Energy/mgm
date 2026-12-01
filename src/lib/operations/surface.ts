@@ -44,8 +44,12 @@ import "server-only";
  * The assist action (#133 A3-8) is the assistant's one run of a running
  * investigation. It is offered on the investigation's page only while the
  * assistant plugin is on for the organization (the loader reads its
- * state, ./surface/investigation.ts), and `available()` answers the gate's own
- * reason when it is off, so a stale page or a catalog read cannot enable it.
+ * state, ./surface/investigation.ts), and `available()` answers
+ * `ASSISTANT_OFF_REASON` (./assistant-state.ts) when it is off, so a stale page
+ * or a catalog read cannot enable it. The assist route's own 409 carries the
+ * gate's generic text, since `DISABLED_MESSAGES` has no entry for the assistant
+ * plugin; the two differ in words, not in effect. If an assistant entry is
+ * added there, use it here too.
  * It is human only and `targeted: false`. The start action's `assist` field
  * asks for it at the start (./schemas.ts). A3-8 is not releasable as a
  * feature until A3-10: the only harness is the scripted double.

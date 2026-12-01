@@ -1171,9 +1171,11 @@ same interface in the person's own session through `harness-read.ts`
   reader, wraps what the model reads as untrusted data (ADR-009 decision 7).
   There is no per-person limit on these reads: `client-limits.ts` counts no
   browser session, and A3-8 decided against adding one, since ADR-009 decision
-  6 bounds a run by its tool-call budget (8 reads), one run per investigation
-  and the organization's cap per 24 hours in the database, and names no other
-  limit. If those prove too loose, a limit per person belongs in
+  6 bounds a run by its tool-call budget (8 tool calls, shared with
+  `investigate_stored`), one run per investigation and the organization's cap
+  per 24 hours in the database, besides the 12 model calls, 120 seconds, token
+  ceiling and cost cap it names for the run, and names no per-person limit.
+  If those prove too loose, a limit per person belongs in
   `client-limits.ts` and the assist route. If a reader is added, it asks that
   gate first too and goes into `ASSISTANT_READERS` with a test that pins the
   order.

@@ -74,9 +74,10 @@ const UUID_RE =
  * running and a step after that refused: it is then still running.
  *
  * No per-person limiter on harness reads: ADR-009 decision 6 bounds a run by
- * its tool-call budget (8), one run per investigation and the organization's
- * 24-hour cap in the database, and names no other limit. If that proves too
- * loose, client-limits.ts (which counts no browser session) is where one
+ * its tool-call budget (8 tool calls, shared with `investigate_stored`), one
+ * run per investigation and the organization's 24-hour cap in the database,
+ * besides its model-call, wall-clock, token and cost caps, and names no
+ * per-person limit. If that proves too loose, client-limits.ts (which counts no browser session) is where one
  * would go.
  */
 export async function POST(
