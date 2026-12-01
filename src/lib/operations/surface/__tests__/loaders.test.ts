@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFmt } from "@/lib/gui/fmt";
 import type { InstallationRequest, SurfaceRequest } from "@/lib/gui/surface";
 import type { OperationsResult } from "../../repository";
-import type { InvestigationDetail } from "../../types";
+import type { AssistantRunHistory, InvestigationDetail } from "../../types";
 import { investigation as example, record } from "../examples";
 import { exampleRefusedSnapshot } from "../evidence-examples";
 
@@ -25,6 +25,7 @@ const dispose = vi.fn(async () => {});
 const reader = {
   getInvestigation: vi.fn<(id: string) => Promise<OperationsResult<InvestigationDetail>>>(),
   listInvestigations: vi.fn(),
+  getAssistantRunHistory: vi.fn<(id: string) => Promise<OperationsResult<AssistantRunHistory>>>(),
 };
 const compose = vi.fn();
 vi.mock("../../compose", () => ({
@@ -40,6 +41,9 @@ vi.mock("@/lib/plugins/state", async (importOriginal) => ({
 }));
 
 import { loadInvestigation, operationOrganization } from "../investigation";
+import { loadInvestigationRun } from "../investigation-run";
+import { run } from "../investigation-run-examples";
+import { ASSISTANT_RUN_CAP } from "../../assistant-run";
 import { loadInvestigations } from "../investigations";
 import { INVESTIGATION_REFUSALS } from "../refusals";
 
@@ -81,11 +85,19 @@ const detail = (microgridId = MICROGRID): InvestigationDetail => ({
   evidence: [],
 });
 
+const history = (over: Partial<AssistantRunHistory> = {}, microgridId = MICROGRID): AssistantRunHistory => ({
+  investigation: example(1, { microgridId, status: "running" }),
+  run: null,
+  startedLast24h: 0,
+  ...over,
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   compose.mockResolvedValue({ ok: true, data: { operations: reader, scope: {}, dispose } });
   reader.getInvestigation.mockResolvedValue({ ok: true, data: detail() });
   reader.listInvestigations.mockResolvedValue({ ok: true, data: [example(1)] });
+  reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history() });
   pluginOn.mockReset().mockResolvedValue(false);
 });
 
@@ -112,6 +124,43 @@ describe("loadInvestigation", () => {
     // A state that cannot be read is not on: the action is not offered on a guess.
     pluginOn.mockRejectedValue(new Error("down"));
     expect(await actions()).toEqual(["operations.continue-investigation", "operations.cancel-investigation"]);
+  });
+
+  it("offers Ask the assistant only while the investigation has no run and the cap has room, reading the run through the same reader", async () => {
+    const actions = async () => {
+      const loaded = await loadInvestigation(request());
+      if (!loaded.ok) throw new Error("not loaded");
+      return loaded.model.actions.map((a) => a.action);
+    };
+    const kept = ["operations.continue-investigation", "operations.cancel-investigation"];
+    pluginOn.mockResolvedValue(true);
+    // No run, room under the cap: offered.
+    expect(await actions()).toContain("operations.assist-investigation");
+    expect(reader.getAssistantRunHistory).toHaveBeenCalledWith(OP);
+    // A run that stopped, expired or is in progress: the second try is refused by the database, so it is not offered.
+    for (const status of ["stopped_budget", "error", "expired", "running", "completed", "stopped_cancel"] as const) {
+      reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({ run: run(1, { status }) }) });
+      expect(await actions(), status).toEqual(kept);
+    }
+    // The cap spent, with no run here.
+    reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({ startedLast24h: ASSISTANT_RUN_CAP }) });
+    expect(await actions()).toEqual(kept);
+    // Room just under it.
+    reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({ startedLast24h: ASSISTANT_RUN_CAP - 1 }) });
+    expect(await actions()).toContain("operations.assist-investigation");
+    // A record that cannot be read is not offered on a guess; the page still loads.
+    reader.getAssistantRunHistory.mockResolvedValue(failure(503, "operations_unavailable"));
+    expect(await actions()).toEqual(kept);
+    expect(dispose).toHaveBeenCalled();
+  });
+
+  it("reads no run record when the assistant is off or the investigation is not running", async () => {
+    pluginOn.mockResolvedValue(false);
+    await loadInvestigation(request());
+    reader.getInvestigation.mockResolvedValue({ ok: true, data: { investigation: example(1, { status: "completed", result: null }), evidence: [] } });
+    pluginOn.mockResolvedValue(true);
+    await loadInvestigation(request());
+    expect(reader.getAssistantRunHistory).not.toHaveBeenCalled();
   });
 
   it("does not read the assistant plugin's state for an investigation that is not running", async () => {
@@ -200,6 +249,52 @@ describe("loadInvestigation", () => {
     expect(JSON.stringify(loaded)).not.toMatch(/SECRET-FROM-CODE|provider_unavailable/);
     expect(JSON.stringify(loaded)).toContain("This record could not be read as site-day evidence");
     expect(loaded.ok && loaded.model.ext?.data).toMatchObject({ records: [{ state: "unreadable", evidence: record(1).id }] });
+  });
+});
+
+describe("loadInvestigationRun", () => {
+  it("reads the run and the count through the read-only composer for the request's organization, and disposes", async () => {
+    reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({ run: run(1, { status: "stopped_budget", stop: "budget_tool_calls" }), startedLast24h: 9 }) });
+    const loaded = await loadInvestigationRun(request());
+    expect(loaded).toMatchObject({ ok: true, model: { title: "Assistant run" } });
+    expect(compose).toHaveBeenCalledWith({ supabase: expect.anything(), organizationId: ORG });
+    expect(reader.getAssistantRunHistory).toHaveBeenCalledWith(OP);
+    // The run is all it reads: no evidence, no plugin state.
+    expect(reader.getInvestigation).not.toHaveBeenCalled();
+    expect(pluginOn).not.toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(loaded)).toContain("9 of 50");
+  });
+
+  it("does not find an investigation under another microgrid's path", async () => {
+    reader.getAssistantRunHistory.mockResolvedValue({ ok: true, data: history({}, "00000000-0000-4000-8000-0000000000a2") });
+    expect(await loadInvestigationRun(request())).toEqual(INVESTIGATION_REFUSALS.notFound);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [failure(403, "operations_forbidden"), 403],
+    [failure(403, "operations_scope_mismatch"), 404],
+    [failure(404, "operations_not_found"), 404],
+    [failure(503, "operations_unavailable"), 503],
+  ])("answers a refusal with fixed copy: %j is %i", async (refusal, status) => {
+    reader.getAssistantRunHistory.mockResolvedValue(refusal);
+    const loaded = await loadInvestigationRun(request());
+    expect(loaded).toMatchObject({ ok: false, status });
+    expect(JSON.stringify(loaded)).not.toContain("RAW-MESSAGE");
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a refused composition with fixed copy and has nothing to dispose", async () => {
+    compose.mockResolvedValue(failure(403, "operations_forbidden"));
+    expect(await loadInvestigationRun(request())).toEqual(INVESTIGATION_REFUSALS.forbidden);
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
+  it("disposes when the read throws", async () => {
+    reader.getAssistantRunHistory.mockRejectedValue(new Error("boom"));
+    await expect(loadInvestigationRun(request())).rejects.toThrow("boom");
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 });
 

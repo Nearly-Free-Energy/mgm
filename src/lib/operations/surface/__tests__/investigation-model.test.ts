@@ -263,6 +263,32 @@ describe("the investigation view's model, for investigations the cases do not re
     }
   });
 
+  it("stops offering Ask the assistant once the investigation has its run or the organization's cap is spent, and keeps Continue and Cancel", () => {
+    const { evidence } = completed("C01");
+    const kept = ["operations.continue-investigation", "operations.cancel-investigation"];
+    // A run exists whatever became of it (stopped, expired, in progress): the database refuses a second (agent_run_exists).
+    for (const ask of ["exists", "spent", "unknown"] as const) {
+      const built = model({ investigation: investigation(), evidence, fmt, assistant: true, ask });
+      expect(built.actions.map((a) => a.action), ask).toEqual(kept);
+      expect(strictParseModel(VIEW, built).ok, ask).toBe(true);
+    }
+    // Said nothing of the run, it is offered, as before this was read.
+    expect(model({ investigation: investigation(), evidence, fmt, assistant: true, ask: "none" }).actions[0].action).toBe("operations.assist-investigation");
+    // The assistant off keeps it off whatever the record says.
+    expect(model({ investigation: investigation(), evidence, fmt, assistant: false, ask: "none" }).actions.map((a) => a.action)).toEqual(kept);
+  });
+
+  it("leaves what an assistant reads of the investigation as it was: the run changes the actions and no field, key or ext", () => {
+    const { evidence } = completed("C01");
+    const base = model({ investigation: investigation(), evidence, fmt, assistant: true });
+    for (const ask of ["exists", "spent", "unknown"] as const) {
+      const built = model({ investigation: investigation(), evidence, fmt, assistant: true, ask });
+      expect(built.body).toEqual(base.body);
+      expect(built.ext).toEqual(base.ext);
+      expect(built.links).toEqual(base.links);
+    }
+  });
+
   it("offers nothing on an ended investigation, assistant or not, and says what became of it for each state", () => {
     const { investigation: done, evidence } = completed("C01");
     for (const assistant of [true, false]) {

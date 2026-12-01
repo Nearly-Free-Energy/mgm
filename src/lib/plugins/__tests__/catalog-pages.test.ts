@@ -142,6 +142,7 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/my/apps": "tenant-app",
   "/microgrids/[id]/investigations": "operations",
   "/microgrids/[id]/investigations/[operationId]": "operations",
+  "/microgrids/[id]/investigations/[operationId]/run": "operations",
 };
 
 /** URL paths of every page file under src/app, outside api and tests. */
