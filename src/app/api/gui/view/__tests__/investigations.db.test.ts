@@ -108,6 +108,19 @@ async function setOperations(enabled: boolean | null) {
   if (error) throw new Error(`[investigations.db] mgm_plugins: ${error.message}`);
 }
 
+/** The assistant plugin, off without a state row. */
+async function setAssistant(enabled: boolean | null) {
+  const svc = await serviceClient();
+  if (enabled === null) {
+    await svc.from("mgm_plugins").delete().eq("org_id", ORG).eq("plugin_name", "assistant");
+    return;
+  }
+  const { error } = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: ORG, plugin_name: "assistant", version: "0.1.0", enabled }, { onConflict: "org_id,plugin_name" });
+  if (error) throw new Error(`[investigations.db] mgm_plugins: ${error.message}`);
+}
+
 async function cleanup() {
   const svc = await serviceClient();
   await svc.from("mgm_plugins").delete().in("org_id", [ORG, OTHER_ORG]);
@@ -210,6 +223,46 @@ desc("the investigation view through the host", () => {
     expect(fields.find((f) => f.key === "status")?.value.text).toBe("Running");
     // Plugin-kind segments are not lowercased by the host; a lowercase uuid is the same page.
     expect((await as(manager, investigationHref(operation.toUpperCase()))).status).toBe(200);
+  });
+
+  it("offers Ask the assistant first on a running investigation only while the assistant plugin is on, as an enabled action bound to it", async () => {
+    await setAssistant(true);
+    try {
+      const model = (await (await as(manager, investigationHref())).json()) as Model;
+      expect(model.actions.map((a) => [a.action, a.enabled])).toEqual([
+        ["operations.assist-investigation", true],
+        ["operations.continue-investigation", true],
+        ["operations.cancel-investigation", true],
+      ]);
+      expect(model.actions[0]).toMatchObject({ label: "Ask the assistant", params: { id: MG, operationId: operation } });
+      // The same page with the assistant off, or with no state row (off), is as it was.
+      for (const state of [false, null] as const) {
+        await setAssistant(state);
+        const without = (await (await as(manager, investigationHref())).json()) as Model;
+        expect(without.actions.map((a) => a.action), String(state)).toEqual([
+          "operations.continue-investigation",
+          "operations.cancel-investigation",
+        ]);
+      }
+    } finally {
+      await setAssistant(null);
+    }
+  });
+
+  it("disables Ask the assistant with the rest while Investigations is off, even with the assistant on", async () => {
+    await setAssistant(true);
+    await setOperations(false);
+    try {
+      const model = (await (await as(manager, investigationHref())).json()) as Model;
+      expect(model.actions.map((a) => [a.action, a.enabled])).toEqual([
+        ["operations.assist-investigation", false],
+        ["operations.continue-investigation", false],
+        ["operations.cancel-investigation", false],
+      ]);
+    } finally {
+      await setOperations(true);
+      await setAssistant(null);
+    }
   });
 
   it("serves it while the plugin is off, under the gate's notice with Continue and Cancel disabled", async () => {

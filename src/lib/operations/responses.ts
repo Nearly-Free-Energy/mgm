@@ -9,9 +9,10 @@
  * The text is fixed here or in ./copy.ts, or the capability's own fixed
  * refusal copy (./errors.ts): never a database or vendor message.
  */
-import { FAILURE_WORDS, UNKNOWN_FAILURE_WORDS, wordsFor } from "./copy";
+import type { AssistedStepResult } from "./assisted-step";
+import { FAILURE_WORDS, STOP_WORDS, UNKNOWN_FAILURE_WORDS, UNKNOWN_STOP_WORDS, wordsFor } from "./copy";
 import type { OperationsFailure } from "./repository";
-import type { StartedInvestigation } from "./start";
+import type { CapturedInvestigation, StartedInvestigation } from "./start";
 import { investigationHref } from "./surface/names";
 import type { Investigation } from "./types";
 
@@ -30,13 +31,18 @@ function summary(investigation: Investigation) {
   };
 }
 
-function outcomeAnswer(status: number, { investigation, outcome }: StartedInvestigation): RouteAnswer {
+const CAPTURED =
+  "The day was read and kept. The investigation is running, with no result yet: ask the assistant on its page, continue it to store the standard result, or cancel it.";
+
+function outcomeAnswer(status: number, { investigation, outcome }: StartedInvestigation | CapturedInvestigation): RouteAnswer {
   const message =
     outcome === "completed"
       ? "Investigation finished."
-      : outcome === "waiting"
-        ? WAITING
-        : wordsFor(FAILURE_WORDS, investigation.failureCode ?? "", UNKNOWN_FAILURE_WORDS);
+      : outcome === "captured"
+        ? CAPTURED
+        : outcome === "waiting"
+          ? WAITING
+          : wordsFor(FAILURE_WORDS, investigation.failureCode ?? "", UNKNOWN_FAILURE_WORDS);
   return {
     status,
     body: {
@@ -48,11 +54,56 @@ function outcomeAnswer(status: number, { investigation, outcome }: StartedInvest
   };
 }
 
-/** A start's success: the investigation exists, finished, ended or waiting. */
-export const startedAnswer = (started: StartedInvestigation): RouteAnswer => outcomeAnswer(201, started);
+/**
+ * A start's success: the investigation exists, finished, ended or waiting, or,
+ * for a start that asked for the assistant, `captured`: kept and running.
+ */
+export const startedAnswer = (started: StartedInvestigation | CapturedInvestigation): RouteAnswer => outcomeAnswer(201, started);
 
 /** A continue's success, in the same words as a start's: nothing is created, so 200. */
 export const continuedAnswer = (continued: StartedInvestigation): RouteAnswer => outcomeAnswer(200, continued);
+
+const AFTER_STOP = " The investigation is still running: continue it to store the standard result, or cancel it.";
+const ENDED_MEANWHILE = " The investigation was ended while the assistant worked, so nothing was stored.";
+const COMPLETED_ASSISTED =
+  "Investigation finished. An assisted run is recorded for it, and the result's form and citations were checked before it was stored.";
+
+/**
+ * An assisted step's success (#133 A3-8): the result stored (`completed`), the
+ * capture ended it or found the day not over (`failed`, `waiting`, in the
+ * words of a start), or the step stopped (`stopped`), which leaves the
+ * investigation as it was, running, for the person to continue or cancel
+ * (ADR-009 decision 1). Nothing is created, so 200. `stop_reason` is the
+ * harness's closed reason and `refusal` the database's code when it refused
+ * the proposal; `run_recorded` says whether the run's end reached the
+ * database. The copy says "an assisted run is recorded" and "form and
+ * citations checked", never "checked by the database" or "produced by the
+ * assistant" (ADR-009 decision 6).
+ */
+export function assistedAnswer(data: Extract<AssistedStepResult, { ok: true }>["data"]): RouteAnswer {
+  const { investigation } = data;
+  const href = investigationHref(investigation.microgridId, investigation.id);
+  if (data.outcome === "completed") {
+    return {
+      status: 200,
+      body: { ...summary(investigation), outcome: "completed", message: COMPLETED_ASSISTED, run_recorded: data.run.recorded, href },
+    };
+  }
+  if (data.outcome !== "stopped") return outcomeAnswer(200, { investigation, outcome: data.outcome });
+  const why = `The assistant stopped: ${wordsFor(STOP_WORDS, data.reason, UNKNOWN_STOP_WORDS)}.`;
+  return {
+    status: 200,
+    body: {
+      ...summary(investigation),
+      outcome: "stopped",
+      stop_reason: data.reason,
+      refusal: data.refusal,
+      message: investigation.status === "running" ? `${why}${AFTER_STOP}` : `${why}${ENDED_MEANWHILE}`,
+      run_recorded: data.run.recorded,
+      href,
+    },
+  };
+}
 
 export function cancelledAnswer(investigation: Investigation): RouteAnswer {
   return {

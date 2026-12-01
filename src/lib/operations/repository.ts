@@ -11,6 +11,7 @@
  */
 import type {
   Operation,
+  OperationAgentRun,
   OperationCaptureResult,
   OperationEvidence,
   OperationEvidenceOutcome,
@@ -20,7 +21,14 @@ import type {
   UserRoleRecord,
 } from "@/lib/types/domain";
 import type { SiteDayEvidence } from "@/lib/metering/site-day-evidence";
-import type { CaptureOutcome, Investigation, InvestigationDetail } from "./types";
+import type {
+  AssistantRun,
+  AssistantRunFigures,
+  AssistantRunIdentity,
+  CaptureOutcome,
+  Investigation,
+  InvestigationDetail,
+} from "./types";
 
 export type OperationsScope = {
   organizationId: string;
@@ -99,6 +107,10 @@ export interface OperationsRepository {
   }): Promise<RepositoryOutcome<OperationCaptureResult>>;
   /** `fn_operation_result` */
   recordResult(operationId: string, result: unknown): Promise<RepositoryOutcome<Operation>>;
+  /** `fn_operation_agent_run_reserve` (the assistant's one run of an investigation, ADR-009 decision 6). */
+  reserveAgentRun(input: { operationId: string } & AssistantRunIdentity): Promise<RepositoryOutcome<OperationAgentRun>>;
+  /** `fn_operation_agent_run_finish` */
+  finishAgentRun(input: { runId: string } & AssistantRunFigures): Promise<RepositoryOutcome<OperationAgentRun>>;
   /** `fn_operation_transition`: cancel, or fail with `access_refused` (the two it takes from a step). */
   transition(
     operationId: string,
@@ -128,6 +140,20 @@ export interface OperationsCapabilityContract {
   ): Promise<OperationsResult<CaptureOutcome>>;
   /** Completes the investigation with a `site-day-result/1` document, through `fn_operation_result`. */
   writeResult(operationId: string, result: unknown): Promise<OperationsResult<Investigation>>;
+  /**
+   * Reserves the assistant's one run of a running investigation, through
+   * `fn_operation_agent_run_reserve`, before the first model call: the
+   * database refuses a second run of the operation (`agent_run_exists`), a
+   * run past the organization's 24-hour cap (`agent_run_cap_reached`) and an
+   * investigation that is not running, in one lock (ADR-009 decision 6).
+   */
+  reserveAssistantRun(operationId: string, identity: AssistantRunIdentity): Promise<OperationsResult<AssistantRun>>;
+  /**
+   * Ends a reserved run with its figures, through
+   * `fn_operation_agent_run_finish`. Not refused for a cancelled operation:
+   * the run that was in flight is recorded as stopped by the cancel.
+   */
+  finishAssistantRun(runId: string, figures: AssistantRunFigures): Promise<OperationsResult<AssistantRun>>;
   /** Cancels a running investigation, through `fn_operation_transition`. */
   cancelInvestigation(operationId: string): Promise<OperationsResult<Investigation>>;
   /** One investigation with its evidence and result. */

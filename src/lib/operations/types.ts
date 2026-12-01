@@ -6,6 +6,7 @@
  */
 import type { SiteDayEvidence } from "@/lib/metering/site-day-evidence";
 import type {
+  OperationAgentRunStatus,
   OperationEvidenceOutcome,
   OperationFailureCode,
   OperationStatus,
@@ -88,3 +89,38 @@ export type CaptureOutcome =
     }
   | { disposition: "operation_failed"; investigation: InvestigationState }
   | { disposition: "waiting"; investigation: InvestigationState };
+
+/**
+ * The record of one assisted run of an investigation, as the capability
+ * answers a reservation or the end of one (migration 20261130120000; ADR-009
+ * decision 6). Only what a step needs: the run's id, the operation it is on,
+ * its status and its start. The starter, the figures and the trace stay in
+ * the database; A3-10's view reads them there.
+ */
+export type AssistantRun = {
+  id: string;
+  operationId: string;
+  status: OperationAgentRunStatus;
+  startedAt: string;
+};
+
+/** Who ran the assistant: the three tokens the run record keeps (harness, its version, the model configuration). */
+export type AssistantRunIdentity = { harnessId: string; harnessVersion: string; modelConfigId: string };
+
+/**
+ * What a run reports when it ends. The status is one a caller may write; the
+ * database records anything out of bounds as `error` rather than refusing
+ * it, so a figure of the wrong size never loses a run's cost or its place in
+ * the cap (the migration's item 8).
+ */
+export type AssistantRunFigures = {
+  status: Extract<OperationAgentRunStatus, "completed" | "stopped_budget" | "stopped_cancel" | "error">;
+  steps: number;
+  toolCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costMicro: number;
+  latencyMs: number;
+  /** Closed events only (src/lib/assistant/harness/trace.ts); the database checks its shape and size. */
+  trace: unknown;
+};

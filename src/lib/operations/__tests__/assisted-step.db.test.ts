@@ -23,11 +23,18 @@
  *     plugin turned off, or the person's role removed, during a run stops the
  *     next model call (the model is not asked again); before a run they refuse
  *     it, with nothing captured;
- *   - two steps at once make one record and one result; a step that stopped
- *     before its write is taken again without a second record;
+ *   - two steps at once make one record, one run and one result; a step that
+ *     stopped before its write is not taken again (the operation's one run is
+ *     spent, ADR-009 decision 6): the person continues it, which stores the
+ *     deterministic result without a second record;
+ *   - the run record (A3-8): one row per assisted step that reached the model,
+ *     reserved before the first call and ended with the figures whatever the
+ *     outcome (completed, a budget, a cancel, an error), read back with the
+ *     service client;
  *   - plain start and continue work with the assistant plugin off;
- *   - the installation's registered double reaches no model and leaves the
- *     operation running.
+ *   - the installation's registered double reaches no model; given a reader
+ *     that refuses, it leaves the operation running (the route's own reader is
+ *     tested in the route's database test).
  *
  * Requires a running local Supabase (same harness as rls.test.ts);
  * `SKIP_RLS_TESTS=1` skips it.
@@ -49,14 +56,16 @@ import { CASES, CASE_VARIANTS, type CaseId } from "@/lib/metering/__tests__/inve
 import { MeteringCapability } from "@/lib/metering/capability";
 import { ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { resetMgmRuntimeForTests } from "@/lib/runtime/root";
-import { composeAssistedStep } from "../assisted-compose";
-import type { AssistedStepResult } from "../assisted-step";
+import { assistedStep } from "../assisted-compose";
+import type { TraceEvent } from "@/lib/assistant/harness/trace";
+import { traceStoredBytes, type AssistedStepResult } from "../assisted-step";
 import { composeOperations } from "../compose";
 import { investigate } from "../investigator";
 import { captureAllCases, type CapturedCase } from "../investigator/__tests__/case-evidence";
 import type { OperationsCapabilityContract, OperationsResult } from "../repository";
 import { siteDayResultSchema } from "../site-day-result";
 import { continueAttemptKey, continueInvestigation, startInvestigation } from "../start";
+import { registeredHarness } from "../assisted-wiring";
 import { BUDGETS, echoHarness, type EchoOptions } from "./assisted-helpers";
 
 const ORG = "0c5b0000-0000-4000-8000-0000000000a7";
@@ -148,9 +157,19 @@ async function setPlugin(plugin: string, enabled: boolean): Promise<void> {
 /** What the tables hold, read with the service client: a read, with no CLI process to spawn and fail. */
 async function operationRow(id: string) {
   const svc = await serviceClient();
-  const { data, error } = await svc.from("operations").select("status, failure_code, result").eq("id", id).single();
+  const { data, error } = await svc.from("operations").select("status, failure_code, result, microgrid_id").eq("id", id).single();
   if (error) throw new Error(`[assisted.db] operations: ${error.message}`);
-  return data as { status: string; failure_code: string | null; result: unknown };
+  return data as { status: string; failure_code: string | null; result: unknown; microgrid_id: string };
+}
+/** The assistant's run records of an investigation (at most one), figures and trace included. */
+async function runRows(id: string) {
+  const svc = await serviceClient();
+  const { data, error } = await svc
+    .from("operation_agent_runs")
+    .select("status, steps, tool_calls, harness_id, model_config_id, ended_at, trace")
+    .eq("operation_id", id);
+  if (error) throw new Error(`[assisted.db] operation_agent_runs: ${error.message}`);
+  return data as { status: string; steps: number; tool_calls: number; harness_id: string; model_config_id: string; ended_at: string | null; trace: { kind: string }[] }[];
 }
 async function evidenceRows(id: string) {
   const svc = await serviceClient();
@@ -189,14 +208,31 @@ async function createOnly(id: CaseId): Promise<string> {
   return (await step(async (ops) => must(await ops.createInvestigation({ microgrid_id: microgridOf(id), date: cases[id].c.date })))).id;
 }
 
-const assist = (operationId: string, options: EchoOptions & { user?: TestUser; budgets?: typeof BUDGETS } = {}): Promise<AssistedStepResult> =>
-  composeAssistedStep({
-    supabase: (options.user ?? manager).client,
-    organizationId: ORG,
-    operationId,
-    harness: echoHarness(options),
-    budgets: options.budgets ?? BUDGETS,
-  });
+const NO_READS = { read: async () => ({ ok: false as const, code: "not_listed" as const }) };
+
+/** One request of the route's shape: compose, then the assistant's gate and the step, then dispose. */
+async function assist(
+  operationId: string,
+  options: EchoOptions & { user?: TestUser; budgets?: typeof BUDGETS; registered?: boolean } = {}
+): Promise<AssistedStepResult> {
+  const user = options.user ?? manager;
+  const composed = await composeOperations({ supabase: user.client, organizationId: ORG });
+  if (!composed.ok) return { ok: false, failure: composed, investigationId: null };
+  try {
+    return await assistedStep({
+      supabase: user.client,
+      organizationId: ORG,
+      operations: composed.data.operations,
+      operationId,
+      microgridId: (await operationRow(operationId)).microgrid_id,
+      reads: NO_READS,
+      harness: options.registered ? registeredHarness : echoHarness(options),
+      budgets: options.budgets ?? BUDGETS,
+    });
+  } finally {
+    await composed.data.dispose();
+  }
+}
 
 const desc = describe.skipIf(shouldSkip());
 
@@ -221,6 +257,13 @@ desc("a start that stops after its capture, then the assisted step with the echo
     const [record] = await evidenceRows(operationId);
     const expected = JSON.stringify(investigate(cases[id].records)).replaceAll(cases[id].records[0].id, record.id);
     expect(stored.result).toEqual(JSON.parse(expected));
+
+    // The run is recorded: one row, ended as completed, with its counts and a closed trace.
+    const runs = await runRows(operationId);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ status: "completed", steps: 3, tool_calls: 2, harness_id: "scripted", model_config_id: "scripted-echo" });
+    expect(runs[0].ended_at).not.toBeNull();
+    expect(runs[0].trace.map((event) => event.kind)).toEqual(["step_start", "tool_call", "step_start", "tool_call", "step_start", "proposed_result"]);
   }, 120_000);
 });
 
@@ -248,8 +291,13 @@ desc("a proposal the step cannot store", () => {
     expect(limited).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "proposal_refused", refusal: "result_shape_invalid" } });
     expect(await operationRow(answered)).toMatchObject({ status: "running", result: null });
 
-    // A refused proposal costs a step, not the investigation: the next one, with the real proposal, completes it.
-    expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    // The run is recorded as an error, and spent: the assistant is not asked again (agent_run_exists). A refused
+    // proposal costs the run, not the investigation: Continue stores the investigator's result from the record.
+    expect((await runRows(operationId)).map((run) => run.status)).toEqual(["error"]);
+    expect(await assist(operationId)).toMatchObject({ ok: false, failure: { status: 409, code: "agent_run_exists" }, investigationId: operationId });
+    expect(await step((ops) => continueInvestigation(ops, operationId))).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    expect(await operationRow(operationId)).toMatchObject({ status: "completed" });
+    expect(await evidenceRows(operationId)).toHaveLength(1);
   }, 120_000);
 
   it("is refused before the write when it is not a result of the schema (a category outside the list), and nothing is written", async () => {
@@ -290,6 +338,8 @@ desc("cancel", () => {
     const answer = await assist(operationId, { beforeStep: async (n) => { if (n === 3) await cancelNow(operationId); } });
     expect(answer).toMatchObject({ ok: false, failure: { status: 409, code: "operation_not_running" }, investigationId: null });
     expect(await operationRow(operationId)).toMatchObject({ status: "cancelled", result: null });
+    // The run that was in flight is recorded as stopped by the cancel: finish does not need a running operation.
+    expect((await runRows(operationId)).map((run) => run.status)).toEqual(["stopped_cancel"]);
   }, 120_000);
 
   it("between model calls: the next call is not made", async () => {
@@ -304,6 +354,13 @@ desc("cancel", () => {
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied", investigation: { status: "cancelled" } } });
     expect(asked).toEqual([1]);
     expect(await operationRow(operationId)).toMatchObject({ status: "cancelled", result: null });
+    expect((await runRows(operationId)).map((run) => run.status)).toEqual(["stopped_cancel"]);
+
+    // Once cancelled, a new request is refused, with no run reserved for it.
+    const again = await startCase("C14");
+    await cancelNow(again);
+    expect(await assist(again)).toMatchObject({ ok: false, failure: { status: 409, code: "operation_not_running" }, investigationId: null });
+    expect(await runRows(again)).toEqual([]);
   }, 120_000);
 });
 
@@ -327,6 +384,9 @@ desc("the gate, asked before every model call", () => {
     // The model answered steps 1 and 2; the third call was not made.
     expect(asked).toEqual([1, 2]);
     expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    // The run's end asks the operations plugin only, which is on: the run is recorded as an error.
+    expect(answer).toMatchObject({ data: { run: { recorded: true } } });
+    expect((await runRows(operationId)).map((run) => run.status)).toEqual(["error"]);
   }, 120_000);
 
   it("stores nothing when the assistant plugin is turned off during the model's last call", async () => {
@@ -342,6 +402,10 @@ desc("the gate, asked before every model call", () => {
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "gate_denied" } });
     expect(asked).toEqual([1, 2]);
     expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    // The run's end is refused while the operations plugin is off (the migration's item 8): the reservation stays
+    // `running` and expires by itself, and the answer says it was not recorded.
+    expect(answer).toMatchObject({ data: { run: { recorded: false } } });
+    expect((await runRows(operationId)).map((run) => run.status)).toEqual(["running"]);
   }, 120_000);
 
   it("stops the next call when the person's access is removed during the run, and gives it back after", async () => {
@@ -407,49 +471,91 @@ desc("the gate, asked before every model call", () => {
 });
 
 desc("repeated and overlapping steps", () => {
-  it("makes one record and one result when two steps start together on an investigation that holds nothing", async () => {
+  it("makes one record, one run and one result when two steps start together on an investigation that holds nothing", async () => {
     const operationId = await createOnly("C04");
     vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValue(cases.C04.capture);
     const answers = await Promise.all([assist(operationId), assist(operationId)]);
     const completed = answers.filter((a) => a.ok && a.data.outcome === "completed");
     expect(completed).toHaveLength(1);
-    // The other finds it ended: refused as not running, or stopped by the next gate.
+    // The other is refused by the database: its reservation (`agent_run_exists`), or the investigation having ended.
     const other = answers.find((a) => !(a.ok && a.data.outcome === "completed"))!;
-    expect(
-      (!other.ok && other.failure.code === "operation_not_running") || (other.ok && other.data.outcome === "stopped" && other.data.reason === "gate_denied")
-    ).toBe(true);
+    expect(!other.ok && ["agent_run_exists", "operation_not_running"].includes(other.failure.code)).toBe(true);
     expect(await operationRow(operationId)).toMatchObject({ status: "completed" });
-    // One record, under the continue key.
+    // One record, under the continue key, and one run.
     expect((await evidenceRows(operationId)).map((r) => r.attempt_key)).toEqual([continueAttemptKey(operationId)]);
+    expect((await runRows(operationId)).map((run) => run.status)).toEqual(["completed"]);
   }, 120_000);
 
-  it("takes a stopped step again without a second record, and finishes it", async () => {
+  it("two requests at once on an investigation that already holds its record make one run and one result", async () => {
+    const operationId = await startCase("C04");
+    const answers = await Promise.all([assist(operationId), assist(operationId)]);
+    expect(answers.filter((a) => a.ok && a.data.outcome === "completed")).toHaveLength(1);
+    const other = answers.find((a) => !(a.ok && a.data.outcome === "completed"))!;
+    expect(!other.ok && ["agent_run_exists", "operation_not_running"].includes(other.failure.code)).toBe(true);
+    expect(await runRows(operationId)).toHaveLength(1);
+    expect(await evidenceRows(operationId)).toHaveLength(1);
+  }, 120_000);
+
+  it("does not take a stopped step again (the one run is spent), and Continue finishes it without a second record", async () => {
     const operationId = await createOnly("C04");
     vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValue(cases.C04.capture);
     // A cap of one model call: captured, then stopped before the proposal.
     const first = await assist(operationId, { budgets: { ...BUDGETS, modelCalls: 1 } });
-    expect(first).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "budget_model_calls", investigation: { status: "running" } } });
+    expect(first).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "budget_model_calls", investigation: { status: "running" }, run: { recorded: true } } });
     expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
     expect(await evidenceRows(operationId)).toHaveLength(1);
-    const second = await assist(operationId);
-    expect(second).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    expect(await runRows(operationId)).toEqual([expect.objectContaining({ status: "stopped_budget", steps: 1 })]);
+
+    // The assistant is not asked again; the person's remedies are Continue and Cancel.
+    expect(await assist(operationId)).toMatchObject({ ok: false, failure: { status: 409, code: "agent_run_exists" }, investigationId: operationId });
+    expect(await step((ops) => continueInvestigation(ops, operationId))).toMatchObject({ ok: true, data: { outcome: "completed" } });
     expect(await evidenceRows(operationId)).toHaveLength(1);
     expect(MeteringCapability.prototype.captureSiteDay).toHaveBeenCalledTimes(1);
+    expect(await runRows(operationId)).toHaveLength(1);
   }, 120_000);
 
-  it("refuses a step on an investigation that has ended", async () => {
+  it("refuses a step on an investigation that has ended, and reserves no run for it", async () => {
     const operationId = await startCase("C04");
     expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "completed" } });
     const again = await assist(operationId);
     expect(again).toMatchObject({ ok: false, failure: { status: 409, code: "operation_not_running" }, investigationId: null });
+    expect(await runRows(operationId)).toHaveLength(1);
+  }, 120_000);
+
+  it("reserves no run when the capture ends the investigation or the day is not over", async () => {
+    const operationId = await createOnly("C14");
+    vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValueOnce({ outcome: "access_refused", status: 403 } as never);
+    expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "failed", investigation: { status: "failed", failureCode: "access_refused" } } });
+    expect(await runRows(operationId)).toEqual([]);
   }, 120_000);
 });
 
+desc("the stored trace's size", () => {
+  it("is measured as the database measures it: the step's byte count equals octet_length of the jsonb text", () => {
+    const pointer = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}#/items/meter_readings/d`;
+    const trace: TraceEvent[] = [
+      { kind: "step_start", step: 1 },
+      { kind: "tool_call", step: 1, tool: "read_investigation", evidence: Array.from({ length: 30 }, (_, n) => pointer(n)) },
+      { kind: "tool_call", step: 2, tool: "investigate_stored", evidence: [] },
+      { kind: "tool_refused", step: 2, reason: "unknown_tool" },
+      { kind: "budget_stop", step: 3, budget: "tool_calls" },
+    ];
+    for (const value of [[], trace.slice(0, 1), trace]) {
+      const json = JSON.stringify(value);
+      const answer = runAsDatabaseOwner(`SELECT octet_length('${json}'::jsonb::text) AS n`);
+      expect(answer.ok).toBe(true);
+      expect((JSON.parse(answer.stdout) as { n: number }[])[0].n).toBe(traceStoredBytes(value));
+    }
+  });
+});
+
 desc("the installation's registered double", () => {
-  it("reaches no model and cannot read anything: a step stops at its first read, which is refused, and leaves the operation running", async () => {
+  it("reaches no model; given a reader that refuses, a step stops at its first read and leaves the operation running", async () => {
     const operationId = await startCase("C01");
-    const answer = await composeAssistedStep({ supabase: manager.client, organizationId: ORG, operationId });
+    const answer = await assist(operationId, { registered: true });
     expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "read_refused", investigation: { status: "running" } } });
     expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    // A read that was refused is an error of the run, not a limit.
+    expect(await runRows(operationId)).toEqual([expect.objectContaining({ status: "error", tool_calls: 1 })]);
   }, 120_000);
 });

@@ -30,6 +30,17 @@ const DAY = "date must be a calendar day as YYYY-MM-DD.";
  * POST /api/microgrids/[id]/investigations: investigate one finished local
  * day of the microgrid. The microgrid comes from the path. The day is read
  * in the microgrid's own time zone, which the person does not choose.
+ *
+ * `assist` (version 2, #133 A3-8): ask the assistant instead of the
+ * deterministic investigator. The day is read and kept and the
+ * investigation stays running, with no result written; the person then asks
+ * the assistant on the investigation's page (`AssistInvestigationBody`).
+ * Absent or false is what a start has always done. It is refused while the
+ * assistant plugin is off for the organization (409 `assistant_disabled`),
+ * before anything is created. A form draws every field of an action's input
+ * and cannot hide one while a plugin is off, so the field is there either
+ * way and the route is what refuses it. If the host's form comes to show a
+ * field only while a plugin is on, use that and drop this sentence.
  */
 export const StartInvestigationBody = z.strictObject(
   {
@@ -39,10 +50,18 @@ export const StartInvestigationBody = z.strictObject(
       .date({ error: DAY })
       .refine(isCalendarDateKey, { error: DAY })
       .meta({ title: "Day", description: "A finished day in the microgrid's time zone, as YYYY-MM-DD" }),
+    assist: z
+      .boolean()
+      .optional()
+      .meta({
+        title: "Ask the assistant",
+        description:
+          "Read and keep the day, then ask the assistant on the investigation's page instead of storing the standard result at once. Needs the assistant to be turned on for this organization.",
+      }),
   },
   { error: bodyError }
 );
-export const START_INVESTIGATION_BODY_VERSION = 1;
+export const START_INVESTIGATION_BODY_VERSION = 2;
 
 /**
  * POST /api/microgrids/[id]/investigations/[operationId]/cancel: end a
@@ -58,3 +77,12 @@ export const CANCEL_INVESTIGATION_BODY_VERSION = 1;
  */
 export const ContinueInvestigationBody = z.strictObject({}, { error: bodyError });
 export const CONTINUE_INVESTIGATION_BODY_VERSION = 1;
+
+/**
+ * POST /api/microgrids/[id]/investigations/[operationId]/assist: one assisted
+ * run of a running investigation (#133 A3-8). Both ids come from the path;
+ * the body is empty. The assistant has one run per investigation (ADR-009
+ * decision 6).
+ */
+export const AssistInvestigationBody = z.strictObject({}, { error: bodyError });
+export const ASSIST_INVESTIGATION_BODY_VERSION = 1;

@@ -388,6 +388,11 @@ const ENTRIES: Record<string, Entry> = {
     reason:
       "currentUserCanAccessMicrogrid answers 403 before any stored secret is decrypted, and saveEmsConfigForMicrogrid asks it again before the service-role save.",
   },
+  "src/app/api/microgrids/[id]/investigations/[operationId]/assist/route.ts": {
+    kind: "session",
+    reason:
+      "getUser() answers 401, an agent client 403 and composeOperations (authorizeOrganization, getUser) 401, 403 or 409 before hostContext is issued from a getUser()-backed access read and hostReadPort made for the microgrid's organization; every read of the port asks the assistant plugin's gate for it first, and the route reaches no service-role call of its own.",
+  },
   "src/app/api/microgrids/[id]/openems-backend/discover/route.ts": {
     kind: "session",
     reason: "currentUserCanAccessMicrogrid answers 403 before getMicrogridEmsConfig.",
