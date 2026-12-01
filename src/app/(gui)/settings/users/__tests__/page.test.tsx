@@ -10,6 +10,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type React from "react";
 
 const mockRpc = vi.fn();
+/** What fn_client_grants_visible answers (#273); the user list is set per test. */
+let appsAnswer: { data: unknown; error: unknown } = { data: [], error: null };
+/** Sets what fn_list_visible_users answers; the connected-apps list answers appsAnswer. */
+const listAnswers = (answer: unknown) =>
+  mockRpc.mockImplementation(async (fn: string) => (fn === "fn_client_grants_visible" ? appsAnswer : answer));
 
 // The page's first call keeps a tenant-only person to tenant pages; that is
 // tested for every page in src/app/(gui)/__tests__/tenant-only-pages.test.tsx.
@@ -61,6 +66,7 @@ describe("SettingsUsersPage", () => {
 
   beforeEach(() => {
     mockRpc.mockReset();
+    appsAnswer = { data: [], error: null };
     getCurrentUserRoles.mockReset().mockResolvedValue([SUPER_ADMIN_ROW]);
     currentUserIsSuperAdmin.mockReset().mockResolvedValue(true);
     consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -71,7 +77,7 @@ describe("SettingsUsersPage", () => {
   });
 
   it("marks the list as failed and logs the error when the RPC fails", async () => {
-    mockRpc.mockResolvedValue({
+    listAnswers({
       data: null,
       error: {
         code: "PGRST202",
@@ -94,8 +100,32 @@ describe("SettingsUsersPage", () => {
     });
   });
 
+  it("passes the connected apps the caller may end, by person (#273)", async () => {
+    listAnswers({ data: [{ user_id: "user-1", email: "one@example.com" }], error: null });
+    appsAnswer = {
+      data: [
+        { user_id: "user-1", client_id: "c-1", kind: "operator", label: "MGM CLI", granted_at: "2026-11-30T00:00:00Z", sessions: 1 },
+      ],
+      error: null,
+    };
+    const props = await renderPageProps();
+    expect(mockRpc).toHaveBeenCalledWith("fn_client_grants_visible");
+    expect(props.appsByUser).toEqual({
+      "user-1": [{ userId: "user-1", clientId: "c-1", kind: "operator", label: "MGM CLI", grantedAt: "2026-11-30T00:00:00Z", sessions: 1 }],
+    });
+  });
+
+  it("shows no apps, and logs, when the connected-apps list cannot be read", async () => {
+    listAnswers({ data: [{ user_id: "user-1", email: "one@example.com" }], error: null });
+    appsAnswer = { data: null, error: { code: "42501", message: "permission denied" } };
+    const props = await renderPageProps();
+    expect(props.loadFailed).toBe(false);
+    expect(props.appsByUser).toEqual({});
+    expect(JSON.parse(consoleError.mock.calls[0]![0] as string)).toMatchObject({ event: "settings_users.connected_apps_error" });
+  });
+
   it("passes the rows through and does not log when the RPC succeeds", async () => {
-    mockRpc.mockResolvedValue({
+    listAnswers({
       data: [
         { user_id: "user-1", email: "one@example.com" },
         { user_id: null, email: "orphan@example.com" },
@@ -120,7 +150,7 @@ describe("SettingsUsersPage", () => {
   it("counts only a manager's organization rows, not their tenant rows, as their scopes", async () => {
     currentUserIsSuperAdmin.mockResolvedValue(false);
     getCurrentUserRoles.mockResolvedValue([row("org_manager", "org", "org-1"), tenantRow("unit-1")]);
-    mockRpc.mockResolvedValue({ data: [], error: null });
+    listAnswers({ data: [], error: null });
     const props = await renderPageProps();
     expect(props.callerRole).toBe("org_manager");
     expect(props.callerOrgIds).toEqual(["org-1"]);

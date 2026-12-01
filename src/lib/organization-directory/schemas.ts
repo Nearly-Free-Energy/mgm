@@ -413,3 +413,27 @@ export const RemoveUserBody = z.strictObject(
   { error: bodyError }
 );
 export const REMOVE_USER_BODY_VERSION = 1;
+
+const CLIENT_ID = "client_id must be an app's id, as Connected apps lists it.";
+const END_APP_CONFIRMATION = "confirmation is ending an app's, with nothing to tick or type";
+
+/**
+ * POST /api/users/[id]/apps/end (#273): end one of a person's connected
+ * apps. `client_id` is the app, as fn_client_grants_visible lists it for the
+ * Users page. `confirmation` is a ceremony's with nothing to tick or type
+ * (org.end-user-app's prepare asks for neither), so the route has nothing in
+ * it to check. A new route, so a refused body gets the generic 400.
+ */
+export const EndUserAppBody = z.strictObject(
+  {
+    client_id: z
+      .string({ error: CLIENT_ID })
+      .regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, { error: CLIENT_ID })
+      .meta({ title: "App", description: "The app's client id, as the person's connected apps list it." }),
+    confirmation: z
+      .strictObject({ acknowledged: acknowledged(END_APP_CONFIRMATION) }, { error: END_APP_CONFIRMATION })
+      .optional(),
+  },
+  { error: bodyError }
+);
+export const END_USER_APP_BODY_VERSION = 1;
