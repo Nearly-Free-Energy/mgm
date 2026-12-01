@@ -53,6 +53,7 @@ Options:
                          kinds (actions, do)
   --from <link>          The view whose control starts the action (do)
   --param <name>=<value> Picks one of the view's controls of the action, when it has several (do)
+  --label <text>         Picks one by its label, when two have the same --param (do)
   --input <json>         The action's values, as one JSON object; never a secret (do)
   --input-file <path>    The action's values from a file (do)
   --file <path>          The file an action that takes one sends (do)
@@ -120,14 +121,14 @@ const COMMANDS: Record<string, { options: string[]; args: [min: number, max: num
   open: { options: ["print"], args: [1, 1] },
   mcp: { options: [], args: [0, 0] },
   // Never --agent: mgm do runs as the command line's own sign-in (act/do.ts).
-  do: { options: ["org", "entity", "from", "param", "input", "input-file", "file", "yes"], args: [1, 1] },
+  do: { options: ["org", "entity", "from", "param", "label", "input", "input-file", "file", "yes"], args: [1, 1] },
 };
 
 /** Refuses an option a command does not take, and a missing or extra argument, as a usage mistake. */
 function checkArguments(command: string, extra: string[], values: Record<string, unknown>): void {
   const spec = COMMANDS[command];
   if (!spec) return; // run() answers an unknown command.
-  for (const name of ["org", "entity", "no-browser", "print", "agent", "from", "param", "input", "input-file", "file", "yes"]) {
+  for (const name of ["org", "entity", "no-browser", "print", "agent", "from", "param", "label", "input", "input-file", "file", "yes"]) {
     const value = values[name];
     const given = Array.isArray(value) ? value.length > 0 : value !== undefined && value !== false;
     if (given && !spec.options.includes(name)) throw new CliError("usage", `mgm ${command} does not take --${name}.`, 2);
@@ -160,6 +161,7 @@ export async function run(argv: string[], deps: Deps, output: Output, about: Abo
         entity: { type: "string", multiple: true },
         from: { type: "string" },
         param: { type: "string", multiple: true },
+        label: { type: "string" },
         input: { type: "string" },
         "input-file": { type: "string" },
         file: { type: "string" },
@@ -287,6 +289,7 @@ export async function run(argv: string[], deps: Deps, output: Output, about: Abo
           entity: values.entity,
           from: values.from,
           param: values.param,
+          label: values.label,
           input: values.input,
           inputFile: values["input-file"],
           file: values.file,

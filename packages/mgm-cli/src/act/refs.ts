@@ -47,29 +47,63 @@ export function paramPairs(given: readonly string[]): [string, string][] {
   });
 }
 
-const paramsText = (ref: ActionRef) =>
-  Object.entries(ref.params)
-    .map(([name, value]) => `--param ${name}=${value}`)
-    .join(" ");
+/** Whether `other` carries every one of `ref`'s params, ids compared without case, so chooseRef given those would match it too. */
+function coversParams(other: ActionRef, ref: ActionRef): boolean {
+  return Object.entries(ref.params).every(([name, value]) => other.params[name]?.toLowerCase() === value.toLowerCase());
+}
+
+const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * What tells `ref` apart from the view's other refs of its action, as
+ * --param and --label: its params when no other carries them all, its
+ * label too when another does (the period review offers a row's bill
+ * twice, regenerate and switch to manual entry, with one lineItemId), or
+ * null when another carries all its params and the same label, which
+ * nothing on the command line can pick between.
+ * `refs` is every ref of the view (refSlots).
+ */
+export function refSelector(ref: ActionRef, refs: readonly ActionRef[]): { params: [string, string][]; label?: string } | null {
+  const others = refs.filter((r) => r !== ref && r.action === ref.action);
+  if (others.length === 0) return { params: [] };
+  const params = Object.entries(ref.params);
+  const twins = others.filter((r) => coversParams(r, ref));
+  if (twins.length === 0) return { params };
+  if (twins.some((r) => sameLabel(r.label, ref.label))) return null;
+  return { params, label: ref.label };
+}
+
+const selectorText = (ref: ActionRef, refs: readonly ActionRef[]) => {
+  const selector = refSelector(ref, refs);
+  if (!selector) return "(the same as another: use the page)";
+  const words = selector.params.map(([name, value]) => `--param ${name}=${value}`);
+  if (selector.label !== undefined) words.push(`--label '${selector.label.replace(/'/g, "'\\''")}'`);
+  return words.join(" ");
+};
 
 /**
  * The one ref of `action` in `model` that every --param matches (ids
- * compared without case, as the host lowercases them), or a refusal: none
- * offered, more than one, one not enabled, or one that carries provenance.
- * A ref with provenance is an assistant's or a watcher's proposal (decision
- * 3 on #299): the CLI never sends it as the person's own action, and says
- * to review it on the page.
+ * compared without case, as the host lowercases them) and, given --label,
+ * whose label is that one (without case or surrounding space), or a
+ * refusal: none offered, more than one, one not enabled, or one that
+ * carries provenance. A ref with provenance is an assistant's or a
+ * watcher's proposal (decision 3 on #299): the CLI never sends it as the
+ * person's own action, and says to review it on the page.
  */
-export function chooseRef(model: ViewModel, action: string, params: readonly [string, string][], page: string): ActionRef {
+export function chooseRef(model: ViewModel, action: string, params: readonly [string, string][], page: string, label?: string): ActionRef {
   const offered = refSlots(model).filter((ref) => ref.action === action);
-  const matching = offered.filter((ref) => params.every(([name, value]) => ref.params[name]?.toLowerCase() === value.toLowerCase()));
+  const matching = offered.filter(
+    (ref) =>
+      params.every(([name, value]) => ref.params[name]?.toLowerCase() === value.toLowerCase()) && (label === undefined || sameLabel(ref.label, label)),
+  );
   if (matching.length === 0) {
-    const why = offered.length === 0 ? "This view does not offer it" : "No control of it in this view matches every --param given";
+    const why = offered.length === 0 ? "This view does not offer it" : "No control of it in this view matches every --param and --label given";
     throw new CliError("not_offered", `${why}: ${action}. mgm view lists the actions a view offers, each with its mgm do command.`);
   }
   if (matching.length > 1) {
-    const each = matching.map((ref) => `  ${ref.label}: ${paramsText(ref)}`).join("\n");
-    throw new CliError("ambiguous_ref", `This view offers ${action} more than once. Add the --param of the one to run:\n${each}`, 2);
+    const all = refSlots(model);
+    const each = matching.map((ref) => `  ${ref.label}: ${selectorText(ref, all)}`).join("\n");
+    throw new CliError("ambiguous_ref", `This view offers ${action} more than once. Add the --param and --label of the one to run, or use the page (${page}):\n${each}`, 2);
   }
   const [ref] = matching;
   if (ref.provenance) {

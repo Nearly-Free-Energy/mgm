@@ -17,7 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { Readable } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Terminal } from "../act/terminal.ts";
 import { run } from "../cli.ts";
 import { login } from "../commands.ts";
@@ -36,6 +36,14 @@ import {
   preparedAction,
   temporaryStore,
 } from "./fake-installation.ts";
+
+// terminalFor (act/terminal.ts) answers the scripted terminal that the
+// stand-in standard input carries (scriptedStdio); the rule itself is
+// step.test.ts's, and the run from sources below meets the real one.
+vi.mock("../act/terminal.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../act/terminal.ts")>();
+  return { ...actual, terminalFor: (stdin: unknown) => (stdin as { scripted?: Terminal }).scripted ?? null };
+});
 
 let store: Store;
 let dir: string;
@@ -302,8 +310,8 @@ describe("where an action starts", () => {
   });
 
   it("looks in the installation's catalog for an action no organization holds, and runs it for a super admin", async () => {
-    // A super admin of an installation with no organization yet gets an empty switcher, as a tenant does.
-    site.state.person = "tenant";
+    // A super admin of an installation with no organization yet is refused the manifest and the organization catalog (403 gui_no_access).
+    site.state.person = "none";
     site.state.installationCatalog = [catalogEntry("org.create-organization", "Create organization", true, { bind: { path: {}, body: {} }, params: {}, targeted: false, startsFrom: "any", installation: "only" })];
     site.state.prepared["org.create-organization"] = preparedAction("org.create-organization", "Create organization", { confirm: "none", spec: { confirm: "none" }, path: "/api/organizations" });
     site.state.routes["POST /api/organizations"] = [() => json({ message: "Created." }, 201)];
@@ -311,6 +319,15 @@ describe("where an action starts", () => {
     expect(result.code).toBe(0);
     expect(JSON.parse(result.out)).toMatchObject({ org: null, action: "org.create-organization", result: { message: "Created." } });
     expect(site.state.guiCalls.find((c) => c.path === "/api/gui/catalog" && c.params.get("scope") === "installation")).toBeTruthy();
+  });
+
+  it("shows the no-organization refusal to staff with no organization whom the installation's catalog refuses too", async () => {
+    site.state.person = "none";
+    const result = await mgm(["do", "org.create-organization", "--json"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({ code: "gui_no_access", error: "Your account has no organization yet." });
+    expect(site.state.guiCalls.find((c) => c.path === "/api/gui/catalog" && c.params.get("scope") === "installation")).toBeTruthy();
+    expect(prepareCalls()).toEqual([]);
   });
 
   it("tells a tenant there are no actions, after the installation's catalog refuses them too", async () => {
@@ -378,7 +395,7 @@ describe("where an action starts", () => {
       expect(JSON.parse(proposed.out)).toMatchObject({ code: "proposal_ref" });
       expect(JSON.parse(proposed.out).error).toContain(`review it on the page: ${ORIGIN}${VIEW}`);
       const none = await mgm(["do", "billing.mark-paid", "--from", VIEW, "--param", "lineItemId=li-9"]);
-      expect(none.err).toContain("No control of it in this view matches every --param given");
+      expect(none.err).toContain("No control of it in this view matches every --param and --label given");
       expect(prepareCalls()).toEqual([]);
 
       const picked = await mgm(["do", "billing.mark-paid", "--from", VIEW, "--param", "lineItemId=li-2", "--yes"]);
@@ -408,6 +425,44 @@ describe("where an action starts", () => {
       expect(result.out).toMatch(/Mark paid\s+billing\.mark-paid\s+not now: Already paid\./);
       expect(result.out).toMatch(/Mark paid\s+billing\.mark-paid\s+proposed: review it on the page/);
       expect(result.out).toMatch(/Start a period\s+billing\.create-period\s+mgm do billing\.create-period --from \S+$/m);
+    });
+
+    it("picks between two refs with the same params by --label, lists each with its --label, and sends the use-the-page answer for twins", async () => {
+      // As the period review offers a row's bill: two refs of one action, one lineItemId, different labels and prefill.
+      const regenerate = ref({ label: "Regenerate from edge data", prefill: { source: "edge" } });
+      const manual = ref({ label: "Switch to manual entry", prefill: { source: "manual" } });
+      site.state.views[VIEW] = {
+        view: "billing.things",
+        kind: "collection",
+        title: "Things",
+        org: ORG_A.id,
+        body: { columns: [], rows: [{ id: "r1", cells: {}, actions: [regenerate, manual] }], empty: { title: "None" } },
+      };
+      const listing = await mgm(["view", VIEW]);
+      expect(listing.out).toMatch(/Regenerate from edge data\s+billing\.mark-paid\s+mgm do billing\.mark-paid --from \S+ --param lineItemId=li-1 --label 'Regenerate from edge data'/);
+      expect(listing.out).toMatch(/Switch to manual entry\s+billing\.mark-paid\s+mgm do billing\.mark-paid --from \S+ --param lineItemId=li-1 --label 'Switch to manual entry'/);
+
+      const ambiguous = await mgm(["do", "billing.mark-paid", "--from", VIEW, "--param", "lineItemId=li-1"]);
+      expect(ambiguous.code).toBe(2);
+      expect(ambiguous.err).toContain("Switch to manual entry: --param lineItemId=li-1 --label 'Switch to manual entry'");
+      expect(prepareCalls()).toEqual([]);
+
+      const picked = await mgm(["do", "billing.mark-paid", "--from", VIEW, "--param", "lineItemId=li-1", "--label", "switch to manual entry", "--yes"]);
+      expect(picked.code).toBe(0);
+      expect(prepareCalls().map((c) => c.body)).toEqual([{ action: "billing.mark-paid", params: { lineItemId: "li-1" }, body: { source: "manual" } }]);
+      expect((await mgm(["do", "billing.mark-paid", "--label", "x"])).code).toBe(2);
+
+      // Twins in params and label: nothing on the command line picks one.
+      site.state.views[VIEW] = {
+        view: "billing.things",
+        kind: "collection",
+        title: "Things",
+        org: ORG_A.id,
+        body: { columns: [], rows: [{ id: "r1", cells: {}, actions: [regenerate, { ...regenerate, prefill: { source: "other" } }] }], empty: { title: "None" } },
+      };
+      const twins = await mgm(["view", VIEW]);
+      expect(twins.out).toMatch(/Regenerate from edge data\s+billing\.mark-paid\s+use the page: another control here is the same/);
+      expect(twins.out).not.toContain("mgm do billing.mark-paid");
     });
 
     it("takes --param only with --from, and --from not with --entity", async () => {
@@ -676,6 +731,20 @@ describe("values and secrets", () => {
     expect(everything(result)).not.toContain(SECRET);
   });
 
+  it("never shows any of a malformed --input-file, where JSON.parse's message would quote it", async () => {
+    offerSecret();
+    const file = path.join(dir, "broken.json");
+    // Unquoted, so the parser's message would quote the text around it.
+    await writeFile(file, `{"host": "h", "password": ${SECRET}}`, { mode: 0o600 });
+    for (const json of [false, true]) {
+      const result = await mgm(["do", "metering.check-connection", "--input-file", file, "--yes", ...(json ? ["--json"] : [])]);
+      expect(result.code).toBe(2);
+      expect(`${result.out}\n${result.err}`).toContain(`${file} is not valid JSON.`);
+      for (const piece of [SECRET, SECRET.slice(0, 8), SECRET.slice(-8)]) expect(everything(result)).not.toContain(piece);
+    }
+    expect(site.state.writes).toEqual([]);
+  });
+
   it("refuses a secret given on the command line, and asks for none without a terminal", async () => {
     offerSecret();
     const argv = await mgm(["do", "metering.check-connection", "--input", JSON.stringify({ host: "h", password: SECRET }), "--yes"]);
@@ -706,7 +775,7 @@ describe("values and secrets", () => {
   it("refuses values that are not one JSON object", async () => {
     offer("org.update-profile", "Update your profile");
     expect((await mgm(["do", "org.update-profile", "--input", "[1]"])).err).toContain("--input must be one JSON object");
-    expect((await mgm(["do", "org.update-profile", "--input", "{"])).err).toContain("--input is not JSON");
+    expect((await mgm(["do", "org.update-profile", "--input", "{"])).err).toContain("--input is not valid JSON");
     expect((await mgm(["do", "org.update-profile", "--input", "{}", "--input-file", "x"])).code).toBe(2);
     expect(prepareCalls()).toEqual([]);
   });

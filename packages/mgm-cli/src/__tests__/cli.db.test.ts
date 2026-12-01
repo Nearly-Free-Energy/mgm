@@ -59,7 +59,15 @@ import type { Deps } from "../commands.ts";
 import type { Fetch } from "../http.ts";
 import { type Store, tokenFilePath } from "../store.ts";
 import type { Terminal } from "../act/terminal.ts";
-import { temporaryStore } from "./fake-installation.ts";
+import { scriptedStdio, temporaryStore } from "./fake-installation.ts";
+
+// terminalFor (act/terminal.ts) answers the scripted terminal that the
+// stand-in standard input carries (scriptedStdio); the rule itself is
+// step.test.ts's.
+vi.mock("../act/terminal.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../act/terminal.ts")>();
+  return { ...actual, terminalFor: (stdin: unknown) => (stdin as { scripted?: Terminal }).scripted ?? null };
+});
 
 /** The headers middleware passed on, which the routes read through next/headers. */
 let forwarded = new Headers();
@@ -207,7 +215,7 @@ async function mgm(argv: string[], person: Person, store: Store, o: { counts?: C
       return true;
     },
     prompt: () => approveInBrowser(person, opened),
-    ...(o.terminal ? { terminal: o.terminal } : {}),
+    ...(o.terminal ? { stdio: scriptedStdio(o.terminal) } : {}),
   };
   const out: string[] = [];
   const err: string[] = [];

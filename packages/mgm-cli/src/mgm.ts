@@ -5,7 +5,6 @@
  */
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
-import { terminalFor } from "./act/terminal.ts";
 import { openBrowser } from "./browser.ts";
 import { run } from "./cli.ts";
 import { Store, configBase } from "./store.ts";
@@ -23,7 +22,7 @@ process.exitCode = await run(
     note: (line) => process.stderr.write(`${line}\n`),
     openBrowser: (url) => openBrowser(url, process.platform, process.env),
     // act/terminal.ts decides whether these are an interactive terminal.
-    terminal: terminalFor(process.stdin, process.stderr),
+    stdio: { stdin: process.stdin, stderr: process.stderr },
     prompt: async (question) => {
       const terminal = createInterface({ input: process.stdin, output: process.stderr });
       try {

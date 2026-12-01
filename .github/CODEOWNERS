@@ -83,8 +83,9 @@
 # by: when there is an interactive terminal, what each confirmation level
 # asks and what --yes may answer, the confirmation sent, where an action may
 # start (by id or from a view's control, never a proposal), secrets, and
-# the one write and its answer. mgm.ts and cli.ts only hand it the streams
-# and the options.
+# the one write and its answer. mgm.ts hands it standard input and
+# standard error raw (Deps.stdio), and act/do.ts asks act/terminal.ts
+# whether they are a terminal; cli.ts hands it the options.
 /packages/mgm-cli/src/act/             @tushabe @arindahills @dismasfriday
 
 # What the views and watchers on the assistant read list emit

@@ -5,7 +5,7 @@
  * locale, currency and time zone; the typed values are in --json.
  */
 import type { ActionRef, CatalogEntry, Inline, LinkRef, Rich, Signal, Value, ViewModel } from "../../../src/lib/gui/contract.ts";
-import { refSlots } from "./act/refs.ts";
+import { refSelector, refSlots } from "./act/refs.ts";
 import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, type SignalsAnswer, type ViewAnswer, orgLabel } from "./reads.ts";
 
 /**
@@ -162,16 +162,20 @@ function bodyText(model: ViewModel): string[] {
 
 /**
  * How to run one of a view's controls: a ready `mgm do … --from` command,
- * with a --param for each of its params when the view offers the action
- * more than once, or why it cannot run now. A proposal is never offered as
- * a command (act/refs.ts refuses it).
+ * with the --param and --label that pick it when the view offers the
+ * action more than once (refSelector in act/refs.ts), or why it cannot run
+ * now. A proposal is never offered as a command (act/refs.ts refuses it),
+ * nor is a control that nothing on the command line tells apart from
+ * another.
  */
 function refCommand(ref: ActionRef, refs: readonly ActionRef[], href: string): string {
   if (ref.provenance) return "proposed: review it on the page";
   if (!ref.enabled) return `not now: ${ref.reason ?? "unavailable"}`;
-  const several = refs.filter((r) => r.action === ref.action).length > 1;
-  const params = several ? Object.entries(ref.params).map(([name, value]) => ` --param ${shellWord(`${name}=${value}`)}`) : [];
-  return `mgm do ${ref.action} --from ${shellWord(href)}${params.join("")}`;
+  const selector = refSelector(ref, refs);
+  if (!selector) return "use the page: another control here is the same";
+  const words = selector.params.map(([name, value]) => ` --param ${shellWord(`${name}=${value}`)}`);
+  if (selector.label !== undefined) words.push(` --label ${shellWord(selector.label)}`);
+  return `mgm do ${ref.action} --from ${shellWord(href)}${words.join("")}`;
 }
 
 export function viewText(answer: ViewAnswer): string[] {

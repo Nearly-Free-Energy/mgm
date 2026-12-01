@@ -36,6 +36,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { expect } from "vitest";
 import type { Terminal } from "../act/terminal.ts";
 import type { Deps } from "../commands.ts";
@@ -192,8 +193,14 @@ export function fakeInstallation() {
     mgmDown: false,
     /** "ok" answers the manifest; "unreleased" answers 404 in plain text, as an installation whose release lacks it. */
     manifest: "ok" as "ok" | "unreleased",
-    /** Who is signed in: staff of `orgs`, or a person whose rows are all tenant rows (one unit, UNIT). */
-    person: "staff" as "staff" | "tenant",
+    /**
+     * Who is signed in: staff of `orgs`, a person whose rows are all tenant
+     * rows (one unit, UNIT), or "none", staff who reach no organization and
+     * no unit (a super admin of an installation with no organization yet),
+     * whom the manifest, the organization catalog, signals and search refuse
+     * with 403 gui_no_access, as buildManifest and buildActionCatalog do.
+     */
+    person: "staff" as "staff" | "tenant" | "none",
     /** The organizations a staff person sees, first first. */
     orgs: [ORG_A, ORG_B],
     /** GUI host paths that answer 404 in plain text, as a release that lacks them. */
@@ -567,6 +574,7 @@ export function fakeInstallation() {
       case "/api/gui/agent/places":
         return hostRefusal(403, "gui_agent_only", "Only an assistant uses this.");
       case "/api/gui/manifest":
+        if (state.person === "none") return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
         return json(manifest(params.get("org")));
       case "/api/gui/prepare":
         return prepare(state.guiCalls[state.guiCalls.length - 1].body as Json);
@@ -586,6 +594,10 @@ export function fakeInstallation() {
           }
           return json({ type: "catalog", contract: state.contract, scope: "installation", org: null, entities: [], actions: state.installationCatalog });
         }
+        if (state.person === "none") {
+          if (org !== null || entities.length > 0) return hostRefusal(404, "gui_not_found", "This could not be found.");
+          return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
+        }
         if (state.person === "tenant") {
           if (org !== null || entities.length > 0) return hostRefusal(404, "gui_not_found", "This could not be found.");
           return json({ type: "catalog", contract: state.contract, org: null, entities: [], actions: [] });
@@ -602,7 +614,7 @@ export function fakeInstallation() {
         });
       }
       case "/api/gui/signals": {
-        if (state.person === "tenant") return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
+        if (state.person !== "staff") return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
         const org = picked(params.get("org"));
         const signal = (id: string, severity: string, title: string) => ({
           id: `metering.offline:${id}`,
@@ -624,7 +636,7 @@ export function fakeInstallation() {
         });
       }
       case "/api/gui/search": {
-        if (state.person === "tenant") return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
+        if (state.person !== "staff") return hostRefusal(403, "gui_no_access", "Your account has no organization yet.");
         const q = (params.get("q") ?? "").trim();
         const prefix = params.get("prefix");
         if ((prefix !== "@" && prefix !== "#") || q.length < 2 || q.length > 64) {
@@ -656,6 +668,18 @@ export async function temporaryStore(): Promise<{ store: Store; dir: string; cle
   return { store, dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
+/**
+ * Standard input and standard error marked as a TTY, the input carrying
+ * `terminal` for a test's mock of terminalFor (do.test.ts, cli.db.test.ts)
+ * to hand to mgm do; the real rule never sees them.
+ */
+export function scriptedStdio(terminal: Terminal): NonNullable<Deps["stdio"]> {
+  return {
+    stdin: Object.assign(new PassThrough(), { isTTY: true, scripted: terminal }),
+    stderr: Object.assign(new PassThrough(), { isTTY: true }),
+  };
+}
+
 /** Command deps against `installation`, with the person pasting what `paste` returns. */
 export function depsFor(
   installation: ReturnType<typeof fakeInstallation>,
@@ -673,6 +697,6 @@ export function depsFor(
       return true;
     },
     prompt: async () => (o.paste ?? (() => installation.approve()))(),
-    ...(o.terminal === undefined ? {} : { terminal: o.terminal }),
+    ...(o.terminal ? { stdio: scriptedStdio(o.terminal) } : {}),
   };
 }

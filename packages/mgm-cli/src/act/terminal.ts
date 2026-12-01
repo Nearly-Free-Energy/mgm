@@ -3,9 +3,10 @@
  * there is one: standard input and standard error both an interactive
  * terminal (a TTY). Piped or redirected input is never a terminal, so a
  * script cannot answer a typed name, an acknowledgement or a secret prompt
- * by writing to standard input. mgm.ts hands over the raw streams and this
- * file decides; it is code-owned with the rest of this folder, so a change
- * to the rule gets a code owner's review.
+ * by writing to standard input. mgm.ts hands over the raw streams
+ * (Deps.stdio) and act/do.ts asks terminalFor here, so nothing outside
+ * this code-owned folder chooses the rule or hands do.ts a Terminal; the
+ * tests replace terminalFor with a module mock.
  *
  * A terminal prompt does not prove a person is typing (README, "Running an
  * action"): what keeps a human-only action from an assistant is the
@@ -21,8 +22,8 @@ export type Terminal = {
   askSecret: (question: string) => Promise<string | null>;
 };
 
-type Input = NodeJS.ReadableStream & { isTTY?: boolean };
-type Output = NodeJS.WritableStream & { isTTY?: boolean };
+export type Input = NodeJS.ReadableStream & { isTTY?: boolean };
+export type Output = NodeJS.WritableStream & { isTTY?: boolean };
 
 /** Whether `stdin` and `stderr` are both an interactive terminal. */
 export function isInteractive(stdin: Input, stderr: Output): boolean {

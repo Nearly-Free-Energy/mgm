@@ -74,7 +74,7 @@ standard output. Prompts and progress always go to standard error.
 | `mgm signals` | Shows what needs attention in an organization, and which sources did not answer | `--org <id>` |
 | `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
-| `mgm do <action>` | Runs an action as you, with its confirmation step on this terminal ([below](#running-an-action-mgm-do)) | `--entity <kind>:<id>` or `--org <id>`, or `--from <link>` with `--param <name>=<value>`; `--input <json>` or `--input-file <path>`; `--file <path>`; `--yes` |
+| `mgm do <action>` | Runs an action as you, with its confirmation step on this terminal ([below](#running-an-action-mgm-do)) | `--entity <kind>:<id>` or `--org <id>`, or `--from <link>` with `--param <name>=<value>` and `--label <text>`; `--input <json>` or `--input-file <path>`; `--file <path>`; `--yes` |
 | `mgm mcp` | Runs the assistant bridge, a local MCP server for your own assistant | `--url` picks the installation |
 | `mgm --version` | Prints this `mgm`'s version | |
 
@@ -327,7 +327,10 @@ that prepares or writes anything.
   `mgm do billing.close-period --from <link>`. `mgm view <link>` lists the
   view's controls with this command ready to paste. When a view offers the
   action more than once, `--param <name>=<value>` picks one (the listing
-  adds them). By id, such an action is refused with `needs_view`.
+  adds them), and `--label <text>` picks between two with the same params,
+  such as a bill's "Regenerate from edge data" and "Switch to manual
+  entry". Two controls with the same params and the same label are run
+  from the page. By id, such an action is refused with `needs_view`.
 - A control MGM marks as not available now is refused with its reason. A
   control that an assistant or a watcher proposed is refused with
   `proposal_ref`: `mgm` never sends a proposal as your own action; review it

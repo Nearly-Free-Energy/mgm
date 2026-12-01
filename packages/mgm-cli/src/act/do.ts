@@ -6,7 +6,7 @@
  * own route, which checks the confirmation again (ADR-006 decision 10).
  *
  *   mgm do <id> [--entity <kind>:<id>]... [--org <id>]
- *   mgm do <id> --from <view link> [--param <name>=<value>]...
+ *   mgm do <id> --from <view link> [--param <name>=<value>]... [--label <text>]
  *     [--input <json> | --input-file <path>] [--file <path>] [--yes]
  *
  * The rules, each mirrored from the browser's action host
@@ -45,13 +45,14 @@ import type { Deps } from "../commands.ts";
 import { CliError, messageOf } from "../errors.ts";
 import { send } from "../http.ts";
 import { CLI_CONTRACT, contractNote } from "../identity.ts";
-import { CATALOG, HostRefused, type ReadBase, actions, hostGet, refusalOf, signedInFile, view } from "../reads.ts";
+import { type ActionsAnswer, CATALOG, HostRefused, type ReadBase, actions, hostGet, refusalOf, signedInFile, view } from "../reads.ts";
 import { shellWord, terminalSafe } from "../reads-text.ts";
 import { loginCommand } from "../session.ts";
 import type { TokenFile } from "../store.ts";
 import { fieldsOf, isRecord, parsePrepared, sameAction, withoutKeys } from "./prepared.ts";
 import { chooseRef, missingEntities, paramPairs, refuseKeyed, startsById } from "./refs.ts";
 import { type Payload, type Sent, sendWrite } from "./send.ts";
+import { type Terminal, terminalFor } from "./terminal.ts";
 import { acknowledgementsOf, confirmationOf, needsTerminal, sendsConfirmation, stepLines, typedNameOf, unshowable } from "./step.ts";
 
 const PREPARE = "/api/gui/prepare";
@@ -66,6 +67,8 @@ export type DoOptions = {
   entity?: string[];
   from?: string;
   param?: string[];
+  /** With --from: the label of the control to run, when its params do not tell it apart. */
+  label?: string;
   input?: string;
   inputFile?: string;
   file?: string;
@@ -107,8 +110,10 @@ function parseValues(text: string, from: string): Record<string, Json> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (error) {
-    throw usage(`${from} is not JSON (${messageOf(error)}). Give the values as one JSON object, such as '{"name": "Kisoro"}'.`);
+  } catch {
+    // The parser's own message quotes the text around the fault, which may
+    // be a secret (an --input-file is where secrets go), so it is never shown.
+    throw usage(`${from} is not valid JSON. Give the values as one JSON object, such as '{"name": "Kisoro"}'.`);
   }
   if (!isRecord(parsed)) throw usage(`${from} must be one JSON object of the action's values.`);
   return parsed;
@@ -198,14 +203,29 @@ async function prepare(deps: Deps, file: TokenFile, start: Start, body: Json | u
 /** The catalog entry for `id`, looked up as `mgm actions` looks it up, then in the installation's catalog. */
 async function byId(deps: Deps, id: string, o: DoOptions): Promise<Start> {
   const entity = o.entity ?? [];
-  const answer = await actions(deps, { url: o.url, org: o.org, entity });
-  let entry: CatalogEntry | undefined = answer.actions.find((a) => a.id === id);
-  let base: ReadBase = { installation: answer.installation, org: answer.org, contract: answer.contract, contract_note: answer.contract_note };
+  const anywhere = entity.length === 0 && o.org === undefined;
+  // A staff person who reaches no organization and no unit (a super admin
+  // of an installation with no organization yet, among them) is refused
+  // the manifest and the organization catalog with 403 gui_no_access
+  // (buildManifest and buildActionCatalog in src/lib/gui/host/server/); the
+  // installation's catalog below is then still asked, and the refusal is
+  // shown only when it refuses too. If the host comes to answer them an
+  // empty manifest instead, this catch stops mattering.
+  let answer: ActionsAnswer | null = null;
+  let noAccess: HostRefused | null = null;
+  try {
+    answer = await actions(deps, { url: o.url, org: o.org, entity });
+  } catch (error) {
+    if (!(anywhere && error instanceof HostRefused && error.status === 403 && error.hostCode === "gui_no_access")) throw error;
+    noAccess = error;
+  }
+  let entry: CatalogEntry | undefined = answer?.actions.find((a) => a.id === id);
+  let base: ReadBase | null = answer
+    ? { installation: answer.installation, org: answer.org, contract: answer.contract, contract_note: answer.contract_note }
+    : null;
   // An action no organization holds is listed only in the installation's
-  // catalog, to a super admin (anyone else gets a 403, a tenant a 404). A
-  // super admin of an installation with no organization yet is answered
-  // like a tenant above (an empty switcher), so this is asked for them too.
-  if (!entry && entity.length === 0 && o.org === undefined) {
+  // catalog, to a super admin (anyone else gets a 403, a tenant a 404).
+  if (!entry && anywhere) {
     const file = await signedInFile(deps, o.url, OPERATOR);
     try {
       const body = await hostGet(deps, file, CATALOG, [["scope", "installation"]]);
@@ -220,8 +240,9 @@ async function byId(deps: Deps, id: string, o: DoOptions): Promise<Start> {
       if (!(error instanceof HostRefused && (error.status === 403 || error.status === 404))) throw error;
     }
   }
-  if (!entry) {
-    if (answer.tenant_only) throw new CliError("no_actions", "No actions. Your account reaches no organization, and the views of your own units offer none.");
+  if (!entry || !base) {
+    if (noAccess) throw noAccess;
+    if (answer?.tenant_only) throw new CliError("no_actions", "No actions. Your account reaches no organization, and the views of your own units offer none.");
     throw new CliError("not_found", `${id} is not an action you can run here. mgm actions lists the ones you can, with --org or --entity for another organization or record.`);
   }
   const where = entity.length > 0 ? entity.map((e) => `--entity ${shellWord(e)}`).join(" ") : o.org !== undefined ? `--org ${shellWord(o.org)}` : "";
@@ -247,7 +268,7 @@ async function fromView(deps: Deps, id: string, o: DoOptions): Promise<Start> {
   const params = paramPairs(o.param ?? []);
   const answer = await view(deps, { url: o.url, org: o.org, href: o.from });
   const page = `${answer.installation}${answer.href}`;
-  const ref = chooseRef(answer.model, id, params, page);
+  const ref = chooseRef(answer.model, id, params, page, o.label);
   const base: ReadBase = { installation: answer.installation, org: answer.org, contract: answer.contract, contract_note: answer.contract_note };
   return { action: id, params: { ...ref.params }, ...(ref.prefill === undefined ? {} : { prefill: ref.prefill }), check: `mgm view ${shellWord(answer.href)}`, page, base };
 }
@@ -300,7 +321,7 @@ type Round = {
  * send (undefined at the none and confirm levels), or throws when the
  * person did not confirm or could not be asked.
  */
-async function confirmRound(deps: Deps, prepared: PreparedAction, r: Round): Promise<Confirmation | undefined> {
+async function confirmRound(deps: Deps, terminal: Terminal | null, prepared: PreparedAction, r: Round): Promise<Confirmation | undefined> {
   const level = prepared.confirm;
   const title = prepared.spec.title;
   const terminalOnly = needsTerminal(prepared);
@@ -312,7 +333,6 @@ async function confirmRound(deps: Deps, prepared: PreparedAction, r: Round): Pro
     throw new CliError("use_the_page", `${title} asks you to answer ${hidden} exactly, and the terminal cannot show it as it is. Use the page: ${r.start.page}`);
   }
   const yesAnswers = r.yes && r.round === 1 && level === "confirm" && !terminalOnly;
-  const terminal = deps.terminal ?? null;
   if (r.stdin && !yesAnswers) {
     throw usage(`--input-file - reads the values from standard input, so there is no terminal to confirm ${title} on. Give the values in a file instead.`);
   }
@@ -389,8 +409,11 @@ export async function runDo(deps: Deps, id: string | undefined, o: DoOptions): P
   const action = actionId(id);
   if (o.from !== undefined && (o.entity ?? []).length > 0) throw usage("Give --from or --entity, not both: a view's control names its records.");
   if (o.from === undefined && (o.param ?? []).length > 0) throw usage("--param picks one of a view's controls: give it with --from.");
+  if (o.from === undefined && o.label !== undefined) throw usage("--label picks one of a view's controls: give it with --from.");
   const given = await givenValues(o);
   const upload = await readUpload(o.file);
+  // The rule for whether there is a terminal is act/terminal.ts's alone.
+  const terminal = deps.stdio ? terminalFor(deps.stdio.stdin, deps.stdio.stderr) : null;
 
   const start = o.from !== undefined ? await fromView(deps, action, o) : await byId(deps, action, o);
   let file = await signedInFile(deps, o.url, OPERATOR);
@@ -403,10 +426,10 @@ export async function runDo(deps: Deps, id: string | undefined, o: DoOptions): P
   // A required secret not given is asked for without echo.
   for (const key of writeOnly.filter((k) => required.includes(k) && !Object.hasOwn(values, k))) {
     if (given.source === "stdin") throw usage(`--input-file - leaves no terminal to ask for ${key} on. Give the values in a file instead.`);
-    if (!deps.terminal) {
+    if (!terminal) {
       throw new CliError("needs_terminal", `${prepared.spec.title} needs ${key}, a secret. Give it in a file with --input-file, or run mgm do in an interactive terminal to be asked for it.`);
     }
-    const secret = await deps.terminal.askSecret(terminalSafe(`${titles[key] ?? key} (not shown): `));
+    const secret = await terminal.askSecret(terminalSafe(`${titles[key] ?? key} (not shown): `));
     if (secret === null) throw cancelled("No value was given.");
     values[key] = secret;
   }
@@ -422,7 +445,7 @@ export async function runDo(deps: Deps, id: string | undefined, o: DoOptions): P
   let note: string | null = null;
   let previous: HostRefused | null = null;
   for (let round = 1; ; round += 1) {
-    const confirmation = await confirmRound(deps, prepared, { round, note, yes: o.yes === true, stdin: given.source === "stdin", start, previous });
+    const confirmation = await confirmRound(deps, terminal, prepared, { round, note, yes: o.yes === true, stdin: given.source === "stdin", start, previous });
     let payload: Payload;
     if (upload && prepared.spec.file) {
       const form = new FormData();
