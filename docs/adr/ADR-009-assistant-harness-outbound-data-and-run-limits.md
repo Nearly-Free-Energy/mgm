@@ -381,9 +381,10 @@ never left with a stopped run and no way to finish the investigation.
      wall clock (the host's function limit is 300 seconds: unverified here, to
      be re-read when A3-8 sets the route's duration), a per-run token ceiling,
      a per-operation cost cap, one assisted run per operation, and a cap on
-     assisted runs per organization over 24 hours, counted in the database.
-     The token and cost figures are set by A3-9 and A3-12 with the first real
-     runs. Nothing else in MGM bounds them: the limits in
+     assisted runs per organization over 24 hours, counted in the database:
+     50, set by the A3-9 migration (#386, `20261130120000`), which counts
+     expired runs too (the reservation row, below). The token and cost
+     figures are set by A3-12 with the first real runs. Nothing else in MGM bounds them: the limits in
      `client-limits.ts` are per process and skip browser sessions.
    - **Proposed: cancellation is cooperative.** Before each model call the run reads the
      operation's state; a Cancel stops the next call. A call already in flight
@@ -407,14 +408,20 @@ never left with a stopped run and no way to finish the investigation.
      has no run yet (one per operation), and the organization's count over 24
      hours, and refuses with a closed code when any fails. A second concurrent
      assist for the same operation or past the cap is refused before it
-     spends anything. **A stale-row expiry rule** keeps a crashed run from
-     counting forever or blocking forever: a reservation still `running` after
-     the run's wall-clock limit plus a margin is treated as ended with an
-     `expired` outcome the next time the function runs, as the operations
-     retention pass ends an expired `running` operation
-     (`docs/investigation-evidence.md` §8). The margin is A3-9's, chosen
-     against the function limit. The final write fills in the counts and the
-     outcome.
+     spends anything. **A stale-row expiry rule** ends a crashed run: a
+     reservation still `running` ten minutes after it was made (the host's
+     300-second function limit plus a 300-second margin) is an expired run.
+     A successful reserve in the organization writes `expired` on it, as the
+     operations retention pass ends an expired `running` operation
+     (`docs/investigation-evidence.md` §8); until then the row can read
+     `running`, and the one-run rule, the final write and the history view
+     treat it as expired by its age. **An expired run still counts toward the
+     organization's 24-hour cap**, because a run that timed out very likely
+     spent tokens before it died, so a looping failure meets the cap instead
+     of retrying past it. It also keeps its operation's one run, so a crashed
+     run is not retried silently and the operator starts a new
+     investigation. A crash therefore holds a cap slot for 24 hours, like any
+     other run. The final write fills in the counts and the outcome.
    - **Proposed: provenance is operator-attested.** The run record is written by a
      function the operator's session calls with figures the session supplies,
      and the result is written by another call. Nothing in the database ties a
@@ -484,14 +491,15 @@ never left with a stopped run and no way to finish the investigation.
 - **Vendor terms and the model's classification** (decision 5): re-checked
   against the vendor's current pages at sign-off, and recorded in the
   evaluation packet with the date. Owner: whoever signs off.
-- **Token ceiling, cost cap and the reservation's stale margin** (decision 6):
-  set by A3-9 and A3-12 from the first runs.
+- **Token ceiling and cost cap** (decision 6): set by A3-12 from the first
+  runs. The per-organization cap (50) and the stale margin (ten minutes) are
+  the A3-9 migration's (#386); each change is a new migration.
 - **Whether a crashed run frees its operation** (decision 6, the reservation
   row): the A3-9 migration (#386) keeps an expired reservation as the
-  operation's one run, so a crash neither leaks the cap nor retries silently,
-  and the operator starts a new investigation; the alternative lets an expired
-  run be replaced for the same operation. Owner: tushabe, with arindahills as
-  code owner.
+  operation's one run and counts it toward the cap, so a crash neither
+  escapes the cap nor retries silently, and the operator starts a new
+  investigation; the alternative lets an expired run be replaced for the same
+  operation. Owner: tushabe, with arindahills as code owner.
 - **Manual baseline time** (decision 2): arindahills reports it once the
   manual arm is run, as `docs/investigation-cases.md` §5 describes.
 - **Row shape and size** of the investigation view (decision 3): measured in
@@ -520,10 +528,11 @@ Better:
   can Continue once #376 merges (A3-8 waits for it). No new failure code is
   added to an enum that cannot shrink.
 - **Proposed (decision 6, the reservation row):** the cap on assisted runs
-  holds under concurrent requests, and a crash does not leak the cap. Whether
-  a crashed run also frees its operation for another run is open: the
-  migration proposed for A3-9 keeps the operation's one run used, so the
-  operator starts a new investigation (see "Open, with owners").
+  holds under concurrent requests, and a crashed run counts toward it, so a
+  looping failure meets the cap. Whether a crashed run also frees its
+  operation for another run is open: the A3-9 migration (#386) keeps the
+  operation's one run used, so the operator starts a new investigation (see
+  "Open, with owners").
 - What leaves the installation, to whom and under which terms is written
   down before any model runs, and an organization chooses it.
 
@@ -544,6 +553,8 @@ Worse, or to watch:
   generalises; the evaluation packet says so.
 - The per-organization cap and the run record need a migration, which is a
   code-owned, forward-only change under CLAUDE.md's migration rules.
+- A crashed run holds one of its organization's cap slots for 24 hours, like
+  a run that finished, and repeated crashes can use the whole cap.
 - A model that is not a Covered Model has the vendor's default retention;
   the installation accepts it by setting the key.
 
