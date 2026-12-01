@@ -1059,7 +1059,9 @@ It is also how an agent client reads views and signals (RFC #259 D1):
 assistant plugin's gate (`agent-read.ts`), and `dispatchView` refuses an agent
 client any view asked for without `admit`. For an agent client, only entries
 that set `agentClient` are listed. If an agent route is ever added that reads
-a view or watcher another way, revisit this.
+a view or watcher another way, revisit this. The assistant harness reads the
+same interface in the person's own session through `harness-read.ts`
+(below).
 
 - A view is read by its page href through `dispatchView`, only when it is
   marked `agent: "read"`, listed as a view in `src/lib/gui/assistant-reads.ts`
@@ -1112,11 +1114,29 @@ a view or watcher another way, revisit this.
   loader runs (signals, before any watcher runs); an `org` that is not an
   organization id, as `gui_bad_request` (400).
 - The caller asks the assistant plugin's gate with `access: "write"`, for
-  the organization it passes as `org`, first (ADR-007 decision 5). Its one
-  caller today is `agent-read.ts`: rule 13 of
+  the organization it passes as `org`, first (ADR-007 decision 5). Its
+  callers today are `agent-read.ts`, for an agent client, and
+  `harness-read.ts`, for the assistant harness (#133 A3-6): rule 13 of
   `gui-boundary.test.ts` lets only the files in its `ASSISTANT_READERS`
   import it, and keeps `dispatchView` and the signal collectors inside the
   host and its pages. The action catalog is not part of it.
+- `harness-read.ts` (`hostReadPort`) implements the harness's `ReadPort`
+  (`src/lib/assistant/harness/ports.ts`) over it, in the person's own session
+  (browser or operator client; a context whose caller is an agent client
+  throws). On every read it refuses a person whose rows are all tenant rows
+  and an organization their roles do not reach (`no_access`), asks the
+  assistant plugin's gate for the organization its port was made for before
+  anything else is read, checks the session still sees that organization,
+  fills the target's view path from its parameters (exactly the path's own
+  segments, each one plain path segment), reads through `readForAssistant`
+  with that organization and parses the answer with `assistantViewSchema`.
+  Every host refusal becomes a closed code (`readRefusalFor`) by status and
+  code, never by message. It is generic over the target; which view a run
+  reads is the harness's registry and the list. The model adapter, not the
+  reader, wraps what the model reads as untrusted data (ADR-009 decision 7).
+  The per-person database guard on these reads is A3-8's: `client-limits.ts`
+  counts no browser session. If a reader is added, it asks that gate first
+  too and goes into `ASSISTANT_READERS` with a test that pins the order.
 
 ### The OpenAPI document
 
