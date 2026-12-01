@@ -157,6 +157,10 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "unsafe",
       targeted: false,
+      // Not started through the described API until a view links it: no
+      // view does, and the kit draws no field for known_edge_ids
+      // (../schemas.ts). If a view comes to link it, that view starts it.
+      startsFrom: "view",
       prepare: prepareSaveConnection,
       prepareAgainOn: ["metering_connection_name_required"],
     },
@@ -177,6 +181,7 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "unsafe",
       targeted: false,
+      startsFrom: "any",
     },
     {
       ...REGISTER_EDGES_ACTION,
@@ -191,6 +196,7 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
     {
       ...EDIT_EDGE_ACTION,
@@ -205,6 +211,7 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
     // A DELETE: typed confirmation, the edge's name, from prepare.
     {
@@ -220,6 +227,7 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
       prepare: prepareDeleteEdge,
     },
     // New devices only: the route refuses a list naming a saved device
@@ -240,6 +248,7 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
     {
       ...EDIT_DEVICE_ACTION,
@@ -254,6 +263,7 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
     // Money: the opening register is where a tenant's first bill starts
     // counting from. A one-step confirm with the form.
@@ -270,6 +280,7 @@ export const METERING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
   ],
   signals: [

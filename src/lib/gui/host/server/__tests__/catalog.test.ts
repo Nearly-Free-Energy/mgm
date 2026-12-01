@@ -65,12 +65,15 @@ const close = (over: Partial<Record<keyof ActionDef, unknown>> = {}) =>
     }),
     confirm: "ceremony",
     targeted: false,
+    startsFrom: "view",
     prepareAgainOn: ["billing_period_totals_changed"],
     ...over,
   });
+// Synthetic: a targeted action, which no bundled action is today, so its id
+// names no real one (billing.create-period starts from a view, untargeted).
 const create = action("billing", {
-  id: "billing.create-period",
-  title: "New billing period",
+  id: "billing.targeted-example",
+  title: "A targeted example",
   target: "microgrid",
   path: "/api/billing-periods",
   bind: { body: { microgrid_id: "microgrid" } },
@@ -168,7 +171,7 @@ describe("buildActionCatalog for an organization", () => {
     expect(out.actions.map((a) => a.id)).toEqual([
       "billing.bill-from-readings",
       "billing.close-period",
-      "billing.create-period",
+      "billing.targeted-example",
       "billing.unreleased",
       "payments.refresh-attempt",
     ]);
@@ -187,6 +190,7 @@ describe("buildActionCatalog for an organization", () => {
         "confirm",
         "humanOnly",
         "targeted",
+        "startsFrom",
         "prepareAgainOn",
         "prepareWithValues",
         "repeat",
@@ -211,15 +215,17 @@ describe("buildActionCatalog for an organization", () => {
       confirm: "ceremony",
       humanOnly: true,
       targeted: false,
+      startsFrom: "view",
       prepareAgainOn: ["billing_period_totals_changed"],
       prepareWithValues: false,
       repeat: "safe",
       availability: { available: true, reasons: [], unchecked: ["configured", "authorized", "state"] },
     });
     // A bound body field is not the person's to enter.
-    const created = entry(out.actions, "billing.create-period");
+    const created = entry(out.actions, "billing.targeted-example");
     expect(Object.keys((created.input as { properties: object }).properties)).toEqual(["start_date"]);
-    expect(created).toMatchObject({ bind: { path: {}, body: { microgrid_id: "microgrid" } }, targeted: true });
+    // A targeted action is appended to views with no prefill, so it starts anywhere.
+    expect(created).toMatchObject({ bind: { path: {}, body: { microgrid_id: "microgrid" } }, targeted: true, startsFrom: "any" });
   });
 
   it("asks no available() without an entity, and never decides configured or authorized", async () => {
@@ -234,7 +240,7 @@ describe("buildActionCatalog for an organization", () => {
     gates.set("billing", { ok: false, status: 409, code: "billing_disabled", message: "Billing is disabled for this organization." });
     gates.set("payments", { ok: false, status: 409, code: "payments_disabled", message: "Payments are disabled." });
     const out = await ok();
-    expect(entry(out.actions, "billing.create-period").availability).toEqual({
+    expect(entry(out.actions, "billing.targeted-example").availability).toEqual({
       available: false,
       reasons: [{ check: "enabled", code: "billing_disabled", message: "Billing is disabled for this organization." }],
       unchecked: ["configured", "authorized", "state"],
@@ -253,7 +259,7 @@ describe("buildActionCatalog for an organization", () => {
       return gates.get(r.plugin) ?? { ok: true, organizationId: ORG_A };
     });
     const out = await ok();
-    expect(entry(out.actions, "billing.create-period").availability).toEqual({
+    expect(entry(out.actions, "billing.targeted-example").availability).toEqual({
       available: false,
       reasons: [{ check: "healthy", code: "billing_gate_unavailable", message: "Could not verify whether Billing is enabled." }],
       unchecked: ["enabled", "configured", "authorized", "state"],
@@ -451,6 +457,7 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
     risk: "write",
     confirm: "none",
     targeted: false,
+    startsFrom: "any",
     repeat: "unsafe",
     installation: "only",
   });
@@ -465,6 +472,7 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
       risk: "write",
       confirm: "ceremony",
       targeted: false,
+      startsFrom: "any",
       installation: "also",
       ...(available ? { available } : {}),
     });
@@ -502,9 +510,9 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
   it("leaves an action no organization holds out of an organization's catalog, and keeps one the installation also holds", async () => {
     const out = await ok({ org: ORG_A });
     expect(out.scope).toBe("organization");
-    expect(out.actions.map((a) => a.id)).toEqual(["org.change-role", "billing.create-period"]);
+    expect(out.actions.map((a) => a.id)).toEqual(["org.change-role", "billing.targeted-example"]);
     expect(entry(out.actions, "org.change-role").installation).toBe("also");
-    expect("installation" in entry(out.actions, "billing.create-period")).toBe(false);
+    expect("installation" in entry(out.actions, "billing.targeted-example")).toBe(false);
   });
 
   it("refuses staff who are not super admins with 403, a tenant-only person with 404, and an agent client, reading nothing", async () => {

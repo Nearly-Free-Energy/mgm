@@ -90,10 +90,10 @@ import type {
   Confirmation,
   FormProps,
   Json,
+  PreparedAction,
   ViewModel,
 } from "../../contract";
 import type { GuiPlugin, OverlayProps, SyncComponent } from "../../contract-react";
-import type { PreparedAction } from "../server/prepare";
 import { failureOf, invoke } from "./invoke";
 import { mountActionHost, useKitRuntime, type KitRuntime } from "./kit-runtime";
 import {

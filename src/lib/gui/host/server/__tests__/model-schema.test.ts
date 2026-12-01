@@ -32,10 +32,12 @@ import type {
   Manifest,
   ModelOf,
   OutHref,
+  PreparedAction,
   Repeat,
   Rich,
   Signal,
   Signals,
+  StartsFrom,
   StatusItem,
   Trail,
   Value,
@@ -77,11 +79,14 @@ import {
   signalSchema,
   signalOutSchema,
   signalsSchema,
+  startsFromSchema,
   statusItemSchema,
   trailSchema,
   valueSchema,
   viewModelSchema,
 } from "../model-schema";
+// Type-only: the check below needs the schema's type, not prepare.ts's server code.
+import type { preparedActionSchema } from "../prepare";
 
 /**
  * Rebuilds a type property by property, so an intersection such as Value's
@@ -105,6 +110,7 @@ describe("model schemas match the contract types", () => {
     expectTypeOf<Same<Out<typeof outHrefSchema>, OutHref>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof jsonSchema>, Json>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof repeatSchema>, Repeat>>().toEqualTypeOf<true>();
+    expectTypeOf<Same<Out<typeof startsFromSchema>, StartsFrom>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof valueSchema>, Value>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof inlineSchema>, Inline>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof richSchema>, Rich>>().toEqualTypeOf<true>();
@@ -147,6 +153,7 @@ describe("model schemas match the contract types", () => {
     expectTypeOf<Same<Out<typeof catalogEntrySchema>, CatalogEntry>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof actionCatalogSchema>, ActionCatalog>>().toEqualTypeOf<true>();
     expectTypeOf<Same<Out<typeof hostFailureBodySchema>, HostFailureBody>>().toEqualTypeOf<true>();
+    expectTypeOf<Same<Out<typeof preparedActionSchema>, PreparedAction>>().toEqualTypeOf<true>();
     // The check itself tells types apart.
     expectTypeOf<Same<{ a: string }, { a: string; b?: true }>>().toEqualTypeOf<false>();
   });

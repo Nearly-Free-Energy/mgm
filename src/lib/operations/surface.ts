@@ -159,6 +159,8 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "unsafe",
       targeted: false,
+      // Its form starts at the day the list's loader supplies.
+      startsFrom: "view",
     },
     // No confirmation: it finishes what the person already started, from what
     // is stored, and writes nothing a Cancel does not end.
@@ -175,6 +177,7 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
     // One confirmation: it spends the investigation's one assistant run, and
     // a stop leaves it running for Continue or Cancel. Writes only through
@@ -192,6 +195,8 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // Its form needs nothing a view supplies (the ids are in the path), as Continue's and Cancel's do.
+      startsFrom: "any",
       available: assistAvailable,
     },
     // One confirmation: cancelling ends the investigation for good, and its
@@ -209,6 +214,7 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
   ],
   entities: [{ kind: OPERATION_ENTITY_KIND, organizationOf: operationOrganization }],

@@ -7,7 +7,7 @@
  * form.
  */
 import { describe, expect, it, vi } from "vitest";
-import type { PreparedAction } from "../../server/prepare";
+import type { PreparedAction } from "../../../contract";
 import { fileRefusal, invoke } from "../invoke";
 
 const COMMUNITY = "00000000-0000-4000-8000-0000000000c7";

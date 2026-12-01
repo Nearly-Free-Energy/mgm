@@ -21,6 +21,8 @@ process.exitCode = await run(
     platform: process.platform,
     note: (line) => process.stderr.write(`${line}\n`),
     openBrowser: (url) => openBrowser(url, process.platform, process.env),
+    // act/terminal.ts decides whether these are an interactive terminal.
+    stdio: { stdin: process.stdin, stderr: process.stderr },
     prompt: async (question) => {
       const terminal = createInterface({ input: process.stdin, output: process.stderr });
       try {

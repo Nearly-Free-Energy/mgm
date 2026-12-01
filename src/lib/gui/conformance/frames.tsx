@@ -12,11 +12,10 @@
 import { act, fireEvent, queryAllByRole, render, waitFor } from "@testing-library/react";
 import { Component, type ReactNode } from "react";
 import { setViewportWidth } from "@/test/gui-setup";
-import type { ActionRef, PublicPage } from "../contract";
+import type { ActionRef, PreparedAction, PublicPage } from "../contract";
 import type { GuiPlugin, OverlayProps, SyncComponent } from "../contract-react";
 import { KitProvider } from "../host/client/kit-provider";
 import { hostAct, KitRuntimeProvider } from "../host/client/kit-runtime";
-import type { PreparedAction } from "../host/server/prepare";
 import { controlName, CONTROLS } from "./crawl";
 import { WIDTHS, type Finding } from "./findings";
 import { MANIFEST_FIXTURES } from "./fixtures/manifests";

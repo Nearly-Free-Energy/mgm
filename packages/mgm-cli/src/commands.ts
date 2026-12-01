@@ -12,6 +12,7 @@ import { CLI_CONTRACT, type Identity, appName, authUser, contractNote, whoIs } f
 import { TokenRefused, authorizeAddress, challengeFor, claimsOf, exchangeCode, newState, newVerifier, refreshTokens } from "./oauth.ts";
 import { REFRESH_MARGIN_MS, type SessionDeps, SignedOut, freshTokenFile, loginCommand, refreshedUnderLock } from "./session.ts";
 import { type ClientKind, type Store, type TokenFile, assertSupportedPlatform, tokenFilePath } from "./store.ts";
+import type { Input, Output } from "./act/terminal.ts";
 
 export type Deps = SessionDeps & {
   fetch: Fetch;
@@ -23,6 +24,12 @@ export type Deps = SessionDeps & {
   openBrowser: (url: string) => Promise<boolean>;
   /** A progress line for the person, on stderr. */
   note: (line: string) => void;
+  /**
+   * Standard input and standard error, raw, which `mgm do` asks its
+   * confirmation step on when terminalFor in act/terminal.ts says they are
+   * an interactive terminal; absent, there is none.
+   */
+  stdio?: { stdin: Input; stderr: Output };
 };
 
 /** Who a command is signed in as, which every command reports. */

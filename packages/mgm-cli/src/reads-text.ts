@@ -4,7 +4,8 @@
  * by their `text`, which the installation formatted for the person's
  * locale, currency and time zone; the typed values are in --json.
  */
-import type { CatalogEntry, Inline, LinkRef, Rich, Signal, Value, ViewModel } from "../../../src/lib/gui/contract.ts";
+import type { ActionRef, CatalogEntry, Inline, LinkRef, Rich, Signal, Value, ViewModel } from "../../../src/lib/gui/contract.ts";
+import { refSelector, refSlots } from "./act/refs.ts";
 import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, type SignalsAnswer, type ViewAnswer, orgLabel } from "./reads.ts";
 
 /**
@@ -42,9 +43,24 @@ export function jsonSafe(json: string): string {
  * `href` as one shell word, to paste after `mgm view` or `mgm open`: as it
  * is when it holds only characters no shell reads specially, else in single
  * quotes, so a query's `?` (a glob in zsh) or `&` stays part of the link.
+ * Every word a printed command takes from an installation's answer (a
+ * link, an action id, a --param or --label value) goes through it, since
+ * the installation chooses that text and a person or an assistant may run
+ * the command as printed.
  */
 export function shellWord(href: string): string {
-  return /^[A-Za-z0-9/._:@%+=,-]+$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
+  // `=` may not lead an unquoted word: zsh replaces `=name` with the path of
+  // the command `name` (its EQUALS option, on by default).
+  return /^[A-Za-z0-9/._:@%+,-][A-Za-z0-9/._:@%+=,-]*$/.test(href) ? href : `'${href.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * `flag` and its value as the command line reads them: one word joined by
+ * `=` when the value starts with `-`, which the command's argument parser
+ * (node:util parseArgs, strict) refuses as a separate word, else two.
+ */
+export function flagWords(flag: string, value: string): string {
+  return value.startsWith("-") ? `${flag}=${shellWord(value)}` : `${flag} ${shellWord(value)}`;
 }
 
 /** A value's display text, with the marks the contract asks for. */
@@ -159,6 +175,24 @@ function bodyText(model: ViewModel): string[] {
   return lines;
 }
 
+/**
+ * How to run one of a view's controls: a ready `mgm do … --from` command,
+ * with the --param and --label that pick it when the view offers the
+ * action more than once (refSelector in act/refs.ts), or why it cannot run
+ * now. A proposal is never offered as a command (act/refs.ts refuses it),
+ * nor is a control that nothing on the command line tells apart from
+ * another.
+ */
+function refCommand(ref: ActionRef, refs: readonly ActionRef[], href: string): string {
+  if (ref.provenance) return "proposed: review it on the page";
+  if (!ref.enabled) return `not now: ${ref.reason ?? "unavailable"}`;
+  const selector = refSelector(ref, refs);
+  if (!selector) return "use the page: another control here is the same";
+  const words = selector.params.map(([name, value]) => ` ${flagWords("--param", `${name}=${value}`)}`);
+  if (selector.label !== undefined) words.push(` ${flagWords("--label", selector.label)}`);
+  return `mgm do ${shellWord(ref.action)} --from ${shellWord(href)}${words.join("")}`;
+}
+
 export function viewText(answer: ViewAnswer): string[] {
   const { model, installation } = answer;
   const lines = [model.title];
@@ -172,9 +206,10 @@ export function viewText(answer: ViewAnswer): string[] {
     lines.push("", "Links:");
     lines.push(...table(model.links.map((l) => [l.download ? `${l.label} (${l.download.filename})` : l.label, linkTarget(l, installation)])));
   }
-  if (model.actions.length > 0) {
-    lines.push("", "Actions here (mgm actions lists them with their checks):");
-    lines.push(...table(model.actions.map((a) => [a.label, a.action, a.enabled ? "" : `not now: ${a.reason ?? "unavailable"}`])));
+  const refs = refSlots(model);
+  if (refs.length > 0) {
+    lines.push("", "Actions in this view:");
+    lines.push(...table(refs.map((ref) => [ref.label, ref.action, refCommand(ref, refs, answer.href)])));
   }
   if (model.attached.length > 0) {
     lines.push("", "Attached views:");

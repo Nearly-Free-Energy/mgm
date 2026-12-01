@@ -26,7 +26,7 @@ import { z } from "zod";
 import { rolesIncludeSuperAdmin } from "@/lib/auth/access";
 import { CORE_ENTITY_KINDS } from "@/lib/plugins/bundled";
 import { isReleasedRoute } from "@/lib/mgm/released-routes";
-import type { ActionRef, Ceremony, EntityKind, Json } from "../../contract";
+import type { ActionRef, Ceremony, EntityKind, Json, PreparedAction } from "../../contract";
 import type { ActionDef, ActionRequest, Loaded } from "../../surface";
 import { isApiPath } from "../shared/href";
 import { actionTone, fillPath, idFits } from "../shared/merge-actions";
@@ -37,7 +37,7 @@ import { resolveSegments, type Segment } from "./entities";
 import { pluginGate } from "./gate-state";
 import { describeInput } from "./input-spec";
 import { checkAvailability, cleanPrefill } from "./merge";
-import { actionSpecSchema, ceremonySchema, confirmSchema, idSchema, jsonSchema, provenanceSchema } from "./model-schema";
+import { actionSpecSchema, ceremonySchema, confirmSchema, idSchema, jsonSchema, provenanceSchema, repeatSchema } from "./model-schema";
 import { parseOrFail } from "./parse";
 import { surfaceSnapshot } from "./snapshot";
 import type { HostFailure, HostOutcome } from "./view";
@@ -68,7 +68,12 @@ export const prepareBodySchema = z.strictObject({
   provenance: provenanceSchema.optional(),
 });
 
-/** What prepare answers. Host-internal: a GUI sees only `spec`, through FormProps. */
+/**
+ * What prepare answers: PreparedAction in ../../contract, the client-safe
+ * type the host's action runner and the CLI read. A GUI sees only `spec`,
+ * through FormProps. model-schema.test.ts fails to compile while this
+ * schema's output and that type differ, so change them together.
+ */
 export const preparedActionSchema = z.strictObject({
   type: z.literal("prepared"),
   spec: actionSpecSchema,
@@ -85,9 +90,14 @@ export const preparedActionSchema = z.strictObject({
   prepareAgainOn: z.array(z.string()).max(8),
   /** The action's `prepareWithValues`: the host prepares it again with the form's values before its confirmation step. */
   prepareWithValues: z.literal(true).optional(),
+  /**
+   * The action's `repeat`, so a client that lost the write's answer knows
+   * what a second send would do without reading the catalog. Always sent;
+   * optional in the contract (0.2.3), since an older installation leaves it out.
+   */
+  repeat: repeatSchema.optional(),
   prefill: jsonSchema.optional(),
 });
-export type PreparedAction = z.output<typeof preparedActionSchema>;
 
 const isCore = (kind: EntityKind) => (CORE_ENTITY_KINDS as readonly string[]).includes(kind);
 
@@ -279,6 +289,7 @@ export async function prepareAction(ctx: HostContext, input: unknown): Promise<H
     tone: actionTone(def),
     prepareAgainOn: [...(def.prepareAgainOn ?? [])],
     ...(def.prepareWithValues ? { prepareWithValues: true } : {}),
+    repeat: def.repeat,
     ...(prefill === undefined ? {} : { prefill }),
   };
   const parsed = parseOrFail(preparedActionSchema, out, `action ${def.id}`);

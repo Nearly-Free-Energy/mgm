@@ -206,6 +206,7 @@ export const PAYMENTS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
       whilePluginOff: "enabled",
     },
     // Records an amount from outside MGM, possibly negative, and marks the
@@ -223,6 +224,7 @@ export const PAYMENTS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
       prepare: prepareRecordAdjustment,
       available: reconcileAvailable("record"),
       whilePluginOff: "enabled",
@@ -243,6 +245,7 @@ export const PAYMENTS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
       prepare: prepareAcceptReceipts,
       available: reconcileAvailable("accept"),
       whilePluginOff: "enabled",
@@ -272,6 +275,7 @@ export const PAYMENTS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
       whilePluginOff: "enabled",
     },
     // Which merchant account collects the community's payments. The same
@@ -290,6 +294,8 @@ export const PAYMENTS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // No view offers it; the body is the community's whole choice.
+      startsFrom: "any",
       whilePluginOff: "enabled",
     },
     // Typed, the community's name, which the route requires: its payments
@@ -309,6 +315,7 @@ export const PAYMENTS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
       prepare: prepareClearCommunityAccount,
       whilePluginOff: "enabled",
     },
