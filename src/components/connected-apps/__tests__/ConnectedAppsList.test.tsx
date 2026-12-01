@@ -115,7 +115,8 @@ describe("ConnectedAppsList: Revoke", () => {
     fireEvent.click(screen.getByRole("button", { name: "Revoke Command line" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Revoke Command line?");
-    expect(dialog.textContent).toContain("MGM CLI is signed out of MGM at once");
+    expect(dialog.textContent).toContain("MGM refuses MGM CLI at once");
+    expect(dialog.textContent).toContain("still works at the database API until it expires");
     expect(fetchMock).not.toHaveBeenCalled();
 
     fetchMock.mockResolvedValueOnce(answer(204));

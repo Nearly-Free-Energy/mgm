@@ -98,13 +98,15 @@ export function EndAppList({ apps, person, endPath }: EndAppListProps) {
         title={ending ? `End ${connectedAppName(ending)}?` : "End this app?"}
         body={
           ending ? (
-            // "At once" holds while middleware asks Supabase Auth about every
-            // bearer token (verifyBearer) and the end deletes the app's
-            // sessions; if either changes, revisit.
+            // ADR-008 decision 9. "At once" holds while middleware asks
+            // Supabase Auth about every bearer token (verifyBearer) and the end
+            // deletes the app's sessions; "up to an hour" is the project's JWT
+            // expiry (one hour by default). If any changes, revisit.
             <p>
-              <span className="break-words">{ending.label ?? connectedAppName(ending)}</span> is signed out of MGM at once
-              for <span className="break-all">{person}</span>, wherever it is signed in. It can sign in as them again only
-              after they approve it again. Their access and their other apps are not changed.
+              MGM refuses <span className="break-words">{ending.label ?? connectedAppName(ending)}</span> for{" "}
+              <span className="break-all">{person}</span> at once, and it can no longer refresh its sign-in. A token it
+              already holds still works at the database API until it expires (up to an hour). It can sign in as them
+              again only after they approve it again. Their access and their other apps are not changed.
             </p>
           ) : undefined
         }

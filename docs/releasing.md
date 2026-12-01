@@ -20,7 +20,10 @@ hand as ADR-008 decision 9 says: the shapes of `auth.sessions`,
 `auth.oauth_consents` and `auth.oauth_authorizations`, and that `postgres`
 holds `SELECT` and `DELETE` on `auth.sessions` and `SELECT` and `UPDATE` on
 `auth.oauth_consents` (the reads are Connected apps', and an
-administrator's End app uses all four, #273).
+administrator's End app uses all four, #273). If the project has turned
+row-level security on for `auth.sessions` or `auth.oauth_consents`, the
+functions' owner must still read them (for example by holding `BYPASSRLS`),
+or Connected apps lists nothing.
 Then turn on the OAuth server as
 [docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says,
 only once the access-token hook is on.
