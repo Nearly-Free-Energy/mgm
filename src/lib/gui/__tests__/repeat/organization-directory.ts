@@ -20,6 +20,11 @@
  * deployment's sender, so it answers email_sent: false, which its case
  * checks. If the cases are reordered or that test stops blanking the
  * deployment's sender, revisit.
+ *
+ * Ending a connected app (org.end-user-app) needs one: a manager of the
+ * organization with an operator client connected (./connected-apps.ts),
+ * whose consents, sessions and approval records the snapshot reads
+ * (`appUsers`).
  */
 import { vi, type MockInstance } from "vitest";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -31,6 +36,7 @@ import {
   serviceClient,
   type TestUser,
 } from "@/lib/supabase/__tests__/rls.helpers";
+import { connectApp, removeApp } from "./connected-apps";
 import type { CaseModule, Fixture } from "./harness";
 
 const ORG = "e2810000-0000-4000-8000-000000000001";
@@ -40,7 +46,11 @@ const PEOPLE = {
   manager: { id: "e2810000-0000-4000-800b-000000000001", email: "repeat-od-manager@test.local" },
   superAdmin: { id: "e2810000-0000-4000-800b-000000000002", email: "repeat-od-super@test.local" },
   colleague: { id: "e2810000-0000-4000-800b-000000000003", email: "repeat-od-colleague@test.local" },
+  appUser: { id: "e2810000-0000-4000-800b-000000000004", email: "repeat-od-app-user@test.local" },
 };
+/** The client the app user has connected, made by seed(). */
+const APP = "repeat-od-cli";
+let appClient = "";
 /** The address the invitation case invites; the route creates its account. */
 const INVITEE = "repeat-od-invitee@test.local";
 const NAMES = { doomed: "Repeat OD Doomed Org" };
@@ -163,11 +173,24 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
         second: 403,
       },
     ],
+    // Nothing of the app is left to end: 200 with 0 sessions and no
+    // consent, writing nothing.
+    "org.end-user-app": [
+      {
+        as: "manager",
+        params: { id: PEOPLE.appUser.id },
+        body: () => ({ client_id: appClient, confirmation: { acknowledged: [] } }),
+        first: 200,
+        firstAnswer: { sessions_ended: 2, consent_revoked: true },
+        second: 200,
+      },
+    ],
   },
 
   async cleanup() {
     transport?.mockRestore();
     transport = null;
+    await removeApp(APP);
     const svc = await serviceClient();
     const orgs = [ORG, DOOMED_ORG, SENDER_ORG];
     for (const table of ["mgm_plugins", "mgm_plugin_audit_log", "organization_email_senders"]) {
@@ -201,7 +224,9 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
     if (sender.error) throw new Error(`[repeat organization-directory] organization_email_senders: ${sender.error.message}`);
     const manager = await person(PEOPLE.manager, "org_manager", ORG);
     await person(PEOPLE.colleague, "org_manager", ORG);
+    await person(PEOPLE.appUser, "org_manager", ORG);
+    appClient = await connectApp(APP, PEOPLE.appUser.id);
     const superAdmin = await person(PEOPLE.superAdmin, "super_admin", null);
-    return { orgId: ORG, otherOrgIds: [DOOMED_ORG, SENDER_ORG], users: { manager, superAdmin } };
+    return { orgId: ORG, otherOrgIds: [DOOMED_ORG, SENDER_ORG], users: { manager, superAdmin }, appUsers: [PEOPLE.appUser.id] };
   },
 };

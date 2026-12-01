@@ -16,9 +16,15 @@
  * the first grant answers email_sent: false, which its case checks, and no
  * mail is sent. If that test stops blanking them, or this fixture saves a
  * sender, revisit.
+ *
+ * Ending a connected app (community.end-tenant-app) needs one: a person
+ * whose only row is a tenant row of its own unit, with an operator client
+ * connected (./connected-apps.ts), whose consents, sessions and approval
+ * records the snapshot reads (`appUsers`).
  */
 import { TENANT_APP_PLUGIN_NAME, TENANT_APP_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { cleanupTestData, createTestUser, serviceClient } from "@/lib/supabase/__tests__/rls.helpers";
+import { connectApp, removeApp } from "./connected-apps";
 import type { CaseModule, Fixture } from "./harness";
 
 const ORG = "e2780000-0000-4000-8000-000000000001";
@@ -36,13 +42,20 @@ const UNLINKING = tenant(3);
 const DOOMED_TENANT = tenant(4);
 const GRANTING = tenant(5);
 const REVOKING = tenant(6);
+const APPS = tenant(7);
 /** The revoked person's tenant row: the access id the removal's path names. */
 const ACCESS = "e2780000-0000-4000-800a-000000000001";
+/** The app user's tenant row, which the end's path names. */
+const APP_ACCESS = "e2780000-0000-4000-800a-000000000002";
+/** The client the app user has connected, made by seed(). */
+const APP = "repeat-cm-cli";
+let appClient = "";
 const EMAILS = {
   manager: "repeat-cm-manager@test.local",
   /** The address the grant case gives access to; the route creates its account. */
   grantee: "repeat-cm-grantee@test.local",
   revokee: "repeat-cm-revokee@test.local",
+  appUser: "repeat-cm-app-user@test.local",
 };
 const NAMES = {
   doomedCommunity: "Repeat CM Doomed Community",
@@ -166,9 +179,22 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
         second: 404,
       },
     ],
+    // Nothing of the app is left to end: 200 with 0 sessions and no
+    // consent, writing nothing.
+    "community.end-tenant-app": [
+      {
+        as: "manager",
+        params: { id: APPS, accessId: APP_ACCESS },
+        body: () => ({ client_id: appClient, confirmation: { acknowledged: [] } }),
+        first: 200,
+        firstAnswer: { sessions_ended: 2, consent_revoked: true },
+        second: 200,
+      },
+    ],
   },
 
   async cleanup() {
+    await removeApp(APP);
     const svc = await serviceClient();
     await svc.from("mgm_plugins").delete().eq("org_id", ORG);
     await cleanupTestData({ orgIds: [ORG], userEmails: Object.values(EMAILS) });
@@ -216,6 +242,7 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
           unit(DOOMED_TENANT, 4, NAMES.doomedTenant),
           unit(GRANTING, 5),
           unit(REVOKING, 6),
+          unit(APPS, 7),
         ],
       ],
       ["tenant_devices", { tenant_id: UNLINKING, device_id: LINKED_METER, role: "primary_consumption_meter", effective_from: "2026-01-01" }],
@@ -229,9 +256,16 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
       .from("user_roles")
       .insert({ id: ACCESS, user_id: revokee.userId, role: "tenant", scope_type: "tenant", scope_id: REVOKING });
     if (error) throw new Error(`[repeat community-management] user_roles: ${error.message}`);
+    const appUser = await createTestUser({ email: EMAILS.appUser, role: null });
+    const appRow = await svc
+      .from("user_roles")
+      .insert({ id: APP_ACCESS, user_id: appUser.userId, role: "tenant", scope_type: "tenant", scope_id: APPS });
+    if (appRow.error) throw new Error(`[repeat community-management] user_roles: ${appRow.error.message}`);
+    appClient = await connectApp(APP, appUser.userId);
     return {
       orgId: ORG,
       users: { manager: await createTestUser({ email: EMAILS.manager, role: "org_manager", scopeId: ORG }) },
+      appUsers: [appUser.userId],
     };
   },
 };

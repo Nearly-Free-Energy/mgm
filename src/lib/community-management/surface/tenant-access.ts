@@ -3,7 +3,9 @@ import "server-only";
 /**
  * The confirmation steps of giving and removing a person's access to a
  * unit's tenant pages (community.grant-tenant-access and
- * community.revoke-tenant-access, RFC mgm#197 § 6), and how the host finds
+ * community.revoke-tenant-access, RFC mgm#197 § 6), and of ending one of
+ * that person's connected apps (community.end-tenant-app, #273), and how the
+ * host finds
  * the organization of one access, the `community.tenant-access` entity kind
  * that the removal's path names.
  *
@@ -13,6 +15,7 @@ import "server-only";
  * microgrid as the routes do. Both steps name the unit and, for a removal,
  * the address; both actions are human-only, so no assistant is shown either.
  */
+import { connectedAppName, listTenantConnectedApps, sessionsText, type TenantConnectedApp } from "@/lib/auth/connected-apps";
 import type { Ceremony } from "@/lib/gui/contract";
 import type { InstallationRequest, Loaded, SurfaceRequest } from "@/lib/gui/surface";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -155,6 +158,80 @@ export async function prepareRevokeTenantAccess(req: SurfaceRequest, input: Inpu
         { label: "Unit", value: req.fmt.text(unit) },
       ],
       warnings: ["They can no longer open this unit's pages. You can give access again later."],
+      acknowledgements: [],
+    },
+  };
+}
+
+/** The route's copy for the access list's refusal of a caller (forbidden); if the route's changes, change this. */
+const FORBIDDEN: Refusal = { ok: false, status: 403, message: "You do not have permission to manage access to this unit." };
+/** The composer's copy while community management is off (community_management_disabled); if it changes, change this. */
+const COMMUNITY_OFF: Refusal = {
+  ok: false,
+  status: 409,
+  message: "Community management is disabled for this organization. Enable it in Settings → Plugins; existing records are preserved.",
+};
+/**
+ * Said alike for an access whose person has nothing connected and one whose
+ * person also holds a staff row: fn_client_grants_of_tenant lists neither,
+ * so the step tells no one which.
+ */
+const NO_APPS: Refusal = { ok: false, status: 404, message: "This person has no connected app you can end here." };
+const NO_SUCH_APP: Refusal = { ok: false, status: 404, message: "This app is not connected to this person's account." };
+
+/**
+ * community.end-tenant-app's step (#273): the address, the unit, and the
+ * app ending, with how many of its sessions are signed in. The apps come
+ * from fn_client_grants_of_tenant with the caller's own client, the rule
+ * fn_client_app_end_for_tenant_access ends by: by access row, only people
+ * whose rows are all tenant rows, never the caller. Prepared again with the
+ * form's values (`prepareWithValues`): before an app is chosen, the step
+ * lists the person's apps; once one is, it names that app, or refuses one
+ * the person does not have.
+ */
+export async function prepareEndTenantApp(req: SurfaceRequest, input: Input): Promise<Loaded<Ceremony>> {
+  const { id, accessId } = input.params;
+  let read: Awaited<ReturnType<typeof listTenantConnectedApps>>;
+  try {
+    read = await listTenantConnectedApps(req.supabase, id);
+  } catch {
+    return UNAVAILABLE;
+  }
+  if (read.outcome !== "ok") {
+    return read.outcome === "forbidden" ? FORBIDDEN : read.outcome === "not_found" ? NOT_FOUND : COMMUNITY_OFF;
+  }
+  const apps: TenantConnectedApp[] = read.apps.filter((a) => a.accessId === accessId);
+  if (apps.length === 0) return NO_APPS;
+
+  const [unit, listed] = await Promise.all([
+    unitName(req, id),
+    req.supabase.rpc("fn_tenant_access_list", { _tenant_id: id }),
+  ]);
+  if (unit === "unavailable" || listed.error) return UNAVAILABLE;
+  if (unit === null) return NOT_FOUND;
+  const entry = ((listed.data ?? []) as AccessRow[]).find((row) => row.access_id === accessId);
+  if (!entry?.email) return ACCESS_GONE;
+
+  const body = (input.body ?? {}) as Record<string, unknown>;
+  const chosen = typeof body.client_id === "string" ? body.client_id.toLowerCase() : null;
+  const app = chosen === null ? null : apps.find((a) => a.clientId.toLowerCase() === chosen);
+  if (chosen !== null && !app) return NO_SUCH_APP;
+  return {
+    ok: true,
+    model: {
+      type: "ceremony",
+      statement: app
+        ? `End ${connectedAppName(app)} for ${entry.email}. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`
+        : `End one of ${entry.email}'s connected apps. MGM refuses it at once and it can no longer refresh its sign-in; a token it already holds still works at the database API until it expires (up to an hour). It can sign in as them again only after they approve it again.`,
+      facts: [
+        { label: "Address", value: req.fmt.text(entry.email) },
+        { label: "Unit", value: req.fmt.text(unit) },
+        ...(app ? [app] : apps).map((a) => ({
+          label: a.label ? `${connectedAppName(a)}, ${a.label}` : connectedAppName(a),
+          value: req.fmt.text(sessionsText(a.sessions)),
+        })),
+      ],
+      warnings: ["Their access to this unit is not changed, and their other apps stay connected."],
       acknowledgements: [],
     },
   };

@@ -419,7 +419,7 @@ describe.skipIf(shouldSkip())("credential canary", () => {
     // The installation scope is a super admin's only: the manager is not
     // offered creating an organization, nor anything on the second super admin.
     const installation = results.filter((r) => r.id === "org.create-organization" || r.href.includes(IDS.installationUserId));
-    expect(installation.length).toBe(5);
+    expect(installation.length).toBe(6);
     for (const r of installation) expect(r.status, `${r.id} (${r.href})`).toBe(404);
   });
 
@@ -437,12 +437,17 @@ describe.skipIf(shouldSkip())("credential canary", () => {
     expect(answers("org.delete-organization")).toEqual([[409, expect.stringContaining("with recorded payments")]]);
     // The installation scope's steps are built in full for a super admin:
     // creating an organization, and each user action on the second super
-    // admin, whom no organization holds.
+    // admin, whom no organization holds. Ending one of their apps is
+    // refused with 404, as they have connected none (#273).
     expect(answers("org.create-organization").map(([status]) => status)).toEqual([200]);
     const onOtherSuper = results.filter((r) => r.href.includes(IDS.installationUserId));
-    expect(onOtherSuper.map((r) => [r.id, r.status]).sort()).toEqual(
-      ["org.change-role", "org.remove-user", "org.resend-invite", "org.update-profile"].map((id) => [id, 200]),
-    );
+    expect(onOtherSuper.map((r) => [r.id, r.status]).sort()).toEqual([
+      ["org.change-role", 200],
+      ["org.end-user-app", 404],
+      ["org.remove-user", 200],
+      ["org.resend-invite", 200],
+      ["org.update-profile", 200],
+    ]);
   });
 
   it("no watcher or search in the real snapshot returns or logs a stored credential", async () => {

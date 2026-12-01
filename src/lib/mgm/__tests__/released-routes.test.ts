@@ -112,10 +112,14 @@ describe("isReleasedRoute", () => {
     // Tenant access (RFC mgm#197 § 6): give access, remove one by its id.
     "/api/tenants/t-1/access",
     "/api/tenants/t-1/access/a-1",
+    // Ending another person's connected app (#273).
+    "/api/tenants/t-1/access/a-1/apps/end",
+    "/api/users/u-1/apps/end",
     // Tenant app (RFC mgm#197): the home, the month and the day.
     "/my",
     "/my/usage",
     "/my/usage/day",
+    "/my/apps",
     // Investigations: the list, one investigation, start and cancel.
     "/microgrids/abc/investigations",
     "/microgrids/abc/investigations/op-1",
@@ -124,9 +128,12 @@ describe("isReleasedRoute", () => {
     // Sign-in for clients that are not a browser and `mgm logout` (#271, #297, #300).
     "/oauth/consent",
     "/oauth/code",
+    "/oauth/apps",
     "/api/auth/discovery",
     "/api/auth/logout",
     "/api/auth/oauth/approvals",
+    "/api/auth/connected-apps/7c0f3a5e-1b2d-4e8f-9a6b-3c4d5e6f7a8b",
+    "/settings/connected-apps",
   ])("allows released route %s", (path) => {
     expect(isReleasedRoute(path)).toBe(true);
   });
@@ -184,6 +191,11 @@ describe("isReleasedRoute", () => {
     "/go/billing.periods/extra",
     // Tenant access takes a unit and at most one access id.
     "/api/tenants/t-1/access/a-1/extra",
+    "/api/tenants/t-1/access/a-1/apps",
+    "/api/tenants/t-1/access/a-1/apps/end/extra",
+    "/api/tenants/t-1/access/apps/end",
+    "/api/users/u-1/apps",
+    "/api/users/u-1/apps/end/extra",
     "/api/tenants/t-1/accessx",
     "/api/tenants/t-1/access-list",
     // The tenant pages take the unit, month and date as query parameters,
@@ -192,6 +204,8 @@ describe("isReleasedRoute", () => {
     "/my/t-1",
     "/my/usage/extra",
     "/my/usage/day/extra",
+    "/my/apps/extra",
+    "/my/usage/apps",
     "/My",
     "/myx",
     // An investigation is read through its page, never an API route of its
@@ -205,11 +219,15 @@ describe("isReleasedRoute", () => {
     "/oauth/authorize",
     "/oauth/consent/extra",
     "/oauth/codes",
+    "/oauth/apps/x",
     "/api/auth",
     "/api/auth/oauth",
     "/api/auth/oauth/approvals/x",
     "/api/auth/discovery/extra",
     "/api/auth/logouts",
+    "/api/auth/connected-apps",
+    "/api/auth/connected-apps/x/y",
+    "/settings/connected-apps/x",
     // The agent listing is exactly its path.
     "/api/gui/agent",
     "/api/gui/agent/places/x",

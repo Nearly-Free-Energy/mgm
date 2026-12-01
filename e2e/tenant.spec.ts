@@ -1,11 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
+import { CONNECTED_APPS_PAGE } from "@/lib/auth/connected-apps";
+import { APPROVALS_ROUTE, CODE_PATH } from "@/lib/auth/client-consent";
 import { checkMainTargets, checkNarrowPage, reportTiming, watchPage } from "./checks";
+import { registerSmokeClient, removeSmokeClient, startLogin, type SmokeClient } from "./oauth-client";
 
 // Signed in as the smoke's tenant (tenant.setup.ts), on a 360 px touch
 // screen (playwright.config.ts), whose unit has one synthetic meter in
 // Kampala, linked since the first of the month two months back
 // (e2e/fixtures.ts). The views write nothing, so no write is expected, and
-// Try again is never pressed. Figures are synthetic and depend on the date,
+// Try again is never pressed; the one write is the approval of a client
+// that Connected apps then lists. Figures are synthetic and depend on the date,
 // so no kWh value is asserted.
 
 /**
@@ -93,5 +97,48 @@ test("a tenant moves between the month and its days", async ({ page }) => {
   await main.locator(`a[href="${monthPath(month)}"]`).click();
   await waitForPath(page, monthPath(month));
   await expect(main.getByRole("table", { name: /^Use per day, / })).toBeVisible();
+  watch.assertClean();
+});
+
+// Connected apps (#273): the tenant approves a client of the spec's own
+// (e2e/oauth-client.ts) through the consent page, finds it on their
+// Connected apps view, and follows its row to /oauth/apps, where Revoke is.
+// Revoke is not pressed; the approval goes with the client afterwards.
+const APPS_LABEL = "Smoke apps CLI";
+let appsClient: SmokeClient = { clientId: "", redirectUri: "" };
+
+test.afterAll(async () => {
+  await removeSmokeClient(appsClient.clientId);
+});
+
+test("a tenant's connected apps render at 360 px and lead to Revoke", async ({ page }) => {
+  const { project } = test.info();
+  const redirectUri = `${new URL(String(project.use.baseURL)).origin}${CODE_PATH}`;
+  appsClient = await registerSmokeClient(`mgm-smoke-${project.name}-apps`, redirectUri, APPS_LABEL);
+  const watch = await watchPage(page, { expectedWrites: [new RegExp(`^${APPROVALS_ROUTE}$`)] });
+
+  const login = await startLogin(appsClient);
+  await page.goto(login.consent);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === CODE_PATH);
+
+  await page.goto("/my/apps");
+  const main = page.getByRole("main");
+  await expect(main.getByText(APPS_LABEL).first()).toBeVisible();
+  await checkNarrowPage(page);
+  await checkMainTargets(page);
+  await reportTiming(page, "Connected apps (tenant)");
+
+  await main.locator(`a[href="${CONNECTED_APPS_PAGE}"]`).first().click();
+  await page.waitForURL((url) => url.pathname === CONNECTED_APPS_PAGE && url.hash === "");
+  await expect(page.getByRole("heading", { level: 1, name: "Connected apps" })).toBeVisible();
+  await expect(page.getByText(APPS_LABEL, { exact: true })).toBeVisible();
+  const revoke = page.getByRole("button", { name: "Revoke Command line" });
+  await expect(revoke).toBeVisible();
+  const box = await revoke.boundingBox();
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await checkNarrowPage(page, { landmarks: false });
+  await checkMainTargets(page);
   watch.assertClean();
 });

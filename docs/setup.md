@@ -597,11 +597,17 @@ at all leaves the agent client out of the table.
 Only a revoke ends a client's sessions (ADR-008 decision 4): a person who
 revokes the app ends its sessions for them, and MGM's routes refuse its
 token on the next request, since middleware asks Supabase Auth about every
-bearer token. A person will revoke from MGM's Connected apps page, which
-has not shipped yet. Until it does, MGM offers no page that ends one
-client's sessions (Supabase Auth's own `DELETE /user/oauth/grants`, called
-with the person's browser session, still does); to stop every client at
-MGM's routes, turn client tokens off.
+bearer token. Staff revoke from Settings → Connected apps
+(`/settings/connected-apps`), which lists each app they have approved by
+its kind ("Command line", "Assistant") and its `mgm_clients` label, with
+the sessions of it not yet ended. Revoke there calls
+`DELETE /api/auth/connected-apps/<client id>`, which takes only the
+person's browser session from MGM's own pages and asks Supabase Auth's
+`DELETE /user/oauth/grants` with it. Everyone, tenants included, has the
+same list and Revoke at `/oauth/apps`, which the tenant app's Connected
+apps view (`/my/apps`) links to. The access token the app already
+holds keeps working at the database API until it expires. To stop every
+client at MGM's routes at once, turn client tokens off.
 
 **Turning client tokens off** (ADR-008 decision 9). Set
 `MGM_CLIENT_TOKENS=off` on the server and redeploy or restart it (on
@@ -959,7 +965,11 @@ The tenant lands on their home, `/my`, and the smoke opens a past month and
 one of its days, checks that
 neither scrolls sideways and that every link and button in `main` is at
 least 44 × 44 px, and follows the links from the month to a day, to the
-day before and back up to the month.
+day before and back up to the month. It then approves a client of its own
+as the tenant through the consent page (the one write it allows there),
+opens their Connected apps view, `/my/apps` (#273), and follows the app's
+row to `/oauth/apps`, checking both pages the same way and that Revoke is
+at least 44 px; it never presses Revoke.
 
 `e2e/oauth.spec.ts` signs a client in through the consent and code pages
 (#271), once as the organization manager and once as the tenant: it

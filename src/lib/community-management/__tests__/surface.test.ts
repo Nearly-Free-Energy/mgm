@@ -48,6 +48,17 @@ describe("community management's actions", () => {
         "safe",
         true,
       ],
+      [
+        "community.end-tenant-app",
+        "POST",
+        "/api/tenants/[id]/access/[accessId]/apps/end",
+        "tenant",
+        { path: { id: "tenant", accessId: "community.tenant-access" } },
+        "destructive",
+        "ceremony",
+        "safe",
+        true,
+      ],
     ]);
   });
 
@@ -129,5 +140,65 @@ describe("community.grant-tenant-access's available()", () => {
     await expect(available(request({ [ON_UNIT]: ON_ORG }, true).req, [ON_UNIT])).rejects.toThrow();
     // OFF_ORG's state cannot be read (the mock throws for it).
     await expect(available(request({ [OFF_UNIT]: OFF_ORG }).req, [OFF_UNIT])).rejects.toThrow();
+  });
+});
+
+describe("prepareEndTenantApp (community.end-tenant-app's step)", () => {
+  const TENANT = "7e000000-0000-4000-8005-000000000001";
+  const ACCESS = "7e000000-0000-4000-8008-000000000001";
+  const CLIENT = "7e000000-0000-4000-800c-000000000001";
+  const row = (over: Record<string, unknown>) => ({
+    access_id: ACCESS,
+    client_id: CLIENT,
+    kind: "operator",
+    label: "MGM CLI",
+    granted_at: "2026-11-30T10:00:00Z",
+    sessions: 1,
+    ...over,
+  });
+  /** A request whose client answers the unit's apps, its access list and its name. */
+  function request(apps: { data: unknown[] | null; error: { code: string; details?: string; message: string } | null }) {
+    const supabase = {
+      rpc: async (fn: string) => {
+        if (fn === "fn_client_grants_of_tenant") return apps;
+        if (fn === "fn_tenant_access_list") return { data: [{ access_id: ACCESS, email: "tenant@example.test", created_at: "x" }], error: null };
+        throw new Error(`unexpected ${fn}`);
+      },
+      from: () => ({
+        select: () => ({
+          eq: () => ({ maybeSingle: async () => ({ data: { id: TENANT, display_name: "Unit A", unit_label: "A1" }, error: null }) }),
+        }),
+      }),
+    };
+    return { supabase, fmt: { text: (v: string) => ({ kind: "text", text: v }) } } as unknown as SurfaceRequest;
+  }
+  const prepare = (req: SurfaceRequest, body: unknown) =>
+    import("../surface/tenant-access").then((m) => m.prepareEndTenantApp(req, { params: { id: TENANT, accessId: ACCESS }, body }));
+
+  it("names the address, the unit and the app chosen", async () => {
+    const out = await prepare(request({ data: [row({})], error: null }), { client_id: CLIENT });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.model.statement).toContain("End Command line for tenant@example.test.");
+    expect(out.model.facts.map((f) => f.label)).toEqual(["Address", "Unit", "Command line, MGM CLI"]);
+    expect(out.model.facts[2].value).toEqual({ kind: "text", text: "1 session signed in" });
+  });
+
+  it("refuses as the list does, and alike an access with nothing connected and an app the person does not have", async () => {
+    expect(await prepare(request({ data: null, error: { code: "42501", message: "x" } }), {})).toMatchObject({ ok: false, status: 403 });
+    expect(await prepare(request({ data: null, error: { code: "P0002", message: "x" } }), {})).toMatchObject({ ok: false, status: 404 });
+    expect(
+      await prepare(request({ data: null, error: { code: "55000", details: "community_management_disabled", message: "x" } }), {}),
+    ).toMatchObject({ ok: false, status: 409 });
+    expect(await prepare(request({ data: [row({ access_id: "7e000000-0000-4000-8008-000000000002" })], error: null }), {})).toEqual({
+      ok: false,
+      status: 404,
+      message: "This person has no connected app you can end here.",
+    });
+    expect(await prepare(request({ data: [row({})], error: null }), { client_id: "7e000000-0000-4000-800c-000000000002" })).toEqual({
+      ok: false,
+      status: 404,
+      message: "This app is not connected to this person's account.",
+    });
   });
 });

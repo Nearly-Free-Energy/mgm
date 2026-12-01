@@ -76,6 +76,7 @@ describe("SettingsSubNav", () => {
       "/settings/profile",
       "/settings/users",
       "/settings/plugins",
+      "/settings/connected-apps",
     ]);
     for (const t of tabs) {
       expect(t.hasAttribute("data-next-link")).toBe(true);
@@ -84,6 +85,7 @@ describe("SettingsSubNav", () => {
     expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual([
       "-1",
       "0",
+      "-1",
       "-1",
     ]);
   });
@@ -123,7 +125,7 @@ describe("SettingsSubNav", () => {
     fireEvent.keyDown(screen.getByRole("tab", { name: "Profile" }), {
       key: "ArrowLeft",
     });
-    expect(routerPushMock).toHaveBeenCalledWith("/settings/plugins");
-    expect(announced).toEqual(["/settings/plugins"]);
+    expect(routerPushMock).toHaveBeenCalledWith("/settings/connected-apps");
+    expect(announced).toEqual(["/settings/connected-apps"]);
   });
 });

@@ -44,6 +44,7 @@ const ROWS: Record<string, [title: string, group: NavGroup, icon: Icon, order: n
   "org.plugins": ["Plugins", "system", "plugins", 10],
   "org.users": ["Users", "system", "users", 20],
   "org.profile": ["Profile", "system", "profile", 30],
+  "org.connected-apps": ["Connected apps", "system", "share", 35],
   "org.organizations": ["Organizations", "system", "organizations", 40],
 };
 
@@ -58,6 +59,7 @@ const VIEW_ROWS: Record<string, [title: string, group: NavGroup, icon: Icon, ord
   "billing.periods": ["Billing", "money", "billing", 10, "billing.periods"],
   "tenant.home": ["My home", "operate", "tenants", 80, "tenant.home"],
   "tenant.usage": ["My usage", "operate", "readings", 81, "tenant.usage-month"],
+  "tenant.apps": ["Connected apps", "operate", "accounts", 82, "tenant.connected-apps"],
 };
 
 /**

@@ -180,6 +180,8 @@ function renderBody(model: ViewModel, ages: Ages, depth: number): ReactNode | nu
   }
 }
 
+const ROW_LINK = "inline-flex items-center";
+
 function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages: Ages }) {
   const empty = body.rows.length === 0;
   const filters = body.filters ?? [];
@@ -188,6 +190,9 @@ function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages:
   const controls = body.rows.some((row) => row.actions.length > 0 || (row.links?.length ?? 0) > 0);
   const cell = (c: Column) => cn(CELL, NUMERIC.has(c.type) && "text-right", c.priority === 3 && LOW_PRIORITY);
   // The row link goes in the first column that stays visible under 600 px.
+  // Its inline-flex class brings it under the 44 px touch rule in
+  // globals.css, which finds links by that class; if the rule stops doing
+  // so, give the link its own touch height.
   const linkAt = Math.max(0, body.columns.findIndex((c) => c.priority !== 3));
   return (
     <section className="flex flex-col gap-3">
@@ -236,7 +241,7 @@ function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages:
                     const shown = value && <Value value={value} live={ages} />;
                     return (
                       <td key={c.key} className={cell(c)}>
-                        {i === linkAt && row.href && !linksItself(value) ? <Link href={row.href}>{shown}</Link> : shown}
+                        {i === linkAt && row.href && !linksItself(value) ? <Link href={row.href} className={ROW_LINK}>{shown}</Link> : shown}
                       </td>
                     );
                   })}
