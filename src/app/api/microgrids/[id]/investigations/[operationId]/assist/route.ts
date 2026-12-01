@@ -32,10 +32,10 @@ const UUID_RE =
 /**
  * POST /api/microgrids/[id]/investigations/[operationId]/assist: one assisted
  * run of a running investigation, as `operations.assist-investigation`
- * (#133 A3-8; ADR-009 decisions 1, 3 and 6). NOT RELEASABLE AS A FEATURE until
- * A3-10 (history, provenance and the run cap in the view): the only harness is
- * the scripted double, which proposes what the deterministic investigator
- * computes, so nothing reaches a model. The route is released with the rest of
+ * (#133 A3-8; ADR-009 decisions 1, 3 and 6). The page shows the run, its
+ * source and the cap (A3-10, `operations.investigation-run`); the only harness
+ * is the scripted double until A3-12, which proposes what the deterministic
+ * investigator computes, so nothing reaches a model. The route is released with the rest of
  * the plugin's (released-routes.ts) because an action must name a released
  * route; the plugin and the assistant are both off until an organization turns
  * them on.

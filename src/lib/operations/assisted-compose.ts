@@ -20,9 +20,8 @@
  * module. Plain start and continue never come through here and never ask the
  * assistant's gate, so they work with the plugin off.
  *
- * Not releasable as a feature until A3-10: the double is the only harness,
- * and the view does not yet show a run's history, its provenance or the
- * organization's cap.
+ * The investigation page shows the run, where a result came from and the
+ * organization's cap (A3-10); the double is the only harness until A3-12.
  */
 import "server-only";
 
