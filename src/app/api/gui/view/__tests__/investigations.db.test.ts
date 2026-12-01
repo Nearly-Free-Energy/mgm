@@ -15,6 +15,13 @@
  * plain 404; that Cancel is offered on a running investigation only; and that
  * the list is a tab on the microgrid's other views only while the plugin is on.
  *
+ * It also holds that an ended investigation, cancelled or failed through
+ * `fn_operation_transition` with the manager's own client, is served with
+ * its Started and Ended times in the window's zone, matching the stored
+ * `created_at` and `ended_at`, no result and no action, while the plugin is
+ * on and while it is off. They sit on a microgrid of their own (MG_ENDED),
+ * so the list tests' exact rows for MG and MG_OTHER stay as they are.
+ *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
 import { NextRequest } from "next/server";
@@ -36,6 +43,9 @@ vi.mock("@/lib/supabase/server", () => ({
   },
 }));
 
+import { createFmt } from "@/lib/gui/fmt";
+import { formatLocale } from "@/lib/locale";
+import { FAILURE_WORDS } from "@/lib/operations/copy";
 import { OPERATIONS_DISABLED_MESSAGE } from "@/lib/operations/errors";
 import { GET } from "../route";
 
@@ -46,6 +56,7 @@ const OTHER_COMMUNITY = "e7b00000-0000-4000-8001-000000000002";
 const MG = "e7b00000-0000-4000-8002-000000000001";
 const MG_OTHER = "e7b00000-0000-4000-8002-000000000002";
 const OTHER_MG = "e7b00000-0000-4000-8002-000000000003";
+const MG_ENDED = "e7b00000-0000-4000-8002-000000000004";
 const TENANT = "e7b00000-0000-4000-8004-000000000001";
 const EMAIL = "gui-inv-manager@test.local";
 const OTHER_EMAIL = "gui-inv-other@test.local";
@@ -56,6 +67,10 @@ let other: TestUser;
 let tenantUser: TestUser;
 let operation: string;
 let otherMicrogridOperation: string;
+let cancelledRow: EndedRow;
+let failedRow: EndedRow;
+
+type EndedRow = { id: string; created_at: string; ended_at: string };
 
 type Model = {
   type: string;
@@ -68,7 +83,10 @@ type Model = {
   actions: { action: string; enabled: boolean; reason?: string; params: Record<string, string>; prefill?: unknown }[];
   attached: { view: string; hint: string; href: string }[];
   links: { id: string; href: string }[];
-  body: { sections?: { title?: string; fields: { key: string; value: { text: string } }[] }[]; rows?: { id: string; actions: { action: string }[] }[] };
+  body: {
+    sections?: { title?: string; fields: { key: string; label: string; value: { t?: string; v?: string; tz?: string; text: string } }[] }[];
+    rows?: { id: string; actions: { action: string }[] }[];
+  };
 };
 
 const view = (href: string) => GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}`));
@@ -108,6 +126,17 @@ async function create(user: TestUser, microgrid: string): Promise<string> {
   return (made.data as { id: string }).id;
 }
 
+/** Ends a running investigation the way a person does: through the write function, with their own client. It returns the row as stored. */
+async function end(user: TestUser, op: string, to: "cancelled" | "failed"): Promise<EndedRow> {
+  const ended = await user.client.rpc("fn_operation_transition", {
+    _operation_id: op,
+    _to: to,
+    ...(to === "failed" ? { _failure_code: "access_refused" as const } : {}),
+  });
+  if (ended.error || !ended.data) throw new Error(`[investigations.db] end: ${ended.error?.message ?? "no row"}`);
+  return ended.data as EndedRow;
+}
+
 beforeAll(async () => {
   if (shouldSkip()) return;
   await assertEnvironmentReady();
@@ -129,6 +158,7 @@ beforeAll(async () => {
     { id: MG, community_id: COMMUNITY, name: "Investigated site", currency: "UGX", timezone: "Africa/Kampala" },
     { id: MG_OTHER, community_id: COMMUNITY, name: "Second site", currency: "UGX", timezone: "Africa/Kampala" },
     { id: OTHER_MG, community_id: OTHER_COMMUNITY, name: "Other organization's site", currency: "UGX", timezone: "Africa/Kampala" },
+    { id: MG_ENDED, community_id: COMMUNITY, name: "Site with ended investigations", currency: "UGX", timezone: "Africa/Kampala" },
   ]);
   await insert("tenants", { id: TENANT, microgrid_id: MG, display_name: "Unit T", primary_phone: "+000000000001" });
   await setOperations(true);
@@ -137,6 +167,8 @@ beforeAll(async () => {
   tenantUser = await createTestUser({ email: TENANT_EMAIL, role: "tenant", scopeId: TENANT });
   operation = await create(manager, MG);
   otherMicrogridOperation = await create(manager, MG_OTHER);
+  cancelledRow = await end(manager, await create(manager, MG_ENDED), "cancelled");
+  failedRow = await end(manager, await create(manager, MG_ENDED), "failed");
 }, 120_000);
 
 afterAll(async () => {
@@ -218,6 +250,85 @@ desc("the investigation view through the host", () => {
   ] as const)("is a plain 404 for %s", async (_name, who, href) => {
     const user = { manager, other, tenant: tenantUser }[who];
     expect((await as(user, href())).status).toBe(404);
+  });
+});
+
+/** The fields of a record page, by key. */
+const fieldsOf = (model: Model) => new Map(model.body.sections!.flatMap((s) => s.fields).map((f) => [f.key, f] as const));
+
+desc("an ended investigation through the host", () => {
+  // `view()` sends no Accept-Language, so the host formats in formatLocale(null).
+  const fmt = createFmt({ locale: formatLocale(null) });
+
+  it.each([
+    ["cancelled", "Cancelled", () => cancelledRow],
+    ["failed", "Failed", () => failedRow],
+  ] as const)("serves a %s investigation with when it started and ended in the window's zone, no result and no action", async (to, status, rowOf) => {
+    const row = rowOf();
+    const res = await as(manager, investigationHref(row.id, MG_ENDED));
+    expect(res.status).toBe(200);
+    const model = (await res.json()) as Model;
+    expect(model).toMatchObject({
+      type: "view",
+      view: "operations.investigation",
+      org: ORG,
+      entity: { kind: "operations.operation", id: row.id },
+    });
+    expect(model.notice).toBeUndefined();
+    // Only a running investigation is continued or cancelled.
+    expect(model.actions).toEqual([]);
+    expect(model.links).toEqual([expect.objectContaining({ id: "operations.investigations-list", href: `/microgrids/${MG_ENDED}/investigations` })]);
+
+    const fields = fieldsOf(model);
+    expect(fields.get("status")?.value.text).toBe(status);
+    // Started and Ended are the stored created_at and ended_at, in the microgrid's zone (the window's, Africa/Kampala).
+    for (const [key, label, stored] of [
+      ["started", "Started", row.created_at],
+      ["ended", "Ended", row.ended_at],
+    ] as const) {
+      const shown = fields.get(key);
+      expect(shown?.label, key).toBe(label);
+      expect(shown?.value, key).toMatchObject({ t: "datetime", tz: "Africa/Kampala" });
+      expect(Date.parse(shown!.value.v!), key).toBe(Date.parse(stored));
+      expect(shown!.value.text, key).toBe(fmt.datetime(shown!.value.v!, "Africa/Kampala").text);
+    }
+    expect(Date.parse(fields.get("ended")!.value.v!)).toBeGreaterThanOrEqual(Date.parse(fields.get("started")!.value.v!));
+    expect(fields.get("result_note")?.value.text).toBe("None: the investigation ended without a result.");
+    if (to === "failed") {
+      expect(fields.get("failure")?.value.text).toBe("Access refused");
+      expect(fields.get("failure_note")?.value.text).toBe(FAILURE_WORDS.access_refused);
+    } else {
+      expect(fields.has("failure")).toBe(false);
+      expect(fields.has("failure_note")).toBe(false);
+    }
+  });
+
+  it("serves an ended investigation while the plugin is off, under the gate's notice and still with no action", async () => {
+    await setOperations(false);
+    try {
+      const res = await as(manager, investigationHref(cancelledRow.id, MG_ENDED));
+      expect(res.status).toBe(200);
+      const model = (await res.json()) as Model;
+      expect(model.notice?.text).toBe(OPERATIONS_DISABLED_MESSAGE);
+      expect(model.actions).toEqual([]);
+      const fields = fieldsOf(model);
+      for (const [key, stored] of [
+        ["started", cancelledRow.created_at],
+        ["ended", cancelledRow.ended_at],
+      ] as const) {
+        expect(fields.get(key)?.value, key).toMatchObject({ t: "datetime", tz: "Africa/Kampala" });
+        expect(Date.parse(fields.get(key)!.value.v!), key).toBe(Date.parse(stored));
+      }
+      expect(fields.get("result_note")?.value.text).toBe("None: the investigation ended without a result.");
+    } finally {
+      await setOperations(true);
+    }
+  });
+
+  it("lists the ended investigations with no Continue or Cancel on either", async () => {
+    const model = (await (await as(manager, `/microgrids/${MG_ENDED}/investigations`)).json()) as Model;
+    expect(model.body.rows!.map((r) => r.id).sort()).toEqual([cancelledRow.id, failedRow.id].sort());
+    expect(model.body.rows!.every((r) => r.actions.length === 0)).toBe(true);
   });
 });
 
