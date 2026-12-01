@@ -873,6 +873,78 @@ export type Database = {
           },
         ]
       }
+      operation_agent_runs: {
+        Row: {
+          cost_micro: number
+          ended_at: string | null
+          harness_id: string
+          harness_version: string
+          id: string
+          input_tokens: number
+          latency_ms: number
+          microgrid_id: string
+          model_config_id: string
+          operation_id: string
+          org_id: string
+          output_tokens: number
+          started_at: string
+          started_by: string | null
+          status: Database["public"]["Enums"]["operation_agent_run_status"]
+          steps: number
+          tool_calls: number
+          trace: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          cost_micro?: number
+          ended_at?: string | null
+          harness_id: string
+          harness_version: string
+          id?: string
+          input_tokens?: number
+          latency_ms?: number
+          microgrid_id: string
+          model_config_id: string
+          operation_id: string
+          org_id: string
+          output_tokens?: number
+          started_at?: string
+          started_by?: string | null
+          status?: Database["public"]["Enums"]["operation_agent_run_status"]
+          steps?: number
+          tool_calls?: number
+          trace?: NonNullable<Json>
+        }
+        Update: {
+          cost_micro?: number
+          ended_at?: string | null
+          harness_id?: string
+          harness_version?: string
+          id?: string
+          input_tokens?: number
+          latency_ms?: number
+          microgrid_id?: string
+          model_config_id?: string
+          operation_id?: string
+          org_id?: string
+          output_tokens?: number
+          started_at?: string
+          started_by?: string | null
+          status?: Database["public"]["Enums"]["operation_agent_run_status"]
+          steps?: number
+          tool_calls?: number
+          trace?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "operation_agent_runs_operation_fk"
+            columns: ["operation_id", "microgrid_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "operations"
+            referencedColumns: ["id", "microgrid_id", "org_id"]
+          },
+        ]
+      }
       operation_evidence: {
         Row: {
           attempt_key: string
@@ -2226,6 +2298,83 @@ export type Database = {
         Args: { p_community_id: string; p_year: number }
         Returns: number
       }
+      fn_operation_agent_run_finish: {
+        Args: {
+          _cost_micro: number
+          _input_tokens: number
+          _latency_ms: number
+          _output_tokens: number
+          _run_id: string
+          _status: string
+          _steps: number
+          _tool_calls: number
+          _trace: Json
+        }
+        Returns: {
+          cost_micro: number
+          ended_at: string | null
+          harness_id: string
+          harness_version: string
+          id: string
+          input_tokens: number
+          latency_ms: number
+          microgrid_id: string
+          model_config_id: string
+          operation_id: string
+          org_id: string
+          output_tokens: number
+          started_at: string
+          started_by: string | null
+          status: Database["public"]["Enums"]["operation_agent_run_status"]
+          steps: number
+          tool_calls: number
+          trace: NonNullable<Json>
+        }
+        SetofOptions: {
+          from: "*"
+          to: "operation_agent_runs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_operation_agent_run_reserve: {
+        Args: {
+          _harness_id: string
+          _harness_version: string
+          _model_config_id: string
+          _operation_id: string
+        }
+        Returns: {
+          cost_micro: number
+          ended_at: string | null
+          harness_id: string
+          harness_version: string
+          id: string
+          input_tokens: number
+          latency_ms: number
+          microgrid_id: string
+          model_config_id: string
+          operation_id: string
+          org_id: string
+          output_tokens: number
+          started_at: string
+          started_by: string | null
+          status: Database["public"]["Enums"]["operation_agent_run_status"]
+          steps: number
+          tool_calls: number
+          trace: NonNullable<Json>
+        }
+        SetofOptions: {
+          from: "*"
+          to: "operation_agent_runs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_operation_agent_run_trace_shape_error: {
+        Args: { _trace: Json }
+        Returns: string
+      }
       fn_operation_capture: {
         Args: {
           _attempt_key: string
@@ -2762,6 +2911,13 @@ export type Database = {
         | "ev_charger"
         | "other"
       microgrid_ems_type: "cloud_aws" | "direct_url"
+      operation_agent_run_status:
+        | "running"
+        | "completed"
+        | "stopped_budget"
+        | "stopped_cancel"
+        | "error"
+        | "expired"
       operation_capture_disposition: "stored" | "repeated" | "operation_failed"
       operation_evidence_outcome: "read" | "refused"
       operation_failure_code:
@@ -2950,6 +3106,14 @@ export const Constants = {
         "other",
       ],
       microgrid_ems_type: ["cloud_aws", "direct_url"],
+      operation_agent_run_status: [
+        "running",
+        "completed",
+        "stopped_budget",
+        "stopped_cancel",
+        "error",
+        "expired",
+      ],
       operation_capture_disposition: ["stored", "repeated", "operation_failed"],
       operation_evidence_outcome: ["read", "refused"],
       operation_failure_code: [

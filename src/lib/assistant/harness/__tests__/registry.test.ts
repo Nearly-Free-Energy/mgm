@@ -122,11 +122,20 @@ describe("tool registry guard", () => {
     for (const id of [FIXTURE_VIEW, "__proto__", "constructor", "toString", ""]) expect(registry.get(id), id).toBeUndefined();
   });
 
-  it("is empty in production until a view is listed and marked", () => {
-    expect(PRODUCTION_TOOLS).toEqual([]);
-    // A3-5 lists operations.investigation; the pull request that does adds its tool and edits this.
-    expect(readableViewIds(ASSISTANT_READS).has("operations.investigation")).toBe(false);
-    expect(ToolRegistry.define(PRODUCTION_TOOLS, readableViewIds(ASSISTANT_READS)).size).toBe(0);
+  it("registers only the fixed read of the investigation view in production, and the view is listed", () => {
+    expect(PRODUCTION_TOOLS).toEqual([
+      {
+        kind: "view-read",
+        id: "read_investigation",
+        view: "operations.investigation",
+        params: { id: "microgridId", operationId: "operationId" },
+      },
+    ]);
+    expect(readableViewIds(ASSISTANT_READS).has("operations.investigation")).toBe(true);
+    const registry = ToolRegistry.define(PRODUCTION_TOOLS, readableViewIds(ASSISTANT_READS));
+    expect(registry.size).toBe(1);
+    // Each parameter is the view's own path segment, filled from the run's scope.
+    expect(registry.get("read_investigation")).toMatchObject({ params: { id: "microgridId", operationId: "operationId" } });
   });
 
   it("holds the real assistant read list as the production source of listed views", () => {

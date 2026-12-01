@@ -326,8 +326,10 @@ export function withholdMode(schema: z.ZodType, path: string): "null" | "omit" |
  * - every view and watcher of a plugin below marked "refused": billing
  *   (billing-review is a service of the billing plugin, so whatever it shows
  *   is contributed as billing), payments and Pesapal carry bills, tenants
- *   and payment references; the operations plugin and the assistant
- *   contribute nothing yet;
+ *   and payment references; the assistant plugin contributes nothing to read.
+ *   The operations plugin is "per view" (ADR-007 decision 9): its investigation
+ *   view is the one entry on the list, and its list view and actions stay
+ *   refused;
  * - every watcher of the tenant app, and every view of it whose scope is not
  *   "tenant" (TENANT_VIEWS_ONLY): its records are about a tenant's unit, and
  *   only a tenant view is served to the tenant's own agent client alone
@@ -379,10 +381,14 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // it only to an agent client signed in as that tenant, for their own unit
   // (dispatchTenantView in ./view.ts), never to a staff member's assistant.
   "tenant-app": "per view",
-  // No views or watchers yet. Refused until the pull request that builds
-  // the investigation view decides it (ADR-007 decision 9), so a view
-  // contributed before then cannot be marked by accident.
-  operations: "refused",
+  // "per view" since the pull request that lists the investigation view
+  // (#133 A3-5; ADR-007 decision 9): it serves the stored snapshot and result
+  // and reads nothing live, and carries no bill, payment or tenant. Only a
+  // view on ASSISTANT_READS may be marked, so the plugin's list view
+  // (`operations.investigations`) and any view it contributes later stay
+  // unmarked until their own entry. If a view of this plugin comes to carry a
+  // tenant, a bill or a payment, or to read live, revisit this.
+  operations: "per view",
   // It contributes no views or watchers: it is the switch every agent
   // client's step asks (assistantGate in ./agent.ts), not a source of data.
   assistant: "refused",
