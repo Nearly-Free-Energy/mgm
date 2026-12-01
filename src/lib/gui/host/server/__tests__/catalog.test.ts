@@ -65,6 +65,7 @@ const close = (over: Partial<Record<keyof ActionDef, unknown>> = {}) =>
     }),
     confirm: "ceremony",
     targeted: false,
+    startsFrom: "view",
     prepareAgainOn: ["billing_period_totals_changed"],
     ...over,
   });
@@ -187,6 +188,7 @@ describe("buildActionCatalog for an organization", () => {
         "confirm",
         "humanOnly",
         "targeted",
+        "startsFrom",
         "prepareAgainOn",
         "prepareWithValues",
         "repeat",
@@ -211,6 +213,7 @@ describe("buildActionCatalog for an organization", () => {
       confirm: "ceremony",
       humanOnly: true,
       targeted: false,
+      startsFrom: "view",
       prepareAgainOn: ["billing_period_totals_changed"],
       prepareWithValues: false,
       repeat: "safe",
@@ -219,7 +222,8 @@ describe("buildActionCatalog for an organization", () => {
     // A bound body field is not the person's to enter.
     const created = entry(out.actions, "billing.create-period");
     expect(Object.keys((created.input as { properties: object }).properties)).toEqual(["start_date"]);
-    expect(created).toMatchObject({ bind: { path: {}, body: { microgrid_id: "microgrid" } }, targeted: true });
+    // A targeted action is appended to views with no prefill, so it starts anywhere.
+    expect(created).toMatchObject({ bind: { path: {}, body: { microgrid_id: "microgrid" } }, targeted: true, startsFrom: "any" });
   });
 
   it("asks no available() without an entity, and never decides configured or authorized", async () => {
@@ -451,6 +455,7 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
     risk: "write",
     confirm: "none",
     targeted: false,
+    startsFrom: "any",
     repeat: "unsafe",
     installation: "only",
   });
@@ -465,6 +470,7 @@ describe("buildActionCatalog in the installation scope (#324)", () => {
       risk: "write",
       confirm: "ceremony",
       targeted: false,
+      startsFrom: "any",
       installation: "also",
       ...(available ? { available } : {}),
     });

@@ -30,7 +30,7 @@
 import type { CoreEntityKind, MgmPluginName } from "@/lib/plugins/bundled";
 
 /** The contract version (semver). A GUI declares the range it supports, such as "^0.1". */
-export const GUI_CONTRACT = "0.2.2";
+export const GUI_CONTRACT = "0.2.3";
 
 // ── Vocabulary ──────────────────────────────────────────────────────────────
 
@@ -69,6 +69,20 @@ export type Confirm = "none" | "confirm" | "typed" | "ceremony";
  * The server trusts nothing here: the route decides what a send writes.
  */
 export type Repeat = "safe" | "keyed" | "unsafe";
+/**
+ * Where a client may start an action that the host appends to no view
+ * (contributed `targeted: false`), added in 0.2.3.
+ *
+ * "view": only from an ActionRef in a view's model, since its starting
+ * values (the ref's prefill), or the steps that explain it, are that view's,
+ * as a PUT that replaces a whole row needs the stored values. "any": also
+ * from the action catalog by id, with the entities it binds, since its form
+ * needs nothing a view supplies. A targeted action is "any": the host
+ * appends it to views with no prefill.
+ *
+ * The server trusts nothing here: the route checks every value it is sent.
+ */
+export type StartsFrom = "view" | "any";
 export type NavGroup = "operate" | "money" | "configure" | "system";
 /** A fixed icon vocabulary, so every GUI can map names to its own set. An unknown name renders as text. */
 export type Icon =
@@ -494,6 +508,33 @@ export interface Confirmation {
   acknowledged: string[];
   typed?: string;
 }
+/**
+ * What POST /api/gui/prepare answers: what a client needs to run the form,
+ * the confirmation step and the write. A GUI never receives it, only its
+ * `spec`, through FormProps; the host's action runner (host/client) and a
+ * client that is not a GUI, such as the CLI, read the rest.
+ */
+export interface PreparedAction {
+  type: "prepared";
+  spec: ActionSpec;
+  /** The level the host runs: the action's own, and at least "confirm" for a proposal. */
+  confirm: Confirm;
+  method: "POST" | "PUT" | "PATCH" | "DELETE";
+  /** The route the write goes to, with its segments filled: an API path on this site with no . or .. segment. */
+  path: Href;
+  /** Body fields filled from the entity, sent over the form's values. */
+  bound: Record<string, string>;
+  ceremony: Ceremony | null;
+  /** The tone of the form's footer, the confirmation step and the Overlay. */
+  tone: "neutral" | "danger";
+  /** The write's 409 codes on which the action is prepared again, or none. */
+  prepareAgainOn: string[];
+  /** The confirmation depends on the values entered: prepare again with them before the step. */
+  prepareWithValues?: true;
+  /** What a second identical send does. Added in 0.2.3: an older installation leaves it out. */
+  repeat?: Repeat;
+  prefill?: Json;
+}
 
 // ── The described API (RFC #259 § 3): answers to a client that is not a GUI ─
 // GET /api/gui/catalog answers an ActionCatalog, and every GUI host route a
@@ -553,6 +594,13 @@ export interface CatalogEntry {
    * starting values. Start it from that view's ActionRef, not from here.
    */
   targeted: boolean;
+  /**
+   * Whether it may be started from here by id ("any") or only from a view's
+   * ActionRef ("view"; StartsFrom). Added in 0.2.3: an installation that
+   * leaves it out is older, and a client then treats an action that is not
+   * targeted as "view".
+   */
+  startsFrom?: StartsFrom;
   /** The route's 409 codes on which the action is prepared again. */
   prepareAgainOn: string[];
   /**

@@ -6,8 +6,7 @@
  * does not export it (write-path.test.ts), so a GUI cannot write except
  * through the host's form and confirmation.
  */
-import type { ActionResult, Confirm, Confirmation, FileInput, Json } from "../../contract";
-import type { PreparedAction } from "../server/prepare";
+import type { ActionResult, Confirm, Confirmation, FileInput, Json, PreparedAction } from "../../contract";
 import { fileProblem } from "../shared/file-input";
 import { isApiPath, isHref } from "../shared/href";
 

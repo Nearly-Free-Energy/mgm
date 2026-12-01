@@ -90,8 +90,13 @@ import { TODAY_KEYS, TODAY_TITLE, TODAY_VIEW } from "./today-model";
 /** A person, by account id: the id the user routes' paths name. */
 export const USER_KIND = "org.user";
 
-/** What every organization directory action shares: human-only, and offered only where a view links it. */
-const SHARED = { humanOnly: true, targeted: false } as const;
+/**
+ * What every organization directory action shares: human-only, and offered only where a
+ * view links it. No view links one yet and none takes a starting value from
+ * a view, so each may also be started from the catalog by id ("any"). An
+ * action whose starting values come to be a view's own overrides it.
+ */
+const SHARED = { humanOnly: true, targeted: false, startsFrom: "any" } as const;
 
 /**
  * The actions. All human-only: they change who may do what, or where an

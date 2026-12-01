@@ -5,7 +5,7 @@ import { DialogFooter } from "@/components/ui/dialog";
 import type { OverlayProps } from "../../contract-react";
 import { KitProvider } from "../../host/client/kit-provider";
 import { act, hostAct, KitRuntimeProvider } from "../../host/client/kit-runtime";
-import type { PreparedAction } from "../../host/server/prepare";
+import type { PreparedAction } from "../../contract";
 import { initial, manifest, MG, recordingRuntime } from "../../host/client/__tests__/kit-test-utils";
 import { Overlay } from "../overlay";
 

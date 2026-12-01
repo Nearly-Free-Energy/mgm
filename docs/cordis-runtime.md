@@ -629,7 +629,9 @@ reads definitions only through `surfaceSnapshot()`
 (`src/lib/gui/host/server/snapshot.ts`), and serves a contributed view with
 `GET /api/gui/view?href=<page>` after checking the caller's session.
 `POST /api/gui/prepare` returns an action's form, confirmation, route and
-method for the same caller; it writes nothing, and the write goes to the
+method for the same caller, with its `repeat`, as a `PreparedAction`
+(`src/lib/gui/contract.ts`, client-safe, so the page's action host and the
+CLI read the same type); it writes nothing, and the write goes to the
 action's own route. `GET /api/gui/signals?org=<id>` and
 `GET /api/gui/search?q=<text>&prefix=@|#&org=<id>` run contributed watchers
 and searches for the caller's organization, each only while its plugin is
@@ -662,7 +664,11 @@ parameters below, and any other key is a 400.
   times, each of another kind, answers an `ActionCatalog`
   (`src/lib/gui/contract.ts`): every registered action, in catalog order
   and then by id, with its route pattern, bind, input JSON Schema (as
-  prepare serves it), confirmation, `targeted`, `repeat` and availability.
+  prepare serves it), confirmation, `targeted`, `startsFrom`, `repeat` and
+  availability. `startsFrom` says whether a client may start the action
+  from here by id (`"any"`) or only from the `ActionRef` a view's model
+  carries (`"view"`), because its starting values or the steps that explain
+  it are that view's; a targeted action is `"any"`.
   An `org` the person cannot see is a 404; without one, the org cookie and
   then the first organization choose. Entities decide the organization, as
   a view's path does, and limit the list to actions offered on their kinds,

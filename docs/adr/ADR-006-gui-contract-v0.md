@@ -132,6 +132,20 @@ read a stored credential, or to send data to another origin.
      `GUI_CONTRACT` stayed 0.2.2. If the command line comes to read
      `scope`, or an interface the catalog, a change to it is versioned
      like any other.
+   - 0.2.3 added `startsFrom` to `CatalogEntry` and `repeat` to the
+     answer of prepare, whose type, `PreparedAction`, moved into the
+     contract as a client-safe interface so the command line reads the
+     type the page's action host reads. Both fields are optional to a
+     reader, so a client still reads an older installation's answer: one
+     without `startsFrom` treats an action that is not targeted as
+     `"view"`. A patch, since it adds optional fields and changes no shape.
+     Every action contributed `targeted: false` declares where a client
+     may start it: `"view"`, only from the `ActionRef` a view's model
+     carries, when its starting values (a loader's prefill) or the steps
+     that explain it are that view's; `"any"`, also from the catalog by id,
+     when its form needs nothing a view supplies. Registration refuses a
+     `targeted: false` action without it and a targeted one with it, so a
+     new action is never started by id by default (#299).
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.

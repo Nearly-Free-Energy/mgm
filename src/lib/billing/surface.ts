@@ -387,6 +387,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // Its starting dates are billing.periods' prefill.
+      startsFrom: "view",
     },
     // A DELETE: typed confirmation, the period's name, from prepare.
     {
@@ -429,6 +431,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // After the close checklist's steps, which explain its warnings.
+      startsFrom: "view",
       prepare: prepareClosePeriod,
       available: closePeriodAvailable,
       // The route's 409 for a digest that no longer matches the totals
@@ -473,6 +477,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // Its body is only the bound period, and prepare says what it reads.
+      startsFrom: "any",
       prepare: prepareGenerateFromMeters,
       available: generateFromMetersAvailable,
     },
@@ -507,6 +513,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // billing.not-billed says which tenants have no bill.
+      startsFrom: "view",
       prepareWithValues: true,
       prepareAgainOn: [FAR_ABOVE_UNACKNOWLEDGED_CODE],
       prepare: prepareBillFromReadings,
@@ -556,6 +564,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // The review offers it only on the bills the usage route accepts.
+      startsFrom: "view",
       prepare: prepareRecordUsage,
       available: recordUsageAvailable,
     },
@@ -594,6 +604,8 @@ export const BILLING_SURFACE: Contribution = {
         humanOnly: true,
         repeat: "safe",
         targeted: false,
+        // The status it sets is the loader's prefill.
+        startsFrom: "view",
         prepare,
       }),
     ),
@@ -610,6 +622,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // A PUT of the whole row, from the savings view's prefill.
+      startsFrom: "view",
     },
     {
       ...GRID_TARIFF_ADD_ACTION,
@@ -624,6 +638,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // A new version from the newest bands, the savings view's prefill.
+      startsFrom: "view",
     },
     // Saving a community's invoice settings (#310). The route replaces both
     // invoice columns with what is sent, so `targeted: false`: offered only
@@ -650,6 +666,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // It replaces both invoice columns, from the view's prefill.
+      startsFrom: "view",
     },
     // The invoice logo, an image sent as a file (ADR-006 decision 12): the
     // route takes multipart/form-data with the image alone, and the host
@@ -679,6 +697,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // The file is its only input.
+      startsFrom: "any",
     },
     // Deleting a grid tariff version (#310, which revisited decision 6 on
     // #115): typed, the version's label, its start date
@@ -701,6 +721,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // No view lists versions; prepare gives the name to type.
+      startsFrom: "any",
       prepare: prepareDeleteGridTariff,
     },
     // ── Rate schedules (#310) ──
@@ -733,6 +755,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // No view offers it; the body is the whole schedule.
+      startsFrom: "any",
     },
     // A new version from the schedule in the path, for its microgrid.
     {
@@ -749,6 +773,8 @@ export const BILLING_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      // A new version starts from the schedule's stored tiers.
+      startsFrom: "view",
     },
   ],
   signals: [

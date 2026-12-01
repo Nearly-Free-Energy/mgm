@@ -58,8 +58,13 @@ import {
 /** A tenant's access to its unit's pages: the role row id fn_tenant_access_list answers as `access_id`. */
 export const TENANT_ACCESS_KIND = "community.tenant-access";
 
-/** What every community management action shares: human-only, and offered only where a view links it. */
-const SHARED = { humanOnly: true, targeted: false } as const;
+/**
+ * What every community management action shares: human-only, and offered only where a
+ * view links it. No view links one yet and none takes a starting value from
+ * a view, so each may also be started from the catalog by id ("any"). An
+ * action whose starting values come to be a view's own overrides it.
+ */
+const SHARED = { humanOnly: true, targeted: false, startsFrom: "any" } as const;
 
 /**
  * The actions. All human-only: no assistant proposes a change to an
