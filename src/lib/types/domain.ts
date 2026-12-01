@@ -62,6 +62,9 @@ export type Operation = Database["public"]["Tables"]["operations"]["Row"];
 /** One captured read of an operation's day: a site-day-evidence/1 snapshot. Immutable. */
 export type OperationEvidence =
   Database["public"]["Tables"]["operation_evidence"]["Row"];
+/** The closed-column record of one assisted run of an operation (migration 20261130120000). */
+export type OperationAgentRun =
+  Database["public"]["Tables"]["operation_agent_runs"]["Row"];
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over
@@ -140,6 +143,8 @@ export type OperationWindowZone =
   Database["public"]["Enums"]["operation_window_zone"];
 export type OperationEvidenceOutcome =
   Database["public"]["Enums"]["operation_evidence_outcome"];
+export type OperationAgentRunStatus =
+  Database["public"]["Enums"]["operation_agent_run_status"];
 /** What fn_operation_capture did (migration 20261126200000, header item 3). */
 export type OperationCaptureDisposition =
   Database["public"]["Enums"]["operation_capture_disposition"];

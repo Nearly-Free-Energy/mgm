@@ -179,6 +179,7 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   meter_readings: ["id"],
   operations: ["id"],
   operation_evidence: ["id"],
+  operation_agent_runs: ["id"],
   // Not a table: the objects of the invoice-logos bucket under each
   // community's folder, read through the Storage API (logoObjects).
   "storage.invoice-logos": ["name"],
@@ -292,11 +293,12 @@ export async function snapshot(orgIds: readonly string[]): Promise<Snapshot> {
     out[table] = await rows(svc, table, [["org_id", orgIds]]);
   }
   out.meter_readings = await rows(svc, "meter_readings", [["device_id", ids(out.devices)]]);
-  // The investigations of the microgrids, and what they captured: the
+  // The investigations of the microgrids, what they captured and their assisted runs: the
   // operations plugin's routes write them, and only through database
-  // functions (the service role holds no write on either table).
+  // functions (the service role holds no write on any of the three tables).
   out.operations = await rows(svc, "operations", [["microgrid_id", mg]]);
   out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
+  out.operation_agent_runs = await rows(svc, "operation_agent_runs", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
   return out;
 }
