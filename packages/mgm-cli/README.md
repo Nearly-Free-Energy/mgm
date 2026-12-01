@@ -458,24 +458,41 @@ Only you can read them:
 - The operating system's credential store is left for later.
 
 Each file has its own lock, `<file>.lock`. Supabase Auth replaces the refresh
-token on every refresh, and a refresh token used again after the project's
-reuse window (`refresh_token_reuse_interval`, 10 seconds locally; a hosted
-project's own setting governs) signs you out. So a command whose access token
-has less than a minute left takes the file's lock, reads the file again, and
-refreshes only if no other command did so meanwhile. Two commands never
-refresh with the same token. A lock is taken over once the command that holds
-it has stopped (when it was taken on this computer), or after 60 seconds; a
-lock taken on another computer, as with a config folder on a network disk,
-counts as held until then. Every request gives up after 20 seconds, so a
-running command always finishes well before that. A command waits up to 30
-seconds for another's lock.
+token on every refresh, and reusing a refresh token two or more rotations old
+after the project's reuse window (`refresh_token_reuse_interval`, 10 seconds
+locally; a hosted project's own setting governs) signs you out. So a command
+whose access token has less than a minute left takes the file's lock, reads
+the file again, and refreshes only if no other command did so meanwhile.
+
+A lock is never taken from a command that is still running:
+
+- A lock taken on this computer is taken over only once the command that
+  holds it has stopped, or when it was taken before the computer last
+  started. How old it is does not matter: a command that is slow, suspended
+  (Ctrl-Z) or waiting on the network keeps it.
+- A lock taken on another computer, as with a config folder on a network
+  disk, whose process cannot be seen from here, is taken over once its file
+  has not been touched for 60 seconds. The command holding a lock touches it
+  every 10 seconds, so only one that has stopped, or stalled for a minute
+  (a laptop asleep), loses it.
+- A lock is written whole to a temporary file and then linked into place,
+  so a command killed while taking it leaves no lock behind.
+
+A command waits up to 30 seconds for another's lock, then says so, naming
+the lock file and, for a command on this computer, its process id; delete
+the lock only if no `mgm` command is running.
 
 Only one waiting command takes over a stale lock at a time: it first takes a
-second, short-lived lock (`<file>.lock.break`), checks again that the lock is
-the stale one, moves it aside, and deletes it only if it moved that same
-file. A `.lock.break` left behind by a command killed in those few file
-operations is removed after 5 seconds; only that removal is a plain check
-then delete.
+second lock, `<file>.lock.break`, under the same rules, checks again that the
+lock is the stale one, moves it aside, and deletes it only if what it moved
+is that same lock and still stale. Anything else it moved is put back; if
+another command took the place meanwhile, it is left beside the lock as
+`<file>.lock.stale.<random>` rather than deleted, since it may be a running
+command's. A command releases its own lock the same way, so it never deletes
+a lock that replaced its own. While the command taking over a lock is
+stalled, others wait for it. A stale lock that cannot be moved (a file
+system that refuses) is tried again until the 30 seconds are up, and the
+error then names it so you can delete it.
 
 When a refresh is refused (you revoked the app, or the session ended), the
 command says to run `mgm login` again.

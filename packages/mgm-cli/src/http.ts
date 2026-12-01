@@ -8,9 +8,9 @@ import { Unreachable, messageOf } from "./errors.ts";
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /**
- * Every request gives up after this long. A refresh therefore ends well
- * inside the token file's stale-lock time (lock.ts), so no command ever
- * takes over the lock of one still refreshing.
+ * Every request gives up after this long. The token file's lock does not
+ * depend on it: a lock is never taken from a holder that still runs, however
+ * long its requests take (lock.ts).
  */
 export const REQUEST_TIMEOUT_MS = 20_000;
 
