@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MGM described API",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "summary": "The GUI host's routes, and the route of every action MGM's plugins describe.",
-    "description": "**Experimental while GUI_CONTRACT is 0.x.** `info.version` is GUI_CONTRACT, 0.2.2 here. It versions the shapes the GUI contract defines: what the host's routes take and answer, and how the catalog describes an action. Until 1.0 a minor version may change any of those shapes, and a patch only adds optional fields, kinds or values.\n\nIt does not version what the document lists. Actions, their routes and the codes they answer are added and changed from one MGM release to the next while GUI_CONTRACT stays the same, and an action's body is its own: each action gives the version of its input as `inputVersion`, under `x-mgm-actions`. Read the document of the MGM release you call.\n\nMGM's API is the routes it already has: the GUI host's routes under /api/gui/, which describe MGM and read it, and the route of each action a plugin contributes, the only way to write. Each operation needs a signed-in person, and acts with what that person may do in a browser.\n\nThe GUI host's routes refuse with `{ error, code }` (HostFailureBody): read `code`, which is stable, and show `error`. An action's route answers the codes this document names for it in `code` too, but its own refusals were written before the described API and are not all alike (ActionRefusal says how to read them). Each operation names the codes its route is known to answer, in each response's `x-mgm-codes`, and `x-mgm-error-codes` lists them all with what each means. On an action's route that list is partial, and each response says so with `x-mgm-codes-complete: false`. Middleware answers two requests itself, before any route, and with no code: a request with no session (401, `{ error }`), and one to a path this release does not serve (404, plain text; such an operation says `x-mgm-released: false`). It also takes a write sent without a bearer token from MGM's own pages only, as the browser marks them (`Sec-Fetch-Site`, or `Origin` where it sends no `Sec-Fetch-Site`), and answers any other 403 `{ error, code: \"cross_site_request\" }` (CrossSiteRefusal), named on every write operation. A request with a bearer token is not held to it.\n\nAn action's route is listed with its actions under `x-mgm-actions`, as GET /api/gui/catalog describes them; the catalog also says which the person may send now. An action is prepared with POST /api/gui/prepare, then sent to its own route.\n\nGenerated from MGM's action registry by `npm run api:openapi`; do not edit it by hand.",
+    "description": "**Experimental while GUI_CONTRACT is 0.x.** `info.version` is GUI_CONTRACT, 0.2.3 here. It versions the shapes the GUI contract defines: what the host's routes take and answer, and how the catalog describes an action. Until 1.0 a minor version may change any of those shapes, and a patch only adds optional fields, kinds or values.\n\nIt does not version what the document lists. Actions, their routes and the codes they answer are added and changed from one MGM release to the next while GUI_CONTRACT stays the same, and an action's body is its own: each action gives the version of its input as `inputVersion`, under `x-mgm-actions`. Read the document of the MGM release you call.\n\nMGM's API is the routes it already has: the GUI host's routes under /api/gui/, which describe MGM and read it, and the route of each action a plugin contributes, the only way to write. Each operation needs a signed-in person, and acts with what that person may do in a browser.\n\nThe GUI host's routes refuse with `{ error, code }` (HostFailureBody): read `code`, which is stable, and show `error`. An action's route answers the codes this document names for it in `code` too, but its own refusals were written before the described API and are not all alike (ActionRefusal says how to read them). Each operation names the codes its route is known to answer, in each response's `x-mgm-codes`, and `x-mgm-error-codes` lists them all with what each means. On an action's route that list is partial, and each response says so with `x-mgm-codes-complete: false`. Middleware answers two requests itself, before any route, and with no code: a request with no session (401, `{ error }`), and one to a path this release does not serve (404, plain text; such an operation says `x-mgm-released: false`). It also takes a write sent without a bearer token from MGM's own pages only, as the browser marks them (`Sec-Fetch-Site`, or `Origin` where it sends no `Sec-Fetch-Site`), and answers any other 403 `{ error, code: \"cross_site_request\" }` (CrossSiteRefusal), named on every write operation. A request with a bearer token is not held to it.\n\nAn action's route is listed with its actions under `x-mgm-actions`, as GET /api/gui/catalog describes them; the catalog also says which the person may send now. An action is prepared with POST /api/gui/prepare, then sent to its own route.\n\nGenerated from MGM's action registry by `npm run api:openapi`; do not edit it by hand.",
     "license": {
       "name": "EPL-2.0",
       "identifier": "EPL-2.0"
@@ -270,6 +270,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -324,6 +325,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -378,6 +380,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -432,6 +435,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -486,6 +490,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -720,6 +725,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": true,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -922,6 +928,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -1113,6 +1120,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -1299,6 +1307,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": true,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -1491,6 +1500,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [
               "billing_period_totals_changed"
             ],
@@ -1656,6 +1666,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -1894,6 +1905,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [
               "billing_usage_unacknowledged"
             ],
@@ -2169,6 +2181,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe"
@@ -2442,6 +2455,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -2625,6 +2639,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -3182,6 +3197,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -3370,6 +3386,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -3537,6 +3554,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -3692,6 +3710,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -3979,6 +3998,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -4180,6 +4200,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -4375,6 +4396,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -4559,6 +4581,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -5712,6 +5735,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -6029,6 +6053,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -6348,6 +6373,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -6531,6 +6557,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -6776,6 +6803,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -7029,6 +7057,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -7227,6 +7256,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -7412,6 +7442,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe"
@@ -7587,6 +7618,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -7762,6 +7794,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -8095,6 +8128,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [
               "metering_connection_name_required"
             ],
@@ -8261,6 +8295,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe"
@@ -8502,6 +8537,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "view",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -8720,6 +8756,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe",
@@ -8944,6 +8981,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -9099,6 +9137,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -9392,6 +9431,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -9561,6 +9601,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [
               "version_conflict"
             ],
@@ -9780,6 +9821,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -9945,6 +9987,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -10196,6 +10239,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -10253,6 +10297,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -10388,6 +10433,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -10658,6 +10704,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -10935,6 +10982,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -11365,6 +11413,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe"
@@ -11768,6 +11817,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -11951,6 +12001,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -12132,6 +12183,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -12326,6 +12378,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -12538,6 +12591,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": true,
             "repeat": "safe"
@@ -12746,6 +12800,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe"
@@ -12903,6 +12958,7 @@
             "confirm": "typed",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe",
@@ -13076,6 +13132,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": true,
             "repeat": "safe",
@@ -13256,6 +13313,7 @@
             "confirm": "none",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "safe",
@@ -13393,6 +13451,7 @@
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe",
@@ -13586,6 +13645,7 @@
             "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
+            "startsFrom": "any",
             "prepareAgainOn": [],
             "prepareWithValues": false,
             "repeat": "unsafe",
@@ -15684,6 +15744,9 @@
           "targeted": {
             "type": "boolean"
           },
+          "startsFrom": {
+            "$ref": "#/components/schemas/StartsFrom"
+          },
           "prepareAgainOn": {
             "maxItems": 8,
             "type": "array",
@@ -17586,6 +17649,9 @@
             "type": "boolean",
             "const": true
           },
+          "repeat": {
+            "$ref": "#/components/schemas/Repeat"
+          },
           "prefill": {
             "$ref": "#/components/schemas/Json"
           }
@@ -18288,6 +18354,13 @@
           "unchecked"
         ],
         "additionalProperties": false
+      },
+      "StartsFrom": {
+        "type": "string",
+        "enum": [
+          "view",
+          "any"
+        ]
       },
       "StatusItem": {
         "type": "object",

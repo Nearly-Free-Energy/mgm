@@ -55,6 +55,7 @@ const isoDateTime = z.iso.datetime({ offset: true });
 const toneSchema = z.enum(["neutral", "info", "success", "warning", "danger", "accent"]);
 export const confirmSchema = z.enum(["none", "confirm", "typed", "ceremony"]);
 export const repeatSchema = z.enum(["safe", "keyed", "unsafe"]);
+export const startsFromSchema = z.enum(["view", "any"]);
 export const navGroupSchema = z.enum(["operate", "money", "configure", "system"]);
 export const iconSchema = z.enum([
   "today", "live", "sites", "communities", "tenants", "devices", "readings",
@@ -580,6 +581,7 @@ export const catalogEntrySchema = z.strictObject({
   confirm: confirmSchema,
   humanOnly: z.boolean(),
   targeted: z.boolean(),
+  startsFrom: startsFromSchema.optional(),
   prepareAgainOn: z.array(z.string()).max(8),
   prepareWithValues: z.boolean(),
   repeat: repeatSchema,

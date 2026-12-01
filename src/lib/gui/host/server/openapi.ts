@@ -71,7 +71,8 @@ export type DescribedSurface = Pick<SurfaceSnapshot, "actions" | "views">;
  * The host's answers and request bodies, from the strict schema the host
  * parses each with, named after the type in ../../contract.ts it checks
  * (<Kind>Model for ModelOf<K>, Provenance for ActionRef's provenance;
- * PrepareRequest and PreparedAction are prepare.ts's). Each is described once
+ * PrepareRequest is prepare.ts's own, and PreparedAction's schema is there
+ * too). Each is described once
  * and referred to by name, so a shape that several answers share, or one
  * that holds itself (Json, ViewModel), is written once. A schema these use
  * through itself and that has no name here makes componentSchemas throw;
@@ -117,6 +118,7 @@ export const HOST_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   Rich: model.richSchema,
   Signal: model.signalSchema,
   Signals: model.signalsSchema,
+  StartsFrom: model.startsFromSchema,
   StatusItem: model.statusItemSchema,
   Trail: model.trailSchema,
   Value: model.valueSchema,

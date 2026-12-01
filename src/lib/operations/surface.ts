@@ -126,6 +126,8 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "unsafe",
       targeted: false,
+      // Its form starts at the day the list's loader supplies.
+      startsFrom: "view",
     },
     // No confirmation: it finishes what the person already started, from what
     // is stored, and writes nothing a Cancel does not end.
@@ -142,6 +144,7 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
     // One confirmation: cancelling ends the investigation for good, and its
     // day needs a new one. Not destructive: what was captured is kept.
@@ -158,6 +161,7 @@ export const OPERATIONS_SURFACE: Contribution = {
       humanOnly: true,
       repeat: "safe",
       targeted: false,
+      startsFrom: "any",
     },
   ],
   entities: [{ kind: OPERATION_ENTITY_KIND, organizationOf: operationOrganization }],

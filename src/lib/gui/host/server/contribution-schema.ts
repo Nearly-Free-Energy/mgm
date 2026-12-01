@@ -33,7 +33,8 @@ import "server-only";
  * tenant views without segments or attachments, reached only from tenant
  * navigation; `attach.whilePluginOff` only on a tab or tile
  * of cost "db"; `takesSignals` only on an organization's view that is not
- * attached and does not poll; every action's `repeat`; an action's file
+ * attached and does not poll; every action's `repeat`; `startsFrom` on
+ * every action that is `targeted: false` and on no other; an action's file
  * only on a write with no other field a person enters, no bound body field
  * and no typed or ceremony step; `installation` only on a core plugin's
  * action, an "only" one binding nothing and untargeted, an "also" one
@@ -69,6 +70,7 @@ import {
   modelSchema,
   navGroupSchema,
   repeatSchema,
+  startsFromSchema,
   routePattern,
   signalOutSchema,
 } from "./model-schema";
@@ -644,6 +646,10 @@ const actionSchema = z
     bind: z.strictObject({ path: kindMap.optional(), body: kindMap.optional() }),
     available: fn.optional(),
     targeted: z.literal(false).optional(),
+    // Required on every `targeted: false` action and refused on any other
+    // (the refinement below), so a new action that is offered only where a
+    // loader links it is never started by id unless it says so.
+    startsFrom: startsFromSchema.optional(),
     // Which actions may declare it (a PaymentExemption route, and only an
     // action WHILE_OFF_ACTIONS pins to that route) is checked in CI by
     // gui-surface.test.ts, which can read UNGATED_WRITES; contribute() reads
@@ -682,6 +688,12 @@ const actionSchema = z
     const needsPrepare = prepared ? `a ${a.confirm} action` : a.risk === "external" ? "an external action" : null;
     if (needsPrepare && !a.prepare) add(ctx, ["prepare"], `${needsPrepare} needs prepare`);
     if (a.risk === "external" && a.confirm === "none") add(ctx, ["confirm"], "an external action needs at least confirm");
+    if (a.targeted === false && !a.startsFrom) {
+      add(ctx, ["startsFrom"], 'an action that is targeted: false says where it starts: startsFrom "view" or "any"');
+    }
+    if (a.targeted !== false && a.startsFrom) {
+      add(ctx, ["startsFrom"], "a targeted action starts anywhere, with no prefill; only a targeted: false action declares startsFrom");
+    }
     if (a.prepareAgainOn) {
       if (!a.prepare) add(ctx, ["prepareAgainOn"], "an action that prepares again needs prepare");
       if (a.confirm === "none") add(ctx, ["prepareAgainOn"], "an action that prepares again needs a confirmation step");

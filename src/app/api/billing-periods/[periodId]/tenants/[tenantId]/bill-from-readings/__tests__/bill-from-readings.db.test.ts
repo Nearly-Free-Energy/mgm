@@ -71,7 +71,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { calculateTieredCost } from "@/lib/billing/calculations";
 import { invoke } from "@/lib/gui/host/client/invoke";
-import type { PreparedAction } from "@/lib/gui/host/server/prepare";
+import type { PreparedAction } from "@/lib/gui/contract";
 import { BILL_FROM_READINGS_COPY } from "@/lib/billing/schemas";
 import { FAR_ABOVE_ACKNOWLEDGEMENT, FAR_ABOVE_ACKNOWLEDGEMENT_LABEL, FAR_ABOVE_UNACKNOWLEDGED_COPY, FAR_ABOVE_USUAL_COPY } from "@/lib/billing/usage-check";
 import { POST as prepareRoute } from "@/app/api/gui/prepare/route";

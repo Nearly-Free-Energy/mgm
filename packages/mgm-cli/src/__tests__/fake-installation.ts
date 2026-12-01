@@ -152,7 +152,7 @@ export function fakeInstallation() {
     signalCount: 3,
     /** Requests to the GUI host's routes. */
     guiCalls: [] as { path: string; params: URLSearchParams; authorization: string | null }[],
-    contract: "0.2.2",
+    contract: "0.2.3",
     logoutStatus: 204,
     logoutBody: "",
     refuseRefresh: false,

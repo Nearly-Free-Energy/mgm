@@ -33,7 +33,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import { invoke } from "@/lib/gui/host/client/invoke";
-import type { PreparedAction } from "@/lib/gui/host/server/prepare";
+import type { PreparedAction } from "@/lib/gui/contract";
 import { POST as closeRoute } from "@/app/api/billing-periods/[periodId]/close/route";
 import { CLOSE_REFUSAL_COPY } from "@/lib/billing/close";
 import { POST as prepareRoute } from "../../prepare/route";

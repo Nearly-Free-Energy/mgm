@@ -114,7 +114,7 @@ address. `open`, which sends no request, follows only the addresses
    Signed in to https://mgm.example.org as person@example.org.
    Client:     operator (the MGM command line)
    Token file: /home/person/.config/mgm/installations/https+mgm.example.org/operator.json (readable only by you)
-   Contract:   0.2.2 (this mgm), 0.2.2 (installation)
+   Contract:   0.2.3 (this mgm), 0.2.3 (installation)
    ```
 
    The email comes from the installation's manifest (`GET /api/gui/manifest`)

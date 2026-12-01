@@ -10,7 +10,7 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { ActionRef, Json } from "@/lib/gui/contract";
+import type { ActionRef, Json, PreparedAction } from "@/lib/gui/contract";
 import { createFmt } from "@/lib/gui/fmt";
 import type { ActionDef, ActionLink, SurfaceRequest } from "@/lib/gui/surface";
 import type { RegisteredAction, SurfaceSnapshot } from "@/lib/gui/host/server/surface-registry";
@@ -30,7 +30,7 @@ vi.mock("@/lib/metering/compose", () => ({ composeMetering: (...args: unknown[])
 
 import { invoke } from "@/lib/gui/host/client/invoke";
 import { cleanPrefill, resolveOwnAndTargeted } from "@/lib/gui/host/server/merge";
-import { prepareAction, type PreparedAction } from "@/lib/gui/host/server/prepare";
+import { prepareAction } from "@/lib/gui/host/server/prepare";
 import { ORG_A, ORG_B, contextFor, managerOf, tableClient } from "@/lib/gui/host/server/__tests__/host-fakes";
 import type { ActionSlots, MergeInput } from "@/lib/gui/host/shared/merge-actions";
 import { SITE_DAY_LOADED_EXAMPLES } from "@/lib/metering/surface/examples";
@@ -154,6 +154,7 @@ describe("billing's savings actions", () => {
         ceremony: null,
         tone: "neutral",
         prepareAgainOn: [],
+        repeat: "safe",
       },
     });
     const tariff = await prepare({ action: TARIFF.id, params: { id: MG } });

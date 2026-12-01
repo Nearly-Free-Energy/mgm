@@ -37,6 +37,7 @@ import type {
   Repeat,
   SignalOf,
   Signals,
+  StartsFrom,
   StatusItemOf,
   Value,
   ViewKind,
@@ -240,7 +241,38 @@ export type ViewDef = { [K in ViewKind]: ViewDefOf<K> }[ViewKind];
 export type Prepare = {
   prepare(req: ActionRequest, input: { params: Record<string, string>; body: unknown }): Promise<Loaded<Ceremony>>;
 }["prepare"];
-type ActionBase = {
+/**
+ * Where the action is offered and started. Absent `targeted`: the host
+ * appends the action to other plugins' views of its target (appendTargetedActions),
+ * with no prefill, so a client may start it anywhere, and the catalog says
+ * `startsFrom: "any"`.
+ *
+ * `targeted: false`: never appended to another plugin's view of the target
+ * by appendTargetedActions; offered only where a loader links it. The host
+ * does not check that the linking loader is this plugin's own
+ * (resolveOwnAndTargeted resolves any view's links), so a copy another
+ * plugin's loader links starts from that loader's prefill, or none; if
+ * resolveOwnAndTargeted comes to check the plugin, revisit this sentence.
+ * For an action whose form must start from values only its own loader
+ * supplies as prefill, such as a PUT that replaces a whole row: `prepare`
+ * returns a confirmation, not starting values. If Prepare comes to supply
+ * a prefill, such an action can use that instead.
+ *
+ * Such an action must say where a client other than a GUI, such as the
+ * CLI, may start it (`startsFrom`, StartsFrom in ./contract), since it may
+ * be in no view at all: "view" when its starting values (a loader's
+ * prefill) or the steps that explain it are a view's, so it is started only
+ * from that view's ActionRef; "any" when its form needs nothing a view
+ * supplies, so it may also be started from the catalog by id. Required with
+ * `targeted: false` and refused without it, so a new action is never
+ * started by id by default. contribution-schema.ts checks both at
+ * registration, not this type: a union here would stop the compiler
+ * splitting a `humanOnly` known only as a boolean across the levels
+ * (contract-types.test.ts). The catalog serves it, and the route still
+ * checks every value it is sent.
+ */
+type Targeting = { targeted?: false; startsFrom?: StartsFrom };
+type ActionBase = Targeting & {
   id: Id;
   title: string;
   /** The entity this action is offered on. */
@@ -302,20 +334,6 @@ type ActionBase = {
    * and available() then get an InstallationRequest in that scope.
    */
   installation?: "only" | "also";
-  /**
-   * false: never appended to another plugin's view of the target by
-   * appendTargetedActions; offered only where a loader links it. The host
-   * does not check that the linking loader is this plugin's own
-   * (resolveOwnAndTargeted resolves any view's links), so a copy another
-   * plugin's loader links starts from that loader's prefill, or none; if
-   * resolveOwnAndTargeted comes to check the plugin, revisit this sentence.
-   *
-   * For an action whose form must start from values only its own loader
-   * supplies as prefill, such as a PUT that replaces a whole row: `prepare`
-   * returns a confirmation, not starting values. If Prepare comes to supply
-   * a prefill, such an action can use that instead.
-   */
-  targeted?: false;
   /**
    * "enabled": the action's route accepts it while the action's plugin is
    * off for the organization, by design, so the host shows it enabled on

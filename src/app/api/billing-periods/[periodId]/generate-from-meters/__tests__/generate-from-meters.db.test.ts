@@ -77,7 +77,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import { invoke } from "@/lib/gui/host/client/invoke";
-import type { PreparedAction } from "@/lib/gui/host/server/prepare";
+import type { PreparedAction } from "@/lib/gui/contract";
 import { GENERATE_FROM_METERS_COPY } from "@/lib/billing/schemas";
 import { getMgmRuntime } from "@/lib/runtime/root";
 import { POST as prepareRoute } from "@/app/api/gui/prepare/route";

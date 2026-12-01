@@ -144,10 +144,15 @@ describe("parseContribution", () => {
     expect(() => parseContribution(c, CATALOG)).not.toThrow();
   });
 
-  it("accepts an action offered only on its own plugin's views", () => {
-    const c = copy(BILLING_SURFACE) as Draft;
-    c.actions[0].targeted = false;
-    expect(parseContribution(c, CATALOG).contribution.actions?.[0].targeted).toBe(false);
+  it("accepts an action offered only on its own plugin's views, saying where it starts", () => {
+    for (const startsFrom of ["view", "any"]) {
+      const c = copy(BILLING_SURFACE) as Draft;
+      c.actions[0].targeted = false;
+      c.actions[0].startsFrom = startsFrom;
+      const parsed = parseContribution(c, CATALOG).contribution.actions?.[0];
+      expect(parsed?.targeted).toBe(false);
+      expect(parsed?.startsFrom).toBe(startsFrom);
+    }
   });
 
   it("accepts an action kept enabled while its plugin is off, and a tab or tile listed then", () => {
@@ -248,6 +253,23 @@ describe("parseContribution", () => {
     ],
     ["risk outside the enum", (c) => (c.actions[0].risk = "fatal"), ["actions", 0, "risk"]],
     ["targeted set to true, which is the default spelled out", (c) => (c.actions[0].targeted = true), ["actions", 0, "targeted"]],
+    [
+      "an action offered only where a view links it that does not say where it starts",
+      (c) => (c.actions[0].targeted = false),
+      ["actions", 0, "startsFrom"],
+      'an action that is targeted: false says where it starts: startsFrom "view" or "any"',
+    ],
+    [
+      "a targeted action that says where it starts",
+      (c) => (c.actions[0].startsFrom = "any"),
+      ["actions", 0, "startsFrom"],
+      "a targeted action starts anywhere, with no prefill; only a targeted: false action declares startsFrom",
+    ],
+    [
+      "a startsFrom outside the enum",
+      (c) => Object.assign(c.actions[0], { targeted: false, startsFrom: "page" }),
+      ["actions", 0, "startsFrom"],
+    ],
     ["an action that does not say what a repeat does", (c) => delete c.actions[0].repeat, ["actions", 0, "repeat"]],
     ["a repeat outside the enum", (c) => (c.actions[0].repeat = "twice"), ["actions", 0, "repeat"]],
     ["icon outside the enum", (c) => (c.nav[0].icon = "rocket"), ["nav", 0, "icon"]],

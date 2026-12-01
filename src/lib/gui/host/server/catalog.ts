@@ -227,6 +227,9 @@ export function describeAction({ plugin, def }: RegisteredAction): DescribedActi
     confirm: def.confirm,
     humanOnly: def.humanOnly,
     targeted: def.targeted !== false,
+    // A targeted action is appended to views with no prefill, so it starts
+    // anywhere; the contribution check requires the field on every other.
+    startsFrom: def.targeted === false ? def.startsFrom : "any",
     prepareAgainOn: [...(def.prepareAgainOn ?? [])],
     prepareWithValues: def.prepareWithValues === true,
     repeat: def.repeat,

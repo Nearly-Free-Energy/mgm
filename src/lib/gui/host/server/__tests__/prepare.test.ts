@@ -137,6 +137,8 @@ describe("prepareAction", () => {
         ceremony: null,
         tone: "neutral",
         prepareAgainOn: [],
+        // So a client that lost the write's answer knows what a second send does.
+        repeat: "safe",
       },
     });
     const input = out.ok ? (out.value.spec.input as { properties: Record<string, unknown> }) : null;
@@ -510,6 +512,7 @@ describe("prepareAction in the installation scope (#324)", () => {
         confirm: "none",
         humanOnly: true,
         targeted: false,
+        startsFrom: "any",
         repeat: "unsafe",
         installation: "only",
         ...over,
@@ -530,6 +533,7 @@ describe("prepareAction in the installation scope (#324)", () => {
         confirm: "ceremony",
         humanOnly: true,
         targeted: false,
+        startsFrom: "any",
         repeat: "unsafe",
         installation: "also",
         prepare: async () => ({ ok: true, model: ceremony({ acknowledgements: [] }) }),
