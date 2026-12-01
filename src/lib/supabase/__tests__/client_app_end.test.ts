@@ -1,5 +1,5 @@
 /**
- * client_app_end.test.ts — #273 (ACM A7), migration 20261130130000: an
+ * client_app_end.test.ts — #273 (ACM A7), migration 20261201110000: an
  * administrator ends another person's connected app, through the wrappers
  * in src/lib/auth/connected-apps.ts and the database API.
  *

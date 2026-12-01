@@ -1,7 +1,7 @@
 /**
  * Connected apps (#273, ADR-008 decision 4): the clients that are not a
  * browser a person has approved, read from the database's connected-apps
- * functions (20261130120000).
+ * functions (20261201100000).
  *
  * Every call takes the caller's own client (createClient from
  * @/lib/supabase/server). The functions decide who may see what from the
@@ -120,7 +120,7 @@ export async function listTenantConnectedApps(client: SupabaseClient, tenantId: 
 }
 
 /**
- * What ending another person's app answered (20261130130000): `ended` with
+ * What ending another person's app answered (20261201110000): `ended` with
  * what it ended (a second end answers 0 sessions and no consent), or why it
  * was refused. `self`: the caller named themselves, who revoke their own
  * apps from Connected apps. `forbidden`: the caller may not reach the

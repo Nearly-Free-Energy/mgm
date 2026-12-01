@@ -530,12 +530,13 @@ describe("assistant reading", () => {
   const SITE_DAY: readonly AssistantRead[] = [siteDayEntry()];
   const CONNECTION: readonly AssistantRead[] = [{ kind: "watcher", id: "metering.connection" }];
 
-  // ADR-007 decision 8: A1's pull requests add the first entries, one each,
+  // ADR-007 decision 8: A1's and A3's pull requests add the first entries, one each,
   // with the mark. Each of them changes this.
-  it("lists metering.site-day, metering.connection and the three tenant views and nothing else", () => {
+  it("lists metering.site-day, metering.connection, operations.investigation and the three tenant views and nothing else", () => {
     expect(ASSISTANT_READS.map((r) => `${r.kind} ${r.id}`)).toEqual([
       "view metering.site-day",
       "watcher metering.connection",
+      "view operations.investigation",
       "view tenant.home",
       "view tenant.usage-month",
       "view tenant.usage-day",
@@ -1158,11 +1159,21 @@ describe("assistant reading", () => {
     expect(Object.keys(ASSISTANT_READING).sort()).toEqual(MGM_BUNDLED_PLUGINS.map((p) => p.name).sort());
   });
 
-  it("refuses the operations plugin until its investigation view decides it", () => {
-    // ADR-007 decision 9 is settled by the pull request that builds the
-    // investigation view; until then no operations view may be marked. When
-    // that pull request moves the plugin to "per view", change this.
-    expect(ASSISTANT_READING.operations).toBe("refused");
+  it("reads the operations plugin per view, and the plugins ADR-007 keeps from an assistant not at all", () => {
+    // ADR-007 decision 9, decided by the pull request that lists the
+    // investigation view (#133 A3-5): the operations plugin's views may be
+    // marked one by one, each on the list. Billing, payments and Pesapal carry
+    // bills, payments and tenants and stay refused; the tenant app is "per
+    // view" for tenant views only (#259 D2); the assistant plugin contributes
+    // nothing to read. If a plugin moves between
+    // these, this changes with the decision that moves it.
+    expect(ASSISTANT_READING.operations).toBe("per view");
+    expect(
+      Object.entries(ASSISTANT_READING)
+        .filter(([, reading]) => reading === "refused")
+        .map(([plugin]) => plugin)
+        .sort(),
+    ).toEqual(["assistant", "billing", "payments", "pesapal"]);
   });
 });
 

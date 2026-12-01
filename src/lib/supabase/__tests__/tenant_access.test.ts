@@ -381,6 +381,9 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
          (operation_id, microgrid_id, org_id, attempt_key, schema_name, outcome, content, size)
        VALUES ('${F.operation}', '${F.microgrid}', '${F.org}', gen_random_uuid(), 'site-day-evidence/1',
                'refused', '{"synthetic": true}'::jsonb, 19);
+       INSERT INTO public.operation_agent_runs
+         (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id)
+       VALUES ('${F.operation}', '${F.microgrid}', '${F.org}', 'fixture-harness', '1.0', 'fixture-model');
      END $$`,
   );
   if (!operation.ok) throw new Error(`[fixture] operations: ${operation.output}`);
@@ -571,6 +574,7 @@ desc("a tenant reads nothing staff-only", () => {
     microgrid_savings_settings: `microgrid_id = '${F.microgrid}'`,
     microgrid_shared_devices: `microgrid_id = '${F.microgrid}'`,
     microgrids: `id = '${F.microgrid}'`,
+    operation_agent_runs: `operation_id = '${F.operation}'`,
     operation_evidence: `operation_id = '${F.operation}'`,
     operations: `id = '${F.operation}'`,
     organization_email_senders: `org_id = '${F.org}'`,
