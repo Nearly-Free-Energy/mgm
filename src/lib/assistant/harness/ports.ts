@@ -44,9 +44,11 @@ export type ReadAnswer = {
 /**
  * Why a read was refused, as closed codes. The host's refusals (the
  * assistant gate says no or cannot answer, the view is not listed, a
- * reference was withheld, the answer was too large) map onto these in the
- * pull request that implements the port; a new host refusal needs a code
- * here and a case in `trace.ts` first.
+ * reference was withheld, the answer was too large, the person reaches no
+ * such organization, the host could not read it) map onto these in
+ * `readRefusalFor` (`src/lib/gui/host/server/harness-read.ts`), by status
+ * and code and never by message; a new host refusal needs a code here, and
+ * `trace.ts` takes its closed list from this one.
  */
 export const READ_REFUSALS = [
   "assistant_disabled",
@@ -54,6 +56,10 @@ export const READ_REFUSALS = [
   "not_listed",
   "refused_reference",
   "output_too_large",
+  /** The person is not signed in or reaches no such organization (a tenant, or another organization's manager). */
+  "no_access",
+  /** The host could not give the answer and has no closer code: unavailable, a view that failed to load, an answer its schema refused. */
+  "read_failed",
 ] as const;
 export type ReadRefusalCode = (typeof READ_REFUSALS)[number];
 export type ReadRefusal = { readonly ok: false; readonly code: ReadRefusalCode };
