@@ -13,6 +13,7 @@ import { createOpenEmsClient } from "@/lib/openems";
 import { getMicrogridEmsConfig } from "@/lib/openems/config";
 import type { OpenEmsClientConfig } from "@/lib/openems";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
+import { PageTrail } from "@/lib/gui/host/client/view-boundary";
 
 // Setup > Edges > [edgeId] — edge detail (D2 / #53, #77).
 // Lists devices on this edge. For each device, shows the linked tenant
@@ -111,9 +112,13 @@ export default async function EdgeDetailPage({
       .returns<HhRow[]>(),
   ]);
 
+  // The shell's context path ends at Edges & Devices; this names the edge after it (#238).
+  const trail = <PageTrail crumbs={[{ label: edge.name, href: `/microgrids/${id}/setup/edges/${edgeId}` }]} />;
+
   if (devicesError) {
     return (
       <div className="rounded-md bg-destructive-muted p-4 text-sm text-destructive-fg">
+        {trail}
         Error loading devices: {devicesError.message}
       </div>
     );
@@ -133,6 +138,7 @@ export default async function EdgeDetailPage({
 
   return (
     <div className="space-y-4">
+      {trail}
       <div>
         <Link
           href={`/microgrids/${id}/setup/edges`}

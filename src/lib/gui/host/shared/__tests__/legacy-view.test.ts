@@ -91,6 +91,9 @@ const CURRENT_APP: Record<string, Id | null> = {
   "/communities/[id]/payment": "community.communities",
 };
 
+/** The pages whose trail starts with Organizations, the list the organization they name belongs to. */
+const LISTED_FIRST = ["/organizations/[id]", "/organizations/[id]/email"];
+
 /** Every href the manifest holds, or a nav pattern filled with an id it holds. */
 function heldHrefs(m: Manifest): Set<string> {
   const ids = { organization: m.org.id, community: COMMUNITY, microgrid: MICROGRID } as Record<string, string>;
@@ -117,7 +120,9 @@ describe("legacyView on every catalog page", () => {
         expect(view.unplaced).toBe(false);
         expect(view.view).toBeNull();
         expect(view.tabs).toEqual([]);
-        expect(view.trail[0]).toEqual({ label: "Org One", href: `/organizations/${ORG}` });
+        // The organization leads, except after Organizations on a page that names it (#238).
+        const lead = LISTED_FIRST.includes(page.path) ? 1 : 0;
+        expect(view.trail[lead]).toEqual({ label: "Org One", href: `/organizations/${ORG}` });
         expect(view.scope.organization?.id).toBe(ORG);
         expect(view.scope.microgrid?.label).toBe(kinds.includes("microgrid") ? "Kasana East" : undefined);
         const hasCommunity = kinds.includes("microgrid") || kinds.includes("community");
@@ -205,7 +210,19 @@ describe("legacyView trails", () => {
       "Kasana",
       "Kasana East",
     ]);
-    expect(crumbs(`/communities/${COMMUNITY}/payment`)).toEqual(["Org One", "Kasana", "Communities"]);
+  });
+
+  it("puts the list a named place belongs to before the place (#238)", () => {
+    expect(crumbs("/organizations")).toEqual(["Org One", "Organizations"]);
+    expect(crumbs(`/organizations/${ORG}`)).toEqual(["Organizations", "Org One"]);
+    expect(crumbs(`/organizations/${ORG}/email`)).toEqual(["Organizations", "Org One"]);
+    expect(crumbs("/communities")).toEqual(["Org One", "Communities"]);
+    expect(crumbs(`/communities/${COMMUNITY}`)).toEqual(["Org One", "Communities", "Kasana"]);
+    expect(crumbs(`/communities/${COMMUNITY}/payment`)).toEqual(["Org One", "Communities", "Kasana"]);
+    // An app that is not the place's list still follows it.
+    expect(crumbs(`/communities/${COMMUNITY}/invoice`)).toEqual(["Org One", "Kasana", "Invoice branding"]);
+    expect(crumbs(`/organizations/${ORG}/payments`)).toEqual(["Org One", "Payment accounts"]);
+    expect(legacyView(`/organizations/${ORG}`, MANIFEST)!.title).toBe("Organizations");
     expect(crumbs(`/microgrids/${ORPHAN}/setup/rates`)).toEqual(["Org One", "Loose", "Rate Schedule"]);
   });
 
@@ -345,6 +362,13 @@ describe("resolveLegacyView", () => {
   });
 });
 
+/** A microgrid's section tabs with `current` the section the page is in. */
+const SECTION_TABS = (current: "operations" | "billing") => [
+  { title: "Operations", href: `/microgrids/${MICROGRID}/operations`, current: current === "operations" },
+  { title: "Billing", href: `/microgrids/${MICROGRID}/billing`, current: current === "billing" },
+  { title: "Setup", href: `/microgrids/${MICROGRID}/setup/edges`, current: false },
+];
+
 describe("contributedView", () => {
   const model = { view: "metering.site-day" as const, title: "Tuesday", trail: [] };
 
@@ -353,7 +377,46 @@ describe("contributedView", () => {
     // What legacyView would say if the page were served outside the contract.
     const legacy = legacyView(path, MANIFEST, UNSERVED)!;
     expect(legacy.nav).toBe("metering.operations");
-    expect(contributedView(path, model, MANIFEST)).toEqual({ ...legacy, view: "metering.site-day", title: "Tuesday" });
+    expect(contributedView(path, model, MANIFEST)).toEqual({
+      ...legacy,
+      view: "metering.site-day",
+      title: "Tuesday",
+      tabs: SECTION_TABS("operations"),
+    });
+  });
+
+  it("ends the trail at the record the model names, after the path's own crumbs (#238)", () => {
+    const period = { label: "Oct 1, 2026 – Oct 31, 2026", href: `/microgrids/${MICROGRID}/billing/${DEEPER}` as const };
+    // The server's trail repeats the microgrid, which the path already named.
+    const trail = [{ label: "Kasana East", href: `/microgrids/${MICROGRID}/operations` as const }, period];
+    for (const path of [`/microgrids/${MICROGRID}/billing/${DEEPER}`, `/microgrids/${MICROGRID}/billing/${DEEPER}/history`]) {
+      const view = contributedView(path, { view: "billing.period-review", title: "October 2026", trail }, MANIFEST);
+      expect(view.trail.map((crumb) => crumb.label), path).toEqual(["Org One", "Kasana", "Kasana East", "Billing", period.label]);
+      expect(view.trail.at(-1)).toEqual(period);
+      // A deeper page has its own tabs, not the microgrid's sections.
+      expect(view.tabs, path).toEqual([]);
+    }
+    // Before the model loads there is no record to name.
+    expect(unloadedView(`/microgrids/${MICROGRID}/billing/${DEEPER}`, "billing.period-review", MANIFEST)!.trail.at(-1)?.label).toBe("Billing");
+  });
+
+  it("gives a microgrid's Operations and Billing pages its section tabs, as Setup's layout draws them (#238)", () => {
+    for (const section of ["operations", "billing"] as const) {
+      const path = `/microgrids/${MICROGRID}/${section}`;
+      expect(contributedView(path, model, MANIFEST).tabs, path).toEqual(SECTION_TABS(section));
+      expect(unloadedView(path, "metering.site-day", MANIFEST)!.tabs, path).toEqual(SECTION_TABS(section));
+      expect(resolveLegacyView(path, MANIFEST).tabs, path).toEqual(SECTION_TABS(section));
+    }
+    // A section's deeper pages, and pages without a microgrid, have none.
+    expect(contributedView(`/microgrids/${MICROGRID}/operations/savings`, model, MANIFEST).tabs).toEqual([]);
+    expect(contributedView("/billing", model, MANIFEST).tabs).toEqual([]);
+    expect(contributedView(`/microgrids/${STRANGER}/operations`, model, MANIFEST).tabs).toEqual([]);
+    // A section whose nav entry the caller lacks (its plugin off) is left out.
+    const noBilling = { org: { ...MANIFEST.org, nav: MANIFEST.org.nav.filter((n) => n.id !== "billing.periods") } };
+    expect(contributedView(`/microgrids/${MICROGRID}/operations`, model, noBilling).tabs.map((t) => t.title)).toEqual([
+      "Operations",
+      "Setup",
+    ]);
   });
 
   it("derives the same answer for a page the catalog marks as served by a view", () => {

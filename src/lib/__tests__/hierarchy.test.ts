@@ -402,14 +402,15 @@ describe("getHierarchyLevels — listing scopes", () => {
     tenants: [HH_1],
   });
 
-  it("edges-listing scope → 4-level [Org, Community, Microgrid, Edge] with 'Edges' label active", async () => {
+  // A list names no kind above its label (#238: "EDGE · Edges" read as one edge).
+  it("edges-listing scope → 4-level [Org, Community, Microgrid, Edges & Devices] with no kind, active", async () => {
     const levels = await getHierarchyLevels(supabase, {
       kind: "edges-listing",
       microgridId: "mg-1",
     });
     expect(levels).toHaveLength(4);
-    expect(levels[3].kind).toBe("Edge");
-    expect(levels[3].label).toBe("Edges");
+    expect(levels[3].kind).toBeUndefined();
+    expect(levels[3].label).toBe("Edges & Devices");
     expect(levels[3].active).toBe(true);
     expect(levels[3].count).toBe(1); // 1 edge in fixture
     expect(levels[3].href).toBe("/microgrids/mg-1/setup/edges");
@@ -417,13 +418,13 @@ describe("getHierarchyLevels — listing scopes", () => {
     expect(levels[3].siblings).toBeUndefined();
   });
 
-  it("tenants-listing scope → 4-level [Org, Community, Microgrid, Tenant] with 'Tenants' label active", async () => {
+  it("tenants-listing scope → 4-level [Org, Community, Microgrid, Tenants] with no kind, active", async () => {
     const levels = await getHierarchyLevels(supabase, {
       kind: "tenants-listing",
       microgridId: "mg-1",
     });
     expect(levels).toHaveLength(4);
-    expect(levels[3].kind).toBe("Tenant");
+    expect(levels[3].kind).toBeUndefined();
     expect(levels[3].label).toBe("Tenants");
     expect(levels[3].active).toBe(true);
     expect(levels[3].count).toBe(1); // 1 tenant in fixture
@@ -444,7 +445,7 @@ describe("getHierarchyLevels — listing scopes", () => {
       microgridId: "mg-1",
     });
     expect(levels[3].count).toBe(0);
-    expect(levels[3].label).toBe("Edges");
+    expect(levels[3].label).toBe("Edges & Devices");
     expect(levels[3].active).toBe(true);
   });
 });

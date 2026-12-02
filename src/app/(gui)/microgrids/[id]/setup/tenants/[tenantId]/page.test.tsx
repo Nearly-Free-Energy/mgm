@@ -47,6 +47,15 @@ vi.mock("next/link", () => ({
   },
 }));
 
+// The shell's context path publisher needs the kit; its props are recorded.
+const { pageTrail } = vi.hoisted(() => ({ pageTrail: vi.fn() }));
+vi.mock("@/lib/gui/host/client/view-boundary", () => ({
+  PageTrail: (props: unknown) => {
+    pageTrail(props);
+    return null;
+  },
+}));
+
 // ── Auth access mock ──────────────────────────────────────────────────────────
 // Stub so currentUserCanAccessMicrogrid doesn't hit Supabase auth.getUser.
 vi.mock("@/lib/auth/access", () => ({
@@ -242,6 +251,11 @@ describe("TenantDetailPage", () => {
       params: Promise.resolve({ id: "mg-1", tenantId: "hh-1" }),
     });
     const html = renderToStaticMarkup(jsx as React.ReactElement);
+
+    // The shell's context path names the tenant after Tenants (#238).
+    expect(pageTrail).toHaveBeenCalledWith({
+      crumbs: [{ label: "Block A, Unit 1", href: "/microgrids/mg-1/setup/tenants/hh-1" }],
+    });
 
     // Tenant basics
     expect(html).toContain("Block A, Unit 1");

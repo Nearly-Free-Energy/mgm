@@ -45,6 +45,15 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
+// The shell's context path publisher needs the kit; its props are recorded.
+const { pageTrail } = vi.hoisted(() => ({ pageTrail: vi.fn() }));
+vi.mock("@/lib/gui/host/client/view-boundary", () => ({
+  PageTrail: (props: unknown) => {
+    pageTrail(props);
+    return null;
+  },
+}));
+
 // Client components (useRouter, Radix) that cannot render in this test.
 vi.mock("@/components/DiscoverDevices", () => ({ DiscoverDevices: () => null }));
 vi.mock("./edge-detail-configure-button", () => ({
@@ -135,6 +144,8 @@ describe("EdgeDetailPage", () => {
     expect(html.split("Metering Pi")).toHaveLength(2);
     expect(html).toMatch(/<h3[^>]*>Metering Pi<\/h3>/);
     expect(html).toContain("← Back to edges");
+    // The shell's context path names it after Edges & Devices instead.
+    expect(pageTrail).toHaveBeenCalledWith({ crumbs: [{ label: "Metering Pi", href: "/microgrids/mg-1/setup/edges/edge-1" }] });
   });
 
   it("does not look up credentials for an edge not linked to OpenEMS", async () => {

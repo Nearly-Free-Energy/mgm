@@ -13,6 +13,7 @@ import { TenantMeterSection } from "./tenant-meter-section";
 import { TenantAccessSection, type TenantAccessEntry } from "./tenant-access-section";
 import { TenantBillingTable, type BillingLineItemRow } from "./tenant-billing-table";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
+import { PageTrail } from "@/lib/gui/host/client/view-boundary";
 
 // Setup > Tenants > [tenantId] — Tenant detail page (D3 / #54).
 //
@@ -274,6 +275,10 @@ export default async function TenantDetailPage({
 
   return (
     <div className="space-y-6">
+      {/* The shell's context path ends at Tenants; this names the tenant after it (#238). */}
+      <PageTrail
+        crumbs={[{ label: tenant.display_name ?? "Unnamed tenant", href: `/microgrids/${microgridId}/setup/tenants/${tenant.id}` }]}
+      />
       {/* Back nav */}
       <div>
         <Link

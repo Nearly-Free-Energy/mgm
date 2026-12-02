@@ -29,7 +29,12 @@ import { NavSpinner } from "@/components/ui/nav-spinner";
 export type HierarchyKind = "Organization" | "Community" | "Microgrid" | "Edge" | "Tenant";
 
 export type HierarchyLevel = {
-  kind: HierarchyKind;
+  /**
+   * The kind of record the level names, shown above its label. Left out for
+   * a list (a microgrid's Edges & Devices or Tenants), whose label already
+   * says what it holds (#238).
+   */
+  kind?: HierarchyKind;
   label: string;
   /** Number of siblings at this level (≥1). 1 = no switcher. */
   count: number;
@@ -103,9 +108,11 @@ export function HierarchyNav({ levels, className }: HierarchyNavProps) {
                 : "border border-transparent hover:bg-muted",
             )}
           >
-            <span className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-              {it.kind}
-            </span>
+            {it.kind && (
+              <span className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+                {it.kind}
+              </span>
+            )}
             <span className="flex items-center gap-1 text-dense font-semibold text-foreground">
               {it.active && (
                 <span aria-hidden="true" className="mr-0.5 h-3.5 w-1 rounded-sm bg-primary" />
@@ -115,7 +122,7 @@ export function HierarchyNav({ levels, className }: HierarchyNavProps) {
               {!pending && hasSiblings && (
                 <>
                   <span
-                    aria-label={`${it.count} ${it.kind.toLowerCase()}s`}
+                    aria-label={it.kind ? `${it.count} ${it.kind.toLowerCase()}s` : `${it.count} more`}
                     className="rounded-pill bg-accent px-1.5 py-px text-caption font-semibold text-accent-foreground"
                   >
                     {it.count}
@@ -138,7 +145,7 @@ export function HierarchyNav({ levels, className }: HierarchyNavProps) {
                     className="z-50 min-w-[200px] rounded-md border border-border bg-card p-1 shadow-elev-2"
                   >
                     <DropdownMenu.Label className="px-2 py-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-                      Switch {it.kind.toLowerCase()}
+                      {it.kind ? `Switch ${it.kind.toLowerCase()}` : "Switch"}
                     </DropdownMenu.Label>
                     {it.siblings.map((s) => (
                       <DropdownMenu.Item key={s.href} asChild>

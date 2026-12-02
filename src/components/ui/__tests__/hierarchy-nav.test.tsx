@@ -227,6 +227,25 @@ describe("HierarchyNav — siblings branch (count > 1)", () => {
   });
 });
 
+// ── A list level (#238) ─────────────────────────────────────────────────────
+
+describe("HierarchyNav — a list level with no kind", () => {
+  const listLevel: HierarchyLevel = { label: "Edges & Devices", count: 3, href: "/microgrids/mg-1/setup/edges", active: true };
+
+  it("shows the label without a kind caption above it", () => {
+    render(<HierarchyNav levels={[orgLevel, listLevel]} />);
+    const link = screen.getByRole("link", { name: /Edges & Devices/ });
+    expect(link.getAttribute("aria-current")).toBe("page");
+    expect(link.querySelector(".uppercase")).toBeNull();
+    expect(link.textContent).toBe("Edges & Devices3");
+  });
+
+  it("still counts its siblings without a kind", () => {
+    render(<HierarchyNav levels={[{ ...listLevel, siblings: [{ label: "Other", href: "/x" }] }]} />);
+    expect(screen.getByLabelText("3 more")).toBeDefined();
+  });
+});
+
 // ── Empty-state placeholder ────────────────────────────────────────────────────
 
 describe("HierarchyNav — empty-state placeholder", () => {

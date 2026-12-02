@@ -306,9 +306,9 @@ async function fetchTenantLevel(
  *   - 'microgrids'        → [Organization, Community (if communityId)] active
  *   - 'microgrid'         → [Organization, Community, Microgrid] active
  *   - 'edge'              → [Organization, Community, Microgrid, Edge] active
- *   - 'edges-listing'     → [Organization, Community, Microgrid, Edges(synthetic)] active
+ *   - 'edges-listing'     → [Organization, Community, Microgrid, Edges & Devices(synthetic, no kind)] active
  *   - 'tenant'         → [Organization, Community, Microgrid, Tenant] active
- *   - 'tenants-listing'→ [Organization, Community, Microgrid, Tenants(synthetic)] active
+ *   - 'tenants-listing'→ [Organization, Community, Microgrid, Tenants(synthetic, no kind)] active
  *
  * Counts are RLS-scoped (Supabase honors the user's session automatically).
  * Siblings are populated only when `count > 1`.
@@ -447,9 +447,9 @@ export async function getHierarchyLevels(
         .returns<{ id: string }[]>();
       const edgeCount = (edgeRows ?? []).length;
 
+      // A list, not an edge: no kind above it, and the sidebar entry's name (metering.devices).
       const edgesListingLevel: HierarchyLevel = {
-        kind: "Edge",
-        label: "Edges",
+        label: "Edges & Devices",
         count: edgeCount,
         href: `/microgrids/${scope.microgridId}/setup/edges`,
         active: true,
@@ -487,8 +487,8 @@ export async function getHierarchyLevels(
         .returns<{ id: string }[]>();
       const hhCount = (hhRows ?? []).length;
 
+      // A list, not a tenant: no kind above it, and the sidebar entry's name (community.tenants).
       const tenantsListingLevel: HierarchyLevel = {
-        kind: "Tenant",
         label: "Tenants",
         count: hhCount,
         href: `/microgrids/${scope.microgridId}/setup/tenants`,
