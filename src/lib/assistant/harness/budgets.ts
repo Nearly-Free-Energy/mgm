@@ -20,7 +20,11 @@ export type Budgets = {
   readonly cost: number;
 };
 
-export type Usage = { modelCalls: number; toolCalls: number; tokens: number; cost: number };
+/**
+ * What a run has used. `outputTokens` is present only once a model step has
+ * reported its output tokens, and is part of `tokens`, never added to it.
+ */
+export type Usage = { modelCalls: number; toolCalls: number; tokens: number; cost: number; outputTokens?: number };
 
 export const emptyUsage = (): Usage => ({ modelCalls: 0, toolCalls: 0, tokens: 0, cost: 0 });
 

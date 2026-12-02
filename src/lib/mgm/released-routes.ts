@@ -214,7 +214,7 @@ const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/
 
 // Start one (POST on the collection), and cancel, continue or ask the assistant
 // about a running one (#133 A3-8; the assistant is off for every organization
-// until a manager turns it on, and only the scripted double exists until A3-12).
+// until a manager turns it on, and the run is the scripted double unless the installation holds a model key, A3-12).
 const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/(?:cancel|continue|assist))?$/];
 
 // Sign-in for clients that are not a browser (#271, ADR-008): the page

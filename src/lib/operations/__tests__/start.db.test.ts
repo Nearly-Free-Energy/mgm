@@ -56,6 +56,8 @@ import {
 } from "@/lib/supabase/__tests__/rls.helpers";
 import { dayKeyInZone } from "@/lib/timezone/day-key";
 import { POST as assistRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/assist/route";
+import { currentAssistedRun } from "@/lib/operations/assisted-model";
+import { assistStepDigest } from "@/lib/operations/surface/assist-notice";
 import { POST as cancelRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/cancel/route";
 import { POST as continueRoute } from "@/app/api/microgrids/[id]/investigations/[operationId]/continue/route";
 import { POST as startRoute } from "@/app/api/microgrids/[id]/investigations/route";
@@ -237,8 +239,11 @@ const start = (user: TestUser = managerA, microgridId = MG, date = DATE) =>
 const startAssisted = (user: TestUser = managerA, microgridId = MG, date = DATE) =>
   send(startRoute, user, `/api/microgrids/${microgridId}/investigations`, { id: microgridId }, { date, assist: true });
 
-const assist = (operationId: string, user: TestUser = managerA, microgridId = MG) =>
-  send(assistRoute, user, `/api/microgrids/${microgridId}/investigations/${operationId}/assist`, { id: microgridId, operationId }, {});
+/** Sends the assist request as the host does, with the digest of the step for this organization and investigation (#411). */
+const assist = async (operationId: string, user: TestUser = managerA, microgridId = MG, organizationId = ORG_A) =>
+  send(assistRoute, user, `/api/microgrids/${microgridId}/investigations/${operationId}/assist`, { id: microgridId, operationId }, {
+    confirmation: { digest: assistStepDigest({ run: await currentAssistedRun(), organizationId, operationId }), acknowledged: [] },
+  });
 
 const cancel = (operationId: string, user: TestUser = managerA, microgridId = MG) =>
   send(cancelRoute, user, `/api/microgrids/${microgridId}/investigations/${operationId}/cancel`, { id: microgridId, operationId }, {});

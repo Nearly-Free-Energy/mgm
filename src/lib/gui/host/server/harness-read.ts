@@ -65,8 +65,9 @@ import "server-only";
  * runner hands them to a calculation as they are, and to the model adapter
  * as an observation, so the untrusted-data block ADR-009 decision 7 asks for
  * (the bridge's, packages/mgm-cli/src/mcp.ts: a fixed preamble and a marker
- * the data cannot contain) is the model adapter's to write, A3-12's, around
- * the text it builds from an observation. It is not written here: a block of
+ * the data cannot contain) is the model adapter's to write, around the text it
+ * builds from an observation: `renderToolResult` (src/lib/assistant/model/context.ts,
+ * A3-12). It is not written here: a block of
  * text in a row would reach the calculation too, and a second wrap would
  * nest. If the runner (runner.ts) or the port starts handing the model text
  * it built from a row without a wrapper of its own, wrap there and not

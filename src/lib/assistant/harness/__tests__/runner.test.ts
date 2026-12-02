@@ -94,6 +94,23 @@ describe("budgets", () => {
     await expect(harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 1e12 } }))).resolves.toHaveProperty("status");
   });
 
+  it("does not let a cap above a signed 32-bit timer overflow into an immediate wall-clock stop", async () => {
+    // A timer longer than 2**31-1 ms fires after about a millisecond, which would end the run at once.
+    const warnings: string[] = [];
+    const onWarning = (warning: Error) => warnings.push(warning.name);
+    process.on("warning", onWarning);
+    try {
+      for (const wallClockMs of [2 ** 31, 2 ** 32 - 1, Number.MAX_SAFE_INTEGER]) {
+        const outcome = await harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs } }));
+        expect(stopped(outcome)).not.toBe("budget_wall_clock");
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off("warning", onWarning);
+    }
+    expect(warnings).not.toContain("TimeoutOverflowWarning");
+  });
+
   it("stops at the token cap, and discards a step that overspends it", async () => {
     const outcome = await harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, tokens: 25 } }));
     expect(stopped(outcome)).toBe("budget_tokens");
@@ -138,10 +155,64 @@ describe("budgets", () => {
     await expect(harness().run({ scope: { ...SCOPE, operationId: "/api/x" } }, options())).rejects.toBeInstanceOf(TypeError);
   });
 
+  it("counts the usage a failed step's error carries (a billed reply that is not used), and stops as an adapter failure", async () => {
+    const billed = Object.assign(new Error("refused"), { usage: { tokens: 2100, cost: 0.5, outputTokens: 100 } });
+    const model: ModelPort = { next: async () => { throw billed; } };
+    const outcome = await createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
+    expect(stopped(outcome)).toBe("adapter_failed");
+    expect(outcome.usage).toMatchObject({ modelCalls: 1, tokens: 2100, cost: 0.5, outputTokens: 100 });
+  });
+
+  it("counts nothing from a failed step's error whose usage is malformed", async () => {
+    const model: ModelPort = { next: async () => { throw Object.assign(new Error("x"), { usage: { tokens: -5, cost: 0 } }); } };
+    const outcome = await createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
+    expect(stopped(outcome)).toBe("adapter_failed");
+    expect(outcome.usage).toMatchObject({ tokens: 0, cost: 0 });
+  });
+
   it("counts usage that a model reports wrongly as an adapter failure", async () => {
     const model: ModelPort = { next: async () => ({ kind: "tool_calls", calls: [], usage: { tokens: -1, cost: 0 } }) };
     const outcome = await createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
     expect(stopped(outcome)).toBe("adapter_failed");
+  });
+});
+
+describe("a model's reported output tokens", () => {
+  const withOutput = (usage: { tokens: number; cost: number; outputTokens?: number }): ModelPort => ({
+    next: async ({ step }) => (step === 1 ? { kind: "tool_calls", calls: [{ tool: "read_fixture" }], usage } : { kind: "proposal", result: PROPOSAL, usage }),
+  });
+  const run = (model: ModelPort) => createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
+
+  it("are added up as a part of the tokens, and left out of the usage when no step reports them", async () => {
+    const outcome = await run(withOutput({ tokens: 100, cost: 0, outputTokens: 30 }));
+    expect(outcome.usage).toEqual({ modelCalls: 2, toolCalls: 1, tokens: 200, cost: 0, outputTokens: 60 });
+    const plain = await run(withOutput({ tokens: 100, cost: 0 }));
+    expect("outputTokens" in plain.usage).toBe(false);
+  });
+
+  it("are an adapter failure when they are not a count, or past the tokens they are part of", async () => {
+    for (const outputTokens of [-1, Number.NaN, 101, "5" as unknown as number]) {
+      expect(stopped(await run(withOutput({ tokens: 100, cost: 0, outputTokens }))), String(outputTokens)).toBe("adapter_failed");
+    }
+  });
+});
+
+describe("the wall clock a model is told it has left", () => {
+  it("is the cap less the time already spent, at each call", async () => {
+    let clock = 1_000;
+    const seen: (number | undefined)[] = [];
+    const model: ModelPort = {
+      next: async ({ step, remainingMs }) => {
+        seen.push(remainingMs);
+        clock += 4_000;
+        return step === 1 ? { kind: "tool_calls", calls: [{ tool: "read_fixture" }], usage: USAGE } : { kind: "proposal", result: PROPOSAL, usage: USAGE };
+      },
+    };
+    await createHarness({ registry: registry(), reads: reads(), model }).run(
+      { scope: SCOPE },
+      options({ budgets: { ...BUDGETS, wallClockMs: 10_000 }, now: () => clock }),
+    );
+    expect(seen).toEqual([10_000, 6_000]);
   });
 });
 

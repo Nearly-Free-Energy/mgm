@@ -16,7 +16,8 @@
  * seed keeps the case off the metering provider), and the second is refused
  * the same way. `operations.assist-investigation` (#133 A3-8) is "safe": on a
  * third running investigation that holds a stored refused read, with the
- * assistant plugin on, the first send runs the scripted double through the
+ * assistant plugin on and the confirmation the step shows (its digest, #411),
+ * the first send runs the scripted double (no key is set here) through the
  * route's real reader (the host's, over the manager's own session): it
  * reserves the one run, reads the investigation view through the assistant
  * read interface, writes the investigator's result for the record and ends
@@ -29,6 +30,8 @@
  * a second investigation.
  */
 import { buildRefusedSiteDaySnapshot, SITE_DAY_DEFECT_EVIDENCE } from "@/lib/metering/site-day-evidence";
+import { currentAssistedRun } from "@/lib/operations/assisted-model";
+import { assistStepDigest } from "@/lib/operations/surface/assist-notice";
 import { ASSISTANT_PLUGIN_VERSION, OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { cleanupTestData, createTestUser, serviceClient } from "@/lib/supabase/__tests__/rls.helpers";
 import type { CaseModule, Fixture } from "./harness";
@@ -80,7 +83,12 @@ export const OPERATIONS_CASES: CaseModule = {
         get params() {
           return { id: MG, operationId: assisted };
         },
-        body: () => ({}),
+        // The route requires the digest of the step prepare shows (#411): the step for the run this installation would make
+        // (the scripted double here, with no key set), for this organization and investigation, as the host sends it.
+        body: async () => {
+          const run = await currentAssistedRun();
+          return { confirmation: { digest: assistStepDigest({ run, organizationId: ORG, operationId: assisted }), acknowledged: [] } };
+        },
         first: 200,
         firstAnswer: { outcome: "completed", status: "completed", run_recorded: true },
         second: 409,

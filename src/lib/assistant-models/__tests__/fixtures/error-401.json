@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "error": {
+    "type": "authentication_error",
+    "message": "invalid x-api-key: sk-ant-canary-0123456789abcdef"
+  },
+  "request_id": "req_011FixtureRequest"
+}

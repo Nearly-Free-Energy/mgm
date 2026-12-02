@@ -8,6 +8,12 @@
  * computes from the rows that read returned, and the database checks form and
  * citations.
  *
+ *   - a request that does not carry the digest of the step the person was
+ *     shown starts nothing (#411): no body, `{}`, an empty digest (428
+ *     `operations_assist_confirmation_required`), the digest of another
+ *     investigation's step or of a step that changed (409
+ *     `operations_assist_step_changed`), each leaving the investigation
+ *     running, with nothing captured, no run reserved and nothing written;
  *   - the happy path: the result is stored, equal to the investigator's, the
  *     run is recorded (one row, completed, a closed trace whose reads name the
  *     record's evidence id), and nothing else changed;
@@ -74,6 +80,8 @@ import {
   type TestUser,
 } from "@/lib/supabase/__tests__/rls.helpers";
 import { siteDayResultSchema } from "@/lib/operations/site-day-result";
+import { currentAssistedRun } from "@/lib/operations/assisted-model";
+import { assistStepDigest } from "@/lib/operations/surface/assist-notice";
 import { POST as assistRoute } from "../route";
 import { POST as cancelRoute } from "../../cancel/route";
 import { POST as continueRoute } from "../../continue/route";
@@ -217,7 +225,13 @@ async function send(handler: Handler, user: TestUser | null, microgrid: string, 
   );
   return { status: response.status, json: (await response.json()) as Record<string, unknown> };
 }
-const assist = (operationId: string, user: TestUser | null = manager, microgrid = MG) => send(assistRoute, user, microgrid, operationId, "assist");
+/** The confirmation the host sends with the step it showed: the digest of the step for this organization and investigation. */
+async function confirmation(operationId: string, organizationId = ORG) {
+  return { confirmation: { digest: assistStepDigest({ run: await currentAssistedRun(), organizationId, operationId }), acknowledged: [] } };
+}
+/** Sends the assist request as the host does, with the step's digest, unless a body is given. */
+const assist = async (operationId: string, user: TestUser | null = manager, microgrid = MG, body?: unknown) =>
+  send(assistRoute, user, microgrid, operationId, "assist", body === undefined ? await confirmation(operationId) : body);
 const cancel = (operationId: string) => send(cancelRoute, manager, MG, operationId, "cancel");
 const continueOn = (operationId: string) => send(continueRoute, manager, MG, operationId, "continue");
 
@@ -369,4 +383,69 @@ desc("the assist route, with the registered double and the host's reader", () =>
     expect(evidenceIds(id)).toHaveLength(1);
     expect(runsOf(id)).toHaveLength(1);
   }, 120_000);
+
+  describe("a request that was not made from the step", () => {
+    const untouched = async (id: string) => {
+      expect(operationRow(id)).toMatchObject({ status: "running", result: null });
+      expect(runsOf(id)).toEqual([]);
+      // Nothing was captured or reserved: the stored record is still the one the investigation had.
+      expect(evidenceIds(id)).toHaveLength(1);
+    };
+
+    it("is refused with 428 when the body has no confirmation or is empty, and 400 for a confirmation with no digest, starting nothing", async () => {
+      const id = await running();
+      const raw = async (body: string | null) => {
+        session.caller = manager;
+        const response = await assistRoute(
+          new NextRequest(`http://localhost/api/microgrids/${MG}/investigations/${id}/assist`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            ...(body === null ? {} : { body }),
+          }),
+          { params: Promise.resolve({ id: MG, operationId: id }) }
+        );
+        return { status: response.status, json: (await response.json()) as Record<string, unknown> };
+      };
+      for (const body of [null, "", "{}"]) {
+        const refused = await raw(body);
+        expect(refused.status, String(body)).toBe(428);
+        expect(refused.json).toMatchObject({ code: "operations_assist_confirmation_required", field: "confirmation" });
+      }
+      // A confirmation that carries an empty digest is not a body the schema takes.
+      expect((await raw(JSON.stringify({ confirmation: { digest: "", acknowledged: [] } }))).status).toBe(400);
+      await untouched(id);
+    }, 120_000);
+
+    it("is refused with 409 for the digest of another investigation's step, of a step that changed or of nothing, starting nothing", async () => {
+      const id = await running();
+      const other = await running(MG_OTHER);
+      const forOther = await confirmation(other);
+      const run = await currentAssistedRun();
+      const changed = {
+        confirmation: {
+          digest: assistStepDigest({ run: { ...run, provider: { name: "anthropic", host: "api.anthropic.com", model: "a-model-the-step-did-not-name" }, destination: "provider" }, organizationId: ORG, operationId: id }),
+          acknowledged: [],
+        },
+      };
+      for (const body of [forOther, changed, { confirmation: { digest: "not-a-digest", acknowledged: [] } }]) {
+        const refused = await assist(id, manager, MG, body);
+        expect(refused.status, JSON.stringify(body)).toBe(409);
+        expect(refused.json).toMatchObject({ code: "operations_assist_step_changed" });
+      }
+      await untouched(id);
+      expect(runsOf(other)).toEqual([]);
+    }, 120_000);
+
+    it("is refused by the assistant's gate first, and then starts with the digest of its step", async () => {
+      const id = await running();
+      await setPlugin("assistant", false);
+      const off = await assist(id, manager, MG, {});
+      expect(off.status).toBe(409);
+      expect(off.json).toMatchObject({ code: "assistant_disabled" });
+      await setPlugin("assistant", true);
+      expect((await assist(id, manager, MG, {})).status).toBe(428);
+      expect((await assist(id)).status).toBe(200);
+      expect(operationRow(id).status).toBe("completed");
+    }, 120_000);
+  });
 });

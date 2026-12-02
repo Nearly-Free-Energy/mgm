@@ -261,10 +261,24 @@ describe("the action input schemas", () => {
     }
   });
 
-  it("pins AssistInvestigationBody at version 1: an empty object", () => {
-    expect(ASSIST_INVESTIGATION_BODY_VERSION).toBe(1);
+  it("pins AssistInvestigationBody at version 2: an optional confirmation with the step's digest, nothing else", () => {
+    expect(ASSIST_INVESTIGATION_BODY_VERSION).toBe(2);
+    // The route refuses a request with no confirmation itself (428), so the schema takes one without.
     expect(AssistInvestigationBody.safeParse({}).success).toBe(true);
-    for (const body of [{ assist: true }, { confirmation: { acknowledged: [] } }, null, [], "x"]) {
+    expect(AssistInvestigationBody.safeParse({ confirmation: { digest: "abc", acknowledged: [] } }).success).toBe(true);
+    expect(AssistInvestigationBody.safeParse({ confirmation: { digest: "abc", acknowledged: [], typed: "x" } }).success).toBe(true);
+    for (const body of [
+      { assist: true },
+      { confirmation: { acknowledged: [] } },
+      { confirmation: { digest: "", acknowledged: [] } },
+      { confirmation: { digest: "d".repeat(201), acknowledged: [] } },
+      { confirmation: { digest: "abc" } },
+      { confirmation: { digest: "abc", acknowledged: [], extra: 1 } },
+      { confirmation: "abc" },
+      null,
+      [],
+      "x",
+    ]) {
       expect(AssistInvestigationBody.safeParse(body).success, JSON.stringify(body)).toBe(false);
     }
   });

@@ -33,8 +33,11 @@ const PACKAGES = path.join(REPO_ROOT, "packages");
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const SELF = path.join(REPO_ROOT, "src", "lib", "assistant-models", "__tests__", "model-provider-boundary.test.ts");
-/** The files that may refer to reveal: provider adapters, which are named here. The class that declares it refers to it nowhere. */
-const ADAPTERS = new Set<string>([]);
+/**
+ * The files that may refer to reveal: provider adapters, which are named here (#133 A3-12 added the Messages API adapter, which
+ * puts the key in one request header and nowhere else). The class that declares it refers to it nowhere.
+ */
+const ADAPTERS = new Set<string>(["src/lib/assistant-models/anthropic-messages.ts"]);
 
 function files(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -94,6 +97,13 @@ describe("the model credential's reach", () => {
   it("is referred to by no file but a named adapter", () => {
     const callers = all.filter((file) => !isTest(file) && scanFile(file).reveals > 0).map(rel);
     expect(callers.filter((file) => !ADAPTERS.has(file))).toEqual([]);
+  });
+
+  it("is referred to by the adapter, once, to build one request's header, and by nothing else", () => {
+    const callers = all.filter((file) => !isTest(file) && scanFile(file).reveals > 0).map(rel);
+    expect(callers).toEqual([...ADAPTERS]);
+    const [adapter] = [...ADAPTERS];
+    expect(scanFile(path.join(REPO_ROOT, adapter)).reveals).toBe(1);
   });
 
   it("finds a reference to reveal however it is written, and not one in a comment, a type or a declaration", () => {

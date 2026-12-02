@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "error": {
+    "type": "invalid_request_error",
+    "message": "tools.0.strict: not supported; sk-ant-canary-0123456789abcdef; the prompt was: MGM'S SECRET PROMPT"
+  },
+  "request_id": "req_011FixtureRequest"
+}

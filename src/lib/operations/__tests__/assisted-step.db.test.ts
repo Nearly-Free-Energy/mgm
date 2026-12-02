@@ -57,6 +57,12 @@ import { MeteringCapability } from "@/lib/metering/capability";
 import { ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import { assistedStep } from "../assisted-compose";
+import { currentAssistedRun, assistedRunFrom, type AssistedRun } from "../assisted-model";
+import { assistStepDigest } from "../surface/assist-notice";
+import { ModelCredential } from "@/lib/assistant/model/credential";
+import { ModelProviderRegistry } from "@/lib/assistant/model/providers";
+import { createMessagesPort } from "@/lib/assistant-models/anthropic-messages";
+import { failure, fakeFetch, fixture, json } from "@/lib/assistant-models/__tests__/adapter-helpers";
 import type { TraceEvent } from "@/lib/assistant/harness/trace";
 import { traceStoredBytes, type AssistedStepResult } from "../assisted-step";
 import { composeOperations } from "../compose";
@@ -66,7 +72,7 @@ import type { OperationsCapabilityContract, OperationsResult } from "../reposito
 import { siteDayResultSchema } from "../site-day-result";
 import { continueAttemptKey, continueInvestigation, startInvestigation } from "../start";
 import { registeredHarness } from "../assisted-wiring";
-import { BUDGETS, echoHarness, type EchoOptions } from "./assisted-helpers";
+import { BUDGETS, echoHarness, readsFrom, type EchoOptions } from "./assisted-helpers";
 
 const ORG = "0c5b0000-0000-4000-8000-0000000000a7";
 const COMMUNITY = "0c5b0000-0000-4000-8001-0000000000a7";
@@ -166,10 +172,22 @@ async function runRows(id: string) {
   const svc = await serviceClient();
   const { data, error } = await svc
     .from("operation_agent_runs")
-    .select("status, steps, tool_calls, harness_id, model_config_id, ended_at, trace")
+    .select("status, steps, tool_calls, harness_id, harness_version, model_config_id, input_tokens, output_tokens, cost_micro, ended_at, trace")
     .eq("operation_id", id);
   if (error) throw new Error(`[assisted.db] operation_agent_runs: ${error.message}`);
-  return data as { status: string; steps: number; tool_calls: number; harness_id: string; model_config_id: string; ended_at: string | null; trace: { kind: string }[] }[];
+  return data as {
+    status: string;
+    steps: number;
+    tool_calls: number;
+    harness_id: string;
+    harness_version: string;
+    model_config_id: string;
+    input_tokens: number;
+    output_tokens: number;
+    cost_micro: number;
+    ended_at: string | null;
+    trace: { kind: string }[];
+  }[];
 }
 async function evidenceRows(id: string) {
   const svc = await serviceClient();
@@ -210,6 +228,11 @@ async function createOnly(id: CaseId): Promise<string> {
 
 const NO_READS = { read: async () => ({ ok: false as const, code: "not_listed" as const }) };
 
+/** The confirmation the host sends with the step it showed: the digest of the step for this organization and investigation. */
+async function confirmationFor(operationId: string, run?: AssistedRun) {
+  return { digest: assistStepDigest({ run: run ?? (await currentAssistedRun()), organizationId: ORG, operationId }), acknowledged: [] as string[] };
+}
+
 /** One request of the route's shape: compose, then the assistant's gate and the step, then dispose. */
 async function assist(
   operationId: string,
@@ -228,6 +251,8 @@ async function assist(
       reads: NO_READS,
       harness: options.registered ? registeredHarness : echoHarness(options),
       budgets: options.budgets ?? BUDGETS,
+      // The step's digest, as the host sends it with the confirmation (#411).
+      confirmation: await confirmationFor(operationId),
     });
   } finally {
     await composed.data.dispose();
@@ -557,5 +582,98 @@ desc("the installation's registered double", () => {
     expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
     // A read that was refused is an error of the run, not a limit.
     expect(await runRows(operationId)).toEqual([expect.objectContaining({ status: "error", tool_calls: 1 })]);
+  }, 120_000);
+});
+
+desc("the model provider's harness, over the Messages adapter and a fake fetch, against the database", () => {
+  const MODEL = "claude-sonnet-5-5";
+
+  /** A request of the route's shape with the provider's harness built from a registry whose port is the adapter over recorded replies. */
+  async function onProvider(operationId: string, replies: Response[]) {
+    const net = fakeFetch(replies);
+    const registry = new ModelProviderRegistry();
+    registry.register({
+      name: "anthropic",
+      host: "api.anthropic.com",
+      model: MODEL,
+      identity: { harnessId: "messages-loop", harnessVersion: "1.p2", modelConfigId: `${MODEL}:c1` },
+      create: (options) =>
+        createMessagesPort({ credential: new ModelCredential("sk-synthetic-db-key-0123456789"), options, fetch: net.fetch, sleep: async () => {}, report: () => {} }),
+    });
+    const run = assistedRunFrom(registry);
+    const composed = await composeOperations({ supabase: manager.client, organizationId: ORG });
+    if (!composed.ok) throw new Error(`composeOperations: ${composed.status} ${composed.code}`);
+    try {
+      const answer = await assistedStep({
+        supabase: manager.client,
+        organizationId: ORG,
+        operations: composed.data.operations,
+        operationId,
+        microgridId: (await operationRow(operationId)).microgrid_id,
+        reads: readsFrom(composed.data.operations),
+        run,
+        confirmation: await confirmationFor(operationId, run),
+      });
+      return { answer, requests: net.calls };
+    } finally {
+      await composed.data.dispose();
+    }
+  }
+
+  const replies = (text: string) => [
+    json(fixture("reply-read.json")),
+    json(fixture("reply-calc.json")),
+    json(fixture("reply-final.json", { RESULT: text })),
+  ];
+
+  it("stores the model's proposal when the database accepts it, and records the run under the model's identity with its own figures", async () => {
+    const operationId = await startCase("C17");
+    const [record] = await evidenceRows(operationId);
+    const text = JSON.stringify(investigate(cases.C17.records)).replaceAll(cases.C17.records[0].id, record.id);
+    const { answer, requests } = await onProvider(operationId, replies(text));
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "completed", investigation: { status: "completed" } } });
+    expect(requests).toHaveLength(3);
+    const stored = await operationRow(operationId);
+    expect(stored.result).toEqual(JSON.parse(text));
+    // The database's own checks of the run record's tokens accepted the identity, and the figures are the replies' usage.
+    const runs = await runRows(operationId);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      status: "completed",
+      steps: 3,
+      tool_calls: 2,
+      harness_id: "messages-loop",
+      harness_version: "1.p2",
+      model_config_id: `${MODEL}:c1`,
+      input_tokens: 2100 + 9800 + 10400,
+      output_tokens: 180 + 90 + 420,
+      cost_micro: 51_500,
+    });
+    expect(runs[0].trace.map((event) => event.kind)).toEqual(["step_start", "tool_call", "step_start", "tool_call", "step_start", "proposed_result"]);
+  }, 120_000);
+
+  it("leaves the operation running when the database refuses a citation that does not resolve, recording the run as an error, so Continue and Cancel remain", async () => {
+    const operationId = await startCase("C17");
+    const [record] = await evidenceRows(operationId);
+    const unresolved = JSON.parse(JSON.stringify(investigate(cases.C17.records)).replaceAll(cases.C17.records[0].id, record.id));
+    unresolved.findings[0].cites = [`${record.id}#/items/nope`];
+    const { answer } = await onProvider(operationId, replies(JSON.stringify(unresolved)));
+    expect(answer).toMatchObject({
+      ok: true,
+      data: { outcome: "stopped", reason: "proposal_refused", refusal: "result_citation_invalid", investigation: { status: "running" } },
+    });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    expect((await runRows(operationId)).map((row) => ({ status: row.status, model: row.model_config_id }))).toEqual([{ status: "error", model: `${MODEL}:c1` }]);
+    // The person's way out: Continue stores the deterministic result from the one record.
+    expect(await step((ops) => continueInvestigation(ops, operationId))).toMatchObject({ ok: true, data: { outcome: "completed" } });
+  }, 120_000);
+
+  it("stops on a provider that keeps answering 429, leaving the operation running and the run recorded as an error with nothing spent", async () => {
+    const operationId = await startCase("C04");
+    const { answer } = await onProvider(operationId, [failure(429, "error-429.json"), failure(429, "error-429.json"), failure(429, "error-429.json")]);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "adapter_failed", investigation: { status: "running" } } });
+    expect(await operationRow(operationId)).toMatchObject({ status: "running", result: null });
+    const [row] = await runRows(operationId);
+    expect(row).toMatchObject({ status: "error", steps: 1, tool_calls: 0, input_tokens: 0, output_tokens: 0, cost_micro: 0 });
   }, 120_000);
 });

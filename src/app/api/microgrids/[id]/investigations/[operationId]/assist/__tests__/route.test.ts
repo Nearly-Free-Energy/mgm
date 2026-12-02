@@ -47,6 +47,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { recordCaller } from "@/lib/runtime/caller";
 import { investigationProjection } from "@/lib/operations/assisted-projection";
+import { assistStepDigest, checkAssistConfirmation } from "@/lib/operations/surface/assist-notice";
 import { POST, maxDuration } from "../route";
 
 const MG = "660e8400-e29b-41d4-a716-446655440000";
@@ -275,6 +276,68 @@ describe("POST assist", () => {
     mocks.step.mockRejectedValue(new Error("boom"));
     await expect(send()).rejects.toThrow("boom");
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST assist, a request that was not made from the step (#411)", () => {
+  const NONE = { provider: null, destination: "none" } as const;
+  const DIGEST = assistStepDigest({ run: NONE, organizationId: ORG, operationId: OP });
+
+  /** The step as `assistedStep` checks it: the request's own confirmation against the step for this organization and investigation. */
+  const checking = () =>
+    mocks.step.mockImplementation(async (options: { organizationId: string; operationId: string; confirmation?: { digest?: string } }) => {
+      const refused = checkAssistConfirmation({ run: NONE, organizationId: options.organizationId, operationId: options.operationId }, options.confirmation);
+      return refused
+        ? { ok: false, failure: refused, investigationId: null }
+        : { ok: true, data: { outcome: "completed", investigation: investigation({ status: "completed" }), run } };
+    });
+  const raw = (body: string | null) =>
+    POST(
+      new NextRequest(`http://localhost/api/microgrids/${MG}/investigations/${OP}/assist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        ...(body === null ? {} : { body }),
+      }),
+      { params: Promise.resolve({ id: MG, operationId: OP }) }
+    );
+
+  it("hands the body's confirmation to the step, and nothing else of the body", async () => {
+    const confirmation = { digest: DIGEST, acknowledged: [] };
+    await send(MG, OP, { confirmation });
+    expect(mocks.step).toHaveBeenCalledWith(expect.objectContaining({ confirmation }));
+  });
+
+  it("refuses with 428 a POST with no confirmation, a body of {} and an empty body, naming no investigation and starting nothing", async () => {
+    checking();
+    for (const body of [null, "", "{}"]) {
+      const res = await raw(body);
+      expect(res.status, String(body)).toBe(428);
+      expect(await res.json()).toEqual({
+        error: expect.stringContaining("starts only from its confirmation step"),
+        code: "operations_assist_confirmation_required",
+        field: "confirmation",
+      });
+    }
+    // The step was asked each time, with no confirmation: the refusal is the step's, before anything is read or sent.
+    for (const [options] of mocks.step.mock.calls) expect(options.confirmation).toBeUndefined();
+  });
+
+  it("refuses with 409 a confirmation for another step, and takes the one the step shows", async () => {
+    checking();
+    const stale = await send(MG, OP, { confirmation: { digest: "0".repeat(64), acknowledged: [] } });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ code: "operations_assist_step_changed", field: "confirmation" });
+    const current = await send(MG, OP, { confirmation: { digest: DIGEST, acknowledged: [] } });
+    expect(current.status).toBe(200);
+  });
+
+  it("answers 400 for a confirmation of another shape, before anything is read", async () => {
+    for (const confirmation of [{ digest: "" , acknowledged: [] }, { digest: DIGEST }, { digest: DIGEST, acknowledged: [], extra: 1 }, "x"]) {
+      const res = await send(MG, OP, { confirmation });
+      expect(res.status, JSON.stringify(confirmation)).toBe(400);
+    }
+    expect(mocks.getUser).not.toHaveBeenCalled();
+    expect(mocks.step).not.toHaveBeenCalled();
   });
 });
 

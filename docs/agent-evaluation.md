@@ -30,6 +30,7 @@ A case that cannot run on the installation is left out of all three arms and lis
 - A disposable local installation (`docs/setup.md`) with `MGM_METERING_FIXTURES` on, loaded by `scripts/seed-investigation-cases.sh --disposable`, with the operator signed in as `investigations-manager@example.org`, which the seed makes an organization manager of both organizations (`docs/investigation-cases.md` §5). No production system, no real data, no real credential.
 - Both organizations have the assistant plugin off in the seed (`docs/investigation-cases.md` §1). Arm 3 turns it on in **both**: in organization A for every case but C14, and in organization B for C14, whose microgrid (0a) is organization B's. Organization B keeps metering off, as C14 needs. ADR-009 decision 5 is one switch (1 December 2026), so there is no separate harness consent to give; each arm 3 run is also started by the evaluating maintainer's own confirmed click on Ask the assistant. Without this, the assistant gate refuses arm 3 on C14 before any model call, and §4 would score that as a wrong run. These are seed-state changes made for arm 3 only, and the packet records them (§9).
 - Arm 3 uses the evaluating maintainer's own provider key, set locally on that installation. It is never put in CI, a repository secret or this repository (ADR-009 decision 5). The model used is recorded for every run and is not a Covered Model, checked against the vendor's page on the day of the run.
+- The model is Claude Sonnet 5.5 (`claude-sonnet-5-5`), chosen by tushabe on 1 December 2026 (ADR-009 decision 5) and the default of `MGM_ANTHROPIC_MODEL`; every run record names it with the request configuration's version and the procedure's version. **Its Covered Model status and the vendor's retention page for it are not verified in this repository**, and are re-checked on the day of the run and at sign-off, with the result recorded in the packet (§9). Each arm 3 run starts from a person's confirmed click on Ask the assistant: the route requires the digest of the step shown, so the evaluating maintainer runs it from the page, or from a terminal that asks for the confirmation, never with a flag that skips it (#411).
 
 ## 3. Repeats and pairing
 
@@ -120,4 +121,15 @@ The cases and their answers are public (`docs/investigation-cases.md`, #133 A3),
 
 - The dimension of §8 and its numeric rule: unnamed. Owner: tushabe, before a model run if one is to count.
 - Proposed here, to be confirmed by tushabe and arindahills in review: citation support as the grounding measure (§5; the unsupported-claims figure in `src/lib/operations/evaluation/` is a free-text count and stays 0 for `/1` until the runner adds the check), the majority reading of "median" for a category, the per-case set score, running arm 2 twice, fresh operations per repeat and the evaluation's run-cap handling (§3), the no-pooling rule (§3), the numeric-rule requirement (§8), the unsupported-claims reading for `/1` (§5) and the rule on editing this file after a first run (header).
-- The model for the evaluation: chosen when the evaluation is set up, per ADR-009 decision 5.
+- The model for the evaluation: Claude Sonnet 5.5, chosen on 1 December 2026 (ADR-009 decision 5). Its Covered Model status and retention terms are not verified here and are re-checked at A3-14's sign-off.
+
+## 13. Trying one case with a key
+
+Before an evaluation, a maintainer can run one synthetic case through the production harness, the Messages API adapter and the run's limits with their own key, to see that a real call works. It is opt-in and local: nothing in CI, `npm test` or any workflow runs it, and it spends real money.
+
+```sh
+MGM_ANTHROPIC_API_KEY=<your own key> MGM_LIVE_CONFIRM=send-synthetic-case \
+  sh scripts/assistant-live/run.sh C17
+```
+
+It refuses to start, printing one closed code, when there is no key (`no_key`), the confirmation is not given exactly (`not_confirmed`), `CI` is set (`in_ci`) or the case is not one of the 24 (`unknown_case`). The case is rebuilt in the process from the investigator's synthetic fixtures (no database, no installation, no real data), so what is sent is that case's readings and nothing of any organization. It prints only closed codes and counts: the status and stop reason, model and tool calls, tokens, cost in US dollars, milliseconds, one closed outcome per provider call, and whether each rubric field of §5 was right. It never prints the key, the instructions, a tool's answer, the model's text or the proposal. It is not the evaluation: the evaluation runs the route on a disposable installation (§2), where the confirm step and its digest apply.

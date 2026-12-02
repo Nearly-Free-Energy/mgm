@@ -34,7 +34,7 @@ describe("the assistant plugin's Settings copy (one switch)", () => {
   it("says the switch is the consent, that there is no other setting, and that a person confirms each run", () => {
     expect(copy).toContain("This switch is also this organization's consent");
     expect(copy).toContain("there is no other setting");
-    expect(copy).toContain("Nothing is sent until a person confirms a run, and the confirmation names the provider and what is sent.");
+    expect(copy).toContain("Nothing is sent until a person confirms a run, and the confirmation names the provider, the model and what is sent.");
   });
 
   it("names the provider and its address, which is the one the key is sent to", () => {
