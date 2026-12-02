@@ -41,7 +41,7 @@ import { ChevronDown, Ellipsis } from "lucide-react";
 import { useEffect, useId, useState, type RefObject } from "react";
 import type { ActionRef, Href, LinkRef, ViewModel, ViewState } from "@/lib/gui/contract";
 import { kit } from "@/lib/gui/kit";
-import { drawnBespoke } from "../renderers";
+import { drawnBespoke, mayPlaceOwnControls } from "../renderers";
 import { cx } from "../ui/cx";
 import { openable } from "../ui/href";
 import { SHEET_ROW, Sheet, sameTab } from "../ui/sheet";
@@ -263,8 +263,16 @@ export function WindowBar({ main }: { main: RefObject<HTMLElement | null> }) {
         </div>
         {model && hasControls && <Controls model={model} onResult={onResult} inSheet={false} />}
       </div>
-      {/* Below 600 px: the subtitle under the bar, which the page's view leaves to it. */}
-      {model?.subtitle && !drawnBespoke(model) && <p className="gt:px-2 gt:pb-2 gt:break-words gt:text-dense gt:text-muted-foreground gt:medium:hidden">{model.subtitle}</p>}
+      {/* Below 600 px: the subtitle under the bar, which the page's view leaves to it,
+          its line held until the model brings it, as the wide row's is, except
+          for a view a bespoke renderer may draw, which places the subtitle itself. */}
+      {model ? (
+        model.subtitle && !drawnBespoke(model) && <p className="gt:px-2 gt:pb-2 gt:break-words gt:text-dense gt:text-muted-foreground gt:medium:hidden">{model.subtitle}</p>
+      ) : (
+        !mayPlaceOwnControls(view.view) && <p aria-hidden="true" data-subtitle-line="" className="gt:invisible gt:px-2 gt:pb-2 gt:text-dense gt:medium:hidden">
+          {"\u00a0"}
+        </p>
+      )}
       {tabs.length > 0 && (
         <nav aria-label="Tabs" className="gt:hidden gt:medium:block">
           <ul className="gt:flex gt:gap-1 gt:overflow-x-auto">{tabLinks(TAB)}</ul>

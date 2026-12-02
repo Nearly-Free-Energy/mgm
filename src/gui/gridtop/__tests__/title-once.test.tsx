@@ -1,7 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderModel, renderShell, type ManifestFixture, type Rendered } from "@/lib/gui/conformance";
-import type { ActionRef, InitialView, LinkRef, ViewModel, ViewState } from "@/lib/gui/contract";
+import { ModelView, renderModel, renderShell, type ManifestFixture, type Rendered } from "@/lib/gui/conformance";
+import type { ActionRef, InitialView, LinkRef, Manifest, ModelOf, ViewModel, ViewState } from "@/lib/gui/contract";
 import { kit } from "@/lib/gui/kit";
 import { GridtopGui } from "..";
 import { inWindowBar } from "../page-view";
@@ -82,6 +82,33 @@ describe("Gridtop: the page's title shows once (#238)", () => {
     expect(bar().getAttribute("aria-busy")).toBe("true");
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.className)).toEqual(["sr-only"]);
     expect(shownInPage("Billing periods")).toEqual([]);
+    // The subtitle's lines are held at both widths, so the page does not move
+    // when the model brings the subtitle. Its controls come with the model,
+    // after hydration (page-view.tsx says why).
+    const held = [...bar().querySelectorAll("p[aria-hidden=true]")].map((p) => [p.textContent, p.classList.contains("gt:medium:hidden")]);
+    expect(held).toEqual([
+      ["\u00a0", false],
+      ["\u00a0", true],
+    ]);
+  });
+
+  it("then offers the subtitle, actions and links from the bar once the page publishes its model", async () => {
+    rendered = await renderShell(GridtopGui, atPeriods(), <GridtopGui.View model={PERIODS} />);
+    expect(within(bar()).queryByRole("link", { name: "Operations" })).toBeNull();
+    rendered.unmount();
+    withModel(PERIODS);
+    rendered = await renderShell(GridtopGui, atPeriods(), <GridtopGui.View model={PERIODS} />);
+    expect(bar().getAttribute("aria-busy")).toBeNull();
+    expect(bar().querySelectorAll("p[aria-hidden=true]")).toHaveLength(0);
+    expect(within(bar()).getByRole("link", { name: "Operations" }).getAttribute("href")).toBe("/microgrids/m1/operations");
+    expect(within(bar()).getByRole("button", { name: "Actions" })).toBeTruthy();
+    expect([...bar().querySelectorAll("p")].filter((p) => p.textContent === "East · UGX")).toHaveLength(2);
+  });
+
+  it("holds no subtitle line below 600 px on the first paint of a view a bespoke renderer may draw", async () => {
+    rendered = await renderShell(GridtopGui, atPeriods("metering.site-day"), <p>The day</p>);
+    const held = [...bar().querySelectorAll("p[aria-hidden=true]")].map((p) => p.classList.contains("gt:medium:hidden"));
+    expect(held).toEqual([false]);
   });
 
   it("shows the subtitle under the compact bar below 600 px", async () => {
@@ -115,5 +142,71 @@ describe("Gridtop: the page's title shows once (#238)", () => {
     expect(inWindowBar({ view: "org.today", model: null }, PERIODS)).toBe(false);
     const review = { view: "billing.period-review", ext: { schema: "billing.period-review@1", data: {} } } as Pick<ViewModel, "view" | "ext">;
     expect(inWindowBar({ view: "billing.period-review", model: null }, review)).toBe(false);
+  });
+});
+
+// The send queue's renderer hands a model it cannot read to the kit's view,
+// which leaves the header to the bar on the queue's own page, as GridtopView does.
+const QUEUE: ModelOf<"collection"> = {
+  type: "view",
+  view: "billing.send-queue",
+  kind: "collection",
+  title: "October 2026 payment links",
+  subtitle: "East · UGX",
+  org: "o1",
+  trail: [],
+  body: { columns: [{ key: "name", label: "Tenant", type: "text", priority: 1 }], rows: [], empty: { title: "No bills to send", text: "Nothing yet." } },
+  actions: [],
+  links: [{ id: "billing.period", label: "Back to period", href: "/microgrids/m1/billing/p1" }],
+  attached: [],
+  ext: { schema: "billing.send-queue@1", data: { unreadable: true } },
+};
+
+describe("Gridtop: the title shows once on views drawn by a renderer's fallback and on tenant pages (#238)", () => {
+  it("draws the send queue's fallback with one h1 and the header in the bar on its own page", async () => {
+    withModel(QUEUE);
+    const at = placesFixture({
+      pathname: "/microgrids/m1/billing/p1/send",
+      initial: { view: "billing.send-queue", title: QUEUE.title, trail: EAST_TRAIL, tabs: [], scope: { organization: ORG, community: KASANA, microgrid: EAST } },
+    });
+    rendered = await renderShell(GridtopGui, at, <ModelView gui={GridtopGui} model={QUEUE} />);
+    await waitFor(() => expect(page()).toBeTruthy());
+    await waitFor(() => expect(within(page()).getByText("No bills to send")).toBeTruthy());
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => [h.textContent, h.className])).toEqual([[QUEUE.title, "sr-only"]]);
+    expect(shownInPage(QUEUE.title)).toEqual([]);
+    expect(shownInPage("East · UGX")).toEqual([]);
+    expect(screen.getAllByRole("link", { name: "Back to period" })).toHaveLength(1);
+    expect(within(bar()).getByRole("link", { name: "Back to period" })).toBeTruthy();
+  });
+
+  it("shows a tenant's home title once, in the bar, with one h1", async () => {
+    const HOME: ModelOf<"record"> = {
+      type: "view",
+      view: "tenant.home",
+      kind: "record",
+      title: "My home",
+      subtitle: "Grace Namata",
+      org: null,
+      trail: [],
+      body: { sections: [{ title: "This month", fields: [{ key: "used", label: "Used so far", value: { t: "text", text: "12 kWh" } }] }] },
+      actions: [],
+      links: [],
+      attached: [],
+    };
+    withModel(HOME);
+    const unit = { kind: "organization" as const, id: "u1", label: "Grace Namata", href: "/my" as const };
+    const nav: Manifest["org"]["nav"] = [{ id: "tenant.home", title: "My home", icon: "tenants", group: "operate", order: 80, href: "/my", needs: [] }];
+    const at = placesFixture({
+      pathname: "/my",
+      nav,
+      places: [{ kind: "tenant", id: "u1", label: "Grace Namata", href: "/my" }],
+      orgs: [],
+      initial: { view: "tenant.home", title: "My home", trail: [{ label: "Grace Namata", href: "/my" }], tabs: [], scope: { organization: unit } },
+    });
+    rendered = await renderShell(GridtopGui, at, <ModelView gui={GridtopGui} model={HOME} />);
+    await waitFor(() => expect(within(page()).getByText("12 kWh")).toBeTruthy());
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => [h.textContent, h.className])).toEqual([["My home", "sr-only"]]);
+    expect(shownInPage("My home")).toEqual([]);
+    expect(bar().textContent).toContain("My home");
   });
 });

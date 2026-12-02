@@ -116,7 +116,19 @@ function Footer({ model, kit }: { model: ViewModel; kit: GuiKit }) {
 
 export default function SavingsView({ model, kit }: Props) {
   const headingId = useId();
-  const page = kit.useView().model;
+  const view = kit.useView();
+  const page = view.model;
+  // On its own page (/microgrids/[id]/operations/savings) the window bar
+  // shows the title, so the page's h1 is for screen readers only and no
+  // heading repeats it (#238). Named by the view the layout resolved too, so
+  // the first paint agrees with the bar (inWindowBar in ../../page-view.tsx,
+  // not imported, so this chunk shares no module with the shell).
+  const own = view.view === model.view || page?.view === model.view;
+  const pageHeading = own && (
+    <h1 id={headingId} className="gt:sr-only">
+      {model.title}
+    </h1>
+  );
   const ext = model.ext?.data as SavingsExt | undefined;
   // Under the day, nothing of its own: the day above explains. On its own
   // page there is no day above, so say where the reason is: the Operations
@@ -125,8 +137,9 @@ export default function SavingsView({ model, kit }: Props) {
   if (!ext || ext.state === "unavailable") {
     return (
       <>
+        {pageHeading}
         <Notice model={model} />
-        {page?.view === model.view && (
+        {own && (
           <p className="gt:max-w-prose gt:text-body gt:text-muted-foreground">
             The savings cannot be worked out for this microgrid right now. The Operations day says why.
           </p>
@@ -137,9 +150,10 @@ export default function SavingsView({ model, kit }: Props) {
   }
   if (ext.state === "setup") {
     // On the page's own view the window bar already offers the link.
-    const link = page?.view === model.view ? undefined : model.links.find((l) => l.id === SETUP_LINK);
+    const link = own ? undefined : model.links.find((l) => l.id === SETUP_LINK);
     return (
       <section className="gt:flex gt:flex-col gt:items-start gt:gap-2 gt:rounded-lg gt:border gt:border-dashed gt:border-border gt:bg-card gt:p-6">
+        {pageHeading}
         <Notice model={model} />
         <p className="gt:text-caption gt:font-medium gt:uppercase gt:text-muted-foreground">Savings</p>
         <h2 className="gt:text-title gt:font-semibold gt:text-foreground">{ext.title}</h2>
@@ -160,9 +174,11 @@ export default function SavingsView({ model, kit }: Props) {
   return (
     <section aria-labelledby={headingId} className="gt:rounded-lg gt:border gt:border-border gt:bg-card gt:p-4 gt:medium:p-6">
       <Notice model={model} />
-      <h2 id={headingId} className="gt:text-body gt:font-semibold gt:text-foreground">
-        {model.title}
-      </h2>
+      {pageHeading || (
+        <h2 id={headingId} className="gt:text-body gt:font-semibold gt:text-foreground">
+          {model.title}
+        </h2>
+      )}
       <div className="gt:relative gt:mt-3 gt:overflow-x-auto">
         <table className="gt:w-full gt:text-left gt:text-dense">
           <thead>
