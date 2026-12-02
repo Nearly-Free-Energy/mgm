@@ -31,7 +31,7 @@ export type HierarchyKind = "Organization" | "Community" | "Microgrid" | "Edge" 
 export type HierarchyLevel = {
   /**
    * The kind of record the level names, shown above its label. Left out for
-   * a list (a microgrid's Edges & Devices or Tenants), whose label already
+   * a list (a microgrid's Edges & devices or Tenants), whose label already
    * says what it holds (#238).
    */
   kind?: HierarchyKind;

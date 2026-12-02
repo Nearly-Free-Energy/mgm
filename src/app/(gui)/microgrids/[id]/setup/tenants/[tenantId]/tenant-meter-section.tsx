@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { StatusChip } from "@/components/ui/status-chip";
+import { CALENDAR_DAY_OPTS, LocalDate, formatLocalDate } from "@/components/format/local-date";
+import { useLocale } from "@/components/format/locale-context";
 import { OpeningRegisterDialog } from "./opening-register-dialog";
 
 export type AssignmentEntryView = {
@@ -39,6 +41,8 @@ export function TenantMeterSection({
   timezone: string;
 }) {
   const [dialogOpen, setDialogOpen] = React.useState(false);
+  const { locale } = useLocale();
+  const day = (d: string) => formatLocalDate(d, locale, CALENDAR_DAY_OPTS);
   const current = entries.find((e) => e.current) ?? null;
 
   return (
@@ -79,10 +83,14 @@ export function TenantMeterSection({
                     {entry.deviceName}
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
-                    {entry.effectiveFrom}
+                    <LocalDate value={entry.effectiveFrom} opts={CALENDAR_DAY_OPTS} />
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
-                    {entry.effectiveTo ?? "—"}
+                    {entry.effectiveTo ? (
+                      <LocalDate value={entry.effectiveTo} opts={CALENDAR_DAY_OPTS} />
+                    ) : (
+                      "—"
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     {entry.current ? (
@@ -107,8 +115,8 @@ export function TenantMeterSection({
             {gaps.map((gap) => (
               <li key={`${gap.from}-${gap.to ?? "open"}`}>
                 {gap.to
-                  ? `No meter assigned from ${gap.from} to ${gap.to}.`
-                  : `Replacement boundary missing after ${gap.from} — verify which meter served the tenant.`}
+                  ? `No meter assigned from ${day(gap.from)} to ${day(gap.to)}.`
+                  : `Replacement boundary missing after ${day(gap.from)} — verify which meter served the tenant.`}
               </li>
             ))}
           </ul>

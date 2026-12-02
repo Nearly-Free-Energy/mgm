@@ -112,7 +112,7 @@ export default async function EdgeDetailPage({
       .returns<HhRow[]>(),
   ]);
 
-  // The shell's context path ends at Edges & Devices; this names the edge after it (#238).
+  // The shell's context path ends at Edges & devices; this names the edge after it (#238).
   const trail = <PageTrail crumbs={[{ label: edge.name, href: `/microgrids/${id}/setup/edges/${edgeId}` }]} />;
 
   if (devicesError) {

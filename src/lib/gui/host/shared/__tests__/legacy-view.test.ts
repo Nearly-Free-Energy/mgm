@@ -223,7 +223,7 @@ describe("legacyView trails", () => {
     expect(crumbs(`/communities/${COMMUNITY}/invoice`)).toEqual(["Org One", "Kasana", "Invoice branding"]);
     expect(crumbs(`/organizations/${ORG}/payments`)).toEqual(["Org One", "Payment accounts"]);
     expect(legacyView(`/organizations/${ORG}`, MANIFEST)!.title).toBe("Organizations");
-    expect(crumbs(`/microgrids/${ORPHAN}/setup/rates`)).toEqual(["Org One", "Loose", "Rate Schedule"]);
+    expect(crumbs(`/microgrids/${ORPHAN}/setup/rates`)).toEqual(["Org One", "Loose", "Rate schedule"]);
   });
 
   it("names no app when the caller's nav has no entry for the page", () => {
@@ -237,7 +237,7 @@ describe("legacyView trails", () => {
     const places = MANIFEST.org.places.map((p) => (p.kind === "community" ? { kind: p.kind, id: p.id, label: p.label } : p));
     const view = legacyView(`/microgrids/${MICROGRID}/setup/rates`, { org: { ...MANIFEST.org, places } })!;
     expect(view.scope.community?.label).toBe("Kasana");
-    expect(view.trail.map((c) => c.label)).toEqual(["Org One", "Kasana East", "Rate Schedule"]);
+    expect(view.trail.map((c) => c.label)).toEqual(["Org One", "Kasana East", "Rate schedule"]);
   });
 
   it("titles a page with no current app by its last crumb", () => {

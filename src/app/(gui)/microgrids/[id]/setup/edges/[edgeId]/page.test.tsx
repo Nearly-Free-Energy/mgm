@@ -144,7 +144,7 @@ describe("EdgeDetailPage", () => {
     expect(html.split("Metering Pi")).toHaveLength(2);
     expect(html).toMatch(/<h3[^>]*>Metering Pi<\/h3>/);
     expect(html).toContain("← Back to edges");
-    // The shell's context path names it after Edges & Devices instead.
+    // The shell's context path names it after Edges & devices instead.
     expect(pageTrail).toHaveBeenCalledWith({ crumbs: [{ label: "Metering Pi", href: "/microgrids/mg-1/setup/edges/edge-1" }] });
   });
 

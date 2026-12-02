@@ -173,7 +173,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           parentCommunityId={communityId}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -182,7 +182,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           parentCommunityId={accessibleCommunities[0].id}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -191,7 +191,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           availableCommunities={accessibleCommunities}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -200,7 +200,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           parentCommunityId={accessibleCommunities[0].id}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -209,7 +209,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           availableCommunities={accessibleCommunities}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }

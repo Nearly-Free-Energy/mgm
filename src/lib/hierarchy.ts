@@ -306,7 +306,7 @@ async function fetchTenantLevel(
  *   - 'microgrids'        → [Organization, Community (if communityId)] active
  *   - 'microgrid'         → [Organization, Community, Microgrid] active
  *   - 'edge'              → [Organization, Community, Microgrid, Edge] active
- *   - 'edges-listing'     → [Organization, Community, Microgrid, Edges & Devices(synthetic, no kind)] active
+ *   - 'edges-listing'     → [Organization, Community, Microgrid, Edges & devices(synthetic, no kind)] active
  *   - 'tenant'         → [Organization, Community, Microgrid, Tenant] active
  *   - 'tenants-listing'→ [Organization, Community, Microgrid, Tenants(synthetic, no kind)] active
  *
@@ -449,7 +449,7 @@ export async function getHierarchyLevels(
 
       // A list, not an edge: no kind above it, and the sidebar entry's name (metering.devices).
       const edgesListingLevel: HierarchyLevel = {
-        label: "Edges & Devices",
+        label: "Edges & devices",
         count: edgeCount,
         href: `/microgrids/${scope.microgridId}/setup/edges`,
         active: true,

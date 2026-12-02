@@ -36,7 +36,7 @@ describe("InvoiceShell — three-state snapshots", () => {
     expect(container.textContent).toContain("Invoice prefix not set");
     // Sections.
     expect(container.textContent).toContain("Identity");
-    expect(container.textContent).toContain("Seller Details");
+    expect(container.textContent).toContain("Seller details");
     expect(container.textContent).toContain("Branding");
     expect(container.textContent).toContain("Payment");
     expect(container.textContent).toContain("Tax");

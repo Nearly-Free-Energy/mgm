@@ -422,8 +422,8 @@ export function InvoiceShell({
         </Field>
       </Section>
 
-      {/* Section: Seller Details */}
-      <Section title="Seller Details">
+      {/* Section: Seller details */}
+      <Section title="Seller details">
         <Field
           id="legal-name"
           label="Legal name"

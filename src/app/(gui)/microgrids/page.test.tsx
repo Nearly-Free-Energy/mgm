@@ -202,7 +202,7 @@ describe("MicrogridsPage", () => {
     expect(html).toContain("Billed in UGX");
   });
 
-  it("renders Add Microgrid button in single-community URL context (locked mode)", async () => {
+  it("renders Add microgrid button in single-community URL context (locked mode)", async () => {
     tables.microgrids = [MG_1];
     tables.communities = [COMMUNITY_ROWS[0]];
 
@@ -211,17 +211,17 @@ describe("MicrogridsPage", () => {
     });
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
-    expect(html).toContain("+ Add Microgrid");
+    expect(html).toContain("+ Add microgrid");
   });
 
-  it("renders Add Microgrid button in multi-community scope (picker mode, #132)", async () => {
+  it("renders Add microgrid button in multi-community scope (picker mode, #132)", async () => {
     tables.microgrids = [MG_1];
     tables.communities = COMMUNITY_ROWS;
 
     const jsx = await MicrogridsPage({ searchParams: Promise.resolve({}) });
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
-    expect(html).toContain("+ Add Microgrid");
+    expect(html).toContain("+ Add microgrid");
   });
 
   it("renders empty-state CTA when communities are accessible (#132)", async () => {
@@ -232,7 +232,7 @@ describe("MicrogridsPage", () => {
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
     expect(html).toContain("No microgrids");
-    expect(html).toContain("+ Add the first Microgrid");
+    expect(html).toContain("+ Add the first microgrid");
   });
 
   it("renders fallback message when no communities accessible", async () => {
@@ -302,6 +302,6 @@ describe("MicrogridsPage", () => {
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
     // Add button renders (locked mode for single community in org).
-    expect(html).toContain("+ Add Microgrid");
+    expect(html).toContain("+ Add microgrid");
   });
 });

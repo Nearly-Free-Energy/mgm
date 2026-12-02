@@ -282,9 +282,11 @@ describe("TenantDetailPage", () => {
     // Primary row has bg-warning-muted highlight on the row
     expect(html).toContain("bg-warning-muted");
 
-    // Billing history
-    expect(html).toContain("2026-03-01");
-    expect(html).toContain("2026-03-31");
+    // Billing history: calendar days through <LocalDate>, as the billing
+    // pages show a period (#238), never the raw ISO dates.
+    expect(html).toContain("Mar 1, 2026");
+    expect(html).toContain("Mar 31, 2026");
+    expect(html).not.toContain("2026-03-01");
     expect(html).toContain("45.3");
     expect(html).toContain("12,500");
   });
@@ -481,9 +483,10 @@ describe("TenantDetailPage", () => {
 
     expect(html).toContain("Meter assignment history");
     expect(html).toContain("Chint Meter 01");
-    expect(html).toContain("2026-01-01");
+    expect(html).toContain("Jan 1, 2026");
+    expect(html).not.toContain("2026-01-01");
     expect(html).toContain("Assignment gaps need attention");
-    expect(html).toContain("2026-03-01");
+    expect(html).toContain("No meter assigned from Mar 1, 2026 to Apr 1, 2026.");
     expect(html).toContain("Record opening register");
   });
 

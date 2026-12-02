@@ -162,7 +162,7 @@ describe("CommunitiesPage", () => {
     expect(html).toContain("1 microgrid");
   });
 
-  it("renders Add Community button in single-org context (locked mode)", async () => {
+  it("renders Add community button in single-org context (locked mode)", async () => {
     communitiesData = [COMMUNITY_WITH_DATA];
     orgsData = [{ id: "org-1", name: "EnergyIoT Uganda" }];
 
@@ -170,10 +170,10 @@ describe("CommunitiesPage", () => {
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
     // AddEntityButton renders a <button> with the default label.
-    expect(html).toContain("+ Add Community");
+    expect(html).toContain("+ Add community");
   });
 
-  it("renders Add Community button in multi-org context (picker mode, #132)", async () => {
+  it("renders Add community button in multi-org context (picker mode, #132)", async () => {
     communitiesData = [COMMUNITY_WITH_DATA, COMMUNITY_NO_LOCATION];
     orgsData = [
       { id: "org-1", name: "EnergyIoT Uganda" },
@@ -184,7 +184,7 @@ describe("CommunitiesPage", () => {
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
     // Add button must render even when multiple orgs are accessible.
-    expect(html).toContain("+ Add Community");
+    expect(html).toContain("+ Add community");
   });
 
   it("renders empty state when query returns zero rows", async () => {
@@ -241,7 +241,7 @@ describe("CommunitiesPage", () => {
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
     // The Add button must still render (locked mode is functional).
-    expect(html).toContain("+ Add Community");
+    expect(html).toContain("+ Add community");
     // Should NOT render picker (no "availableOrgs" path is taken).
     // We can't directly inspect props in SSR output, but the button renders.
   });

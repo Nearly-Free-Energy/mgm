@@ -403,14 +403,14 @@ describe("getHierarchyLevels — listing scopes", () => {
   });
 
   // A list names no kind above its label (#238: "EDGE · Edges" read as one edge).
-  it("edges-listing scope → 4-level [Org, Community, Microgrid, Edges & Devices] with no kind, active", async () => {
+  it("edges-listing scope → 4-level [Org, Community, Microgrid, Edges & devices] with no kind, active", async () => {
     const levels = await getHierarchyLevels(supabase, {
       kind: "edges-listing",
       microgridId: "mg-1",
     });
     expect(levels).toHaveLength(4);
     expect(levels[3].kind).toBeUndefined();
-    expect(levels[3].label).toBe("Edges & Devices");
+    expect(levels[3].label).toBe("Edges & devices");
     expect(levels[3].active).toBe(true);
     expect(levels[3].count).toBe(1); // 1 edge in fixture
     expect(levels[3].href).toBe("/microgrids/mg-1/setup/edges");
@@ -445,7 +445,7 @@ describe("getHierarchyLevels — listing scopes", () => {
       microgridId: "mg-1",
     });
     expect(levels[3].count).toBe(0);
-    expect(levels[3].label).toBe("Edges & Devices");
+    expect(levels[3].label).toBe("Edges & devices");
     expect(levels[3].active).toBe(true);
   });
 });

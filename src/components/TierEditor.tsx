@@ -256,12 +256,12 @@ export function TierEditor({
         />
 
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-foreground">Rate Schedule</h2>
+          <h2 className="text-lg font-semibold text-foreground">Rate schedule</h2>
           <button
             onClick={addTier}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90"
           >
-            Add Tier
+            Add tier
           </button>
         </div>
 
@@ -409,7 +409,7 @@ export function TierEditor({
         <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-sm font-medium text-foreground">
-              Service Charge ({currency})
+              Service charge ({currency})
             </label>
             <Input
               type="number"
@@ -422,7 +422,7 @@ export function TierEditor({
           </div>
           <div>
             <label className="block text-sm font-medium text-foreground">
-              Tax Rate (%)
+              Tax rate (%)
             </label>
             <Input
               type="number"
@@ -497,7 +497,7 @@ export function TierEditor({
           disabled={saving}
           className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {saving ? "Saving..." : "Save Rate Schedule"}
+          {saving ? "Saving..." : "Save rate schedule"}
         </button>
       </div>
     </div>

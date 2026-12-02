@@ -33,10 +33,10 @@ import type { OpenemsBackendHealth } from "@/lib/metering/backend-health";
 type SubTab = { label: string; segment: string };
 
 const TABS: SubTab[] = [
-  { label: "Edges & Devices",  segment: "edges" },
+  { label: "Edges & devices",  segment: "edges" },
   { label: "Tenants",       segment: "tenants" },
   { label: "OpenEMS Backend",  segment: "openems-backend" },
-  { label: "Rate Schedule",    segment: "rates" },
+  { label: "Rate schedule",    segment: "rates" },
 ];
 
 export type OpenemsBackendChipData = {

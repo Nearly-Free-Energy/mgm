@@ -2,6 +2,7 @@
 
 import { Currency } from "@/components/format/currency";
 import { Kwh } from "@/components/format/kwh";
+import { CALENDAR_DAY_OPTS, LocalDate } from "@/components/format/local-date";
 
 export type BillingLineItemRow = {
   usage_kwh: number | null;
@@ -43,9 +44,15 @@ export function TenantBillingTable({ items }: { items: BillingLineItemRow[] }) {
               <tr key={bp?.id ?? idx} className="border-t border-border">
                 <td className="px-4 py-3 text-foreground">
                   {bp ? (
-                    <span>
-                      {bp.start_date} — {bp.end_date}
-                    </span>
+                    bp.start_date === bp.end_date ? (
+                      <LocalDate value={bp.start_date} opts={CALENDAR_DAY_OPTS} />
+                    ) : (
+                      <span>
+                        <LocalDate value={bp.start_date} opts={CALENDAR_DAY_OPTS} />
+                        {" – "}
+                        <LocalDate value={bp.end_date} opts={CALENDAR_DAY_OPTS} />
+                      </span>
+                    )
                   ) : (
                     "—"
                   )}

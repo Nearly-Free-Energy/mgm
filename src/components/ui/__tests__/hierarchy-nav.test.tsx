@@ -230,14 +230,14 @@ describe("HierarchyNav — siblings branch (count > 1)", () => {
 // ── A list level (#238) ─────────────────────────────────────────────────────
 
 describe("HierarchyNav — a list level with no kind", () => {
-  const listLevel: HierarchyLevel = { label: "Edges & Devices", count: 3, href: "/microgrids/mg-1/setup/edges", active: true };
+  const listLevel: HierarchyLevel = { label: "Edges & devices", count: 3, href: "/microgrids/mg-1/setup/edges", active: true };
 
   it("shows the label without a kind caption above it", () => {
     render(<HierarchyNav levels={[orgLevel, listLevel]} />);
-    const link = screen.getByRole("link", { name: /Edges & Devices/ });
+    const link = screen.getByRole("link", { name: /Edges & devices/ });
     expect(link.getAttribute("aria-current")).toBe("page");
     expect(link.querySelector(".uppercase")).toBeNull();
-    expect(link.textContent).toBe("Edges & Devices3");
+    expect(link.textContent).toBe("Edges & devices3");
   });
 
   it("still counts its siblings without a kind", () => {
