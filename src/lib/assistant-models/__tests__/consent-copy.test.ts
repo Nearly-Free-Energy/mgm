@@ -42,12 +42,13 @@ describe("the assistant plugin's Settings copy (one switch)", () => {
     expect(copy).toContain(`${ASSIST_PROVIDER_NAME} (${ANTHROPIC_HOST})`);
   });
 
-  it("lists what leaves: readings, calculated values, types, dates, the zone, ids, and the names ADR-007 decision 6 admits", () => {
+  it("lists what leaves, as ADR-009 decision 5 does: instructions, tools and conversation, readings (tenant meters by device id), calculated values, codes, types, dates, the zone, ids, and the names ADR-007 decision 6 admits", () => {
     for (const text of [
-      "MGM's fixed instructions",
-      "the investigation's readings and values calculated from them",
+      "MGM's fixed instructions and tool definitions, the conversation so far",
+      "the investigation's readings (including each tenant meter's counter readings, by device id) and values calculated from them",
+      "closed codes and citations",
       "device types, dates, the time zone",
-      "the ids of this organization, community, microgrid, edges and devices and OpenEMS edge and component ids",
+      "the ids of this organization, community, microgrid, edges and devices, the ids of the investigation and its evidence records, and OpenEMS edge and component ids",
       "may include the names of this organization, community, microgrid and edges",
       "Devices go by id only.",
     ]) {
@@ -69,7 +70,15 @@ describe("the assistant plugin's Settings copy (one switch)", () => {
 
   it("agrees with the confirmation step on what leaves and what never does", () => {
     // The step says it in its own sentence; the facts both name must not drift apart.
-    for (const word of ["names of the organization, community, microgrid and edges", "Devices go by id only"]) {
+    for (const word of [
+      "names of the organization, community, microgrid and edges",
+      "Devices go by id only",
+      "tool definitions",
+      "the conversation so far",
+      "each tenant meter's counter readings",
+      "closed codes and citations",
+      "the ids of the investigation and its evidence records",
+    ]) {
       expect(ASSIST_SENDS).toContain(word);
     }
     for (const word of ["Device names", "tenant names", "billing or payment data", "the EMS address or user name", "staff ids", "anything a person typed"]) {

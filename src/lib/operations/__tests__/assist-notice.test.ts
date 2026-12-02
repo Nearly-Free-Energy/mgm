@@ -85,9 +85,22 @@ describe("the step once the harness reaches the provider", () => {
     expect(step.warnings.join(" ")).toContain("never what was sent or answered");
   });
 
-  it("holds no tenant, device name, payment or credential word as something sent", () => {
-    expect(ASSIST_SENDS).not.toMatch(/tenant|payment|billing|password|credential|device names/i);
+  it("holds no tenant name or id, device name, payment or credential word as something sent", () => {
+    // A tenant meter's counter readings, by device id, are sent on purpose (A3-5, A3-8); a tenant is not.
+    expect(ASSIST_SENDS).not.toMatch(/tenant (names?|ids?|contact)|payment|billing|password|credential|device names/i);
     expect(ASSIST_SENDS).toContain("Devices go by id only.");
+  });
+
+  it("names what ADR-009 decision 5 lists beyond the readings: tenant meters' readings by device id, record ids, codes and citations, tool definitions and the conversation", () => {
+    for (const text of [
+      "tool definitions",
+      "the conversation so far",
+      "each tenant meter's counter readings by device id",
+      "closed codes and citations",
+      "the ids of the investigation and its evidence records",
+    ]) {
+      expect(ASSIST_SENDS, text).toContain(text);
+    }
   });
 
   it("asks for nothing to tick or type: the confirm click is the consent", () => {

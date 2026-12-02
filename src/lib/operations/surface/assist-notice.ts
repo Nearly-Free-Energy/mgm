@@ -46,7 +46,7 @@ export const ASSIST_PROVIDER_NAME = "Anthropic";
 
 /** What a run sends to the provider (ADR-009 decision 5, "What leaves, per model call"). */
 export const ASSIST_SENDS =
-  "MGM's fixed instructions; the investigation's readings and values calculated from them; device types, dates and the time zone; the ids of the organization, community, microgrid, edges and devices, and OpenEMS edge and component ids; and the names of the organization, community, microgrid and edges where the investigation's page carries them. Devices go by id only.";
+  "MGM's fixed instructions and tool definitions; the conversation so far; the investigation's readings, including each tenant meter's counter readings by device id, and values calculated from them; closed codes and citations; device types, dates and the time zone; the ids of the organization, community, microgrid, edges and devices, the ids of the investigation and its evidence records, and OpenEMS edge and component ids; and the names of the organization, community, microgrid and edges where the investigation's page carries them. Devices go by id only.";
 /** What never leaves (ADR-009 decision 5, "What never leaves"). */
 export const ASSIST_NEVER_SENDS =
   "Device names, tenant names, ids or contact details, billing or payment data, the EMS address or user name, staff ids, anything a person typed, and any credential.";

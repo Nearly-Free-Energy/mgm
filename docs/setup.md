@@ -820,11 +820,14 @@ investigation's data to the model provider (ADR-009 decision 5, chosen on 1
 December 2026). There is no second setting of the harness's own. The plugin
 is off for every organization until its manager turns it on, and its
 Settings description says what leaves and to whom: a run sends Anthropic, at
-`api.anthropic.com`, MGM's fixed instructions, the investigation's readings
-and values calculated from them, device types, dates, the time zone, the ids
-of the organization, community, microgrid, edges and devices and OpenEMS edge
-and component ids, and may include the names of the organization, community,
-microgrid and edges (devices go by id only). It never sends device names,
+`api.anthropic.com`, MGM's fixed instructions and tool definitions, the
+conversation so far, the investigation's readings (including each tenant
+meter's counter readings, by device id) and values calculated from them,
+closed codes and citations, device types, dates, the time zone, the ids of
+the organization, community, microgrid, edges and devices, the ids of the
+investigation and its evidence records, and OpenEMS edge and component ids,
+and may include the names of the organization, community, microgrid and
+edges (devices go by id only). It never sends device names,
 tenant names, ids or contact details, billing or payment data, the EMS
 address or user name, staff ids, free text typed by a person or any
 credential. Anthropic also sees the installation's address, the time and size

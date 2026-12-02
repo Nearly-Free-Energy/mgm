@@ -300,14 +300,15 @@ never left with a stopped run and no way to finish the investigation.
    - **Whose data.** Sending an organization's data to the provider is that
      organization's choice (ADR-007 decision 5), made by turning on the
      assistant plugin, which is off by default. **That plugin was bundled for a
-     different purpose, and its description does not yet say this:** it lets
-     "the person's own assistant" read through MGM's assistant bridge, with
-     what it reads going "to that assistant's model provider"
-     (`src/lib/plugins/bundled.ts`), and its migration
+     different purpose.** Its description said only that it lets "the person's
+     own assistant" read through MGM's assistant bridge, with what it reads
+     going "to that assistant's model provider", and its migration
      (`20261129100000_assistant_plugin.sql`) is on `main`, so an organization
      may already have it on for the bridge. So a switch that was an organization's
      consent to its own assistant's provider must not become consent to MGM's
-     own call of the installation's key by being reinterpreted.
+     own call of the installation's key by being reinterpreted. The description
+     now says this (the Settings copy, below), and the confirm step is what
+     keeps the old switch from being reinterpreted.
    - **Chosen by tushabe on 1 December 2026: one switch.** The assistant
      plugin's own on/off is the organization's consent to the harness sending
      investigation data to the provider. There is no separate harness consent
@@ -317,9 +318,12 @@ never left with a stopped run and no way to finish the investigation.
      part built with A3-11:
      - **The Settings copy.** The plugin's description in Settings, then
        Plugins, states what leaves and to whom, in this decision's words: the
-       provider, Anthropic at `api.anthropic.com`; what a run sends, including
-       the names of the organization, community, microgrid and edges that
-       ADR-007 decision 6 admits, and devices by id only; what never leaves;
+       provider, Anthropic at `api.anthropic.com`; what a run sends, every
+       item of "What leaves, per model call" below (including each tenant
+       meter's counter readings by device id, the ids of the operation and its
+       evidence records, and closed codes and citations), and the names of the
+       organization, community, microgrid and edges that ADR-007 decision 6
+       admits, with devices by id only; what never leaves;
        what the provider also sees; the provider's own terms for retention,
        with the claim about flagged content kept longer marked unverified; and
        that it is the one switch. A test pins it
@@ -358,9 +362,18 @@ never left with a stopped run and no way to finish the investigation.
      and component ids, closed codes and citations) and the `/1` document the
      calculation tool derives from that. The view's content is bound by the
      closed string allowlist of `docs/investigation-evidence.md` §4, which
-     holds no names. ADR-007 decision 6 would admit the names of the
-     organization, community, microgrid and edges; if the view as A3-4 builds
-     it carries one (in a title, say), the Settings copy and this list name it.
+     holds no names, and the harness's projection
+     (`src/lib/operations/assisted-projection.ts`) passes on only the stored
+     snapshots' rows, so no name reaches a model today. ADR-007 decision 6
+     admits the names of the organization, community, microgrid and edges, and
+     the Settings copy and the confirm step say "may include" them: they are
+     deliberately wider than the projection, so that a view or projection that
+     came to carry one would already be disclosed. The readings include each
+     tenant meter's counter readings by device id (the stored `meter_readings`
+     item), which A3-5 and A3-8 send on purpose; the copy says so. If the
+     projection carries another kind of value, change this list, the copy and
+     the confirm step with it; if the copy is narrowed to the projection,
+     remove the names from all three together.
      The provider also sees the installation's address, the time and size of
      each call, and the model requested.
    - **What never leaves:** tenant names, ids or contact details; device
