@@ -33,11 +33,22 @@ export type Evaluation = { commit: string; seed: string; agentRepeats: number; c
 
 const MANIFEST = "evaluation.json";
 
+/** A file's text, or null when there is no such file: read once, with no separate check that it exists to race with. */
+function readIfPresent(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 /** Opens `dir`, creating it for `evaluation` if it is new, or refusing if it holds another evaluation. */
 export function openStore(dir: string, evaluation: Evaluation): FileStore {
   const manifest = path.join(dir, MANIFEST);
-  if (existsSync(manifest)) {
-    const held = JSON.parse(readFileSync(manifest, "utf8")) as Evaluation;
+  const text = readIfPresent(manifest);
+  if (text !== null) {
+    const held = JSON.parse(text) as Evaluation;
     for (const field of ["commit", "seed", "agentRepeats"] as const) {
       if (held[field] !== evaluation[field]) {
         throw new Error(`${dir} holds an evaluation with another ${field} (${String(held[field])}); use a new --out for this one`);
@@ -46,18 +57,25 @@ export function openStore(dir: string, evaluation: Evaluation): FileStore {
     const cases = [...new Set([...held.cases, ...evaluation.cases])];
     writeFileSync(manifest, `${JSON.stringify({ ...held, cases: CASE_KEYS.filter((k) => cases.includes(k)) }, null, 2)}\n`);
   } else {
-    if (existsSync(dir) && readdirSync(dir).length > 0) throw new Error(`${dir} is not empty and holds no evaluation; use a new --out`);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(manifest, `${JSON.stringify(evaluation, null, 2)}\n`);
+    if (readdirSync(dir).length > 0) throw new Error(`${dir} is not empty and holds no evaluation; use a new --out`);
+    // `wx` creates the manifest only if no other invocation did in the meantime.
+    writeFileSync(manifest, `${JSON.stringify(evaluation, null, 2)}\n`, { flag: "wx" });
   }
   return new FileStore(dir);
 }
 
-/** Reads `dir`'s evaluation without changing it. */
+/** `dir`'s evaluation, or null when it holds none, without changing it. */
+export function findEvaluation(dir: string): Evaluation | null {
+  const text = readIfPresent(path.join(dir, MANIFEST));
+  return text === null ? null : (JSON.parse(text) as Evaluation);
+}
+
+/** Reads `dir`'s evaluation without changing it, refusing a directory that holds none. */
 export function readEvaluation(dir: string): Evaluation {
-  const manifest = path.join(dir, MANIFEST);
-  if (!existsSync(manifest)) throw new Error(`${dir} holds no evaluation (no ${MANIFEST})`);
-  return JSON.parse(readFileSync(manifest, "utf8")) as Evaluation;
+  const evaluation = findEvaluation(dir);
+  if (!evaluation) throw new Error(`${dir} holds no evaluation (no ${MANIFEST})`);
+  return evaluation;
 }
 
 export class FileStore implements Store {
@@ -102,9 +120,9 @@ export class FileStore implements Store {
   }
 
   reference(key: CaseKey, repeat: number): SiteDayResult | null {
-    const file = this.referencePath(key, repeat);
-    if (!existsSync(file)) return null;
-    const parsed = siteDayResultSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    const text = readIfPresent(this.referencePath(key, repeat));
+    if (text === null) return null;
+    const parsed = siteDayResultSchema.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : null;
   }
 
@@ -131,9 +149,7 @@ export class FileStore implements Store {
   }
 
   events(): LogEvent[] {
-    const file = path.join(this.dir, "log.jsonl");
-    if (!existsSync(file)) return [];
-    return readFileSync(file, "utf8")
+    return (readIfPresent(path.join(this.dir, "log.jsonl")) ?? "")
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as LogEvent);

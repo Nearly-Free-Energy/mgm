@@ -19,7 +19,7 @@
  * manual arm is imported first.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -34,7 +34,7 @@ import {
 } from "../../src/lib/operations/evaluation/index.ts";
 import { runBatch } from "./batch.ts";
 import { openInstallation } from "./installation.ts";
-import { openStore, readEvaluation, type Evaluation, type FileStore } from "./store.ts";
+import { findEvaluation, openStore, readEvaluation, type Evaluation, type FileStore } from "./store.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CASES_DOC = path.join(REPO_ROOT, "docs/investigation-cases.md");
@@ -136,9 +136,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "import-manual") {
     if (!values.form) throw new Error("import-manual needs --form FILE");
-    const evaluation = existsSync(path.join(out, "evaluation.json"))
-      ? readEvaluation(out)
-      : { commit: cleanCommit(), seed: fixtureSeed(readFileSync(SEED_SOURCE, "utf8")), agentRepeats: AGENT_REPEATS, cases: [...CASE_KEYS] };
+    const evaluation = findEvaluation(out) ?? { commit: cleanCommit(), seed: fixtureSeed(readFileSync(SEED_SOURCE, "utf8")), agentRepeats: AGENT_REPEATS, cases: [...CASE_KEYS] };
     const reading = readAnswerForm(readFileSync(values.form, "utf8"), { commit: evaluation.commit, seed: evaluation.seed });
     if (reading.problems.length) {
       for (const problem of reading.problems) console.error(problem);
