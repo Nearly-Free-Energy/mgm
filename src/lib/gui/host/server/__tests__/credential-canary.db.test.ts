@@ -179,6 +179,15 @@ beforeAll(async () => {
   const svc = await serviceClient();
   canaries = await seedCanaries(svc, IDS);
   seedCanaryOperation(IDS);
+  // Ask the assistant is prepared only while the assistant plugin is on for the organization (its
+  // available() refuses before prepare otherwise), and the plugin is off without a row. The canary
+  // prepares every action, so the organization has it on: the step it then shows names the provider
+  // and what is sent, and must carry no credential. If the action stops depending on the plugin's
+  // state, drop this.
+  const assistantOn = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: IDS.orgId, plugin_name: "assistant", version: "0.1.0", enabled: true }, { onConflict: "org_id,plugin_name" });
+  if (assistantOn.error) throw new Error(`[fixture] assistant plugin: ${assistantOn.error.message}`);
   manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: IDS.orgId });
   // An invitation not yet accepted, as the invite route makes one: an
   // account whose address is not confirmed, with its role.
