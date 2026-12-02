@@ -17,6 +17,7 @@ import { siteDayResultSchema } from "../site-day-result";
 import { captureAllCases } from "../investigator/__tests__/case-evidence";
 import { investigate } from "../investigator";
 import { fitTrace, runAssistedStep, traceStoredBytes, type AssistedStepDeps } from "../assisted-step";
+import { ASSISTED_RUN_DESTINATION } from "../surface/assist-notice";
 import { REGISTERED_BUDGETS, REGISTERED_HARNESS_KINDS, REGISTERED_RUN_IDENTITY, registeredHarness } from "../assisted-wiring";
 import { operationsFailure, type OperationsCapabilityContract } from "../repository";
 import { continueAttemptKey, startInvestigation } from "../start";
@@ -744,6 +745,14 @@ describe("what the installation registers", () => {
     expect(REGISTERED_HARNESS_KINDS).toEqual(["scripted"]);
   });
 
+  it("keeps the Ask the assistant step honest about where a run goes (ADR-009 decision 5, one switch)", () => {
+    // A harness that reaches a model sends an organization's data to the provider only on a person's
+    // confirmed click, and the step names the provider only when the destination says "provider": the
+    // pull request that registers one sets it, or this fails.
+    const reachesAModel = REGISTERED_HARNESS_KINDS.some((kind) => kind !== "scripted");
+    expect(ASSISTED_RUN_DESTINATION).toBe(reachesAModel ? "provider" : "none");
+  });
+
   it("reads through the reader it is given: what that reader returns is what the proposal is made from", async () => {
     const { capability, calls } = fake();
     const reader = readsFrom(capability);
@@ -783,7 +792,13 @@ describe("what the installation registers", () => {
         return statSync(full).isDirectory() ? files(full) : /\.(?:[cm]?[jt]sx?)$/.test(entry) ? [full] : [];
       });
     const reach = /\bfetch\s*\(|XMLHttpRequest|WebSocket|node:https?\b|api\.anthropic|anthropic|openai|ANTHROPIC|API_KEY/i;
-    const offenders = roots.flatMap(files).filter((file) => reach.test(readFileSync(file, "utf8")));
+    // The one file that names the provider, as text a person reads in the confirm step (ADR-009 decision 5,
+    // code-owned): it still may not call or reach anything, which the same pattern less the vendor's name checks.
+    const NAMES_PROVIDER = path.resolve(__dirname, "../surface/assist-notice.ts");
+    const reachWithoutVendorName = /\bfetch\s*\(|XMLHttpRequest|WebSocket|node:https?\b|openai|API_KEY/i;
+    const offenders = roots
+      .flatMap(files)
+      .filter((file) => (file === NAMES_PROVIDER ? reachWithoutVendorName : reach).test(readFileSync(file, "utf8")));
     expect(offenders.map((file) => path.relative(path.resolve(__dirname, "../../.."), file))).toEqual([]);
   });
 });

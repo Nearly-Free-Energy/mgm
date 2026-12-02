@@ -50,6 +50,11 @@ import "server-only";
  * gate's generic text, since `DISABLED_MESSAGES` has no entry for the assistant
  * plugin; the two differ in words, not in effect. If an assistant entry is
  * added there, use it here too.
+ * It is an `external` action: its confirmation step names the model provider
+ * and what a run sends (./surface/assist-notice.ts, ADR-009 decision 5: the
+ * assistant plugin's switch is the one consent, and each send is a person's
+ * confirmed click), and says nothing is sent while the registered harness is
+ * the scripted double.
  * It is human only and `targeted: false`. The start action's `assist` field
  * asks for it at the start (./schemas.ts). A3-8 is not releasable as a
  * feature until A3-10: the only harness is the scripted double.
@@ -72,6 +77,7 @@ import "server-only";
 import type { ActionRequest, Contribution } from "@/lib/gui/surface";
 import { OPERATION_ENTITY_KIND, OPERATIONS_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { ASSISTANT_OFF_REASON, ASSISTANT_UNKNOWN_REASON, assistantState } from "./assistant-state";
+import { prepareAssist } from "./surface/assist-notice";
 import {
   ASSIST_INVESTIGATION_BODY_VERSION,
   AssistInvestigationBody,
@@ -183,9 +189,13 @@ export const OPERATIONS_SURFACE: Contribution = {
       targeted: false,
       startsFrom: "any",
     },
-    // One confirmation: it spends the investigation's one assistant run, and
-    // a stop leaves it running for Continue or Cancel. Writes only through
-    // the same result function as Continue, which checks form and citations.
+    // One confirmation, and an external one: it spends the investigation's one
+    // assistant run, which sends data to the model provider once a harness that
+    // reaches one is registered (A3-12), and the step names the provider and what
+    // is sent (./surface/assist-notice.ts, ADR-009 decision 5: one switch, each
+    // send a person's confirmed click). A stop leaves it running for Continue or
+    // Cancel. Writes only through the same result function as Continue, which
+    // checks form and citations.
     {
       ...ASSIST_INVESTIGATION_ACTION,
       target: OPERATION_ENTITY_KIND,
@@ -194,8 +204,9 @@ export const OPERATIONS_SURFACE: Contribution = {
       method: "POST",
       path: "/api/microgrids/[id]/investigations/[operationId]/assist",
       bind: { path: { id: "microgrid", operationId: OPERATION_ENTITY_KIND } },
-      risk: "write",
+      risk: "external",
       confirm: "confirm",
+      prepare: prepareAssist,
       humanOnly: true,
       repeat: "safe",
       targeted: false,

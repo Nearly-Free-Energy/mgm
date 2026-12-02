@@ -80,6 +80,14 @@ describe("OPERATIONS_SURFACE", () => {
       ["operations.cancel-investigation", "POST", "/api/microgrids/[id]/investigations/[operationId]/cancel", "safe", true, false],
     ]);
     expect(OPERATIONS_SURFACE.entities?.map((e) => e.kind)).toEqual([OPERATION_ENTITY_KIND]);
+    // Only Ask the assistant is external (it sends data to the model provider once a harness reaches
+    // one) and so only it is prepared; the others write inside MGM and confirm, or not, with no step of their own.
+    expect(OPERATIONS_SURFACE.actions?.map((a) => [a.id, a.risk, a.prepare !== undefined])).toEqual([
+      ["operations.start-investigation", "write", false],
+      ["operations.continue-investigation", "write", false],
+      ["operations.assist-investigation", "external", true],
+      ["operations.cancel-investigation", "write", false],
+    ]);
     // No action leaves its default while the plugin is off: all four are disabled then.
     expect(OPERATIONS_SURFACE.actions?.every((a) => a.whilePluginOff === undefined)).toBe(true);
     // No navigation entry: the microgrid's tab and the links between the views reach both.

@@ -7624,7 +7624,7 @@
               "additionalProperties": false
             },
             "inputVersion": 1,
-            "risk": "write",
+            "risk": "external",
             "confirm": "confirm",
             "humanOnly": true,
             "targeted": false,
