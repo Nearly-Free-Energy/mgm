@@ -23,7 +23,11 @@ holds `SELECT` and `DELETE` on `auth.sessions` and `SELECT` and `UPDATE` on
 administrator's End app uses all four, #273). If the project has turned
 row-level security on for `auth.sessions` or `auth.oauth_consents`, the
 functions' owner must still read them (for example by holding `BYPASSRLS`),
-or Connected apps lists nothing.
+or Connected apps lists nothing. Check too that the project's current JWT
+signing key is ES256 and that `/auth/v1/.well-known/jwks.json` lists it, as
+[docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says:
+MGM refuses every client token signed with any other key, while browser
+sessions keep working.
 Then turn on the OAuth server as
 [docs/setup.md](setup.md#clients-that-are-not-a-browser) ("Hosted") says,
 only once the access-token hook is on.
@@ -301,7 +305,9 @@ A release that includes the assist route (`POST /api/microgrids/[id]/investigati
 the `maxDuration` the route sets. Before deploying, check the limit where the installation runs: on Vercel
 Hobby it is 300 seconds only with Fluid compute turned on for the project, and 60 seconds without it, and a
 value above the plan's limit can refuse the deployment, or kill the function at the limit so that no run
-record is ever finished and the investigation reads "in progress" until the run's 10 minutes pass. If the
+record is ever finished. The page does not read the run record, so nothing on it changes: only the run
+record expires, after 10 minutes, and until A3-10 a retry of the assistant on that investigation is still
+refused (`agent_run_exists`), so the person continues it or cancels it. If the
 limit is lower, lower the route's `maxDuration`, the loop's 120 second limit and the run record's stale
 margin together before releasing (migration `20261130120000`, item 6a), and record the limit you found in the
 release notes. The project's settings are not readable through the Vercel API tools used for status checks

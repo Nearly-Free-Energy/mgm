@@ -21,7 +21,7 @@ import { REGISTERED_BUDGETS, REGISTERED_HARNESS_KINDS, REGISTERED_RUN_IDENTITY, 
 import { operationsFailure, type OperationsCapabilityContract } from "../repository";
 import { continueAttemptKey, startInvestigation } from "../start";
 import type { Investigation, InvestigationDetail, InvestigationEvidence } from "../types";
-import { BUDGETS, echoHarness, evidenceRows, testRegistry } from "./assisted-helpers";
+import { BUDGETS, echoHarness, evidenceRows, readsFrom, testRegistry } from "./assisted-helpers";
 
 const MICROGRID = "00000000-0000-4000-8000-0000000000a1";
 const OP = "00000000-0000-4000-8000-0000000000c1";
@@ -456,6 +456,44 @@ describe("the run record (ADR-009 decision 6)", () => {
     expect(finished).toEqual([expect.objectContaining({ status: "error" })]);
   });
 
+  it("keeps the harness's figures and trace in the record when the step throws after the harness returned", async () => {
+    const proposedKinds = (trace: unknown) => (trace as { kind: string }[]).map((event) => event.kind);
+    // The write of the proposal throws.
+    const writing = fake();
+    (writing.capability.writeResult as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      throw new Error("boom");
+    });
+    await expect(runAssistedStep(deps(writing.capability), OP)).rejects.toThrow("boom");
+    expect(writing.finished).toHaveLength(1);
+    expect(writing.finished[0]).toMatchObject({ status: "error", steps: 3, toolCalls: 2 });
+    expect(proposedKinds(writing.finished[0].trace)).toContain("proposed_result");
+
+    // The read of the investigation after a stop throws (the harness stopped on a budget).
+    const reading = fake({
+      gets: [ok({ investigation: inv(), evidence } satisfies InvestigationDetail)],
+    });
+    const stoppedHarness: Harness = {
+      run: async () => ({
+        status: "stopped",
+        reason: "budget_tool_calls",
+        usage: { modelCalls: 2, toolCalls: 2, tokens: 7, cost: 0.5 },
+        trace: [{ kind: "step_start", step: 1 }, { kind: "budget_stop", step: 2, budget: "tool_calls" }],
+      }),
+    };
+    let reads = 0;
+    (reading.capability.getInvestigation as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      reads += 1;
+      // The first read loads the investigation; the one in `stoppedAnswer` throws.
+      if (reads > 1) throw new Error("db down");
+      return ok({ investigation: inv(), evidence } satisfies InvestigationDetail);
+    });
+    await expect(runAssistedStep(deps(reading.capability, {}, (() => stoppedHarness) as never), OP)).rejects.toThrow("db down");
+    expect(reading.finished).toEqual([
+      expect.objectContaining({ status: "error", steps: 2, toolCalls: 2, inputTokens: 7, costMicro: 500_000 }),
+    ]);
+    expect(proposedKinds(reading.finished[0].trace)).toEqual(["step_start", "budget_stop"]);
+  });
+
   it("answers as it would when the run's end is refused (the plugin was turned off, say), saying it was not recorded", async () => {
     const { capability } = fake({ finishAssistantRun: refuse(409, "operations_disabled") });
     expect(await runAssistedStep(deps(capability), OP)).toMatchObject({ ok: true, data: { outcome: "completed", run: { recorded: false } } });
@@ -483,6 +521,36 @@ describe("the run record (ADR-009 decision 6)", () => {
       inputTokens: 1_000_000_000,
       costMicro: 1_000_000_000,
     });
+  });
+
+  it("records the cost in millionths of the provider's unit", async () => {
+    const { capability, finished } = fake();
+    const priced = (cost: number): Harness => ({
+      run: async () => ({ status: "stopped", reason: "budget_cost", trace: [], usage: { modelCalls: 1, toolCalls: 0, tokens: 1, cost } }),
+    });
+    await runAssistedStep(deps(capability, {}, (() => priced(0.37)) as never), OP);
+    expect(finished[0]).toMatchObject({ costMicro: 370_000 });
+    // A cost too small to show in millionths is zero; one past the table's bound is the bound.
+    const tiny = fake();
+    await runAssistedStep(deps(tiny.capability, {}, (() => priced(1e-9)) as never), OP);
+    expect(tiny.finished[0]).toMatchObject({ costMicro: 0 });
+    const huge = fake();
+    await runAssistedStep(deps(huge.capability, {}, (() => priced(1e300 * 1e10)) as never), OP);
+    expect(huge.finished[0]).toMatchObject({ costMicro: 1_000_000_000 });
+  });
+
+  it("cuts a latency past the table's bound, and keeps one at it", async () => {
+    const run = async (elapsedMs: number) => {
+      const { capability, finished } = fake();
+      let t = 0;
+      // The step reads the clock when the run starts and when it ends.
+      await runAssistedStep(deps(capability, { now: () => ((t += elapsedMs), t) }), OP);
+      return finished[0].latencyMs;
+    };
+    // Each read of the clock moves it on by the same amount, so the run's duration is a multiple of it.
+    expect(await run(300_000)).toBe(300_000);
+    expect(await run(400_000)).toBe(300_000);
+    expect(await run(1e9)).toBe(300_000);
   });
 
   it("keeps a trace that is too long for the record by leaving out the evidence pointers of its tool calls, not its events", async () => {
@@ -676,7 +744,20 @@ describe("what the installation registers", () => {
     expect(REGISTERED_HARNESS_KINDS).toEqual(["scripted"]);
   });
 
-  it("reads through the reader it is given, and stops at the first read that reader refuses, leaving the operation running", async () => {
+  it("reads through the reader it is given: what that reader returns is what the proposal is made from", async () => {
+    const { capability, calls } = fake();
+    const reader = readsFrom(capability);
+    const answer = await runAssistedStep(
+      { operations: capability, identity: REGISTERED_RUN_IDENTITY, harness: registeredHarness({ operations: capability, reads: reader }), budgets: REGISTERED_BUDGETS, gate: allow },
+      OP
+    );
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "completed", investigation: { status: "completed" } } });
+    // The reader was asked, and its rows are what the calculation proposed from (a refusing reader stops the run, below).
+    expect(reader.reads).toBeGreaterThan(0);
+    expect(calls.at(-1)).toBe("result");
+  });
+
+  it("stops at the first read that the reader it is given refuses, leaving the operation running", async () => {
     const { capability, calls } = fake();
     const answer = await runAssistedStep(
       { operations: capability, identity: REGISTERED_RUN_IDENTITY, harness: registeredHarness({ operations: capability, reads: NO_READS }), budgets: REGISTERED_BUDGETS, gate: allow },

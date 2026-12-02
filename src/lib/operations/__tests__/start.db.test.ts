@@ -308,6 +308,20 @@ desc("the start action's route with the choice to ask the assistant", () => {
       _model_config_id: "scripted-echo",
     });
     expect(reserved.error).toBeNull();
+    // Ended by the person who started it, as the step ends a run that stopped on a refused read.
+    const ended = await managerA.client.rpc("fn_operation_agent_run_finish", {
+      _run_id: (reserved.data as { id: string }).id,
+      _status: "error",
+      _steps: 1,
+      _tool_calls: 1,
+      _input_tokens: 0,
+      _output_tokens: 0,
+      _cost_micro: 0,
+      _latency_ms: 120,
+      _trace: [],
+    });
+    expect(ended.error).toBeNull();
+    expect(ownerRows<{ status: string }>(`SELECT status FROM public.operation_agent_runs WHERE operation_id = '${id}'`)).toEqual([{ status: "error" }]);
     const second = await assist(id);
     expect(second.status).toBe(409);
     expect(second.json).toMatchObject({ code: "agent_run_exists", investigation_id: id, href: `/microgrids/${MG}/investigations/${id}` });

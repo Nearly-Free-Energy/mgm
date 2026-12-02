@@ -82,9 +82,13 @@ async function askState(
  * Whether the assistant plugin is on for the request's organization, so the
  * page offers Ask the assistant only then (./assistant-state.ts); a state that
  * cannot be read is off, so the action is not offered on a guess, and the
- * route asks the gate again. If the loader is ever read for an assistant that
- * must not learn the plugin's state, revisit: the actions are stripped from
- * what an assistant reads (readForAssistant), so it learns none.
+ * route asks the gate again. An assistant reading the view does not see the
+ * actions (readForAssistant strips them), but `result_note` is not stripped and
+ * its wording depends on this state (the line about the assistant, for a
+ * running investigation that holds a record). That discloses nothing: a read
+ * by an assistant already means the assistant plugin is on for the
+ * organization. If the loader is ever read for an assistant that must not
+ * learn the plugin's state, revisit `result_note` as well as the actions.
  */
 async function assistantOn(req: SurfaceRequest): Promise<boolean> {
   return (await assistantState(req.supabase, req.organizationId)) === "on";

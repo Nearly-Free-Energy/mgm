@@ -19,6 +19,10 @@
  *     anything is spent. Whatever happens next, the run is ended with its
  *     figures and a closed trace (`finishAssistantRun`), so the record exists
  *     for a success, a limit, a cancel, a refusal and a harness that threw.
+ *     Once the harness has returned, its figures and trace are in the record
+ *     on every path, a throw of this module's own included; a harness that
+ *     threw itself leaves none to record, and the run ends as an error with
+ *     zero figures.
  *  4. Runs the injected harness on the operation's own microgrid and id,
  *     chosen here and never by a model. The gate is asked again before every
  *     model call, and the operation is read again each time, so a Cancel
@@ -160,7 +164,11 @@ const RUN_BOUNDS = { steps: 12, toolCalls: 8, tokens: 1_000_000_000, costMicro: 
  */
 const TRACE_MAX_BYTES = 16_000;
 
-const cut = (value: number, max: number): number => (Number.isFinite(value) ? Math.min(max, Math.max(0, Math.round(value))) : 0);
+/** A figure rounded and held between zero and its bound; a figure that is not a number is zero, one past any number is the bound. */
+const cut = (value: number, max: number): number => (Number.isNaN(value) ? 0 : Math.min(max, Math.max(0, Math.round(value))));
+
+/** Millionths in one unit of the provider's currency: the run record's cost is kept in them (`cost_micro`). */
+const MICRO_PER_UNIT = 1_000_000;
 
 /** The text Postgres prints for a jsonb value: JSON with `": "` and `", "` separators. */
 function jsonbText(value: unknown): string {
@@ -242,6 +250,11 @@ export async function runAssistedStep(deps: AssistedStepDeps, operationId: strin
   const clock = deps.now ?? Date.now;
   const startedAt = clock();
 
+  // How the run ends if the step throws. Until the harness returns it is an
+  // error with no figures; from then on it carries the harness's own usage
+  // and trace (`runReserved` sets it), so a throw after the harness returned
+  // (a read of the investigation, the write of the proposal) still records
+  // what the run spent and did.
   let ending: Ending = { status: "error" };
   let produced: AssistedStepResult;
   try {
@@ -267,8 +280,11 @@ export async function runAssistedStep(deps: AssistedStepDeps, operationId: strin
         // changes `Usage` and this with it (A3-12).
         inputTokens: cut(usage.tokens, RUN_BOUNDS.tokens),
         outputTokens: 0,
-        // The runner's cost is in the provider's unit; the record keeps millionths of it. Zero for the double.
-        costMicro: cut(usage.cost, RUN_BOUNDS.costMicro),
+        // The runner's cost is a plain amount in the provider's unit
+        // (`Budgets.cost`); the record keeps millionths of it, so 0.37 is
+        // stored as 370000. Zero for the double. If the harness's cost
+        // changes its unit, change this with it (A3-12).
+        costMicro: cut(usage.cost * MICRO_PER_UNIT, RUN_BOUNDS.costMicro),
         latencyMs: cut(clock() - startedAt, RUN_BOUNDS.latencyMs),
         trace: end.trace ? fitTrace(end.trace) : [],
       });
@@ -311,6 +327,7 @@ export async function runAssistedStep(deps: AssistedStepDeps, operationId: strin
       };
     }
     const run = { usage: outcome.usage, trace: outcome.trace };
+    ending = { status: "error", ...run };
 
     /** The investigation as the database holds it now, with why and how the step stopped. */
     const stoppedAnswer = async (reason: AssistedStepStopReason, code: string | null) => {

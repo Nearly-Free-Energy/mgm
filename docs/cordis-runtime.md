@@ -241,8 +241,9 @@ The page shows the run (A3-10, below), and nothing reaches a model: the only
 harness is the double until A3-12. The page offers Ask the assistant only while
 the assistant plugin is on (`assistant-state.ts`), the investigation has no run
 and the organization's cap of runs in 24 hours has room, and says of a running
-investigation with a record and no result that the assistant's step is in
-progress or stopped. The run is its own view, `operations.investigation-run`
+investigation with a record and no result that the assistant may not have been
+asked yet, may be running or may have stopped; the section below says which the
+run record knows. The run is its own view, `operations.investigation-run`
 (`/microgrids/[id]/investigations/[operationId]/run`, attached as a section
 under the investigation, not marked and not on `assistant-reads.ts`, so the
 read interface withholds it and the investigation's list entry is unchanged):
@@ -411,16 +412,33 @@ runs, after the release allowlist:
   off and is refused; a token with no `client_id` is a browser session's,
   sent from a script, and is refused too: ADR-008's amendment of 26 Nov
   2026); the token must be signed with ES256 by one of the project's
-  published keys (`/auth/v1/.well-known/jwks.json`, fetched at most every
-  ten minutes, so a key id not in that set is refused without fetching it
-  again) and not have expired; and Supabase Auth must answer `GET /user`
-  for it (`verifyBearer` in `src/lib/runtime/bearer.ts`), so a revoked
-  client is refused at once; otherwise `401 unauthenticated`. When the keys
-  cannot be fetched, or Auth does not answer within five seconds, cannot be
-  reached, or answers with an error of its own (a `5xx` or `429`), the
-  request is `503 auth_unavailable` instead, still refused,
-  so the client can tell an outage from a dead token and try again rather
-  than sign in again;
+  published keys (`/auth/v1/.well-known/jwks.json`) and not have expired;
+  and Supabase Auth must answer `GET /user` for it (`verifyBearer` in
+  `src/lib/runtime/bearer.ts`), so a revoked client is refused at once;
+  otherwise `401 unauthenticated`. So the project's current signing key
+  must be ES256: on any other key every client request is `401` while
+  browser sessions keep working, since middleware's `getClaims()` also
+  verifies an RSA key and falls back to asking Auth for any other, where
+  `verifyBearer` refuses. The keys are fetched again
+  every ten minutes (`KEYS_TTL_MS`), so a key the key-set endpoint stops
+  serving stops verifying within ten minutes while the set still lists a
+  usable key (otherwise the last keys stay, and Auth refuses the dropped
+  key's tokens at `GET /user`); a token naming a key id the cached set
+  lacks fetches them again first, once the set is at least 30 seconds old
+  (`KEYS_RETRY_MS`), so a key is picked up within about 30 seconds of the
+  endpoint serving it, and the keys are fetched at most once per 30
+  seconds per instance whatever key ids callers send. Supabase's edge
+  caches the endpoint for 10 minutes, so it serves a new key, and stops
+  serving a revoked one, up to 10 minutes late (`docs/setup.md`, "Rotating
+  the signing key"). An answer with no usable key (an
+  error, a body that is not a key set, or a set with no ES256 P-256 signing
+  key) never replaces the last keys fetched; it is logged, and tried again
+  after 30 seconds. With no keys fetched yet, a set with no usable key
+  refuses every token as `401`. When the keys cannot be fetched at all, or
+  Auth does not answer within five seconds, cannot be reached, or answers
+  with an error of its own (a `5xx` or `429`), the request is
+  `503 auth_unavailable` instead, still refused, so the client can tell an
+  outage from a dead token and try again rather than sign in again;
 - once the token is accepted, each request counts against its person and
   client: past 120 in a minute (`CLIENT_REQUESTS_PER_WINDOW` in
   `src/lib/runtime/client-limits.ts`), the request is `429 rate_limited`
@@ -1188,9 +1206,11 @@ same interface in the person's own session through `harness-read.ts`
   reader, wraps what the model reads as untrusted data (ADR-009 decision 7).
   There is no per-person limit on these reads: `client-limits.ts` counts no
   browser session, and A3-8 decided against adding one, since ADR-009 decision
-  6 bounds a run by its tool-call budget (8 reads), one run per investigation
-  and the organization's cap per 24 hours in the database, and names no other
-  limit. If those prove too loose, a limit per person belongs in
+  6 bounds a run by its tool-call budget (8 tool calls, shared with
+  `investigate_stored`), one run per investigation and the organization's cap
+  per 24 hours in the database, besides the 12 model calls, 120 seconds, token
+  ceiling and cost cap it names for the run, and names no per-person limit.
+  If those prove too loose, a limit per person belongs in
   `client-limits.ts` and the assist route. If a reader is added, it asks that
   gate first too and goes into `ASSISTANT_READERS` with a test that pins the
   order.

@@ -356,7 +356,7 @@ Supabase Auth and lists them in MGM's table, `public.mgm_clients`:
 | Client | Kind | Lists it when |
 |--------|------|---------------|
 | The CLI | `operator` | The installation wants the CLI |
-| The assistant bridge | `agent` | The installation runs the assistant bridge, and the migrations up to `20261126160100` are pushed: the hook gives an `agent` client's token the database role `mgm_agent`, which reads only what migrations grant it (`20261126160000`). Before `20261126160100` the hook refuses every sign-in and refresh of an `agent` client, listed or not |
+| The assistant bridge | `agent` | The installation runs the assistant bridge, and the migrations up to `20261130110000` are pushed: the hook gives an `agent` client's token the database role `mgm_agent`, which reads only what migrations grant it (`20261126160000`, `20261129100000`, `20261130100000` and `20261130110000`). Before `20261126160100` the hook refuses every sign-in and refresh of an `agent` client, listed or not |
 
 The access-token hook (above) refuses a token for a client that
 `mgm_clients` does not list, and writes the client's kind into the token as
@@ -412,8 +412,49 @@ the version a project runs with `curl <supabase-url>/auth/v1/health -H
   different lifetime needs a migration that changes the hook to match. The
   project's Site URL must be MGM's address (`MGM_APP_URL`). These dashboard
   steps have not yet been checked against a hosted project (ADR-008,
-  Consequences), so read each setting back after saving. Supabase recommends
-  an asymmetric signing key (ES256) for the OAuth server.
+  Consequences), so read each setting back after saving.
+
+  **Client tokens need the project's current signing key to be ES256**, an
+  asymmetric JWT signing key on the P-256 curve. MGM checks each client
+  token's signature against the project's published keys before asking
+  Supabase Auth about it, and refuses every client token signed any other
+  way (an RSA key or the legacy shared secret) with `401`, while browser
+  sessions keep working (`docs/cordis-runtime.md` § "Who is calling").
+  Nothing in this repository records a hosted project's key type, so read
+  it back before turning the OAuth server on: `curl -sS
+  https://<ref>.supabase.co/auth/v1/.well-known/jwks.json` must list a key
+  with `"kty":"EC"`, `"crv":"P-256"` and `"alg":"ES256"`, and the dashboard's
+  JWT signing keys settings must show that key as the current one. After the
+  first `mgm login` ("What the person sees", below), check that a fresh
+  access token's header names that key: with the token file `mgm whoami`
+  names,
+
+  ```bash
+  jq -r '.access_token | split(".")[0]' <token file> |
+    node -e 'process.stdin.on("data", (d) => console.log(Buffer.from(String(d).trim(), "base64url").toString()))'
+  ```
+
+  prints `"alg":"ES256"` and a `kid` the key set lists.
+
+  *Rotating the signing key.* Create the new ES256 key as a standby key
+  first, check that `/auth/v1/.well-known/jwks.json` lists it, and keep it
+  as the standby key for at least 20 minutes before rotating to it.
+  Supabase's edge caches that endpoint for 10 minutes (Supabase's signing
+  keys guide), and MGM fetches the keys again every ten minutes
+  (`KEYS_TTL_MS` in `src/lib/runtime/bearer.ts`), so after 20 minutes every
+  server instance already knows the key and no client token is refused for
+  it. Rotate sooner and MGM fetches the keys when it first sees a token
+  naming the new key, unless it fetched them in the last 30 seconds
+  (`KEYS_RETRY_MS`); while the edge still serves the old key set, that
+  fetch does not find the key either, so a client token of the new key may
+  be refused with `401` for up to about ten and a half minutes per server
+  instance. A key the project no longer publishes (revoked) stops verifying
+  client tokens in MGM within about 20 minutes (the edge cache plus
+  `KEYS_TTL_MS`) while the key set still lists a usable ES256 key; if it
+  lists none, MGM keeps the last keys it fetched, and Supabase Auth refuses
+  the revoked key's tokens when MGM asks it about them (`GET /user`).
+  Revoke the previous key only once its tokens have expired (`jwt_expiry`,
+  one hour by default).
 - *Docker mode:* the OAuth server stays off, so no client can sign in.
 
 If the access-token hook is not on, or the migrations up to
@@ -449,11 +490,19 @@ assistant bridge"`.
 **3. List each client in MGM's table.** Locally with `supabase db query`,
 on a hosted project in the SQL editor.
 
-On a hosted project, before listing the assistant bridge, check that
-`20261126160000` and `20261126160100` were pushed (both appear in
+On a hosted project, before listing the assistant bridge, check that the
+role's migrations were pushed (`20261126160000`, `20261126160100`,
+`20261129100000`, `20261130100000` and `20261130110000` all appear in
 `supabase_migrations.schema_migrations`) and that the role reaches what
-`src/lib/supabase/__tests__/agent_role.test.ts` pins and nothing more. A
-long-lived database can differ from the migrations: enabling an extension or
+`src/lib/supabase/__tests__/agent_role.test.ts` pins and nothing more. The
+expected answers to the policy, schema, function, grant and write queries
+below are that test's lists (`POLICIES`, `USABLE_SCHEMAS`,
+`DEFINER_FUNCTIONS`, `TABLE_GRANTS`, `COLUMN_GRANTS` and `PUBLIC_WRITES`) in
+this release, and the others are checks the same test makes. A migration
+that changes the role's reach changes those lists; if they and this page
+disagree, the test of the release you run is right: compare the answers with
+its lists instead. A long-lived database can differ from the migrations:
+enabling an extension or
 turning Realtime on for a table in the dashboard changes the role's reach
 with no migration. A hosted project may also refuse the grant to
 `authenticator`; a refused grant stops the push before `20261126160100`, so
@@ -476,25 +525,43 @@ SELECT pg_get_userbyid(roleid) AS role, pg_get_userbyid(member) AS member,
   FROM pg_auth_members
  WHERE 'mgm_agent'::regrole IN (roleid, member);
 
--- Exactly two rows, both RESTRICTIVE and ALL, with the same qual and
--- with_check: organizations, user_can_access_org(id); and user_roles,
--- (user_id = auth.uid()):
+-- Exactly ten rows (POLICIES in agent_role.test.ts has each qual in full):
+--   communities     RESTRICTIVE SELECT  the assistant is on for its organization
+--   devices         RESTRICTIVE SELECT  agent_can_read_device(id)
+--   devices         PERMISSIVE  SELECT  user_is_tenant_of_device(id)
+--   edges           RESTRICTIVE SELECT  the assistant is on for its organization
+--   microgrids      RESTRICTIVE SELECT  the assistant is on for its organization
+--   organizations   RESTRICTIVE ALL     user_can_access_org(id), also with_check
+--   tenant_devices  RESTRICTIVE SELECT  user_can_access_tenant(tenant_id), and the
+--                                       assistant and tenant app on for the
+--                                       unit's organization
+--   tenant_devices  PERMISSIVE  SELECT  user_can_access_tenant(tenant_id)
+--   tenants         RESTRICTIVE SELECT  user_can_access_tenant(id), and the
+--                                       assistant and tenant app on for the
+--                                       unit's organization
+--   user_roles      RESTRICTIVE ALL     (user_id = auth.uid()), also with_check
+-- with_check is NULL on the SELECT rows:
 SELECT tablename, policyname, permissive, cmd, qual, with_check
-  FROM pg_policies WHERE 'mgm_agent' = ANY (roles);
+  FROM pg_policies WHERE 'mgm_agent' = ANY (roles) ORDER BY 1, 2;
 
 -- information_schema, pg_catalog, public, and any extension schema PUBLIC
 -- may use (net, where pg_net is enabled):
 SELECT nspname FROM pg_namespace
  WHERE has_schema_privilege('mgm_agent', oid, 'USAGE') ORDER BY 1;
 
--- Exactly is_super_admin(), mgm_plugin_enabled_for_org(uuid,text) and
--- user_can_access_org(uuid):
+-- Exactly these ten: agent_can_read_device(uuid), fn_tenant_home(uuid),
+-- fn_tenant_shared_meter_days(uuid,date,date), is_super_admin(),
+-- mgm_plugin_enabled_for_org(uuid,text), user_can_access_community(uuid),
+-- user_can_access_microgrid(uuid), user_can_access_org(uuid),
+-- user_can_access_tenant(uuid) and user_is_tenant_of_device(uuid):
 SELECT p.oid::regprocedure FROM pg_proc p
  WHERE p.prosecdef AND has_schema_privilege('mgm_agent', p.pronamespace, 'USAGE')
-   AND has_function_privilege('mgm_agent', p.oid, 'EXECUTE');
+   AND has_function_privilege('mgm_agent', p.oid, 'EXECUTE')
+ ORDER BY p.oid::regprocedure::text;
 
--- Exactly two rows: user_roles SELECT and organizations column SELECT
--- (its id and name only; the next query shows which):
+-- Exactly eight rows: column SELECT on communities, devices, edges,
+-- microgrids, organizations, tenant_devices and tenants, and user_roles
+-- SELECT (the next query shows which columns):
 SELECT c.relname, p FROM pg_class c, unnest(ARRAY['SELECT']) p
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','f')
    AND has_table_privilege('mgm_agent', c.oid, p)
@@ -502,13 +569,22 @@ UNION ALL
 SELECT c.relname, 'column ' || p FROM pg_class c, unnest(ARRAY['SELECT']) p
  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','f')
    AND NOT has_table_privilege('mgm_agent', c.oid, p)
-   AND has_any_column_privilege('mgm_agent', c.oid, p);
+   AND has_any_column_privilege('mgm_agent', c.oid, p)
+ ORDER BY 1, 2;
 
--- Exactly organizations id and name:
+-- Exactly these 22 (COLUMN_GRANTS in agent_role.test.ts):
+--   communities     id, name, org_id
+--   devices         device_type, edge_id, id, openems_component_id
+--   edges           id, microgrid_id, name
+--   microgrids      community_id, id, name
+--   organizations   id, name
+--   tenant_devices  device_id, effective_from, effective_to, role, tenant_id
+--   tenants         id, microgrid_id
 SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
  WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
    AND NOT has_table_privilege('mgm_agent', c.oid, 'SELECT')
-   AND has_column_privilege('mgm_agent', c.oid, a.attnum, 'SELECT');
+   AND has_column_privilege('mgm_agent', c.oid, a.attnum, 'SELECT')
+ ORDER BY 1, 2;
 
 -- Nothing in public. Outside it, exactly what PUBLIC_WRITES in
 -- agent_role.test.ts lists: pg_settings UPDATE, and pg_net's two tables
@@ -553,7 +629,7 @@ what you found in your private operations records.
 INSERT INTO public.mgm_clients (client_id, kind, label)
 VALUES ('<client_id>', 'operator', 'MGM CLI');
 
--- The assistant bridge, once 20261126160100 is pushed and checked:
+-- The assistant bridge, once the role's migrations are pushed and checked:
 INSERT INTO public.mgm_clients (client_id, kind, label)
 VALUES ('<client_id>', 'agent', 'MGM assistant bridge');
 ```
@@ -630,16 +706,27 @@ clients from `public.mgm_clients`, so the token hook refuses every refresh.
 Tokens already issued keep working at the database API until they expire.
 The browser is unaffected and nothing stored is lost.
 
-**Every client request answers `401` after a Supabase Auth upgrade.** MGM
+**Every client request answers `401`.** Two causes are likely: a Supabase
+Auth upgrade, and the project's signing key (below). After an upgrade: MGM
 checks each bearer token at Supabase Auth's `GET /user`, which Auth
 v2.198.0 still answers for a client's token as a temporary exception. When
 an Auth version stops answering it, every bearer request is refused with
-`401 unauthenticated`, closed, and browser sessions are unaffected. On a
-hosted project, which upgrades Auth without a release of MGM, that is the
-likely cause; the fix is a release of MGM that checks tokens at `GET
-/oauth/userinfo` instead (ADR-008 decision 6). A `503` with
-`"code":"auth_unavailable"` is different: Supabase Auth did not answer in
-time or answered with an error of its own, and the client may try again.
+`401 unauthenticated`, closed, and browser sessions are unaffected. A
+hosted project upgrades Auth without a release of MGM; the fix is a
+release of MGM that checks tokens at `GET /oauth/userinfo` instead
+(ADR-008 decision 6). A `503` with `"code":"auth_unavailable"` is
+different: Supabase Auth did not answer in time or answered with an error
+of its own, and the client may try again.
+
+The signing key: MGM accepts client tokens signed with ES256 only (step 1,
+"Hosted"). If the key set at `/auth/v1/.well-known/jwks.json` lists no EC
+P-256 key with `alg` ES256, or the project's current key is an RSA key or
+the legacy shared secret, every client token is refused. Move the project
+to an ES256 key as step 1 says; MGM picks it up within about 30 seconds of
+the first token signed with it once the endpoint serves it, which
+Supabase's edge cache can delay by up to 10 minutes. When the key set
+answers with no usable key, MGM's server log has a line starting
+`[bearer] the project's signing keys gave no usable key`.
 
 **A client request answers `429`.** MGM limits each person's client to 120
 requests a minute (`CLIENT_REQUESTS_PER_WINDOW`), and to 20 loads a minute
