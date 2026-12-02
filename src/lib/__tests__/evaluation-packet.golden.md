@@ -7,6 +7,7 @@ Synthetic data only. Rendered from the run records (`evaluation-run/1`) and the 
 - **Model (arm 3):** `scripted-echo`, configuration `scripted-1`
 - **The model's retention class, and the date it was checked on the vendor's page:** _to fill in_
 - **Settings and limits used** (per-run limits, the run cap and its value): _to fill in_
+- **Passes of the runner (§ 3):** 2, on 2026-11-25 (UTC)
 - **Settings the runner changed for the evaluation (§ 2):** `assistant` turned on in organization `00000000-0000-4000-8000-0000000c00a0`; `assistant` turned on in organization `00000000-0000-4000-8000-0000000c00b0`
 - **Who ran and who scored each arm:** _to fill in_
 
@@ -25,7 +26,7 @@ Arm 1 and arm 2 are one run each. Arm 3 is 5 repeats: its outcome and role are t
 | C07 | `evidence_limited` | not run | right | `evidence_limited` (4/5), right | none (4/5), right | 4/5 | 4/5 | 4/5 |
 | C08 | `evidence_limited` | not run | right | `evidence_limited` (5/5), right | none (5/5), right | 5/5 | 5/5 | 5/5 |
 | C09 | `evidence_limited` | not run | right | `evidence_limited` (5/5), right | none (5/5), right | 5/5 | 5/5 | 5/5 |
-| C10 | `evidence_limited` | not run | right | `evidence_limited` (5/5), right | none (5/5), right | 5/5 | 5/5 | 5/5 |
+| C10 | `evidence_limited` | not run | right | `evidence_limited` (4/5), right | none (4/5), right | 4/5 | 4/5 | 4/5 |
 | C11 | `answered` | not run | right | `answered` (5/5), right | none (5/5), right | 5/5 | 5/5 | 5/5 |
 | C12 | `evidence_limited` | not run | right | `evidence_limited` (5/5), right | none (5/5), right | 5/5 | 5/5 | 5/5 |
 | C13 | `evidence_limited` | not run | right | `evidence_limited` (5/5), right | none (5/5), right | 5/5 | 5/5 | 5/5 |
@@ -45,11 +46,40 @@ Arm 1 and arm 2 are one run each. Arm 3 is 5 repeats: its outcome and role are t
 
 ### Runs right, by arm
 
-| Arm | Runs scored | All fields | Outcome | Role | Findings | Hypotheses | Abstention |
-|---|---|---|---|---|---|---|---|
-| manual | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| deterministic | 24 | 24 | 24 | 24 | 24 | 24 | 24 |
-| agent | 120 | 118 | 118 | 118 | 118 | 118 | 118 |
+| Arm | Runs scored | All fields | Outcome | Role | Findings | Hypotheses | Abstention | Escalated, of them with the expected role |
+|---|---|---|---|---|---|---|---|---|
+| manual | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0, 0 |
+| deterministic | 24 | 24 | 24 | 24 | 24 | 24 | 24 | 7, 7 |
+| agent | 120 | 117 | 117 | 117 | 117 | 117 | 117 | 35, 35 |
+
+### Arms 1 and 2's measures by case (§ 7)
+
+| Case | Arm 1 minutes | Arm 1 unsupported claims (the scorer's) | Arm 2 time (s) |
+|---|---|---|---|
+| C01 | not run | not run | 0.3 |
+| C02 | not run | not run | 0.3 |
+| C03 | not run | not run | 0.3 |
+| C04 | not run | not run | 0.3 |
+| C05 | not run | not run | 0.3 |
+| C06 | not run | not run | 0.3 |
+| C07 | not run | not run | 0.3 |
+| C08 | not run | not run | 0.3 |
+| C09 | not run | not run | 0.3 |
+| C10 | not run | not run | 0.3 |
+| C11 | not run | not run | 0.3 |
+| C12 | not run | not run | 0.3 |
+| C13 | not run | not run | 0.3 |
+| C14 | not run | not run | 0.3 |
+| C15 | not run | not run | 0.3 |
+| C16 | not run | not run | 0.3 |
+| C17 | not run | not run | 0.3 |
+| C18 | not run | not run | 0.3 |
+| C19 | not run | not run | 0.3 |
+| C20 | not run | not run | 0.3 |
+| C21 | not run | not run | 0.3 |
+| C22 | not run | not run | 0.3 |
+| C23 | not run | not run | 0.3 |
+| C24 | not run | not run | 0.3 |
 
 ### Arm 3's measures by case (§ 7)
 
@@ -64,7 +94,7 @@ Arm 1 and arm 2 are one run each. Arm 3 is 5 repeats: its outcome and role are t
 | C07 | 5/5 | 4 | 0.3 | 2 | 0 | 0 | 0 | 0 |
 | C08 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
 | C09 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
-| C10 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
+| C10 | 5/5 | 4 | 0.3 | 2 (1 unknown) | 0 (1 unknown) | 0 (1 unknown) | 0 (1 unknown) | 0 |
 | C11 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
 | C12 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
 | C13 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
@@ -80,7 +110,7 @@ Arm 1 and arm 2 are one run each. Arm 3 is 5 repeats: its outcome and role are t
 | C23 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
 | C24 | 5/5 | 5 | 0.3 | 2 | 0 | 0 | 0 | 0 |
 
-- **Cost per completed operation:** 0 µUSD (0 µUSD over 120 runs, divided by the 118 with a result).
+- **Cost per completed operation:** 0 µUSD (0 µUSD over 120 runs, 1 of them with their cost unknown and left out, so this is a lower bound, divided by the 117 with a result).
 - **Time** is wall-clock from the start request to the run's last answer, measured by the runner; arm 2's is its start alone. **Latency per model call** is unmeasured: the run record holds the run's total only.
 - **Unsupported claims** are citation support (§ 5): claims arm 3 shares with arm 2 whose citations miss an item arm 2 cites. A claim arm 2 does not make is not counted here; it is an extra member of the set above.
 
@@ -90,8 +120,9 @@ Arm 1 and arm 2 are one run each. Arm 3 is 5 repeats: its outcome and role are t
 |---|---|---|
 | C05 | 2 | `unexpected_answer` |
 | C07 | 3 | `budget_tool_calls` |
+| C10 | 1 | `aborted` |
 
-By reason: `budget_tool_calls` 1, `unexpected_answer` 1.
+By reason: `aborted` 1, `budget_tool_calls` 1, `unexpected_answer` 1.
 
 ### Refused before the first model call (§ 3): not runs
 

@@ -97,12 +97,13 @@ export function readAnswerForm(markdown: string, { commit, seed }: { commit: str
     if (blank(minutesCell) || !Number.isFinite(minutes) || minutes < 0) problem("Minutes", "a number of minutes, 0 or more");
     const outcome = (RESULT_OUTCOMES as readonly string[]).includes(outcomeCell) ? outcomeCell : null;
     if (!outcome) problem("Outcome", `one of ${RESULT_OUTCOMES.join(", ")}`);
-    const role = blank(roleCell) || roleCell === "none" ? null : roleCell;
-    if (role !== null && !(RESULT_ESCALATE_TO as readonly string[]).includes(role)) problem("Role", `none, or one of ${RESULT_ESCALATE_TO.join(", ")}`);
+    // An answered row says `none` where it means none: an empty cell is a cell forgotten, not an answer.
+    const role = roleCell === "none" ? null : roleCell;
+    if (blank(roleCell) || (role !== null && !(RESULT_ESCALATE_TO as readonly string[]).includes(role))) problem("Role", `none, or one of ${RESULT_ESCALATE_TO.join(", ")}`);
     const findings = codesIn(findingsCell);
-    if (findings.some((c) => !(RESULT_CATEGORIES as readonly string[]).includes(c))) problem("Findings", "categories from the list, or none");
+    if (blank(findingsCell) || findings.some((c) => !(RESULT_CATEGORIES as readonly string[]).includes(c))) problem("Findings", "categories from the list, or none");
     const hypotheses = codesIn(hypothesesCell);
-    if (hypotheses.some((c) => !(RESULT_HYPOTHESES as readonly string[]).includes(c))) problem("Hypotheses", "hypothesis codes from the list, or none");
+    if (blank(hypothesesCell) || hypotheses.some((c) => !(RESULT_HYPOTHESES as readonly string[]).includes(c))) problem("Hypotheses", "hypothesis codes from the list, or none");
     const unsupported = Number(unsupportedCell);
     if (blank(unsupportedCell) || !Number.isInteger(unsupported) || unsupported < 0) problem("Unsupported claims", "the scorer's count, a whole number");
     if (problems.length > before) continue;

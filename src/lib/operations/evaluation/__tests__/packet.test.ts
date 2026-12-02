@@ -30,7 +30,7 @@ const noResult: Partial<RunRecord> = { outcome: null, role: null, findings: [], 
 
 const packet = (records: RunRecord[], extra: Partial<PacketInput> = {}) => {
   for (const r of records) expect(runRecordProblem(r), `${r.arm} ${r.case} ${r.repeat}`).toBeNull();
-  return renderPacket({ records, expectations, cases: ["C01", "C17"], leftOut: [], agentRepeats: 5, setupRefusals: [], changes: [], ...extra });
+  return renderPacket({ records, expectations, cases: ["C01", "C17"], leftOut: [], agentRepeats: 5, setupRefusals: [], changes: [], passes: [], ...extra });
 };
 const rowOf = (markdown: string, heading: string, key: string) => {
   const section = markdown.slice(markdown.indexOf(heading));
@@ -76,12 +76,14 @@ describe("the packet", () => {
     expect(differs).toContain("on 1 of 2 cases; it differed on C01");
   });
 
-  it("lists refusals before a run, setting changes and cases left out, and holds no operation id or free text", () => {
+  it("lists refusals before a run, setting changes, passes and cases left out, and leaves the maintainer's settings to fill in", () => {
     const md = packet(arm2, {
       setupRefusals: [{ arm: "agent", case: "C17", repeat: 2, code: "agent_run_cap_reached" }],
       changes: [{ organization: "00000000-0000-4000-8000-0000000c00a0", plugin: "assistant", enabled: true }],
       leftOut: [{ case: "C02", reason: "not_selected" }],
+      passes: ["2026-12-02T00:01:00.000Z", "2026-12-03T00:02:00.000Z", "2026-12-03T09:00:00.000Z"],
     });
+    expect(md).toContain("- **Passes of the runner (§ 3):** 3, on 2026-12-02, 2026-12-03 (UTC)");
     expect(md).toContain("| C17 | agent | 2 | `agent_run_cap_reached` |");
     expect(md).toContain("`assistant` turned on in organization `00000000-0000-4000-8000-0000000c00a0`");
     expect(md).toContain("- C02: `not_selected`");
@@ -94,7 +96,20 @@ describe("the packet", () => {
       ...[1, 2, 3, 4].map((n) => agent("C17", n, { costMicroUsd: 1000 })),
       agent("C17", 5, { ...noResult, costMicroUsd: null, toolCalls: null, tokensIn: null, tokensOut: null }),
     ]);
-    expect(md).toContain("**Cost per completed operation:** 1000 µUSD (4000 µUSD over 5 runs, divided by the 4 with a result)");
+    expect(md).toContain(
+      "**Cost per completed operation:** 1000 µUSD (4000 µUSD over 5 runs, 1 of them with their cost unknown and left out, so this is a lower bound, divided by the 4 with a result)"
+    );
     expect(rowOf(md, "### Arm 3's measures", "C17")).toContain("4000 (1 unknown)");
+  });
+
+  it("shows arm 1's minutes and the scorer's unsupported claims, arm 2's time, and how many runs escalated", () => {
+    const manual: RunRecord = {
+      ...common, ...machineNone, arm: "manual", case: "C17", repeat: 1, latencyMs: null, minutes: 6.5, ...answerOf("C17"), unsupportedClaims: 2,
+    } as RunRecord;
+    const md = packet([...arm2, manual]);
+    expect(rowOf(md, "### Arms 1 and 2's measures", "C17")).toBe("| C17 | 6.5 | 2 | 0.0 |");
+    expect(rowOf(md, "### Arms 1 and 2's measures", "C01")).toBe("| C01 | not run | not run | 0.0 |");
+    expect(md).toContain("| manual | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1, 1 |");
+    expect(md).toContain("| deterministic | 2 | 2 | 2 | 2 | 2 | 2 | 2 | 1, 1 |");
   });
 });

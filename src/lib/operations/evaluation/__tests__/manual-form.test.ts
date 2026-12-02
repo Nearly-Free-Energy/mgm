@@ -26,7 +26,7 @@ describe("the answer form", () => {
     const form = fill(renderAnswerForm(), {
       C17: ["6.5", "escalation", "`field_technician`", "meter_backwards", "meter_counter_reset_or_replaced", "1"],
       C16: ["12", "evidence_limited", "none", "no_data, meter_no_reading", "meter_comms_loss gateway_or_link_down", "0"],
-      C01: ["2", "answered", "-", "none", "", "0"],
+      C01: ["2", "answered", "none", "none", "none", "0"],
     });
     const reading = readAnswerForm(form, at);
     expect(reading.problems).toEqual([]);
@@ -66,6 +66,15 @@ describe("the answer form", () => {
       "C05: the answer breaks the run record's rule at role (custom)",
     ]);
     for (const text of ["about six", "the grid was cut", "dark at dawn"]) expect(reading.problems.join("\n")).not.toContain(text);
+  });
+
+  it("refuses an answered row that leaves the role, findings or hypotheses empty instead of none", () => {
+    const form = fill(renderAnswerForm(), { C01: ["2", "answered", "", "-", "", "0"] });
+    expect(readAnswerForm(form, at).problems).toEqual([
+      "C01 Role: none, or one of field_technician, ems_vendor, mgm_maintainer",
+      "C01 Findings: categories from the list, or none",
+      "C01 Hypotheses: hypothesis codes from the list, or none",
+    ]);
   });
 
   it("refuses a row with a cell too many, a repeated case and a case outside the 24", () => {

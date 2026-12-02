@@ -24,17 +24,32 @@
  * (`agent_run_cap_reached`), the assistant switched off or a capture that
  * failed, is not a run: it is logged as a setup refusal, never scored and
  * never written as a record, and the next invocation with the same output
- * directory tries it again. A run that ends without a result is a record
- * with its stop reason (§ 4), and its investigation, left running, is
- * cancelled after its state is logged, so repeats do not pile up against the
- * 10 running investigations a microgrid may hold. A run cap refusal stops arm
- * 3 in that organization for this invocation: the cap counts runs over 24
- * hours, so the rest wait for a later one (§ 3, as amended by this PR).
+ * directory tries it again. A run cap refusal stops arm 3 in that
+ * organization for this invocation: the cap counts runs over 24 hours, so the
+ * rest wait for a later one (§ 3, as amended by A3-13).
  *
- * Nothing here holds a token, a cookie, an operation id or any text an
- * installation answered with: records hold codes and numbers
+ * What a run answered is read from the database, not from the route's
+ * answer: the run record for its figures and the investigation for its
+ * stored result, so a run whose answer was lost but whose result was stored
+ * is scored on that result (§ 1: "the document the database accepted"). Only
+ * the stop reason comes from the answer, since the database does not keep
+ * it; without one it is `unexpected_answer`. A run that ends without a result
+ * is a record with that reason (§ 4), and its investigation, if still
+ * running, is cancelled, and the state and the cancel's answer are logged,
+ * so repeats do not pile up against the 10 running investigations a
+ * microgrid may hold.
+ *
+ * Every started run is pending, in the store's private part, from before its
+ * assist until its record is written, so a run the runner could not finish
+ * reading (a failed read, a crash, a stop) is finished by the next
+ * invocation instead of being run again: a reserved run is never dropped and
+ * never spends a second cap slot (§ 3).
+ *
+ * Nothing here holds a token, a cookie or any text an installation answered
+ * with: records hold codes and numbers
  * (src/lib/operations/evaluation/run-record.ts), and the log holds codes,
- * case keys and the seeded organizations' ids.
+ * case keys, times and the seeded organizations' ids. Investigation ids are
+ * kept only in the pending entries, in the private part.
  */
 import {
   citationSupport,
@@ -56,7 +71,11 @@ export type RouteAnswer = { status: number; body: Record<string, unknown> };
 /** One case on the installation: the case, its microgrid and organization ids, and its pinned date. */
 export type CaseTarget = { key: CaseKey; microgridId: string; organizationId: string; date: string };
 
-/** What the runner reads of an investigation's run record. Figures are null while the record is unfinished. */
+/**
+ * What the runner reads of an investigation's run record. Figures are null
+ * while the record is unfinished (`running` or `expired`), whose columns the
+ * database holds at 0 (`operation_agent_runs_unfinished_has_no_figures`).
+ */
 export type RunRow = {
   harnessId: string;
   harnessVersion: string;
@@ -66,6 +85,7 @@ export type RunRow = {
   inputTokens: number | null;
   outputTokens: number | null;
   costMicro: number | null;
+  latencyMs: number | null;
 };
 
 /** The installation, as the runner drives it: the operator's own routes and reads, signed in as the seeded manager. */
@@ -75,8 +95,9 @@ export interface Installation {
   start(target: CaseTarget, assist: boolean): Promise<RouteAnswer>;
   assist(target: CaseTarget, investigationId: string): Promise<RouteAnswer>;
   cancel(target: CaseTarget, investigationId: string): Promise<RouteAnswer>;
-  /** The investigation's status and stored result, read through the operator's own access. */
+  /** The investigation's status and stored result, read through the operator's own access; null when there is no such investigation. Throws when the read fails. */
   readInvestigation(investigationId: string): Promise<{ status: string; result: unknown } | null>;
+  /** The investigation's run record; null when it has none. Throws when the read fails. */
   readRun(investigationId: string): Promise<RunRow | null>;
   /** When the organization's oldest assisted run in the last 24 hours leaves the cap's window, if it can tell. */
   capFreesAt(organizationId: string): Promise<string | null>;
@@ -86,16 +107,33 @@ export interface Installation {
 
 /** What the runner logs that is not a run record: closed codes and seeded ids only. */
 export type LogEvent =
+  | { event: "pass" }
   | { event: "setting"; organization: string; plugin: string; enabled: boolean }
   | { event: "setup_refused"; arm: EvaluationArm; case: CaseKey; repeat: number; code: string }
-  | { event: "cancelled"; arm: EvaluationArm; case: CaseKey; repeat: number; status: string };
+  /** The state an investigation was left in, and what its cancel answered (`not_needed` when it was not running). */
+  | { event: "settled"; arm: EvaluationArm; case: CaseKey; repeat: number; status: string; cancel: string };
 
-/** Where the batch keeps what it writes. The reference results are the maintainer's, never published. */
+/** An arm 3 run between its start and its record: private, since it names the investigation. */
+export type PendingRun = {
+  case: CaseKey;
+  repeat: number;
+  investigationId: string;
+  /** The runner's wall clock from start to the assist's answer; null until the answer came. */
+  latencyMs: number | null;
+  /** The answer's stop reason, if it gave one, and its code, for a refusal. */
+  stopReason: string | null;
+  code: string | null;
+};
+
+/** Where the batch keeps what it writes. The reference results and pending runs are the maintainer's, never published. */
 export interface Store {
   has(arm: EvaluationArm, key: CaseKey, repeat: number): boolean;
   write(record: RunRecord): void;
   reference(key: CaseKey, repeat: number): SiteDayResult | null;
   setReference(key: CaseKey, repeat: number, result: SiteDayResult): void;
+  pending(): PendingRun[];
+  setPending(run: PendingRun): void;
+  clearPending(key: CaseKey, repeat: number): void;
   log(event: LogEvent): void;
 }
 
@@ -109,6 +147,8 @@ export type BatchOptions = {
   commit: string;
   seed: string;
   say?: (line: string) => void;
+  /** The wait between tries of a failed read; 2 seconds unless a test says otherwise. */
+  retryDelayMs?: number;
 };
 
 export type BatchOutcome = {
@@ -126,6 +166,7 @@ export const DETERMINISTIC_RUNS = 2;
 const ASSISTANT = "assistant";
 const CAP_REACHED = "agent_run_cap_reached";
 const TOKEN = /^[a-z0-9_]{1,64}$/;
+const READ_TRIES = 3;
 
 /** A refusal's code as the log keeps it: the route's code if it is a token, else its outcome, else the status. */
 function codeOf(answer: RouteAnswer): string {
@@ -152,7 +193,9 @@ const CONFIG_VERSION = /^(?=.*[0-9])[a-z0-9]+(?:[._-][a-z0-9]+){0,4}$/;
 export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
   const { installation, store, targets, expectations, commit, seed } = options;
   const say = options.say ?? (() => {});
+  const retryDelayMs = options.retryDelayMs ?? 2000;
   const outcome: BatchOutcome = { stopped: null, capped: [], remaining: 0 };
+  store.log({ event: "pass" });
 
   const write = (record: RunRecord) => {
     const problem = runRecordProblem(record);
@@ -175,18 +218,32 @@ export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
       return { status: 0, body: { code: "network_error" } };
     }
   };
-  const storedResult = async (id: string): Promise<SiteDayResult | null> => {
-    const read = await installation.readInvestigation(id).catch(() => null);
-    const parsed = siteDayResultSchema.safeParse(read?.result);
-    return read?.status === "completed" && parsed.success ? parsed.data : null;
+  /** A read tried READ_TRIES times; the last failure is thrown, naming what was read. */
+  const read = async <T>(what: string, step: () => Promise<T>): Promise<T> => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await step();
+      } catch {
+        if (attempt >= READ_TRIES) throw new Error(`${what} could not be read; run the runner again with the same --out to finish it`);
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      }
+    }
   };
-  /** Cancels an investigation the run left running, after logging its state. */
+  /** The stored result, if the investigation completed with a valid one. */
+  const resultOf = (stored: { status: string; result: unknown } | null): SiteDayResult | null => {
+    const parsed = siteDayResultSchema.safeParse(stored?.result);
+    return stored?.status === "completed" && parsed.success ? parsed.data : null;
+  };
+  /** Logs the state an investigation was left in, and cancels it if it is still running. */
   const settle = async (arm: EvaluationArm, target: CaseTarget, repeat: number, id: string | null) => {
     if (!id) return;
-    const read = await installation.readInvestigation(id).catch(() => null);
-    if (read?.status !== "running") return;
-    store.log({ event: "cancelled", arm, case: target.key, repeat, status: read.status });
-    await call(() => installation.cancel(target, id));
+    const status = await installation.readInvestigation(id).then((r) => r?.status ?? "unknown", () => "unknown");
+    let cancel = "not_needed";
+    if (status === "running" || status === "unknown") {
+      const answer = await call(() => installation.cancel(target, id));
+      cancel = answer.status === 200 ? "cancelled" : codeOf(answer);
+    }
+    store.log({ event: "settled", arm, case: target.key, repeat, status, cancel });
   };
 
   // Arm 2.
@@ -194,11 +251,11 @@ export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
     for (let repeat = 1; repeat <= DETERMINISTIC_RUNS; repeat += 1) {
       for (const target of targets) {
         if (store.has("deterministic", target.key, repeat)) continue;
-        const started = options.installation.now();
+        const started = installation.now();
         const answer = await call(() => installation.start(target, false));
         const latencyMs = Math.max(0, Math.round(installation.now() - started));
         const id = idOf(answer);
-        const result = answer.status === 201 && answer.body.outcome === "completed" && id ? await storedResult(id) : null;
+        const result = id ? resultOf(await read(`arm 2's investigation of ${target.key}`, () => installation.readInvestigation(id))) : null;
         if (!result) {
           // The investigator always answers once it has evidence, so a start
           // without a stored result is the installation's refusal (the running
@@ -250,6 +307,66 @@ export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
   }
 
   const capped = new Set<string>();
+  const targetOf = new Map(targets.map((t) => [t.key, t]));
+
+  /** Writes a pending run's record from what the database holds, or logs it as no run; the pending entry goes once it is settled either way. */
+  const finish = async (pending: PendingRun, target: CaseTarget) => {
+    const { repeat, investigationId: id } = pending;
+    const run = await read(`the run record of ${target.key} repeat ${repeat}`, () => installation.readRun(id));
+    if (!run) {
+      const code = pending.code ?? "no_run_record";
+      store.log({ event: "setup_refused", arm: "agent", case: target.key, repeat, code });
+      say(`agent ${target.key} repeat ${repeat}: refused before a run (${code})`);
+      await settle("agent", target, repeat, id);
+      store.clearPending(target.key, repeat);
+      outcome.remaining += 1;
+      if (code === CAP_REACHED && !capped.has(target.organizationId)) {
+        capped.add(target.organizationId);
+        outcome.capped.push({ organization: target.organizationId, freesAt: await installation.capFreesAt(target.organizationId).catch(() => null) });
+      }
+      return;
+    }
+    let identity: { model: string; configVersion: string };
+    try {
+      identity = {
+        model: token(run.modelConfigId, "model", MODEL_ID),
+        configVersion: token(`${run.harnessId}-${run.harnessVersion}`, "configuration version", CONFIG_VERSION),
+      };
+    } catch (error) {
+      // The run cannot be recorded until the runner learns this harness's identity: its investigation is not left running.
+      await settle("agent", target, repeat, id);
+      throw error;
+    }
+    const stored = await read(`the investigation of ${target.key} repeat ${repeat}`, () => installation.readInvestigation(id));
+    const result = resultOf(stored);
+    const figures = { toolCalls: run.toolCalls, costMicroUsd: run.costMicro, tokensIn: run.inputTokens, tokensOut: run.outputTokens };
+    const latencyMs = pending.latencyMs ?? run.latencyMs;
+    if (result) {
+      const support = citationSupport(result, store.reference(target.key, 1)!);
+      write({ ...base("agent", target.key, repeat), ...identity, ...figures, latencyMs, ...answerOf(result), unsupportedClaims: support.unsupported, stopReason: "completed" });
+      say(`agent ${target.key} repeat ${repeat}: ${result.outcome}`);
+    } else {
+      const reason = pending.stopReason;
+      const stopReason: StopReason =
+        reason !== null && reason !== "completed" && (STOP_REASONS as readonly string[]).includes(reason) ? (reason as StopReason) : "unexpected_answer";
+      write({ ...base("agent", target.key, repeat), ...identity, ...figures, latencyMs, ...noAnswer, unsupportedClaims: 0, stopReason });
+      say(`agent ${target.key} repeat ${repeat}: no result (${stopReason})`);
+      await settle("agent", target, repeat, id);
+    }
+    store.clearPending(target.key, repeat);
+  };
+
+  // Runs an earlier invocation started and did not finish.
+  for (const pending of store.pending()) {
+    const target = targetOf.get(pending.case);
+    if (!target || store.has("agent", pending.case, pending.repeat)) {
+      store.clearPending(pending.case, pending.repeat);
+      continue;
+    }
+    say(`agent ${pending.case} repeat ${pending.repeat}: finishing a run an earlier invocation started`);
+    await finish(pending, target);
+  }
+
   for (let repeat = 1; repeat <= options.agentRepeats; repeat += 1) {
     for (const target of targets) {
       if (store.has("agent", target.key, repeat)) continue;
@@ -257,57 +374,29 @@ export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
         outcome.remaining += 1;
         continue;
       }
-      const refused = async (code: string, id: string | null) => {
-        store.log({ event: "setup_refused", arm: "agent", case: target.key, repeat, code });
-        say(`agent ${target.key} repeat ${repeat}: refused before a run (${code})`);
-        await settle("agent", target, repeat, id);
-        outcome.remaining += 1;
-      };
-
       const started = installation.now();
       const start = await call(() => installation.start(target, true));
       const id = idOf(start);
       if (!(start.status === 201 && start.body.outcome === "captured" && id)) {
-        await refused(codeOf(start), id);
+        store.log({ event: "setup_refused", arm: "agent", case: target.key, repeat, code: codeOf(start) });
+        say(`agent ${target.key} repeat ${repeat}: refused before a run (${codeOf(start)})`);
+        await settle("agent", target, repeat, id);
+        outcome.remaining += 1;
         continue;
       }
+      const pending: PendingRun = { case: target.key, repeat, investigationId: id, latencyMs: null, stopReason: null, code: null };
+      store.setPending(pending);
       const answer = await call(() => installation.assist(target, id));
-      const latencyMs = Math.max(0, Math.round(installation.now() - started));
-      const run = await installation.readRun(id).catch(() => null);
-      if (!run) {
-        const code = codeOf(answer);
-        await refused(code, id);
-        if (code === CAP_REACHED) {
-          capped.add(target.organizationId);
-          outcome.capped.push({ organization: target.organizationId, freesAt: await installation.capFreesAt(target.organizationId).catch(() => null) });
-        }
-        continue;
-      }
-
-      const identity = {
-        model: token(run.modelConfigId, "model", MODEL_ID),
-        configVersion: token(`${run.harnessId}-${run.harnessVersion}`, "configuration version", CONFIG_VERSION),
-        toolCalls: run.toolCalls,
-        latencyMs,
-        costMicroUsd: run.costMicro,
-        tokensIn: run.inputTokens,
-        tokensOut: run.outputTokens,
-      };
-      const result = answer.status === 200 && answer.body.outcome === "completed" ? await storedResult(id) : null;
-      if (result) {
-        const support = citationSupport(result, store.reference(target.key, 1)!);
-        write({ ...base("agent", target.key, repeat), ...identity, ...answerOf(result), unsupportedClaims: support.unsupported, stopReason: "completed" });
-        say(`agent ${target.key} repeat ${repeat}: ${result.outcome}`);
-        continue;
-      }
       const reason = answer.body.stop_reason;
-      const stopReason: StopReason =
-        typeof reason === "string" && reason !== "completed" && (STOP_REASONS as readonly string[]).includes(reason) ? (reason as StopReason) : "unexpected_answer";
-      write({ ...base("agent", target.key, repeat), ...identity, ...noAnswer, unsupportedClaims: 0, stopReason });
-      say(`agent ${target.key} repeat ${repeat}: no result (${stopReason})`);
-      await settle("agent", target, repeat, id);
+      const answered: PendingRun = {
+        ...pending,
+        latencyMs: Math.max(0, Math.round(installation.now() - started)),
+        stopReason: typeof reason === "string" && TOKEN.test(reason) ? reason : null,
+        code: codeOf(answer),
+      };
+      store.setPending(answered);
+      await finish(answered, target);
     }
   }
-  outcome.capped = outcome.capped.filter((c, i, all) => all.findIndex((o) => o.organization === c.organization) === i);
   return outcome;
 }

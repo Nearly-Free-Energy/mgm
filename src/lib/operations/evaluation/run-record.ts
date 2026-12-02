@@ -165,7 +165,10 @@ export const runRecordSchema = z
       }
     } else {
       if (record.minutes !== null) problem("minutes", "only the manual arm records minutes");
-      if (record.latencyMs === null) problem("latencyMs", "a machine arm records its latency");
+      // An agent run that stopped may have lost its answer before it was timed (below).
+      if (record.latencyMs === null && !(record.arm === "agent" && record.stopReason !== "completed")) {
+        problem("latencyMs", "a machine arm records its latency");
+      }
     }
 
     if (record.arm === "deterministic") {
@@ -181,12 +184,12 @@ export const runRecordSchema = z
       if (record.model === null) problem("model", "the agent arm records its model and configuration");
       // A completed run's figures are always in its run record. A run that
       // stopped can end without its record being finished (a refused finish
-      // leaves the reservation to expire with no figures): its tool calls,
-      // cost and tokens are then unknown, not zero. Its latency is the
-      // runner's own clock, so it is always known.
-      for (const [name, value] of Object.entries(machine)) {
-        if (value === null && (record.stopReason === "completed" || name === "latencyMs")) {
-          problem(name, "the agent arm records every machine measure of a completed run, and the latency of every run");
+      // leaves the reservation to expire with no figures), and the runner can
+      // lose the assist's answer before timing it: its figures are then
+      // unknown, not zero.
+      if (record.stopReason === "completed") {
+        for (const [name, value] of Object.entries(machine)) {
+          if (value === null) problem(name, "the agent arm records every machine measure of a completed run");
         }
       }
     }

@@ -9,11 +9,13 @@
  *   records/<arm>-<case>-r<n>.json   one run record each: public, the packet's source
  *   log.jsonl              settings changed, refusals before a run, cancels: public
  *   private/               arm 2's stored results, the reference for citation
- *                          support. They hold evidence pointers, so they stay
- *                          on the maintainer's machine with any trace (§ 9).
+ *                          support, and the arm 3 runs started and not yet
+ *                          recorded. They hold evidence pointers and
+ *                          investigation ids, so they stay on the
+ *                          maintainer's machine with any trace (§ 9).
  *   packet.md              the rendered packet
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   CASE_KEYS,
@@ -25,7 +27,7 @@ import {
   type SetupRefusal,
 } from "../../src/lib/operations/evaluation/index.ts";
 import { siteDayResultSchema, type SiteDayResult } from "../../src/lib/operations/site-day-result.ts";
-import type { LogEvent, Store } from "./batch.ts";
+import type { LogEvent, PendingRun, Store } from "./batch.ts";
 
 export type Evaluation = { commit: string; seed: string; agentRepeats: number; cases: CaseKey[] };
 
@@ -70,6 +72,25 @@ export class FileStore implements Store {
   }
   private referencePath(key: CaseKey, repeat: number) {
     return path.join(this.dir, "private", `deterministic-${key}-r${repeat}.result.json`);
+  }
+  private pendingPath(key: CaseKey, repeat: number) {
+    return path.join(this.dir, "private", `pending-agent-${key}-r${repeat}.json`);
+  }
+
+  pending(): PendingRun[] {
+    const dir = path.join(this.dir, "private");
+    return readdirSync(dir)
+      .filter((f) => /^pending-agent-C\d\d-r\d+\.json$/.test(f))
+      .sort()
+      .map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")) as PendingRun);
+  }
+
+  setPending(run: PendingRun): void {
+    writeFileSync(this.pendingPath(run.case, run.repeat), `${JSON.stringify(run, null, 2)}\n`);
+  }
+
+  clearPending(key: CaseKey, repeat: number): void {
+    rmSync(this.pendingPath(key, repeat), { force: true });
   }
 
   has(arm: EvaluationArm, key: CaseKey, repeat: number): boolean {
@@ -116,6 +137,11 @@ export class FileStore implements Store {
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as LogEvent);
+  }
+
+  /** When each invocation began, from the log. */
+  passes(): string[] {
+    return this.events().flatMap((e) => (e.event === "pass" && "at" in e ? [String((e as { at: unknown }).at)] : []));
   }
 
   setupRefusals(): SetupRefusal[] {

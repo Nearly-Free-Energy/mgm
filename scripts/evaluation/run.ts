@@ -12,9 +12,11 @@
  * (./installation.ts, ./batch.ts) and renders the packet. Run it again with
  * the same --out to carry on: it skips every run already recorded, so passes
  * split over days by the run cap add up to one evaluation. `run` refuses a
- * working tree with uncommitted changes, so the commit a record names is the
- * code it ran; the manual arm's records take the evaluation's commit, or the
- * checkout's when the manual arm is imported first.
+ * checkout with uncommitted changes to the code (tracked or not), so the
+ * commit a record names is this checkout's code. It cannot see which code the
+ * app at --app-url runs: start the app from this same checkout. The manual
+ * arm's records take the evaluation's commit, or the checkout's when the
+ * manual arm is imported first.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -61,10 +63,13 @@ function git(...args: string[]): string {
   return out.stdout.trim();
 }
 
-/** The commit the checkout is at, refusing uncommitted changes to tracked files. */
+/** The paths whose code the app, the runner or the seed run. */
+const CODE_PATHS = ["src", "scripts", "supabase", "packages", "package.json", "package-lock.json", "next.config.ts"];
+
+/** The commit the checkout is at, refusing uncommitted changes to the code, new files included (ignored ones aside). */
 function cleanCommit(): string {
-  if (git("status", "--porcelain", "--untracked-files=no")) {
-    throw new Error("the working tree has uncommitted changes; commit or discard them, so the records name the code that ran");
+  if (git("status", "--porcelain", "--", ...CODE_PATHS)) {
+    throw new Error("the checkout has uncommitted changes to its code; commit or discard them, so the records name the code that ran");
   }
   return git("rev-parse", "HEAD");
 }
@@ -88,6 +93,7 @@ function writePacket(store: FileStore, evaluation: Evaluation): string {
       agentRepeats: evaluation.agentRepeats,
       setupRefusals: store.setupRefusals(),
       changes: store.changes(),
+      passes: store.passes(),
     })
   );
 }

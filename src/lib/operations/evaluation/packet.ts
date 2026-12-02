@@ -49,6 +49,8 @@ export type PacketInput = {
   agentRepeats: number;
   setupRefusals: readonly SetupRefusal[];
   changes: readonly SettingChange[];
+  /** When each invocation of the runner began, as ISO times (§ 3's passes). */
+  passes: readonly string[];
 };
 
 const NO_RESULT = "no result";
@@ -146,6 +148,8 @@ export function renderPacket(input: PacketInput): string {
   out.push(`- **Model (arm 3):** ${models.length ? models.join("; ") : "arm 3 has not run"}`);
   out.push("- **The model's retention class, and the date it was checked on the vendor's page:** _to fill in_");
   out.push("- **Settings and limits used** (per-run limits, the run cap and its value): _to fill in_");
+  const days = distinct(input.passes.map((at) => at.slice(0, 10))).sort();
+  out.push(`- **Passes of the runner (§ 3):** ${input.passes.length}${days.length ? `, on ${days.join(", ")} (UTC)` : ""}`);
   out.push(
     `- **Settings the runner changed for the evaluation (§ 2):** ${
       input.changes.length
@@ -216,12 +220,13 @@ export function renderPacket(input: PacketInput): string {
       right((s) => s.findings.correct),
       right((s) => s.hypotheses.correct),
       right((s) => s.abstention.correct),
+      `${scores.filter((s) => s.outcome.actual === "escalation").length}, ${scores.filter((s) => s.outcome.actual === "escalation" && s.role.correct).length}`,
     ];
   };
   out.push("### Runs right, by arm", "");
   out.push(
     table(
-      ["Arm", "Runs scored", "All fields", "Outcome", "Role", "Findings", "Hypotheses", "Abstention"],
+      ["Arm", "Runs scored", "All fields", "Outcome", "Role", "Findings", "Hypotheses", "Abstention", "Escalated, of them with the expected role"],
       [
         totals("manual", (key) => of("manual", key).slice(0, 1)),
         totals("deterministic", (key) => of("deterministic", key).slice(0, 1)),
@@ -231,15 +236,30 @@ export function renderPacket(input: PacketInput): string {
     ""
   );
 
-  // Arm 3's measures.
-  out.push("### Arm 3's measures by case (§ 7)", "");
   const known = (rs: readonly RunRecord[], pick: (r: RunRecord) => number | null) => rs.map(pick).filter((v): v is number => v !== null);
   const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
-  const sumText = (rs: readonly RunRecord[], pick: (r: RunRecord) => number | null) => {
-    const values = known(rs, pick);
-    const unknown = rs.length - values.length;
-    return `${sum(values)}${unknown ? ` (${unknown} unknown)` : ""}`;
+  const unknownText = (rs: readonly RunRecord[], pick: (r: RunRecord) => number | null) => {
+    const unknown = rs.length - known(rs, pick).length;
+    return unknown ? ` (${unknown} unknown)` : "";
   };
+  const sumText = (rs: readonly RunRecord[], pick: (r: RunRecord) => number | null) => `${sum(known(rs, pick))}${unknownText(rs, pick)}`;
+
+  // Arms 1 and 2's measures.
+  out.push("### Arms 1 and 2's measures by case (§ 7)", "");
+  out.push(
+    table(
+      ["Case", "Arm 1 minutes", "Arm 1 unsupported claims (the scorer's)", "Arm 2 time (s)"],
+      cases.map((key) => {
+        const manual = of("manual", key)[0];
+        const deterministic = of("deterministic", key)[0];
+        return [key, manual ? `${manual.minutes}` : "not run", manual ? `${manual.unsupportedClaims}` : "not run", deterministic ? seconds(deterministic.latencyMs) : "not run"];
+      })
+    ),
+    ""
+  );
+
+  // Arm 3's measures.
+  out.push("### Arm 3's measures by case (§ 7)", "");
   out.push(
     table(
       ["Case", "Runs", "With a result", "Median time (s)", "Median tool calls", "Tokens in", "Tokens out", "Cost (µUSD)", "Unsupported claims"],
@@ -250,8 +270,8 @@ export function renderPacket(input: PacketInput): string {
           key,
           `${rs.length}/${agentRepeats}`,
           `${rs.filter((r) => r.outcome !== null).length}`,
-          seconds(median(known(rs, (r) => r.latencyMs))),
-          toolCalls === null ? "–" : `${toolCalls}`,
+          `${seconds(median(known(rs, (r) => r.latencyMs)))}${unknownText(rs, (r) => r.latencyMs)}`,
+          `${toolCalls === null ? "–" : toolCalls}${unknownText(rs, (r) => r.toolCalls)}`,
           sumText(rs, (r) => r.tokensIn),
           sumText(rs, (r) => r.tokensOut),
           sumText(rs, (r) => r.costMicroUsd),
@@ -263,8 +283,15 @@ export function renderPacket(input: PacketInput): string {
   );
   const completed = agentRecords.filter((r) => r.outcome !== null).length;
   const cost = sum(known(agentRecords, (r) => r.costMicroUsd));
+  const costUnknown = agentRecords.length - known(agentRecords, (r) => r.costMicroUsd).length;
   out.push(
-    `- **Cost per completed operation:** ${completed ? `${Math.round(cost / completed)} µUSD (${cost} µUSD over ${agentRecords.length} runs, divided by the ${completed} with a result)` : "none completed"}.`,
+    `- **Cost per completed operation:** ${
+      completed
+        ? `${Math.round(cost / completed)} µUSD (${cost} µUSD over ${agentRecords.length} runs${
+            costUnknown ? `, ${costUnknown} of them with their cost unknown and left out, so this is a lower bound` : ""
+          }, divided by the ${completed} with a result)`
+        : "none completed"
+    }.`,
     "- **Time** is wall-clock from the start request to the run's last answer, measured by the runner; arm 2's is its start alone. **Latency per model call** is unmeasured: the run record holds the run's total only.",
     "- **Unsupported claims** are citation support (§ 5): claims arm 3 shares with arm 2 whose citations miss an item arm 2 cites. A claim arm 2 does not make is not counted here; it is an extra member of the set above.",
     ""

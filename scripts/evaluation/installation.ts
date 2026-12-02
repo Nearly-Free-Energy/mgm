@@ -32,7 +32,13 @@ export const SEEDED_ORGANIZATIONS = ["00000000-0000-4000-8000-0000000c00a0", "00
 const microgridId = (nn: string) => `00000000-0000-4000-8000-0000000c00${nn}`;
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-/** The assist route may run 300 seconds; a little more before the runner gives up on an answer. */
+/**
+ * Longer than the assist route can take: the loop's own wall-clock budget is
+ * 120 seconds (REGISTERED_BUDGETS in src/lib/operations/assisted-wiring.ts)
+ * and the route's `maxDuration` is 300. If either is raised past this, raise
+ * this too, or every longer run is read without its answer (the batch still
+ * reads its result and figures from the database, but not its stop reason).
+ */
 const REQUEST_TIMEOUT_MS = 330_000;
 /** Refresh the session this long before it expires, so middleware never has to (it would spend the refresh token). */
 const REFRESH_MARGIN_MS = 10 * 60_000;
@@ -83,6 +89,13 @@ export async function openInstallation(options: { repoRoot: string; appUrl: stri
   const { apiUrl, anonKey, serviceKey } = supabaseStatus(options.repoRoot);
 
   const admin = createClient(apiUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  // Look the account up first: for an address with no account, generate_link
+  // makes one, and the runner must not create an account on a stack that is
+  // not the seeded one.
+  const account = await admin.auth.admin.getUserById(SEEDED_MANAGER.id);
+  if (account.error || account.data.user?.email?.toLowerCase() !== SEEDED_MANAGER.email) {
+    throw new Error(`the seeded manager (${SEEDED_MANAGER.email}) is not on this Supabase: is the investigation seed loaded? (scripts/seed-investigation-cases.sh --disposable)`);
+  }
   const link = await admin.auth.admin.generateLink({ type: "magiclink", email: SEEDED_MANAGER.email });
   if (link.error || !link.data.properties?.hashed_token) {
     throw new Error(`no sign-in link for ${SEEDED_MANAGER.email}: is the investigation seed loaded? (scripts/seed-investigation-cases.sh --disposable)`);
@@ -184,20 +197,23 @@ export async function openInstallation(options: { repoRoot: string; appUrl: stri
     async readInvestigation(id) {
       await fresh();
       const { data, error } = await session.from("operations").select("status, result").eq("id", id).maybeSingle();
-      if (error || !data) return null;
-      return data as { status: string; result: unknown };
+      if (error) throw new Error("the investigation could not be read");
+      return (data as { status: string; result: unknown } | null) ?? null;
     },
     async readRun(id): Promise<RunRow | null> {
       await fresh();
       const { data, error } = await session
         .from("operation_agent_runs")
-        .select("harness_id, harness_version, model_config_id, status, tool_calls, input_tokens, output_tokens, cost_micro")
+        .select("harness_id, harness_version, model_config_id, status, tool_calls, input_tokens, output_tokens, cost_micro, latency_ms")
         .eq("operation_id", id)
         .maybeSingle();
       if (error) throw new Error("the run record could not be read");
       if (!data) return null;
       const row = data as Record<string, unknown>;
-      const figure = (v: unknown) => (typeof v === "number" ? v : null);
+      // An unfinished record holds 0 in every figure column
+      // (operation_agent_runs_unfinished_has_no_figures): unknown, not zero.
+      const unfinished = row.status === "running" || row.status === "expired";
+      const figure = (v: unknown) => (!unfinished && typeof v === "number" ? v : null);
       return {
         harnessId: String(row.harness_id),
         harnessVersion: String(row.harness_version),
@@ -207,6 +223,7 @@ export async function openInstallation(options: { repoRoot: string; appUrl: stri
         inputTokens: figure(row.input_tokens),
         outputTokens: figure(row.output_tokens),
         costMicro: figure(row.cost_micro),
+        latencyMs: figure(row.latency_ms),
       };
     },
     async capFreesAt(organizationId) {

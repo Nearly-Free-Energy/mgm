@@ -8,9 +8,12 @@
  *
  * - Arm 2 reproduces 24 of 24, and the packet matches the committed golden
  *   file (regenerate with MGM_WRITE_EVALUATION_GOLDEN=1, then read the diff).
- * - A failing run is a record with its stop reason, and the batch carries on.
+ * - A failing run is a record with its stop reason, and the batch carries on;
+ *   a run whose answer was lost is scored on what the database stored, and
+ *   an unfinished run record's figures are unknown, not zero.
  * - A refusal before a run (the run cap) is logged, not recorded, and the
- *   next invocation with the same output directory runs it.
+ *   next invocation with the same output directory runs it; a run the runner
+ *   could not read is finished by the next invocation, not run again.
  * - What the runner publishes holds no token, id of an investigation or its
  *   evidence, tenant or device name, or any text a route answered with.
  * - The runner starts under plain Node, as `npm run evaluation` runs it.
@@ -41,6 +44,8 @@ const ORG_A = "00000000-0000-4000-8000-0000000c00a0";
 const ORG_B = "00000000-0000-4000-8000-0000000c00b0";
 /** Text the double puts in every answer, which must never reach a published file. */
 const SENTINEL = "SENTINEL words a route answered with";
+/** What a route or a session could carry and the runner must not publish: put in every answer, so the scan has something to catch. */
+const LEAKS = { access_token: "eyJleaked.token", authorization: "Bearer leaked", cookie: "sb-127-auth-token=leaked", device: { name: "Battery" }, tenant: { name: "Unit 1", phone: "+000000000000", email: "tenant@example.org" } };
 
 let cases: Record<CaseId, CapturedCase>;
 const dirs: string[] = [];
@@ -62,13 +67,20 @@ const targets = (): CaseTarget[] =>
     date: c.date,
   }));
 
-type Fault = (step: { kind: "start" | "assist"; key: CaseKey; attempt: number; assist: boolean }) => RouteAnswer | "throw" | "throw_after_reserve" | undefined;
+type Fault = (step: {
+  kind: "start" | "assist";
+  key: CaseKey;
+  attempt: number;
+  assist: boolean;
+}) => RouteAnswer | "throw" | "throw_after_reserve" | "drop_after_commit" | "unfinished" | "unreadable" | undefined;
 
 /** The installation, as its routes answer: a fresh investigation per start, results the investigator computes on the case's captured evidence. */
 class DoubleInstallation implements Installation {
   readonly ids: string[] = [];
   readonly plugins = new Map<string, boolean>([[`${ORG_A}/assistant`, false], [`${ORG_B}/assistant`, false]]);
   readonly cancelled: string[] = [];
+  readonly assistedStarts: CaseKey[] = [];
+  private readonly unreadable = new Set<string>();
   private readonly ops = new Map<string, { key: CaseKey; status: string; result: SiteDayResult | null; run: RunRow | null }>();
   private readonly attempts = new Map<string, number>();
   private counter = 0;
@@ -90,7 +102,11 @@ class DoubleInstallation implements Installation {
     return investigate([{ id: this.uuid("e"), snapshot: cases[key].snapshot }]);
   }
   private answer(status: number, body: Record<string, unknown>): RouteAnswer {
-    return { status, body: { message: SENTINEL, ...body } };
+    return { status, body: { message: SENTINEL, ...LEAKS, ...body } };
+  }
+  /** Reads of the investigations made unreadable work again, as after a passing outage. */
+  heal() {
+    this.unreadable.clear();
   }
 
   async pluginEnabled(organizationId: string, plugin: string) {
@@ -110,24 +126,37 @@ class DoubleInstallation implements Installation {
       return this.answer(201, { investigation_id: id, status: "completed", failure_code: null, outcome: "completed" });
     }
     this.ops.set(id, { key: target.key, status: "running", result: null, run: null });
+    this.assistedStarts.push(target.key);
     return this.answer(201, { investigation_id: id, status: "running", failure_code: null, outcome: "captured" });
   }
   async assist(target: CaseTarget, id: string) {
     const op = this.ops.get(id)!;
-    const run: RunRow = { harnessId: "scripted", harnessVersion: "1", modelConfigId: "scripted-echo", status: "completed", toolCalls: 2, inputTokens: 0, outputTokens: 0, costMicro: 0 };
+    const run: RunRow = { harnessId: "scripted", harnessVersion: "1", modelConfigId: "scripted-echo", status: "completed", toolCalls: 2, inputTokens: 0, outputTokens: 0, costMicro: 0, latencyMs: 600 };
     const fault = this.fault({ kind: "assist", key: target.key, attempt: this.attempt("assist", target.key), assist: true });
     if (fault === "throw_after_reserve") {
       op.run = { ...run, status: "error" };
       throw new Error(SENTINEL);
     }
+    if (fault === "drop_after_commit") {
+      op.status = "completed";
+      op.result = this.computed(target.key);
+      op.run = run;
+      throw new Error(SENTINEL);
+    }
+    if (fault === "unfinished") {
+      // As the installation reads a reservation that was never finished: no figures.
+      op.run = { ...run, status: "running", toolCalls: null, inputTokens: null, outputTokens: null, costMicro: null, latencyMs: null };
+      return this.answer(200, { investigation_id: id, status: "running", outcome: "stopped", stop_reason: "aborted", run_recorded: false });
+    }
     if (fault === "throw") throw new Error(SENTINEL);
     if (fault && typeof fault === "object") {
       if (fault.body.outcome === "stopped") op.run = { ...run, status: "stopped_budget", toolCalls: 8 };
-      return { status: fault.status, body: { message: SENTINEL, investigation_id: id, ...fault.body } };
+      return { status: fault.status, body: { message: SENTINEL, ...LEAKS, investigation_id: id, ...fault.body } };
     }
     op.status = "completed";
     op.result = this.computed(target.key);
     op.run = run;
+    if (fault === "unreadable") this.unreadable.add(id);
     return this.answer(200, { investigation_id: id, status: "completed", failure_code: null, outcome: "completed", run_recorded: true });
   }
   async cancel(_target: CaseTarget, id: string) {
@@ -137,6 +166,7 @@ class DoubleInstallation implements Installation {
     return this.answer(200, { investigation_id: id, status: "cancelled" });
   }
   async readInvestigation(id: string) {
+    if (this.unreadable.has(id)) throw new Error(SENTINEL);
     const op = this.ops.get(id);
     return op ? { status: op.status, result: op.result } : null;
   }
@@ -159,7 +189,7 @@ function freshStore(): FileStore {
 }
 
 const batch = (installation: Installation, store: FileStore, arms: ("deterministic" | "agent")[] = ["deterministic", "agent"]) =>
-  runBatch({ installation, store, targets: targets(), expectations, arms, agentRepeats: 5, commit: COMMIT, seed: SITE_FIXTURE_SEED });
+  runBatch({ installation, store, targets: targets(), expectations, arms, agentRepeats: 5, commit: COMMIT, seed: SITE_FIXTURE_SEED, retryDelayMs: 0 });
 
 const packetOf = (store: FileStore) =>
   renderPacket({
@@ -170,11 +200,14 @@ const packetOf = (store: FileStore) =>
     agentRepeats: 5,
     setupRefusals: store.setupRefusals(),
     changes: store.changes(),
+    passes: store.passes(),
   });
 
-/** The faults of the failure run: a dropped connection after the run was reserved, a budget stop, and the run cap. */
+/** The faults of the failure run: a dropped connection after the run was reserved, and after its result was stored, an unfinished run record, a budget stop, and the run cap. */
 const faults: Fault = ({ kind, key, attempt }) => {
   if (kind === "assist" && key === "C05" && attempt === 2) return "throw_after_reserve";
+  if (kind === "assist" && key === "C08" && attempt === 2) return "drop_after_commit";
+  if (kind === "assist" && key === "C10" && attempt === 1) return "unfinished";
   if (kind === "assist" && key === "C07" && attempt === 3) return { status: 200, body: { status: "running", outcome: "stopped", stop_reason: "budget_tool_calls", refusal: null, run_recorded: true } };
   if (kind === "assist" && key === "C09" && attempt === 4) return { status: 409, body: { code: "agent_run_cap_reached", error: SENTINEL } };
   return undefined;
@@ -203,12 +236,26 @@ describe("the evaluation runner", () => {
     const agent = () => store.records().filter((r) => r.arm === "agent");
     expect(agent().find((r) => r.case === "C05" && r.repeat === 2)).toMatchObject({ outcome: null, stopReason: "unexpected_answer", toolCalls: 2, model: "scripted-echo" });
     expect(agent().find((r) => r.case === "C07" && r.repeat === 3)).toMatchObject({ outcome: null, stopReason: "budget_tool_calls", toolCalls: 8 });
+    // The answer was lost, but the database stored the result: it is scored on that result.
+    expect(agent().find((r) => r.case === "C08" && r.repeat === 2)).toMatchObject({ outcome: "evidence_limited", stopReason: "completed", toolCalls: 2 });
+    // A run record never finished: its figures are unknown, and the runner's own clock gives the time.
+    expect(agent().find((r) => r.case === "C10" && r.repeat === 1)).toMatchObject({
+      outcome: null,
+      stopReason: "aborted",
+      toolCalls: null,
+      costMicroUsd: null,
+      tokensIn: null,
+      tokensOut: null,
+    });
+    expect(agent().find((r) => r.case === "C10" && r.repeat === 1)?.latencyMs).toBeGreaterThan(0);
     expect(store.setupRefusals()).toEqual([{ arm: "agent", case: "C09", repeat: 4, code: "agent_run_cap_reached" }]);
     // After the cap, organization A waits; organization B's C14 does not.
     expect(agent().filter((r) => r.case === "C14")).toHaveLength(5);
     expect(agent().some((r) => r.case === "C10" && r.repeat === 4)).toBe(false);
-    // Each investigation left running was cancelled: the stopped run, the dropped one, and the one the cap refused.
-    expect(installation.cancelled.sort()).toEqual(["C05", "C07", "C09"]);
+    // Each investigation left running was cancelled, and logged with what the cancel answered.
+    expect(installation.cancelled.sort()).toEqual(["C05", "C07", "C09", "C10"]);
+    expect(store.events().filter((e) => e.event === "settled")).toHaveLength(4);
+    expect(store.events().filter((e) => e.event === "settled").every((e) => e.event === "settled" && e.status === "running" && e.cancel === "cancelled")).toBe(true);
     expect(store.changes()).toEqual([
       { organization: ORG_A, plugin: "assistant", enabled: true },
       { organization: ORG_B, plugin: "assistant", enabled: true },
@@ -246,6 +293,29 @@ describe("the evaluation runner", () => {
     store.setReference("C17", 2, { ...reference, hypotheses: [] , outcome: "evidence_limited", escalateTo: null });
     expect((await batch(new DoubleInstallation(), store)).stopped).toEqual({ reason: "deterministic_differs", cases: ["C17"] });
     expect(store.records().some((r) => r.arm === "agent")).toBe(false);
+
+    // Both runs agree, on a wrong answer.
+    const wrongStore = freshStore();
+    await batch(new DoubleInstallation(), wrongStore, ["deterministic"]);
+    const wrong = { ...wrongStore.reference("C17", 1)!, hypotheses: [], outcome: "evidence_limited" as const, escalateTo: null };
+    wrongStore.setReference("C17", 1, wrong);
+    wrongStore.setReference("C17", 2, wrong);
+    expect((await batch(new DoubleInstallation(), wrongStore)).stopped).toEqual({ reason: "deterministic_wrong", cases: ["C17"] });
+    expect(wrongStore.records().some((r) => r.arm === "agent")).toBe(false);
+  });
+
+  it("finishes a run it could not read on the next invocation, from what the database stored, without running it again", async () => {
+    const store = freshStore();
+    const installation = new DoubleInstallation(({ kind, key, attempt }) => (kind === "assist" && key === "C11" && attempt === 2 ? "unreadable" : undefined));
+    await expect(batch(installation, store)).rejects.toThrow("the investigation of C11 repeat 2 could not be read");
+    expect(store.pending()).toMatchObject([{ case: "C11", repeat: 2, code: "completed" }]);
+    expect(store.has("agent", "C11", 2)).toBe(false);
+
+    installation.heal();
+    expect(await batch(installation, store)).toEqual({ stopped: null, capped: [], remaining: 0 });
+    expect(store.pending()).toEqual([]);
+    expect(store.records().find((r) => r.arm === "agent" && r.case === "C11" && r.repeat === 2)).toMatchObject({ outcome: "answered", stopReason: "completed" });
+    expect(installation.assistedStarts.filter((k) => k === "C11")).toHaveLength(5);
   });
 
   it("publishes no token, investigation or evidence id, device id or name, tenant data, or text a route answered with", async () => {
@@ -258,7 +328,7 @@ describe("the evaluation runner", () => {
     const published = ["evaluation.json", "log.jsonl", "packet.md", ...readdirSync(path.join(store.dir, "records")).map((f) => `records/${f}`)];
     const text = published.map((f) => readFileSync(path.join(store.dir, f), "utf8")).join("\n");
     for (const id of installation.ids) expect(text, id).not.toContain(id);
-    for (const forbidden of [SENTINEL, "Unit 1", "+000000000000", "Battery", "Grid meter", "Inverter", "Solar meter", "@example.org", "eyJ", "Bearer", "sb-", "service_role", "#/items"]) {
+    for (const forbidden of [SENTINEL, "leaked", "Unit 1", "+000000000000", "Battery", "Grid meter", "Inverter", "Solar meter", "Device ", "@example.org", "eyJ", "Bearer", "sb-", "service_role", "#/items"]) {
       expect(text, forbidden).not.toContain(forbidden);
     }
     // A device's id is its microgrid's number and its own; a microgrid's has 00 there.
@@ -297,5 +367,5 @@ describe("the evaluation runner", () => {
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain("run needs --disposable");
     expect(existsSync(path.join(dir, "out"))).toBe(false);
-  });
+  }, 180_000);
 });
