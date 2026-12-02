@@ -1,10 +1,11 @@
 /**
- * The confirmation step of Ask the assistant (#133 A3-11; ADR-009 decision 5,
- * one switch): an external action whose prepare names the provider and what is
- * sent, answers only while the assistant plugin is on, and, while the only
- * registered harness is the scripted double, says nothing leaves. The
- * registration test (assisted-step.test.ts) fails when a harness that reaches
- * a model is registered with the destination still "none".
+ * The confirmation step of Ask the assistant (#133 A3-11 and A3-12; ADR-009
+ * decision 5, one switch): an external action whose prepare names the provider,
+ * the model and what is sent, answers only while the assistant plugin is on,
+ * and, while the run is the scripted double (no provider registered), says
+ * nothing leaves. The registration test (assisted-step.test.ts) fails when a
+ * harness that reaches a model can be registered with the destination still
+ * "none".
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -12,12 +13,16 @@ import { createFmt } from "@/lib/gui/fmt";
 import type { ActionRequest } from "@/lib/gui/surface";
 import { ANTHROPIC_HOST } from "@/lib/config/model-provider";
 
+const currentRun = vi.fn<() => Promise<AssistedRun>>();
+vi.mock("../assisted-model", () => ({ currentAssistedRun: () => currentRun() }));
+
 const pluginOn = vi.fn<(client: unknown, org: string, plugin: string) => Promise<boolean>>();
 vi.mock("@/lib/plugins/state", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/plugins/state")>()),
   isPluginEnabledForOrg: (client: unknown, org: string, plugin: string) => pluginOn(client, org, plugin),
 }));
 
+import type { AssistedRun } from "../assisted-model";
 import { ASSISTANT_OFF_REASON, ASSISTANT_UNKNOWN_REASON } from "../assistant-state";
 import { OPERATIONS_SURFACE } from "../surface";
 import {
@@ -37,8 +42,22 @@ const request = (organizationId: string | null) =>
 const assist = OPERATIONS_SURFACE.actions!.find((a) => a.id === "operations.assist-investigation")!;
 
 // Braces: a beforeEach that returns a function (the mock) has it called after the test as its teardown.
+const RUN = (over: Partial<AssistedRun> = {}): AssistedRun => ({
+  provider: { name: "anthropic", host: ANTHROPIC_HOST, model: "claude-sonnet-5-5" },
+  destination: "provider",
+  harness: (() => {
+    throw new Error("not used");
+  }) as never,
+  identity: { harnessId: "messages-loop", harnessVersion: "1.p1", modelConfigId: "claude-sonnet-5-5:c1" },
+  budgets: { modelCalls: 1, toolCalls: 1, wallClockMs: 1, tokens: 1, cost: 1 },
+  ...over,
+});
+const NO_PROVIDER = RUN({ provider: null, destination: "none" });
+
 beforeEach(() => {
   pluginOn.mockReset();
+  currentRun.mockReset();
+  currentRun.mockResolvedValue(RUN());
 });
 
 const textOf = (value: unknown) => (value as { text: string }).text;
@@ -115,11 +134,34 @@ describe("the step once the harness reaches the provider", () => {
 });
 
 describe("prepareAssist", () => {
-  it("answers the step for the destination only while the assistant is on", async () => {
+  it("answers the step for the run the installation would make, naming the model, only while the assistant is on", async () => {
     pluginOn.mockResolvedValue(true);
     const answer = await prepareAssist(request(ORG));
-    expect(answer).toEqual({ ok: true, model: assistCeremony(ASSISTED_RUN_DESTINATION, fmt) });
+    expect(answer).toEqual({ ok: true, model: assistCeremony("provider", fmt, "claude-sonnet-5-5") });
     expect(pluginOn).toHaveBeenCalledWith(expect.anything(), ORG, "assistant");
+    const step = (answer as { model: ReturnType<typeof assistCeremony> }).model;
+    expect(step.facts.map((fact) => fact.label)).toEqual(["Provider", "Model", "What is sent", "Never sent", "The provider also sees"]);
+    expect(textOf(step.facts[1].value)).toBe("claude-sonnet-5-5");
+  });
+
+  it("says nothing is sent while no provider is registered, so an installation with no key is not told otherwise", async () => {
+    pluginOn.mockResolvedValue(true);
+    currentRun.mockResolvedValue(NO_PROVIDER);
+    const answer = await prepareAssist(request(ORG));
+    expect(answer).toEqual({ ok: true, model: assistCeremony("none", fmt, null) });
+    expect(JSON.stringify(answer)).not.toContain(ANTHROPIC_HOST);
+  });
+
+  it("says nothing is sent for a provider that calls no one", async () => {
+    pluginOn.mockResolvedValue(true);
+    currentRun.mockResolvedValue(RUN({ provider: { name: "test-double", host: null, model: "double" }, destination: "none" }));
+    const answer = (await prepareAssist(request(ORG))) as { model: ReturnType<typeof assistCeremony> };
+    expect(answer.model.facts).toEqual([]);
+    expect(answer.model.statement).toContain("Nothing is sent to a model provider.");
+  });
+
+  it("is the provider's step by the constant the start-up line reads, since a key set means a provider registered", () => {
+    expect(ASSISTED_RUN_DESTINATION).toBe("provider");
   });
 
   it("refuses, saying nothing about what would be sent, while the assistant is off, cannot be checked or there is no organization", async () => {
@@ -129,5 +171,6 @@ describe("prepareAssist", () => {
     expect(await prepareAssist(request(ORG))).toEqual({ ok: false, status: 503, message: ASSISTANT_UNKNOWN_REASON });
     expect(await prepareAssist(request(null))).toMatchObject({ ok: false, status: 409 });
     expect(pluginOn).toHaveBeenCalledTimes(2);
+    expect(currentRun).not.toHaveBeenCalled();
   });
 });

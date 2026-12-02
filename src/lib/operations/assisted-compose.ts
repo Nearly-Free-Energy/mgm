@@ -12,16 +12,18 @@
  * `assistant_disabled`), then the step, which reserves its one run in the
  * database before the first model call and ends it whatever happens.
  *
- * The harness is an argument, with the registered double
- * (`assisted-wiring.ts`) as the default and the only one MGM registers, so
- * nothing here can call a model. The reader the harness reads through is an
- * argument too: it is the host's reader over this request's session
+ * The harness comes from the installation's model provider registry
+ * (`assisted-model.ts`): the provider's, while one is registered, which is
+ * only while the installation's key and model are set, and the scripted double
+ * (`assisted-wiring.ts`) while none is, which calls no one. A caller that
+ * passes a harness, an identity and budgets of its own (a test) gets those.
+ * The reader the harness reads through is an argument: it is the host's reader over this request's session
  * (`hostReadPort`, built by the route), and this module imports no host
  * module. Plain start and continue never come through here and never ask the
  * assistant's gate, so they work with the plugin off.
  *
  * The investigation page shows the run, where a result came from and the
- * organization's cap (A3-10); the double is the only harness until A3-12.
+ * organization's cap (A3-10).
  */
 import "server-only";
 
@@ -30,7 +32,8 @@ import type { Budgets } from "@/lib/assistant/harness/budgets";
 import type { ReadPort } from "@/lib/assistant/harness/ports";
 import { assistantGateDecision, assistantStepGate } from "./assist-gate";
 import { runAssistedStep, type AssistedStepResult } from "./assisted-step";
-import { REGISTERED_BUDGETS, REGISTERED_RUN_IDENTITY, registeredHarness, type HarnessFactory } from "./assisted-wiring";
+import { currentAssistedRun, type AssistedRun } from "./assisted-model";
+import type { HarnessFactory } from "./assisted-wiring";
 import { operationsFailure, type OperationsCapabilityContract } from "./repository";
 import type { AssistantRunIdentity } from "./types";
 
@@ -45,9 +48,13 @@ export type AssistedStepOptions = {
   /** The harness's reads, made for this request's session and organization. */
   reads: ReadPort;
   signal?: AbortSignal;
-  /** The harness for this step; the registered double when omitted. */
+  /**
+   * The run this step makes: its harness, the identity the run record names
+   * and its limits. The installation's own (`currentAssistedRun`) when
+   * omitted; each of the three below overrides its part.
+   */
+  run?: AssistedRun;
   harness?: HarnessFactory;
-  /** What the run record names; the registered double's when omitted. */
   identity?: AssistantRunIdentity;
   budgets?: Budgets;
   now?: () => number;
@@ -64,13 +71,25 @@ export async function assistedStep(options: AssistedStepOptions): Promise<Assist
     };
   }
   const { operations } = options;
+  // The installation's run is asked for only when something of it is needed: a caller that passes all three has no use for it.
+  const { harness, identity, budgets } =
+    options.harness !== undefined && options.identity !== undefined && options.budgets !== undefined
+      ? { harness: options.harness, identity: options.identity, budgets: options.budgets }
+      : await (async () => {
+          const run = options.run ?? (await currentAssistedRun());
+          return {
+            harness: options.harness ?? run.harness,
+            identity: options.identity ?? run.identity,
+            budgets: options.budgets ?? run.budgets,
+          };
+        })();
   return runAssistedStep(
     {
       operations,
-      identity: options.identity ?? REGISTERED_RUN_IDENTITY,
+      identity,
       microgridId: options.microgridId,
-      harness: (options.harness ?? registeredHarness)({ operations, reads: options.reads }),
-      budgets: options.budgets ?? REGISTERED_BUDGETS,
+      harness: harness({ operations, reads: options.reads }),
+      budgets,
       gate: assistantStepGate(options.supabase, options.organizationId),
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.now ? { now: options.now } : {}),

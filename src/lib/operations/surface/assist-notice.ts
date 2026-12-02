@@ -14,15 +14,19 @@ import "server-only";
  * the person who sees it. The step is an `external` action's (the kind that
  * contacts someone outside MGM, `prepare` showing who).
  *
- * `ASSISTED_RUN_DESTINATION` says what the registered harness does today. It
- * is `"none"` while the only registered harness is the scripted double
- * (`REGISTERED_HARNESS_KINDS`, ../assisted-wiring.ts), which makes no call, so
- * the step says nothing leaves. `assisted-step.test.ts` fails when a harness
- * that reaches a model is registered while this still says `"none"`: the pull
- * request that registers one (A3-12) sets it to `"provider"`, and the step
- * then names Anthropic and what is sent. If a second provider can be chosen
- * for a run, the step names the one this run will use, and the list below
- * (what leaves) is checked against ADR-009 decision 5 again.
+ * `ASSISTED_RUN_DESTINATION` says what a run does with an investigation's data
+ * when a model provider is registered: it goes to the provider (A3-12, ADR-009
+ * decision 5). The step a person is shown follows the run that will happen,
+ * not that constant: `assistedRunFrom` (../assisted-model.ts) answers
+ * `"provider"` only while the installation's registry holds a provider whose
+ * calls go to a host, which is only while its key and model are set, and
+ * `"none"` while the harness is the scripted double (`REGISTERED_HARNESS_KINDS`,
+ * ../assisted-wiring.ts), which makes no call, so an installation with no key
+ * is told nothing leaves, and is right. `assisted-step.test.ts` fails when a
+ * harness that reaches a model can be registered while this constant says
+ * `"none"`. If a second provider can be chosen for a run, the step names the
+ * one this run will use, and the list below (what leaves) is checked against
+ * ADR-009 decision 5 again.
  *
  * What leaves is the list of ADR-009 decision 5, which holds ADR-007 decision
  * 6's list for a view an assistant reads. It names devices by id only and holds
@@ -36,23 +40,20 @@ import type { Ceremony } from "@/lib/gui/contract";
 import type { ActionRequest, Fmt, Loaded } from "@/lib/gui/surface";
 import { ANTHROPIC_HOST } from "@/lib/config/model-provider";
 import { ASSISTANT_OFF_REASON, ASSISTANT_UNKNOWN_REASON, assistantState } from "../assistant-state";
+import { currentAssistedRun } from "../assisted-model";
 
 export type AssistedRunDestination = "none" | "provider";
 
 /**
- * What the registered harness sends outside MGM. "none" for the scripted
- * double; A3-12 sets "provider".
- *
- * A3-12 must resolve #411 in the same pull request that sets "provider": the
- * step is `confirm: "confirm"`, which builds no digest, so a run started from
- * an operator client's `--yes` or a direct POST is not yet bound to the step
- * that names the provider and what is sent. Until #411 is decided and built,
- * that is harmless because nothing is sent; once this says "provider", the
- * consent copy's "the confirmation names the provider and what is sent" holds
- * only on the paths that show the step. If #411 is closed another way, revisit
- * this comment.
+ * What the installation's harness sends outside MGM when a provider is
+ * registered. Set to "provider" by A3-12, which registers the first harness
+ * that reaches a model (`REGISTERED_HARNESS_KINDS` holds "provider"). The
+ * start-up check reads it for the line it logs about a configured key
+ * (`src/instrumentation.ts`), which is only logged when a key is set, and so
+ * only when the provider is registered. The step itself follows the run's own
+ * destination (`assistedRunFrom`).
  */
-export const ASSISTED_RUN_DESTINATION: AssistedRunDestination = "none";
+export const ASSISTED_RUN_DESTINATION: AssistedRunDestination = "provider";
 
 export const ASSIST_PROVIDER_NAME = "Anthropic";
 
@@ -73,8 +74,13 @@ const NONE_STATEMENT =
   "MGM's own investigator runs over this investigation's stored readings, inside MGM. Nothing is sent to a model provider.";
 const PROVIDER_STATEMENT = `Sending this investigation's data to ${ASSIST_PROVIDER_NAME} (${ANTHROPIC_HOST}), the model provider this installation uses, so its assistant can propose the result. Confirming sends it. Nothing is sent before you confirm.`;
 
-/** The step for a destination. Pure: the same words for the same destination. */
-export function assistCeremony(destination: AssistedRunDestination, fmt: Pick<Fmt, "text">): Ceremony {
+/**
+ * The step for a destination. Pure: the same words for the same destination
+ * and model. `model` is the model the run will use, named as a fact so the
+ * person confirming sees which one; it is the installation's configuration
+ * and never a person's or a model's text.
+ */
+export function assistCeremony(destination: AssistedRunDestination, fmt: Pick<Fmt, "text">, model?: string | null): Ceremony {
   const text = (value: string) => fmt.text(value);
   if (destination === "none") {
     return { type: "ceremony", statement: NONE_STATEMENT, facts: [], warnings: [], acknowledgements: [] };
@@ -84,6 +90,7 @@ export function assistCeremony(destination: AssistedRunDestination, fmt: Pick<Fm
     statement: PROVIDER_STATEMENT,
     facts: [
       { label: "Provider", value: text(`${ASSIST_PROVIDER_NAME} (${ANTHROPIC_HOST})`) },
+      ...(model ? [{ label: "Model", value: text(model) }] : []),
       { label: "What is sent", value: text(ASSIST_SENDS) },
       { label: "Never sent", value: text(ASSIST_NEVER_SENDS) },
       { label: "The provider also sees", value: text(ASSIST_PROVIDER_SEES) },
@@ -97,11 +104,15 @@ export function assistCeremony(destination: AssistedRunDestination, fmt: Pick<Fm
  * The action's `prepare`. It answers only while the assistant plugin is on for
  * the organization, so a step that says what will be sent is never shown for
  * an organization that has not turned it on; the route asks the gate again.
+ * The step is for the run the installation would make now (`assistedRunFrom`):
+ * the provider and its model when one is registered, "nothing is sent" when
+ * not.
  */
 export async function prepareAssist(req: ActionRequest): Promise<Loaded<Ceremony>> {
   if (req.organizationId === null) return { ok: false, status: 409, message: "The assistant is not available here." };
   const state = await assistantState(req.supabase, req.organizationId);
   if (state === "off") return { ok: false, status: 409, message: ASSISTANT_OFF_REASON };
   if (state === "unknown") return { ok: false, status: 503, message: ASSISTANT_UNKNOWN_REASON };
-  return { ok: true, model: assistCeremony(ASSISTED_RUN_DESTINATION, req.fmt) };
+  const run = await currentAssistedRun();
+  return { ok: true, model: assistCeremony(run.destination, req.fmt, run.provider?.model ?? null) };
 }
