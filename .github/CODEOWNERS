@@ -127,6 +127,11 @@
 /src/lib/assistant-models/              @tushabe @arindahills @dismasfriday
 # The start-up checks of the deployment's settings, including the key's.
 /src/instrumentation.ts                 @tushabe @arindahills @dismasfriday
+# What investigate_stored is handed (#133 A3-8): assisted-projection.ts cuts the
+# investigation view's rows into the records the calculation takes, so a change
+# to it changes what a model's answer is computed from. If the cut moves into a
+# file that is owned already, drop this line with it.
+/src/lib/operations/assisted-projection.ts @tushabe @arindahills @dismasfriday
 # The tenant's home (#302): its surface, loader and model, and the
 # repository that decides which device column labels a meter for an agent
 # client (its component id, never its name).

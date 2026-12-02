@@ -34,7 +34,8 @@
  * by day, served by the tenant app's views through the GUI host.
  * Investigations (#133 A2-13): a microgrid's investigations and one stored
  * investigation, served by the operations plugin's views through the GUI
- * host, and the routes that start, continue and cancel one. The plugin is off for
+ * host, and the routes that start, continue, cancel and ask the assistant
+ * about one. The plugin is off for
  * every organization until a manager turns it on, so releasing these gives
  * nobody a page or a write by itself.
  * Command line (RFC #259, #300): sign-in from the terminal (discovery, the
@@ -210,8 +211,10 @@ const TENANT_ACCESS_API_ROUTES = [/^\/api\/tenants\/[^/]+\/access(?:\/[^/]+(?:\/
 // both served by views of the operations plugin.
 const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/]+)?$/];
 
-// Start one (POST on the collection), and cancel or continue a running one.
-const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/(?:cancel|continue))?$/];
+// Start one (POST on the collection), and cancel, continue or ask the assistant
+// about a running one (#133 A3-8; the assistant is off for every organization
+// until a manager turns it on, and only the scripted double exists until A3-10).
+const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/(?:cancel|continue|assist))?$/];
 
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the

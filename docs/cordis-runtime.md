@@ -201,7 +201,7 @@ registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
 `operations.investigation` view at
 `/microgrids/[id]/investigations/[operationId]`, both read from the database
 through the reader composer (so they load while the plugin is off, under the
-gate's notice, with their actions disabled), and three actions on three routes,
+gate's notice, with their actions disabled), and four actions on four routes,
 `operations.start-investigation` (`POST /api/microgrids/[id]/investigations`,
 repeat "unsafe": the create function takes no request key, so a second send
 makes a second running investigation, bounded at 10 per microgrid) and
@@ -210,12 +210,41 @@ makes a second running investigation, bounded at 10 per microgrid) and
 capturing when nothing is stored and by writing the result from what is, never
 making a second record when one exists, and a second send after it completes
 the investigation is refused) and `operations.cancel-investigation`
-(`POST …/[operationId]/cancel`, repeat "safe"). All three routes compose
-`composeOperations`, so the gate refuses them while the plugin is off (409). Starting runs `startInvestigation`
+(`POST …/[operationId]/cancel`, repeat "safe") and
+`operations.assist-investigation` (`POST …/[operationId]/assist`, repeat
+"safe", #133 A3-8: the assistant's one run of a running investigation, below).
+All four routes compose `composeOperations`, so the gate refuses them while the
+plugin is off (409). Starting runs `startInvestigation`
 (`src/lib/operations/start.ts`): create, capture through metering's
 `captureSiteDay`, the investigator, the result, each through the capability,
 and records a failure as the evidence document says; `continueInvestigation`
-runs the steps after the creation from what the database holds. The investigation
+runs the steps after the creation from what the database holds. A start with
+`assist: true` (the start action's input version 2) asks the assistant plugin's
+gate first (409 `assistant_disabled`, nothing created) and stops after the
+capture (`stopAfterCapture`): the day is kept, no result is written and the
+investigation runs, for the assist route. The assist route is human only: an
+agent client is refused (403 `operations_agent_refused`, and by middleware, since
+`AGENT_ROUTES` stays four GETs). It is the one route with `maxDuration` set (300 s,
+the host's limit the run record's stale margin is built on); the loop's own limit
+is 120 s. Its order is the access and the operations gate (`composeOperations`),
+then the assistant plugin's gate (`assistedStep`,
+`src/lib/operations/assisted-compose.ts`), the investigation checked against the
+path's microgrid, the capture when nothing is stored, the run reserved in the
+database (`fn_operation_agent_run_reserve`: one per investigation, a cap per
+organization per day), the scripted double through `hostReadPort` over the
+person's own session with the investigation projection
+(`assisted-projection.ts`, `snapshotFromRows` per record), the gate asked again
+before every model call and before the write, and the proposal written through
+`writeResult`, which the database checks for form and citations; the run is ended
+with its figures and closed trace whatever happens
+(`fn_operation_agent_run_finish`). Any stop leaves the investigation running
+(200 `outcome: "stopped"`): Continue stores the standard result, Cancel ends it.
+The slice is not releasable as a feature until A3-10 (history, provenance and
+the run cap in the view), and nothing reaches a model: the only harness is the
+double. The page offers Ask the assistant only while the assistant plugin is on
+(`assistant-state.ts`) and says of a running investigation with a record and no
+result that the assistant may not have been asked yet, may be running or may
+have stopped (A3-10 reads the run record and makes the line exact). The investigation
 view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
 ADR-007 decision 9), for the operator's own session only (no `agentClient`);
 the list view is neither. Their
@@ -367,16 +396,33 @@ runs, after the release allowlist:
   off and is refused; a token with no `client_id` is a browser session's,
   sent from a script, and is refused too: ADR-008's amendment of 26 Nov
   2026); the token must be signed with ES256 by one of the project's
-  published keys (`/auth/v1/.well-known/jwks.json`, fetched at most every
-  ten minutes, so a key id not in that set is refused without fetching it
-  again) and not have expired; and Supabase Auth must answer `GET /user`
-  for it (`verifyBearer` in `src/lib/runtime/bearer.ts`), so a revoked
-  client is refused at once; otherwise `401 unauthenticated`. When the keys
-  cannot be fetched, or Auth does not answer within five seconds, cannot be
-  reached, or answers with an error of its own (a `5xx` or `429`), the
-  request is `503 auth_unavailable` instead, still refused,
-  so the client can tell an outage from a dead token and try again rather
-  than sign in again;
+  published keys (`/auth/v1/.well-known/jwks.json`) and not have expired;
+  and Supabase Auth must answer `GET /user` for it (`verifyBearer` in
+  `src/lib/runtime/bearer.ts`), so a revoked client is refused at once;
+  otherwise `401 unauthenticated`. So the project's current signing key
+  must be ES256: on any other key every client request is `401` while
+  browser sessions keep working, since middleware's `getClaims()` also
+  verifies an RSA key and falls back to asking Auth for any other, where
+  `verifyBearer` refuses. The keys are fetched again
+  every ten minutes (`KEYS_TTL_MS`), so a key the key-set endpoint stops
+  serving stops verifying within ten minutes while the set still lists a
+  usable key (otherwise the last keys stay, and Auth refuses the dropped
+  key's tokens at `GET /user`); a token naming a key id the cached set
+  lacks fetches them again first, once the set is at least 30 seconds old
+  (`KEYS_RETRY_MS`), so a key is picked up within about 30 seconds of the
+  endpoint serving it, and the keys are fetched at most once per 30
+  seconds per instance whatever key ids callers send. Supabase's edge
+  caches the endpoint for 10 minutes, so it serves a new key, and stops
+  serving a revoked one, up to 10 minutes late (`docs/setup.md`, "Rotating
+  the signing key"). An answer with no usable key (an
+  error, a body that is not a key set, or a set with no ES256 P-256 signing
+  key) never replaces the last keys fetched; it is logged, and tried again
+  after 30 seconds. With no keys fetched yet, a set with no usable key
+  refuses every token as `401`. When the keys cannot be fetched at all, or
+  Auth does not answer within five seconds, cannot be reached, or answers
+  with an error of its own (a `5xx` or `429`), the request is
+  `503 auth_unavailable` instead, still refused, so the client can tell an
+  outage from a dead token and try again rather than sign in again;
 - once the token is accepted, each request counts against its person and
   client: past 120 in a minute (`CLIENT_REQUESTS_PER_WINDOW` in
   `src/lib/runtime/client-limits.ts`), the request is `429 rate_limited`
@@ -1142,9 +1188,16 @@ same interface in the person's own session through `harness-read.ts`
   code, never by message. It is generic over the target; which view a run
   reads is the harness's registry and the list. The model adapter, not the
   reader, wraps what the model reads as untrusted data (ADR-009 decision 7).
-  The per-person database guard on these reads is A3-8's: `client-limits.ts`
-  counts no browser session. If a reader is added, it asks that gate first
-  too and goes into `ASSISTANT_READERS` with a test that pins the order.
+  There is no per-person limit on these reads: `client-limits.ts` counts no
+  browser session, and A3-8 decided against adding one, since ADR-009 decision
+  6 bounds a run by its tool-call budget (8 tool calls, shared with
+  `investigate_stored`), one run per investigation and the organization's cap
+  per 24 hours in the database, besides the 12 model calls, 120 seconds, token
+  ceiling and cost cap it names for the run, and names no per-person limit.
+  If those prove too loose, a limit per person belongs in
+  `client-limits.ts` and the assist route. If a reader is added, it asks that
+  gate first too and goes into `ASSISTANT_READERS` with a test that pins the
+  order.
 
 ### The OpenAPI document
 

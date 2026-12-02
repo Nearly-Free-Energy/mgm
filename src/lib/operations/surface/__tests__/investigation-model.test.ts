@@ -57,6 +57,7 @@ import {
   evidenceShown,
   INVESTIGATION_KEYS,
   UNREADABLE_RECORD,
+  RUNNING_NOTES,
   UNREADABLE_RESULT,
   type EvidenceShown,
 } from "../investigation-model";
@@ -201,7 +202,7 @@ describe("the investigation view's model, for investigations the cases do not re
     const built = model({ investigation: investigation(), evidence: [], fmt });
     expect(textOf(field(built, "status")?.value)).toBe("Running");
     expect(textOf(field(built, "evidence_note")?.value)).toBe("Nothing has been captured yet.");
-    expect(textOf(field(built, "result_note")?.value)).toBe("Not written yet.");
+    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.noResultYet);
     expect(built.actions).toEqual([
       { action: "operations.continue-investigation", params: { id: MICROGRID, operationId: OP } },
       { action: "operations.cancel-investigation", params: { id: MICROGRID, operationId: OP } },
@@ -211,6 +212,78 @@ describe("the investigation view's model, for investigations the cases do not re
       { id: "operations.investigations-list", label: "All investigations", href: `/microgrids/${MICROGRID}/investigations` },
     ]);
     expect(strictParseModel(VIEW, built).ok).toBe(true);
+  });
+
+  it("does not mention the assistant for a running investigation that holds a record when the assistant is off: nothing is in progress then", () => {
+    const { evidence } = completed("C01");
+    const built = model({ investigation: investigation(), evidence, fmt });
+    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.readingsKept);
+    expect(textOf(field(built, "result_note")?.value)).not.toMatch(/assistant|in progress/i);
+    expect(built.actions).toEqual([
+      { action: "operations.continue-investigation", params: { id: MICROGRID, operationId: OP } },
+      { action: "operations.cancel-investigation", params: { id: MICROGRID, operationId: OP } },
+    ]);
+    // With no record the line is the one that says Continue reads the day, assistant or not.
+    for (const assistant of [false, true]) {
+      expect(textOf(field(model({ investigation: investigation(), evidence: [], fmt, assistant }), "result_note")?.value)).toBe(RUNNING_NOTES.noResultYet);
+    }
+  });
+
+  it("says of a running investigation that holds a record and no result that the assistant may not have been asked, may be running or may have stopped, with the ways out", () => {
+    const { evidence } = completed("C01");
+    const built = model({ investigation: investigation(), evidence, fmt, assistant: true });
+    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.assistantPending);
+    const note = RUNNING_NOTES.assistantPending;
+    expect(note).toMatch(/may not have been asked yet/);
+    expect(note).toMatch(/may be in progress or have stopped/);
+    expect(note).toMatch(/ask the assistant if it has not been asked/);
+    // It does not say a step is running, or tell the person to wait for one.
+    expect(note).not.toMatch(/\bwait\b/i);
+    expect(note).toMatch(/continue to store the standard result/);
+    expect(note).toMatch(/cancel/);
+    // The one line about the assistant is the one for a stored record: with none, nothing has been read to hand it.
+    expect(RUNNING_NOTES.noResultYet).not.toMatch(/assistant/i);
+    expect(RUNNING_NOTES.readingsKept).not.toMatch(/assistant/i);
+    expect(RUNNING_NOTES.nothingCaptured).not.toMatch(/assistant/i);
+    // It is the value of a key the view already had, so no key and no ext path is added.
+    expect(INVESTIGATION_KEYS).toContain("result_note");
+    expect(strictParseModel(VIEW, built).ok).toBe(true);
+  });
+
+  it("offers Ask the assistant first on a running investigation, and only while the assistant is on", () => {
+    const { evidence } = completed("C01");
+    const ask = { action: "operations.assist-investigation", params: { id: MICROGRID, operationId: OP } };
+    for (const records of [[], evidence]) {
+      const on = model({ investigation: investigation(), evidence: records, fmt, assistant: true });
+      expect(on.actions.map((a) => a.action)).toEqual([
+        "operations.assist-investigation",
+        "operations.continue-investigation",
+        "operations.cancel-investigation",
+      ]);
+      expect(on.actions[0]).toEqual(ask);
+      const off = model({ investigation: investigation(), evidence: records, fmt });
+      expect(off.actions.map((a) => a.action)).toEqual(["operations.continue-investigation", "operations.cancel-investigation"]);
+      expect(strictParseModel(VIEW, on).ok).toBe(true);
+    }
+  });
+
+  it("offers nothing on an ended investigation, assistant or not, and says what became of it for each state", () => {
+    const { investigation: done, evidence } = completed("C01");
+    for (const assistant of [true, false]) {
+      const finished = model({ investigation: done, evidence, fmt, assistant });
+      expect(finished.actions).toEqual([]);
+      expect(textOf(field(finished, "status")?.value)).toBe("Completed");
+      expect(field(finished, "result_outcome")).toBeDefined();
+
+      const failed = model({ investigation: investigation({ status: "failed", failureCode: "access_refused", endedAt: "2026-11-25T06:00:02Z" }), evidence: [], fmt, assistant });
+      expect(failed.actions).toEqual([]);
+      expect(textOf(field(failed, "status")?.value)).toBe("Failed");
+
+      const cancelled = model({ investigation: investigation({ status: "cancelled", endedAt: "2026-11-25T06:00:02Z" }), evidence, fmt, assistant });
+      expect(cancelled.actions).toEqual([]);
+      expect(textOf(field(cancelled, "status")?.value)).toBe("Cancelled");
+      expect(textOf(field(cancelled, "result_note")?.value)).toBe("None: the investigation ended without a result.");
+    }
   });
 
   it("shows why a failed investigation failed, in words, and offers no Cancel", () => {
@@ -533,7 +606,7 @@ describe("the investigation view's ext, from the captured cases", () => {
   it("shows the evidence of a running investigation that has no result yet", () => {
     const { evidence } = completed("C01");
     const built = model({ investigation: investigation({ status: "running" }), evidence, fmt });
-    expect(textOf(field(built, "result_note")?.value)).toBe("Not written yet.");
+    expect(textOf(field(built, "result_note")?.value)).toBe(RUNNING_NOTES.readingsKept);
     const data = extOf(built);
     expect(data.records).toHaveLength(1);
     expect(data.records[0]).toMatchObject({ state: "stored", outcome: "read" });

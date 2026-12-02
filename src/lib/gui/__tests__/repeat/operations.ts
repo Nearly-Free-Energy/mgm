@@ -14,13 +14,22 @@
  * step fails: the first send writes the investigator's result from that
  * record and completes it, with no new record and no read of the source (the
  * seed keeps the case off the metering provider), and the second is refused
- * the same way. `operations.start-
+ * the same way. `operations.assist-investigation` (#133 A3-8) is "safe": on a
+ * third running investigation that holds a stored refused read, with the
+ * assistant plugin on, the first send runs the scripted double through the
+ * route's real reader (the host's, over the manager's own session): it
+ * reserves the one run, reads the investigation view through the assistant
+ * read interface, writes the investigator's result for the record and ends
+ * the run. The second finds the investigation completed and is refused
+ * (409 `operation_not_running`) before it reserves anything. A second send
+ * after a run that only stopped would be refused `agent_run_exists`, as
+ * ./assist.db.test.ts sends it. `operations.start-
  * investigation` is "unsafe" and has no case here (src/lib/operations/
  * surface.ts says why): its route takes no request key, so a second send is
  * a second investigation.
  */
 import { buildRefusedSiteDaySnapshot, SITE_DAY_DEFECT_EVIDENCE } from "@/lib/metering/site-day-evidence";
-import { OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
+import { ASSISTANT_PLUGIN_VERSION, OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { cleanupTestData, createTestUser, serviceClient } from "@/lib/supabase/__tests__/rls.helpers";
 import type { CaseModule, Fixture } from "./harness";
 
@@ -35,6 +44,8 @@ const UNSEEDED = "00000000-0000-4000-8000-000000000000";
 let running = UNSEEDED;
 /** The running investigation the seed creates with a record stored, which the case continues. */
 let stalled = UNSEEDED;
+/** The running investigation the seed creates with a record stored, which the case asks the assistant about. */
+let assisted = UNSEEDED;
 
 export const OPERATIONS_CASES: CaseModule = {
   cases: {
@@ -62,11 +73,25 @@ export const OPERATIONS_CASES: CaseModule = {
         second: 409,
       },
     ],
+    // The investigation is completed: 409 operation_not_running, nothing written (and no second run).
+    "operations.assist-investigation": [
+      {
+        as: "manager",
+        get params() {
+          return { id: MG, operationId: assisted };
+        },
+        body: () => ({}),
+        first: 200,
+        firstAnswer: { outcome: "completed", status: "completed", run_recorded: true },
+        second: 409,
+      },
+    ],
   },
 
   async cleanup() {
     running = UNSEEDED;
     stalled = UNSEEDED;
+    assisted = UNSEEDED;
     const svc = await serviceClient();
     await svc.from("mgm_plugins").delete().eq("org_id", ORG);
     await cleanupTestData({ orgIds: [ORG], userEmails: Object.values(EMAILS) });
@@ -80,6 +105,8 @@ export const OPERATIONS_CASES: CaseModule = {
         "mgm_plugins",
         { org_id: ORG, plugin_name: "operations", version: OPERATIONS_PLUGIN_VERSION, enabled: true },
       ],
+      // The assistant is off without a state row; the assist action's route asks its gate.
+      ["mgm_plugins", { org_id: ORG, plugin_name: "assistant", version: ASSISTANT_PLUGIN_VERSION, enabled: true }],
       ["communities", { id: COMMUNITY, org_id: ORG, name: "Repeat Operations Community" }],
       ["microgrids", { id: MG, community_id: COMMUNITY, name: "Repeat Operations Site", currency: "UGX", timezone: "Africa/Kampala" }],
     ];
@@ -120,6 +147,29 @@ export const OPERATIONS_CASES: CaseModule = {
       }) as never,
     });
     if (stored.error) throw new Error(`[repeat operations] capture: ${stored.error.message}`);
+
+    // A third, the same, which the assist case takes: its record is what the assisted step reads back through the view.
+    const third = await manager.client.rpc("fn_operation_create", {
+      _microgrid_id: MG,
+      _window_date: "2026-09-03",
+      _window_tz: "Africa/Kampala",
+      _window_zone: "microgrid",
+    });
+    if (third.error || !third.data) throw new Error(`[repeat operations] create: ${third.error?.message ?? "no row"}`);
+    assisted = (third.data as { id: string }).id;
+    const kept = await manager.client.rpc("fn_operation_capture", {
+      _operation_id: assisted,
+      _attempt_key: "e27a0000-0000-4000-8003-000000000002",
+      _outcome: "refused",
+      _content: buildRefusedSiteDaySnapshot({
+        date: "2026-09-03",
+        zone: { tz: "Africa/Kampala", zone: "microgrid" },
+        provider: null,
+        sources: null,
+        refusal: SITE_DAY_DEFECT_EVIDENCE,
+      }) as never,
+    });
+    if (kept.error) throw new Error(`[repeat operations] capture: ${kept.error.message}`);
     return { orgId: ORG, users: { manager } };
   },
 };

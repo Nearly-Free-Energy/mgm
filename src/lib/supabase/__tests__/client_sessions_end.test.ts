@@ -1,6 +1,7 @@
 /**
- * client_sessions_end.test.ts — #297, ADR-008 decision 5; migration
- * 20261126170000 (fn_client_sessions_end).
+ * client_sessions_end.test.ts — #297, ADR-008 decision 5; migrations
+ * 20261126170000 (fn_client_sessions_end) and 20261201140000 (the order it
+ * ends a client in with no session).
  *
  * Against the local Supabase, with real client sessions made by Supabase
  * Auth's own OAuth server (authorize, the person's consent with their
@@ -22,13 +23,17 @@
  *   4. With no session: every session of that person for the client ends,
  *      their consent is revoked (the next sign-in asks again), and an unused
  *      approval record for that client is used up; nothing else changes.
+ *   5. With no session, against a sign-in in flight: a session committed by
+ *      an exchange whose hook already holds the approval record is deleted
+ *      too, a code approved before the end gets no token, and a consent
+ *      granted later than the end's transaction began is still revoked.
  *
  * The route that calls it for `mgm logout` is
  * src/app/api/auth/logout/__tests__/logout.db.test.ts.
  *
  * Opt-out: SKIP_RLS_TESTS=1, for running without a local Supabase.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
@@ -40,6 +45,7 @@ import {
   clientAs,
   mintServiceRoleJwt,
   mintUserJwt,
+  raceAgainstHeldTransaction,
   runAsDatabaseOwner,
   serviceClient,
   shouldSkip,
@@ -50,6 +56,8 @@ const skip = shouldSkip();
 const EMAILS = ["client-sessions-end-a@test.local", "client-sessions-end-b@test.local"];
 const REDIRECT_URI = "http://127.0.0.1:3000/oauth/code";
 const FUNCTION = "fn_client_sessions_end";
+// The hook's refusal when no approval record is left (20261126160100).
+const NOT_APPROVED = "Approve this sign-in on MGM's consent page, then try again.";
 
 type Person = { userId: string; browserToken: string };
 type Session = { sessionId: string; accessToken: string; refreshToken: string; clientId: string };
@@ -122,8 +130,11 @@ async function authorizeFor(person: Person, clientId: string) {
   return { verifier, authorizationId, askedForConsent: !details.body.redirect_url, redirect: details.body.redirect_url as string | undefined };
 }
 
-/** A whole client sign-in for `person`, ending in a session of `clientId`. */
-async function signIn(person: Person, clientId: string): Promise<Session> {
+/**
+ * A client sign-in for `person` up to the code: authorized, consented and
+ * approved on MGM's consent page, but not yet exchanged.
+ */
+async function approveSignIn(person: Person, clientId: string): Promise<{ code: string; verifier: string }> {
   const started = await authorizeFor(person, clientId);
   let redirect = started.redirect;
   if (!redirect) {
@@ -138,15 +149,25 @@ async function signIn(person: Person, clientId: string): Promise<Session> {
   const svc = await serviceClient();
   const { error } = await svc.from("mgm_client_approvals").insert({ user_id: person.userId, client_id: clientId });
   expect(error).toBeNull();
-  const token = await auth("POST", "/oauth/token", {
+  return { code: new URL(redirect).searchParams.get("code")!, verifier: started.verifier };
+}
+
+/** Exchanges an approved code for tokens, as the CLI does. */
+function exchange(clientId: string, approved: { code: string; verifier: string }) {
+  return auth("POST", "/oauth/token", {
     form: {
       grant_type: "authorization_code",
-      code: new URL(redirect).searchParams.get("code")!,
+      code: approved.code,
       client_id: clientId,
       redirect_uri: REDIRECT_URI,
-      code_verifier: started.verifier,
+      code_verifier: approved.verifier,
     },
   });
+}
+
+/** A whole client sign-in for `person`, ending in a session of `clientId`. */
+async function signIn(person: Person, clientId: string): Promise<Session> {
+  const token = await exchange(clientId, await approveSignIn(person, clientId));
   expect(token.status, JSON.stringify(token.body)).toBe(200);
   const accessToken = token.body.access_token as string;
   const sessionId = claimsOf(accessToken).session_id as string;
@@ -241,8 +262,8 @@ describe.skipIf(skip)("fn_client_sessions_end: ending a person's client (#297)",
   // ── 1. Catalogs ───────────────────────────────────────────────────────────
 
   it("is SECURITY DEFINER with search_path public, pg_temp, runnable by service_role only", () => {
-    const rows = ownerRows<{ definer: boolean; config: string[] | null; volatility: string; roles: Record<string, boolean | null>; public_execute: boolean; args: string }>(
-      `SELECT p.prosecdef AS definer, p.proconfig AS config, p.provolatile::text AS volatility,
+    const rows = ownerRows<{ definer: boolean; owner: string; config: string[] | null; volatility: string; roles: Record<string, boolean | null>; public_execute: boolean; args: string }>(
+      `SELECT p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner, p.proconfig AS config, p.provolatile::text AS volatility,
               pg_get_function_identity_arguments(p.oid) AS args,
               jsonb_build_object(
                 'service_role', has_function_privilege('service_role', p.oid, 'EXECUTE'),
@@ -262,6 +283,11 @@ describe.skipIf(skip)("fn_client_sessions_end: ending a person's client (#297)",
     const [row] = rows;
     expect(row.args).toBe("_user_id uuid, _client_id uuid, _session_id uuid");
     expect(row.definer).toBe(true);
+    // The owner whose DELETE on auth.sessions and UPDATE on auth.oauth_consents
+    // a hosted project is checked for by hand (ADR-008 decision 9).
+    expect(row.owner).toBe("postgres");
+    // VOLATILE: each statement takes a fresh snapshot, which the order in
+    // 20261201140000 relies on (section 5).
     expect(row.config).toEqual(["search_path=public, pg_temp"]);
     expect(row.volatility).toBe("v");
     expect(row.public_execute).toBe(false);
@@ -419,5 +445,97 @@ describe.skipIf(skip)("fn_client_sessions_end: ending a person's client (#297)",
     expect((await authorizeFor(personA, clientOne)).askedForConsent).toBe(true);
     // And ending it again finds nothing more.
     expect(await end(personA.userId, clientOne)).toEqual({ outcome: "ended", sessions_ended: 0, consent_revoked: false });
+  });
+
+  // ── 5. Against a sign-in in flight (20261201140000) ──────────────────────
+
+  it("with no session, also deletes the session of a sign-in whose hook already holds the approval", async () => {
+    // personB has never signed in to clientTwo, so the only session of that
+    // pair is the one the held transaction below commits.
+    expect(sessionIds(personB.userId, clientTwo)).toEqual([]);
+    const svc = await serviceClient();
+    const { data: pending, error } = await svc
+      .from("mgm_client_approvals")
+      .insert({ user_id: personB.userId, client_id: clientTwo })
+      .select("id")
+      .single();
+    expect(error).toBeNull();
+    const inFlight = randomUUID();
+
+    // The held transaction does what a code exchange does inside one
+    // transaction (Supabase Auth runs the hook while it issues the tokens,
+    // 20261126160100): the hook's own statement uses up the approval and
+    // keeps it locked, and the exchange writes the session for that person
+    // and client. It commits only once the end is waiting on it.
+    //
+    // The old order (20261126170000) deleted the sessions first, with a
+    // snapshot that could not see this uncommitted session, then waited on
+    // the approval and passed over it once the exchange committed (used_at
+    // was no longer NULL), so the session and its refresh token were left.
+    // Approvals first makes the end wait before it reads the sessions, so
+    // its DELETE runs after the commit and sees the session.
+    const { holder, contender } = await raceAgainstHeldTransaction(
+      `UPDATE public.mgm_client_approvals AS a
+          SET used_at = now()
+        WHERE a.id = (
+          SELECT b.id FROM public.mgm_client_approvals AS b
+           WHERE b.user_id = '${personB.userId}' AND b.client_id = '${clientTwo}'
+             AND b.used_at IS NULL AND b.created_at > now() - interval '10 minutes'
+           ORDER BY b.created_at LIMIT 1
+           FOR UPDATE SKIP LOCKED);
+       IF NOT FOUND THEN RAISE EXCEPTION 'race holder: no approval to use up'; END IF;
+       INSERT INTO auth.sessions (id, user_id, oauth_client_id, created_at, updated_at, aal)
+       VALUES ('${inFlight}', '${personB.userId}', '${clientTwo}', now(), now(), 'aal1');`,
+      () => svc.rpc(FUNCTION, { _user_id: personB.userId, _client_id: clientTwo }),
+    );
+    expect(holder.ok, holder.output).toBe(true);
+    expect(contender.error, JSON.stringify(contender.error)).toBeNull();
+    expect(contender.data).toEqual([{ outcome: "ended", sessions_ended: 1, consent_revoked: false }]);
+    expect(sessionIds(personB.userId, clientTwo)).toEqual([]);
+    expect(
+      ownerRows<{ used: boolean }>(`SELECT used_at IS NOT NULL AS used FROM public.mgm_client_approvals WHERE id = '${pending!.id}'`),
+    ).toEqual([{ used: true }]);
+  });
+
+  it("with no session, leaves a code approved before the end with no token", async () => {
+    // personB still holds a consent for clientOne, so the code comes with no
+    // consent step; the approval is recorded and not yet used.
+    const approved = await approveSignIn(personB, clientOne);
+    const answer = await end(personB.userId, clientOne);
+    expect(answer).toMatchObject({ outcome: "ended", consent_revoked: true });
+
+    // Supabase Auth does not check the consent at the exchange (v2.198.0),
+    // so it is the hook, finding no approval left, that refuses the code.
+    const refused = await exchange(clientOne, approved);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    expect(JSON.stringify(refused.body)).toContain(NOT_APPROVED);
+    expect(refused.body.access_token).toBeUndefined();
+    expect(sessionIds(personB.userId, clientOne)).toEqual([]);
+  });
+
+  it("with no session, revokes a consent granted later than the end's transaction began", async () => {
+    // As Supabase Auth would write it from a clock running ahead of the
+    // database's, or when it grants the consent again while the end waits:
+    // granted_at after the end's now(). oauth_consents_revoked_after_granted
+    // (revoked_at >= granted_at) refused now() there, and rolled the whole
+    // end back with 23514.
+    const granted = ownerRows<{ n: number }>(
+      `UPDATE auth.oauth_consents SET granted_at = now() + interval '5 minutes'
+        WHERE user_id = '${personA.userId}' AND client_id = '${clientTwo}' AND revoked_at IS NULL
+        RETURNING 1 AS n`,
+    );
+    expect(granted).toHaveLength(1);
+    const count = sessionIds(personA.userId, clientTwo).length;
+    expect(count).toBeGreaterThanOrEqual(1);
+
+    expect(await end(personA.userId, clientTwo)).toEqual({ outcome: "ended", sessions_ended: count, consent_revoked: true });
+
+    expect(sessionIds(personA.userId, clientTwo)).toEqual([]);
+    expect(
+      ownerRows<{ at_granted: boolean }>(
+        `SELECT revoked_at = granted_at AS at_granted FROM auth.oauth_consents
+          WHERE user_id = '${personA.userId}' AND client_id = '${clientTwo}'`,
+      ),
+    ).toEqual([{ at_granted: true }]);
   });
 });
