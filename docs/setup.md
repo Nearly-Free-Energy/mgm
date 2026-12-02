@@ -810,21 +810,43 @@ part of MGM works unchanged.
    development set it in `.env.local` with a key of your own. Never put a key
    in the repository or in CI: CI holds no model credential and runs only the
    scripted double.
-3. At start-up MGM logs that the key is set and which host organizations that
-   turn the assistant on will send data to (`api.anthropic.com`), or that the
+3. At start-up MGM logs that the key is set and the host an organization that
+   has the assistant on can send data to (`api.anthropic.com`), or that the
    value is not usable. Neither line holds the key.
 
-Setting the key does not send anything, and no call is made yet: the harness
-that would make one (A3-12) is not built, and a model port made from the
-provider refuses every step. What an organization consents to before MGM's own
-assistant sends its data to Anthropic is still open (ADR-009 decision 5: a
-consent of the harness's own, or one assistant plugin switch for both). The
-plugin's Settings copy keeps describing only the person's own assistant until
-that is settled, and the change that settles it also changes that copy, states
-what leaves (ADR-009 decision 5 lists it) and says what organizations that
-already have the plugin on are told. Until then, setting the key must not be
-read as any organization's consent. How long Anthropic keeps a call is
-Anthropic's own terms, which the installation accepts by setting the key.
+**One switch.** The assistant plugin's own on/off, in Settings, then Plugins,
+is the organization's consent to MGM's own assistant sending an
+investigation's data to the model provider (ADR-009 decision 5, chosen on 1
+December 2026). There is no second setting of the harness's own. The plugin
+is off for every organization until its manager turns it on, and its
+Settings description says what leaves and to whom: a run sends Anthropic, at
+`api.anthropic.com`, MGM's fixed instructions, the investigation's readings
+and values calculated from them, device types, dates, the time zone, the ids
+of the organization, community, microgrid, edges and devices and OpenEMS edge
+and component ids, and may include the names of the organization, community,
+microgrid and edges (devices go by id only). It never sends device names,
+tenant names, ids or contact details, billing or payment data, the EMS
+address or user name, staff ids, free text typed by a person or any
+credential. Anthropic also sees the installation's address, the time and size
+of each call and the model requested. MGM stores a closed record of each run
+and never what was sent or answered. How long Anthropic keeps a call is
+Anthropic's own terms, which the installation accepts by setting the key; the
+vendor's current terms, and its keeping content its safety systems flag for
+up to two years, are unverified here, so read the vendor's pages before
+setting a key.
+
+**Setting the key sends nothing, for any organization.** No call is made yet:
+the harness that would make one (A3-12) is not built, and a model port made
+from the provider refuses every step. When it is built, a run starts only
+from a person's confirmed click on Ask the assistant, in an organization that
+has the assistant on, and the step they confirm names the provider and says
+what is sent. So an organization that turned the plugin on before MGM's own
+assistant sent anything, for the person's own assistant alone, loses nothing
+to a notice it never saw: its data leaves only when one of its people reads
+that step and confirms, and it can turn the plugin off at any time, which
+ends every run at its next model call. If an organization wants the person's
+own assistant but never MGM's own, the switch cannot say so: it is one switch,
+and ADR-009 decision 5 names that as what would make the choice wrong.
 
 The provider is a platform plugin (`src/lib/assistant-models/anthropic-plugin.ts`)
 that registers into the runtime's `modelProviders` registry only while the key

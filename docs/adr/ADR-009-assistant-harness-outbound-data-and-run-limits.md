@@ -308,17 +308,47 @@ never left with a stopped run and no way to finish the investigation.
      may already have it on for the bridge. So a switch that was an organization's
      consent to its own assistant's provider must not become consent to MGM's
      own call of the installation's key by being reinterpreted.
-   - **Proposed, owner tushabe with arindahills as code owner: a separate
-     consent for the harness.** The in-process harness is gated by the
-     assistant plugin **and** by its own organization setting, off by default
-     for every organization including those that already have the plugin on,
-     whose copy states what leaves and the vendor's terms (below). The
-     alternative, that one switch covers both, requires the plugin's
-     description and the Settings copy to change before the harness ships and
-     a stated rule for organizations already on (a notice and a re-confirmation,
-     or none); it is open until the reviewers choose. Either way, A3-11 does not
-     ship before the choice is made, and the harness refuses an organization
-     that has not given the consent it settles on.
+   - **Chosen by tushabe on 1 December 2026: one switch.** The assistant
+     plugin's own on/off is the organization's consent to the harness sending
+     investigation data to the provider. There is no separate harness consent
+     setting. (This settles what the paragraph above left open, replaces the
+     separate consent this ADR had proposed, and is the change that makes the
+     description say what that paragraph says it did not yet say.) What follows from it, each
+     part built with A3-11:
+     - **The Settings copy.** The plugin's description in Settings, then
+       Plugins, states what leaves and to whom, in this decision's words: the
+       provider, Anthropic at `api.anthropic.com`; what a run sends, including
+       the names of the organization, community, microgrid and edges that
+       ADR-007 decision 6 admits, and devices by id only; what never leaves;
+       what the provider also sees; the provider's own terms for retention,
+       with the claim about flagged content kept longer marked unverified; and
+       that it is the one switch. A test pins it
+       (`src/lib/assistant-models/__tests__/consent-copy.test.ts`), and
+       `docs/setup.md`, "The assistant's model", says the same.
+     - **The rule for an organization that already has the plugin on.** It
+       turned it on for the person's own assistant, which is an outside
+       assistant reading through MGM's bridge, not MGM sending to a provider,
+       so its being on is not by itself consent to a send it was never told of.
+       No notice-and-reconfirm step and no migration is added. Instead no data
+       leaves for any organization merely because the plugin is on or the key
+       is set: a run is only a person's confirmed click on Ask the assistant,
+       whose step is an `external` action's and names the provider and what is
+       sent (`src/lib/operations/surface/assist-notice.ts`). Until the
+       harness that reaches a model ships (A3-12) the registered harness is the
+       scripted double, which makes no call, and the step says nothing is sent;
+       a test fails if a harness that reaches a model is registered while the
+       step still says that. The gate is asked again before every model call,
+       so turning the plugin off ends a run at its next call. So the paragraph
+       above holds: a switch that was consent to the person's own assistant is
+       not reinterpreted, because a send needs the confirmed click as well.
+     - **Wrong once** an organization wants the person's own assistant but
+       not MGM's own sending to the provider, which one switch cannot express;
+       or the confirm step stops being the way a run starts (a run begun by a
+       schedule, a watcher or an API call that shows no step); or the provider's
+       terms or the list of what leaves changes. Then a separate setting of the
+       harness's own, off by default for every organization, is the
+       alternative this ADR had proposed, and the Settings copy, the step and
+       `docs/setup.md` change with it.
    - **What leaves, per model call:** MGM's fixed instructions and tool
      definitions; the conversation so far; and what the two tools returned.
      Those are only what the marked investigation view emits through
@@ -500,7 +530,7 @@ never left with a stopped run and no way to finish the investigation.
   where it stands, for the reviewers to confirm or change: the majority
   reading of "median" (decision 2); the fixed view-read tool, the
   calculation tool's input rule and the one-investigation scope (decision 3);
-  the harness's separate consent (decision 5); the reservation row and its
+  the harness's separate consent (decision 5; settled on 1 December 2026 as one switch, so no longer open); the reservation row and its
   stale-row expiry, cooperative cancellation, operator-attested provenance and
   the access-removed test (decision 6); and, in the protocol, the per-case set
   score, running arm 2 twice, the numeric-rule requirement for a dimension,
