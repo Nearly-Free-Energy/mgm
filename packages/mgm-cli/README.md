@@ -529,12 +529,14 @@ both change when the computer restarts and not when its clock is set).
   network disk, including one with the same host name; taken on this one
   before it last started; or taken where the boot id cannot be read) has a
   process that cannot be checked from here. It is taken over once the
-  waiting command has seen it unchanged for 60 seconds by its own clock.
-  The command holding a lock touches it every 10 seconds, which changes the
-  file, so only one that has stopped, or stalled for a minute (a laptop
-  asleep), loses it. The time a touch writes is never compared with the
-  waiting command's clock, so computers whose clocks differ do not take
-  each other's locks.
+  waiting command has seen it unchanged for 60 seconds, counted on a clock
+  that setting the time does not move (a monotonic clock), so neither a
+  step in its own clock (a time sync, or a person setting it) nor another
+  computer's clock shortens the minute. The command holding a lock touches
+  it every 10 seconds, which changes the file, so only one that has
+  stopped, or stalled for a minute (a laptop asleep), loses it. The time a
+  touch writes is never compared with the waiting command's clock, so
+  computers whose clocks differ do not take each other's locks.
 - A lock is written whole to a temporary file and then linked into place,
   so a command killed while taking it leaves no lock behind.
 
@@ -542,22 +544,29 @@ Two limits: two computers that share a config folder and report the same
 host name and boot id (containers given the same host name on one
 computer, each with its own process ids) would check each other's process
 ids among their own; and a process id the system gives to another program
-after the holder stopped keeps its lock until you delete it.
+after the holder stopped keeps its lock until you delete it, as does a
+holder that has stopped but whose parent has not yet collected it (a
+zombie process), which still counts as running.
 
 A command waits up to 30 seconds for another's lock, then says so, naming
 the lock file and, for a command on this computer, its process id; delete
 the lock only if no `mgm` command is running. While the lock in the way is
 one whose process it cannot check and that has not changed since it
-started waiting, it waits on until it can judge it (up to the 60 seconds),
-rather than giving up just before it could take it over.
+started waiting, it waits on until it can judge it, 60 seconds after it
+first saw that lock, rather than giving up just before it could take it
+over; never more than two and a half minutes in all.
 
 Only one waiting command takes over a stale lock at a time: it first takes a
 second lock, `<file>.lock.break`, under the same rules, checks again that the
 lock is the stale one, moves it aside, and deletes it only if what it moved
-is that same lock and still stale. Anything else it moved is put back; if
-another command took the place meanwhile, it is left beside the lock as
+is that same lock and still stale. Anything else it moved is put back (by a
+copy, on a file system without hard links); if another command took the
+place meanwhile, it is left beside the lock as
 `<file>.lock.stale.<random>` rather than deleted, since it may be a running
-command's. A command releases its own lock the same way, so it never deletes
+command's. The place is empty while a lock is aside, so in the rare case
+that the lock moved was a running command's (it touched or replaced its lock
+in the same instant), a third command taking the place then can run beside
+it. A command releases its own lock the same way, so it never deletes
 a lock that replaced its own. While the command taking over a lock is
 stalled, others wait for it, and give up after 30 seconds naming
 `<file>.lock.break`. A stale lock that cannot be moved (a file system that
@@ -565,10 +574,12 @@ refuses) is tried again until the 30 seconds are up, and the error then
 names it so you can delete it.
 
 So beside a token file you may find, rarely, a `<file>.lock.stale.<random>`
-left as above, or a `<file>.lock.<random>.new`, the record of a command
-killed in the moment between writing it and linking it into place. Neither
-is a lock, and `mgm` never reads either; delete them when no `mgm` command
-is running.
+or `<file>.lock.break.stale.<random>` left as above, or a
+`<file>.lock.<random>.new` or `<file>.lock.break.<random>.new`, the record
+of a command killed in the moment between writing it and linking it into
+place, which every waiting command also does each time it tries for the
+lock. None of them is a lock, and `mgm` never reads them; delete them when
+no `mgm` command is running.
 
 When a refresh is refused (you revoked the app, or the session ended), the
 command says to run `mgm login` again. Only a 400 or 401 whose code says the

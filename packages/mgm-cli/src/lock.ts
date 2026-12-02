@@ -24,7 +24,10 @@
  *   before it last started; taken where the boot id cannot be read; or with
  *   a record that cannot be read): once this waiter has seen the same file
  *   (inode, tag and modification time) unchanged for STALE_MS by its own
- *   clock. A holder touches its lock every HEARTBEAT_MS while it holds it,
+ *   monotonic clock (`performance.now()`), which setting the wall clock does
+ *   not move, so a step in the waiter's own clock (NTP, or a person setting
+ *   it) cannot shorten STALE_MS. A holder touches its lock every
+ *   HEARTBEAT_MS while it holds it,
  *   which changes the modification time, so only a holder that has stopped,
  *   or stalled for STALE_MS, loses it. The time a touch writes is never
  *   compared with the waiter's clock, so computers whose clocks differ judge
@@ -36,9 +39,16 @@
  * delete only of the lock judged removable (the same inode, tag and
  * modification time and, on this boot, its process still gone; or, for its
  * holder, still its own). Anything else that was moved is linked back into
- * place; if another command took the place meanwhile, it is left aside,
- * never deleted, since it may be a running command's. A holder releases its
- * lock the same way, so it never deletes a lock that replaced its own.
+ * place (copied back, with an exclusive create, on a file system without
+ * hard links); if another command took the place meanwhile, it is left
+ * aside, never deleted, since it may be a running command's. A holder
+ * releases its lock the same way, so it never deletes a lock that replaced
+ * its own. While a lock is aside its place is empty, so a command that
+ * takes the place then runs; when what was moved turns out to be a running
+ * holder's lock (it changed between the check and the move, within
+ * milliseconds), that holder and the new command can then overlap. The
+ * check just before the move keeps this to a holder that touched or replaced
+ * its lock in that instant.
  *
  * Taking over a stale lock (takeOver) is done by one waiter at a time: the
  * waiter first takes `<token file>.lock.break`, by the same rules as the
@@ -51,7 +61,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants, readFileSync } from "node:fs";
-import { link, open, rename, unlink } from "node:fs/promises";
+import { copyFile, link, open, rename, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { CliError, messageOf } from "./errors.ts";
 
@@ -65,7 +75,14 @@ export const WAIT_MS = 30_000;
 type Holder = { pid: number; host: string | null; boot: string | null; created: number; tag: string };
 
 export type LockOptions = {
+  /** The wall clock: when a lock was taken, and the time a touch writes. */
   now?: () => number;
+  /**
+   * This waiter's own clock for how long it has waited and how long it has
+   * seen a lock unchanged, in milliseconds: monotonic (`performance.now()`)
+   * unless a test gives one, so setting the wall clock never moves it.
+   */
+  clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
   /** Whether a process on this computer is still running. */
   alive?: (pid: number) => boolean;
@@ -232,10 +249,17 @@ async function removeIf(path: string, accept: (moved: Seen) => boolean): Promise
   }
   try {
     await link(aside, path);
-  } catch {
-    // The place was taken meanwhile: the moved file may be a running
-    // command's lock, so it stays where it is.
-    return false;
+  } catch (error) {
+    // No hard links here: a copy, made only if the place is still empty.
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    try {
+      if (!NO_LINKS.has(code)) throw error;
+      await copyFile(aside, path, constants.COPYFILE_EXCL);
+    } catch {
+      // The place was taken meanwhile: the moved file may be a running
+      // command's lock, so it stays where it is.
+      return false;
+    }
   }
   await unlink(aside).catch(() => {});
   return false;
@@ -249,7 +273,8 @@ async function removeIf(path: string, accept: (moved: Seen) => boolean): Promise
 type Watch = { seen: Seen; since: number; firstLook: boolean };
 
 type Rules = {
-  now: () => number;
+  /** This waiter's monotonic clock (LockOptions.clock). */
+  clock: () => number;
   alive: (pid: number) => boolean;
   here: string;
   boot: string | null;
@@ -267,7 +292,7 @@ function onThisBoot(holder: Holder | null, rules: Rules): holder is Holder {
 
 /** Records that the lock at `path` is `seen` now (null: none), and returns how long it has been seen unchanged. */
 function observe(path: string, seen: Seen | null, rules: Rules): number {
-  const at = rules.now();
+  const at = rules.clock();
   if (seen === null) {
     rules.watched.delete(path);
     return 0;
@@ -305,7 +330,7 @@ const LONGEST_WAIT_MS = WAIT_MS + 2 * STALE_MS;
  * LONGEST_WAIT_MS.
  */
 function judging(rules: Rules): boolean {
-  const at = rules.now();
+  const at = rules.clock();
   if (at - rules.started > LONGEST_WAIT_MS) return false;
   for (const watch of rules.watched.values()) {
     if (watch.firstLook && !onThisBoot(watch.seen.holder, rules) && at < watch.since + STALE_MS) return true;
@@ -402,13 +427,14 @@ function busy(lockPath: string, seen: Seen | null, breaker: Seen | null, rules: 
 /** Runs `fn` while holding the lock of the token file at `path`, touching the lock every HEARTBEAT_MS. */
 export async function withFileLock<T>(path: string, fn: () => Promise<T>, options: LockOptions = {}): Promise<T> {
   const now = options.now ?? Date.now;
+  const clock = options.clock ?? (() => performance.now());
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const rules: Rules = {
-    now,
+    clock,
     alive: options.alive ?? processAlive,
     here: options.host ?? hostname(),
     boot: options.boot !== undefined ? options.boot : thisBoot(),
-    started: now(),
+    started: clock(),
     watched: new Map(),
     looked: new Set(),
   };
@@ -428,8 +454,10 @@ export async function withFileLock<T>(path: string, fn: () => Promise<T>, option
     if (await create(lockPath, mine)) break;
     const seen = await inspect(lockPath);
     let breaker: Seen | null = null;
-    if (seen === null) observe(lockPath, null, rules);
-    else if (isStale(lockPath, seen, rules)) {
+    if (seen === null) {
+      observe(lockPath, null, rules);
+      stuck = null;
+    } else if (isStale(lockPath, seen, rules)) {
       try {
         const outcome = await takeOver(lockPath, rules, record);
         if (outcome.removed) continue;
@@ -438,8 +466,12 @@ export async function withFileLock<T>(path: string, fn: () => Promise<T>, option
       } catch (error) {
         stuck = error;
       }
+    } else {
+      // What could not be moved is gone or replaced by a lock that is not
+      // stale, so the error says that a command is using the sign-in.
+      stuck = null;
     }
-    if (now() - rules.started > (options.waitMs ?? WAIT_MS) && !judging(rules)) {
+    if (clock() - rules.started > (options.waitMs ?? WAIT_MS) && !judging(rules)) {
       throw busy(lockPath, seen, breaker, rules, stuck);
     }
     await sleep(pause);

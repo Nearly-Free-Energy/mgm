@@ -268,6 +268,10 @@ export class Store {
       if (code === "ELOOP") {
         throw new CliError("unsafe_file", `${path} is a symbolic link, so mgm will not read it. Delete it and run mgm login again.`);
       }
+      // A folder above it this user cannot read, or one that is not a
+      // folder: the folder check says which and what to do, where the raw
+      // error would not.
+      if (code === "EACCES" || code === "ENOTDIR") await this.directories(dirname(path), false);
       throw error;
     }
     try {

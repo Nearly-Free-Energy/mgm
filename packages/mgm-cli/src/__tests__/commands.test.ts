@@ -202,6 +202,38 @@ describe("mgm login", () => {
     expect((await store.readToken(tokenPath()))?.refresh_token).toBe("refresh-2");
   });
 
+  it("says the bad file once, keeping all it said, before replacing it", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const stored = (await store.readToken(tokenPath()))!;
+    // An address with " Run " in it, which the store's message quotes.
+    await writeFile(tokenPath(), JSON.stringify({ ...stored, token_url: "ftp://abc.supabase.co/ Run this" }), { mode: 0o600 });
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    const said = notes.filter((line) => line.includes("mgm will not send a token to"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('"ftp://abc.supabase.co/ Run this"');
+    expect(said[0]).not.toMatch(/Delete it and run mgm login again/);
+    expect(said[0]).toMatch(/so it will not use the file\. mgm login replaces it/);
+  });
+
+  it("says the new sign-in may still be live when it cannot be saved and cannot be ended", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const failing = Object.assign(Object.create(store) as Store, {
+      writeToken: async () => {
+        throw new Error("disk full");
+      },
+    });
+    site.state.logoutStatus = 503;
+    const notes: string[] = [];
+    await expect(login({ ...depsFor(site, store, { notes }), store: failing }, { url: ORIGIN })).rejects.toThrow(/disk full/);
+    expect(notes.join("\n")).toMatch(/The new sign-in to .* is in no file, and it could not be ended .*may still be live[\s\S]*Connected apps/);
+    // When it is ended, nothing is said.
+    site.state.logoutStatus = 204;
+    const quiet: string[] = [];
+    await expect(login({ ...depsFor(site, store, { notes: quiet }), store: failing }, { url: ORIGIN })).rejects.toThrow(/disk full/);
+    expect(quiet.join("\n")).not.toMatch(/is in no file/);
+  });
+
   it("says the replaced session may still be live when the token endpoint gives no definite answer", async () => {
     await login(depsFor(site, store), { url: ORIGIN });
     const stored = (await store.readToken(tokenPath()))!;
@@ -334,6 +366,14 @@ describe("mgm logout", () => {
     const result = await mgm(["logout"]);
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/may still be signed in[\s\S]*Connected apps/);
+    expect(await store.readToken(tokenPath())).toBeNull();
+  });
+
+  it("counts only MGM's 204 as the session ended, not another 2xx", async () => {
+    site.state.logoutStatus = 200;
+    const result = await mgm(["logout", "--json"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({ session: "not_confirmed" });
     expect(await store.readToken(tokenPath())).toBeNull();
   });
 

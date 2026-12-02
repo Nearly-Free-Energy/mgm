@@ -137,7 +137,7 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
   if (installation !== typed) deps.note(`${typed} leads to ${installation}; signing in there.`);
   const path = tokenFilePath(deps.store.base, installation, kind);
   // A token file the store refuses is not replaced, before anything is asked.
-  await replaceable(deps, path, kind);
+  await replaceable(deps, path, kind, { note: true });
 
   const verifier = newVerifier();
   const state = newState();
@@ -222,14 +222,20 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
     previous = await deps.store.withLock(
       path,
       async () => {
-        const old = await replaceable(deps, path, kind);
+        // Said once, before the browser step, not again here.
+        const old = await replaceable(deps, path, kind, { note: false });
         await deps.store.writeToken(path, file);
         return old;
       },
       deps.lock,
     );
   } catch (error) {
-    await endSession(deps, file).catch(() => null);
+    const ending = await endSession(deps, file).catch((e: unknown): Ending => ({ session: "not_confirmed", why: messageOf(e) }));
+    if (ending.session === "not_confirmed") {
+      deps.note(
+        `The new sign-in to ${installation} is in no file, and it could not be ended (${ending.why}), so it may still be live until it expires. Revoking ${appName(kind)} from Connected apps in MGM ends it.`,
+      );
+    }
     throw error;
   }
   // The bridge's sign-in does not move the command line's current
@@ -251,14 +257,18 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
  * others and in no file mgm could end it from; once the file is fixed, the
  * next `mgm login` reads it and ends that session (endReplaced).
  */
-async function replaceable(deps: Deps, path: string, kind: ClientKind): Promise<TokenFile | null> {
+async function replaceable(deps: Deps, path: string, kind: ClientKind, o: { note: boolean }): Promise<TokenFile | null> {
   try {
     return await deps.store.readToken(path);
   } catch (error) {
     if (error instanceof CliError && error.code === "bad_token_file") {
-      deps.note(
-        `${error.message.replace(/ (Run|Delete) .*$/, "")} mgm login replaces it; if it held a sign-in, that session may still be live until it expires. Revoking ${appName(kind)} from Connected apps in MGM ends it, and this new sign-in too.`,
-      );
+      // The store's advice is the message's last sentence (store.ts,
+      // readToken); only that is dropped, whatever the path or the file holds.
+      if (o.note) {
+        deps.note(
+          `${error.message.replace(/ (?:Run mgm login again|Delete (?:it|the file) and run mgm login again)\.$/, "")} mgm login replaces it; if it held a sign-in, that session may still be live until it expires. Revoking ${appName(kind)} from Connected apps in MGM ends it, and this new sign-in too.`,
+        );
+      }
       return null;
     }
     if (error instanceof CliError && (error.code === "unsafe_file" || error.code === "unsafe_directory")) {
