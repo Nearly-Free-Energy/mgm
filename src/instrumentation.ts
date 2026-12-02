@@ -40,8 +40,9 @@ export async function register() {
   const { validateModelCredentialAtStartup } = await import(
     "@/lib/config/model-provider"
   );
+  // A module that imports nothing: the step's own module reaches the runtime root.
   const { ASSISTED_RUN_DESTINATION } = await import(
-    "@/lib/operations/surface/assist-notice"
+    "@/lib/operations/assisted-destination"
   );
   const { validateClientTokensAtStartup } = await import(
     "@/lib/config/client-tokens"

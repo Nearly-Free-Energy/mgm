@@ -1,7 +1,7 @@
 import "server-only";
 import { ModelCredential } from "@/lib/assistant/model/credential";
 import type { RuntimeEnv } from "./public-runtime-config";
-import type { AssistedRunDestination } from "@/lib/operations/surface/assist-notice";
+import type { AssistedRunDestination } from "@/lib/operations/assisted-destination";
 
 /**
  * `MGM_ANTHROPIC_API_KEY`: the installation's key for the Claude API, which
@@ -81,7 +81,7 @@ export function readModelCredential(env: RuntimeEnv = process.env): ModelCredent
  * error and a usable one as a notice naming the host the key is for, so a
  * configured model is never silent. What the notice says a key can do comes
  * from `destination`, which instrumentation reads from
- * `ASSISTED_RUN_DESTINATION` (src/lib/operations/surface/assist-notice.ts): while
+ * `ASSISTED_RUN_DESTINATION` (src/lib/operations/assisted-destination.ts): while
  * it is `"none"` no call is made and the notice says so; now that A3-12 has set
  * `"provider"` the notice says what an organization that has the assistant on can
  * send, and the model, when a person confirms a run. The Ask the assistant step

@@ -64,18 +64,10 @@ import { ASSISTANT_OFF_REASON, ASSISTANT_UNKNOWN_REASON, assistantState } from "
 import { currentAssistedRun, type AssistedRun } from "../assisted-model";
 import { operationsFailure, type OperationsFailure } from "../repository";
 
-export type AssistedRunDestination = "none" | "provider";
-
-/**
- * What the installation's harness sends outside MGM when a provider is
- * registered. Set to "provider" by A3-12, which registers the first harness
- * that reaches a model (`REGISTERED_HARNESS_KINDS` holds "provider"). The
- * start-up check reads it for the line it logs about a configured key
- * (`src/instrumentation.ts`), which is only logged when a key is set, and so
- * only when the provider is registered. The step itself follows the run's own
- * destination (`assistedRunFrom`).
- */
-export const ASSISTED_RUN_DESTINATION: AssistedRunDestination = "provider";
+// The destination lives in a module that imports nothing, so the start-up check can read it without
+// loading this module, which reaches the runtime root through assisted-model.ts (a cycle in the server bundle).
+export { ASSISTED_RUN_DESTINATION, type AssistedRunDestination } from "../assisted-destination";
+import type { AssistedRunDestination } from "../assisted-destination";
 
 export const ASSIST_PROVIDER_NAME = "Anthropic";
 
