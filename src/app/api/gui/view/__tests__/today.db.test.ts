@@ -209,7 +209,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 }, 120_000);
 
-const TILE = (org: string) => ({ view: "billing.current-periods", title: "Current billing periods", href: `/billing?org=${org}`, hint: "tile" });
+const TILE = (org: string) => ({ view: "billing.current-periods", title: "Latest billing periods", href: `/billing?org=${org}`, hint: "tile" });
 
 describe.skipIf(shouldSkip())("Today through GET /api/gui/view against the database", () => {
   it("gives the organization's manager its signals and its billing tile", async () => {

@@ -49,13 +49,15 @@ function KitViewAt({ model, depth, headerInShell }: { model: ViewModel; depth: n
   const own = useMemo(() => (depth === 0 ? model : { ...model, live: undefined }), [model, depth]);
   const live = useLive(own);
   const m = live.model;
-  const body = renderBody(m, live, depth);
-  if (body === null) return <RawViewAt model={m} depth={depth} />;
-  const hide = m.kind === "collection" && m.body.rows.length === 0 ? m.body.empty.action?.action : undefined;
-  const inShell = depth === 0 && headerInShell === true;
   // Tiles are loaded and drawn below the body; the host lists none on a view
   // loaded inside another, so a tile never loads tiles of its own.
   const tiles = depth === 0 ? m.attached.filter((a) => a.hint === "tile") : [];
+  // A page with tiles draws its empty state at the tiles' full width, so the
+  // two line up instead of a centred card above a left-aligned grid (#238).
+  const body = renderBody(m, live, depth, tiles.length > 0);
+  if (body === null) return <RawViewAt model={m} depth={depth} />;
+  const hide = m.kind === "collection" && m.body.rows.length === 0 ? m.body.empty.action?.action : undefined;
+  const inShell = depth === 0 && headerInShell === true;
   // The shell draws views attached as tabs among its own tabs.
   const attached = m.attached.filter((a) => !(inShell && a.hint === "tab") && !tiles.includes(a));
   return (
@@ -108,7 +110,8 @@ const TILE_NOT_LOADED = "This tile could not be loaded.";
 function Tiles({ tiles, page }: { tiles: Attached[]; page: ViewModel }) {
   const pageKey = useMemo(() => JSON.stringify(page), [page]);
   return (
-    <section aria-label="At a glance" className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
+    // Two columns only for two tiles or more: a single tile spans the page.
+    <section aria-label="At a glance" className={cn("grid grid-cols-1 gap-4", tiles.length > 1 && "min-[600px]:grid-cols-2")}>
       {tiles.map((tile) => (
         <Tile key={`${tile.view} ${tile.href}`} entry={tile} pageKey={pageKey} />
       ))}
@@ -175,10 +178,10 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
   );
 }
 
-function renderBody(model: ViewModel, ages: Ages, depth: number): ReactNode | null {
+function renderBody(model: ViewModel, ages: Ages, depth: number, wide = false): ReactNode | null {
   switch (model.kind) {
     case "collection":
-      return <Collection body={model.body} ages={ages} />;
+      return <Collection body={model.body} ages={ages} wide={wide} />;
     case "record":
       return <RecordBody body={model.body} ages={ages} depth={depth} />;
     case "metrics":
@@ -194,7 +197,8 @@ function renderBody(model: ViewModel, ages: Ages, depth: number): ReactNode | nu
 
 const ROW_LINK = "inline-flex items-center";
 
-function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages: Ages }) {
+/** `wide`: the empty state spans the page instead of a centred card (a page with tiles). */
+function Collection({ body, ages, wide = false }: { body: ModelOf<"collection">["body"]; ages: Ages; wide?: boolean }) {
   const empty = body.rows.length === 0;
   const filters = body.filters ?? [];
   // At zero rows a filter with no count counts as empty (rule 6): the server sends counts to keep filters.
@@ -224,6 +228,7 @@ function Collection({ body, ages }: { body: ModelOf<"collection">["body"]; ages:
       )}
       {empty ? (
         <EmptyState
+          className={wide ? "mx-0 max-w-none" : undefined}
           title={body.empty.title}
           body={body.empty.text ?? null}
           cta={body.empty.action && <ActionButton actionRef={body.empty.action} />}

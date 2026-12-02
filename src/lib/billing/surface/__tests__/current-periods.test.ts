@@ -114,7 +114,7 @@ describe("buildCurrentPeriodsModel", () => {
       { microgridId: MG, microgridName: "North site", period: { id: PERIOD, start_date: "2026-10-01", end_date: "2026-10-31", status: "closed", bills: 17 } },
       { microgridId: MG2, microgridName: "South site", period: null },
     ]);
-    expect(model.title).toBe("Current billing periods");
+    expect(model.title).toBe("Latest billing periods");
     expect(model.body.rows.map((r) => [r.href, r.cells.microgrid.text, r.cells.period.text, r.cells.status, r.cells.bills.text])).toEqual([
       [`/microgrids/${MG}/billing/${PERIOD}`, "North site", `${fmt.date("2026-10-01").text} – ${fmt.date("2026-10-31").text}`, fmt.status("billingPeriod", "closed"), "17"],
       [`/microgrids/${MG2}/billing`, "South site", fmt.empty().text, fmt.text("No periods yet"), fmt.empty().text],
