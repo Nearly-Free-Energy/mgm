@@ -98,7 +98,7 @@ type PrimaryLink = {
   effective_to: string | null;
   devices: { openems_component_id: string | null; edges: { openems_edge_id: string | null } | null } | null;
 };
-type TenantRow = { id: string; display_name: string; tenant_devices: PrimaryLink[] | null };
+type TenantRow = { id: string; display_name: string; unit_label: string | null; tenant_devices: PrimaryLink[] | null };
 type BillRow = Omit<ReviewBill, "entered_by" | "start_kwh" | "end_kwh" | "usage_kwh" | "total_amount"> & {
   start_kwh: number | string | null;
   end_kwh: number | string | null;
@@ -175,7 +175,7 @@ export async function loadPeriodReview(req: SurfaceRequest): Promise<Loaded<Load
     readAllPagesInOrder<TenantRow>((from, to) =>
       req.supabase
         .from("tenants")
-        .select("id, display_name, tenant_devices(role, effective_from, effective_to, devices(openems_component_id, edges(openems_edge_id)))", {
+        .select("id, display_name, unit_label, tenant_devices(role, effective_from, effective_to, devices(openems_component_id, edges(openems_edge_id)))", {
           count: "exact",
         })
         .eq("microgrid_id", microgrid.id)
@@ -200,6 +200,7 @@ export async function loadPeriodReview(req: SurfaceRequest): Promise<Loaded<Load
     return {
       id: t.id,
       display_name: t.display_name,
+      unit_label: t.unit_label,
       edgeAvailable: device !== null && device.openems_component_id !== null && edge !== null && edge.openems_edge_id !== null,
       meterLinkInPeriod: links.some((l) => overlaps(l, period.start_date, period.end_date)),
     };

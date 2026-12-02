@@ -450,6 +450,7 @@ export async function getHierarchyLevels(
       // A list, not an edge: no kind above it, and the sidebar entry's name (metering.devices).
       const edgesListingLevel: HierarchyLevel = {
         label: "Edges & devices",
+        countNoun: "edges",
         count: edgeCount,
         href: `/microgrids/${scope.microgridId}/setup/edges`,
         active: true,
@@ -490,6 +491,7 @@ export async function getHierarchyLevels(
       // A list, not a tenant: no kind above it, and the sidebar entry's name (community.tenants).
       const tenantsListingLevel: HierarchyLevel = {
         label: "Tenants",
+        countNoun: "tenants",
         count: hhCount,
         href: `/microgrids/${scope.microgridId}/setup/tenants`,
         active: true,

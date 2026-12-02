@@ -34,6 +34,7 @@
 import type { ActionLink, Fmt, LoadedModel } from "@/lib/gui/surface";
 import { dayKeyInZone } from "@/lib/timezone/day-key";
 import { meterCoverage, type MeterCoverage, type PrimaryMeterLink } from "../meter-coverage";
+import { tenantRowLabel } from "@/lib/tenant-label";
 
 export const NOT_BILLED_VIEW = "billing.not-billed";
 
@@ -91,6 +92,8 @@ export const notBilledHref = (microgridId: string, periodId: string): `/${string
 export type NotBilledTenant = {
   id: string;
   display_name: string;
+  /** Shown beside the name, so same-named tenants can be told apart (#238 § 7). */
+  unit_label?: string | null;
   primaryLinks: readonly PrimaryMeterLink[];
   /** When the tenant's record was created (tenants.created_at). */
   created_at: string;
@@ -175,7 +178,7 @@ export function buildNotBilledModel(i: NotBilledInput): LoadedModel<"collection"
   const rows: Row[] = notBilledTenants(i.tenants, i.billedTenantIds, period)
     .map((t) => {
       // As the host links a tenant (src/lib/gui/host/server/entities.ts), and as the review's rows link theirs.
-      const tenantRef = { kind: "tenant", id: t.id, label: t.display_name, href: `/microgrids/${microgridId}/setup/tenants/${t.id}` } as const;
+      const tenantRef = { kind: "tenant", id: t.id, label: tenantRowLabel(t.display_name, t.unit_label), href: `/microgrids/${microgridId}/setup/tenants/${t.id}` } as const;
       // On a draft only, as the route refuses a closed period.
       const actions: ActionLink[] =
         period.status === "draft"

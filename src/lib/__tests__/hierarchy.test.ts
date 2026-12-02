@@ -411,6 +411,7 @@ describe("getHierarchyLevels — listing scopes", () => {
     expect(levels).toHaveLength(4);
     expect(levels[3].kind).toBeUndefined();
     expect(levels[3].label).toBe("Edges & devices");
+    expect(levels[3].countNoun).toBe("edges");
     expect(levels[3].active).toBe(true);
     expect(levels[3].count).toBe(1); // 1 edge in fixture
     expect(levels[3].href).toBe("/microgrids/mg-1/setup/edges");
@@ -426,6 +427,7 @@ describe("getHierarchyLevels — listing scopes", () => {
     expect(levels).toHaveLength(4);
     expect(levels[3].kind).toBeUndefined();
     expect(levels[3].label).toBe("Tenants");
+    expect(levels[3].countNoun).toBe("tenants");
     expect(levels[3].active).toBe(true);
     expect(levels[3].count).toBe(1); // 1 tenant in fixture
     expect(levels[3].href).toBe("/microgrids/mg-1/setup/tenants");

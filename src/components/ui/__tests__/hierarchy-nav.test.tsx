@@ -244,6 +244,12 @@ describe("HierarchyNav — a list level with no kind", () => {
     render(<HierarchyNav levels={[{ ...listLevel, siblings: [{ label: "Other", href: "/x" }] }]} />);
     expect(screen.getByLabelText("3 more")).toBeDefined();
   });
+
+  it("names what its count badge counts, as the level says (#238)", () => {
+    render(<HierarchyNav levels={[orgLevel, { label: "Tenants", countNoun: "tenants", count: 9, href: "/microgrids/mg-1/setup/tenants", active: true }]} />);
+    expect(screen.getByLabelText("9 tenants").textContent).toBe("9");
+    expect(screen.queryByLabelText("9 more")).toBeNull();
+  });
 });
 
 // ── Empty-state placeholder ────────────────────────────────────────────────────

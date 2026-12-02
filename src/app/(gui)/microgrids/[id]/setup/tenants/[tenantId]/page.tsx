@@ -14,6 +14,9 @@ import { TenantAccessSection, type TenantAccessEntry } from "./tenant-access-sec
 import { TenantBillingTable, type BillingLineItemRow } from "./tenant-billing-table";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
 import { PageTrail } from "@/lib/gui/host/client/view-boundary";
+import type { Tenant } from "@/lib/types/domain";
+import { loadTenantEditOptions } from "../tenant-edit-options";
+import { TenantEditButton } from "./tenant-edit-button";
 
 // Setup > Tenants > [tenantId] — Tenant detail page (D3 / #54).
 //
@@ -23,7 +26,7 @@ import { PageTrail } from "@/lib/gui/host/client/view-boundary";
 //
 // Single stacked layout — no sub-tabs (confirmed design decision).
 // HierarchyNav is out-of-scope (D4 / #55 owns placement).
-// Editing tenant fields is deferred to a future ticket.
+// Edit tenant opens the same dialog as the Tenants list's row menu (#238 § 7).
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -39,14 +42,10 @@ type TenantDeviceRow = {
   devices: DeviceRow | null;
 };
 
-type TenantRow = {
-  id: string;
-  display_name: string | null;
-  primary_phone: string | null;
-  primary_email: string | null;
-  address_line1: string | null;
-  address_line2: string | null;
-  unit_label: string | null;
+// Every column, since the Edit dialog edits the whole record (tenants has
+// no column a staff reader may not see; MICROGRID_PUBLIC_COLUMNS is about
+// microgrids only).
+type TenantRow = Tenant & {
   tenant_devices: TenantDeviceRow[];
 };
 
@@ -65,9 +64,7 @@ export default async function TenantDetailPage({
   const { data: tenant, error: tenantError } = await supabase
     .from("tenants")
     .select(
-      `id, display_name, primary_phone, primary_email,
-       address_line1, address_line2, unit_label,
-       tenant_devices(role, devices(id, name, device_type, edges(id, name)))`,
+      `*, tenant_devices(role, devices(id, name, device_type, edges(id, name)))`,
     )
     .eq("id", tenantId)
     .eq("microgrid_id", microgridId)
@@ -239,6 +236,11 @@ export default async function TenantDetailPage({
 
   // Resolve role + available unlinked consumption meters for P7 empty state (#139).
   const canManage = await currentUserCanAccessMicrogrid(supabase, microgridId);
+  // The Edit dialog's meter options, read only for someone who may edit.
+  // Null when a read failed: the page then offers no Edit.
+  const editOptions = canManage
+    ? await loadTenantEditOptions(supabase, microgridId, tenantId).catch(() => null)
+    : null;
 
   // Count unlinked consumption meters on this microgrid (sequential queries kept
   // simple to avoid dynamic .not("id","in",...) edge cases with empty arrays).
@@ -287,10 +289,18 @@ export default async function TenantDetailPage({
         >
           ← Back to tenants
         </Link>
-        <div className="mt-2 flex items-center gap-3">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-lg font-semibold text-foreground">
             {tenant.display_name ?? "Unnamed tenant"}
           </h3>
+          {editOptions && (
+            <TenantEditButton
+              tenant={tenant}
+              availableDevices={editOptions.availableDevices}
+              currentDeviceId={editOptions.currentDeviceId}
+              edgesSetupHref={`/microgrids/${microgridId}/setup/edges`}
+            />
+          )}
         </div>
       </div>
 

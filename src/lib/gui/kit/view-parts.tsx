@@ -1,7 +1,7 @@
 "use client";
 
 /** The parts KitView and RawView share: the header with its actions and links, and the notice. */
-import { useId, useState } from "react";
+import { createElement, useId, useState, type ReactNode } from "react";
 import { Banner, type BannerTone } from "@/components/ui/banner";
 import { isSameTabClick } from "@/components/ui/navigation-progress";
 import { cn } from "@/lib/utils";
@@ -100,25 +100,34 @@ export function Notice({ notice }: { notice: NonNullable<ViewModel["notice"]> })
   );
 }
 
+/** A heading at an outline level, h1 to h6 (a deeper level stays h6). */
+export function HeadingAt({ level, className, children }: { level: number; className?: string; children: ReactNode }) {
+  const tag = `h${Math.min(Math.max(Math.trunc(level), 1), 6)}`;
+  return createElement(tag, { className }, children);
+}
+
 /**
  * Title, subtitle, actions, links and notice. `hide` leaves out actions another part already shows;
  * `inShell` leaves the title (visually hidden), subtitle, actions and links to the GUI's shell.
  */
 export function ViewHeader(props: { model: ViewModel; depth: number; hide?: string; inShell?: boolean }) {
   const { model, depth, hide, inShell } = props;
-  const Heading = depth === 0 ? "h1" : "h2";
   const actions = model.actions.filter((ref) => ref.action !== hide);
   if (inShell) {
     return (
       <header className="flex flex-col gap-2">
-        <Heading className="sr-only">{model.title}</Heading>
+        <HeadingAt level={depth + 1} className="sr-only">
+          {model.title}
+        </HeadingAt>
         {model.notice && <Notice notice={model.notice} />}
       </header>
     );
   }
   return (
     <header className="flex flex-col gap-2">
-      <Heading className="text-title font-semibold text-foreground">{model.title}</Heading>
+      <HeadingAt level={depth + 1} className="text-title font-semibold text-foreground">
+        {model.title}
+      </HeadingAt>
       {model.subtitle && <p className="text-body text-muted-foreground">{model.subtitle}</p>}
       {(actions.length > 0 || model.links.length > 0) && (
         <div className="flex flex-wrap items-start gap-2">

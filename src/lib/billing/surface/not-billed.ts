@@ -79,10 +79,10 @@ export async function loadNotBilled(req: SurfaceRequest): Promise<Loaded<LoadedM
     ),
     // In name order, as the review lists tenants; only listed, never summed.
     // created_at, so a closed period can leave out the tenants who joined after it closed.
-    readAllPagesInOrder<TenantRow & { created_at: string }>((from, to) =>
+    readAllPagesInOrder<TenantRow & { unit_label: string | null; created_at: string }>((from, to) =>
       req.supabase
         .from("tenants")
-        .select(`${TENANT_COLUMNS}, created_at`, { count: "exact" })
+        .select(`${TENANT_COLUMNS}, unit_label, created_at`, { count: "exact" })
         .eq("microgrid_id", microgridId)
         .eq("tenant_devices.role", "primary_consumption_meter")
         .order("display_name")
@@ -92,7 +92,7 @@ export async function loadNotBilled(req: SurfaceRequest): Promise<Loaded<LoadedM
   ]);
   if (bills === null || tenants === null) return NOT_BILLED_REFUSALS.unavailable;
   const billed = new Set(bills.map((b) => b.tenant_id));
-  const listed = tenants.map((t) => ({ id: t.id, display_name: t.display_name, primaryLinks: t.tenant_devices ?? [], created_at: t.created_at }));
+  const listed = tenants.map((t) => ({ id: t.id, display_name: t.display_name, unit_label: t.unit_label, primaryLinks: t.tenant_devices ?? [], created_at: t.created_at }));
   if (notBilledTenants(listed, billed, period).length > PERIOD_REVIEW_MAX_ROWS) return NOT_BILLED_REFUSALS.tooLarge;
 
   return {

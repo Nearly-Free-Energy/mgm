@@ -1,4 +1,4 @@
-import { act as flush, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionRef, ModelOf, Value, ViewModel } from "../../contract";
 import { KitProvider } from "../../host/client/kit-provider";
@@ -426,6 +426,41 @@ describe("KitView: what every view shares", () => {
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(screen.getByRole("heading", { level: 2, name: "Payment setup" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: "Provider" })).toBeTruthy();
+  });
+
+  it("draws a section's embedded views and tiles one heading level down too (#238)", async () => {
+    const inner = model({ title: "Inner" });
+    render(
+      <KitRuntimeProvider runtime={runtime}>
+        <KitView
+          section
+          model={model({
+            kind: "feed",
+            title: "Activity",
+            body: { entries: [{ id: "e", at: "2026-11-10T11:00:00Z", author: { kind: "system", name: "MGM" }, text: [], embed: { type: "view", href: "/inner", model: inner } }] },
+          } as Partial<ViewModel>)}
+        />
+      </KitRuntimeProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Activity" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: "Inner" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2, name: "Inner" })).toBeNull();
+    cleanup();
+
+    runtime = recordingRuntime({ act, fetch: vi.fn(async () => Response.json(model({ view: "billing.current-periods", title: "Latest billing periods", ...collection({}) }))) });
+    render(
+      <KitRuntimeProvider runtime={runtime}>
+        <KitView
+          section
+          model={model({ title: "Today", attached: [{ view: "billing.current-periods", title: "Latest billing periods", href: "/billing", hint: "tile" }] })}
+        />
+      </KitRuntimeProvider>,
+    );
+    const region = screen.getByRole("region", { name: "At a glance" });
+    expect(within(region).getByRole("heading", { level: 3, name: "Latest billing periods" })).toBeTruthy();
+    await within(region).findByRole("link", { name: "Aisha" });
+    expect(within(region).getAllByRole("heading", { level: 3, name: "Latest billing periods" })).toHaveLength(1);
+    expect(within(region).queryByRole("heading", { level: 2 })).toBeNull();
   });
 
   it("hides only the page view's header in the shell: an embedded view keeps its title and actions", () => {

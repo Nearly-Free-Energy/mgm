@@ -102,6 +102,17 @@ describe("buildNotBilledModel", () => {
     expect(row.cells.tenant).toEqual(fmt.ref(ref));
   });
 
+  it("names the unit beside the name, so same-named tenants can be told apart (#238)", () => {
+    const model = build({
+      tenants: [
+        { id: T(1), display_name: "Acme Ltd", unit_label: "Unit 1", primaryLinks: [], created_at: EARLY },
+        { id: T(2), display_name: "Acme Ltd", unit_label: "Unit 2", primaryLinks: [], created_at: EARLY },
+      ],
+      billedTenantIds: new Set(),
+    });
+    expect(model.body.rows.map((r) => r.entity?.label)).toEqual(["Acme Ltd · Unit 1", "Acme Ltd · Unit 2"]);
+  });
+
   it("offers Bill from readings on each row of a draft, bound to the period and that tenant only", () => {
     for (const row of build().body.rows) {
       expect(row.actions).toEqual([

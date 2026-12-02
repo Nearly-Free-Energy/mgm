@@ -35,6 +35,12 @@ export type HierarchyLevel = {
    * says what it holds (#238).
    */
   kind?: HierarchyKind;
+  /**
+   * What the count badge counts, read out as its accessible name ("9
+   * tenants"). A list level, which has no kind, sets it; a level with a kind
+   * counts that kind.
+   */
+  countNoun?: string;
   label: string;
   /** Number of siblings at this level (≥1). 1 = no switcher. */
   count: number;
@@ -122,7 +128,7 @@ export function HierarchyNav({ levels, className }: HierarchyNavProps) {
               {!pending && hasSiblings && (
                 <>
                   <span
-                    aria-label={it.kind ? `${it.count} ${it.kind.toLowerCase()}s` : `${it.count} more`}
+                    aria-label={`${it.count} ${it.countNoun ?? (it.kind ? `${it.kind.toLowerCase()}s` : "more")}`}
                     className="rounded-pill bg-accent px-1.5 py-px text-caption font-semibold text-accent-foreground"
                   >
                     {it.count}

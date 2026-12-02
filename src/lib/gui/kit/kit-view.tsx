@@ -26,7 +26,7 @@ import { useLive } from "../host/client/live";
 import { Link, usePathname } from "../host/client/navigation";
 import { RawViewAt } from "./raw-view";
 import { Value, ageText, linksItself } from "./value";
-import { ActionButton, BUTTON, LinkItem, ViewHeader } from "./view-parts";
+import { ActionButton, BUTTON, HeadingAt, LinkItem, ViewHeader } from "./view-parts";
 
 type Ages = Pick<LiveState, "ageSeconds" | "stale">;
 
@@ -41,9 +41,10 @@ const CELL = "px-2 py-1.5 align-top";
  * it from its own View.
  *
  * `section`: the view is drawn as a section of another page, below that
- * page's own h1, so its title is an h2 and its record sections' titles h3.
- * It still loads and polls as a page view does (tiles, live, embeds); only
- * the heading levels move down one (#238).
+ * page's own h1, so its title is an h2 and its record sections', tiles' and
+ * embedded views' titles h3. It still loads and polls as a page view does
+ * (tiles, live, embeds); only the heading levels move down one, all of them
+ * (#238).
  */
 export function KitView({ model, headerInShell, section }: ViewProps & { headerInShell?: boolean; section?: boolean }) {
   return <KitViewAt model={model} depth={0} headingDepth={section === true ? 1 : 0} headerInShell={headerInShell} />;
@@ -80,7 +81,7 @@ function KitViewAt({
     <article className="flex flex-col gap-4" data-gui-view={m.view} data-gui-kind={m.kind}>
       <ViewHeader model={m} depth={headingDepth} hide={hide} inShell={inShell} />
       {body}
-      {tiles.length > 0 && <Tiles tiles={tiles} page={model} />}
+      {tiles.length > 0 && <Tiles tiles={tiles} page={model} headingDepth={headingDepth} />}
       {attached.length > 0 && (
         <nav aria-label="Related views">
           <ul className="flex flex-wrap gap-3 text-dense">
@@ -123,19 +124,20 @@ const TILE_NOT_LOADED = "This tile could not be loaded.";
  * `{ ...model, live: undefined }` does) must not reload the tiles each time.
  * A refresh whose answer is the same as the last leaves them as they are.
  */
-function Tiles({ tiles, page }: { tiles: Attached[]; page: ViewModel }) {
+function Tiles({ tiles, page, headingDepth }: { tiles: Attached[]; page: ViewModel; headingDepth: number }) {
   const pageKey = useMemo(() => JSON.stringify(page), [page]);
   return (
     // Two columns only for two tiles or more: a single tile spans the page.
     <section aria-label="At a glance" className={cn("grid grid-cols-1 gap-4", tiles.length > 1 && "min-[600px]:grid-cols-2")}>
       {tiles.map((tile) => (
-        <Tile key={`${tile.view} ${tile.href}`} entry={tile} pageKey={pageKey} />
+        <Tile key={`${tile.view} ${tile.href}`} entry={tile} pageKey={pageKey} headingDepth={headingDepth} />
       ))}
     </section>
   );
 }
 
-function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
+/** `headingDepth` is the page's: the tile's title is one level below the page's title. */
+function Tile({ entry, pageKey, headingDepth }: { entry: Attached; pageKey: string; headingDepth: number }) {
   const [loaded, setLoaded] = useState<{ load: number; out: ViewModel | ActionResult } | null>(null);
   const loads = useRef(0);
   useEffect(() => {
@@ -151,7 +153,11 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
     // `pageKey` is read only as a signal: a page model that says something new loads the tile again.
   }, [entry.href, pageKey]);
 
-  const heading = <h2 className="text-title font-semibold text-foreground">{entry.title}</h2>;
+  const heading = (
+    <HeadingAt level={headingDepth + 2} className="text-title font-semibold text-foreground">
+      {entry.title}
+    </HeadingAt>
+  );
   const note = (text: string) => (
     <div className="flex flex-col gap-2">
       {heading}
@@ -174,7 +180,7 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
     body = (
       // Keyed by the load, so a tile that failed to draw is tried again with the next answer.
       <TileBoundary key={loaded.load} fallback={note(TILE_NOT_LOADED)}>
-        <KitViewAt model={loaded.out} depth={1} />
+        <KitViewAt model={loaded.out} depth={1} headingDepth={headingDepth + 1} />
       </TileBoundary>
     );
   }
@@ -203,7 +209,7 @@ function renderBody(model: ViewModel, ages: Ages, depth: number, wide = false, h
     case "metrics":
       return <Metrics body={model.body} ages={ages} />;
     case "feed":
-      return <Feed model={model} ages={ages} depth={depth} />;
+      return <Feed model={model} ages={ages} depth={depth} headingDepth={headingDepth} />;
     case "flow":
       return <Flow body={model.body} />;
     default:
@@ -313,10 +319,9 @@ function Collection({ body, ages, wide = false }: { body: ModelOf<"collection">[
 }
 
 function RecordBody({ body, ages, depth }: { body: ModelOf<"record">["body"]; ages: Ages; depth: number }) {
-  const Heading = depth === 0 ? "h2" : "h3";
   return body.sections.map((section, i) => (
     <section key={i} className="flex flex-col gap-2">
-      {section.title && <Heading className="text-body font-semibold text-foreground">{section.title}</Heading>}
+      {section.title && <HeadingAt level={depth + 2} className="text-body font-semibold text-foreground">{section.title}</HeadingAt>}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-dense min-[600px]:grid-cols-[minmax(0,14rem)_1fr]">
         {section.fields.map((field) => (
           <Fragment key={field.key}>
@@ -416,7 +421,7 @@ function PointTime({ at }: { at: string }) {
   return <LocalDate value={at} opts={{ ...LOCAL_DATE_TIME_OPTS, timeZone }} suppressHydrationWarning={!timeZone} />;
 }
 
-function Feed({ model, ages, depth }: { model: ModelOf<"feed">; ages: Ages; depth: number }) {
+function Feed({ model, ages, depth, headingDepth }: { model: ModelOf<"feed">; ages: Ages; depth: number; headingDepth: number }) {
   const { body } = model;
   return (
     <section className="flex flex-col gap-3">
@@ -430,7 +435,7 @@ function Feed({ model, ages, depth }: { model: ModelOf<"feed">; ages: Ages; dept
                 {age !== null && ` · ${ageText(age)}`}
               </p>
               <RichText rich={entry.text} ages={ages} />
-              {entry.embed && <Embed embed={entry.embed} ages={ages} depth={depth} />}
+              {entry.embed && <Embed embed={entry.embed} ages={ages} depth={depth} headingDepth={headingDepth} />}
             </li>
           );
         })}
@@ -473,13 +478,14 @@ function RichText({ rich, ages }: { rich: Rich; ages: Ages }) {
   return <div className="flex flex-col gap-1 text-body text-foreground">{out}</div>;
 }
 
-function Embed({ embed, ages, depth }: { embed: EmbedOf<ActionRef, EmbeddedView>; ages: Ages; depth: number }) {
+/** `headingDepth` is the feed's view's: an embedded view's title is one level below it. */
+function Embed({ embed, ages, depth, headingDepth }: { embed: EmbedOf<ActionRef, EmbeddedView>; ages: Ages; depth: number; headingDepth: number }) {
   switch (embed.type) {
     case "view":
       // One level deep; a view embedded in an embedded view is a link.
       return depth === 0 ? (
         <div className="rounded-md border border-border p-3">
-          <KitViewAt model={embed.model} depth={1} />
+          <KitViewAt model={embed.model} depth={1} headingDepth={headingDepth + 1} />
         </div>
       ) : (
         <Link href={embed.href}>{embed.model.title}</Link>

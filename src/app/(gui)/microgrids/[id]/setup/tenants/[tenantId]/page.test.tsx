@@ -89,6 +89,15 @@ vi.mock("./tenant-access-section", async (importOriginal) => {
   };
 });
 
+// The Edit tenant button is a client component; its props are recorded.
+const { editButtonProps } = vi.hoisted(() => ({ editButtonProps: vi.fn() }));
+vi.mock("./tenant-edit-button", () => ({
+  TenantEditButton: (props: unknown) => {
+    editButtonProps(props);
+    return React.createElement("button", { type: "button" }, "Edit tenant");
+  },
+}));
+
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
 const TENANT_BASE = {
@@ -205,6 +214,7 @@ function buildFlexQuery(data: unknown[] = [], count = 0) {
 // ── Import page (after mocks) ─────────────────────────────────────────────────
 
 import TenantDetailPage from "./page";
+import { currentUserCanAccessMicrogrid } from "@/lib/auth/access";
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -531,6 +541,62 @@ describe("TenantDetailPage", () => {
     expect(html).not.toContain("Record opening register");
     expect(html).not.toContain("No readings recorded");
   });
+  describe("Edit tenant (#238)", () => {
+    function withMeters() {
+      mockFrom.mockImplementation((table: string) => {
+        if (table === "tenants") {
+          return buildTenantQuery({ ...TENANT_BASE, tenant_devices: [] });
+        }
+        if (table === "billing_line_items") return buildLineItemsQuery([]);
+        if (table === "edges") return buildFlexQuery([{ id: "edge-1", name: "Metering Pi" }]);
+        if (table === "devices") {
+          return buildFlexQuery([
+            { id: "dev-1", name: "Chint Meter 01", device_type: "consumption_meter", edge_id: "edge-1" },
+            { id: "dev-2", name: "Chint Meter 02", device_type: "consumption_meter", edge_id: "edge-1" },
+          ]);
+        }
+        if (table === "tenant_devices") {
+          return buildFlexQuery([
+            { tenant_id: "hh-1", device_id: "dev-1" },
+            { tenant_id: "hh-2", device_id: "dev-2" },
+          ]);
+        }
+        return buildFlexQuery([]);
+      });
+    }
+
+    it("offers the list's Edit dialog on the page, with the tenant's own meter unmarked", async () => {
+      withMeters();
+      const jsx = await TenantDetailPage({ params: Promise.resolve({ id: "mg-1", tenantId: "hh-1" }) });
+      const html = renderToStaticMarkup(jsx as React.ReactElement);
+      expect(html).toContain("Edit tenant");
+      const props = editButtonProps.mock.calls[0][0] as {
+        tenant: { id: string; unit_label: string };
+        availableDevices: { id: string; linkedToTenantName: string | null }[];
+        currentDeviceId: string | null;
+        edgesSetupHref: string;
+      };
+      expect(props.tenant).toMatchObject({ id: "hh-1", unit_label: "Unit 1" });
+      expect(props.currentDeviceId).toBe("dev-1");
+      expect(props.edgesSetupHref).toBe("/microgrids/mg-1/setup/edges");
+      // Another tenant's meter is marked by that tenant (named by id when the
+      // name is not read), the tenant's own is not.
+      expect(props.availableDevices.map((d) => [d.id, d.linkedToTenantName])).toEqual([
+        ["dev-1", null],
+        ["dev-2", "hh-2"],
+      ]);
+    });
+
+    it("offers no Edit to someone who may not manage the microgrid", async () => {
+      withMeters();
+      vi.mocked(currentUserCanAccessMicrogrid).mockResolvedValueOnce(false);
+      const jsx = await TenantDetailPage({ params: Promise.resolve({ id: "mg-1", tenantId: "hh-1" }) });
+      const html = renderToStaticMarkup(jsx as React.ReactElement);
+      expect(html).not.toContain("Edit tenant");
+      expect(editButtonProps).not.toHaveBeenCalled();
+    });
+  });
+
   describe("App access", () => {
     function withMicrogrid() {
       mockFrom.mockImplementation((table: string) => {

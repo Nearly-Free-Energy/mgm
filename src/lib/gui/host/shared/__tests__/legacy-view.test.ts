@@ -431,6 +431,18 @@ describe("contributedView", () => {
     expect(contributedView(`/microgrids/${STRANGER}/operations`, model, MANIFEST).unplaced).toBe(true);
   });
 
+  it("keeps the model's places before its record on a path the manifest does not place yet (#238)", () => {
+    const trail = [
+      { label: "Far community", href: "/communities/e7300000-0000-4000-8002-000000000098" as const },
+      { label: "Far microgrid", href: `/microgrids/${STRANGER}/operations` as const },
+      { label: "Oct 1, 2026 – Oct 31, 2026", href: `/microgrids/${STRANGER}/billing/${DEEPER}` as const },
+    ];
+    const view = contributedView(`/microgrids/${STRANGER}/billing/${DEEPER}`, { view: "billing.period-review", title: "October 2026", trail }, MANIFEST);
+    expect(view.unplaced).toBe(true);
+    // An unplaced path fills no app crumb, so nothing comes between the organization and the model's trail.
+    expect(view.trail.map((crumb) => crumb.label)).toEqual(["Org One", ...trail.map((crumb) => crumb.label)]);
+  });
+
   it("off the catalog, shows the organization and then the model's trail", () => {
     const trail = [{ label: "Somewhere", href: "/somewhere" as const }];
     expect(contributedView("/no-such-page", { ...model, trail }, MANIFEST)).toEqual({
