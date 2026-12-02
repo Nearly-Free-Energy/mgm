@@ -92,7 +92,9 @@ describe("the assistant's code and the network", () => {
 
   it("names the provider's host in one place, the configuration the adapter reads it from, and the test guard follows it", () => {
     expect(MODEL_PROVIDER_HOST_PATTERN.test(ANTHROPIC_HOST)).toBe(true);
-    const literal = all.filter((file) => readFileSync(file, "utf8").includes("api.anthropic.com") && !file.endsWith(path.join("config", "model-provider.ts")));
+    // A scan of source text for where the host is written, not a check of a URL anyone sends.
+    const HOST_IN_SOURCE = /api\.anthropic\.com/;
+    const literal = all.filter((file) => HOST_IN_SOURCE.test(readFileSync(file, "utf8")) && !file.endsWith(path.join("config", "model-provider.ts")));
     // Settings' copy (in plugins/) and the config module name it for people; no file here repeats it, so a change of host is one change.
     expect(literal.map((file) => path.relative(LIB, file))).toEqual([]);
   });
