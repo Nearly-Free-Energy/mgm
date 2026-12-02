@@ -9,7 +9,7 @@
  * log, an error message or an answer by being handed to one of them by
  * mistake. The one way to the value is `reveal()`, which only the provider's
  * adapter calls, to put it in the request it sends
- * (src/lib/assistant-models/anthropic-messages.ts, A3-12);
+ * (the one adapter file listed in `model-provider-boundary.test.ts`, A3-12);
  * `model-provider-boundary.test.ts` fails while any other file under `src/` or
  * `packages/` refers to a member of that name, called or not.
  *
