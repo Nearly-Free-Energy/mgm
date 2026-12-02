@@ -194,7 +194,10 @@ export function buildNotBilledModel(i: NotBilledInput): LoadedModel<"collection"
 
   return {
     title: NOT_BILLED_TITLE,
-    subtitle: NOT_BILLED_COPY.subtitle,
+    // The subtitle introduces the rows, so it is left out when there are
+    // none: the empty title then says why the list is empty, and the two
+    // never contradict each other (#238).
+    ...(rows.length > 0 ? { subtitle: NOT_BILLED_COPY.subtitle } : {}),
     actions: [],
     body: {
       columns: [

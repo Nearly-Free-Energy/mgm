@@ -28,13 +28,13 @@ export type AssignmentGapView = {
 export function TenantMeterSection({
   entries,
   gaps,
-  hasReadings,
+  needsOpeningRegister,
   canManage,
   timezone,
 }: {
   entries: AssignmentEntryView[];
   gaps: AssignmentGapView[];
-  hasReadings: boolean;
+  needsOpeningRegister: boolean;
   canManage: boolean;
   timezone: string;
 }) {
@@ -114,7 +114,7 @@ export function TenantMeterSection({
           </ul>
         </div>
       )}
-      {current && !hasReadings && canManage && (
+      {current && needsOpeningRegister && canManage && (
         <div className="mt-3 flex items-center justify-between gap-4 rounded-md border border-border bg-card p-4">
           <p className="text-sm text-muted-foreground">
             No readings recorded for {current.deviceName} yet. Record its

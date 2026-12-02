@@ -149,15 +149,22 @@ const MICROGRID_ROW = { timezone: "Africa/Kampala", communities: { org_id: "org-
 
 /**
  * Builds a mock Supabase query chain for billing_line_items.
- * Supports `.select().eq().eq().order().limit().returns()` pattern.
+ * Supports `.select().eq().eq().order().limit().returns()` (the closed bills)
+ * and an awaited `.select(…, { head: true }).eq()` (the current meter's bill
+ * count, answered with `count`).
  */
-function buildLineItemsQuery(data: unknown) {
+function buildLineItemsQuery(data: unknown, count = 0) {
   const chain = {
     select: () => chain,
     eq: () => chain,
     order: () => chain,
     limit: () => chain,
     returns: () => Promise.resolve({ data, error: null }),
+    then: (onFulfilled: unknown, onRejected: unknown) =>
+      Promise.resolve({ data: null, count, error: null }).then(
+        onFulfilled as never,
+        onRejected as never,
+      ),
   };
   return chain;
 }
@@ -464,6 +471,48 @@ describe("TenantDetailPage", () => {
     expect(html).toContain("Assignment gaps need attention");
     expect(html).toContain("2026-03-01");
     expect(html).toContain("Record opening register");
+  });
+
+  // A meter the gateway already bills has no reading rows but needs no
+  // opening register (#238).
+  it("leaves the opening-register prompt off a meter that already has a bill", async () => {
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "tenants") {
+        return buildTenantQuery({
+          ...TENANT_BASE,
+          tenant_devices: [
+            { role: "primary_consumption_meter", devices: DEVICE_ROW },
+          ],
+        });
+      }
+      if (table === "billing_line_items") {
+        return buildLineItemsQuery(
+          [{ usage_kwh: 45.3, total_amount: 12500, billing_periods: BILLING_PERIOD }],
+          1,
+        );
+      }
+      if (table === "tenant_devices") {
+        return buildFlexQuery([
+          {
+            device_id: "dev-1",
+            effective_from: "2026-01-01",
+            effective_to: null,
+            devices: { id: "dev-1", name: "Chint Meter 01" },
+          },
+        ]);
+      }
+      // meter_readings count → 0 readings.
+      return buildFlexQuery([], 0);
+    });
+
+    const jsx = await TenantDetailPage({
+      params: Promise.resolve({ id: "mg-1", tenantId: "hh-1" }),
+    });
+    const html = renderToStaticMarkup(jsx as React.ReactElement);
+
+    expect(html).toContain("Meter assignment history");
+    expect(html).not.toContain("Record opening register");
+    expect(html).not.toContain("No readings recorded");
   });
   describe("App access", () => {
     function withMicrogrid() {

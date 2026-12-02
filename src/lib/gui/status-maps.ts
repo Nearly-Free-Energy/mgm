@@ -68,6 +68,21 @@ export const STATUS_MAPS = {
     connection_error: { label: "Not connected", tone: "danger",  dot: true },
     unchecked:        { label: "Not checked",   tone: "neutral"            },
   },
+  // A merchant account's last test with Pesapal (Payment accounts page) —
+  // the values the CHECK on payment_merchant_accounts.last_test_status allows
+  // (00065_payments_capability.sql), plus `not_tested` for NULL and
+  // `disabled` for a disabled account, which the page shows in its place. If
+  // that CHECK's list changes, revisit. Each failure carries a dot: each asks
+  // a person to fix the account.
+  merchantAccountTest: {
+    success:             { label: "Connected",                      tone: "success"            },
+    auth_failed:         { label: "Keys refused",                   tone: "danger",  dot: true },
+    unreachable:         { label: "Pesapal unreachable",            tone: "danger",  dot: true },
+    register_ipn_failed: { label: "Notification URL not registered", tone: "warning", dot: true },
+    error:               { label: "Test failed",                    tone: "danger",  dot: true },
+    not_tested:          { label: "Not tested",                     tone: "neutral"            },
+    disabled:            { label: "Disabled",                       tone: "neutral"            },
+  },
   billingPeriod: {
     draft:  { label: "Draft",  tone: "warning", dot: true },
     closed: { label: "Closed", tone: "success", dot: true },

@@ -198,6 +198,8 @@ describe("MicrogridsPage", () => {
 
     expect(html).toContain("Kisakye MG-1");
     expect(html).toContain('href="/microgrids/mg-1/operations"');
+    // The card's currency carries its label, not a bare code (#238).
+    expect(html).toContain("Billed in UGX");
   });
 
   it("renders Add Microgrid button in single-community URL context (locked mode)", async () => {

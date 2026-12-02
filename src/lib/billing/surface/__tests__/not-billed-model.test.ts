@@ -173,6 +173,7 @@ describe("buildNotBilledModel", () => {
     it("leaves a closed period with every tenant then billed saying so", () => {
       const model = build({ period: { ...PERIOD, status: "closed", closed_at: CLOSED_AT }, tenants: [late({ created_at: "2026-05-06T08:00:00+00:00" })], billedTenantIds: new Set() });
       expect(model.body).toMatchObject({ rows: [], empty: { title: NOT_BILLED_COPY.allBilled } });
+      expect(model.subtitle).toBeUndefined();
     });
   });
 
@@ -187,6 +188,12 @@ describe("buildNotBilledModel", () => {
   it("says every tenant has a bill, or that the microgrid has none", () => {
     expect(build({ billedTenantIds: new Set([T(1), T(2), T(3), T(4)]) }).body).toMatchObject({ rows: [], empty: { title: NOT_BILLED_COPY.allBilled } });
     expect(build({ tenants: [] }).body).toMatchObject({ rows: [], empty: { title: NOT_BILLED_COPY.noTenants } });
+  });
+
+  it("introduces only rows it has: no subtitle above an empty list (#238)", () => {
+    expect(build({ billedTenantIds: new Set([T(1), T(2), T(3), T(4)]) }).subtitle).toBeUndefined();
+    expect(build({ tenants: [] }).subtitle).toBeUndefined();
+    expect(build().subtitle).toBe(NOT_BILLED_COPY.subtitle);
   });
 
   it("names its own page under the period", () => {

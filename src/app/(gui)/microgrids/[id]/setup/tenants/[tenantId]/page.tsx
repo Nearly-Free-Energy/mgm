@@ -180,13 +180,28 @@ export default async function TenantDetailPage({
     .reverse()
     .find((link) => link.effectiveTo === null)
     ?? null;
-  let currentMeterHasReadings = false;
+  // The opening-register prompt is for a meter nothing has started yet: no
+  // recorded reading and no bill. A meter the gateway already bills needs no
+  // register to be billed, because composeBilling bills a gateway meter's
+  // measured usage when no starting register is known
+  // (allowUsageOnlyReadings in src/lib/billing/compose.ts), and a bill with
+  // an end register starts the next one (generate.ts's start_kwh rule). If
+  // either stops being true, revisit this. A count that cannot be read
+  // counts as none, so the prompt shows, as it did before (#238).
+  let currentMeterNeedsOpeningRegister = false;
   if (currentLink) {
-    const { count: readingCount } = await supabase
-      .from("meter_readings")
-      .select("id", { count: "exact", head: true })
-      .eq("device_id", currentLink.deviceId);
-    currentMeterHasReadings = (readingCount ?? 0) > 0;
+    const [{ count: readingCount }, { count: billCount }] = await Promise.all([
+      supabase
+        .from("meter_readings")
+        .select("id", { count: "exact", head: true })
+        .eq("device_id", currentLink.deviceId),
+      supabase
+        .from("billing_line_items")
+        .select("id", { count: "exact", head: true })
+        .eq("device_id", currentLink.deviceId),
+    ]);
+    currentMeterNeedsOpeningRegister =
+      (readingCount ?? 0) === 0 && (billCount ?? 0) === 0;
   }
 
   const devices = tenant.tenant_devices ?? [];
@@ -424,7 +439,7 @@ export default async function TenantDetailPage({
             link.effectiveTo === null && index === all.length - 1,
         }))}
         gaps={assignmentGaps}
-        hasReadings={currentMeterHasReadings}
+        needsOpeningRegister={currentMeterNeedsOpeningRegister}
         canManage={canManage}
         timezone={microgridTimezone}
       />
