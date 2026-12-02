@@ -181,9 +181,11 @@ beforeAll(async () => {
   seedCanaryOperation(IDS);
   // Ask the assistant is prepared only while the assistant plugin is on for the organization (its
   // available() refuses before prepare otherwise), and the plugin is off without a row. The canary
-  // prepares every action, so the organization has it on: the step it then shows names the provider
-  // and what is sent, and must carry no credential. If the action stops depending on the plugin's
-  // state, drop this.
+  // prepares every action, so the organization has it on. The step it then shows is the one
+  // ASSISTED_RUN_DESTINATION selects: today the "nothing is sent" step, which names no provider. The
+  // provider's form (its facts and retention warnings) is scanned directly in
+  // src/lib/assistant-models/__tests__/credential-canary.test.ts. If the action stops depending on the
+  // plugin's state, drop this.
   const assistantOn = await svc
     .from("mgm_plugins")
     .upsert({ org_id: IDS.orgId, plugin_name: "assistant", version: "0.1.0", enabled: true }, { onConflict: "org_id,plugin_name" });

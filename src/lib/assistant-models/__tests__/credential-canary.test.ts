@@ -8,19 +8,24 @@
  * The outputs scanned are the ones that exist while the adapter makes no
  * call: the registry's descriptions, its errors, the port's refusal, the
  * harness's outcome and trace for a run on the provider, the start-up log,
- * the runtime object, the plugin catalog (Settings), and the OpenAPI
- * document. When the adapter calls the vendor (A3-12), its request, its
+ * the runtime object, the plugin catalog (Settings), the OpenAPI document and
+ * the Ask the assistant step in both its forms: the one it shows today
+ * ("nothing is sent") and the one A3-12 will show (the provider's facts and the
+ * retention warnings), which is scanned here directly because the host canary
+ * (credential-canary.db.test.ts) prepares only the step the destination now
+ * selects. When the adapter calls the vendor (A3-12), its request, its
  * errors and its logs join this list.
  */
 import { randomBytes } from "node:crypto";
-import { inspect } from "node:util";
+import { format, inspect } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelProviderError } from "@/lib/assistant/model/providers";
 import { createHarness } from "@/lib/assistant/harness/runner";
 import { openApiDocument, renderOpenApi } from "@/lib/gui/host/server/openapi";
 import { MGM_BUNDLED_PLUGINS } from "@/lib/plugins/bundled";
 import { validateModelCredentialAtStartup } from "@/lib/config/model-provider";
-import { ASSISTED_RUN_DESTINATION } from "@/lib/operations/surface/assist-notice";
+import { createFmt } from "@/lib/gui/fmt";
+import { ASSISTED_RUN_DESTINATION, assistCeremony } from "@/lib/operations/surface/assist-notice";
 import { getMgmRuntime, resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import {
   BUDGETS,
@@ -59,6 +64,11 @@ function formsOf(plaintext: string): string[] {
   ];
 }
 
+/** What Node prints for one console call: util.format, so an object argument shows its members, as Node does. */
+function consoleText(calls: unknown[][]): string {
+  return calls.map((call) => format(...call)).join("\n");
+}
+
 function assertNoCanary(text: string, where: string): void {
   const lower = text.toLowerCase();
   const found = formsOf(CANARY).find((form) => form.length > 0 && lower.includes(form.toLowerCase()));
@@ -86,6 +96,17 @@ describe("the canary scan itself", () => {
   it("finds the key in each of its forms and ignores text without it", () => {
     for (const form of formsOf(CANARY)) expect(() => assertNoCanary(`x ${form} y`, "self-test")).toThrow(/canary/);
     expect(() => assertNoCanary("an ordinary line", "self-test")).not.toThrow();
+  });
+
+  it("finds the key in a console call that logs an object holding it, which String() would print as [object Object]", () => {
+    const spy = vi.spyOn(console, "info").mockImplementation(() => {});
+    console.info({ key: CANARY });
+    console.info("with a format", { nested: { key: CANARY } });
+    expect(String(spy.mock.calls[0][0])).toBe("[object Object]");
+    expect(() => assertNoCanary(consoleText(spy.mock.calls), "self-test")).toThrow(/canary/);
+    spy.mockClear();
+    console.info({ key: "not it" });
+    expect(() => assertNoCanary(consoleText(spy.mock.calls), "self-test")).not.toThrow();
   });
 });
 
@@ -146,6 +167,20 @@ describe("a configured provider carries its credential to no output", () => {
     assertNoCanary(everyText(outcome), "harness outcome");
   });
 
+  it("not through the Ask the assistant step, in the form it shows today or the form that names the provider", async () => {
+    vi.stubEnv("MGM_ANTHROPIC_API_KEY", CANARY);
+    await getMgmRuntime();
+    const fmt = createFmt({ locale: "en-GB" });
+    const none = assistCeremony("none", fmt);
+    const provider = assistCeremony("provider", fmt);
+    // The provider step is the one with facts and the retention warning: scan those, not only the "nothing is sent" form.
+    expect(provider.facts.length).toBeGreaterThan(0);
+    expect(provider.warnings.length).toBeGreaterThan(0);
+    assertNoCanary(everyText(none), "assist step (none)");
+    assertNoCanary(everyText(provider), "assist step (provider)");
+    expect(assistCeremony(ASSISTED_RUN_DESTINATION, fmt)).toEqual(ASSISTED_RUN_DESTINATION === "none" ? none : provider);
+  });
+
   it("not through any console output while the root loads and the start-up check runs", async () => {
     const spies = (["error", "warn", "info", "log", "debug"] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation(() => {}),
@@ -154,7 +189,7 @@ describe("a configured provider carries its credential to no output", () => {
     await getMgmRuntime();
     validateModelCredentialAtStartup(ASSISTED_RUN_DESTINATION);
     validateModelCredentialAtStartup("provider");
-    const logged = spies.flatMap((spy) => spy.mock.calls).map((call) => call.map(String).join(" ")).join("\n");
+    const logged = consoleText(spies.flatMap((spy) => spy.mock.calls));
     expect(logged).toContain("MGM_ANTHROPIC_API_KEY");
     assertNoCanary(logged, "console");
   });
@@ -165,7 +200,7 @@ describe("a configured provider carries its credential to no output", () => {
     vi.stubEnv("MGM_ANTHROPIC_API_KEY", bad);
     validateModelCredentialAtStartup(ASSISTED_RUN_DESTINATION);
     expect(error).toHaveBeenCalledTimes(1);
-    assertNoCanary(error.mock.calls.map((call) => call.map(String).join(" ")).join("\n"), "console");
+    assertNoCanary(consoleText(error.mock.calls), "console");
     const runtime = await getMgmRuntime();
     expect(runtime.modelProviders.names()).toEqual([]);
     assertNoCanary(everyText(runtime.modelProviders), "registry");
