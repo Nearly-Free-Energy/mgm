@@ -2,8 +2,9 @@
 
 A release of MGM carries a deployment asset: Vercel's prebuilt build output
 for one commit of `main`, packed as `mgm-vercel-output-<version>.tar.gz`. Beside
-it are its third-party notices, `mgm-third-party-notices-<version>.txt`, a
-SHA-256 file for each, and a build-provenance attestation that covers both.
+it are its third-party notices, `mgm-third-party-notices-<version>.txt`, the
+OpenAPI document of the API it serves, `mgm-openapi-<version>.json`, a SHA-256
+file for each, and a build-provenance attestation that covers all three.
 The Release workflow (`.github/workflows/release.yml`) builds them and attaches
 them when a maintainer publishes a GitHub release.
 
@@ -50,17 +51,45 @@ back by deploying a previous version they verified.
   exactly as Vercel built it.
 
 What a release publishes for operators to rely on is the asset, its notices,
-the `.sha256` file of each, and the attestation that covers both; the
-"Deployment asset" section of the release notes summarises them.
+the [OpenAPI document](#the-openapi-document), the `.sha256` file of each, and
+the attestation that covers all three; the "Deployment asset" section of the
+release notes summarises them.
 
 The build also writes `mgm-vercel-output-<version>.build-info.json`, which is
 **not** part of that contract. It is the run's own record: the commit, the
-target, both files' SHA-256, and the tool and runtime versions. The publish
-job checks the files against it and writes the release notes from it. It
-stays with the workflow run, printed in the `Build release asset` log and
-kept in the run's artifact for 7 days, and is never attached to the release.
-Its fields may change between versions, so a deployment procedure must not
-depend on it.
+target, the SHA-256 of each file it publishes, and the tool and runtime
+versions. The publish job checks the files against it and writes the release
+notes from it. It stays with the workflow run, printed in the
+`Build release asset` log and kept in the run's artifact for 7 days, and is
+never attached to the release. Its fields may change between versions, so a
+deployment procedure must not depend on it.
+
+## The OpenAPI document
+
+`mgm-openapi-<version>.json` describes the API the asset serves: the GUI
+host's routes under `/api/gui/`, and the route of every action MGM's plugins
+describe, each with its path parameters, body and error codes. It is
+`docs/api/openapi.json` as the release's commit holds it, copied byte for
+byte. `npm run api:openapi` generates that file from the action registry
+(`docs/cordis-runtime.md`, "The OpenAPI document").
+
+- **It describes one release.** Actions, their routes and the codes they
+  answer change from one release to the next. Read the document attached to
+  the release you call.
+- **Its `info.version` is the GUI contract's version (`GUI_CONTRACT`), not
+  the release's.** The API is experimental while that is 0.x, and the
+  document's `info.description` says what the version covers.
+- **The build checks it against the code it describes.** After building the
+  asset and its notices, the build script runs `npm run api:openapi` on the
+  same commit and stops with exit code 4 if the document it generates differs
+  from the committed one. The `Test` gate makes the same check, but the
+  Release workflow checks only that the tagged commit is on `main`, not that
+  the gate passed on it.
+- **It is a separate file, not part of the archive.** The deployment does not
+  serve it.
+
+[Verify it](#verify-an-asset) as you verify the asset: the same attestation
+covers it.
 
 ## Publish a version
 
@@ -90,9 +119,9 @@ depend on it.
    --workflow release.yml`). `Build release asset` checks that the tag is a
    version and that its commit is on `main`, then builds and checks the asset.
    `Publish release asset` creates the attestation, uploads
-   `mgm-vercel-output-v0.0.N.tar.gz`, `mgm-third-party-notices-v0.0.N.txt` and
-   their `.sha256` files to the release, and appends a "Deployment asset"
-   section to the notes. It takes a few minutes.
+   `mgm-vercel-output-v0.0.N.tar.gz`, `mgm-third-party-notices-v0.0.N.txt`,
+   `mgm-openapi-v0.0.N.json` and their `.sha256` files to the release, and
+   appends a "Deployment asset" section to the notes. It takes a few minutes.
 
 5. [Verify the asset](#verify-an-asset) as an operator would before you
    announce the release.
@@ -112,10 +141,12 @@ version=v0.0.N
 commit=<the full commit SHA you reviewed>
 gh release download "$version" --repo Nearly-Free-Energy/mgm \
   --pattern "mgm-vercel-output-$version.tar.gz*" \
-  --pattern "mgm-third-party-notices-$version.txt*" --dir "mgm-$version"
+  --pattern "mgm-third-party-notices-$version.txt*" \
+  --pattern "mgm-openapi-$version.json*" --dir "mgm-$version"
 cd "mgm-$version"
 sha256sum -c "mgm-vercel-output-$version.tar.gz.sha256" \
-  "mgm-third-party-notices-$version.txt.sha256"   # macOS: shasum -a 256 -c
+  "mgm-third-party-notices-$version.txt.sha256" \
+  "mgm-openapi-$version.json.sha256"   # macOS: shasum -a 256 -c
 gh attestation verify "mgm-vercel-output-$version.tar.gz" \
   --repo Nearly-Free-Energy/mgm \
   --signer-workflow Nearly-Free-Energy/mgm/.github/workflows/release.yml \
@@ -133,7 +164,12 @@ gh attestation verify "mgm-vercel-output-$version.tar.gz" \
   this version's tag (`--source-ref`), signed with a GitHub Actions identity
   (`--cert-oidc-issuer`, which is also `gh`'s default) on a GitHub-hosted
   runner (`--deny-self-hosted-runners`). Run it on
-  `mgm-third-party-notices-$version.txt` too: the same attestation covers it.
+  `mgm-third-party-notices-$version.txt` and `mgm-openapi-$version.json`
+  too: the same attestation covers them.
+- To check only the OpenAPI document, for example before generating a client
+  from it, download it with `--pattern "mgm-openapi-$version.json*"`, run
+  `sha256sum -c` on its `.sha256` file, and run `gh attestation verify` on it
+  with the options above.
 - To confirm that the commit is on `main`, run
   `gh api repos/Nearly-Free-Energy/mgm/compare/main...$commit --jq .status`;
   it prints `behind` or `identical`.
@@ -225,8 +261,11 @@ scripts/release/build-deploy-asset.sh --version v0.0.0-test --out /tmp/mgm-asset
 
 - It builds the committed tree of `HEAD`, or of `--ref <commit>`. Uncommitted
   changes are not included.
-- It writes the notices file and its `.sha256` beside the asset, under the
-  same version and suffixes.
+- It writes the notices file, the OpenAPI document and their `.sha256` files
+  beside the asset, under the same version and suffixes.
+- It refuses a commit with no `docs/api/openapi.json` before building, and
+  stops after building if `npm run api:openapi` generates a different
+  document from that commit.
 - It needs Node.js from `.nvmrc`, npm, git, python3, tar, and network access
   to the npm registry and Google Fonts. It installs the Vercel CLI locked in
   `scripts/release/vercel-cli/` into a temporary directory and takes a few
@@ -336,5 +375,16 @@ artifact holds that Linux build for a day, for inspection.
   before introducing either, set `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (and a
   fixed preview-mode configuration if draft mode is used) in the hosting
   environment, then update the test.
+- `scripts/release/openapi_document.py` copies the OpenAPI document beside
+  the asset and records its name and SHA-256 in the build info. It refuses a
+  file that is not an OpenAPI 3.x document, so a change of major version in
+  the generator stops the build until someone changes its pattern. The build
+  script reads the document from `docs/api/openapi.json` (`OPENAPI_PATH`) and
+  generates it again with `npm run api:openapi`, which runs vitest from the
+  dev dependencies `npm ci` installs; if the file moves or that command
+  changes, change the script with it. The release notes describe the
+  document as its `info.summary` does; if what the generator describes
+  changes, change that line in `.github/workflows/release.yml` too.
 - `scripts/tests/test_build_deploy_asset.py` covers the packer's checks, the
-  notices writer and the script's refusals; the `Test` workflow runs it.
+  notices writer, the OpenAPI document's writer and the script's refusals;
+  the `Test` workflow runs it.

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build MGM's deployment asset: Vercel's prebuilt build output for one commit,
-# packed as a .tar.gz with a SHA-256 checksum file, and the third-party notices
-# for it, published beside it.
+# packed as a .tar.gz with a SHA-256 checksum file, and, published beside it,
+# the third-party notices for it and the OpenAPI document of the API it
+# serves, each with its own SHA-256 checksum file.
 #
 #   build-deploy-asset.sh --version <vX.Y.Z> --out <dir> [--ref <commit>]
 #                         [--preview] [--allow-foreign-platform]
@@ -39,25 +40,36 @@ readonly EXIT_PACKAGE=5
 # build info and the release notes record both versions. Change it
 # deliberately (docs/releasing.md, "Maintaining the release path").
 readonly VERSION_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'
+# Where `npm run api:openapi` writes the OpenAPI document (DOCUMENT in
+# src/lib/gui/host/server/__tests__/openapi.test.ts). If it moves, change this
+# and docs/releasing.md with it.
+readonly OPENAPI_PATH=docs/api/openapi.json
 
 usage() {
   printf '%s\n' \
     "Usage: $PROG --version <vX.Y.Z> --out <dir> [--ref <commit>] [--preview] [--allow-foreign-platform]" \
     "" \
     "Builds Vercel's prebuilt output (vercel build --prod --standalone) from the" \
-    "committed tree of one commit, checks it, packs it deterministically, and" \
-    "lists the third-party packages in it." \
+    "committed tree of one commit, checks it, packs it deterministically, lists" \
+    "the third-party packages in it, and copies the commit's OpenAPI document" \
+    "beside it after checking that npm run api:openapi generates the same file" \
+    "from the commit." \
     "Writes to DIR:" \
     "  mgm-vercel-output-<version>.tar.gz             the asset; extract it into" \
     "                                                 .vercel/output to deploy it" \
     "  mgm-vercel-output-<version>.tar.gz.sha256      its SHA-256 (sha256sum -c)" \
-    "  mgm-vercel-output-<version>.build-info.json    commit, target, both files'" \
-    "                                                 digests, and the tool and" \
-    "                                                 runtime versions" \
+    "  mgm-vercel-output-<version>.build-info.json    commit, target, the digest" \
+    "                                                 of each file, and the tool" \
+    "                                                 and runtime versions" \
     "  mgm-third-party-notices-<version>.txt          each third-party package in" \
     "                                                 the asset, with its licence" \
     "                                                 and notice texts" \
     "  mgm-third-party-notices-<version>.txt.sha256   its SHA-256" \
+    "  mgm-openapi-<version>.json                     the OpenAPI document of the" \
+    "                                                 API the asset serves, as the" \
+    "                                                 commit holds it at" \
+    "                                                 $OPENAPI_PATH" \
+    "  mgm-openapi-<version>.json.sha256              its SHA-256" \
     "" \
     "  --version V              Release version, for example v0.0.1." \
     "  --out DIR                Directory for the files above (created if missing)." \
@@ -87,12 +99,13 @@ usage() {
     "  2  usage error" \
     "  3  refused before building: the environment holds MGM settings or Vercel" \
     "     credentials, the host is not Linux x86-64, an output file exists, the" \
-    "     commit, a required program or the Vercel CLI's lockfile is missing, or" \
-    "     Node.js is not the .nvmrc version" \
-    "  4  installing, building, or checking the build output failed, or a" \
-    "     package in it could not be identified for the notices" \
-    "  5  packing, writing the notices, checksumming, or moving the files into" \
-    "     DIR failed" \
+    "     commit, its OpenAPI document, a required program or the Vercel CLI's" \
+    "     lockfile is missing, or Node.js is not the .nvmrc version" \
+    "  4  installing, building, or checking the build output failed, a package" \
+    "     in it could not be identified for the notices, or the commit's OpenAPI" \
+    "     document is not one, or is not what its action registry generates" \
+    "  5  packing, writing the notices, copying the OpenAPI document," \
+    "     checksumming, or moving the files into DIR failed" \
     "" \
     "See docs/releasing.md."
 }
@@ -258,6 +271,7 @@ else
 fi
 name="mgm-vercel-output-$variant"
 notices_name="mgm-third-party-notices-$variant.txt"
+openapi_name="mgm-openapi-$variant.json"
 
 mkdir -p -- "$out_dir" || die "$EXIT_PRECONDITION" "cannot create $out_dir"
 out_dir=$(cd -- "$out_dir" && pwd -P)
@@ -266,12 +280,19 @@ checksum="$asset.sha256"
 info="$out_dir/$name.build-info.json"
 notices="$out_dir/$notices_name"
 notices_checksum="$notices.sha256"
-for file in "$asset" "$checksum" "$info" "$notices" "$notices_checksum"; do
+openapi="$out_dir/$openapi_name"
+openapi_checksum="$openapi.sha256"
+for file in "$asset" "$checksum" "$info" "$notices" "$notices_checksum" "$openapi" "$openapi_checksum"; do
   if [[ -e $file || -L $file ]]; then
     die "$EXIT_PRECONDITION" "$file already exists; an asset is never replaced." \
       "Use a new version, or remove the old files if they were never published."
   fi
 done
+
+# A commit from before `npm run api:openapi` existed has no document to publish.
+git -C "$repo" cat-file -e "$commit:$OPENAPI_PATH" 2>/dev/null \
+  || die "$EXIT_PRECONDITION" "the commit has no $OPENAPI_PATH, the OpenAPI document" \
+    "npm run api:openapi writes; a release publishes it beside the asset"
 
 nvmrc=$(git -C "$repo" show "$commit:.nvmrc" 2>/dev/null) \
   || die "$EXIT_PRECONDITION" "the commit has no .nvmrc"
@@ -406,15 +427,54 @@ notices_check=$(sha256_of "$work/$notices_name") || die "$EXIT_PACKAGE" "computi
 [[ $notices_check == "$notices_sha" ]] || die "$EXIT_PACKAGE" "the notices' SHA-256 does not match the writer's"
 printf '%s  %s\n' "$notices_sha" "$notices_name" >"$work/$notices_name.sha256"
 
+# The OpenAPI document goes beside the asset byte for byte as the commit holds
+# it. The writer checks that it is an OpenAPI document and adds its name and
+# SHA-256 to the build info.
+note "copying the OpenAPI document"
+status=0
+openapi_sha=$(python3 -I "$script_dir/openapi_document.py" "$work/src/$OPENAPI_PATH" "$work/$openapi_name" \
+  --info "$work/$name.build-info.json") || status=$?
+case $status in
+  0) ;;
+  4) die "$EXIT_BUILD" "$OPENAPI_PATH failed the checks above" ;;
+  *) die "$EXIT_PACKAGE" "copying the OpenAPI document failed" ;;
+esac
+
+# The Test gate fails while the committed document differs from what the
+# action registry generates, but the Release workflow checks only that the
+# tagged commit is on main, not that the gate passed on it, and a local build
+# checks neither. So the build generates the document again from the commit's
+# own registry and refuses a difference: the published document then
+# describes the API this asset serves. If the workflow starts requiring the
+# gate, this check still covers local builds. The command runs vitest, which
+# the npm ci above installed with the other dev dependencies. It runs after
+# the asset and the notices are made, so no test run touches the tree they
+# come from.
+note "checking the OpenAPI document against the commit's action registry (npm run api:openapi)"
+(cd "$work/src" && clean_env npm run api:openapi) >&2 \
+  || die "$EXIT_BUILD" "npm run api:openapi failed on $commit"
+generated_sha=$(sha256_of "$work/src/$OPENAPI_PATH") \
+  || die "$EXIT_PACKAGE" "computing the generated OpenAPI document's SHA-256 failed"
+[[ $generated_sha == "$openapi_sha" ]] \
+  || die "$EXIT_BUILD" "$OPENAPI_PATH at $commit is not what the commit's action registry generates." \
+    "Run npm run api:openapi, merge the result to main, and release that commit."
+openapi_check=$(sha256_of "$work/$openapi_name") || die "$EXIT_PACKAGE" "computing the OpenAPI document's SHA-256 failed"
+[[ $openapi_check == "$openapi_sha" ]] || die "$EXIT_PACKAGE" "the OpenAPI document's SHA-256 does not match the writer's"
+printf '%s  %s\n' "$openapi_sha" "$openapi_name" >"$work/$openapi_name.sha256"
+
 mv -- "$work/$name.build-info.json" "$info" || die "$EXIT_PACKAGE" "moving the build info into $out_dir failed"
 mv -- "$work/$name.tar.gz" "$asset" || die "$EXIT_PACKAGE" "moving the asset into $out_dir failed"
 mv -- "$work/$name.tar.gz.sha256" "$checksum" || die "$EXIT_PACKAGE" "moving the checksum into $out_dir failed"
 mv -- "$work/$notices_name" "$notices" || die "$EXIT_PACKAGE" "moving the notices into $out_dir failed"
 mv -- "$work/$notices_name.sha256" "$notices_checksum" \
   || die "$EXIT_PACKAGE" "moving the notices' checksum into $out_dir failed"
+mv -- "$work/$openapi_name" "$openapi" || die "$EXIT_PACKAGE" "moving the OpenAPI document into $out_dir failed"
+mv -- "$work/$openapi_name.sha256" "$openapi_checksum" \
+  || die "$EXIT_PACKAGE" "moving the OpenAPI document's checksum into $out_dir failed"
 
 note "asset:   $asset"
 note "notices: $notices"
+note "openapi: $openapi"
 note "sha256:  $sha"
 note "commit:  $commit ($target target, Vercel CLI $cli_version)"
 if [[ -n $platform_suffix ]]; then

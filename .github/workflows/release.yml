@@ -1,9 +1,9 @@
 name: Release
 
 # Builds MGM's deployment asset for a published GitHub release and attaches it
-# to that release, with its third-party notices, a SHA-256 file for each, and a
-# build-provenance attestation covering both. Maintainer guide:
-# docs/releasing.md.
+# to that release, with its third-party notices, the OpenAPI document of the
+# API it serves, a SHA-256 file for each, and a build-provenance attestation
+# covering all three. Maintainer guide: docs/releasing.md.
 #
 # Publishing a release deploys nothing. This workflow holds no hosting
 # credentials and reads no repository secret: it builds Vercel's prebuilt
@@ -16,12 +16,12 @@ name: Release
 #     tagged commit is on main, and builds on a GitHub-hosted Linux x86-64
 #     runner, the platform Vercel runs Node.js functions on. Its token is
 #     read-only and is not left on disk.
-#   - `Publish release asset` receives the asset and its notices as a
-#     workflow artifact, computes their SHA-256 itself and checks the .sha256
-#     files and the build info against it, creates their build-provenance
-#     attestation, uploads them and their .sha256 files to the release, and
-#     appends the asset's details to the release notes. It checks out and runs
-#     no repository code.
+#   - `Publish release asset` receives the asset, its notices and the OpenAPI
+#     document as a workflow artifact, computes their SHA-256 itself and
+#     checks the .sha256 files and the build info against it, creates their
+#     build-provenance attestation, uploads them and their .sha256 files to
+#     the release, and appends their details to the release notes. It checks
+#     out and runs no repository code.
 # docs/releasing.md names both jobs: rename them only together.
 #
 # Every action is pinned to a full commit SHA, with its version in a comment;
@@ -134,8 +134,9 @@ jobs:
       # The script refuses any host but Linux x86-64, exports the commit,
       # installs the Vercel CLI from its lockfile, runs npm ci and
       # `vercel build --prod --standalone` with an allowlisted environment,
-      # checks the output, packs it, and writes the third-party notices beside
-      # it.
+      # checks the output, packs it, writes the third-party notices beside it,
+      # and copies the commit's OpenAPI document beside it once
+      # `npm run api:openapi` generates the same file from the commit.
       - name: Build the asset
         env:
           VERSION: ${{ steps.source.outputs.version }}
@@ -174,7 +175,7 @@ jobs:
       # The .sha256 files and the build info come from the same artifact, so
       # they must agree with the computed values rather than stand in for
       # them, and only the computed values reach the release notes.
-      - name: Check the asset and notices against their checksums and source
+      - name: Check the asset, notices and OpenAPI document against their checksums and source
         id: check
         working-directory: ${{ runner.temp }}/release
         env:
@@ -183,10 +184,12 @@ jobs:
           asset="mgm-vercel-output-$TAG.tar.gz"
           info="mgm-vercel-output-$TAG.build-info.json"
           notices="mgm-third-party-notices-$TAG.txt"
+          openapi="mgm-openapi-$TAG.json"
           ls -l
           asset_sha256=$(sha256sum < "$asset" | cut -d ' ' -f 1)
           notices_sha256=$(sha256sum < "$notices" | cut -d ' ' -f 1)
-          for pair in "$asset $asset_sha256" "$notices $notices_sha256"; do
+          openapi_sha256=$(sha256sum < "$openapi" | cut -d ' ' -f 1)
+          for pair in "$asset $asset_sha256" "$notices $notices_sha256" "$openapi $openapi_sha256"; do
             file=${pair% *}
             sum=${pair#* }
             if [ "$(cat -- "$file.sha256")" != "$sum  $file" ]; then
@@ -198,9 +201,11 @@ jobs:
             --arg tag "$TAG" --arg commit "$GITHUB_SHA" \
             --arg asset "$asset" --arg asset_sha256 "$asset_sha256" \
             --arg notices "$notices" --arg notices_sha256 "$notices_sha256" \
+            --arg openapi "$openapi" --arg openapi_sha256 "$openapi_sha256" \
             '.version == $tag and .commit == $commit and .target == "production"
              and .asset == $asset and .sha256 == $asset_sha256
-             and .notices.file == $notices and .notices.sha256 == $notices_sha256' "$info"; then
+             and .notices.file == $notices and .notices.sha256 == $notices_sha256
+             and .openapi.file == $openapi and .openapi.sha256 == $openapi_sha256' "$info"; then
             echo "::error::The build info does not match this release, its commit or the SHA-256 computed from the files."
             exit 1
           fi
@@ -226,14 +231,17 @@ jobs:
           {
             echo "asset_sha256=$asset_sha256"
             echo "notices_sha256=$notices_sha256"
+            echo "openapi_sha256=$openapi_sha256"
           } >> "$GITHUB_OUTPUT"
 
-      # One attestation, two subjects: the asset and its notices.
+      # One attestation, three subjects: the asset, its notices and the
+      # OpenAPI document.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             ${{ runner.temp }}/release/mgm-vercel-output-${{ github.event.release.tag_name }}.tar.gz
             ${{ runner.temp }}/release/mgm-third-party-notices-${{ github.event.release.tag_name }}.txt
+            ${{ runner.temp }}/release/mgm-openapi-${{ github.event.release.tag_name }}.json
 
       # Never --clobber: an operator may already have pinned an uploaded asset.
       - name: Upload the asset to the release
@@ -244,7 +252,9 @@ jobs:
         run: |
           asset="mgm-vercel-output-$TAG.tar.gz"
           notices="mgm-third-party-notices-$TAG.txt"
-          gh release upload "$TAG" "$asset" "$asset.sha256" "$notices" "$notices.sha256" --repo "$GITHUB_REPOSITORY"
+          openapi="mgm-openapi-$TAG.json"
+          gh release upload "$TAG" "$asset" "$asset.sha256" "$notices" "$notices.sha256" \
+            "$openapi" "$openapi.sha256" --repo "$GITHUB_REPOSITORY"
 
       # The digests are the ones the check step computed; the other fields
       # passed its checks.
@@ -255,10 +265,12 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           ASSET_SHA256: ${{ steps.check.outputs.asset_sha256 }}
           NOTICES_SHA256: ${{ steps.check.outputs.notices_sha256 }}
+          OPENAPI_SHA256: ${{ steps.check.outputs.openapi_sha256 }}
         run: |
           asset="mgm-vercel-output-$TAG.tar.gz"
           info="mgm-vercel-output-$TAG.build-info.json"
           notices="mgm-third-party-notices-$TAG.txt"
+          openapi="mgm-openapi-$TAG.json"
           signer="${GITHUB_WORKFLOW_REF%@*}"
           {
             echo "## Deployment asset"
@@ -270,6 +282,9 @@ jobs:
             jq -r '"- Functions: \(.functions.nodejs) Node.js (\(.runtimes | map(select(. != "edge")) | join(", ")), \(.architectures | join(", "))), \(.functions.edge) edge"' "$info"
             jq -r '"- Built with: Vercel CLI \(.vercelCli); " + ([.builders[] | "\(.use) \(.version // "unknown")"] | join(", ")) + "; " + (.frameworks | join(", "))' "$info"
             echo "- Third-party notices: \`$notices\`, SHA-256 \`$NOTICES_SHA256\`, covered by the same attestation."
+            # Says what the document's info.summary says (openapi.ts). If what
+            # the generator describes changes, change this line with it.
+            echo "- OpenAPI document: \`$openapi\`, SHA-256 \`$OPENAPI_SHA256\`, covered by the same attestation. It describes the API this asset serves: the GUI host's routes, and the route of every action MGM's plugins describe. Its \`info\` says how it is versioned and how stable it is."
             echo
             echo "Verify it before deploying (see docs/releasing.md):"
             echo

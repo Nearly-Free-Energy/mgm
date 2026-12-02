@@ -797,8 +797,11 @@ vitest rather than as a script, because it needs the runtime root's
 modules resolved as the tests resolve them. Anything the generator reads
 changes the file, a route's release and `GUI_CONTRACT` included, so a
 merge conflict in it is resolved by taking either side and running
-`npm run api:openapi` again. Publishing the document with each release is
-not done yet (#282).
+`npm run api:openapi` again. Each release attaches it as
+`mgm-openapi-<version>.json`, with its SHA-256, under the release's
+attestation, once the release build has checked that `npm run api:openapi`
+generates the same file from the tagged commit (`docs/releasing.md`, "The
+OpenAPI document").
 
 ## The gate
 

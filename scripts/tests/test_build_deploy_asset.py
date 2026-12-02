@@ -1,14 +1,15 @@
 """Tests for scripts/release/build-deploy-asset.sh, vercel_build_output.py,
-third_party_notices.py, the Vercel CLI lock in scripts/release/vercel-cli/ and
-the pins in .github/workflows/release.yml.
+third_party_notices.py, openapi_document.py, the Vercel CLI lock in
+scripts/release/vercel-cli/ and the pins in .github/workflows/release.yml.
 
 The packer, its checks and the notices writer run against small synthetic
-Build Output and project directories, so these tests need no npm, network or
-Vercel CLI. The shell
+Build Output and project directories, and the OpenAPI document's writer
+against small documents and the committed one, so these tests need no npm,
+network or Vercel CLI. The shell
 script is tested only up to the point where it would start building: its
 argument handling, the environment it refuses, the host platform it refuses,
-the Vercel CLI lock it refuses, and the files it never replaces.
-docs/releasing.md describes a full local run.
+the Vercel CLI lock it refuses, a commit without an OpenAPI document, and the
+files it never replaces. docs/releasing.md describes a full local run.
 """
 import hashlib
 import json
@@ -22,12 +23,16 @@ import tarfile
 import tempfile
 import unittest
 
-RELEASE_DIR = Path(__file__).resolve().parents[1] / "release"
+REPO = Path(__file__).resolve().parents[2]
+RELEASE_DIR = REPO / "scripts" / "release"
 SCRIPT = RELEASE_DIR / "build-deploy-asset.sh"
 CLI_DIR = RELEASE_DIR / "vercel-cli"
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "release.yml"
+WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 PACKER = RELEASE_DIR / "vercel_build_output.py"
 NOTICES = RELEASE_DIR / "third_party_notices.py"
+OPENAPI = RELEASE_DIR / "openapi_document.py"
+# The document `npm run api:openapi` writes; OPENAPI_PATH in the script.
+COMMITTED_OPENAPI = REPO / "docs" / "api" / "openapi.json"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 MTIME = 1_760_000_000
 # The Test workflow sets this, so that a missing shellcheck fails the gate
@@ -794,6 +799,94 @@ class NoticesTest(unittest.TestCase):
                 self.assertFalse(notices.exists())
 
 
+class OpenApiDocumentTest(unittest.TestCase):
+    """The writer that copies the OpenAPI document beside the asset."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="mgm-openapi-test."))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.document = self.tmp / "openapi.json"
+        # Formatted as the generator formats it, with a character outside
+        # ASCII: the copy must keep every byte, not re-serialise the JSON.
+        self.document.write_bytes(
+            b'{\n  "openapi": "3.1.0",\n  "info": {\n    "title": "MGM described API",\n'
+            b'    "version": "0.2.1",\n    "summary": "Kampala \xe2\x80\x94 routes"\n  },\n  "paths": {}\n}\n'
+        )
+        self.info = self.tmp / "build-info.json"
+        self.before = {
+            "asset": "mgm-vercel-output-v0.0.1.tar.gz",
+            "sha256": "0" * 64,
+            "notices": {"file": "mgm-third-party-notices-v0.0.1.txt", "sha256": "1" * 64},
+        }
+        write_json(self.info, self.before)
+
+    def write(self, document=None, out_name="mgm-openapi-v0.0.1.json"):
+        out = self.tmp / out_name
+        result = subprocess.run(
+            [sys.executable, "-I", str(OPENAPI), str(document or self.document), str(out), "--info", str(self.info)],
+            capture_output=True, text=True, timeout=60,
+        )
+        return result, out
+
+    def test_copies_the_document_byte_for_byte_and_records_it_in_the_build_info(self):
+        result, out = self.write()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out.read_bytes(), self.document.read_bytes())
+        digest = hashlib.sha256(self.document.read_bytes()).hexdigest()
+        self.assertEqual(result.stdout.strip(), digest)
+        self.assertEqual(json.loads(self.info.read_text()), {
+            **self.before,
+            "openapi": {"file": "mgm-openapi-v0.0.1.json", "sha256": digest},
+        })
+        self.assertEqual(sorted(p.name for p in self.tmp.glob("*.partial")), [])
+
+    def test_the_committed_document_passes_its_checks(self):
+        # The build copies docs/api/openapi.json, so a change to the generator
+        # that the writer would refuse fails here, in the Test gate, rather
+        # than when a release is built.
+        result, out = self.write(document=COMMITTED_OPENAPI)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out.read_bytes(), COMMITTED_OPENAPI.read_bytes())
+
+    def test_refuses_a_file_that_is_not_an_openapi_3_document(self):
+        for content, message in [
+            (b"", "not UTF-8 JSON"),
+            (b"\xff{}", "not UTF-8 JSON"),
+            (b"{not json", "not UTF-8 JSON"),
+            (b"[]", "not a JSON object"),
+            (b'{"swagger": "2.0", "info": {"title": "t", "version": "1"}}', '"openapi" field'),
+            (b'{"openapi": "2.0", "info": {"title": "t", "version": "1"}}', '"openapi" field'),
+            (b'{"openapi": "4.0.0", "info": {"title": "t", "version": "1"}}', '"openapi" field'),
+            (b'{"openapi": "3.1.0"}', '"info" object'),
+            (b'{"openapi": "3.1.0", "info": {"title": "t", "version": 1}}', '"info" object'),
+        ]:
+            with self.subTest(content):
+                self.document.write_bytes(content)
+                result, out = self.write()
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse(out.exists())
+                self.assertEqual(json.loads(self.info.read_text()), self.before)
+
+    def test_refuses_a_document_it_cannot_read(self):
+        result, out = self.write(document=self.tmp / "missing.json")
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("missing.json: unreadable", result.stderr)
+        self.assertFalse(out.exists())
+
+    def test_refuses_build_info_it_cannot_read(self):
+        for content in [None, "not json", "[]"]:
+            with self.subTest(content):
+                if content is None:
+                    self.info.unlink(missing_ok=True)
+                else:
+                    self.info.write_text(content)
+                result, out = self.write()
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(out.exists())
+
+
 class ScriptTest(unittest.TestCase):
     """The script's refusals, all of which happen before anything is built."""
 
@@ -835,6 +928,11 @@ class ScriptTest(unittest.TestCase):
 
     def assert_nothing_started(self):
         self.assertFalse(self.out.exists())
+        self.assertEqual([p.name for p in self.tmp.glob("mgm-release.*")], [])
+
+    def assert_nothing_built(self):
+        """For a refusal after the script has made the output directory."""
+        self.assertEqual(list(self.out.iterdir()), [])
         self.assertEqual([p.name for p in self.tmp.glob("mgm-release.*")], [])
 
     def test_help(self):
@@ -907,6 +1005,42 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertIn(existing.name, result.stderr)
         self.assertEqual(existing.read_text(), "published")
+
+    def test_never_replaces_an_existing_openapi_document(self):
+        self.out.mkdir()
+        existing = self.out / "mgm-openapi-v0.0.1-local-darwin-arm64.json.sha256"
+        existing.write_text("published")
+        result = self.run_script(
+            "--version", "v0.0.1", "--out", str(self.out), "--allow-foreign-platform", fake_host=True,
+        )
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn(existing.name, result.stderr)
+        self.assertEqual(existing.read_text(), "published")
+        self.assertEqual([p.name for p in self.tmp.glob("mgm-release.*")], [])
+
+    def test_refuses_a_commit_without_the_openapi_document(self):
+        release = self.copy_release_dir()
+        repo = release.parents[1]
+        # Without the caller's git configuration, which may sign commits.
+        git = ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+               "-c", "commit.gpgsign=false"]
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run([*git, "add", "-A"], check=True, capture_output=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "release scripts only"], check=True, capture_output=True, env=env)
+        result = self.run_copy(release)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("the commit has no docs/api/openapi.json", result.stderr)
+        self.assert_nothing_built()
+        # With the document committed, the script gets past it, to the next
+        # thing the commit lacks.
+        (repo / "docs" / "api").mkdir(parents=True)
+        shutil.copy(COMMITTED_OPENAPI, repo / "docs" / "api" / "openapi.json")
+        subprocess.run([*git, "add", "-A"], check=True, capture_output=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "the document"], check=True, capture_output=True, env=env)
+        result = self.run_copy(release)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("the commit has no .nvmrc", result.stderr)
+        self.assert_nothing_built()
 
     def test_names_preview_assets(self):
         self.out.mkdir()
