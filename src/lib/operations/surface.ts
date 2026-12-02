@@ -51,8 +51,10 @@ import "server-only";
  * plugin; the two differ in words, not in effect. If an assistant entry is
  * added there, use it here too.
  * It is human only and `targeted: false`. The start action's `assist` field
- * asks for it at the start (./schemas.ts). A3-8 is not releasable as a
- * feature until A3-10: the only harness is the scripted double.
+ * asks for it at the start (./schemas.ts). The page offers it only while the
+ * investigation has no run and the organization's cap has room, and shows the
+ * run as a section under it, `operations.investigation-run` (A3-10); the only
+ * harness is the scripted double until A3-12.
  *
  * `repeat`: starting is "unsafe". The create function takes no request key
  * (evidence E4), so a second identical send makes a second running
@@ -71,7 +73,10 @@ import "server-only";
  */
 import type { ActionRequest, Contribution } from "@/lib/gui/surface";
 import { OPERATION_ENTITY_KIND, OPERATIONS_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import { askStateOf } from "./assistant-run";
 import { ASSISTANT_OFF_REASON, ASSISTANT_UNKNOWN_REASON, assistantState } from "./assistant-state";
+import { composeOperationsReader } from "./compose";
+import { ASSIST_RUN_EXISTS_REASON, ASSIST_RUN_UNKNOWN_REASON, RUN_CAP_SPENT_WORDS } from "./copy";
 import {
   ASSIST_INVESTIGATION_BODY_VERSION,
   AssistInvestigationBody,
@@ -83,6 +88,9 @@ import {
   StartInvestigationBody,
 } from "./schemas";
 import { INVESTIGATION_EXAMPLES } from "./surface/investigation-examples";
+import { INVESTIGATION_RUN_EXAMPLES } from "./surface/investigation-run-examples";
+import { loadInvestigationRun } from "./surface/investigation-run";
+import { INVESTIGATION_RUN_KEYS } from "./surface/investigation-run-model";
 import { loadInvestigation, operationOrganization } from "./surface/investigation";
 import { InvestigationExt, INVESTIGATION_EXT_SCHEMA } from "./surface/investigation-ext";
 import { INVESTIGATION_KEYS } from "./surface/investigation-model";
@@ -93,25 +101,45 @@ import {
   ASSIST_INVESTIGATION_ACTION,
   CANCEL_INVESTIGATION_ACTION,
   CONTINUE_INVESTIGATION_ACTION,
+  INVESTIGATION_RUN_VIEW,
   INVESTIGATION_VIEW,
   INVESTIGATIONS_VIEW,
   START_INVESTIGATION_ACTION,
 } from "./surface/names";
 
 /**
- * Whether the assistant plugin is on for the organization the action is
- * offered in (./assistant-state.ts): true for each id, or the reason. A state
- * that cannot be read is a reason too, so the action is not offered on a
- * guess. The route asks the gate again (a write, with its own codes), so this
- * only saves a person a click.
+ * Whether Ask the assistant can be offered, for each id: the assistant plugin
+ * must be on for the organization the action is offered in
+ * (./assistant-state.ts), the investigation must have no run yet and the
+ * organization's cap must have room (the run record, ./assistant-run.ts).
+ * True for an id, or the reason. A state that cannot be read is a reason too,
+ * so the action is not offered on a guess. The route asks the gate again (a
+ * write, with its own codes) and the database decides the run and the cap
+ * again in its own lock, so this only saves a person a click.
  */
 async function assistAvailable(req: ActionRequest, ids: string[]): Promise<Record<string, true | string>> {
-  let answer: true | string = "The assistant is not available here.";
-  if (req.organizationId !== null) {
-    const state = await assistantState(req.supabase, req.organizationId);
-    answer = state === "on" ? true : state === "off" ? ASSISTANT_OFF_REASON : ASSISTANT_UNKNOWN_REASON;
+  if (req.organizationId === null) {
+    return Object.fromEntries(ids.map((id) => [id, "The assistant is not available here."]));
   }
-  return Object.fromEntries(ids.map((id) => [id, answer]));
+  const state = await assistantState(req.supabase, req.organizationId);
+  if (state !== "on") {
+    const reason = state === "off" ? ASSISTANT_OFF_REASON : ASSISTANT_UNKNOWN_REASON;
+    return Object.fromEntries(ids.map((id) => [id, reason]));
+  }
+  const composed = await composeOperationsReader({ supabase: req.supabase, organizationId: req.organizationId });
+  if (!composed.ok) return Object.fromEntries(ids.map((id) => [id, ASSIST_RUN_UNKNOWN_REASON]));
+  try {
+    const answers: Record<string, true | string> = {};
+    for (const id of ids) {
+      const history = await composed.data.operations.getAssistantRunHistory(id);
+      const ask = askStateOf(history.ok ? history.data : null);
+      answers[id] =
+        ask === "none" ? true : ask === "exists" ? ASSIST_RUN_EXISTS_REASON : ask === "spent" ? RUN_CAP_SPENT_WORDS : ASSIST_RUN_UNKNOWN_REASON;
+    }
+    return answers;
+  } finally {
+    await composed.data.dispose();
+  }
 }
 
 export const OPERATIONS_SURFACE: Contribution = {
@@ -145,6 +173,25 @@ export const OPERATIONS_SURFACE: Contribution = {
       ext: { schema: INVESTIGATION_EXT_SCHEMA, zod: InvestigationExt },
       examples: INVESTIGATION_EXAMPLES,
       load: loadInvestigation,
+    },
+    {
+      // The assistant's run of the investigation, a section under its page (#133 A3-10):
+      // harness, model configuration, figures, outcome, the result's source and the
+      // organization's run count against the cap. NOT marked for an assistant and not
+      // on src/lib/gui/assistant-reads.ts, so the read interface withholds it and what an
+      // assistant reads of the investigation does not change.
+      id: INVESTIGATION_RUN_VIEW,
+      kind: "record",
+      path: "/microgrids/[id]/investigations/[operationId]/run",
+      params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
+      entity: "operationId",
+      // A section of the investigation's view, below its page. A section is listed while
+      // the plugin is off (the host shows the gate's notice), as stored runs stay readable.
+      attach: { to: { view: INVESTIGATION_VIEW }, order: 10, hint: "section" },
+      cost: "db",
+      declares: { keys: INVESTIGATION_RUN_KEYS },
+      examples: INVESTIGATION_RUN_EXAMPLES,
+      load: loadInvestigationRun,
     },
   ],
   actions: [

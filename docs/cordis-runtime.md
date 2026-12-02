@@ -237,12 +237,34 @@ before every model call and before the write, and the proposal written through
 with its figures and closed trace whatever happens
 (`fn_operation_agent_run_finish`). Any stop leaves the investigation running
 (200 `outcome: "stopped"`): Continue stores the standard result, Cancel ends it.
-The slice is not releasable as a feature until A3-10 (history, provenance and
-the run cap in the view), and nothing reaches a model: the only harness is the
-double. The page offers Ask the assistant only while the assistant plugin is on
-(`assistant-state.ts`) and says of a running investigation with a record and no
-result that the assistant may not have been asked yet, may be running or may
-have stopped (A3-10 reads the run record and makes the line exact). The investigation
+The page shows the run (A3-10, below), and nothing reaches a model: the only
+harness is the double until A3-12. The page offers Ask the assistant only while
+the assistant plugin is on (`assistant-state.ts`), the investigation has no run
+and the organization's cap of runs in 24 hours has room, and says of a running
+investigation with a record and no result that the assistant may not have been
+asked yet, may be running or may have stopped; the section below says which the
+run record knows. The run is its own view, `operations.investigation-run`
+(`/microgrids/[id]/investigations/[operationId]/run`, attached as a section
+under the investigation, not marked and not on `assistant-reads.ts`, so the
+read interface withholds it and the investigation's list entry is unchanged):
+the harness and its version, the model configuration, the steps, tool calls,
+tokens, cost and time of the run record, a closed line for its status and for
+why it stopped (read from the last event of the stored trace), where a stored
+result came from ("An assisted run is recorded for this investigation; form and
+citations checked" for a run recorded `completed`, "Investigator" with no run
+or a run that ended without a proposal, "Not known yet" while the run has not
+reported an end or ended in an error its trace cannot place: the run record's
+attestation and no more, in the words ADR-009 decisions 1 and 6 set, which never
+say "checked by the database", "produced by the assistant" or "verified", since
+nothing ties a stored result to a run), and the organization's count of runs started in the
+last 24 hours against the cap, which the database counts and enforces
+(`fn_operation_agent_run_reserve`; `assistant-run.ts` mirrors its constants and
+`assistant-run.test.ts` fails when the migration differs). A `running` row 10
+minutes old or older is read as `expired`, as the next reserve will write it.
+It reads the run through the person's own client and the table's `FOR SELECT`
+policy (`composeOperationsReader`, `getAssistantRunHistory`), never `started_by`
+and never the trace's events. The investigation view's list entry is unchanged.
+The investigation
 view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
 ADR-007 decision 9), for the operator's own session only (no `agentClient`);
 the list view is neither. Their

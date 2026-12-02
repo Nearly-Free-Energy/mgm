@@ -2,7 +2,7 @@
  * composeOperationsReader (#133 A2-13, docs/investigation-evidence.md § 10):
  * the composer that reads stored investigations while the operations plugin
  * is off. It authorizes the organization first, asks the plugin gate never,
- * and hands out the capability's two read steps and nothing that writes.
+ * and hands out the capability's read steps and nothing that writes.
  *
  * The database-backed half (the real policies, the plugin off in the
  * database) is in operations.db.test.ts.
@@ -72,6 +72,10 @@ vi.mock("../infrastructure/supabase-repository", () => {
         getEvidenceSummaries: track("getEvidenceSummaries", []),
         getEvidence: track("getEvidence", []),
         listOperations: track("listOperations", [row()]),
+        getAgentRun: track("getAgentRun", null),
+        countAgentRunsSince: track("countAgentRunsSince", 0),
+        reserveAgentRun: track("reserveAgentRun", { data: null, error: { message: "x" } }),
+        finishAgentRun: track("finishAgentRun", { data: null, error: { message: "x" } }),
         createOperation: track("createOperation", { data: row(), error: null }),
         captureEvidence: track("captureEvidence", { data: null, error: { message: "x" } }),
         recordResult: track("recordResult", { data: row(), error: null }),
@@ -83,8 +87,15 @@ vi.mock("../infrastructure/supabase-repository", () => {
 const supabase = () => ({ auth: { getUser: async () => ({ data: { user } }) } }) as never;
 const manager = (org = ORG_ID) => ({ user_id: "user-1", role: "org_manager", scope_type: "org", scope_id: org });
 
-const WRITES = ["createInvestigation", "captureEvidence", "writeResult", "cancelInvestigation"] as const;
-const REPO_WRITES = ["createOperation", "captureEvidence", "recordResult", "transition"];
+const WRITES = [
+  "createInvestigation",
+  "captureEvidence",
+  "writeResult",
+  "cancelInvestigation",
+  "reserveAssistantRun",
+  "finishAssistantRun",
+] as const;
+const REPO_WRITES = ["createOperation", "captureEvidence", "recordResult", "transition", "reserveAgentRun", "finishAgentRun"];
 
 async function compose(organizationId = ORG_ID): Promise<OperationsReaderComposition> {
   const composed = await composeOperationsReader({ supabase: supabase(), organizationId });
@@ -171,26 +182,31 @@ describe("composeOperationsReader", () => {
     });
   });
 
-  it("hands out the two read steps and no write step, on the object and on its type", async () => {
+  it("hands out the read steps and no write step, on the object and on its type", async () => {
     const reader = await compose();
-    expect(Object.keys(reader.operations).sort()).toEqual(["getInvestigation", "listInvestigations"]);
+    expect(Object.keys(reader.operations).sort()).toEqual(["getAssistantRunHistory", "getInvestigation", "listInvestigations"]);
     for (const write of WRITES) {
       expect(Object.hasOwn(reader.operations, write), write).toBe(false);
       expect((reader.operations as unknown as Record<string, unknown>)[write], write).toBeUndefined();
       // Not on the prototype either: a method inherited from a class would be called.
       expect(write in reader.operations, write).toBe(false);
     }
-    // The type is the capability's two read members and no other. Adding a
+    // The type is the capability's read members and no other. Adding a
     // write step to OperationsReaderContract fails these lines at tsc (and
     // the runtime checks above, once the object carries it).
-    expectTypeOf<keyof OperationsReaderContract>().toEqualTypeOf<"getInvestigation" | "listInvestigations">();
+    expectTypeOf<keyof OperationsReaderContract>().toEqualTypeOf<
+      "getInvestigation" | "listInvestigations" | "getAssistantRunHistory"
+    >();
     expectTypeOf<OperationsReaderContract>().not.toHaveProperty("createInvestigation");
     expectTypeOf<OperationsReaderContract>().not.toHaveProperty("captureEvidence");
     expectTypeOf<OperationsReaderContract>().not.toHaveProperty("writeResult");
     expectTypeOf<OperationsReaderContract>().not.toHaveProperty("cancelInvestigation");
+    expectTypeOf<OperationsReaderContract>().not.toHaveProperty("reserveAssistantRun");
+    expectTypeOf<OperationsReaderContract>().not.toHaveProperty("finishAssistantRun");
     // And every one of its members is a member of the capability, with the capability's signature.
     expectTypeOf<OperationsReaderContract["getInvestigation"]>().toEqualTypeOf<OperationsCapabilityContract["getInvestigation"]>();
     expectTypeOf<OperationsReaderContract["listInvestigations"]>().toEqualTypeOf<OperationsCapabilityContract["listInvestigations"]>();
+    expectTypeOf<OperationsReaderContract["getAssistantRunHistory"]>().toEqualTypeOf<OperationsCapabilityContract["getAssistantRunHistory"]>();
     // @ts-expect-error a reader composition has no write step to call
     void reader.operations.cancelInvestigation;
     // @ts-expect-error nor a creation
@@ -198,6 +214,10 @@ describe("composeOperationsReader", () => {
     // The write functions of the repository are never reached by what it hands out.
     await reader.operations.getInvestigation(OP);
     await reader.operations.listInvestigations(MICROGRID);
+    // The run history is read-only too: the run and the count, and nothing of the reserve or finish.
+    await reader.operations.getAssistantRunHistory(OP);
+    expect(called).toContain("getAgentRun");
+    expect(called).toContain("countAgentRunsSince");
     expect(called.filter((name) => REPO_WRITES.includes(name))).toEqual([]);
   });
 
@@ -210,6 +230,10 @@ describe("composeOperationsReader", () => {
       code: "operations_composition_disposed",
     });
     expect(await reader.operations.listInvestigations(MICROGRID)).toMatchObject({
+      ok: false,
+      code: "operations_composition_disposed",
+    });
+    expect(await reader.operations.getAssistantRunHistory(OP)).toMatchObject({
       ok: false,
       code: "operations_composition_disposed",
     });

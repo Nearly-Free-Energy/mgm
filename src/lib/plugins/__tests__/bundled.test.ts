@@ -260,6 +260,11 @@ describe("MGM bundled plugins", () => {
           params: { id: "microgrid", operationId: "operations.operation" },
           servedBy: "view",
         },
+        {
+          path: "/microgrids/[id]/investigations/[operationId]/run",
+          params: { id: "microgrid", operationId: "operations.operation" },
+          servedBy: "view",
+        },
       ],
       tables: ["operations", "operation_evidence", "operation_agent_runs"],
     });

@@ -22,6 +22,7 @@ import type {
   OperationEvidence,
 } from "@/lib/types/domain";
 import type {
+  AgentRunRow,
   EvidenceSummary,
   OperationsRepository,
   RepositoryError,
@@ -50,6 +51,10 @@ function outcome<T>(answer: {
   }
   return { data: answer.data, error: null };
 }
+
+/** The run record's columns the page reads: all but `started_by` and the ids of the operation's own place. */
+const AGENT_RUN_COLUMNS =
+  "id, status, harness_id, harness_version, model_config_id, steps, tool_calls, input_tokens, output_tokens, cost_micro, latency_ms, started_at, ended_at, trace";
 
 export function createSupabaseOperationsRepository(supabase: SupabaseClient): OperationsRepository {
   return {
@@ -124,6 +129,28 @@ export function createSupabaseOperationsRepository(supabase: SupabaseClient): Op
         .returns<Operation[]>();
       if (error) throw readFailed("the microgrid's investigations", error);
       return data ?? [];
+    },
+
+    async getAgentRun(operationId: string) {
+      // Column by column, so `started_by` (the row's one personal datum) is never selected.
+      const { data, error } = await supabase
+        .from("operation_agent_runs")
+        .select(AGENT_RUN_COLUMNS)
+        .eq("operation_id", operationId)
+        .maybeSingle<AgentRunRow>();
+      if (error) throw readFailed("the investigation's assistant run", error);
+      return data ?? null;
+    },
+
+    async countAgentRunsSince(organizationId: string, since: string) {
+      const { count, error } = await supabase
+        .from("operation_agent_runs")
+        .select("id", { count: "exact", head: true })
+        .eq("org_id", organizationId)
+        .gt("started_at", since);
+      if (error) throw readFailed("the organization's assistant runs", error);
+      if (count === null) throw new Error("Could not read the organization's assistant runs: no count");
+      return count;
     },
 
     async createOperation(input) {

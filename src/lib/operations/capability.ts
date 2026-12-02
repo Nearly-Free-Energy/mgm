@@ -89,8 +89,9 @@ export class OperationsCapability extends OperationsReader implements Operations
     isActive: () => boolean,
     options: OperationsCapabilityOptions = {}
   ) {
-    super(repo, scope, isActive);
-    this.now = options.now ?? Date.now;
+    const now = options.now ?? Date.now;
+    super(repo, scope, isActive, now);
+    this.now = now;
     this.newAttemptKey = options.newAttemptKey ?? randomUUID;
   }
 

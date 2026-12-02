@@ -71,6 +71,7 @@ import {
   wordsFor,
 } from "../copy";
 import { RESULT_CATEGORIES, RESULT_HYPOTHESES, siteDayResultSchema, type SiteDayResult } from "../site-day-result";
+import type { AskState } from "../assistant-run";
 import type { Investigation, InvestigationEvidence } from "../types";
 import { INVESTIGATION_EXT_SCHEMA, type RecordExt } from "./investigation-ext";
 import { investigationExt, readableSnapshot, recordExt } from "./investigation-rows";
@@ -121,7 +122,7 @@ export const UNREADABLE_RECORD = "This record could not be read as site-day evid
 export const UNREADABLE_RESULT = "The stored result could not be read as a site-day result, so it is not shown.";
 
 /** The zone to show times in: the window's own, or UTC for one this installation cannot format. */
-const zoneOf = (tz: string) => (isSupportedTimezone(tz) ? tz : "UTC");
+export const zoneOf = (tz: string) => (isSupportedTimezone(tz) ? tz : "UTC");
 
 /** A citation as a plain pointer: the record's place in the list and the path inside it. */
 function pointer(cite: string, ordinals: ReadonlyMap<string, number>): string {
@@ -280,9 +281,9 @@ function resultSections(result: SiteDayResult, ordinals: ReadonlyMap<string, num
  * it runs), or it stopped before it wrote a result (a limit, a cancelled
  * request, a refusal). All three leave the investigation running with its
  * record, and the page says so in one line with the way out of each, rather
- * than guess or claim that a step is running. A3-10 reads the run record and
- * makes the line exact; until then it names all three. Run history and the
- * run's own outcome are A3-10's.
+ * than guess or claim that a step is running. What the run record knows is the
+ * section `operations.investigation-run`, which an assistant does not read, so
+ * this line keeps naming all three.
  */
 export const RUNNING_NOTES = {
   nothingCaptured: "Nothing has been captured yet.",
@@ -297,6 +298,7 @@ export function buildInvestigationModel({
   evidence,
   fmt,
   assistant = false,
+  ask = "none",
 }: {
   investigation: Investigation;
   /** Oldest first, as `getInvestigation` returns them (evidenceShown). */
@@ -308,6 +310,13 @@ export function buildInvestigationModel({
    * gate (./investigation.ts); a model built without it never offers it.
    */
   assistant?: boolean;
+  /**
+   * What the run record says about asking (../assistant-run.ts), read by the
+   * loader: Ask the assistant is offered only with the assistant on and
+   * `none`. The default is `none`, so a model built without a run record
+   * offers it as before.
+   */
+  ask?: AskState;
 }): LoadedModel<"record"> {
   const tz = zoneOf(inv.windowTz);
   const title = `Investigation of ${fmt.date(inv.windowDate).text}`;
@@ -375,14 +384,18 @@ export function buildInvestigationModel({
     // Only a running investigation can be continued or cancelled; the routes
     // refuse an ended one (409 operation_not_running) and the host shows the
     // actions for the person's role and the plugin's state. Asking the
-    // assistant is offered first, and only while the assistant plugin is on;
-    // after a run that stopped the database refuses a second one (409
-    // `agent_run_exists`), and the page does not read the run to hide it
-    // (A3-10's section does).
+    // assistant is offered first, and only while the assistant plugin is on
+    // and the investigation has no run and the organization's cap has room
+    // (`ask`, from the run record, ../assistant-run.ts): the database refuses
+    // a second run (409 `agent_run_exists`) and one past the cap (409
+    // `agent_run_cap_reached`), and the page no longer offers what it would
+    // refuse. Continue stays, so a run that stopped is finished with the
+    // standard result; the run itself is the section under the page
+    // (./investigation-run-model.ts).
     actions:
       inv.status === "running"
         ? [
-            ...(assistant ? [{ action: ASSIST_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } }] : []),
+            ...(assistant && ask === "none" ? [{ action: ASSIST_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } }] : []),
             { action: CONTINUE_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
             { action: CANCEL_INVESTIGATION_ACTION.id, params: { id: inv.microgridId, operationId: inv.id } },
           ]
