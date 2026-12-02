@@ -45,6 +45,8 @@ import { ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSIO
 import { resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import { ASSISTANT_RUN_CAP } from "../assistant-run";
 import { assistedStep } from "../assisted-compose";
+import { currentAssistedRun } from "../assisted-model";
+import { assistStepDigest } from "../surface/assist-notice";
 import type { AssistedStepResult } from "../assisted-step";
 import { composeOperations } from "../compose";
 import {
@@ -263,6 +265,10 @@ async function assist(
       reads: NO_READS,
       harness: (options.harness as never) ?? echoHarness(options),
       budgets: options.budgets ?? BUDGETS,
+      // The step's digest, as the host sends it with the confirmation (#411).
+      confirmation: {
+        digest: assistStepDigest({ run: await currentAssistedRun(), organizationId: ORG, operationId }),
+      },
       ...(options.signal ? { signal: options.signal } : {}),
     });
   } finally {

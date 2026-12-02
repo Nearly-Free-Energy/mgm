@@ -661,6 +661,7 @@ export const EMPTY_BODY_ROUTES: ReadonlySet<string> = new Set([
   "DELETE /api/tenants/[id]",
   "DELETE /api/tenants/[id]/access/[accessId]",
   "DELETE /api/users/[id]",
+  "POST /api/microgrids/[id]/investigations/[operationId]/assist",
   "POST /api/microgrids/[id]/openems-backend/discover",
   "POST /api/users/[id]/resend-invite",
 ]);
