@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANTHROPIC_HOST,
+  DEFAULT_MODEL,
   MODEL_CREDENTIAL_VARIABLE,
+  MODEL_NAME_VARIABLE,
   readModelCredential,
+  readModelName,
   validateModelCredentialAtStartup,
 } from "../model-provider";
 
@@ -12,6 +15,29 @@ afterEach(() => {
 });
 
 const KEY = "sk-synthetic-0123456789abcdef";
+
+describe("readModelName", () => {
+  it.each([undefined, "", "   ", "\n"])("reads %j as the default, Sonnet 5.5", (value) => {
+    expect(readModelName({ MGM_ANTHROPIC_MODEL: value })).toEqual({ state: "default", model: "claude-sonnet-5-5" });
+    expect(DEFAULT_MODEL).toBe("claude-sonnet-5-5");
+  });
+
+  it("reads a model name of the run record's shape as set, trimmed", () => {
+    expect(readModelName({ MGM_ANTHROPIC_MODEL: " claude-opus-5-5\n" })).toEqual({ state: "set", model: "claude-opus-5-5" });
+    expect(readModelName({ MGM_ANTHROPIC_MODEL: "model.v2_x-1" })).toEqual({ state: "set", model: "model.v2_x-1" });
+  });
+
+  it.each(["two words", "Claude-Sonnet", "-lead", "tab\tinside", "ünï", "a".repeat(61), "model/x", "model:x", "a;b"])(
+    "reads %j as invalid, never repairing it or falling back to the default",
+    (value) => {
+      expect(readModelName({ MGM_ANTHROPIC_MODEL: value })).toEqual({ state: "invalid" });
+    },
+  );
+
+  it("does not take the credential's variable or the vendor's own for it", () => {
+    expect(readModelName({ MGM_ANTHROPIC_API_KEY: "claude-opus-5-5", ANTHROPIC_MODEL: "claude-opus-5-5" }).state).toBe("default");
+  });
+});
 
 describe("readModelCredential", () => {
   it.each([undefined, "", "   ", "\n"])("reads %j as unset", (value) => {
@@ -95,5 +121,28 @@ describe("validateModelCredentialAtStartup", () => {
     expect(logged).toBe("[mgm] MGM_ANTHROPIC_API_KEY is not a usable key; MGM's own assistant has no model provider.");
     expect(logged).not.toContain(KEY);
     expect(info).not.toHaveBeenCalled();
+  });
+
+  it("names the model in the notice for a usable key and says nothing of it for an unset one", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    validateModelCredentialAtStartup("provider", { MGM_ANTHROPIC_API_KEY: KEY, MGM_ANTHROPIC_MODEL: "claude-opus-5-5" });
+    expect(String(info.mock.calls[0][0])).toContain("with the model claude-opus-5-5.");
+    validateModelCredentialAtStartup("provider", { MGM_ANTHROPIC_API_KEY: KEY });
+    expect(String(info.mock.calls[1][0])).toContain(`with the model ${DEFAULT_MODEL}.`);
+    validateModelCredentialAtStartup("provider", {});
+    expect(info).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs a model name that cannot be one as an error naming the variable, never the value, and no notice", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const bad = `${KEY} not a model`;
+    expect(() => validateModelCredentialAtStartup("provider", { MGM_ANTHROPIC_API_KEY: KEY, MGM_ANTHROPIC_MODEL: bad })).not.toThrow();
+    expect(String(error.mock.calls[0][0])).toBe(`[mgm] ${MODEL_NAME_VARIABLE} is not a usable model name; MGM's own assistant has no model provider.`);
+    expect(String(error.mock.calls[0][0])).not.toContain("not a model");
+    expect(info).not.toHaveBeenCalled();
+    // With no key the setting is not looked at: the key's own state is the only thing said.
+    validateModelCredentialAtStartup("provider", { MGM_ANTHROPIC_MODEL: bad });
+    expect(error).toHaveBeenCalledTimes(1);
   });
 });

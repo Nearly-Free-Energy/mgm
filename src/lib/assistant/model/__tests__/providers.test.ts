@@ -5,7 +5,14 @@ import { ModelCredential } from "../credential";
 import { ModelProviderError, ModelProviderRegistry, type ModelProviderDef } from "../providers";
 
 const port: ModelPort = { async next() { throw new Error("not called"); } };
-const def = (name = "alpha", host: string | null = "example.invalid"): ModelProviderDef => ({ name, host, create: () => port });
+const IDENTITY = { harnessId: "loop", harnessVersion: "1.p1", modelConfigId: "model-1:c1" };
+const def = (name = "alpha", host: string | null = "example.invalid"): ModelProviderDef => ({
+  name,
+  host,
+  model: "model-1",
+  identity: IDENTITY,
+  create: () => port,
+});
 
 describe("ModelProviderRegistry", () => {
   it("starts empty, so MGM with no provider registered has none", () => {
@@ -41,6 +48,45 @@ describe("ModelProviderRegistry", () => {
     expect(() => new ModelProviderRegistry().register(def(name))).toThrowError(
       expect.objectContaining({ code: "bad_provider_name" }),
     );
+  });
+
+  describe("the installation's provider", () => {
+    it("is none while none is registered, and is the one registered with its model and run identity", () => {
+      const registry = new ModelProviderRegistry();
+      expect(registry.chosen()).toBeNull();
+      const undo = registry.register(def());
+      expect(registry.chosen()).toEqual({ name: "alpha", host: "example.invalid", model: "model-1", identity: IDENTITY });
+      undo();
+      expect(registry.chosen()).toBeNull();
+    });
+
+    it("is refused when two are registered, rather than one being picked unsaid", () => {
+      const registry = new ModelProviderRegistry();
+      registry.register(def("alpha"));
+      registry.register(def("beta"));
+      expect(() => registry.chosen()).toThrowError(expect.objectContaining({ code: "ambiguous_provider" }));
+    });
+
+    it("keeps its identity apart from the definition it was made from", () => {
+      const registry = new ModelProviderRegistry();
+      const mutable = { ...IDENTITY };
+      registry.register({ ...def(), identity: mutable });
+      mutable.modelConfigId = "changed:c9";
+      expect(registry.chosen()?.identity).toEqual(IDENTITY);
+    });
+
+    it.each([
+      ["a model that is not a model name", { model: "bad model" }],
+      ["a harness id that is not a token", { identity: { ...IDENTITY, harnessId: "Loop" } }],
+      ["a version without a digit", { identity: { ...IDENTITY, harnessVersion: "p" } }],
+      ["a version of more than five parts", { identity: { ...IDENTITY, harnessVersion: "1.2.3.4.5.6" } }],
+      ["a model configuration that is a sentence", { identity: { ...IDENTITY, modelConfigId: "a model and its config" } }],
+      ["no identity", { identity: undefined }],
+    ])("refuses %s, which the run record's checks would refuse later", (_name, change) => {
+      expect(() => new ModelProviderRegistry().register({ ...def(), ...change } as never)).toThrowError(
+        expect.objectContaining({ code: "bad_provider_identity" }),
+      );
+    });
   });
 
   it("refuses an unknown provider and a model name that is not a vendor's kind of name", () => {

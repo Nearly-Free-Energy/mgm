@@ -49,7 +49,7 @@ const ENV_READERS: Record<string, string> = {
   "src/lib/config/app-url.ts": "reads and validates MGM_APP_URL per call",
   "src/lib/config/gui.ts": "reads and validates MGM_GUI per call",
   "src/lib/config/metering-fixtures.ts": "reads and validates MGM_METERING_FIXTURES per call",
-  "src/lib/config/model-provider.ts": "reads and validates MGM_ANTHROPIC_API_KEY, the installation's model credential",
+  "src/lib/config/model-provider.ts": "reads and validates MGM_ANTHROPIC_API_KEY, the installation's model credential, and MGM_ANTHROPIC_MODEL, the model it names",
 };
 
 /** The one module that may name the retired settings in code: it lists them. */
@@ -70,7 +70,7 @@ const BROWSER_MODULES: Record<string, string> = {
 
 const RETIRED =
   "NEXT_PUBLIC_(?:SUPABASE_URL|SUPABASE_ANON_KEY|SUPABASE_COOKIE_NAME|APP_URL|PAYMENT_CALLBACK_URL)";
-const CURRENT = "MGM_PUBLIC_SUPABASE_[A-Z_]+|MGM_APP_URL|MGM_GUI|MGM_METERING_FIXTURES|MGM_ANTHROPIC_API_KEY|SUPABASE_INTERNAL_URL";
+const CURRENT = "MGM_PUBLIC_SUPABASE_[A-Z_]+|MGM_APP_URL|MGM_GUI|MGM_METERING_FIXTURES|MGM_ANTHROPIC_API_KEY|MGM_ANTHROPIC_MODEL|SUPABASE_INTERNAL_URL";
 const ANY_NEXT_PUBLIC = "NEXT_PUBLIC_[A-Z0-9_]+";
 
 const PROCESS_ENV = `process\\s*(?:\\?\\.\\s*env|\\.\\s*env|\\[\\s*["'\`]env["'\`]\\s*\\])`;
@@ -219,6 +219,7 @@ describe("browser code does not read deployment settings from process.env", () =
     expect(CURRENT_READ.test("process.env.MGM_GUI_EXTRA")).toBe(false);
     expect(CURRENT_READ.test("process.env.MGM_METERING_FIXTURES")).toBe(true);
     expect(CURRENT_READ.test("process.env.MGM_ANTHROPIC_API_KEY")).toBe(true);
+    expect(CURRENT_READ.test("process.env.MGM_ANTHROPIC_MODEL")).toBe(true);
     expect(CURRENT_READ.test("process.env.MGM_CREDENTIAL_KEY")).toBe(false);
     expect(NEXT_PUBLIC_READ.test("process['env'].NEXT_PUBLIC_APP_URL")).toBe(true);
     expect(NEXT_PUBLIC_READ.test("process.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY")).toBe(true);

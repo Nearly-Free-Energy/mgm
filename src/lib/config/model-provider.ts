@@ -28,6 +28,42 @@ export const ANTHROPIC_HOST = "api.anthropic.com";
 
 const USABLE = /^[\x21-\x7e]{1,512}$/;
 
+/**
+ * `MGM_ANTHROPIC_MODEL`: the model MGM's own assistant calls, a server-side
+ * setting of its own (#133 A3-12, ADR-009 decision 5). Unset or blank means
+ * `DEFAULT_MODEL`. The id is configuration, so it can change without a
+ * release, and every run record names it with the configuration version and
+ * the procedure's version (`src/lib/assistant-models/anthropic-plugin.ts`).
+ *
+ * The id is checked for its shape only (lower-case letters, digits, `.`, `_`
+ * and `-`, at most 60, which is also the run record's token shape), never
+ * against a list: the vendor's catalogue is the vendor's to change. A value
+ * of another shape is not repaired and not replaced by the default: the
+ * installation then registers no provider at all, and the start-up check
+ * says so, naming the variable and never the value, because a mistyped id
+ * silently becoming another model would send data to a model nobody chose.
+ * Read when the runtime root loads its platform plugins, with the key.
+ *
+ * Whether the model is a Covered Model (ADR-009 decision 5: a Covered Model
+ * requires 30-day retention), and the vendor's retention terms for it, are
+ * NOT verified in this repository: re-check them when the default or the
+ * setting changes, and at the evaluation's sign-off (A3-14).
+ */
+export const MODEL_NAME_VARIABLE = "MGM_ANTHROPIC_MODEL";
+/** Sonnet 5.5, chosen by tushabe on 1 December 2026 for the first harness and its evaluation. */
+export const DEFAULT_MODEL = "claude-sonnet-5-5";
+
+const USABLE_MODEL = /^[a-z0-9][a-z0-9._-]{0,59}$/;
+
+export type ModelNameState = { state: "default"; model: string } | { state: "set"; model: string } | { state: "invalid" };
+
+export function readModelName(env: RuntimeEnv = process.env): ModelNameState {
+  const value = (env.MGM_ANTHROPIC_MODEL ?? "").trim();
+  if (value === "") return { state: "default", model: DEFAULT_MODEL };
+  if (!USABLE_MODEL.test(value)) return { state: "invalid" };
+  return { state: "set", model: value };
+}
+
 export type ModelCredentialState =
   | { state: "unset" }
   | { state: "invalid" }
@@ -58,15 +94,20 @@ export function validateModelCredentialAtStartup(
   env: RuntimeEnv = process.env,
 ): void {
   const { state } = readModelCredential(env);
+  const model = readModelName(env);
   if (state === "invalid") {
     console.error(
       `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is not a usable key; MGM's own assistant has no model provider.`,
     );
-  } else if (state === "set") {
+  } else if (state === "set" && model.state === "invalid") {
+    console.error(
+      `[mgm] ${MODEL_NAME_VARIABLE} is not a usable model name; MGM's own assistant has no model provider.`,
+    );
+  } else if (state === "set" && model.state !== "invalid") {
     console.info(
       destination === "none"
         ? `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set; the key is for ${ANTHROPIC_HOST}. No call is made yet: MGM's own assistant has no harness that reaches a model, so nothing is sent for any organization.`
-        : `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set: an organization that has the assistant on can send an investigation's data to ${ANTHROPIC_HOST}, when a person confirms a run.`,
+        : `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set: an organization that has the assistant on can send an investigation's data to ${ANTHROPIC_HOST}, when a person confirms a run, with the model ${model.model}.`,
     );
   }
 }
