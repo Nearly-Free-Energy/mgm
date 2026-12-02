@@ -69,6 +69,8 @@ afterEach(async () => {
 
 describe("MGM root runtime", () => {
   it("loads the platform plugins once and reuses the root", async () => {
+    // The assertion below that no model provider registers holds only without the installation's key.
+    vi.stubEnv("MGM_ANTHROPIC_API_KEY", "");
     const runtime = await getMgmRuntime();
     expect(await getMgmRuntime()).toBe(runtime);
     expect(runtime.fibers.map((fiber) => fiber.name)).toEqual([

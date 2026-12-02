@@ -54,6 +54,8 @@ describe("ModelProviderRegistry", () => {
   });
 
   it("raises errors whose text is fixed, carrying no caller's value", () => {
+    // Each catch below must run: an assertion that only runs in a catch passes if create() stops throwing.
+    expect.assertions(4);
     const registry = new ModelProviderRegistry();
     const secret = "sk-ant-not-a-model-name";
     try {
@@ -66,6 +68,7 @@ describe("ModelProviderRegistry", () => {
       registry.register(def());
       registry.create("alpha", { model: `${secret} ` });
     } catch (error) {
+      expect(error).toBeInstanceOf(ModelProviderError);
       expect(String((error as Error).message) + JSON.stringify(error)).not.toContain(secret);
     }
   });
@@ -87,6 +90,14 @@ describe("ModelCredential", () => {
     expect(credential.reveal()).toBe(value);
   });
 
+  it("is cloned without its value: a structured clone of a holder keeps an empty object, not the credential", () => {
+    const clone = structuredClone({ held: credential });
+    expect(clone).toEqual({ held: {} });
+    expect(clone.held).not.toBeInstanceOf(ModelCredential);
+    expect(Object.getOwnPropertyNames(clone.held)).toEqual([]);
+    expect(JSON.stringify(clone)).not.toContain(value);
+  });
+
   it.each([
     ["String()", () => String(credential)],
     ["a template", () => `${credential}`],
@@ -96,7 +107,7 @@ describe("ModelCredential", () => {
     ["util.inspect", () => inspect(credential, { depth: null, showHidden: true })],
     ["util.inspect of a holder", () => inspect({ held: { credential } }, { depth: null, showHidden: true })],
     ["Object.keys and entries", () => JSON.stringify([Object.keys(credential), Object.entries(credential), Object.getOwnPropertyNames(credential)])],
-    ["a structured clone", () => JSON.stringify(structuredClone({ copy: { ...credential } }))],
+    ["a structured clone", () => JSON.stringify(structuredClone({ held: credential }))],
   ])("does not print through %s", (_name, render) => {
     const text = render();
     expect(text).not.toContain(value);
