@@ -242,7 +242,10 @@ organization; with `--json` it prints `{ installation, href, url, opened }`.
   checked no source at all (no watcher, or every watcher's plugin off), it
   says that nothing was checked.
 - `mgm search <query>` takes the page's prefixes: `@` for places and people,
-  `#` for records. Quote a `#` query (`mgm search "#INV-12"`), since some
+  `#` for records. Today `@` finds communities and microgrids, and `#`
+  tenants, edges, devices and billing periods, each by its name as shown
+  (a period also by its dates and microgrid); no plugin searches people
+  yet (#415). Quote a `#` query (`mgm search "#north"`), since some
   shells read `#` as a comment. A search answer does not name its
   organization, so `mgm` reads the manifest first, searches in the
   organization it names, and says which. With `--org` it checks the

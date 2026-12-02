@@ -711,7 +711,16 @@ action's own route. `GET /api/gui/signals?org=<id>` and
 `GET /api/gui/search?q=<text>&prefix=@|#&org=<id>` run contributed watchers
 and searches for the caller's organization, each only while its plugin is
 enabled and each within its own time budget, so one slow plugin cannot hold
-the others. The registry is privileged in
+the others. The searches (#415): community management finds communities
+and microgrids after `@` and tenants after `#`, metering finds edges and
+devices after `#` (a device leads to its edge's page, since it has none of
+its own), and billing finds billing periods after `#`, matched on the
+period's name, dates and microgrid among the organization's newest 500.
+Each reads through the person's own client, filtered to the organization,
+and matches the record's name as typed: LIKE's wildcards in the query are
+escaped (`src/lib/search/contains.ts`), and the query never goes into a
+filter string. People are not searched: no entity kind names a person and
+no page shows one person, so a hit would have nowhere to lead. The registry is privileged in
 `service-role-session-check.test.ts`: the functions it holds can compose
 capabilities, and a call made through it cannot be followed by import, so
 every file that names it is tracked.
