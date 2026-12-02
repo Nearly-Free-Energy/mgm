@@ -9,9 +9,10 @@ import { EditEntityButton } from "@/components/forms/EditEntityButton";
 import { TimezoneNudge } from "@/components/forms/TimezoneNudge";
 import { Timezone } from "@/components/format/timezone";
 
-// HierarchyNav is NOT placed here — leaf pages own their breadcrumb.
-// Each leaf page calls getHierarchyLevels() with the correct scope depth
-// so that exactly ONE breadcrumb appears per route.
+// HierarchyNav is NOT placed here — a leaf page that wants an in-page path
+// calls getHierarchyLevels() with its own scope depth, so at most ONE
+// appears per route. The edge detail page draws none: its heading names the
+// edge (#238).
 
 export default async function MicrogridLayout({
   children,
