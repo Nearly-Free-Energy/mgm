@@ -853,6 +853,16 @@ for the one statement and enabled again, and the script checks afterwards
 that it is enabled. Nothing in the set is real; reset the database when you
 are done with it.
 
+A3's evaluation runner (`npm run evaluation`, `docs/agent-evaluation.md`
+§ 10) runs on this installation, with the app started as in step 3. Like the
+seed script, it takes Supabase's address and keys only from `supabase
+status`, and refuses an app or Supabase address that is not loopback. It
+does not repeat the seed script's Docker check, so run it against the stack
+that check accepted, with the same `SUPABASE_WORKDIR`. If the app reads its
+session from another cookie than the one `supabase status`'s address
+gives (`MGM_PUBLIC_SUPABASE_COOKIE_NAME`, or another host name for the same
+address), pass the app's cookie name with `--cookie-name`.
+
 ## Local Supabase Services
 
 After `./setup.sh` in local mode, these services are running:
