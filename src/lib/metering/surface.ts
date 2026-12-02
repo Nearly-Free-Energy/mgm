@@ -55,6 +55,7 @@ import {
   prepareSaveConnection,
 } from "./surface/actions";
 import { loadConnectionSignals } from "./surface/connection-signals";
+import { findDevices, findEdges } from "./surface/search";
 import { CONNECTION_EXAMPLES } from "./surface/connection-signals-examples";
 import { CONNECTION_SIGNAL } from "./surface/connection-signals-model";
 import { EDGE_STATUS_BUDGET_MS, loadEdgeStatusSignals } from "./surface/edge-status-signals";
@@ -291,5 +292,10 @@ export const METERING_SURFACE: Contribution = {
     { id: CONNECTION_SIGNAL, agent: "read", load: loadConnectionSignals, examples: CONNECTION_EXAMPLES },
     // A cached backend read within its own budget (ADR-006 decision 9).
     { id: EDGE_STATUS_SIGNAL, budgetMs: EDGE_STATUS_BUDGET_MS, load: loadEdgeStatusSignals, examples: EDGE_STATUS_EXAMPLES },
+  ],
+  // Edges and devices by name (./surface/search.ts, #415).
+  search: [
+    { prefix: "#", entity: "edge", find: findEdges },
+    { prefix: "#", entity: "device", find: findDevices },
   ],
 };

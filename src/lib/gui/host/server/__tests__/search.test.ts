@@ -86,13 +86,23 @@ describe("runSearch", () => {
     expect(await run("\u{1F600}".repeat(64))).toMatchObject({ ok: true });
   });
 
-  it(`merges searches in order, keeps a record once, and sends at most ${MAX_HITS}`, async () => {
+  it(`takes each search's hits in turn, keeps a record once, and sends at most ${MAX_HITS}`, async () => {
     use([
       search("community-management", async () => Array.from({ length: 15 }, (_, i) => hit(i))),
       search("metering", async () => Array.from({ length: 15 }, (_, i) => hit(i + 6))),
     ]);
     const out = await run("si");
-    expect(out.ok && out.value.map((h) => h.id)).toEqual(Array.from({ length: MAX_HITS }, (_, i) => mg(i)));
+    expect(out.ok && out.value.map((h) => h.id)).toEqual([0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11, 12, 13, 14, 15, 16, 17, 18, 19].map(mg));
+  });
+
+  it(`keeps another search's hit when one search alone returns ${MAX_HITS}`, async () => {
+    use([
+      search("community-management", async () => Array.from({ length: MAX_HITS }, (_, i) => hit(i))),
+      search("metering", async () => [hit(100)]),
+    ]);
+    const out = await run("si");
+    expect(out.ok && out.value.length).toBe(MAX_HITS);
+    expect(out.ok && out.value.map((h) => h.id).slice(0, 3)).toEqual([mg(0), mg(100), mg(1)]);
   });
 
   it("drops a hit whose href is not a released page and keeps the rest", async () => {

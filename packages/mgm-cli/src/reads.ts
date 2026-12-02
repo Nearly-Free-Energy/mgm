@@ -504,7 +504,7 @@ export type SearchAnswer = ReadBase & { query: string; prefix: "@" | "#"; hits: 
 
 /**
  * `mgm search @<text>` or `mgm search '#<text>'` (GET /api/gui/search): "@"
- * finds places and people, "#" records, as on the page. A search answer
+ * finds places, "#" records, as on the page. A search answer
  * does not name its organization, so the manifest is read first: it says
  * which organization the search runs in (checked against --org as `places`
  * checks it), and the search is sent with that organization. A tenant-only
@@ -523,7 +523,7 @@ export async function search(deps: Deps, o: { url?: string; org?: string; query?
   const query = (o.query ?? "").trim();
   const prefix = query[0];
   if (prefix !== "@" && prefix !== "#") {
-    throw usage('Start the search with @ for places and people, or # for records, such as mgm search @kampala or mgm search "#INV-12".');
+    throw usage('Start the search with @ for places, or # for records, such as mgm search @kampala or mgm search "#north".');
   }
   const text = query.slice(1);
   const file = await signedInFile(deps, o.url);

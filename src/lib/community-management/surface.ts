@@ -57,6 +57,7 @@ import {
   prepareRevokeTenantAccess,
   tenantAccessOrganization,
 } from "./surface/tenant-access";
+import { findCommunities, findMicrogrids, findTenants } from "./surface/search";
 
 /** A tenant's access to its unit's pages: the role row id fn_tenant_access_list answers as `access_id`. */
 export const TENANT_ACCESS_KIND = "community.tenant-access";
@@ -336,4 +337,10 @@ export const COMMUNITY_MANAGEMENT_SURFACE: Contribution = {
   ],
   actions: ACTIONS,
   entities: [{ kind: TENANT_ACCESS_KIND, organizationOf: tenantAccessOrganization }],
+  // Places by name, and tenants by display name (./surface/search.ts, #415).
+  search: [
+    { prefix: "@", entity: "community", find: findCommunities },
+    { prefix: "@", entity: "microgrid", find: findMicrogrids },
+    { prefix: "#", entity: "tenant", find: findTenants },
+  ],
 };

@@ -145,6 +145,7 @@ import { loadInvoiceSettings } from "./surface/invoice-settings";
 import { INVOICE_SETTINGS_EXAMPLES } from "./surface/invoice-settings-examples";
 import { INVOICE_SETTINGS_KEYS, INVOICE_SETTINGS_VIEW, SAVE_INVOICE_SETTINGS_ACTION } from "./surface/invoice-settings-model";
 import { loadSavings } from "./surface/savings";
+import { findBillingPeriods } from "./surface/search";
 import { SavingsExt } from "./surface/savings-ext";
 import { GRID_TARIFF_ADD_ACTION, SAVINGS_EXT_SCHEMA, SAVINGS_KEYS, SAVINGS_SETTINGS_ACTION } from "./surface/savings-model";
 
@@ -782,4 +783,6 @@ export const BILLING_SURFACE: Contribution = {
     { id: PERIOD_MISSING_SIGNAL, budgetMs: PERIOD_MISSING_BUDGET_MS, load: loadPeriodMissing, examples: PERIOD_MISSING_EXAMPLES },
   ],
   entities: [{ kind: GRID_TARIFF_KIND, organizationOf: gridTariffOrganization }],
+  // Billing periods by name, dates and microgrid (./surface/search.ts, #415).
+  search: [{ prefix: "#", entity: "billingPeriod", find: findBillingPeriods }],
 };
