@@ -84,6 +84,16 @@ export const INVESTIGATION_RUN_LOADED_EXAMPLES: readonly LoadedModel<"record">[]
       11
     )
   ),
+  // The same, a stale reservation: expired, the source of the stored result not known.
+  build(
+    history(
+      investigation(12, { status: "completed", result: ANSWERED_RESULT(IDS.ev(12)), resultSize: 300, ...ended }),
+      run(12, { status: "running", steps: 0, toolCalls: 0, latencyMs: 0, endedAt: null, startedAt: "2026-11-25T05:00:00Z" }),
+      12
+    )
+  ),
+  // An error on a completed investigation, whose trace ends at the proposal: whether it was stored is not known.
+  build(history(investigation(13, { status: "completed", result: ANSWERED_RESULT(IDS.ev(13)), resultSize: 300, ...ended }), run(13, { status: "error", stop: "proposal_not_stored" }), 13)),
 ];
 
 function asReceived(loaded: LoadedModel<"record">, disabled = false): ModelOf<"record"> {

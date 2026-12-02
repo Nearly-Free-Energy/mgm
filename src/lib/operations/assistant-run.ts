@@ -100,23 +100,39 @@ export function stopOf(trace: unknown, status: OperationAgentRunStatus): Assista
 
 /**
  * Where a stored result came from. A run that ended `completed` wrote its
- * proposal; none, or one that ended stopped or in error without storing it,
- * means the result of a Continue, the investigator's own. A run that has not
- * reported its end (`running`, or the `expired` a stale reservation is read
- * as) is `unknown`: the step stores the result before it records the run's
- * end, so a failure or an interruption between the two leaves an assistant's
- * stored proposal beside a run still `running`, and a Continue from another
- * tab leaves an investigator's result beside one. This is the run record's
- * attestation and no more: the result carries no source of its own, and
- * nothing ties a stored result to a run beyond the session that wrote both
- * (ADR-009 decision 6; the migration's item 8). If a result gains a source of
- * its own, revisit "unknown".
+ * proposal; none, or one that ended stopped without storing it, means the
+ * result of a Continue, the investigator's own. Two kinds of run cannot say
+ * (`unknown`):
+ *
+ * - One that has not reported its end (`running`, or the `expired` a stale
+ *   reservation is read as): the step stores the result before it records the
+ *   run's end, so a refused or lost end (the finish call swallows a refusal;
+ *   a process can die between the two) leaves an assistant's stored proposal
+ *   beside a run still `running`, and a Continue from another tab leaves an
+ *   investigator's result beside one.
+ * - One recorded `error` whose trace does not rule a proposal out: no stop
+ *   (the trace is empty, which is what a run that threw early or whose trace
+ *   the database could not take leaves) or `proposal_not_stored` (the last
+ *   event is the proposal itself). Migration item 8 records a run as `error`
+ *   when its end is refused for a status, a figure or a trace, and a step that
+ *   throws after the write was sent, say on a lost answer, ends `error` too, so
+ *   a proposal may be stored beside such a run. An `error` whose last event is
+ *   any other stop (a failed adapter, a refused read, an invalid proposal)
+ *   ended before a proposal was made, so the stored result is the
+ *   investigator's.
+ *
+ * This is the run record's attestation and no more: the result carries no
+ * source of its own, and nothing ties a stored result to a run beyond the
+ * session that wrote both (ADR-009 decision 6; the migration's item 8). If a
+ * result gains a source of its own, or the finish function stops recording a
+ * refused end as `error`, revisit "unknown".
  */
 export const resultSource = (
-  run: Pick<AssistantRunRecord, "status"> | null,
+  run: Pick<AssistantRunRecord, "status" | "stop"> | null,
 ): "assistant" | "investigator" | "unknown" => {
   if (run === null) return "investigator";
   if (run.status === "completed") return "assistant";
   if (run.status === "running" || run.status === "expired") return "unknown";
+  if (run.status === "error" && (run.stop === null || run.stop === "proposal_not_stored")) return "unknown";
   return "investigator";
 };

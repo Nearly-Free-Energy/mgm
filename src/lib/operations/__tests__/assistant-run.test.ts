@@ -142,15 +142,24 @@ describe("stopOf", () => {
 
 describe("resultSource", () => {
   it("is the assistant's only for a run that completed, and unknown for one that has not reported its end", () => {
-    expect(resultSource({ status: "completed" })).toBe("assistant");
+    expect(resultSource({ status: "completed", stop: null })).toBe("assistant");
     // The step stores the result before it records the run's end, so these leave the source open.
-    for (const status of ["running", "expired"] as const) expect(resultSource({ status }), status).toBe("unknown");
+    for (const status of ["running", "expired"] as const) expect(resultSource({ status, stop: null }), status).toBe("unknown");
   });
 
-  it("is the investigator's with no run, and for a run that ended without storing a proposal", () => {
-    for (const status of ["stopped_budget", "stopped_cancel", "error"] as const) {
-      expect(resultSource({ status }), status).toBe("investigator");
+  it("is unknown for an error whose trace ends at the proposal or says nothing: the step stored it and the end was recorded as an error", () => {
+    expect(resultSource({ status: "error", stop: null })).toBe("unknown");
+    expect(resultSource({ status: "error", stop: "proposal_not_stored" })).toBe("unknown");
+  });
+
+  it("is the investigator's with no run, and for a run that ended before it made a proposal", () => {
+    for (const stop of ["adapter_failed", "aborted", "read_refused", "tool_refused", "gate_denied", "proposal_invalid", "budget_cost"] as const) {
+      expect(resultSource({ status: "error", stop }), stop).toBe("investigator");
     }
+    expect(resultSource({ status: "stopped_budget", stop: "budget_model_calls" })).toBe("investigator");
+    // A run another tab's Continue cut short made no proposal that was stored, whatever its stop.
+    expect(resultSource({ status: "stopped_cancel", stop: null })).toBe("investigator");
+    expect(resultSource({ status: "stopped_cancel", stop: "gate_denied" })).toBe("investigator");
     expect(resultSource(null)).toBe("investigator");
   });
 });

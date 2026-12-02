@@ -250,9 +250,13 @@ read interface withholds it and the investigation's list entry is unchanged):
 the harness and its version, the model configuration, the steps, tool calls,
 tokens, cost and time of the run record, a closed line for its status and for
 why it stopped (read from the last event of the stored trace), where a stored
-result came from ("Proposed by the assistant, checked by the database" for a
-run that completed, "Investigator" otherwise: the run record's attestation, as
-ADR-009 decision 6 says), and the organization's count of runs started in the
+result came from ("An assisted run is recorded for this investigation; form and
+citations checked" for a run recorded `completed`, "Investigator" with no run
+or a run that ended without a proposal, "Not known yet" while the run has not
+reported an end or ended in an error its trace cannot place: the run record's
+attestation and no more, in the words ADR-009 decisions 1 and 6 set, which never
+say "checked by the database", "produced by the assistant" or "verified", since
+nothing ties a stored result to a run), and the organization's count of runs started in the
 last 24 hours against the cap, which the database counts and enforces
 (`fn_operation_agent_run_reserve`; `assistant-run.ts` mirrors its constants and
 `assistant-run.test.ts` fails when the migration differs). A `running` row 10

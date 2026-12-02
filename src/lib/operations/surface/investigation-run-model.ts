@@ -36,6 +36,7 @@ import {
   resultSource,
 } from "../assistant-run";
 import {
+  COMPLETED_RUN_STATUS_WORDS,
   NO_RUN_ASSISTANT_OFF_NEXT_STEP,
   NO_RUN_NEXT_STEP,
   NO_RUN_WORDS,
@@ -119,16 +120,21 @@ export function buildInvestigationRunModel({
     });
   } else {
     const status = effectiveRunStatus(run, nowMs);
+    // A completed investigation whose run cannot say whether its proposal was stored (it never reported an end, or ended in an
+    // error that leaves one possible) is not told "will not be stored" or "wrote no result": the record does not know.
+    const completedUnknown = inv.status === "completed" && resultSource({ status, stop: run.stop }) === "unknown";
     // A run still in flight on an investigation that already ended: its record is not written yet, the page says what is true now.
     const note =
-      status === "running" && !running ? RUN_ENDED_WHILE_WORKING_WORDS : wordsFor(RUN_STATUS_WORDS, status, UNKNOWN_RUN_STATUS_WORDS);
+      (completedUnknown ? COMPLETED_RUN_STATUS_WORDS[status] : undefined) ??
+      (status === "running" && !running ? RUN_ENDED_WHILE_WORKING_WORDS : wordsFor(RUN_STATUS_WORDS, status, UNKNOWN_RUN_STATUS_WORDS));
     // A run writes its figures when it ends; a running or expired row holds zeros that are not what it spent.
     const figuresKnown = status !== "running" && status !== "expired";
     const fields: Field[] = [
       { key: "run_status", label: "Status", value: fmt.status("assistantRun", status) },
       { key: "run_note", label: "What happened", value: fmt.text(note) },
     ];
-    if (run.stop !== null) {
+    // "The result it proposed was not stored" is not said of a completed investigation: the record cannot tell it from a stored one.
+    if (run.stop !== null && !(completedUnknown && run.stop === "proposal_not_stored")) {
       fields.push({ key: "run_stop", label: "Why it stopped", value: fmt.text(wordsFor(RUN_STOP_WORDS, run.stop, UNKNOWN_RUN_STOP_WORDS)) });
     }
     // A run that ended without a result leaves the investigation running, for Continue or Cancel (ADR-009 decision 1).
@@ -159,7 +165,7 @@ export function buildInvestigationRunModel({
 
   // Where a stored result came from; only a completed investigation has one.
   if (inv.status === "completed") {
-    const source = resultSource(run);
+    const source = resultSource(run === null ? null : { status: effectiveRunStatus(run, nowMs), stop: run.stop });
     sections.push({
       title: "Source of the result",
       fields: [
@@ -169,7 +175,8 @@ export function buildInvestigationRunModel({
     });
   }
 
-  // The limit is the organization's (the database counts it, and refuses a run at it); a spent one is said under Next.
+  // The limit is the organization's (the database counts it, and refuses a run at it); a spent one is said under Next. The figure is
+  // advisory: it is read when the page loads, and the database decides again when Ask is sent.
   sections.push({
     title: "Run limit",
     fields: [

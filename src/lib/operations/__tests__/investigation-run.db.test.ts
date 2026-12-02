@@ -49,6 +49,7 @@ import type { AssistedStepResult } from "../assisted-step";
 import { composeOperations } from "../compose";
 import {
   ASSIST_RUN_EXISTS_REASON,
+  COMPLETED_RUN_STATUS_WORDS,
   NO_RUN_ASSISTANT_OFF_NEXT_STEP,
   NO_RUN_NEXT_STEP,
   RESULT_SOURCE_WORDS,
@@ -231,6 +232,18 @@ async function createOnly(id: CaseId): Promise<string> {
   return (await step(async (ops) => must(await ops.createInvestigation({ microgrid_id: microgridOf(id), date: cases[id].c.date })))).id;
 }
 
+/** A running investigation of the other organization, created by its own manager (no capture: the page reads its run history only). */
+async function createOtherOrgInvestigation(): Promise<string> {
+  vi.spyOn(MeteringCapability.prototype, "captureSiteDay").mockResolvedValue(cases.C04.capture);
+  return (
+    await step(
+      async (ops) => must(await ops.createInvestigation({ microgrid_id: OTHER_MICROGRID, date: cases.C04.c.date })),
+      other,
+      OTHER_ORG
+    )
+  ).id;
+}
+
 const NO_READS = { read: async () => ({ ok: false as const, code: "not_listed" as const }) };
 
 /** One request of the route's shape: compose, then the assistant's gate and the step, then dispose. */
@@ -296,6 +309,25 @@ async function offered(operationId: string, user: TestUser = manager, org = ORG)
   return loaded.model.actions.map((a) => a.action);
 }
 
+/**
+ * The operation's run reservation 11 minutes on, still `running` in the table (no reserve has swept it). The guard keeps a run's
+ * start fixed, so the row is written again, as the owner, started earlier.
+ */
+function ageReservation(operationId: string): void {
+  const aged = runAsDatabaseOwner(
+    `DO $age$ BEGIN
+       DELETE FROM public.operation_agent_runs WHERE operation_id = '${operationId}';
+       INSERT INTO public.operation_agent_runs (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_at)
+         SELECT id, microgrid_id, org_id, 'scripted', '1', 'scripted-echo', now() - interval '11 minutes'
+           FROM public.operations WHERE id = '${operationId}';
+     END $age$`
+  );
+  if (!aged.ok) throw new Error(`[run-history.db] age failed: ${aged.output}`);
+}
+
+const reserve = (operationId: string) =>
+  step(async (ops) => must(await ops.reserveAssistantRun(operationId, { harnessId: "scripted", harnessVersion: "1", modelConfigId: "scripted-echo" })));
+
 const ASK = "operations.assist-investigation";
 const CONTINUE = "operations.continue-investigation";
 const CANCEL = "operations.cancel-investigation";
@@ -313,7 +345,7 @@ async function askAvailable(operationId: string): Promise<true | string> {
 const desc = describe.skipIf(shouldSkip());
 
 desc("a run's record, and what the page reads of it", () => {
-  it("records a completed run and shows it as proposed by the assistant, checked by the database, after a reload", async () => {
+  it("records a completed run and shows that an assisted run is recorded for the investigation, after a reload", async () => {
     const operationId = await startCase("C04");
     expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "completed" } });
 
@@ -435,7 +467,7 @@ desc("a run's record, and what the page reads of it", () => {
 
   it("reads a reservation that never ended as in progress while it is young and as expired once it is stale, offering no second Ask", async () => {
     const operationId = await startCase("C04");
-    must(await step((ops) => ops.reserveAssistantRun(operationId, { harnessId: "scripted", harnessVersion: "1", modelConfigId: "scripted-echo" })));
+    await reserve(operationId);
     expect((await runRows(operationId)).map((r) => r.status)).toEqual(["running"]);
     const young = pageOf(await runPage(operationId));
     expect(young.fields.run_status).toMatchObject({ v: "running" });
@@ -446,17 +478,8 @@ desc("a run's record, and what the page reads of it", () => {
     expect(textOf(young.fields.run_figures)).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
     expect(await offered(operationId)).toEqual([CONTINUE, CANCEL]);
 
-    // The same reservation 11 minutes on, still `running` in the table (no reserve has swept it): the page reads it
-    // as expired. The guard keeps a run's start fixed, so the row is written again, as the owner, started earlier.
-    const aged = runAsDatabaseOwner(
-      `DO $age$ BEGIN
-         DELETE FROM public.operation_agent_runs WHERE operation_id = '${operationId}';
-         INSERT INTO public.operation_agent_runs (operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_at)
-           SELECT id, microgrid_id, org_id, 'scripted', '1', 'scripted-echo', now() - interval '11 minutes'
-             FROM public.operations WHERE id = '${operationId}';
-       END $age$`
-    );
-    expect(aged.ok, aged.output).toBe(true);
+    // The same reservation 11 minutes on, still `running` in the table: the page reads it as expired.
+    ageReservation(operationId);
     expect((await runRows(operationId)).map((r) => r.status)).toEqual(["running"]);
     const stale = pageOf(await runPage(operationId));
     expect(stale.fields.run_status).toMatchObject({ v: "expired" });
@@ -472,7 +495,7 @@ desc("a run's record, and what the page reads of it", () => {
   it("says a run still in flight on an investigation another tab ended was cut short, whichever way it ended", async () => {
     for (const ending of ["continue", "cancel"] as const) {
       const operationId = await startCase("C04");
-      must(await step((ops) => ops.reserveAssistantRun(operationId, { harnessId: "scripted", harnessVersion: "1", modelConfigId: "scripted-echo" })));
+      await reserve(operationId);
       if (ending === "continue") {
         expect(await step((ops) => continueInvestigation(ops, operationId))).toMatchObject({ ok: true, data: { outcome: "completed" } });
       } else {
@@ -482,13 +505,28 @@ desc("a run's record, and what the page reads of it", () => {
       expect((await runRows(operationId)).map((r) => r.status)).toEqual(["running"]);
       const page = pageOf(await runPage(operationId));
       expect(page.fields.run_status, ending).toMatchObject({ v: "running" });
-      expect(textOf(page.fields.run_note), ending).toBe(RUN_ENDED_WHILE_WORKING_WORDS);
+      // A cancelled investigation holds no result, so its run's proposal will not be stored; a completed one holds a result the
+      // record cannot attribute, so the line says neither that a proposal will not be stored nor that nothing was written.
+      expect(textOf(page.fields.run_note), ending).toBe(ending === "continue" ? COMPLETED_RUN_STATUS_WORDS.running : RUN_ENDED_WHILE_WORKING_WORDS);
       expect(page.fields.run_next, ending).toBeUndefined();
       expect(textOf(page.fields.run_figures), ending).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
       // Neither the assistant's nor the investigator's until the run reports its end.
       if (ending === "continue") expect(textOf(page.fields.result_source)).toBe(RESULT_SOURCE_WORDS.unknown);
       else expect(page.fields.result_source).toBeUndefined();
     }
+  }, 120_000);
+
+  it("does not say a stale run wrote no result, nor name a source, when the investigation completed beside it", async () => {
+    const operationId = await startCase("C04");
+    await reserve(operationId);
+    expect(await step((ops) => continueInvestigation(ops, operationId))).toMatchObject({ ok: true, data: { outcome: "completed" } });
+    ageReservation(operationId);
+    const page = pageOf(await runPage(operationId));
+    expect(page.fields.run_status).toMatchObject({ v: "expired" });
+    expect(textOf(page.fields.run_note)).toBe(COMPLETED_RUN_STATUS_WORDS.expired);
+    expect(textOf(page.fields.run_note)).not.toMatch(/wrote no result|will not be stored/);
+    expect(textOf(page.fields.result_source)).toBe(RESULT_SOURCE_WORDS.unknown);
+    expect(page.fields.run_next).toBeUndefined();
   }, 120_000);
 
   it("does not tell a person to ask the assistant while it is off, and Ask is not offered", async () => {
@@ -570,9 +608,13 @@ desc("the organization's cap of assisted runs in 24 hours", () => {
     expect(await runRows(spent)).toEqual([]);
     expect((await operationRow(spent)).status).toBe("running");
 
-    // The other organization counts its own 20 and nothing of this one's.
-    const otherPage = await runPage(operationId, other, OTHER_ORG);
-    expect(otherPage).toMatchObject({ refused: 404 });
+    // The other organization counts its own 20 and nothing of this one's: an investigation of its own, read as its manager, says
+    // "20 of 50" (the repository's organization filter; its manager's RLS alone would hide this one's rows) and still offers Ask.
+    // The page of this organization's investigation is not found by that manager.
+    expect(await runPage(operationId, other, OTHER_ORG)).toMatchObject({ refused: 404 });
+    const theirs = await createOtherOrgInvestigation();
+    expect(textOf(pageOf(await runPage(theirs, other, OTHER_ORG)).fields.run_cap)).toBe(`20 of ${ASSISTANT_RUN_CAP}`);
+    expect(await offered(theirs, other, OTHER_ORG)).toContain(ASK);
 
     // Continue still stores the standard result for the investigation that could not be asked.
     expect(await step((ops) => continueInvestigation(ops, spent))).toMatchObject({ ok: true, data: { outcome: "completed" } });
@@ -593,15 +635,14 @@ desc("the organization's cap of assisted runs in 24 hours", () => {
 });
 
 desc("who reads the history", () => {
-  it("shows another organization's manager nothing of an investigation or its run, and reads each organization's count apart", async () => {
+  it("shows another organization's manager nothing of an investigation or its run, and counts only their own organization's runs on their own page", async () => {
     const operationId = await startCase("C04");
     expect(await assist(operationId)).toMatchObject({ ok: true, data: { outcome: "completed" } });
     // The other manager's request for it, under the organization the host would resolve for them, is not found.
     expect(await runPage(operationId, other, OTHER_ORG)).toMatchObject({ refused: 404 });
-    // And their own organization's page counts only its own runs.
-    const svc = await serviceClient();
-    const { count } = await svc.from("operation_agent_runs").select("id", { count: "exact", head: true }).eq("org_id", OTHER_ORG);
-    expect(count).toBe(0);
+    // And their own organization's page counts only its own runs: it has none, whatever this organization's run counts.
+    const theirs = await createOtherOrgInvestigation();
+    expect(textOf(pageOf(await runPage(theirs, other, OTHER_ORG)).fields.run_cap)).toBe(`0 of ${ASSISTANT_RUN_CAP}`);
   }, 120_000);
 
   it("gives a tenant-only person and an assistant's token nothing of an investigation or its run", async () => {

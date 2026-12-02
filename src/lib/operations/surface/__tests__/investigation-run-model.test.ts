@@ -14,6 +14,7 @@ import { OPERATION_ENTITY_KIND } from "@/lib/plugins/bundled";
 import { OPERATIONS_SURFACE } from "../../surface";
 import { ASSISTANT_RUN_CAP } from "../../assistant-run";
 import {
+  COMPLETED_RUN_STATUS_WORDS,
   NO_RUN_ASSISTANT_OFF_NEXT_STEP,
   NO_RUN_NEXT_STEP,
   NO_RUN_WORDS,
@@ -25,6 +26,8 @@ import {
   RUN_NEXT_STEP,
   RUN_STATUS_WORDS,
   RUN_STOP_WORDS,
+  UNKNOWN_RUN_STATUS_WORDS,
+  UNKNOWN_RUN_STOP_WORDS,
 } from "../../copy";
 import type { AssistantRunHistory, AssistantRunRecord } from "../../types";
 import { ANSWERED_RESULT, EXAMPLE_NOW, IDS, investigation } from "../examples";
@@ -98,7 +101,7 @@ describe("no run", () => {
 });
 
 describe("a run", () => {
-  it("shows the harness, the model configuration, the figures and the times of a completed run, and its result as proposed by the assistant", () => {
+  it("shows the harness, the model configuration, the figures and the times of a completed run, and that an assisted run is recorded for the result", () => {
     const inv = investigation(5, { status: "completed", result: ANSWERED_RESULT(IDS.ev(5)), resultSize: 300, ...ended });
     const built = build(hist(inv, run(5, { inputTokens: 1200, outputTokens: 340, costMicro: 15_250, latencyMs: 2_500 })));
     expect(field(built, "run_status")?.value).toMatchObject({ t: "status", v: "completed", text: "Completed" });
@@ -113,7 +116,7 @@ describe("a run", () => {
     expect(field(built, "run_latency")?.value).toMatchObject({ t: "number", v: 2.5, unit: "s" });
     expect(field(built, "run_started")?.value).toMatchObject({ t: "datetime", v: "2026-11-21T08:30:05Z", tz: "Africa/Kampala" });
     expect(field(built, "run_ended")?.value).toMatchObject({ t: "datetime", v: "2026-11-21T08:30:07Z" });
-    expect(textOf(field(built, "result_source")?.value)).toBe("Proposed by the assistant, checked by the database");
+    expect(textOf(field(built, "result_source")?.value)).toBe("An assisted run is recorded for this investigation; form and citations checked");
     expect(textOf(field(built, "result_source_note")?.value)).toBe(RESULT_SOURCE_NOTES.assistant);
     expect(keys(built)).not.toContain("run_next");
     expect(titles(built)).toEqual(["Assistant run", "Source of the result", "Run limit"]);
@@ -162,22 +165,72 @@ describe("a run", () => {
     }
   });
 
-  it("says a run still in flight on an investigation that has ended was cut short, and that its proposal will not be stored", () => {
+  it("says a run still in flight on a cancelled investigation was cut short, and that its proposal will not be stored", () => {
     const young = run(14, { status: "running", steps: 0, toolCalls: 0, latencyMs: 0, endedAt: null, startedAt: new Date(NOW - 2 * 60_000).toISOString() });
-    const inv = (n: number, status: "completed" | "cancelled") =>
-      investigation(n, status === "completed" ? { status, result: ANSWERED_RESULT(IDS.ev(n)), resultSize: 300, ...ended } : { status, ...ended });
-    for (const status of ["completed", "cancelled"] as const) {
-      const built = build(hist(inv(14, status), young));
-      expect(textOf(field(built, "run_note")?.value), status).toBe(RUN_ENDED_WHILE_WORKING_WORDS);
-      expect(textOf(field(built, "run_note")?.value), status).not.toBe(RUN_STATUS_WORDS.running);
-      expect(keys(built), status).not.toContain("run_next");
-    }
+    const cancelled = investigation(14, { status: "cancelled", ...ended });
+    const built = build(hist(cancelled, young));
+    expect(textOf(field(built, "run_note")?.value)).toBe(RUN_ENDED_WHILE_WORKING_WORDS);
+    expect(textOf(field(built, "run_note")?.value)).not.toBe(RUN_STATUS_WORDS.running);
+    expect(keys(built)).not.toContain("run_next");
+    // No result is stored, so there is no source to name.
+    expect(keys(built)).not.toContain("result_source");
     // Still running, on a running investigation, it is the assistant at work.
     expect(textOf(field(build(hist(investigation(14), young)), "run_note")?.value)).toBe(RUN_STATUS_WORDS.running);
-    // A run that has not reported its end leaves a completed investigation's source unknown, not the investigator's.
-    expect(textOf(field(build(hist(inv(14, "completed"), young)), "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.unknown);
     // Stale, the same run reads as expired, on an ended investigation as on any.
-    expect(textOf(field(build(hist(inv(14, "cancelled"), young), NOW + 10 * 60_000), "run_note")?.value)).toBe(RUN_STATUS_WORDS.expired);
+    expect(textOf(field(build(hist(cancelled, young), NOW + 10 * 60_000), "run_note")?.value)).toBe(RUN_STATUS_WORDS.expired);
+  });
+
+  describe("a completed investigation beside a run that never reported its end", () => {
+    const done = (n: number) => investigation(n, { status: "completed", result: ANSWERED_RESULT(IDS.ev(n)), resultSize: 300, ...ended });
+    const running = (n: number, ageMinutes: number) =>
+      run(n, { status: "running", steps: 0, toolCalls: 0, latencyMs: 0, endedAt: null, startedAt: new Date(NOW - ageMinutes * 60_000).toISOString() });
+    // "will not be stored" and "wrote no result" are said only while a run is working or ended without a result: the stored
+    // result here may be the assistant's proposal (the end was refused or lost after the write) or another tab's Continue.
+    const NOT_KNOWN = /will not be stored|wrote no result|proposal was not stored/i;
+
+    it("says a young run has not reported an end, and names no source, for a result that may be the assistant's", () => {
+      const built = build(hist(done(15), running(15, 2)));
+      expect(field(built, "run_status")?.value).toMatchObject({ v: "running" });
+      expect(textOf(field(built, "run_note")?.value)).toBe(COMPLETED_RUN_STATUS_WORDS.running);
+      expect(textOf(field(built, "run_note")?.value)).not.toMatch(NOT_KNOWN);
+      expect(textOf(field(built, "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.unknown);
+      expect(textOf(field(built, "result_source_note")?.value)).toBe(RESULT_SOURCE_NOTES.unknown);
+      expect(keys(built)).not.toContain("run_next");
+    });
+
+    it("says a stale run did not report an end in time, without saying it wrote no result", () => {
+      const built = build(hist(done(16), running(16, 11)));
+      expect(field(built, "run_status")?.value).toMatchObject({ v: "expired" });
+      expect(textOf(field(built, "run_note")?.value)).toBe(COMPLETED_RUN_STATUS_WORDS.expired);
+      expect(textOf(field(built, "run_note")?.value)).not.toMatch(NOT_KNOWN);
+      expect(textOf(field(built, "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.unknown);
+    });
+
+    it("says the same of an error whose trace ends at the proposal or says nothing, and shows no stop that claims it was not stored", () => {
+      for (const stop of ["proposal_not_stored", null] as const) {
+        const built = build(hist(done(17), run(17, { status: "error", stop })));
+        expect(textOf(field(built, "run_note")?.value), String(stop)).toBe(COMPLETED_RUN_STATUS_WORDS.error);
+        expect(textOf(field(built, "run_note")?.value), String(stop)).not.toMatch(NOT_KNOWN);
+        expect(keys(built), String(stop)).not.toContain("run_stop");
+        expect(textOf(field(built, "result_source")?.value), String(stop)).toBe(RESULT_SOURCE_WORDS.unknown);
+      }
+    });
+
+    it("keeps the error's own lines, and the investigator as the source, when its last event is a stop before any proposal", () => {
+      const built = build(hist(done(18), run(18, { status: "error", stop: "adapter_failed" })));
+      expect(textOf(field(built, "run_note")?.value)).toBe(RUN_STATUS_WORDS.error);
+      expect(textOf(field(built, "run_stop")?.value)).toBe(RUN_STOP_WORDS.adapter_failed);
+      expect(textOf(field(built, "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.investigator);
+    });
+
+    it("leaves the lines about a run still working or without a result to an investigation that has not completed", () => {
+      const open = investigation(19);
+      expect(textOf(field(build(hist(open, run(19, { status: "error", stop: "proposal_not_stored" }))), "run_note")?.value)).toBe(RUN_STATUS_WORDS.error);
+      expect(textOf(field(build(hist(open, run(19, { status: "error", stop: "proposal_not_stored" }))), "run_stop")?.value)).toBe(
+        RUN_STOP_WORDS.proposal_not_stored
+      );
+      expect(textOf(field(build(hist(open, running(19, 11))), "run_note")?.value)).toBe(RUN_STATUS_WORDS.expired);
+    });
   });
 
   it.each([
@@ -209,9 +262,14 @@ describe("a run", () => {
     expect(textOf(field(built, "result_source")?.value)).not.toBe(RESULT_SOURCE_WORDS.investigator);
   });
 
-  it.each(["stopped_cancel", "stopped_budget", "error"] as const)("credits a stored result to the investigator when its run ended %s without storing a proposal", (status) => {
+  it.each([
+    ["stopped_cancel", null],
+    ["stopped_budget", "budget_model_calls"],
+    ["error", "adapter_failed"],
+    ["error", "aborted"],
+  ] as const)("credits a stored result to the investigator when its run ended %s (stop %s) before it made a proposal", (status, stop) => {
     const inv = investigation(16, { status: "completed", result: ANSWERED_RESULT(IDS.ev(16)), resultSize: 300, ...ended });
-    const built = build(hist(inv, run(16, { status })));
+    const built = build(hist(inv, run(16, { status, stop })));
     expect(textOf(field(built, "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.investigator);
   });
 
@@ -225,11 +283,40 @@ describe("a run", () => {
     expect(keys(built)).not.toContain("run_next");
   });
 
-  it("reads a status or stop this version does not know as a generic line, never as itself", () => {
+  it("reads a status or stop this version does not know with a generic line, and never shows the stop code", () => {
     const built = build(hist(investigation(12), run(12, { status: "paused" as never, stop: "a_new_reason" as never })));
-    expect(textOf(field(built, "run_note")?.value)).toMatch(/does not describe/);
-    expect(textOf(field(built, "run_stop")?.value)).toMatch(/does not describe/);
+    expect(textOf(field(built, "run_note")?.value)).toBe(UNKNOWN_RUN_STATUS_WORDS);
+    expect(textOf(field(built, "run_stop")?.value)).toBe(UNKNOWN_RUN_STOP_WORDS);
     expect(JSON.stringify(built.body)).not.toContain("a_new_reason");
+    // The status is the repo's convention, not a generic line: `fmt.status` shows a status it has no map entry for as itself, in a
+    // neutral chip, so the chip reads "paused". That is deliberate and differs from the stop, whose code is never shown.
+    expect(field(built, "run_status")?.value).toMatchObject({ t: "status", v: "paused", text: "paused", tone: "neutral" });
+  });
+});
+
+describe("the words about a result's source", () => {
+  // ADR-009 decisions 1 and 6: the page says an assisted run is recorded and the form and citations were checked, never that the
+  // database checked it, that the assistant produced it or that it was verified (the assist route's test pins the same for its answer).
+  const BANNED = /checked by the database|produced by the assistant|verified/i;
+
+  it("says none of what ADR-009 rules out, in the source, the run's status, its stop or its completed-investigation lines", () => {
+    const lines = [
+      ...Object.values(RESULT_SOURCE_WORDS),
+      ...Object.values(RESULT_SOURCE_NOTES),
+      ...Object.values(RUN_STATUS_WORDS),
+      ...Object.values(COMPLETED_RUN_STATUS_WORDS),
+      RUN_ENDED_WHILE_WORKING_WORDS,
+    ];
+    for (const line of lines) expect(line).not.toMatch(BANNED);
+    // The same over every page the examples build.
+    for (const example of INVESTIGATION_RUN_EXAMPLES) expect(JSON.stringify(example.body)).not.toMatch(BANNED);
+  });
+
+  it("says the assistant's source in the ADR's words, and does not state as fact that its proposal is what was stored", () => {
+    expect(RESULT_SOURCE_WORDS.assistant).toBe("An assisted run is recorded for this investigation; form and citations checked");
+    expect(RESULT_SOURCE_WORDS.assistant).not.toMatch(/proposed by the assistant/i);
+    expect(RUN_STATUS_WORDS.completed).not.toMatch(/\bit was stored\b/);
+    expect(RESULT_SOURCE_NOTES.assistant).toMatch(/nothing in the record ties the stored result to the run/);
   });
 });
 

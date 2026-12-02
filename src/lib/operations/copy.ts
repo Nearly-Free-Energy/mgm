@@ -108,7 +108,7 @@ export const STOP_WORDS: Readonly<Record<StopReason | "proposal_refused", string
   gate_denied: "it was no longer allowed to go on: the assistant or Investigations was turned off, your access changed, or the investigation ended",
   tool_refused: "it asked for something it may not use",
   read_refused: "it was refused the investigation's readings",
-  adapter_failed: "it failed",
+  adapter_failed: "its model, its reading of the records or its calculation could not go on",
   proposal_invalid: "it proposed a result that was not in the form of a result",
   proposal_refused: "the result it proposed did not pass the checks of its form and citations",
 };
@@ -129,7 +129,7 @@ export const UNKNOWN_STOP_WORDS = "it stopped for a reason this version of MGM d
  */
 export const RUN_STATUS_WORDS: Readonly<Record<OperationAgentRunStatus, string>> = {
   running: "The assistant is working on this investigation now.",
-  completed: "The assistant proposed a result, the database checked its form and its citations, and it was stored.",
+  completed: "The assistant's run ended after it proposed a result. A result's form and citations are checked before it is stored.",
   stopped_budget: "The assistant stopped at one of its limits before it wrote a result.",
   stopped_cancel: "The investigation ended while the assistant was working, so its proposal was not stored.",
   error: "The assistant's run ended in an error and wrote no result.",
@@ -149,27 +149,49 @@ export const RUN_STOP_WORDS: Readonly<Record<AssistantRunStop, string>> = {
     "It was no longer allowed to go on: the assistant or Investigations was turned off, access changed, or the investigation ended.",
   tool_refused: "It asked for something it may not use.",
   read_refused: "It was refused the investigation's readings.",
-  adapter_failed: "The assistant's model or its reader failed.",
+  adapter_failed: "It failed before it wrote a result: its model, its reading of the records or its calculation could not go on.",
   proposal_invalid: "It proposed a result that was not in the form of a result.",
   proposal_not_stored: "The result it proposed was not stored.",
 };
 export const UNKNOWN_RUN_STOP_WORDS = "It stopped for a reason this version of MGM does not describe.";
 
 /**
- * Where a stored result came from. The assistant's is checked by the database
- * for its form and its citations, not for being right (ADR-009 decision 1),
- * and the line says only what was checked.
+ * Where a stored result came from, as the run record can vouch for it. The
+ * line says an assisted run is recorded for the investigation, and that the
+ * result's form and citations were checked, not that they were right and not
+ * that the assistant is the result's source: nothing ties the stored result to
+ * the run (ADR-009 decisions 1 and 6; the wording is the assist route's,
+ * `responses.ts`). It never says "checked by the database", "produced by the
+ * assistant" or "verified". If a result gains a source of its own, revisit it.
  */
 export const RESULT_SOURCE_WORDS = {
-  assistant: "Proposed by the assistant, checked by the database",
+  assistant: "An assisted run is recorded for this investigation; form and citations checked",
   investigator: "Investigator",
   unknown: "Not known yet",
 } as const;
 export const RESULT_SOURCE_NOTES = {
-  assistant: "The database checked the result's form and that each citation points at a stored record. It does not check that the result is right.",
+  assistant:
+    "The record shows an assisted run that ended after proposing a result. The database checked the stored result's form and that each citation points at a stored record. It does not check that the result is right, and nothing in the record ties the stored result to the run.",
   investigator: "MGM's own investigator wrote the standard result from the stored records.",
-  unknown: "The assistant's run has not reported its end, so MGM cannot say whether the assistant or its investigator wrote this result.",
+  unknown:
+    "The assistant's run record does not settle whether the assistant's proposal or MGM's investigator's result was stored: the run has not reported a clean end.",
 } as const;
+
+/**
+ * The run lines for an investigation that has already completed, in place of
+ * the ones above that read as if it had not: a run that never reported its end
+ * (or ended in an error that leaves a proposal possible) beside a stored
+ * result, which may be the assistant's proposal (the end was refused or lost
+ * after the write) or the investigator's (a Continue from another tab). They
+ * say neither that a proposal "will not be stored" nor that the run "wrote no
+ * result", since the record does not know. Chosen by `resultSource` being
+ * `unknown`.
+ */
+export const COMPLETED_RUN_STATUS_WORDS: Readonly<Partial<Record<OperationAgentRunStatus, string>>> = {
+  running: "The investigation is complete, and the assistant's run has not reported an end yet. The record does not show what the run did.",
+  expired: "The assistant's run did not report an end in time, so it is counted as ended. The record does not show what it did.",
+  error: "The assistant's run ended in an error. The record does not show whether a result it proposed was stored.",
+};
 
 /** What a run that stopped, or never started, leaves the person to do, while the investigation is running. */
 export const RUN_NEXT_STEP =
