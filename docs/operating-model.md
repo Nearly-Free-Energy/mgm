@@ -70,6 +70,9 @@ upgrading from the old names, in `docs/setup.md`, "Runtime configuration").
   installation's key for MGM's own assistant's model provider: server-only,
   read when the runtime root loads, never logged or serialized, and with
   none set MGM registers no model provider (ADR-007 decision 5).
+  `MGM_ANTHROPIC_MODEL` (same module) names the model it calls, `claude-sonnet-5-5`
+  by default; a value that cannot be a model name registers no provider
+  rather than another model (ADR-009 decision 5).
 - **One source per request.** Browser, server and middleware (Node.js
   runtime) Supabase clients use the same validated values and cookie name;
   an internal Supabase URL on another host requires an explicit cookie name. The configuration-

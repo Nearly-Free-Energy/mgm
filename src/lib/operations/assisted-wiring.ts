@@ -78,8 +78,8 @@ export const providerHarness =
 /**
  * The caps the registered double runs under: ADR-009 decision 6's starting
  * counts and wall clock. The double reports no tokens or cost, so those two
- * caps never bind; they are placeholders, not limits, and the figures that
- * involve money are set with the first real runs (A3-9, A3-12).
+ * caps never bind; they are placeholders, not limits. The provider's run has
+ * real ones (`PROVIDER_BUDGETS`).
  */
 export const REGISTERED_BUDGETS: Budgets = Object.freeze({
   modelCalls: 12,

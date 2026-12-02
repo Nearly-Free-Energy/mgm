@@ -81,12 +81,12 @@ export function readModelCredential(env: RuntimeEnv = process.env): ModelCredent
  * error and a usable one as a notice naming the host the key is for, so a
  * configured model is never silent. What the notice says a key can do comes
  * from `destination`, which instrumentation reads from
- * `ASSISTED_RUN_DESTINATION` (src/lib/operations/surface/assist-notice.ts), the
- * same answer the Ask the assistant step gives: while it is `"none"` no call
- * is made and the notice says so; when A3-12 sets `"provider"` the notice says
- * what an organization that has the assistant on can send, and the call sites
- * and tests change with it. It is a parameter, not an import, because that
- * module imports this one.
+ * `ASSISTED_RUN_DESTINATION` (src/lib/operations/surface/assist-notice.ts): while
+ * it is `"none"` no call is made and the notice says so; now that A3-12 has set
+ * `"provider"` the notice says what an organization that has the assistant on can
+ * send, and the model, when a person confirms a run. The Ask the assistant step
+ * itself follows the run that will happen. It is a parameter, not an import,
+ * because that module imports this one.
  * Never throws and never prints the value.
  */
 export function validateModelCredentialAtStartup(

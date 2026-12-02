@@ -24,7 +24,7 @@ loads the platform plugins into it:
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
 | `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
-| `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable (`src/lib/assistant-models/anthropic-plugin.ts`); the credential is held in an opaque `ModelCredential` and registration makes no network call | `modelProviders` |
+| `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable and `MGM_ANTHROPIC_MODEL` (default `claude-sonnet-5-5`) is a usable model name (`src/lib/assistant-models/anthropic-plugin.ts`); the provider carries its model and the run identity a run record names it by, the credential is held in an opaque `ModelCredential` that only the Messages API adapter reads, and registration makes no network call. The assisted step's harness is built from this registry (`src/lib/operations/assisted-model.ts`): the provider's while one is registered, the scripted double while none is | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
 
 Platform plugins hold no request data, organization credentials, or database clients. The one credential one holds is the installation's own model key (`anthropic-model`, from the server's environment, kept in an opaque `ModelCredential` that prints as a placeholder); if a platform plugin comes to hold an organization's credential, revisit this.
@@ -239,8 +239,11 @@ before every model call and before the write, and the proposal written through
 with its figures and closed trace whatever happens
 (`fn_operation_agent_run_finish`). Any stop leaves the investigation running
 (200 `outcome: "stopped"`): Continue stores the standard result, Cancel ends it.
-The page shows the run (A3-10, below), and nothing reaches a model: the only
-harness is the double until A3-12. The page offers Ask the assistant only while
+The page shows the run (A3-10, below). The harness is the model provider's
+while one is registered (only while the installation's key and model are set)
+and the scripted double, which reaches no model, while none is
+(`src/lib/operations/assisted-model.ts`); the action is a ceremony whose route
+requires the digest of the step it showed (#411). The page offers Ask the assistant only while
 the assistant plugin is on (`assistant-state.ts`), the investigation has no run
 and the organization's cap of runs in 24 hours has room, and says of a running
 investigation with a record and no result that the assistant may not have been
