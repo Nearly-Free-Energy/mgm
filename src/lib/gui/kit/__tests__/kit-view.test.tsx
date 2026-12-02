@@ -405,6 +405,27 @@ describe("KitView: what every view shares", () => {
     expect(screen.queryByRole("button", { name: "Close period" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Export" })).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Readings are late");
+    // The notice is a status, not a section: no h3 straight under the h1 (#238).
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+  });
+
+  it("draws a view passed as a section one heading level down (#238)", () => {
+    render(
+      <KitRuntimeProvider runtime={runtime}>
+        <KitView
+          section
+          model={{
+            ...model({}),
+            kind: "record",
+            title: "Payment setup",
+            body: { sections: [{ title: "Provider", fields: [] }] },
+          } as ViewModel}
+        />
+      </KitRuntimeProvider>,
+    );
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Payment setup" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: "Provider" })).toBeTruthy();
   });
 
   it("hides only the page view's header in the shell: an embedded view keeps its title and actions", () => {

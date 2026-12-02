@@ -39,12 +39,28 @@ const CELL = "px-2 py-1.5 align-top";
  * actions, links and the views attached as tabs (a window bar), so the
  * header keeps only a visually hidden heading and the notice. A GUI passes
  * it from its own View.
+ *
+ * `section`: the view is drawn as a section of another page, below that
+ * page's own h1, so its title is an h2 and its record sections' titles h3.
+ * It still loads and polls as a page view does (tiles, live, embeds); only
+ * the heading levels move down one (#238).
  */
-export function KitView({ model, headerInShell }: ViewProps & { headerInShell?: boolean }) {
-  return <KitViewAt model={model} depth={0} headerInShell={headerInShell} />;
+export function KitView({ model, headerInShell, section }: ViewProps & { headerInShell?: boolean; section?: boolean }) {
+  return <KitViewAt model={model} depth={0} headingDepth={section === true ? 1 : 0} headerInShell={headerInShell} />;
 }
 
-function KitViewAt({ model, depth, headerInShell }: { model: ViewModel; depth: number; headerInShell?: boolean }) {
+/** `headingDepth` sets the heading levels only, and defaults to `depth`. */
+function KitViewAt({
+  model,
+  depth,
+  headingDepth = depth,
+  headerInShell,
+}: {
+  model: ViewModel;
+  depth: number;
+  headingDepth?: number;
+  headerInShell?: boolean;
+}) {
   // An embedded view is drawn from its own model and does not poll the page's path.
   const own = useMemo(() => (depth === 0 ? model : { ...model, live: undefined }), [model, depth]);
   const live = useLive(own);
@@ -54,15 +70,15 @@ function KitViewAt({ model, depth, headerInShell }: { model: ViewModel; depth: n
   const tiles = depth === 0 ? m.attached.filter((a) => a.hint === "tile") : [];
   // A page with tiles draws its empty state at the tiles' full width, so the
   // two line up instead of a centred card above a left-aligned grid (#238).
-  const body = renderBody(m, live, depth, tiles.length > 0);
-  if (body === null) return <RawViewAt model={m} depth={depth} />;
+  const body = renderBody(m, live, depth, tiles.length > 0, headingDepth);
+  if (body === null) return <RawViewAt model={m} depth={headingDepth} />;
   const hide = m.kind === "collection" && m.body.rows.length === 0 ? m.body.empty.action?.action : undefined;
   const inShell = depth === 0 && headerInShell === true;
   // The shell draws views attached as tabs among its own tabs.
   const attached = m.attached.filter((a) => !(inShell && a.hint === "tab") && !tiles.includes(a));
   return (
     <article className="flex flex-col gap-4" data-gui-view={m.view} data-gui-kind={m.kind}>
-      <ViewHeader model={m} depth={depth} hide={hide} inShell={inShell} />
+      <ViewHeader model={m} depth={headingDepth} hide={hide} inShell={inShell} />
       {body}
       {tiles.length > 0 && <Tiles tiles={tiles} page={model} />}
       {attached.length > 0 && (
@@ -178,12 +194,12 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
   );
 }
 
-function renderBody(model: ViewModel, ages: Ages, depth: number, wide = false): ReactNode | null {
+function renderBody(model: ViewModel, ages: Ages, depth: number, wide = false, headingDepth = depth): ReactNode | null {
   switch (model.kind) {
     case "collection":
       return <Collection body={model.body} ages={ages} wide={wide} />;
     case "record":
-      return <RecordBody body={model.body} ages={ages} depth={depth} />;
+      return <RecordBody body={model.body} ages={ages} depth={headingDepth} />;
     case "metrics":
       return <Metrics body={model.body} ages={ages} />;
     case "feed":

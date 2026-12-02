@@ -95,6 +95,19 @@ describe("TierEditor", () => {
     expect(bannerEl).toBeTruthy();
   });
 
+  // #238: the banner's h3 title sits under the h2 "Rate schedule", never before it.
+  it("places the banner's h3 after the Rate schedule h2", () => {
+    renderEditor();
+    const h2 = screen.getByRole("heading", { level: 2, name: "Rate schedule" });
+    const h3 = screen.getByRole("heading", {
+      level: 3,
+      name: "Rate changes apply to future periods only.",
+    });
+    expect(
+      h2.compareDocumentPosition(h3) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   // (b) Editing a tier price updates the sample preview total
   // Sentence case, as every other control and heading is (#238).
   it("labels its heading, controls and fields in sentence case", () => {

@@ -238,11 +238,6 @@ export function TierEditor({
 
   return (
     <div className="space-y-6">
-      {/* Mid-year amendment caveat banner */}
-      <Banner tone="warn" title="Rate changes apply to future periods only.">
-        {'Closed periods preserve their snapshotted rates; only open drafts re-price.'}
-      </Banner>
-
       <div className="rounded-lg border border-border bg-card p-6">
         {/* Last-tier warning ConfirmDialog */}
         <ConfirmDialog
@@ -264,6 +259,16 @@ export function TierEditor({
             Add tier
           </button>
         </div>
+
+        {/* Mid-year amendment caveat banner. It sits under the "Rate schedule"
+            heading so its h3 title follows an h2 (#238). */}
+        <Banner
+          tone="warn"
+          title="Rate changes apply to future periods only."
+          className="mb-4"
+        >
+          {'Closed periods preserve their snapshotted rates; only open drafts re-price.'}
+        </Banner>
 
         {error && (
           <div className="mb-4 rounded-md bg-destructive-muted p-3 text-sm text-destructive-fg">

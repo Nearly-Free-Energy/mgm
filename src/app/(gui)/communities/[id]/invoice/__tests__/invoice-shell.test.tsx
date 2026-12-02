@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
@@ -117,5 +117,36 @@ describe("InvoiceShell — three-state snapshots", () => {
       'img[alt="Current logo"]',
     ) as HTMLImageElement | null;
     expect(thumbImg?.getAttribute("src")).toBe("https://example.com/signed.png");
+  });
+
+  // #238: one h1, the sections at h2, nothing deeper before the h1.
+  it("starts its outline at one h1 with its sections at h2", () => {
+    const { container } = render(
+      <InvoiceShell
+        communityId="comm-abc"
+        communityName="Sample Community"
+        initialConfig={{}}
+        initialPrefix={null}
+        initialSignedThumbnailUrl={null}
+      />,
+    );
+    const h1s = screen.getAllByRole("heading", { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0].textContent).toBe(
+      "Configure Sample Community's invoice template",
+    );
+    for (const name of [
+      "Identity",
+      "Seller details",
+      "Branding",
+      "Payment",
+      "Tax",
+      "Notice copy",
+    ]) {
+      expect(screen.getByRole("heading", { level: 2, name })).toBeTruthy();
+    }
+    expect(container.querySelector("h4")).toBeNull();
+    const first = container.querySelector("h1, h2, h3, h4, h5, h6");
+    expect(first?.tagName).toBe("H1");
   });
 });

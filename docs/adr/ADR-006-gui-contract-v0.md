@@ -154,6 +154,10 @@ read a stored credential, or to send data to another origin.
      (decision 2), so `GUI_CONTRACT` stayed 0.2.3. If interfaces come to be
      loaded apart from the kit they were built against, a prop added to the
      kit is versioned like any other change.
+   - #238 also declared the optional `section` on the same props, for the
+     same reason and with the same version: a GUI that draws a view as a
+     section of another page passes it, so the kit draws that view's title
+     as an h2 below the page's h1 rather than as a second h1.
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.

@@ -179,6 +179,36 @@ describe("Gridtop: the title shows once on views drawn by a renderer's fallback 
     expect(within(bar()).getByRole("link", { name: "Back to period" })).toBeTruthy();
   });
 
+  it("keeps one h1 when a section the kit draws is attached to the send queue", async () => {
+    const SETUP_HREF = "/microgrids/m1/billing/p1/payment-setup" as const;
+    const withSection: ModelOf<"collection"> = {
+      ...QUEUE,
+      attached: [{ view: "payments.payment-setup", title: "Payment setup", href: SETUP_HREF, hint: "section" }],
+    };
+    const SETUP: ModelOf<"record"> = {
+      type: "view",
+      view: "payments.payment-setup",
+      kind: "record",
+      title: "Payment setup",
+      org: "o1",
+      trail: [],
+      body: { sections: [{ title: "Provider", fields: [{ key: "p", label: "Provider", value: { t: "text", text: "Pesapal" } }] }] },
+      actions: [],
+      links: [],
+      attached: [],
+    };
+    withModel(withSection);
+    vi.spyOn(kit, "loadView").mockImplementation(async () => SETUP);
+    const at = placesFixture({
+      pathname: "/microgrids/m1/billing/p1/send",
+      initial: { view: "billing.send-queue", title: QUEUE.title, trail: EAST_TRAIL, tabs: [], scope: { organization: ORG, community: KASANA, microgrid: EAST } },
+    });
+    rendered = await renderShell(GridtopGui, at, <ModelView gui={GridtopGui} model={withSection} />);
+    await screen.findByRole("heading", { level: 2, name: "Payment setup" });
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([QUEUE.title]);
+    expect(screen.getByRole("heading", { level: 3, name: "Provider" })).toBeTruthy();
+  });
+
   it("shows a tenant's home title once, in the bar, with one h1", async () => {
     const HOME: ModelOf<"record"> = {
       type: "view",

@@ -131,3 +131,16 @@ describe("Banner — action", () => {
     expect(link?.closest("button")).toBeNull();
   });
 });
+
+describe("Banner — title element (#238)", () => {
+  it("draws the title as an h3 by default", () => {
+    render(<Banner tone="info" title="Heads up">Body</Banner>);
+    expect(screen.getByRole("heading", { level: 3, name: "Heads up" })).toBeTruthy();
+  });
+
+  it("draws the title as a paragraph with titleAs='p', so it adds no heading", () => {
+    render(<Banner tone="warn" title="Readings are late" titleAs="p">{null}</Banner>);
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Readings are late");
+  });
+});

@@ -92,7 +92,9 @@ export function LinkItem({ link }: { link: LinkRef }) {
 
 export function Notice({ notice }: { notice: NonNullable<ViewModel["notice"]> }) {
   return (
-    <Banner tone={BANNER_TONE[notice.tone] ?? "info"} title={notice.text}>
+    // A status, not a section: its title is a <p>, so a page's h1 is not
+    // followed by an h3 (#238).
+    <Banner tone={BANNER_TONE[notice.tone] ?? "info"} title={notice.text} titleAs="p">
       {null}
     </Banner>
   );

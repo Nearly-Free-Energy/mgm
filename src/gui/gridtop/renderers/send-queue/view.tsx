@@ -189,7 +189,10 @@ function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
           {empty.text && <p className="gt:max-w-prose gt:text-body gt:text-muted-foreground">{empty.text}</p>}
         </section>
       ) : (
-        <ul aria-label="Bills" className="gt:grid gt:gap-3 gt:medium:grid-cols-2">
+        <>
+          {/* Each bill's tenant is an h3, so the list gets an h2 under the page's h1 (#238). */}
+          <h2 className="gt:sr-only">Bills</h2>
+          <ul aria-label="Bills" className="gt:grid gt:gap-3 gt:medium:grid-cols-2">
           {rows.map((row, i) => {
             const url = links.urls[i];
             return (
@@ -205,7 +208,8 @@ function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
               />
             );
           })}
-        </ul>
+          </ul>
+        </>
       )}
       {next && (
         <kit.Link href={next} className="gt:inline-flex gt:items-center gt:text-primary gt:hover:underline gt:pointer-coarse:min-h-11">
