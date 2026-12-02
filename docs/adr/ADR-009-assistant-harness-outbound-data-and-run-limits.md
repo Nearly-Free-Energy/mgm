@@ -284,7 +284,8 @@ never left with a stopped run and no way to finish the investigation.
      found that content the vendor's safety systems flag can be kept longer
      than the retention otherwise in force, up to two years (unverified).
      Zero data retention is not required for A3. The model is chosen by
-     A3-11 and A3-14 and recorded on each run.
+     A3-12 and A3-14, after re-checking the vendor's retention page and the
+     model's Covered Model status, and recorded on each run.
    - **Who holds the credential.** The key is a server-only environment
      variable (ADR-007 decision 5; never `NEXT_PUBLIC_`, CLAUDE.md), held by
      the installation operator under the operator's own production-change
@@ -345,6 +346,15 @@ never left with a stopped run and no way to finish the investigation.
        so turning the plugin off ends a run at its next call. So the paragraph
        above holds: a switch that was consent to the person's own assistant is
        not reinterpreted, because a send needs the confirmed click as well.
+       **Open before A3-12 (#411):** the assist action is `confirm: "confirm"`,
+       and `prepare` builds a digest only for `typed` and `ceremony` steps, so
+       a run started from an operator client with `--yes`, or by a direct
+       POST, is not bound to the step. That sends nothing while the
+       destination is `"none"`. The pull request that sets it to `"provider"`
+       resolves #411 first: the route requires the prepared step's digest, the
+       action becomes a `ceremony` with one acknowledgement naming the
+       provider, or this ADR and the Settings copy say a terminal `--yes`
+       counts as the confirmation.
      - **Wrong once** an organization wants the person's own assistant but
        not MGM's own sending to the provider, which one switch cannot express;
        or the confirm step stops being the way a run starts (a run begun by a
@@ -524,6 +534,9 @@ never left with a stopped run and no way to finish the investigation.
   operator to accept. Owner: tushabe, with arindahills as code owner.
 - **The M3 compatibility definition** (decision 4): arindahills signs off or
   replaces it.
+- **The confirm step's binding** (decision 5): #411, resolved in the pull
+  request that sets the assist step's destination to the provider (A3-12).
+  Owner: tushabe, with arindahills as code owner.
 - **Vendor terms and the model's classification** (decision 5): re-checked
   against the vendor's current pages at sign-off, and recorded in the
   evaluation packet with the date. Owner: whoever signs off.

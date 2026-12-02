@@ -39,14 +39,26 @@ import { ASSISTANT_OFF_REASON, ASSISTANT_UNKNOWN_REASON, assistantState } from "
 
 export type AssistedRunDestination = "none" | "provider";
 
-/** What the registered harness sends outside MGM. "none" for the scripted double; A3-12 sets "provider". */
+/**
+ * What the registered harness sends outside MGM. "none" for the scripted
+ * double; A3-12 sets "provider".
+ *
+ * A3-12 must resolve #411 in the same pull request that sets "provider": the
+ * step is `confirm: "confirm"`, which builds no digest, so a run started from
+ * an operator client's `--yes` or a direct POST is not yet bound to the step
+ * that names the provider and what is sent. Until #411 is decided and built,
+ * that is harmless because nothing is sent; once this says "provider", the
+ * consent copy's "the confirmation names the provider and what is sent" holds
+ * only on the paths that show the step. If #411 is closed another way, revisit
+ * this comment.
+ */
 export const ASSISTED_RUN_DESTINATION: AssistedRunDestination = "none";
 
 export const ASSIST_PROVIDER_NAME = "Anthropic";
 
 /** What a run sends to the provider (ADR-009 decision 5, "What leaves, per model call"). */
 export const ASSIST_SENDS =
-  "MGM's fixed instructions and tool definitions; the conversation so far; the investigation's readings, including each tenant meter's counter readings by device id, and values calculated from them; closed codes and citations; device types, dates and the time zone; the ids of the organization, community, microgrid, edges and devices, the ids of the investigation and its evidence records, and OpenEMS edge and component ids; and the names of the organization, community, microgrid and edges where the investigation's page carries them. Devices go by id only.";
+  "MGM's fixed instructions and tool definitions; the conversation so far; the investigation's readings, including each tenant meter's counter readings by device id, and values calculated from them; closed codes and citations; device types, dates and the time zone; the ids of the organization, community, microgrid, edges and devices, the ids of the investigation and its evidence records, and OpenEMS edge and component ids; and may include the names of the organization, community, microgrid and edges. Devices go by id only.";
 /** What never leaves (ADR-009 decision 5, "What never leaves"). */
 export const ASSIST_NEVER_SENDS =
   "Device names, tenant names, ids or contact details, billing or payment data, the EMS address or user name, staff ids, anything a person typed, and any credential.";

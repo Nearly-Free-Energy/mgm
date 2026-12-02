@@ -103,6 +103,11 @@ describe("the step once the harness reaches the provider", () => {
     }
   });
 
+  it("words the names as the Settings copy and ADR-009 do: it may include them, not that the page carries them", () => {
+    expect(ASSIST_SENDS).toContain("may include the names of the organization, community, microgrid and edges");
+    expect(ASSIST_SENDS).not.toContain("where the investigation's page carries them");
+  });
+
   it("asks for nothing to tick or type: the confirm click is the consent", () => {
     expect(step.acknowledgements).toEqual([]);
     expect(step.typed).toBeUndefined();
