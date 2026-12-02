@@ -142,10 +142,15 @@ const MESSAGES: Record<ProviderErrorCode, string> = {
 
 /** Carries a closed code and the fixed text for it, never a value a provider or a model supplied. */
 export class ModelCallError extends Error {
-  /** `attempts` is how many requests were made before this was final: a count, for the log. */
+  /**
+   * `attempts` is how many requests were made before this was final: a count, for the log. `usage` is what a
+   * reply the provider answered and billed reported (a refusal or a truncated reply), so the run counts it
+   * though the reply is not used; it is absent when no reply was read.
+   */
   constructor(
     readonly code: ProviderErrorCode,
     readonly attempts = 1,
+    readonly usage?: StepUsage,
   ) {
     super(MESSAGES[code]);
     this.name = "ModelCallError";
@@ -256,8 +261,9 @@ export function readReply(model: string, body: unknown): Reply {
   if (!parsed.success) throw new ModelCallError("malformed");
   const reply = parsed.data;
   const usage = usageOf(model, reply.usage);
-  if (reply.stop_reason === "refusal") throw new ModelCallError("refused");
-  if (reply.stop_reason === "max_tokens") throw new ModelCallError("truncated");
+  // Billed though not used: the usage goes with the error, so the run's spend and caps count it.
+  if (reply.stop_reason === "refusal") throw new ModelCallError("refused", 1, usage);
+  if (reply.stop_reason === "max_tokens") throw new ModelCallError("truncated", 1, usage);
 
   const calls: ToolUse[] = [];
   const texts: string[] = [];

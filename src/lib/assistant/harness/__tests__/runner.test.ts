@@ -155,6 +155,21 @@ describe("budgets", () => {
     await expect(harness().run({ scope: { ...SCOPE, operationId: "/api/x" } }, options())).rejects.toBeInstanceOf(TypeError);
   });
 
+  it("counts the usage a failed step's error carries (a billed reply that is not used), and stops as an adapter failure", async () => {
+    const billed = Object.assign(new Error("refused"), { usage: { tokens: 2100, cost: 0.5, outputTokens: 100 } });
+    const model: ModelPort = { next: async () => { throw billed; } };
+    const outcome = await createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
+    expect(stopped(outcome)).toBe("adapter_failed");
+    expect(outcome.usage).toMatchObject({ modelCalls: 1, tokens: 2100, cost: 0.5, outputTokens: 100 });
+  });
+
+  it("counts nothing from a failed step's error whose usage is malformed", async () => {
+    const model: ModelPort = { next: async () => { throw Object.assign(new Error("x"), { usage: { tokens: -5, cost: 0 } }); } };
+    const outcome = await createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
+    expect(stopped(outcome)).toBe("adapter_failed");
+    expect(outcome.usage).toMatchObject({ tokens: 0, cost: 0 });
+  });
+
   it("counts usage that a model reports wrongly as an adapter failure", async () => {
     const model: ModelPort = { next: async () => ({ kind: "tool_calls", calls: [], usage: { tokens: -1, cost: 0 } }) };
     const outcome = await createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());

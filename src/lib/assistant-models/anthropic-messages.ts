@@ -244,13 +244,14 @@ export function createMessagesPort(deps: MessagesPortDeps): ModelPort {
       } catch (error) {
         if (signal.aborted) throw error;
         const code = error instanceof ModelCallError ? error.code : "malformed";
+        const billed = error instanceof ModelCallError ? error.usage : undefined;
         report({
           model: options.model,
           outcome: code,
           attempts: error instanceof ModelCallError ? error.attempts : attempts,
           latencyMs: Math.max(0, Math.round(clock() - callStarted)),
-          inputTokens: 0,
-          outputTokens: 0,
+          inputTokens: billed ? billed.tokens - (billed.outputTokens ?? 0) : 0,
+          outputTokens: billed?.outputTokens ?? 0,
         });
         throw error instanceof ModelCallError ? error : new ModelCallError(code);
       }

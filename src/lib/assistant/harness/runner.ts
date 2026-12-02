@@ -208,7 +208,15 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     try {
       const remainingMs = Math.max(0, budgets.wallClockMs - elapsed());
       response = await raced(() => deps.model.next({ step, tools, observations: [...observations], remainingMs }, modelSignal), modelSignal);
-    } catch {
+    } catch (error) {
+      // A call the provider answered and billed but whose reply is not used (refused, truncated) still spends:
+      // the adapter's error carries that usage, and it is counted before the run stops.
+      const billed = (error as { usage?: unknown } | null)?.usage;
+      if (validUsage(billed)) {
+        usage.tokens += billed.tokens;
+        usage.cost += billed.cost;
+        if (billed.outputTokens !== undefined) usage.outputTokens = (usage.outputTokens ?? 0) + billed.outputTokens;
+      }
       return failure(step, modelSignal);
     }
     // The step's output is discarded when the caller aborted while it ran.

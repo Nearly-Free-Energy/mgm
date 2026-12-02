@@ -252,8 +252,20 @@ describe("a reply that is not what was asked for", () => {
   });
 
   it.each([
-    ["a refusal by the model", "reply-refusal.json", "refused"],
-    ["a reply cut off at its output limit", "reply-max-tokens.json", "truncated"],
+    ["a refusal by the model", "reply-refusal.json", "refused", 2100, 0],
+    ["a reply cut off at its output limit", "reply-max-tokens.json", "truncated", 2100, 16000],
+  ])("stops on %s as an adapter failure, and counts the tokens the provider billed for it", async (_name, file, code, input, output) => {
+    const { outcome, reports } = await stops([reply(file)]);
+    expect(outcome).toMatchObject({ status: "stopped", reason: "adapter_failed" });
+    expect(outcome.trace.at(-1)).toEqual({ kind: "adapter_failed", step: 1 });
+    expect(reports).toEqual([expect.objectContaining({ outcome: code, attempts: 1, inputTokens: input, outputTokens: output })]);
+    // The run's spend is what was billed, though the reply is not used.
+    expect(outcome.usage.tokens).toBe(input + output);
+    expect(outcome.usage.outputTokens ?? 0).toBe(output);
+    expect(outcome.usage.cost).toBeGreaterThan(0);
+  });
+
+  it.each([
     ["a pause the loop has no use for", "reply-pause-turn.json", "malformed"],
     ["a tool-use stop with no tool call", "reply-tool-use-no-block.json", "malformed"],
     ["tool calls in a reply that says the turn ended", "reply-end-turn-with-tool.json", "malformed"],
