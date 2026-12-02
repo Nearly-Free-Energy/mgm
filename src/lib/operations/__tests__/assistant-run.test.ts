@@ -141,9 +141,14 @@ describe("stopOf", () => {
 });
 
 describe("resultSource", () => {
-  it("is the assistant's only for a run that completed, and the investigator's otherwise", () => {
+  it("is the assistant's only for a run that completed, and unknown for one that has not reported its end", () => {
     expect(resultSource({ status: "completed" })).toBe("assistant");
-    for (const status of ["running", "stopped_budget", "stopped_cancel", "error", "expired"] as const) {
+    // The step stores the result before it records the run's end, so these leave the source open.
+    for (const status of ["running", "expired"] as const) expect(resultSource({ status }), status).toBe("unknown");
+  });
+
+  it("is the investigator's with no run, and for a run that ended without storing a proposal", () => {
+    for (const status of ["stopped_budget", "stopped_cancel", "error"] as const) {
       expect(resultSource({ status }), status).toBe("investigator");
     }
     expect(resultSource(null)).toBe("investigator");

@@ -174,8 +174,8 @@ describe("a run", () => {
     }
     // Still running, on a running investigation, it is the assistant at work.
     expect(textOf(field(build(hist(investigation(14), young)), "run_note")?.value)).toBe(RUN_STATUS_WORDS.running);
-    // The stored source of a completed investigation does not contradict it.
-    expect(textOf(field(build(hist(inv(14, "completed"), young)), "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.investigator);
+    // A run that has not reported its end leaves a completed investigation's source unknown, not the investigator's.
+    expect(textOf(field(build(hist(inv(14, "completed"), young)), "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.unknown);
     // Stale, the same run reads as expired, on an ended investigation as on any.
     expect(textOf(field(build(hist(inv(14, "cancelled"), young), NOW + 10 * 60_000), "run_note")?.value)).toBe(RUN_STATUS_WORDS.expired);
   });
@@ -197,6 +197,22 @@ describe("a run", () => {
     expect(keys(built)).not.toContain("run_stop");
     expect(textOf(field(built, "run_note")?.value)).toBe(RUN_STATUS_WORDS.error);
     expect(textOf(field(built, "run_next")?.value)).toBe(RUN_NEXT_STEP);
+  });
+
+  it.each(["running", "expired"] as const)("says the source of a stored result is not known while its run is %s (the result is stored before the run's end is recorded)", (status) => {
+    const inv = investigation(15, { status: "completed", result: ANSWERED_RESULT(IDS.ev(15)), resultSize: 300, ...ended });
+    const built = build(hist(inv, run(15, { status })));
+    expect(textOf(field(built, "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.unknown);
+    expect(textOf(field(built, "result_source_note")?.value)).toBe(RESULT_SOURCE_NOTES.unknown);
+    // Never credited to either, whichever the run's stored status or age.
+    expect(textOf(field(built, "result_source")?.value)).not.toBe(RESULT_SOURCE_WORDS.assistant);
+    expect(textOf(field(built, "result_source")?.value)).not.toBe(RESULT_SOURCE_WORDS.investigator);
+  });
+
+  it.each(["stopped_cancel", "stopped_budget", "error"] as const)("credits a stored result to the investigator when its run ended %s without storing a proposal", (status) => {
+    const inv = investigation(16, { status: "completed", result: ANSWERED_RESULT(IDS.ev(16)), resultSize: 300, ...ended });
+    const built = build(hist(inv, run(16, { status })));
+    expect(textOf(field(built, "result_source")?.value)).toBe(RESULT_SOURCE_WORDS.investigator);
   });
 
   it("names the investigation's ending, not a cancel, for a run another tab's Continue cut short, and the result as the investigator's", () => {

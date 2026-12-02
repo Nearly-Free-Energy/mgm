@@ -99,12 +99,24 @@ export function stopOf(trace: unknown, status: OperationAgentRunStatus): Assista
 }
 
 /**
- * Where a stored result came from. Only a run that ended `completed` wrote its
- * proposal; any other (none, stopped, expired, still running) means the result
- * of a Continue, the investigator's own. This is the run record's attestation
- * and no more: the result carries no source of its own, and nothing ties a
- * stored result to a run beyond the session that wrote both (ADR-009 decision
- * 6; the migration's item 8).
+ * Where a stored result came from. A run that ended `completed` wrote its
+ * proposal; none, or one that ended stopped or in error without storing it,
+ * means the result of a Continue, the investigator's own. A run that has not
+ * reported its end (`running`, or the `expired` a stale reservation is read
+ * as) is `unknown`: the step stores the result before it records the run's
+ * end, so a failure or an interruption between the two leaves an assistant's
+ * stored proposal beside a run still `running`, and a Continue from another
+ * tab leaves an investigator's result beside one. This is the run record's
+ * attestation and no more: the result carries no source of its own, and
+ * nothing ties a stored result to a run beyond the session that wrote both
+ * (ADR-009 decision 6; the migration's item 8). If a result gains a source of
+ * its own, revisit "unknown".
  */
-export const resultSource = (run: Pick<AssistantRunRecord, "status"> | null): "assistant" | "investigator" =>
-  run?.status === "completed" ? "assistant" : "investigator";
+export const resultSource = (
+  run: Pick<AssistantRunRecord, "status"> | null,
+): "assistant" | "investigator" | "unknown" => {
+  if (run === null) return "investigator";
+  if (run.status === "completed") return "assistant";
+  if (run.status === "running" || run.status === "expired") return "unknown";
+  return "investigator";
+};

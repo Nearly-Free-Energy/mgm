@@ -485,7 +485,8 @@ desc("a run's record, and what the page reads of it", () => {
       expect(textOf(page.fields.run_note), ending).toBe(RUN_ENDED_WHILE_WORKING_WORDS);
       expect(page.fields.run_next, ending).toBeUndefined();
       expect(textOf(page.fields.run_figures), ending).toBe(RUN_FIGURES_NOT_RECORDED_WORDS);
-      if (ending === "continue") expect(textOf(page.fields.result_source)).toBe(RESULT_SOURCE_WORDS.investigator);
+      // Neither the assistant's nor the investigator's until the run reports its end.
+      if (ending === "continue") expect(textOf(page.fields.result_source)).toBe(RESULT_SOURCE_WORDS.unknown);
       else expect(page.fields.result_source).toBeUndefined();
     }
   }, 120_000);

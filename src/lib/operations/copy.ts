@@ -163,10 +163,12 @@ export const UNKNOWN_RUN_STOP_WORDS = "It stopped for a reason this version of M
 export const RESULT_SOURCE_WORDS = {
   assistant: "Proposed by the assistant, checked by the database",
   investigator: "Investigator",
+  unknown: "Not known yet",
 } as const;
 export const RESULT_SOURCE_NOTES = {
   assistant: "The database checked the result's form and that each citation points at a stored record. It does not check that the result is right.",
   investigator: "MGM's own investigator wrote the standard result from the stored records.",
+  unknown: "The assistant's run has not reported its end, so MGM cannot say whether the assistant or its investigator wrote this result.",
 } as const;
 
 /** What a run that stopped, or never started, leaves the person to do, while the investigation is running. */
