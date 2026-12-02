@@ -141,10 +141,10 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // The metering.edge-status watcher's cached backend read (ADR-006 decision 9), handed out only for a composition.
   MeteringEdgeStatusCapabilityContract: ["getEdgeStatuses"],
   // The investigation views' loaders read stored investigations through composeOperationsReader, which asks no plugin
-  // gate and hands out these two members alone (OperationsReaderContract), so they run while the plugin is off
+  // gate and hands out these read members alone (OperationsReaderContract), so they run while the plugin is off
   // (evidence § 10). No other member is listed: a loader, prepare or available() step that creates, captures, writes a
   // result or cancels is refused here, whatever composer it holds.
-  OperationsCapabilityContract: ["getInvestigation", "listInvestigations"],
+  OperationsCapabilityContract: ["getInvestigation", "listInvestigations", "getAssistantRunHistory"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

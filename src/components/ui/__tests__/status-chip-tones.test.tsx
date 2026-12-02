@@ -34,6 +34,7 @@ const EXPECTED: Record<StatusKind, string> = {
     "access_refused=alert evidence_too_large=warn evidence_budget_full=warn no_successful_read=warn window_changed=warn expired=neutral",
   investigationOutcome: "answered=success evidence_limited=warn escalation=alert*",
   evidenceOutcome: "read=success refused=warn",
+  assistantRun: "running=warn* completed=success* stopped_budget=warn stopped_cancel=neutral error=alert* expired=neutral",
 };
 
 const CHIP_BG: Record<string, string> = {

@@ -213,6 +213,20 @@ export const STATUS_MAPS = {
     evidence_limited: { label: "Evidence limited", tone: "warning"            },
     escalation:       { label: "Escalation",       tone: "danger",  dot: true },
   },
+  // The assistant's run of an investigation (operations.investigation-run):
+  // the values of `operation_agent_run_status`, where `expired` is also what a
+  // reservation that never ended reads as once it is stale. A run in progress
+  // or one that ended in an error asks a person to look, so each carries a
+  // dot; a limit is a warning (the investigation is left to Continue); an end
+  // that came from the investigation's own ending is only a record.
+  assistantRun: {
+    running:        { label: "Running",             tone: "warning", dot: true },
+    completed:      { label: "Completed",           tone: "success", dot: true },
+    stopped_budget: { label: "Stopped at a limit",  tone: "warning"            },
+    stopped_cancel: { label: "Investigation ended", tone: "neutral"            },
+    error:          { label: "Error",               tone: "danger",  dot: true },
+    expired:        { label: "Expired",             tone: "neutral"            },
+  },
   // A stored evidence record's outcome (`operation_evidence_outcome`): the
   // read that settles a day, or a refusal kept as the record of why not.
   evidenceOutcome: {

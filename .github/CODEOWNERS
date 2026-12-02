@@ -113,6 +113,16 @@
 /src/lib/operations/surface/names.ts    @tushabe @arindahills @dismasfriday
 /src/lib/operations/surface/refusals.ts @tushabe @arindahills @dismasfriday
 /src/lib/operations/copy.ts             @tushabe @arindahills @dismasfriday
+# The assistant's run on the investigation page (operations.investigation-run,
+# #133 A3-10): its loader, model and examples. They hold what the run section
+# shows and which columns of the run record it reads, so a change to them is
+# reviewed like the investigation's own files. The view is not on the read
+# list, so no list entry pins them; these lines are the only review of what the
+# section says, which is why they are owned. (CODEOWNERS has no globs here:
+# codeowners.test.ts matches each line to one tracked file.)
+/src/lib/operations/surface/investigation-run.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-run-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-run-examples.ts @tushabe @arindahills @dismasfriday
 # The tools the installation's harness registers (#133 A3-1, A3-5): each is a
 # reviewed addition, since a tool is what puts a view's answer in front of a
 # model and its parameter mapping decides which path it reads.

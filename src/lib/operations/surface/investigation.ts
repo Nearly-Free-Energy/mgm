@@ -14,7 +14,10 @@ import "server-only";
  *
  * A running investigation also reads the assistant plugin's state (through
  * the caller's own client), so it can offer Ask the assistant only while the
- * assistant is on (#133 A3-8).
+ * assistant is on (#133 A3-8), and its run record, so it offers it only while
+ * the investigation has no run and the organization's cap has room (A3-10).
+ * What the page says of the run is its own view, `operations.investigation-run`
+ * (./investigation-run.ts), which an assistant does not read.
  *
  * Only a refusal's closed reason leaves a snapshot (evidenceShown in
  * ./investigation-model.ts), and a refusal carries fixed copy
@@ -22,8 +25,10 @@ import "server-only";
  */
 import type { Loaded, LoadedModel, InstallationRequest, SurfaceRequest } from "@/lib/gui/surface";
 import { UUID_RE } from "@/lib/plugins/state";
+import { askStateOf, type AskState } from "../assistant-run";
 import { assistantState } from "../assistant-state";
 import { composeOperationsReader } from "../compose";
+import type { OperationsReaderContract } from "../repository";
 import { buildInvestigationModel, evidenceShown } from "./investigation-model";
 import { INVESTIGATION_REFUSALS, investigationRefusal } from "./refusals";
 
@@ -41,19 +46,36 @@ export async function loadInvestigation(req: SurfaceRequest): Promise<Loaded<Loa
     if (!found.ok) return investigationRefusal(found);
     const { investigation, evidence } = found.data;
     if (investigation.microgridId !== req.params.id.toLowerCase()) return INVESTIGATION_REFUSALS.notFound;
+    // Asked only for a running investigation, the one that can be asked about.
+    const assistant = investigation.status === "running" && (await assistantOn(req));
     return {
       ok: true,
       model: buildInvestigationModel({
         investigation,
         evidence: evidence.map(evidenceShown),
         fmt: req.fmt,
-        // Asked only for a running investigation, the one that can be asked about.
-        assistant: investigation.status === "running" && (await assistantOn(req)),
+        assistant,
+        // Ask the assistant only while it has no run here and the organization's cap has room.
+        ask: assistant ? await askState(composed.data.operations, investigation.id) : "none",
       }),
     };
   } finally {
     await composed.data.dispose();
   }
+}
+
+/**
+ * What the run record says about asking (../assistant-run.ts): read through
+ * the same reader, with the caller's own client. A read that fails is
+ * `unknown`, so the page does not offer Ask on a guess; the route and the
+ * database decide again when it is sent.
+ */
+async function askState(
+  operations: Pick<OperationsReaderContract, "getAssistantRunHistory">,
+  operationId: string
+): Promise<AskState> {
+  const history = await operations.getAssistantRunHistory(operationId);
+  return askStateOf(history.ok ? history.data : null);
 }
 
 /**

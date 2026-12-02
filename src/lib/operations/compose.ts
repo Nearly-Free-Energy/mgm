@@ -48,7 +48,7 @@ export type OperationsComposition = {
 export type { OperationsResult } from "./repository";
 
 /**
- * What `composeOperationsReader` returns: the request's scope, the two read
+ * What `composeOperationsReader` returns: the request's scope, the read
  * steps and nothing that writes (OperationsReaderContract), and the dispose
  * that ends the composition.
  */
@@ -211,8 +211,8 @@ export async function composeOperations(options: {
  * organization with the plugin off still reads what it stored.
  *
  * What it hands out cannot write, by construction and not by a check: the
- * type has the capability's two read members and no other
- * (`OperationsReaderContract`), and the object is built from the reader's two
+ * type has the capability's read members and no other
+ * (`OperationsReaderContract`), and the object is built from the reader's read
  * methods alone, so no write step is on it to call, with the plugin on or off.
  * It loads no scope and no plugin, since it provides no service and reads
  * only through the caller's own client, whose policies decide what is seen;
@@ -243,11 +243,12 @@ export async function composeOperationsReader(options: {
     scope,
     () => active
   );
-  // Two members, written out, so a method added to the reader class is not
-  // handed on by accident.
+  // The read members, written out, so a method added to the reader class is
+  // not handed on by accident.
   const operations: OperationsReaderContract = {
     getInvestigation: (operationId) => reader.getInvestigation(operationId),
     listInvestigations: (microgridId, listOptions) => reader.listInvestigations(microgridId, listOptions),
+    getAssistantRunHistory: (operationId) => reader.getAssistantRunHistory(operationId),
   };
   return {
     ok: true,

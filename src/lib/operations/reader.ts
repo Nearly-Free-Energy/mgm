@@ -21,13 +21,15 @@ import type { Operation, OperationEvidence } from "@/lib/types/domain";
 import { operationsUnavailable } from "./errors";
 import {
   operationsFailure,
+  type AgentRunRow,
   type OperationsFailure,
   type OperationsReaderContract,
   type OperationsRepository,
   type OperationsResult,
   type OperationsScope,
 } from "./repository";
-import type { Investigation, InvestigationDetail, InvestigationEvidence } from "./types";
+import { runWindowStart, stopOf } from "./assistant-run";
+import type { AssistantRunHistory, AssistantRunRecord, Investigation, InvestigationDetail, InvestigationEvidence } from "./types";
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -66,11 +68,32 @@ export function toEvidence(row: OperationEvidence): InvestigationEvidence {
   };
 }
 
+function toAssistantRunRecord(row: AgentRunRow): AssistantRunRecord {
+  return {
+    id: row.id,
+    status: row.status,
+    harnessId: row.harness_id,
+    harnessVersion: row.harness_version,
+    modelConfigId: row.model_config_id,
+    steps: row.steps,
+    toolCalls: row.tool_calls,
+    inputTokens: row.input_tokens,
+    outputTokens: row.output_tokens,
+    costMicro: row.cost_micro,
+    latencyMs: row.latency_ms,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    stop: stopOf(row.trace, row.status),
+  };
+}
+
 export class OperationsReader implements OperationsReaderContract {
   constructor(
     protected readonly repo: OperationsRepository,
     protected readonly scope: OperationsScope,
-    protected readonly isActive: () => boolean
+    protected readonly isActive: () => boolean,
+    /** The clock the run history's 24-hour window is counted from. */
+    protected readonly clock: () => number = Date.now
   ) {}
 
   protected ensureActive(): OperationsFailure | null {
@@ -160,6 +183,33 @@ export class OperationsReader implements OperationsReaderContract {
       ok: true,
       data: { investigation: toInvestigation(loaded.operation), evidence: evidence.map(toEvidence) },
     };
+  }
+
+  /**
+   * The operation's assistant run and the organization's runs of the last 24
+   * hours, both through the caller's own client: the table's `FOR SELECT`
+   * policy shows a person the runs of the microgrids they can access, so
+   * another organization's runs are never counted and a person who cannot see
+   * the operation gets the operation's own refusal first. The count is the
+   * page's figure; the cap itself is the database's, in the reserve function.
+   */
+  async getAssistantRunHistory(operationId: string): Promise<OperationsResult<AssistantRunHistory>> {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    const loaded = await this.loadOperation(operationId);
+    if (!loaded.ok) return loaded;
+    try {
+      const [row, startedLast24h] = await Promise.all([
+        this.repo.getAgentRun(loaded.operation.id),
+        this.repo.countAgentRunsSince(this.scope.organizationId, runWindowStart(this.clock())),
+      ]);
+      return {
+        ok: true,
+        data: { investigation: toInvestigation(loaded.operation), run: row ? toAssistantRunRecord(row) : null, startedLast24h },
+      };
+    } catch {
+      return operationsUnavailable();
+    }
   }
 
   async listInvestigations(

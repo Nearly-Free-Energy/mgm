@@ -120,6 +120,7 @@ describe("MGM root runtime", () => {
       "tenant-app tenant.connected-apps",
       "operations operations.investigations",
       "operations operations.investigation",
+      "operations operations.investigation-run",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",

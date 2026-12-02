@@ -9,8 +9,8 @@
  * (`HarnessContext.reads`): the route gives it the host's reader over the
  * person's own session (`hostReadPort`, A3-6b, A3-8), so the double reads the
  * investigation the way a model will, through the assistant read interface.
- * The slice is not releasable as a feature until A3-10 (history, provenance
- * and the run cap in the view); nothing here reaches a model.
+ * The page shows the run, its source and the cap (A3-10); nothing here
+ * reaches a model until A3-12.
  *
  * `REGISTERED_HARNESS_KINDS` is what the registration test pins: a second
  * entry is a new implementation reaching production, which belongs to the

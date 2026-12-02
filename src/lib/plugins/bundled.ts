@@ -529,6 +529,13 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
       params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
       servedBy: "view",
     },
+    // The assistant's run of that investigation, a section under it, as the
+    // operations.investigation-run view (#133 A3-10).
+    {
+      path: "/microgrids/[id]/investigations/[operationId]/run",
+      params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
+      servedBy: "view",
+    },
   ],
   tables: ["operations", "operation_evidence", "operation_agent_runs"],
 };
