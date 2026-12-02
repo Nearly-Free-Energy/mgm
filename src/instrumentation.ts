@@ -18,7 +18,11 @@
  * GUI whose contract range excludes this build is different: the runtime root
  * refuses to install it, which stops every request that opens a scope.
  * An invalid MGM_METERING_FIXTURES is logged and counts as off; an "on" value
- * is logged as a warning. Neither throws. An MGM_CLIENT_TOKENS that is
+ * is logged as a warning. Neither throws. An MGM_ANTHROPIC_API_KEY that cannot
+ * be a key is logged as an error and a usable one as a notice, naming the
+ * variable and never the value, and a usable one's notice says whether any call
+ * is made yet (from `ASSISTED_RUN_DESTINATION`); neither throws, and with none
+ * set MGM has no model provider (#133 A3-11). An MGM_CLIENT_TOKENS that is
  * neither on nor off is logged the same way, naming the variable and never
  * the value; middleware refuses every client token while it is set so.
  * Do not call process.exit() here; it would break Vercel.
@@ -31,6 +35,12 @@ export async function register() {
   const { validateGuiAtStartup } = await import("@/lib/config/gui");
   const { validateMeteringFixturesAtStartup } = await import(
     "@/lib/config/metering-fixtures"
+  );
+  const { validateModelCredentialAtStartup } = await import(
+    "@/lib/config/model-provider"
+  );
+  const { ASSISTED_RUN_DESTINATION } = await import(
+    "@/lib/operations/surface/assist-notice"
   );
   const { validateClientTokensAtStartup } = await import(
     "@/lib/config/client-tokens"
@@ -58,6 +68,7 @@ export async function register() {
     );
   }
   validateMeteringFixturesAtStartup();
+  validateModelCredentialAtStartup(ASSISTED_RUN_DESTINATION);
   validateClientTokensAtStartup();
   validatePublicRuntimeConfigAtStartup();
 }

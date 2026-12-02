@@ -127,6 +127,21 @@
 # reviewed addition, since a tool is what puts a view's answer in front of a
 # model and its parameter mapping decides which path it reads.
 /src/lib/assistant/harness/production.ts @tushabe @arindahills @dismasfriday
+# The installation's model credential and the registry its providers register
+# into (ADR-009 decision 5): where the key is read, who may reveal it and which
+# files may do so (model-provider-boundary.test.ts lists them), and the
+# providers' adapters. A new adapter, or a change to what one sends, decides
+# where the key goes, so each is a reviewed change.
+/src/lib/config/model-provider.ts       @tushabe @arindahills @dismasfriday
+/src/lib/assistant/model/               @tushabe @arindahills @dismasfriday
+/src/lib/assistant-models/              @tushabe @arindahills @dismasfriday
+# The step a person confirms before MGM's own assistant sends an investigation's
+# data to the provider (ADR-009 decision 5, one switch): it names the provider
+# and what is sent, and its destination says whether a run reaches one, so a
+# change to either is a change to what an organization consents to.
+/src/lib/operations/surface/assist-notice.ts @tushabe @arindahills @dismasfriday
+# The start-up checks of the deployment's settings, including the key's.
+/src/instrumentation.ts                 @tushabe @arindahills @dismasfriday
 # What investigate_stored is handed (#133 A3-8): assisted-projection.ts cuts the
 # investigation view's rows into the records the calculation takes, so a change
 # to it changes what a model's answer is computed from. If the cut moves into a

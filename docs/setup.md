@@ -230,6 +230,7 @@ browser bundle or the image. The decision is recorded in
 | `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL` | no | no | `1` allows `MGM_SMTP_URL` to be plaintext `smtp://` to a name with no dot, such as docker compose's `smtp://mailpit:1025`. Set it only where that name is a mail catcher in the same container network, never in production: sign-in links are credentials, and a dotless name may resolve to another machine |
 | `MGM_GUI` | no | no | Which compiled-in interface (`src/gui/meta.ts`) serves this installation's pages. Unset or blank means `gridtop`, the default. The interface pages read it and link that interface's stylesheet; payment and sign-in pages do not |
 | `MGM_METERING_FIXTURES` | no | no | `on` (or `1`, `true`) lets the fixture metering provider generate synthetic site data and meter energy for edges whose id starts with `SYNTHETIC-EDGE-` ([Synthetic site data](#synthetic-site-data)). Unset, blank, `off`, `0` or `false` means off. Read when the server's runtime starts, so a change needs a restart |
+| `MGM_ANTHROPIC_API_KEY` | no | no | The installation's key for the Claude API, which MGM's own assistant calls with ([The assistant's model](#the-assistants-model)). Unset or blank means no model is configured and MGM works as it did; a value that cannot be a key (spaces, control or non-ASCII characters, over 512 characters) counts as unset and is logged at server start, naming the variable and never the value. Read when the server's runtime starts, so a change needs a restart. Never `NEXT_PUBLIC_`, never sent to the browser, never logged. The vendor's own `ANTHROPIC_API_KEY` is not read |
 | `MGM_CLIENT_TOKENS` | no | no | Whether MGM's `/api` routes accept a client's bearer token (the CLI, the assistant bridge; [Clients that are not a browser](#clients-that-are-not-a-browser)). Unset, blank, `on`, `1` or `true` accepts them; `off`, `0` or `false` refuses every one with `403 client_tokens_off`, and so does any other value, so a mistyped value never leaves them on; such a value is also logged at server start, naming the variable and never the value. Browser sessions are unaffected. A running server keeps the environment it started with, so a change takes effect only after a redeploy or restart, never on the next request |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
 
@@ -257,6 +258,8 @@ looks like a GUI name. It does not stop payment pages or webhooks, which render 
 interface. An `MGM_METERING_FIXTURES` value other than on or off is logged
 as an error naming the variable, never the value, and counts as off; `on`
 is logged as a warning, so synthetic data is never on unnoticed. An
+`MGM_ANTHROPIC_API_KEY` that cannot be a key is logged as an error, and a usable
+one as a notice naming the host, both without the value. An
 `MGM_CLIENT_TOKENS` value other than on or off is logged as an error the
 same way, naming the variable and never the value; every client token is
 refused while it is set so. A
@@ -791,6 +794,71 @@ After renaming, redeploy and confirm login and a payment link.
 Changing an installation's public URL also means updating the payment
 provider's notification registration, the payment worker URL in Vault, and
 Supabase Auth's site and redirect URLs (`docs/payments-rollout.md`).
+
+## The assistant's model
+
+MGM's own assistant (the investigation of a finished site day, #133) calls the
+Claude API with the installation's own key (ADR-009 decision 5). Nothing in MGM
+needs it: with no key set, no model provider is registered and every other
+part of MGM works unchanged.
+
+1. Create a key for a project of its own at the provider, with a spend limit
+   set there. It is the one budget that does not rest on MGM's per-process
+   limits.
+2. Set `MGM_ANTHROPIC_API_KEY` in the server's environment, the way the
+   installation sets its other secrets, and restart the server. For local
+   development set it in `.env.local` with a key of your own. Never put a key
+   in the repository or in CI: CI holds no model credential and runs only the
+   scripted double.
+3. At start-up MGM logs that the key is set and the host it is for
+   (`api.anthropic.com`), or that the value is not usable. While no harness
+   that reaches a model is registered, which is so today, the line also says
+   that no call is made yet and nothing is sent for any organization; once one
+   is, it says what an organization that has the assistant on can send, when a
+   person confirms a run. The line follows the same setting as the confirm
+   step (`ASSISTED_RUN_DESTINATION`). Neither line holds the key.
+
+**One switch.** The assistant plugin's own on/off, in Settings, then Plugins,
+is the organization's consent to MGM's own assistant sending an
+investigation's data to the model provider (ADR-009 decision 5, chosen on 1
+December 2026). There is no second setting of the harness's own. The plugin
+is off for every organization until its manager turns it on, and its
+Settings description says what leaves and to whom: a run sends Anthropic, at
+`api.anthropic.com`, MGM's fixed instructions and tool definitions, the
+conversation so far, the investigation's readings (including each tenant
+meter's counter readings, by device id) and values calculated from them,
+closed codes and citations, device types, dates, the time zone, the ids of
+the organization, community, microgrid, edges and devices, the ids of the
+investigation and its evidence records, and OpenEMS edge and component ids,
+and may include the names of the organization, community, microgrid and
+edges (devices go by id only). It never sends device names,
+tenant names, ids or contact details, billing or payment data, the EMS
+address or user name, staff ids, free text typed by a person or any
+credential. Anthropic also sees the installation's address, the time and size
+of each call and the model requested. MGM stores a closed record of each run
+and never what was sent or answered. How long Anthropic keeps a call is
+Anthropic's own terms, which the installation accepts by setting the key; the
+vendor's current terms, and its keeping content its safety systems flag for
+up to two years, are unverified here, so read the vendor's pages before
+setting a key.
+
+**Setting the key sends nothing, for any organization.** No call is made yet:
+the harness that would make one (A3-12) is not built, and a model port made
+from the provider refuses every step. When it is built, a run starts only
+from a person's confirmed click on Ask the assistant, in an organization that
+has the assistant on, and the step they confirm names the provider and says
+what is sent. So an organization that turned the plugin on before MGM's own
+assistant sent anything, for the person's own assistant alone, loses nothing
+to a notice it never saw: its data leaves only when one of its people reads
+that step and confirms, and it can turn the plugin off at any time, which
+ends every run at its next model call. If an organization wants the person's
+own assistant but never MGM's own, the switch cannot say so: it is one switch,
+and ADR-009 decision 5 names that as what would make the choice wrong.
+
+The provider is a platform plugin (`src/lib/assistant-models/anthropic-plugin.ts`)
+that registers into the runtime's `modelProviders` registry only while the key
+is set. Until the harness that calls it ships (A3-12), a model port made from it
+refuses every step and no call is made.
 
 ## Synthetic site data
 

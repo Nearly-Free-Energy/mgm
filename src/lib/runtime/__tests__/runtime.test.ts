@@ -69,6 +69,8 @@ afterEach(async () => {
 
 describe("MGM root runtime", () => {
   it("loads the platform plugins once and reuses the root", async () => {
+    // The assertion below that no model provider registers holds only without the installation's key.
+    vi.stubEnv("MGM_ANTHROPIC_API_KEY", "");
     const runtime = await getMgmRuntime();
     expect(await getMgmRuntime()).toBe(runtime);
     expect(runtime.fibers.map((fiber) => fiber.name)).toEqual([
@@ -90,11 +92,15 @@ describe("MGM root runtime", () => {
       "pesapal",
       "mail-transports",
       "smtp",
+      "model-providers",
+      "anthropic-model",
     ]);
     expect(runtime.catalog.plugins).toBe(MGM_BUNDLED_PLUGINS);
     expect(runtime.meteringProviders.names()).toEqual(["openems"]);
     expect(runtime.paymentProviders.names()).toEqual(["pesapal"]);
     expect(runtime.mailTransports.has("smtp")).toBe(true);
+    // No model provider without the installation's credential (ADR-007 decision 5).
+    expect(runtime.modelProviders.names()).toEqual([]);
     // Each contribution or compiled-in GUI added later shows up here.
     expect(runtime.mgmSurface.snapshot().views.map((v) => `${v.plugin} ${v.def.id}`)).toEqual([
       "organization-directory org.today",
