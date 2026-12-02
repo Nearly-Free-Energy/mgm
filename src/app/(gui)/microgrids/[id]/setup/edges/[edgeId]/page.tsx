@@ -182,7 +182,7 @@ export default async function EdgeDetailPage({
             }
             footnote={
               canManage
-                ? "The Discover devices card is above this section."
+                ? "The Discover button is above this section."
                 : "Ask a super admin to run discovery on this edge."
             }
           />

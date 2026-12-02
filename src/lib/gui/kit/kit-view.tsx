@@ -156,8 +156,12 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" data-gui-tile={entry.view}>
       {body}
+      {/* The tile's heading already shows the title above, and a title set
+          mid-sentence would read "Open Current billing periods" (#238); it
+          stays in the accessible name, which starts with the visible "Open". */}
       <Link href={entry.href} className="inline-flex items-center self-start text-dense text-primary hover:underline">
-        Open {entry.title}
+        <span aria-hidden="true">Open</span>
+        <span className="sr-only">{`Open ${entry.title}`}</span>
       </Link>
     </div>
   );

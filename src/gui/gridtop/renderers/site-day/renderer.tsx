@@ -220,11 +220,14 @@ function SiteDay({ model, ext, kit }: { model: ModelOf<"metrics">; ext: SiteDayE
   // (AttachedSections in ../../shell/shell.tsx); if the frame stops drawing
   // them, list them here again.
   const attached = model.attached.filter((a) => a.hint !== "tab" && a.hint !== "section");
+  // On its own page the window bar's subtitle shows the day from 600 px.
+  const page = kit.useView();
+  const own = page.view === model.view || page.model?.view === model.view;
   return (
     <article data-gui-view={model.view} className="gt:flex gt:flex-col gt:gap-4">
       <h1 className="gt:sr-only">{model.title}</h1>
       <Notices model={model} ext={ext} timezoneLink={timezoneLink} kit={kit} />
-      <DayPicker ext={ext} links={model.links} heading={heading} kit={kit} />
+      <DayPicker ext={ext} links={model.links} heading={heading} inBar={own} kit={kit} />
       {ext.state === "day" ? (
         <>
           <Tiles tiles={model.body.tiles} />
