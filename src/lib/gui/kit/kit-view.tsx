@@ -132,9 +132,10 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
     // `pageKey` is read only as a signal: a page model that says something new loads the tile again.
   }, [entry.href, pageKey]);
 
+  const heading = <h2 className="text-title font-semibold text-foreground">{entry.title}</h2>;
   const note = (text: string) => (
     <div className="flex flex-col gap-2">
-      <h2 className="text-title font-semibold text-foreground">{entry.title}</h2>
+      {heading}
       <p role="status" className="text-dense text-muted-foreground">
         {text}
       </p>
@@ -142,7 +143,12 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
   );
   let body: ReactNode;
   if (loaded === null) {
-    body = <div role="status" aria-busy="true" aria-label={`Loading ${entry.title}`} className="h-32 motion-safe:animate-pulse rounded-md bg-muted" />;
+    body = (
+      <div className="flex flex-col gap-2">
+        {heading}
+        <div role="status" aria-busy="true" aria-label={`Loading ${entry.title}`} className="h-32 motion-safe:animate-pulse rounded-md bg-muted" />
+      </div>
+    );
   } else if (loaded.out.type !== "view") {
     body = note(loaded.out.ok ? TILE_NOT_LOADED : loaded.out.message);
   } else {
@@ -156,8 +162,14 @@ function Tile({ entry, pageKey }: { entry: Attached; pageKey: string }) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" data-gui-tile={entry.view}>
       {body}
+      {/* The tile's heading shows the title above, while it loads, once it
+          has loaded (the loaded view's own heading) and when it failed, and a
+          title set mid-sentence would read "Open Current billing periods"
+          (#238); it stays in the accessible name, which starts with the
+          visible "Open". */}
       <Link href={entry.href} className="inline-flex items-center self-start text-dense text-primary hover:underline">
-        Open {entry.title}
+        <span aria-hidden="true">Open</span>
+        <span className="sr-only">{`Open ${entry.title}`}</span>
       </Link>
     </div>
   );

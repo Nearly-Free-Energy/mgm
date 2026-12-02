@@ -12,7 +12,15 @@
  *
  * When Gridtop draws the page's view with a renderer that places its own
  * actions and links (drawnBespoke in ../renderers/index.ts), the bar shows
- * only the title, subtitle and tabs, so nothing is drawn twice.
+ * only the title, subtitle and tabs, so nothing is drawn twice. Otherwise
+ * the kit's view leaves the header to the bar (../page-view.tsx), keeping
+ * only an h1 for screen readers and the notice, so the bar is where the title,
+ * subtitle, actions and links show, once (#238). Below 600 px the subtitle
+ * sits on a line under the compact bar, except for a bespoke renderer's
+ * view, which places it there itself (the tenant usage renderer's read
+ * line, the site-day renderer's day heading). At zero rows a collection's empty
+ * state owns its create action (CLAUDE.md design rule 6), so the bar leaves
+ * that action out.
  *
  * On the first paint of a page a view serves, the model is not published yet
  * (the page's ViewBoundary publishes it once it has hydrated), but the view
@@ -33,7 +41,7 @@ import { ChevronDown, Ellipsis } from "lucide-react";
 import { useEffect, useId, useState, type RefObject } from "react";
 import type { ActionRef, Href, LinkRef, ViewModel, ViewState } from "@/lib/gui/contract";
 import { kit } from "@/lib/gui/kit";
-import { drawnBespoke } from "../renderers";
+import { drawnBespoke, mayPlaceOwnControls } from "../renderers";
 import { cx } from "../ui/cx";
 import { openable } from "../ui/href";
 import { SHEET_ROW, Sheet, sameTab } from "../ui/sheet";
@@ -148,13 +156,22 @@ function LinkControl({ link, className }: { link: LinkRef; className: string }) 
   );
 }
 
+/**
+ * The page's actions the bar shows: all of them, except the create action a
+ * collection's empty state owns at zero rows (the kit's view draws it there).
+ */
+export function barActions(model: ViewModel): ActionRef[] {
+  const owned = model.kind === "collection" && model.body.rows.length === 0 ? model.body.empty.action?.action : undefined;
+  return owned === undefined ? model.actions : model.actions.filter((ref) => ref.action !== owned);
+}
+
 function Controls(props: { model: ViewModel; onResult(message: string | null): void; inSheet: boolean }) {
   const { model, onResult, inSheet } = props;
   const action = inSheet ? cx(CONTROL, "gt:min-h-11 gt:w-full") : CONTROL;
   const link = inSheet ? SHEET_ROW : cx(CONTROL, "gt:border-transparent gt:text-primary gt:hover:underline");
   return (
     <ul className={inSheet ? "gt:flex gt:flex-col gt:gap-2" : "gt:flex gt:flex-wrap gt:items-start gt:justify-end gt:gap-2"}>
-      {model.actions.map((ref, i) => (
+      {barActions(model).map((ref, i) => (
         <li key={`${ref.action}-${i}`}>
           <ActionControl actionRef={ref} onResult={onResult} className={action} />
         </li>
@@ -180,7 +197,7 @@ export function WindowBar({ main }: { main: RefObject<HTMLElement | null> }) {
   if (!model && !waiting) return null;
   const title = model ? model.title : view.title;
   const tabs = model ? tabsOf(view, model, pathname) : view.tabs;
-  const hasControls = model !== null && !drawnBespoke(model) && model.actions.length + model.links.length > 0;
+  const hasControls = model !== null && !drawnBespoke(model) && barActions(model).length + model.links.length > 0;
   const onResult = (message: string | null) => setError(message === null ? null : { pathname, message });
   const tabLinks = (className: string) =>
     tabs.map((tab) => (
@@ -246,6 +263,16 @@ export function WindowBar({ main }: { main: RefObject<HTMLElement | null> }) {
         </div>
         {model && hasControls && <Controls model={model} onResult={onResult} inSheet={false} />}
       </div>
+      {/* Below 600 px: the subtitle under the bar, which the page's view leaves to it,
+          its line held until the model brings it, as the wide row's is, except
+          for a view a bespoke renderer may draw, which places the subtitle itself. */}
+      {model ? (
+        model.subtitle && !drawnBespoke(model) && <p className="gt:px-2 gt:pb-2 gt:break-words gt:text-dense gt:text-muted-foreground gt:medium:hidden">{model.subtitle}</p>
+      ) : (
+        !mayPlaceOwnControls(view.view) && <p aria-hidden="true" data-subtitle-line="" className="gt:invisible gt:px-2 gt:pb-2 gt:text-dense gt:medium:hidden">
+          {"\u00a0"}
+        </p>
+      )}
       {tabs.length > 0 && (
         <nav aria-label="Tabs" className="gt:hidden gt:medium:block">
           <ul className="gt:flex gt:gap-1 gt:overflow-x-auto">{tabLinks(TAB)}</ul>

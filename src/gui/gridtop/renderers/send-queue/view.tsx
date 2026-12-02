@@ -25,7 +25,7 @@
  * measure the budgets again.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LiveState, ModelOf, RowOf, ActionRef, ViewProps } from "@/lib/gui/contract";
+import type { LiveState, ModelOf, RowOf, ActionRef, ViewModel, ViewProps, ViewState } from "@/lib/gui/contract";
 import type { GuiKit, SyncNode } from "@/lib/gui/contract-react";
 import { CONTROL, ControlList, TONE, ValueText } from "../period-review/controls";
 import { copyFigure } from "../period-review/copy";
@@ -159,14 +159,15 @@ function Bill(props: {
 function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
   const live = kit.useLive(model);
   const m = live.model;
-  const page = kit.useView().model;
+  const view = kit.useView();
+  const page = view.model;
   const [said, setSaid] = useState("");
   const announce = useCallback((message: string) => setSaid((last) => (last === message ? `${message}${REPEAT}` : message)), []);
   const { copied, copy } = useCopy(announce);
   const links = readSendQueueExt(m);
   // A refresh that brings links this renderer cannot read: the kit's view
   // draws that model, without polling again, since this one still does.
-  if (!links || m.kind !== "collection") return <kit.KitView model={{ ...m, live: undefined }} />;
+  if (!links || m.kind !== "collection") return <kit.KitView model={{ ...m, live: undefined }} headerInShell={ownPage(view, m)} />;
   const { rows, columns, empty, next } = m.body;
   // On its own page the window bar places the period's controls.
   const own = page?.view === m.view;
@@ -218,7 +219,23 @@ function Queue({ model, kit }: { model: ModelOf<"collection">; kit: GuiKit }) {
   );
 }
 
+/**
+ * Whether `model` is the page's own view, whose title, subtitle and controls
+ * the window bar draws for this view, since it is not in PLACE_PAGE_CONTROLS
+ * (inWindowBar in ../../page-view.tsx, not imported, so this chunk shares no
+ * module with the shell); if it joins that list, revisit.
+ */
+function ownPage(view: Pick<ViewState, "view" | "model">, model: Pick<ViewModel, "view">): boolean {
+  return view.view === model.view || view.model?.view === model.view;
+}
+
+/** The kit's view of a model this renderer cannot read, its header left to the window bar on its own page. */
+function KitFallback({ model, kit }: Props): SyncNode {
+  const view = kit.useView();
+  return <kit.KitView model={model} headerInShell={ownPage(view, model)} />;
+}
+
 export default function SendQueueView({ model, kit }: Props): SyncNode {
-  if (model.kind !== "collection" || !readSendQueueExt(model)) return <kit.KitView model={model} />;
+  if (model.kind !== "collection" || !readSendQueueExt(model)) return <KitFallback model={model} kit={kit} />;
   return <Queue model={model} kit={kit} />;
 }

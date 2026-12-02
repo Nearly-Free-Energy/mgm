@@ -462,9 +462,14 @@ describe("KitView: what every view shares", () => {
     show({ attached: tiles });
     const region = screen.getByRole("region", { name: "At a glance" });
     expect(within(region).getByRole("status", { name: "Loading Current billing periods" })).toBeTruthy();
-    expect(await within(region).findByRole("heading", { level: 2, name: "Current billing periods" })).toBeTruthy();
-    expect(within(region).getByRole("link", { name: "Aisha" }).getAttribute("href")).toBe("/tenants/h1");
-    expect(within(region).getByRole("link", { name: "Open Current billing periods" }).getAttribute("href")).toBe("/billing?org=o1");
+    // The title shows while the tile loads too, above the link that reads "Open".
+    expect(within(region).getByRole("heading", { level: 2, name: "Current billing periods" })).toBeTruthy();
+    expect((await within(region).findByRole("link", { name: "Aisha" })).getAttribute("href")).toBe("/tenants/h1");
+    expect(within(region).getAllByRole("heading", { level: 2, name: "Current billing periods" })).toHaveLength(1);
+    const open = within(region).getByRole("link", { name: "Open Current billing periods" });
+    expect(open.getAttribute("href")).toBe("/billing?org=o1");
+    // Its visible text is "Open" alone: the tile's heading shows the title above (#238).
+    expect([...open.children].filter((el) => !el.classList.contains("sr-only")).map((el) => el.textContent)).toEqual(["Open"]);
     expect(vi.mocked(runtime.fetch).mock.calls.map(([url]) => url)).toEqual([`/api/gui/view?href=${encodeURIComponent("/billing?org=o1")}`]);
     // Only the section is listed as a link; the tile is not repeated there.
     const related = screen.getByRole("navigation", { name: "Related views" });

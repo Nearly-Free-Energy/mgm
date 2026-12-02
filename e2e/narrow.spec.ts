@@ -126,9 +126,18 @@ test("a microgrid's billing periods render at 360 px", async ({ page }) => {
   await checkNarrowPage(page);
   await reportTiming(page, "Billing periods");
 
+  // Below 600 px the page's actions are in Gridtop's window bar, behind its
+  // Actions sheet (src/gui/gridtop/shell/window-bar.tsx), and the view below
+  // it draws none (#238); if the bar ever shows them itself, or the fixtures
+  // stop holding a period (at zero rows the empty state owns the action),
+  // look for the button on the page instead.
+  await page.getByRole("button", { name: "Actions" }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toBeVisible();
   // The create form fits the screen. Escape leaves it unsent.
-  await page.getByRole("button", { name: "New billing period" }).click();
+  await sheet.getByRole("button", { name: "New billing period" }).click();
   const dialog = page.locator('[role="dialog"], [role="alertdialog"]');
+  await expect(dialog).toHaveCount(1);
   await expect(dialog).toBeVisible();
   const box = await dialog.boundingBox();
   expect(box, "the dialog has a box").not.toBeNull();

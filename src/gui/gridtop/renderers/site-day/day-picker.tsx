@@ -45,7 +45,15 @@ function Step({ link, glyph, kit }: { link: LinkRef | undefined; glyph: string; 
   );
 }
 
-export function DayPicker({ ext, links, heading, kit }: { ext: SiteDayExt; links: LinkRef[]; heading: string; kit: GuiKit }) {
+/**
+ * `inBar`: the window bar shows the day in its subtitle from 600 px (the
+ * page's own view), so the heading is for screen readers only there and stays for
+ * assistive tech and on phones, where the compact bar has no subtitle for
+ * this view (../../shell/window-bar.tsx); if the bar's subtitle rule
+ * changes, revisit.
+ */
+export function DayPicker(props: { ext: SiteDayExt; links: LinkRef[]; heading: string; inBar?: boolean; kit: GuiKit }) {
+  const { ext, links, heading, inBar, kit } = props;
   const [error, setError] = useState<string | null>(null);
   // The day shown when another was submitted; busy until the shown day moves on.
   const [leaving, setLeaving] = useState<string | null>(null);
@@ -73,7 +81,7 @@ export function DayPicker({ ext, links, heading, kit }: { ext: SiteDayExt; links
   return (
     <div className="gt:flex gt:flex-col gt:gap-1">
       <div className="gt:flex gt:flex-wrap gt:items-center gt:gap-2">
-        <h2 className="gt:mr-2 gt:text-title gt:font-semibold gt:text-foreground">{heading}</h2>
+        <h2 className={cls("gt:mr-2 gt:text-title gt:font-semibold gt:text-foreground", inBar && "gt:medium:sr-only")}>{heading}</h2>
         <Step link={find("metering.day-previous")} glyph="←" kit={kit} />
         <Step link={find("metering.day-next")} glyph="→" kit={kit} />
         <form onSubmit={onSubmit} className="gt:flex gt:items-center gt:gap-2">

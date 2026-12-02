@@ -146,6 +146,14 @@ read a stored credential, or to send data to another origin.
      when its form needs nothing a view supplies. Registration refuses a
      `targeted: false` action without it and a targeted one with it, so a
      new action is never started by id by default (#299).
+   - #238 declared the optional `headerInShell` on `GuiKit.KitView`'s
+     props, which the kit's view already accepted: a GUI whose shell draws
+     the page view's title, subtitle, actions, links and tabs passes it for
+     that view, so none is drawn twice. It is a prop an interface may pass,
+     not a shape an interface receives, and interfaces are compiled in
+     (decision 2), so `GUI_CONTRACT` stayed 0.2.3. If interfaces come to be
+     loaded apart from the kit they were built against, a prop added to the
+     kit is versioned like any other change.
    - Each view kind records the version it arrived in (`GUI_KINDS_SINCE`),
      so a kind newer than an interface's range can be shown by a generic
      fallback.

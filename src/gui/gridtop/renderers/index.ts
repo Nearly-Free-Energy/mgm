@@ -43,6 +43,15 @@ const PLACE_PAGE_CONTROLS: readonly (keyof typeof GRIDTOP_RENDERERS)[] = [
 ];
 
 /**
+ * Whether the view named `view` may be drawn by a renderer that places its
+ * own controls, before its model (and so its ext's version) is known: the
+ * window bar's first paint holds no subtitle line below 600 px for it.
+ */
+export function mayPlaceOwnControls(view: string | null): boolean {
+  return PLACE_PAGE_CONTROLS.some((id) => id === view);
+}
+
+/**
  * Whether Gridtop draws the page's `model` with a renderer that places its
  * own actions and links, so the window bar leaves them out. The version test
  * copies the host's choice (pickRenderer in
