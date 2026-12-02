@@ -94,6 +94,23 @@ describe("budgets", () => {
     await expect(harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs: 1e12 } }))).resolves.toHaveProperty("status");
   });
 
+  it("does not let a cap above a signed 32-bit timer overflow into an immediate wall-clock stop", async () => {
+    // A timer longer than 2**31-1 ms fires after about a millisecond, which would end the run at once.
+    const warnings: string[] = [];
+    const onWarning = (warning: Error) => warnings.push(warning.name);
+    process.on("warning", onWarning);
+    try {
+      for (const wallClockMs of [2 ** 31, 2 ** 32 - 1, Number.MAX_SAFE_INTEGER]) {
+        const outcome = await harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, wallClockMs } }));
+        expect(stopped(outcome)).not.toBe("budget_wall_clock");
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off("warning", onWarning);
+    }
+    expect(warnings).not.toContain("TimeoutOverflowWarning");
+  });
+
   it("stops at the token cap, and discards a step that overspends it", async () => {
     const outcome = await harness().run({ scope: SCOPE }, options({ budgets: { ...BUDGETS, tokens: 25 } }));
     expect(stopped(outcome)).toBe("budget_tokens");

@@ -44,14 +44,18 @@ const closed = (value: string) => (/^[a-z0-9_.:-]{1,64}$/.test(value) ? value : 
 
 it("runs one synthetic case against the provider", async () => {
   try {
+    // The same refusals as run.sh, here too, so that running vitest on this file directly
+    // meets them: this file is what spends money, run.sh is only one way to reach it.
+    if (process.env.CI) return out("refused: in_ci");
+    const requested = process.env.MGM_LIVE_CASE ?? "";
+    if (!(CASE_KEYS as readonly string[]).includes(requested)) return out("refused: unknown_case");
     const read = readModelCredential();
     if (read.state !== "set") return out(`refused: ${read.state === "unset" ? "no_key" : "bad_key"}`);
+    if (process.env.MGM_LIVE_CONFIRM !== "send-synthetic-case") return out("refused: not_confirmed");
     const name = readModelName();
     if (name.state === "invalid") return out("refused: bad_model");
     const model = name.state === "set" ? name.model : DEFAULT_MODEL;
 
-    const requested = process.env.MGM_LIVE_CASE ?? "";
-    if (!(CASE_KEYS as readonly string[]).includes(requested)) return out("refused: unknown_case");
     const caseKey = requested as CaseKey;
 
     vi.useFakeTimers({ toFake: ["Date"] });

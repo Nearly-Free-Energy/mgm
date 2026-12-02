@@ -120,8 +120,12 @@ function raced<T>(work: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** The longest delay AbortSignal.timeout accepts (an unsigned 32-bit number of milliseconds). */
-const MAX_TIMER_MS = 2 ** 32 - 1;
+/**
+ * The longest delay a timer keeps: above a signed 32-bit number of milliseconds (about 24.8 days)
+ * the timer behind AbortSignal.timeout overflows and fires after about a millisecond. If the
+ * platform changes how it clamps, revisit.
+ */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export function createHarness(deps: HarnessDeps): Harness {
   return { run: (task, options) => runHarness(deps, task, options) };
