@@ -55,7 +55,7 @@ const RUN = (over: Partial<AssistedRun> = {}): AssistedRun => ({
   harness: (() => {
     throw new Error("not used");
   }) as never,
-  identity: { harnessId: "messages-loop", harnessVersion: "1.p1", modelConfigId: "claude-sonnet-5-5:c1" },
+  identity: { harnessId: "messages-loop", harnessVersion: "1.p2", modelConfigId: "claude-sonnet-5-5:c1" },
   budgets: { modelCalls: 1, toolCalls: 1, wallClockMs: 1, tokens: 1, cost: 1 },
   ...over,
 });

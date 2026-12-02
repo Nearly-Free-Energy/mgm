@@ -57,7 +57,7 @@ import {
  * column's shape (a digit and lower-case words). Bump it with any change to
  * the text below.
  */
-export const PROCEDURE_VERSION = "p1";
+export const PROCEDURE_VERSION = "p2";
 
 const list = (values: readonly string[]) => values.map((value) => `\`${value}\``).join(", ");
 
@@ -112,7 +112,7 @@ const LINES: readonly string[] = [
   "",
   "## Citations",
   "",
-  `Every citation is a pointer of the form \`<evidence id>#/items/<token>\` followed by up to four more \`/<token>\` parts. Copy pointers from what the tools gave you: the evidence ids and pointers in \`read_investigation\`'s answer and the citations in \`investigate_stored\`'s answer. Never compose a pointer from parts, and never cite anything that did not come from a tool. A list holds at most ${RESULT_MAX_LIST} citations and the whole document at most ${RESULT_MAX_CITATIONS}. A finding and an \`unavailable\` entry cite at least one item; a hypothesis cites at least one in \`supports\`.`,
+  `Every citation is a pointer of the form \`<evidence id>#/items/<token>\` followed by up to four more \`/<token>\` parts. A citation of \`investigate_stored\`'s answer may be copied whole. To cite what \`read_investigation\` returned, take one record of its answer and write that record's \`evidence\` id, then \`#\`, then the path to an item in that same record's \`snapshot\`: \`/items/\` followed by the item's key and, to point inside it, the keys or zero-based indexes that lead there, each after a \`/\`. Every key in the path is one that record's snapshot holds; never join an id from one record to a path from another. A bare evidence id is never a citation, and never cite anything that did not come from a tool. A list holds at most ${RESULT_MAX_LIST} citations and the whole document at most ${RESULT_MAX_CITATIONS}. A finding and an \`unavailable\` entry cite at least one item; a hypothesis cites at least one in \`supports\`.`,
   "",
   "## The final answer",
   "",

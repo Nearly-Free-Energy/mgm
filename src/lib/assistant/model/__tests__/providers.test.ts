@@ -5,7 +5,7 @@ import { ModelCredential } from "../credential";
 import { ModelProviderError, ModelProviderRegistry, type ModelProviderDef } from "../providers";
 
 const port: ModelPort = { async next() { throw new Error("not called"); } };
-const IDENTITY = { harnessId: "loop", harnessVersion: "1.p1", modelConfigId: "model-1:c1" };
+const IDENTITY = { harnessId: "loop", harnessVersion: "1.p2", modelConfigId: "model-1:c1" };
 const def = (name = "alpha", host: string | null = "example.invalid"): ModelProviderDef => ({
   name,
   host,

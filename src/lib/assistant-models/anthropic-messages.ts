@@ -17,7 +17,7 @@
  *   for one run and holds that conversation for the length of it, in memory,
  *   and nowhere else.
  * - It owns the request (`messages-api.ts`) and the retry: at most three
- *   attempts, only for 429, 5xx and a network error (a refused request, a
+ *   attempts, only for 429, 408, 5xx and a network error (a refused request, a
  *   refused key or a refusal by the model is never repeated), by the
  *   provider's `retry-after` when it gives one and a short backoff when not,
  *   and never past what is left of the run's wall clock: a wait that would
@@ -248,7 +248,7 @@ export function createMessagesPort(deps: MessagesPortDeps): ModelPort {
         report({
           model: options.model,
           outcome: code,
-          attempts: error instanceof ModelCallError ? error.attempts : attempts,
+          attempts: Math.max(attempts, error instanceof ModelCallError ? error.attempts : 0),
           latencyMs: Math.max(0, Math.round(clock() - callStarted)),
           inputTokens: billed ? billed.tokens - (billed.outputTokens ?? 0) : 0,
           outputTokens: billed?.outputTokens ?? 0,

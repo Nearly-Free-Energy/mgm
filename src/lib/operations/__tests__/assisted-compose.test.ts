@@ -37,7 +37,7 @@ const RUN: AssistedRun = {
   provider: { name: "anthropic", host: "api.anthropic.com", model: "claude-sonnet-5-5" },
   destination: "provider",
   harness: harness as never,
-  identity: { harnessId: "messages-loop", harnessVersion: "1.p1", modelConfigId: "claude-sonnet-5-5:c1" },
+  identity: { harnessId: "messages-loop", harnessVersion: "1.p2", modelConfigId: "claude-sonnet-5-5:c1" },
   budgets: { modelCalls: 12, toolCalls: 8, wallClockMs: 120_000, tokens: 500_000, cost: 1 },
 };
 const READS = { read: vi.fn() };

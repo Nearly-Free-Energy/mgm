@@ -60,16 +60,27 @@ export function dataPreamble(tool: string): string {
 }
 
 /**
+ * Characters that can hide or reorder text a model reads and a person does
+ * not see: C1 controls, invisible formatters (soft hyphen, joiners, word
+ * joiner and invisible operators, bidirectional marks and isolates, the
+ * byte-order mark), fillers, variation selectors and the tag characters
+ * (U+E0000 to U+E007F, the usual way to hide text in plain sight), with the
+ * rest of plane 14.
+ */
+const HIDING =
+  /[\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8]|[\u{e0000}-\u{effff}]/gu;
+
+/**
  * JSON text with the characters that can hide or reorder text written as
- * escapes. `JSON.stringify` already escapes the C0 controls, quotes and
- * backslashes and lone surrogates; this covers the rest the bridge covers.
+ * escapes (`HIDING`; one escape per UTF-16 unit, so a tag character becomes
+ * its surrogate pair). `JSON.stringify` already escapes the C0 controls,
+ * quotes, backslashes and lone surrogates.
  */
 export function safeJson(value: unknown): string {
   const text = JSON.stringify(value);
   if (text === undefined) throw new TypeError("a tool's answer is JSON");
-  return text.replace(
-    /[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  return text.replace(HIDING, (c) =>
+    Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""),
   );
 }
 

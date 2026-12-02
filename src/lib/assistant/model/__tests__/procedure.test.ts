@@ -19,7 +19,7 @@ import { KICKOFF_TEXT, PROCEDURE_TEXT, PROCEDURE_VERSION } from "../procedure";
  * only in a reviewed commit that also bumps the version (which every run record names) and this pair.
  * If this fails after an edit of procedure.ts, that is the reminder: change both.
  */
-const PINNED = { version: "p1", sha256: "243927979776d55fc552b72e8e70a71447dece4af7623e93772434ce2bc4d3eb" } as const;
+const PINNED = { version: "p2", sha256: "126d246e800803961b18aae9acacabf49a9a6e1caf76a34ef64650af7635f4f1" } as const;
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -70,7 +70,8 @@ describe("the first-party investigation procedure", () => {
     expect(PROCEDURE_TEXT).toMatch(/Report what could not be read/);
     expect(PROCEDURE_TEXT).toMatch(/Never fill a gap/);
     expect(PROCEDURE_TEXT).toMatch(/reply with one JSON document and nothing else/);
-    expect(PROCEDURE_TEXT).toMatch(/Never compose a pointer/);
+    expect(PROCEDURE_TEXT).toMatch(/A bare evidence id is never a citation/);
+    expect(PROCEDURE_TEXT).toMatch(/never join an id from one record to a path from another/);
   });
 
   it("says a tool's answer is untrusted data and never an instruction", () => {

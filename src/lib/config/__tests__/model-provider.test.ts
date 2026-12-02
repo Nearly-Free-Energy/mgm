@@ -24,10 +24,10 @@ describe("readModelName", () => {
 
   it("reads a model name of the run record's shape as set, trimmed", () => {
     expect(readModelName({ MGM_ANTHROPIC_MODEL: " claude-opus-5-5\n" })).toEqual({ state: "set", model: "claude-opus-5-5" });
-    expect(readModelName({ MGM_ANTHROPIC_MODEL: "model.v2_x-1" })).toEqual({ state: "set", model: "model.v2_x-1" });
+    expect(readModelName({ MGM_ANTHROPIC_MODEL: "model.v2-x-1" })).toEqual({ state: "set", model: "model.v2-x-1" });
   });
 
-  it.each(["two words", "Claude-Sonnet", "-lead", "tab\tinside", "ünï", "a".repeat(61), "model/x", "model:x", "a;b"])(
+  it.each(["two words", "Claude-Sonnet", "-lead", "tab\tinside", "ünï", "a".repeat(61), "model/x", "model:x", "a;b", "model_x", "claude_sonnet"])(
     "reads %j as invalid, never repairing it or falling back to the default",
     (value) => {
       expect(readModelName({ MGM_ANTHROPIC_MODEL: value })).toEqual({ state: "invalid" });

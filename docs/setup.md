@@ -892,7 +892,7 @@ is set and the model name is usable. Its harness is a hand-written tool loop ove
 `fetch` (`src/lib/assistant-models/anthropic-messages.ts`, the one file that
 reads the key and makes the call), with MGM's own procedure
 (`src/lib/assistant/model/procedure.ts`) as its instructions and no vendor tool.
-A call failing is retried at most twice, for 429, 5xx and network errors only,
+A call failing is retried at most twice, for 429, 408, 5xx and network errors only,
 by the vendor's `retry-after` within what is left of the run's 120 seconds; a
 vendor's message or body is never kept in an error, a log line or a record.
 Each model call logs one line of counts (the model, the attempts, the

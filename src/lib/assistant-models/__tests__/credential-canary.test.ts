@@ -130,7 +130,12 @@ describe("a configured provider carries its credential to no output", () => {
     const statuses: [number, string][] = [[429, "error-429.json"], [529, "error-529.json"], [500, "error-500.json"], [401, "error-401.json"], [400, "error-400.json"]];
     const stub = vi.spyOn(globalThis, "fetch");
     for (const [status, file] of statuses) {
-      stub.mockImplementation(async () => failure(status, file, { "x-should-retry": "false" }));
+      // Every body names this run's canary, in place of the fixture's fixed key or after its message, so an error that copied the body would carry it.
+      const parsed = fixture(file) as { error: { message: string } };
+      const message = parsed.error.message.replaceAll("sk-ant-canary-0123456789abcdef", CANARY);
+      parsed.error.message = message.includes(CANARY) ? message : `${message} (key ${CANARY})`;
+      const body = JSON.stringify(parsed);
+      stub.mockImplementation(async () => new Response(body, { status, headers: { "content-type": "application/json", "x-should-retry": "false" } }));
       errors.push(await modelProviders.create("anthropic", { model: "model-1" }).next(first(), new AbortController().signal).catch((error) => error));
     }
     stub.mockImplementation(async () => {

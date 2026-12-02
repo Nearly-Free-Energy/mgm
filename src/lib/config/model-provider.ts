@@ -53,7 +53,14 @@ export const MODEL_NAME_VARIABLE = "MGM_ANTHROPIC_MODEL";
 /** Sonnet 5.5, chosen by tushabe on 1 December 2026 for the first harness and its evaluation. */
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
 
-const USABLE_MODEL = /^[a-z0-9][a-z0-9._-]{0,59}$/;
+/**
+ * The shape a model id may have. It becomes part of the run's model config id
+ * (`<model>:<version>`), so it stays inside the registry's identity shape
+ * (`IDENTITY_TOKEN_RE` in src/lib/assistant/model/providers.ts) and the run
+ * record's CHECK: no `_`, and short enough for the suffix. If either widens or
+ * narrows, revisit, or a set value is accepted here and refused at registration.
+ */
+const USABLE_MODEL = /^[a-z0-9][a-z0-9.-]{0,59}$/;
 
 export type ModelNameState = { state: "default"; model: string } | { state: "set"; model: string } | { state: "invalid" };
 

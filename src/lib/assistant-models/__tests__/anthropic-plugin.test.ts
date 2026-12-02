@@ -123,14 +123,25 @@ describe("the model provider registration", () => {
       expect(chosen?.identity.modelConfigId).toBe(`claude-opus-5-5:${MODEL_CONFIG_VERSION}`);
     });
 
-    it.each(["two words", "Claude-Sonnet-5-5", "model\nname", "m".repeat(61), "-model", "model/x"])(
-      "registers no provider when it is %j, rather than call another model than the one named",
+    it.each(["two words", "Claude-Sonnet-5-5", "model\nname", "m".repeat(61), "-model", "model/x", "model.v2_x-1"])(
+      "registers no provider when it is %j, rather than call another model than the one named, and the runtime still loads",
       async (value) => {
         vi.stubEnv("MGM_ANTHROPIC_API_KEY", KEY);
         vi.stubEnv("MGM_ANTHROPIC_MODEL", value);
-        expect((await getMgmRuntime()).modelProviders.names()).toEqual([]);
+        const runtime = await getMgmRuntime();
+        expect(runtime.modelProviders.names()).toEqual([]);
+        expect(runtime.meteringProviders.names()).toEqual(["openems"]);
+        expect(runtime.fibers.map((fiber) => fiber.name)).toEqual(expect.arrayContaining(["anthropic-model", "payment-providers"]));
       },
     );
+
+    it("registers the longest model name it accepts, whose config id still fits the run record", async () => {
+      vi.stubEnv("MGM_ANTHROPIC_API_KEY", KEY);
+      vi.stubEnv("MGM_ANTHROPIC_MODEL", `m${"0.-".repeat(19)}m9`);
+      const { modelProviders } = await getMgmRuntime();
+      expect(modelProviders.names()).toEqual([ANTHROPIC_PROVIDER_NAME]);
+      expect(modelProviders.chosen()!.identity.modelConfigId).toMatch(/^[a-z0-9][a-z0-9._:/-]{0,63}$/);
+    });
 
     it("is read with the key, when the root loads, and the identity is a run record's tokens", async () => {
       vi.stubEnv("MGM_ANTHROPIC_API_KEY", KEY);

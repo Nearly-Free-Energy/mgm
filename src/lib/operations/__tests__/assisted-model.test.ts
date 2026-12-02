@@ -21,7 +21,7 @@ afterEach(async () => {
   await resetMgmRuntimeForTests();
 });
 
-const IDENTITY = { harnessId: "messages-loop", harnessVersion: "1.p1", modelConfigId: "claude-sonnet-5-5:c1" };
+const IDENTITY = { harnessId: "messages-loop", harnessVersion: "1.p2", modelConfigId: "claude-sonnet-5-5:c1" };
 const port: ModelPort = echoModel({ calls: [], from: "none" });
 const registryWith = (host: string | null = "api.example.invalid") => {
   const registry = new ModelProviderRegistry();
@@ -96,7 +96,7 @@ describe("the run the installation's own registry gives", () => {
     const run = await currentAssistedRun();
     expect(run.provider).toEqual({ name: "anthropic", host: "api.anthropic.com", model: "claude-sonnet-5-5" });
     expect(run.destination).toBe("provider");
-    expect(run.identity).toEqual({ harnessId: "messages-loop", harnessVersion: "1.p1", modelConfigId: "claude-sonnet-5-5:c1" });
+    expect(run.identity).toEqual({ harnessId: "messages-loop", harnessVersion: "1.p2", modelConfigId: "claude-sonnet-5-5:c1" });
   });
 
   it("is the double again when the model name cannot be one, rather than another model than the one named", async () => {

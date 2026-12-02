@@ -261,7 +261,8 @@ export function readReply(model: string, body: unknown): Reply {
   if (!parsed.success) throw new ModelCallError("malformed");
   const reply = parsed.data;
   const usage = usageOf(model, reply.usage);
-  // Billed though not used: the usage goes with the error, so the run's spend and caps count it.
+  // Billed though not used: from here on every failure carries the usage, so the run's spend and caps count it.
+  const malformed = () => new ModelCallError("malformed", 1, usage);
   if (reply.stop_reason === "refusal") throw new ModelCallError("refused", 1, usage);
   if (reply.stop_reason === "max_tokens") throw new ModelCallError("truncated", 1, usage);
 
@@ -270,24 +271,24 @@ export function readReply(model: string, body: unknown): Reply {
   for (const block of reply.content) {
     if (block.type === "tool_use") {
       const { id, name, input } = block as { id?: unknown; name?: unknown; input?: unknown };
-      if (typeof id !== "string" || id === "" || id.length > 256) throw new ModelCallError("malformed");
+      if (typeof id !== "string" || id === "" || id.length > 256) throw malformed();
       calls.push({ id, name: typeof name === "string" ? name : "", input });
     } else if (block.type === "text") {
       const { text } = block as { text?: unknown };
-      if (typeof text !== "string") throw new ModelCallError("malformed");
+      if (typeof text !== "string") throw malformed();
       texts.push(text);
     }
   }
-  if (new Set(calls.map((call) => call.id)).size !== calls.length) throw new ModelCallError("malformed");
+  if (new Set(calls.map((call) => call.id)).size !== calls.length) throw malformed();
 
   if (reply.stop_reason === "tool_use") {
-    if (calls.length === 0) throw new ModelCallError("malformed");
+    if (calls.length === 0) throw malformed();
     return { kind: "tool_calls", calls, content: reply.content, usage, stopReason: "tool_use" };
   }
   if (reply.stop_reason === "end_turn" && calls.length === 0) {
     return { kind: "text", text: texts.join(""), usage, stopReason: "end_turn" };
   }
-  throw new ModelCallError("malformed");
+  throw malformed();
 }
 
 /**

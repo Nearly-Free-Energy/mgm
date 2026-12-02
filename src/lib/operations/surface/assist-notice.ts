@@ -95,30 +95,53 @@ export type AssistStepSubject = {
   readonly operationId: string;
 };
 
+/** The warning that says what MGM keeps of a run. */
+const RECORD_WARNING = "MGM stores only a closed record of the run, never what was sent or answered.";
+
+/** Every line a step shows, as text: its statement, each fact's label and value, and its warnings. */
+type StepLines = {
+  readonly statement: string;
+  readonly facts: readonly (readonly [label: string, value: string])[];
+  readonly warnings: readonly string[];
+};
+
+/** The lines of the step for a destination and model. Both `assistCeremony` and the digest read them. */
+function stepLines(destination: AssistedRunDestination, model: string | null | undefined): StepLines {
+  if (destination === "none") return { statement: NONE_STATEMENT, facts: [], warnings: [] };
+  return {
+    statement: PROVIDER_STATEMENT,
+    facts: [
+      ["Provider", `${ASSIST_PROVIDER_NAME} (${ANTHROPIC_HOST})`],
+      ...(model ? [["Model", model] as const] : []),
+      ["What is sent", ASSIST_SENDS],
+      ["Never sent", ASSIST_NEVER_SENDS],
+      ["The provider also sees", ASSIST_PROVIDER_SEES],
+    ],
+    warnings: [ASSIST_RETENTION, RECORD_WARNING],
+  };
+}
+
 /**
  * The digest of a step: SHA-256 over a fixed list that holds the destination,
- * the provider's name, host and model, each line of what is sent and kept, the
- * organization and the investigation. Whatever changes any of them changes
- * the digest, so a confirmation of the step as it was does not start the run
- * as it now is. It is the same text for the same step on every request and
- * in every process, with no clock or secret in it. Written with a version
- * (`mgm.assist-step.1`): if the list changes, bump it.
+ * the provider's name, host and model, every line the step shows (its
+ * statement, facts and warnings, from the same `stepLines` the step is drawn
+ * from), the organization and the investigation. Whatever changes any of them
+ * changes the digest, so a confirmation of the step as it was does not start
+ * the run as it now is. It is the same text for the same step on every request
+ * and in every process, with no clock or secret in it. Written with a version
+ * (`mgm.assist-step.2`): if the list changes, bump it.
  */
 export function assistStepDigest(subject: AssistStepSubject): string {
   const { run } = subject;
   return createHash("sha256")
     .update(
       JSON.stringify([
-        "mgm.assist-step.1",
+        "mgm.assist-step.2",
         run.destination,
         run.provider?.name ?? null,
         run.provider?.host ?? null,
         run.provider?.model ?? null,
-        ASSIST_PROVIDER_NAME,
-        ASSIST_SENDS,
-        ASSIST_NEVER_SENDS,
-        ASSIST_PROVIDER_SEES,
-        ASSIST_RETENTION,
+        stepLines(run.destination, run.provider?.model ?? null),
         subject.organizationId.toLowerCase(),
         subject.operationId.toLowerCase(),
       ]),
@@ -175,22 +198,13 @@ export function assistCeremony(
   model?: string | null,
   digest?: string
 ): Ceremony {
-  const text = (value: string) => fmt.text(value);
-  if (destination === "none") {
-    return { type: "ceremony", statement: NONE_STATEMENT, facts: [], warnings: [], acknowledgements: [], ...(digest ? { digest } : {}) };
-  }
+  const lines = stepLines(destination, model);
   return {
     type: "ceremony",
     ...(digest ? { digest } : {}),
-    statement: PROVIDER_STATEMENT,
-    facts: [
-      { label: "Provider", value: text(`${ASSIST_PROVIDER_NAME} (${ANTHROPIC_HOST})`) },
-      ...(model ? [{ label: "Model", value: text(model) }] : []),
-      { label: "What is sent", value: text(ASSIST_SENDS) },
-      { label: "Never sent", value: text(ASSIST_NEVER_SENDS) },
-      { label: "The provider also sees", value: text(ASSIST_PROVIDER_SEES) },
-    ],
-    warnings: [ASSIST_RETENTION, "MGM stores only a closed record of the run, never what was sent or answered."],
+    statement: lines.statement,
+    facts: lines.facts.map(([label, value]) => ({ label, value: fmt.text(value) })),
+    warnings: [...lines.warnings],
     acknowledgements: [],
   };
 }

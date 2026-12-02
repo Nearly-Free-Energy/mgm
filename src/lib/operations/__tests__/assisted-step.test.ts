@@ -865,7 +865,7 @@ describe("a run on the model provider's harness", () => {
     expect(calls.at(-1)).toBe("result");
     expect((capability.writeResult as ReturnType<typeof vi.fn>).mock.calls[0][1]).toEqual(resultOf(evidence));
     // The run record names the harness, its version with the procedure's, and the model with its configuration's version.
-    expect(reserved[0][1]).toEqual({ harnessId: "messages-loop", harnessVersion: "1.p1", modelConfigId: "claude-sonnet-5-5:c1" });
+    expect(reserved[0][1]).toEqual({ harnessId: "messages-loop", harnessVersion: "1.p2", modelConfigId: "claude-sonnet-5-5:c1" });
     expect(calls).toContain("get");
     expect(finished).toHaveLength(1);
     expect(finished[0]).toMatchObject({
