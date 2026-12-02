@@ -379,6 +379,20 @@ describe("the run record (ADR-009 decision 6)", () => {
     expect(await runAssistedStep(deps(capability), OP)).toMatchObject({ ok: false, failure: { code: "operation_not_running" }, investigationId: null });
   });
 
+  it("keeps the run's input and output tokens apart when the harness reports its output tokens", async () => {
+    const { capability, finished } = fake();
+    const reporting: Harness = {
+      run: async () => ({
+        status: "stopped",
+        reason: "budget_cost",
+        usage: { modelCalls: 2, toolCalls: 1, tokens: 1_000, cost: 0.25, outputTokens: 300 },
+        trace: [{ kind: "step_start", step: 1 }, { kind: "budget_stop", step: 2, budget: "cost" }],
+      }),
+    };
+    await runAssistedStep(deps(capability, {}, (() => reporting) as never), OP);
+    expect(finished[0]).toMatchObject({ status: "stopped_budget", steps: 2, inputTokens: 700, outputTokens: 300, costMicro: 250_000 });
+  });
+
   it("reserves nothing for a capture that ended the investigation or found the day not over", async () => {
     for (const disposition of ["operation_failed", "waiting"] as const) {
       const { capability, reserved } = fake({

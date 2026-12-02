@@ -145,6 +145,45 @@ describe("budgets", () => {
   });
 });
 
+describe("a model's reported output tokens", () => {
+  const withOutput = (usage: { tokens: number; cost: number; outputTokens?: number }): ModelPort => ({
+    next: async ({ step }) => (step === 1 ? { kind: "tool_calls", calls: [{ tool: "read_fixture" }], usage } : { kind: "proposal", result: PROPOSAL, usage }),
+  });
+  const run = (model: ModelPort) => createHarness({ registry: registry(), reads: reads(), model }).run({ scope: SCOPE }, options());
+
+  it("are added up as a part of the tokens, and left out of the usage when no step reports them", async () => {
+    const outcome = await run(withOutput({ tokens: 100, cost: 0, outputTokens: 30 }));
+    expect(outcome.usage).toEqual({ modelCalls: 2, toolCalls: 1, tokens: 200, cost: 0, outputTokens: 60 });
+    const plain = await run(withOutput({ tokens: 100, cost: 0 }));
+    expect("outputTokens" in plain.usage).toBe(false);
+  });
+
+  it("are an adapter failure when they are not a count, or past the tokens they are part of", async () => {
+    for (const outputTokens of [-1, Number.NaN, 101, "5" as unknown as number]) {
+      expect(stopped(await run(withOutput({ tokens: 100, cost: 0, outputTokens }))), String(outputTokens)).toBe("adapter_failed");
+    }
+  });
+});
+
+describe("the wall clock a model is told it has left", () => {
+  it("is the cap less the time already spent, at each call", async () => {
+    let clock = 1_000;
+    const seen: (number | undefined)[] = [];
+    const model: ModelPort = {
+      next: async ({ step, remainingMs }) => {
+        seen.push(remainingMs);
+        clock += 4_000;
+        return step === 1 ? { kind: "tool_calls", calls: [{ tool: "read_fixture" }], usage: USAGE } : { kind: "proposal", result: PROPOSAL, usage: USAGE };
+      },
+    };
+    await createHarness({ registry: registry(), reads: reads(), model }).run(
+      { scope: SCOPE },
+      options({ budgets: { ...BUDGETS, wallClockMs: 10_000 }, now: () => clock }),
+    );
+    expect(seen).toEqual([10_000, 6_000]);
+  });
+});
+
 describe("abort", () => {
   it("stops before the first step when already aborted", async () => {
     const controller = new AbortController();

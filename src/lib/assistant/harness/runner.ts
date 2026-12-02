@@ -43,6 +43,7 @@ import type {
   ReadRow,
   ReadTarget,
   RunOptions,
+  StepUsage,
   StopReason,
 } from "./ports";
 import { READ_REFUSALS, RUN_SCOPE_FIELDS } from "./ports";
@@ -70,16 +71,21 @@ function hasArguments(args: unknown): boolean {
 const validPointers = (ids: unknown): ids is readonly string[] =>
   Array.isArray(ids) && ids.length <= TRACE_MAX_POINTERS && ids.every((id) => typeof id === "string" && EVIDENCE_POINTER_RE.test(id));
 
-const validUsage = (value: unknown): value is { tokens: number; cost: number } => {
-  const usage = value as { tokens?: unknown; cost?: unknown } | null;
-  return (
-    typeof usage?.tokens === "number" &&
-    typeof usage?.cost === "number" &&
-    Number.isFinite(usage.tokens) &&
-    Number.isFinite(usage.cost) &&
-    usage.tokens >= 0 &&
-    usage.cost >= 0
-  );
+const validUsage = (value: unknown): value is StepUsage => {
+  const usage = value as { tokens?: unknown; cost?: unknown; outputTokens?: unknown } | null;
+  if (
+    typeof usage?.tokens !== "number" ||
+    typeof usage?.cost !== "number" ||
+    !Number.isFinite(usage.tokens) ||
+    !Number.isFinite(usage.cost) ||
+    usage.tokens < 0 ||
+    usage.cost < 0
+  ) {
+    return false;
+  }
+  // Output tokens are a part of the tokens: a count past the whole is a model reporting wrongly.
+  const output = usage.outputTokens;
+  return output === undefined || (typeof output === "number" && Number.isFinite(output) && output >= 0 && output <= usage.tokens);
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -196,7 +202,8 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     let response: ModelStep;
     const modelSignal = callSignal();
     try {
-      response = await raced(() => deps.model.next({ step, tools, observations: [...observations] }, modelSignal), modelSignal);
+      const remainingMs = Math.max(0, budgets.wallClockMs - elapsed());
+      response = await raced(() => deps.model.next({ step, tools, observations: [...observations], remainingMs }, modelSignal), modelSignal);
     } catch {
       return failure(step, modelSignal);
     }
@@ -205,6 +212,7 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     if (!validUsage(response?.usage)) return stop("adapter_failed", { kind: "adapter_failed", step });
     usage.tokens += response.usage.tokens;
     usage.cost += response.usage.cost;
+    if (response.usage.outputTokens !== undefined) usage.outputTokens = (usage.outputTokens ?? 0) + response.usage.outputTokens;
     const overspent = exhaustedBudget(budgets, usage, elapsed(), "after_call");
     if (overspent) return budgetStop(step, overspent);
 
