@@ -2,13 +2,13 @@
 
 /**
  * The day: bars of the use per hour, a picture only, then the hours up to
- * now as a list with the total below them. The bars carry no text, so
+ * now as a list, then the total once, after the list (TotalLine in
+ * ./parts.tsx, placed by ./renderer.tsx; #238). The bars carry no text, so
  * screen readers and the checks read the list. The day has as many hours
  * as the ext gives (23 to 25 where the clocks change), each with the
  * server's label, which names the UTC offset on such a day; nothing here
  * assumes 24.
  */
-import type { Value } from "@/lib/gui/contract";
 import { cls, type DayExt, type DayHour, type Row } from "./ext";
 import { Figure } from "./parts";
 
@@ -71,8 +71,8 @@ export function HourBars({ hours }: { hours: DayHour[] }) {
  * the note on screen says which ("So far", "Not read yet"). Each element sets
  * at most one text colour, so the list sets none that a state also sets.
  */
-export function HourTable(props: { ext: DayExt; rowOf(key: string): Row | undefined; columns: { key: string; label: string }[]; totals: Record<string, Value> | undefined }) {
-  const { ext, rowOf, columns, totals } = props;
+export function HourTable(props: { ext: DayExt; rowOf(key: string): Row | undefined; columns: { key: string; label: string }[] }) {
+  const { ext, rowOf, columns } = props;
   const label = (key: string, fallback: string) => columns.find((c) => c.key === key)?.label ?? fallback;
   const shown = ext.hours.flatMap((hour) => {
     const row = hour.state === "future" ? undefined : rowOf(hour.start);
@@ -121,19 +121,6 @@ export function HourTable(props: { ext: DayExt; rowOf(key: string): Row | undefi
             );
           })}
         </tbody>
-        {totals?.usage && (
-          <tfoot>
-            <tr>
-              <th scope="row" className="gt:px-2 gt:py-1 gt:text-start gt:font-semibold">
-                Total
-              </th>
-              <td className="gt:px-2 gt:py-1 gt:text-end">
-                <Figure value={totals.usage} size="dense" />
-              </td>
-              <td className="gt:px-2 gt:py-1 gt:text-muted-foreground">{totals.note?.text ?? ""}</td>
-            </tr>
-          </tfoot>
-        )}
       </table>
     </div>
   );

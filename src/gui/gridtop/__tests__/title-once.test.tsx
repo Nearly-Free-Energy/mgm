@@ -6,6 +6,7 @@ import { kit } from "@/lib/gui/kit";
 import { GridtopGui } from "..";
 import { inWindowBar } from "../page-view";
 import { barActions } from "../shell/window-bar";
+import { dayModel, monthModel } from "../renderers/tenant-usage/__tests__/usage-fixture";
 import { EAST, EAST_TRAIL, KASANA, ORG, placesFixture } from "./places-fixture";
 
 // #238 sections 1 and 2: Gridtop's window bar draws the page view's title,
@@ -55,7 +56,8 @@ afterEach(() => {
 
 const bar = () => document.querySelector<HTMLElement>("[data-window-bar]")!;
 const page = () => document.querySelector<HTMLElement>("main [data-gui-view]")!;
-const hidden = (el: Element | null): boolean => !!el && (el.classList.contains("sr-only") || hidden(el.parentElement));
+const hidden = (el: Element | null): boolean =>
+  !!el && (el.classList.contains("sr-only") || el.classList.contains("gt:sr-only") || hidden(el.parentElement));
 /** Text nodes outside the window bar that show `text`, leaving out visually hidden ones. */
 function shownInPage(text: string): Element[] {
   return [...page().querySelectorAll("*")].filter((el) => !hidden(el) && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent === text));
@@ -239,4 +241,30 @@ describe("Gridtop: the title shows once on views drawn by a renderer's fallback 
     expect(shownInPage("My home")).toEqual([]);
     expect(bar().textContent).toContain("My home");
   });
+
+  for (const [name, build, pathname] of [
+    ["usage month", () => monthModel(), "/my/usage"],
+    ["usage day", () => dayModel(), "/my/usage/day"],
+  ] as const) {
+    it(`shows a tenant's ${name} period once, in the bar, with one h1`, async () => {
+      const model = build();
+      withModel(model);
+      const unit = { kind: "organization" as const, id: "u1", label: "Unit 7", href: "/my" as const };
+      const at = placesFixture({
+        pathname,
+        nav: [],
+        places: [{ kind: "tenant", id: "u1", label: "Unit 7", href: "/my" }],
+        orgs: [],
+        initial: { view: model.view, title: model.title, trail: [{ label: "Unit 7", href: "/my" }], tabs: [], scope: { organization: unit } },
+      });
+      rendered = await renderShell(GridtopGui, at, <ModelView gui={GridtopGui} model={model} />);
+      await waitFor(() => expect(page()).toBeTruthy());
+      await waitFor(() => expect(page().getAttribute("data-gridtop-renderer")).toMatch(/^tenant-usage-/));
+      expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([model.title]);
+      expect(shownInPage(model.title)).toEqual([]);
+      expect(bar().textContent).toContain(model.title);
+      // The total once, after the figures.
+      expect(shownInPage("Total")).toHaveLength(1);
+    });
+  }
 });
