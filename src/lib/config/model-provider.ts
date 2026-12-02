@@ -22,7 +22,7 @@ import type { RuntimeEnv } from "./public-runtime-config";
  * it there, since a refusal here is silent until the start-up log is read.
  */
 export const MODEL_CREDENTIAL_VARIABLE = "MGM_ANTHROPIC_API_KEY";
-/** The host the key is sent to, named in the start-up log, and in the Settings copy once ADR-009 decision 5's consent is settled. */
+/** The host the key is sent to, named in the start-up log, the assistant plugin's Settings copy and the Ask the assistant step (ADR-009 decision 5). */
 export const ANTHROPIC_HOST = "api.anthropic.com";
 
 const USABLE = /^[\x21-\x7e]{1,512}$/;
@@ -41,8 +41,9 @@ export function readModelCredential(env: RuntimeEnv = process.env): ModelCredent
 
 /**
  * The start-up check (src/instrumentation.ts): logs an unusable value as an
- * error and a usable one as a notice that organizations which turn the
- * assistant on send data to the host, so a configured model is never silent.
+ * error and a usable one as a notice of the host an organization that has the
+ * assistant on can send data to, when a person confirms a run, so a
+ * configured model is never silent.
  * Never throws and never prints the value.
  */
 export function validateModelCredentialAtStartup(env: RuntimeEnv = process.env): void {
@@ -53,7 +54,7 @@ export function validateModelCredentialAtStartup(env: RuntimeEnv = process.env):
     );
   } else if (state === "set") {
     console.info(
-      `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set: organizations that turn the assistant on send investigation data to ${ANTHROPIC_HOST}.`,
+      `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set: an organization that has the assistant on can send an investigation's data to ${ANTHROPIC_HOST}, when a person confirms a run.`,
     );
   }
 }
