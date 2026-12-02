@@ -134,5 +134,8 @@ export const resultSource = (
   if (run.status === "completed") return "assistant";
   if (run.status === "running" || run.status === "expired") return "unknown";
   if (run.status === "error" && (run.stop === null || run.stop === "proposal_not_stored")) return "unknown";
-  return "investigator";
+  // Only the statuses this version knows to end without a stored proposal are the investigator's; a status it
+  // does not know (a newer migration's) cannot vouch for the source.
+  if (run.status === "stopped_budget" || run.status === "stopped_cancel" || run.status === "error") return "investigator";
+  return "unknown";
 };

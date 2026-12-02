@@ -152,6 +152,10 @@ describe("resultSource", () => {
     expect(resultSource({ status: "error", stop: "proposal_not_stored" })).toBe("unknown");
   });
 
+  it("is unknown for a status this version does not know, since it cannot vouch for the source", () => {
+    expect(resultSource({ status: "paused" as never, stop: null })).toBe("unknown");
+  });
+
   it("is the investigator's with no run, and for a run that ended before it made a proposal", () => {
     for (const stop of ["adapter_failed", "aborted", "read_refused", "tool_refused", "gate_denied", "proposal_invalid", "budget_cost"] as const) {
       expect(resultSource({ status: "error", stop }), stop).toBe("investigator");
