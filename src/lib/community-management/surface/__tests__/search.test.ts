@@ -34,13 +34,13 @@ describe("community management's search contribution", () => {
 });
 
 describe("findCommunities", () => {
-  it("reads the organization's communities by escaped name, and leads to each one's page", async () => {
+  it("reads the organization's communities by name, with the query escaped, and leads to each one's page", async () => {
     const { client, calls } = tableClient({ communities: { data: [{ id: COMMUNITY, name: "North 50%" }] } });
     const hits = await findCommunities(searchRequest(client, ORG), "50%");
     expect(calls).toEqual([
       {
         table: "communities",
-        ops: [["select", ["id, name"]], ["eq", ["org_id", ORG]], ["ilike", ["name", "%50\\%%"]], ...ordered("name")],
+        ops: [["select", ["id, name"]], ["eq", ["org_id", ORG]], ["regexIMatch", ["name", "50%"]], ...ordered("name")],
       },
     ]);
     expect(hits).toEqual([{ kind: "community", id: COMMUNITY, label: "North 50%", href: `/communities/${COMMUNITY}` }]);
@@ -56,7 +56,7 @@ describe("findCommunities", () => {
 });
 
 describe("findMicrogrids", () => {
-  it("reads only id and name of the organization's microgrids, labels each with its community, and leads where a microgrid link lands", async () => {
+  it("reads only id and name of the organization's microgrids, labels each with its community, and leads to a page of this plugin's", async () => {
     const { client, calls } = tableClient({
       microgrids: { data: [{ id: MG, name: "Site_1", communities: { name: "North", org_id: ORG } }] },
     });
@@ -67,28 +67,19 @@ describe("findMicrogrids", () => {
         ops: [
           ["select", ["id, name, communities!inner(name, org_id)"]],
           ["eq", ["communities.org_id", ORG]],
-          ["ilike", ["name", "%site\\_%"]],
+          ["regexIMatch", ["name", "site_"]],
           ...ordered("name"),
         ],
       },
     ]);
-    expect(hits).toEqual([{ kind: "microgrid", id: MG, label: "Site_1 · North", href: `/microgrids/${MG}/operations` }]);
-    expect(pageOf(hits[0].href)).toMatchObject({ released: true, kinds: { microgrid: MG } });
+    expect(hits).toEqual([{ kind: "microgrid", id: MG, label: "Site_1 · North", href: `/microgrids/${MG}/setup/tenants` }]);
+    expect(pageOf(hits[0].href)).toEqual({ released: true, owner: "community-management", kinds: { microgrid: MG } });
   });
 
-  it("checks a query with a * again, since the database matched it as any one character", async () => {
-    const other = "e7150000-0000-4000-8000-0000000000a2";
-    const { client, calls } = tableClient({
-      microgrids: {
-        data: [
-          { id: MG, name: "A*B", communities: { name: "North", org_id: ORG } },
-          { id: other, name: "AxB", communities: { name: "North", org_id: ORG } },
-        ],
-      },
-    });
-    const hits = await findMicrogrids(searchRequest(client, ORG), "a*b");
-    expect(calls[0].ops[2]).toEqual(["ilike", ["name", "%a_b%"]]);
-    expect(hits.map((h) => h.id)).toEqual([MG]);
+  it("sends a * escaped, so the database matches it as itself", async () => {
+    const { client, calls } = tableClient({ microgrids: { data: [] } });
+    await findMicrogrids(searchRequest(client, ORG), "a*b");
+    expect(calls[0].ops[2]).toEqual(["regexIMatch", ["name", "a\\*b"]]);
   });
 });
 
@@ -104,7 +95,7 @@ describe("findTenants", () => {
         ops: [
           ["select", ["id, display_name, microgrid_id, microgrids!inner(name, communities!inner(org_id))"]],
           ["eq", ["microgrids.communities.org_id", ORG]],
-          ["ilike", ["display_name", "%ART%"]],
+          ["regexIMatch", ["display_name", "ART"]],
           ...ordered("display_name"),
         ],
       },

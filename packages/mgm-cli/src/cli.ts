@@ -38,7 +38,7 @@ Commands:
   view <link>      Show a view, such as / or a link another command printed
   actions          List the actions in an organization, or on records, and whether each is available
   signals          Show what needs attention in an organization, and which sources did not answer
-  search <query>   Search: @<text> for places and people, "#<text>" for records
+  search <query>   Search: @<text> for places, "#<text>" for records
   open <link>      Print a link's full address and open it in your browser
   do <action>      Run an action as you, with its confirmation step on this terminal:
                    by id, or --from the view that offers it (mgm view lists them)

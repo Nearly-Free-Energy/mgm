@@ -11,13 +11,16 @@ import "server-only";
  * not found; if organizations come to hold more, match the microgrid's name
  * in the database instead.
  *
- * The read goes through the person's own client (row-level security:
- * billing_periods is FOR ALL on user_can_access_microgrid) and is filtered
+ * The read goes through the person's own client, so row-level security
+ * limits it to the periods of microgrids the person can access (the
+ * billing_periods policy, through user_can_access_microgrid; if that policy
+ * stops limiting it, this read must check access itself), and is filtered
  * to the request's organization explicitly, since a super admin's row-level
  * security shows every organization. The embedded microgrid is read for its
  * name only (in MICROGRID_PUBLIC_COLUMNS, src/lib/types/microgrid-columns.ts;
  * if it leaves that projection, revisit). A read that fails throws a fixed
- * message, so the host leaves this search out.
+ * message, which names no record, so it is safe for the host to log; if the
+ * host ever passes a search's error to the person, revisit what it says.
  */
 import type { EntityHit } from "@/lib/gui/contract";
 import type { SurfaceRequest } from "@/lib/gui/surface";
@@ -25,7 +28,13 @@ import { SEARCH_LIMIT, labelOf, nameContains, one, rowsOf, text } from "@/lib/se
 import { periodName } from "../close";
 import { periodLabel } from "./period-label";
 
-/** How many of the organization's newest periods are matched: under PostgREST's max_rows (1000), so one read holds them. */
+/**
+ * How many of the organization's newest periods are matched. One read holds
+ * them only while PostgREST's max_rows is at least this: 1000 in
+ * supabase/config.toml [api] locally, and the hosted project's own API
+ * setting. If either is set below SCAN_PERIODS, lower SCAN_PERIODS with it,
+ * or the oldest periods drop out of search silently.
+ */
 export const SCAN_PERIODS = 500;
 
 export async function findBillingPeriods(req: SurfaceRequest, q: string): Promise<EntityHit[]> {

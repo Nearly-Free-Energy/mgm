@@ -6,9 +6,10 @@
  *   - an organization's manager finds its records and none of another
  *     organization's, even when asking for that organization by id;
  *   - a super admin, whose row-level security shows every organization,
- *     finds only the organization they act in;
- *   - LIKE's wildcards in a query match only themselves, and `*`, which
- *     PostgREST reads as `%`, too;
+ *     finds only the organization they act in, through each search's own
+ *     organization filter;
+ *   - LIKE's wildcards and regular-expression metacharacters in a query
+ *     match only themselves;
  *   - every hit leads to a released page;
  *   - while billing is off its search is skipped;
  *   - a person whose rows are all tenant rows is refused.
@@ -49,6 +50,8 @@ const PLAIN_SITE = "e8150000-0000-4000-8002-000000000002";
 const OTHER_SITE = "e8150000-0000-4000-8002-000000000003";
 const EDGE = "e8150000-0000-4000-8003-000000000001";
 const DEVICE = "e8150000-0000-4000-8004-000000000001";
+const OTHER_EDGE = "e8150000-0000-4000-8003-000000000002";
+const OTHER_DEVICE = "e8150000-0000-4000-8004-000000000002";
 const UNDERSCORE_TENANT = "e8150000-0000-4000-8005-000000000001";
 const PLAIN_TENANT = "e8150000-0000-4000-8005-000000000002";
 const STAR_TENANT = "e8150000-0000-4000-8005-000000000003";
@@ -115,8 +118,20 @@ beforeAll(async () => {
         { id: OTHER_SITE, community_id: OTHER_COMMUNITY, name: "Searchable 50% Other", currency: "UGX" },
       ],
     ],
-    ["edges", { id: EDGE, microgrid_id: PERCENT_SITE, name: "Searchable pi2", openems_edge_id: "gui-search-edge" }],
-    ["devices", { id: DEVICE, edge_id: EDGE, name: "Searchable meter11", device_type: "consumption_meter", openems_component_id: "meter11" }],
+    [
+      "edges",
+      [
+        { id: EDGE, microgrid_id: PERCENT_SITE, name: "Searchable pi2", openems_edge_id: "gui-search-edge" },
+        { id: OTHER_EDGE, microgrid_id: OTHER_SITE, name: "Searchable pi2 elsewhere", openems_edge_id: "gui-search-edge-other" },
+      ],
+    ],
+    [
+      "devices",
+      [
+        { id: DEVICE, edge_id: EDGE, name: "Searchable meter11", device_type: "consumption_meter", openems_component_id: "meter11" },
+        { id: OTHER_DEVICE, edge_id: OTHER_EDGE, name: "Searchable meter11 elsewhere", device_type: "consumption_meter", openems_component_id: "meter12" },
+      ],
+    ],
     [
       "tenants",
       [
@@ -160,7 +175,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/search against the database", () => 
       kind: "microgrid",
       id: PERCENT_SITE,
       label: "Searchable 50% Site · Searchable North",
-      href: `/microgrids/${PERCENT_SITE}/operations`,
+      href: `/microgrids/${PERCENT_SITE}/setup/tenants`,
     });
     for (const hit of hits) expect(isReleasedRoute(hit.href), hit.href).toBe(true);
   });
@@ -177,11 +192,14 @@ describe.skipIf(shouldSkip())("GET /api/gui/search against the database", () => 
     ]);
   });
 
-  it("matches LIKE's wildcards and PostgREST's * only as themselves", async () => {
+  it("matches LIKE's wildcards and regular-expression metacharacters only as themselves", async () => {
     expect(ids((await search(manager, "@", "50%")).hits)).toEqual([PERCENT_SITE]);
     expect(ids((await search(manager, "#", "unit_1")).hits)).toEqual([UNDERSCORE_TENANT]);
     expect(ids((await search(manager, "#", "a*b")).hits)).toEqual([STAR_TENANT]);
     expect((await search(manager, "#", "%%")).hits).toEqual([]);
+    expect((await search(manager, "#", "**")).hits).toEqual([]);
+    expect((await search(manager, "#", ".*")).hits).toEqual([]);
+    expect((await search(manager, "@", "(.+)")).hits).toEqual([]);
   });
 
   it("gives another organization's manager none of these, even asking for this organization", async () => {
@@ -190,9 +208,16 @@ describe.skipIf(shouldSkip())("GET /api/gui/search against the database", () => 
     expect(ids((await search(other, "#", "october", ORG)).hits)).toEqual([OTHER_PERIOD]);
   });
 
-  it("gives a super admin only the organization they act in", async () => {
+  // Row-level security shows a super admin every organization, so these show each search's own organization filter.
+  it("gives a super admin only the organization they act in, from every search", async () => {
     expect(ids((await search(admin, "@", "searchable", ORG)).hits)).toEqual([COMMUNITY, PERCENT_SITE, PLAIN_SITE].sort());
-    expect(ids((await search(admin, "#", "unit_1", OTHER_ORG)).hits)).toEqual([OTHER_TENANT]);
+    expect(ids((await search(admin, "@", "searchable", OTHER_ORG)).hits)).toEqual([OTHER_COMMUNITY, OTHER_SITE].sort());
+    expect(ids((await search(admin, "#", "searchable", ORG)).hits)).toEqual(
+      [UNDERSCORE_TENANT, PLAIN_TENANT, STAR_TENANT, EDGE, DEVICE, PERIOD].sort(),
+    );
+    expect(ids((await search(admin, "#", "searchable", OTHER_ORG)).hits)).toEqual([OTHER_TENANT, OTHER_EDGE, OTHER_DEVICE, OTHER_PERIOD].sort());
+    expect(ids((await search(admin, "#", "october", ORG)).hits)).toEqual([PERIOD]);
+    expect(ids((await search(admin, "#", "meter11", OTHER_ORG)).hits)).toEqual([OTHER_DEVICE]);
   });
 
   it("skips billing's search while billing is off", async () => {

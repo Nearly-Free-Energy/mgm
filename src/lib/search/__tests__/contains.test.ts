@@ -4,38 +4,49 @@
  * match only themselves.
  */
 import { describe, expect, it } from "vitest";
-import { containsPattern, labelOf, nameContains, recheck, rowsOf } from "../contains";
+import { containsRegex, labelOf, nameContains, rowsOf } from "../contains";
 
-describe("containsPattern", () => {
-  it("wraps the query in % and escapes LIKE's wildcards and the escape character", () => {
-    expect(containsPattern("North")).toBe("%North%");
-    expect(containsPattern("50%")).toBe("%50\\%%");
-    expect(containsPattern("unit_1")).toBe("%unit\\_1%");
-    expect(containsPattern("a\\b")).toBe("%a\\\\b%");
-    expect(containsPattern("%_\\")).toBe("%\\%\\_\\\\%");
+describe("containsRegex", () => {
+  it("leaves a query without metacharacters as it is, LIKE's wildcards included", () => {
+    expect(containsRegex("North")).toBe("North");
+    expect(containsRegex("50%")).toBe("50%");
+    expect(containsRegex("unit_1")).toBe("unit_1");
   });
 
-  it("sends a * as one any-character, since PostgREST reads * as %", () => {
-    expect(containsPattern("a*b")).toBe("%a_b%");
-    expect(containsPattern("**")).toBe("%__%");
+  it("escapes every metacharacter of Postgres's regular expressions, * among them", () => {
+    expect(containsRegex("a*b")).toBe("a\\*b");
+    expect(containsRegex("a\\b")).toBe("a\\\\b");
+    expect(containsRegex("^$.|?*+()[]{}")).toBe("\\^\\$\\.\\|\\?\\*\\+\\(\\)\\[\\]\\{\\}");
+    // The director that would make the rest a literal or change the flavour, and an embedded option, cannot form.
+    expect(containsRegex("***:x")).toBe("\\*\\*\\*:x");
+    expect(containsRegex("(?x)a")).toBe("\\(\\?x\\)a");
   });
 
-  it("passes PostgREST's filter syntax through as plain text, for the single ilike value it is", () => {
-    expect(containsPattern("x,name.eq.y)")).toBe("%x,name.eq.y)%");
+  it("adds no backslash before a letter or digit, where it would start an escape", () => {
+    expect(containsRegex("d1 w")).toBe("d1 w");
+  });
+
+  it("matches as a literal contains under JavaScript's regular expressions too", () => {
+    for (const q of ["a*b", "^x$", "(.+)", "[ab]", "{2}", "a|b", "\\d"]) {
+      expect(new RegExp(containsRegex(q), "i").test(`Site ${q} north`), q).toBe(true);
+      expect(new RegExp(containsRegex(q), "i").test("Site axb ab d"), q).toBe(false);
+    }
+  });
+
+  it("passes PostgREST's filter syntax through as plain text, for the single filter value it is", () => {
+    expect(containsRegex("x,name.eq.y)")).toBe("x,name\\.eq\\.y\\)");
   });
 });
 
-describe("recheck", () => {
-  const rows = [{ name: "Site a*b" }, { name: "Site axb" }, { name: "A*B north" }];
-  it("keeps only the names that contain a query with a *, case-insensitively", () => {
-    expect(recheck(rows, "a*b", (r) => r.name)).toEqual([{ name: "Site a*b" }, { name: "A*B north" }]);
-  });
-  it("keeps every row the database matched for a query without one", () => {
-    expect(recheck(rows, "site", (r) => r.name)).toBe(rows);
-  });
+describe("nameContains", () => {
   it("matches case-insensitively", () => {
     expect(nameContains("North Site", "nORTH s")).toBe(true);
     expect(nameContains("North Site", "south")).toBe(false);
+  });
+  it("reads an en or em dash as a hyphen and a run of spaces as one", () => {
+    expect(nameContains("1 Oct 2026 \u2013 31 Oct 2026", "1 oct 2026 - 31 oct")).toBe(true);
+    expect(nameContains("1 Oct 2026 \u2014 31 Oct 2026", "2026  -  31")).toBe(true);
+    expect(nameContains("1 Oct 2026 - 31 Oct 2026", "2026 \u2013 31")).toBe(true);
   });
 });
 

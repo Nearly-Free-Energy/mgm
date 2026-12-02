@@ -63,6 +63,9 @@ describe("findBillingPeriods", () => {
     ]);
     // The dates as the host labels them (period-label.ts), in the person's locale.
     expect((await findBillingPeriods(req, req.fmt.date("2026-10-15").text)).map((h) => h.id)).toEqual([period(2)]);
+    // Typed with a hyphen where the label shows an en dash.
+    const typed = `${req.fmt.date("2026-10-01").text} - ${req.fmt.date("2026-10-15").text}`;
+    expect((await findBillingPeriods(req, typed)).map((h) => h.id)).toEqual([period(2)]);
     expect(await findBillingPeriods(req, "%")).toEqual([]);
   });
 

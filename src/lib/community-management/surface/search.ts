@@ -8,12 +8,12 @@ import "server-only";
  * filtered to the request's organization explicitly, since a super admin's
  * row-level security shows every organization. The match and its escaping
  * are ../../search/contains.ts. A read that fails throws a fixed message,
- * so the host leaves this search out and logs only its plugin.
+ * which names no record, so it is safe for the host to log; if the host
+ * ever passes a search's error to the person, revisit what it says.
  */
 import type { EntityHit } from "@/lib/gui/contract";
 import type { SurfaceRequest } from "@/lib/gui/surface";
-import { microgridHref } from "@/lib/microgrid-links";
-import { SEARCH_LIMIT, containsPattern, labelOf, one, recheck, rowsOf, text } from "@/lib/search/contains";
+import { SEARCH_LIMIT, containsRegex, labelOf, one, rowsOf, text } from "@/lib/search/contains";
 
 /** The organization's communities whose name contains `q`, each leading to its page. */
 export async function findCommunities(req: SurfaceRequest, q: string): Promise<EntityHit[]> {
@@ -21,11 +21,11 @@ export async function findCommunities(req: SurfaceRequest, q: string): Promise<E
     .from("communities")
     .select("id, name")
     .eq("org_id", req.organizationId)
-    .ilike("name", containsPattern(q))
+    .regexIMatch("name", containsRegex(q))
     .order("name", { ascending: true })
     .order("id", { ascending: true })
     .limit(SEARCH_LIMIT);
-  return recheck(rowsOf(read, "communities"), q, (r) => text(r.name) ?? "").flatMap((r) => {
+  return rowsOf(read, "communities").flatMap((r) => {
     const [id, name] = [text(r.id), text(r.name)];
     return id && name ? [{ kind: "community" as const, id, label: name, href: `/communities/${id}` as const }] : [];
   });
@@ -33,7 +33,12 @@ export async function findCommunities(req: SurfaceRequest, q: string): Promise<E
 
 /**
  * The organization's microgrids whose name contains `q`, labelled with their
- * community, each leading where a link to a microgrid lands (microgridHref).
+ * community, each leading to its Tenants setup tab. Not to where other links
+ * to a microgrid land (microgridHref, its Operations day): that page is
+ * metering's (src/lib/plugins/bundled.ts), and the host checks only this
+ * plugin's gate before this search runs, so with metering off the hit would
+ * lead to a page that is not served. If the host comes to check the gate of
+ * the page a hit leads to, link to microgridHref instead.
  * The select names only `id` and `name`, both in MICROGRID_PUBLIC_COLUMNS
  * (src/lib/types/microgrid-columns.ts); if either leaves it, revisit.
  */
@@ -42,14 +47,14 @@ export async function findMicrogrids(req: SurfaceRequest, q: string): Promise<En
     .from("microgrids")
     .select("id, name, communities!inner(name, org_id)")
     .eq("communities.org_id", req.organizationId)
-    .ilike("name", containsPattern(q))
+    .regexIMatch("name", containsRegex(q))
     .order("name", { ascending: true })
     .order("id", { ascending: true })
     .limit(SEARCH_LIMIT);
-  return recheck(rowsOf(read, "microgrids"), q, (r) => text(r.name) ?? "").flatMap((r) => {
+  return rowsOf(read, "microgrids").flatMap((r) => {
     const [id, name] = [text(r.id), text(r.name)];
     if (!id || !name) return [];
-    return [{ kind: "microgrid" as const, id, label: labelOf(name, text(one(r.communities)?.name)), href: microgridHref(id) as `/${string}` }];
+    return [{ kind: "microgrid" as const, id, label: labelOf(name, text(one(r.communities)?.name)), href: `/microgrids/${id}/setup/tenants` as const }];
   });
 }
 
@@ -64,11 +69,11 @@ export async function findTenants(req: SurfaceRequest, q: string): Promise<Entit
     .from("tenants")
     .select("id, display_name, microgrid_id, microgrids!inner(name, communities!inner(org_id))")
     .eq("microgrids.communities.org_id", req.organizationId)
-    .ilike("display_name", containsPattern(q))
+    .regexIMatch("display_name", containsRegex(q))
     .order("display_name", { ascending: true })
     .order("id", { ascending: true })
     .limit(SEARCH_LIMIT);
-  return recheck(rowsOf(read, "tenants"), q, (r) => text(r.display_name) ?? "").flatMap((r) => {
+  return rowsOf(read, "tenants").flatMap((r) => {
     const [id, name, microgridId] = [text(r.id), text(r.display_name), text(r.microgrid_id)];
     if (!id || !name || !microgridId) return [];
     const href = `/microgrids/${microgridId}/setup/tenants/${id}` as const;

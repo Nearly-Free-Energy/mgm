@@ -33,7 +33,7 @@ describe("metering's search contribution", () => {
 });
 
 describe("findEdges", () => {
-  it("reads the organization's edges by escaped name, labels each with its microgrid, and leads to its page", async () => {
+  it("reads the organization's edges by name, with the query escaped, labels each with its microgrid, and leads to its page", async () => {
     const { client, calls } = tableClient({
       edges: { data: [{ id: EDGE, name: "pi\\2", microgrid_id: MG, microgrids: { name: "Site 1", communities: { org_id: ORG } } }] },
     });
@@ -44,7 +44,7 @@ describe("findEdges", () => {
         ops: [
           ["select", ["id, name, microgrid_id, microgrids!inner(name, communities!inner(org_id))"]],
           ["eq", ["microgrids.communities.org_id", ORG]],
-          ["ilike", ["name", "%pi\\\\%"]],
+          ["regexIMatch", ["name", "pi\\\\"]],
           ...ordered,
         ],
       },
@@ -60,7 +60,7 @@ describe("findEdges", () => {
 });
 
 describe("findDevices", () => {
-  it("reads the organization's devices by escaped name, labels each with its edge, and leads to the edge's page", async () => {
+  it("reads the organization's devices by name, with the query escaped, labels each with its edge, and leads to the edge's page", async () => {
     const { client, calls } = tableClient({
       devices: {
         data: [{ id: DEVICE, name: "meter_11", edges: { id: EDGE, name: "pi2", microgrid_id: MG, microgrids: { communities: { org_id: ORG } } } }],
@@ -73,7 +73,7 @@ describe("findDevices", () => {
         ops: [
           ["select", ["id, name, edges!inner(id, name, microgrid_id, microgrids!inner(communities!inner(org_id)))"]],
           ["eq", ["edges.microgrids.communities.org_id", ORG]],
-          ["ilike", ["name", "%meter\\_%"]],
+          ["regexIMatch", ["name", "meter_"]],
           ...ordered,
         ],
       },
