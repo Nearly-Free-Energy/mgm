@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CASES } from "@/lib/metering/__tests__/investigation-cases.pins";
-import { CASE_KEYS, parseCaseExpectations, parseWorkedExamples } from "../expectations";
+import { CASE_KEYS, parseCaseDays, parseCaseExpectations, parseWorkedExamples } from "../expectations";
 
 const doc = readFileSync(path.resolve(__dirname, "../../../../../docs/investigation-cases.md"), "utf8");
 
@@ -11,6 +11,14 @@ describe("the case list", () => {
   it("is the document's 24 cases and the fixture's pins, in order", () => {
     expect([...CASE_KEYS]).toEqual(CASES.map((c) => c.id));
     expect(Object.keys(parseCaseExpectations(doc)).sort()).toEqual([...CASE_KEYS]);
+  });
+
+  it("names each case's microgrid and date as the fixture's pins do", () => {
+    expect(parseCaseDays(doc)).toEqual(Object.fromEntries(CASES.map((c) => [c.id, { microgrid: c.microgrid, date: c.date }])));
+  });
+
+  it("refuses a case row whose microgrid and date cell has another shape", () => {
+    expect(() => parseCaseDays("| C01 Clear | 01 on 2026-09-04 | x | y | `answered` |")).toThrow("are not");
   });
 });
 

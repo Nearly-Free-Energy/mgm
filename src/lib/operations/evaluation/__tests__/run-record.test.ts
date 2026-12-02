@@ -99,6 +99,10 @@ describe("the run record", () => {
     expect(refused({ ...deterministic, latencyMs: 3 })).toBe(false);
     expect(refused({ ...base, model: null, configVersion: null })).toBe(true);
     expect(refused({ ...base, costMicroUsd: null })).toBe(true);
+    // A stopped run whose record was never finished has unknown figures, but its latency is the runner's own.
+    expect(refused({ ...noResult, toolCalls: null, costMicroUsd: null, tokensIn: null, tokensOut: null })).toBe(false);
+    expect(refused({ ...noResult, latencyMs: null })).toBe(true);
+    expect(refused({ ...noResult, model: null, configVersion: null })).toBe(true);
     expect(refused({ ...base, minutes: 3 })).toBe(true);
     expect(refused({ ...base, configVersion: null })).toBe(true);
   });
