@@ -20,6 +20,7 @@ import { createHarness } from "@/lib/assistant/harness/runner";
 import { openApiDocument, renderOpenApi } from "@/lib/gui/host/server/openapi";
 import { MGM_BUNDLED_PLUGINS } from "@/lib/plugins/bundled";
 import { validateModelCredentialAtStartup } from "@/lib/config/model-provider";
+import { ASSISTED_RUN_DESTINATION } from "@/lib/operations/surface/assist-notice";
 import { getMgmRuntime, resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import {
   BUDGETS,
@@ -151,7 +152,8 @@ describe("a configured provider carries its credential to no output", () => {
     );
     vi.stubEnv("MGM_ANTHROPIC_API_KEY", CANARY);
     await getMgmRuntime();
-    validateModelCredentialAtStartup();
+    validateModelCredentialAtStartup(ASSISTED_RUN_DESTINATION);
+    validateModelCredentialAtStartup("provider");
     const logged = spies.flatMap((spy) => spy.mock.calls).map((call) => call.map(String).join(" ")).join("\n");
     expect(logged).toContain("MGM_ANTHROPIC_API_KEY");
     assertNoCanary(logged, "console");
@@ -161,7 +163,7 @@ describe("a configured provider carries its credential to no output", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const bad = `${CANARY} with a space`;
     vi.stubEnv("MGM_ANTHROPIC_API_KEY", bad);
-    validateModelCredentialAtStartup();
+    validateModelCredentialAtStartup(ASSISTED_RUN_DESTINATION);
     expect(error).toHaveBeenCalledTimes(1);
     assertNoCanary(error.mock.calls.map((call) => call.map(String).join(" ")).join("\n"), "console");
     const runtime = await getMgmRuntime();

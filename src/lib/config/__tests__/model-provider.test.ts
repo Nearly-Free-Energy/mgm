@@ -54,15 +54,15 @@ describe("readModelCredential", () => {
 describe("validateModelCredentialAtStartup", () => {
   it("says nothing when no key is set", () => {
     const spies = (["error", "warn", "info", "log"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
-    validateModelCredentialAtStartup({});
-    validateModelCredentialAtStartup({ MGM_ANTHROPIC_API_KEY: "" });
+    validateModelCredentialAtStartup("none", {});
+    validateModelCredentialAtStartup("none", { MGM_ANTHROPIC_API_KEY: "" });
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 
   it("names the variable and the host for a usable key, never the key, and does not throw", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(() => validateModelCredentialAtStartup({ MGM_ANTHROPIC_API_KEY: KEY })).not.toThrow();
+    expect(() => validateModelCredentialAtStartup("none", { MGM_ANTHROPIC_API_KEY: KEY })).not.toThrow();
     expect(info).toHaveBeenCalledTimes(1);
     const logged = String(info.mock.calls[0][0]);
     expect(logged).toContain(MODEL_CREDENTIAL_VARIABLE);
@@ -71,11 +71,25 @@ describe("validateModelCredentialAtStartup", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  it("says no call is made yet while the destination is none, and what can be sent once it is the provider", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    validateModelCredentialAtStartup("none", { MGM_ANTHROPIC_API_KEY: KEY });
+    const none = String(info.mock.calls[0][0]);
+    expect(none).toContain("No call is made yet");
+    expect(none).toContain("nothing is sent");
+    expect(none).not.toContain("can send an investigation's data");
+    validateModelCredentialAtStartup("provider", { MGM_ANTHROPIC_API_KEY: KEY });
+    const provider = String(info.mock.calls[1][0]);
+    expect(provider).toContain(`can send an investigation's data to ${ANTHROPIC_HOST}, when a person confirms a run`);
+    expect(provider).not.toContain("No call is made yet");
+    expect(`${none}${provider}`).not.toContain(KEY);
+  });
+
   it("logs an unusable value as an error naming the variable, never the value, and does not throw", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const bad = `${KEY} with spaces`;
-    expect(() => validateModelCredentialAtStartup({ MGM_ANTHROPIC_API_KEY: bad })).not.toThrow();
+    expect(() => validateModelCredentialAtStartup("none", { MGM_ANTHROPIC_API_KEY: bad })).not.toThrow();
     expect(error).toHaveBeenCalledTimes(1);
     const logged = String(error.mock.calls[0][0]);
     expect(logged).toBe("[mgm] MGM_ANTHROPIC_API_KEY is not a usable key; MGM's own assistant has no model provider.");

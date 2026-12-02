@@ -6,6 +6,7 @@
  * during `next build` or on the Edge runtime.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ASSISTED_RUN_DESTINATION } from "@/lib/operations/surface/assist-notice";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -125,6 +126,8 @@ describe("instrumentation register()", () => {
     expect(info).toHaveBeenCalledTimes(1);
     const logged = String(info.mock.calls[0][0]);
     expect(logged).toContain("api.anthropic.com");
+    // The line follows the step's destination: while nothing is sent it says no call is made yet.
+    expect(logged).toContain(ASSISTED_RUN_DESTINATION === "none" ? "No call is made yet" : "when a person confirms a run");
     expect(logged).not.toContain("sk-synthetic");
     expect(error).not.toHaveBeenCalled();
     info.mockRestore();

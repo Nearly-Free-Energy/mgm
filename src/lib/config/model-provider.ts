@@ -1,6 +1,7 @@
 import "server-only";
 import { ModelCredential } from "@/lib/assistant/model/credential";
 import type { RuntimeEnv } from "./public-runtime-config";
+import type { AssistedRunDestination } from "@/lib/operations/surface/assist-notice";
 
 /**
  * `MGM_ANTHROPIC_API_KEY`: the installation's key for the Claude API, which
@@ -41,12 +42,21 @@ export function readModelCredential(env: RuntimeEnv = process.env): ModelCredent
 
 /**
  * The start-up check (src/instrumentation.ts): logs an unusable value as an
- * error and a usable one as a notice of the host an organization that has the
- * assistant on can send data to, when a person confirms a run, so a
- * configured model is never silent.
+ * error and a usable one as a notice naming the host the key is for, so a
+ * configured model is never silent. What the notice says a key can do comes
+ * from `destination`, which instrumentation reads from
+ * `ASSISTED_RUN_DESTINATION` (src/lib/operations/surface/assist-notice.ts), the
+ * same answer the Ask the assistant step gives: while it is `"none"` no call
+ * is made and the notice says so; when A3-12 sets `"provider"` the notice says
+ * what an organization that has the assistant on can send, and the call sites
+ * and tests change with it. It is a parameter, not an import, because that
+ * module imports this one.
  * Never throws and never prints the value.
  */
-export function validateModelCredentialAtStartup(env: RuntimeEnv = process.env): void {
+export function validateModelCredentialAtStartup(
+  destination: AssistedRunDestination,
+  env: RuntimeEnv = process.env,
+): void {
   const { state } = readModelCredential(env);
   if (state === "invalid") {
     console.error(
@@ -54,7 +64,9 @@ export function validateModelCredentialAtStartup(env: RuntimeEnv = process.env):
     );
   } else if (state === "set") {
     console.info(
-      `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set: an organization that has the assistant on can send an investigation's data to ${ANTHROPIC_HOST}, when a person confirms a run.`,
+      destination === "none"
+        ? `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set; the key is for ${ANTHROPIC_HOST}. No call is made yet: MGM's own assistant has no harness that reaches a model, so nothing is sent for any organization.`
+        : `[mgm] ${MODEL_CREDENTIAL_VARIABLE} is set: an organization that has the assistant on can send an investigation's data to ${ANTHROPIC_HOST}, when a person confirms a run.`,
     );
   }
 }

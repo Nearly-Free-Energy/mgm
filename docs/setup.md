@@ -810,9 +810,13 @@ part of MGM works unchanged.
    development set it in `.env.local` with a key of your own. Never put a key
    in the repository or in CI: CI holds no model credential and runs only the
    scripted double.
-3. At start-up MGM logs that the key is set and the host an organization that
-   has the assistant on can send data to (`api.anthropic.com`), or that the
-   value is not usable. Neither line holds the key.
+3. At start-up MGM logs that the key is set and the host it is for
+   (`api.anthropic.com`), or that the value is not usable. While no harness
+   that reaches a model is registered, which is so today, the line also says
+   that no call is made yet and nothing is sent for any organization; once one
+   is, it says what an organization that has the assistant on can send, when a
+   person confirms a run. The line follows the same setting as the confirm
+   step (`ASSISTED_RUN_DESTINATION`). Neither line holds the key.
 
 **One switch.** The assistant plugin's own on/off, in Settings, then Plugins,
 is the organization's consent to MGM's own assistant sending an
