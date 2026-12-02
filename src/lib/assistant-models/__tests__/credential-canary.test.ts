@@ -21,7 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelProviderError } from "@/lib/assistant/model/providers";
 import { createHarness } from "@/lib/assistant/harness/runner";
 import { ModelCallError } from "../messages-api";
-import { caseReads, failure, fixture, json, registry as productionRegistry, resultText, syntheticCase, type Case } from "./adapter-helpers";
+import { caseReads, fixture, json, registry as productionRegistry, resultText, syntheticCase, type Case } from "./adapter-helpers";
 import { openApiDocument, renderOpenApi } from "@/lib/gui/host/server/openapi";
 import { MGM_BUNDLED_PLUGINS } from "@/lib/plugins/bundled";
 import { validateModelCredentialAtStartup } from "@/lib/config/model-provider";
