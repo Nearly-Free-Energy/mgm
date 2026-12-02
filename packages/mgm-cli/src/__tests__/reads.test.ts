@@ -818,6 +818,29 @@ describe("review follow-ups (#348)", () => {
     }
   });
 
+  it.each([
+    ["a soft hyphen", "\u00ad", "\\xad"],
+    ["a combining grapheme joiner", "\u034f", "\\u034f"],
+    ["a Mongolian vowel separator", "\u180e", "\\u180e"],
+    ["a word joiner", "\u2060", "\\u2060"],
+    ["an invisible operator", "\u2064", "\\u2064"],
+    ["a variation selector", "\ufe0f", "\\ufe0f"],
+    ["a tag character", "\u{e0041}", "\\u{e0041}"],
+    ["the cancel tag", "\u{e007f}", "\\u{e007f}"],
+  ])("escapes %s in text and in --json, and --json decodes to the same value", async (_name, c, shown) => {
+    const { terminalSafe, jsonSafe } = await import("../reads-text.ts");
+    expect(terminalSafe(`a${c}b`)).toBe(`a${shown}b`);
+    expect(terminalSafe(terminalSafe(`a${c}b`))).toBe(terminalSafe(`a${c}b`));
+    const json = jsonSafe(JSON.stringify(`a${c}b`));
+    expect(json).not.toContain(c);
+    expect(JSON.parse(json)).toBe(`a${c}b`);
+  });
+
+  it("writes a tag character in --json as its surrogate pair", async () => {
+    const { jsonSafe } = await import("../reads-text.ts");
+    expect(jsonSafe(JSON.stringify("\u{e0041}"))).toBe('"\\udb40\\udc41"');
+  });
+
   it("does not call a staff member's catalog with no organization a tenant's", async () => {
     const { actionsText } = await import("../reads-text.ts");
     const lines = actionsText({ installation: ORIGIN, org: null, contract: { cli: "0.2.3", installation: "0.2.3" }, contract_note: null, tenant_only: false, entities: [], actions: [] } as never);
