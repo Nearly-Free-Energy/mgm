@@ -17,6 +17,7 @@ import { PageTrail } from "@/lib/gui/host/client/view-boundary";
 import type { Tenant } from "@/lib/types/domain";
 import { loadTenantEditOptions } from "../tenant-edit-options";
 import { TenantEditButton } from "./tenant-edit-button";
+import { pickTenantEditFields } from "@/components/forms/tenant-edit-fields";
 
 // Setup > Tenants > [tenantId] — Tenant detail page (D3 / #54).
 //
@@ -184,7 +185,11 @@ export default async function TenantDetailPage({
   // measured usage when no starting register is known
   // (allowUsageOnlyReadings in src/lib/billing/compose.ts), and a bill with
   // an end register starts the next one (generate.ts's start_kwh rule). If
-  // either stops being true, revisit this. A count that cannot be read
+  // either stops being true, revisit this. Bills are counted by device,
+  // whichever tenant they were for: generate.ts finds a bill's start_kwh
+  // from the device's latest earlier end_kwh, not the tenant's, so a meter
+  // moved from one tenant to the next starts from the last bill's end
+  // register (#418 review). A count that cannot be read
   // counts as none, so the prompt shows, as it did before (#238).
   let currentMeterNeedsOpeningRegister = false;
   if (currentLink) {
@@ -295,7 +300,8 @@ export default async function TenantDetailPage({
           </h3>
           {editOptions && (
             <TenantEditButton
-              tenant={tenant}
+              // Only the dialog's columns cross to the browser, whatever the tenants table gains (#418 review).
+              tenant={pickTenantEditFields(tenant)}
               availableDevices={editOptions.availableDevices}
               currentDeviceId={editOptions.currentDeviceId}
               edgesSetupHref={`/microgrids/${microgridId}/setup/edges`}

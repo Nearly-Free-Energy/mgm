@@ -1,9 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { TenantEditDialog } from "@/components/forms/TenantEditDialog";
+import { TenantEditDialog, type TenantEditFields } from "@/components/forms/TenantEditDialog";
 import type { DeviceOption } from "@/components/ui/device-select";
-import type { Tenant } from "@/lib/types/domain";
 
 /**
  * The tenant page's Edit (#238 § 7): the same dialog the Tenants list's row
@@ -16,7 +15,7 @@ export function TenantEditButton({
   currentDeviceId,
   edgesSetupHref,
 }: {
-  tenant: Tenant;
+  tenant: TenantEditFields;
   availableDevices: DeviceOption[];
   currentDeviceId: string | null;
   edgesSetupHref: string;

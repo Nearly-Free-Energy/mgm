@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InitialView, Manifest, ViewState } from "../../../contract";
 import { HostKitProvider } from "../host-kit-provider";
@@ -205,5 +205,28 @@ describe("PageTrail on a page served outside the contract (#238)", () => {
     ]);
     rerender(page(false));
     expect(views.at(-1)!.trail).toEqual([{ label: "Org", href: `/organizations/${ORG}` }]);
+  });
+
+  it("leaves a newer boundary in place when it unmounts after one was published (#418 review)", () => {
+    const runtime = recordingRuntime();
+    const states: ReturnType<typeof useKitState>[] = [];
+    function Grab() {
+      states.push(useKitState());
+      return null;
+    }
+    const email = `/organizations/${ORG}/email`;
+    const page = (named: boolean) => (
+      <KitRuntimeProvider runtime={{ ...runtime, pathname: email }}>
+        <HostKitProvider manifest={withNav()} initial={initial}>
+          {named && <PageTrail crumbs={[{ label: "Email", href: email }]} />}
+          <Grab />
+        </HostKitProvider>
+      </KitRuntimeProvider>
+    );
+    const { rerender } = render(page(true));
+    const newer = { pathname: email, initial: { ...initial, view: null }, model: null };
+    act(() => states.at(-1)!.setBoundary(newer));
+    rerender(page(false));
+    expect(states.at(-1)!.boundaries.get()).toBe(newer);
   });
 });
