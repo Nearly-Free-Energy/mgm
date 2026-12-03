@@ -173,7 +173,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           parentCommunityId={communityId}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -182,7 +182,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           parentCommunityId={accessibleCommunities[0].id}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -191,7 +191,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           availableCommunities={accessibleCommunities}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -200,7 +200,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           parentCommunityId={accessibleCommunities[0].id}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -209,7 +209,7 @@ export default async function MicrogridsPage({
         <AddEntityButton
           entity="microgrid"
           availableCommunities={accessibleCommunities}
-          label="+ Add the first Microgrid"
+          label="+ Add the first microgrid"
         />
       );
     }
@@ -311,7 +311,9 @@ export default async function MicrogridsPage({
                 <span className="text-muted-foreground">
                   {mg.tenant_count} tenant{mg.tenant_count !== 1 ? "s" : ""}
                 </span>
-                <span className="text-muted-foreground">{mg.currency}</span>
+                {/* A currency code is an identifier, not an amount, so it
+                    is text with its label rather than a <Currency> (#238). */}
+                <span className="text-muted-foreground">Billed in {mg.currency}</span>
               </div>
             </Link>
           );

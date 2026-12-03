@@ -147,6 +147,15 @@ describe("buildPeriodReviewModel: rows", () => {
     expect(row).not.toHaveProperty("href");
   });
 
+  it("names each unit beside the name, so same-named tenants can be told apart (#238)", () => {
+    const one = tenant(1, "Acme Ltd", { unit_label: "Unit 1" });
+    const two = tenant(2, "Acme Ltd", { unit_label: " Unit 2 " });
+    const bare = tenant(3, "Kato", { unit_label: "  " });
+    const model = build({ tenants: [one, two, bare], bills: [bill(1, one), bill(2, two), bill(3, bare)] });
+    expect(model.body.rows.map((r) => (r.cells.tenant as { text: string }).text)).toEqual(["Acme Ltd · Unit 1", "Acme Ltd · Unit 2", "Kato"]);
+    expect(model.body.rows.map((r) => r.entity?.label)).toEqual(["Acme Ltd · Unit 1", "Acme Ltd · Unit 2", "Kato"]);
+  });
+
   it("formats readings, tiers by index, bare money and statuses", () => {
     const [row] = build().body.rows;
     expect(row.cells.begin).toMatchObject({ t: "energy", v: 100, unit: "kWh", text: "100.000" });

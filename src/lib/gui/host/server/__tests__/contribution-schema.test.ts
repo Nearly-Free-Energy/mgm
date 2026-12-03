@@ -685,7 +685,7 @@ describe("assistant reading", () => {
       expect(listed).toEqual({
         kind: "view",
         id: "tenant.home",
-        declares: { keys: ["unit", "microgrid", "today", "month", "monthNote", "meters"], ext: null },
+        declares: { keys: ["unit", "microgrid", "month", "monthNote", "meters"], ext: null },
         links: [],
         agentClient: true,
       });

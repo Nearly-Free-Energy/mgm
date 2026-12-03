@@ -94,7 +94,8 @@ function Section({ entry, page, kit, renderers }: { entry: Entry; page: ViewMode
     body = (
       // Keyed by href, so a section that failed to draw is tried again for the next one.
       <SectionBoundary key={loaded.href} fallback={<p className={NOTE}>{entry.title} could not be shown.</p>}>
-        {renderer ? <renderer.Component model={out} /> : <kit.KitView model={out} />}
+        {/* `section`: the kit draws its title as an h2 under the page's h1 (#238). */}
+        {renderer ? <renderer.Component model={out} /> : <kit.KitView model={out} section />}
       </SectionBoundary>
     );
   }

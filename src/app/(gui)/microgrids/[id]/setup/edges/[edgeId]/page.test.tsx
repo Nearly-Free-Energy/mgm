@@ -35,10 +35,6 @@ vi.mock("@/lib/openems/config", () => ({
     .mockResolvedValue({ type: "direct_url", url: "http://localhost:8075" }),
 }));
 
-vi.mock("@/lib/hierarchy", () => ({
-  getHierarchyLevels: vi.fn().mockResolvedValue([]),
-}));
-
 vi.mock("@/lib/auth/access", () => ({
   currentUserCanAccessMicrogrid: vi.fn().mockResolvedValue(true),
 }));
@@ -46,6 +42,15 @@ vi.mock("@/lib/auth/access", () => ({
 vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
+  },
+}));
+
+// The shell's context path publisher needs the kit; its props are recorded.
+const { pageTrail } = vi.hoisted(() => ({ pageTrail: vi.fn() }));
+vi.mock("@/lib/gui/host/client/view-boundary", () => ({
+  PageTrail: (props: unknown) => {
+    pageTrail(props);
+    return null;
   },
 }));
 
@@ -127,6 +132,20 @@ describe("EdgeDetailPage", () => {
     expect(configModule.getMicrogridEmsConfig).not.toHaveBeenCalled();
     expect(getEdgesStatusMock).not.toHaveBeenCalled();
     expect(html).toContain("Edge is offline");
+  });
+
+  it("names the edge once, in its heading, with no in-page path (#238)", async () => {
+    mockTables({ openems_edge_id: "edge0" });
+    getEdgesStatusMock.mockResolvedValue([{ edgeId: "edge0", online: true }]);
+
+    const html = renderToStaticMarkup((await renderPage()) as React.ReactElement);
+
+    expect(html).not.toContain('aria-label="Hierarchy breadcrumb"');
+    expect(html.split("Metering Pi")).toHaveLength(2);
+    expect(html).toMatch(/<h3[^>]*>Metering Pi<\/h3>/);
+    expect(html).toContain("← Back to edges");
+    // The shell's context path names it after Edges & devices instead.
+    expect(pageTrail).toHaveBeenCalledWith({ crumbs: [{ label: "Metering Pi", href: "/microgrids/mg-1/setup/edges/edge-1" }] });
   });
 
   it("does not look up credentials for an edge not linked to OpenEMS", async () => {

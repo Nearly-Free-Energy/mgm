@@ -190,8 +190,9 @@ export default async function OpenemsBackendPage({
     }
   }
 
+  // The microgrid's own level: this page is the microgrid's connection, not an edge (#238).
   const levels = await getHierarchyLevels(supabase, {
-    kind: "edges-listing",
+    kind: "microgrid",
     microgridId: id,
   });
 

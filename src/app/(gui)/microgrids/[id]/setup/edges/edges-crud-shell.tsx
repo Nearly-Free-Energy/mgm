@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * EdgesCRUDShell — client-side shell for "+ Add Edge" and "Configure…" buttons.
+ * EdgesCRUDShell — client-side shell for "+ Add edge" and "Configure…" buttons.
  *
  * Rendered inside the server component SetupEdgesPage. Splits the modal state
  * into a thin client wrapper so the page's server component can remain async.

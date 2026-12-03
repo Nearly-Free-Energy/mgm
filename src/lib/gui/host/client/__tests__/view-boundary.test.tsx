@@ -1,10 +1,10 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InitialView, Manifest, ViewState } from "../../../contract";
 import { HostKitProvider } from "../host-kit-provider";
 import { useKitState, useView } from "../kit-provider";
 import { KitRuntimeProvider } from "../kit-runtime";
-import { ViewBoundary, ViewUnavailable } from "../view-boundary";
+import { PageTrail, ViewBoundary, ViewUnavailable } from "../view-boundary";
 import { initial, manifest, MG, model, ORG, recordingRuntime } from "./kit-test-utils";
 
 vi.mock("next/navigation", () => ({
@@ -169,5 +169,64 @@ describe("ViewUnavailable on a page whose view could not be loaded", () => {
     expect(views.at(-1)).toMatchObject({ view: null, title: "Operations", model: null, trail: first.trail });
     rerender(page(false));
     expect(views.at(-1)).toMatchObject({ view: "metering.site-day", title: "Operations", model: null });
+  });
+});
+
+describe("PageTrail on a page served outside the contract (#238)", () => {
+  it("adds the page's crumbs after the path's trail, with no view and no model, and withdraws them on unmount", () => {
+    const runtime = recordingRuntime();
+    const views: ViewState[] = [];
+    function Probe() {
+      views.push(useView());
+      return null;
+    }
+    const email = `/organizations/${ORG}/email`;
+    const page = (named: boolean) => (
+      <KitRuntimeProvider runtime={{ ...runtime, pathname: email }}>
+        <HostKitProvider manifest={withNav()} initial={initial}>
+          {named && (
+            <PageTrail
+              crumbs={[
+                // The organization is in the trail already; it is not repeated.
+                { label: "Org", href: `/organizations/${ORG}` },
+                { label: "Email", href: email },
+              ]}
+            />
+          )}
+          <Probe />
+        </HostKitProvider>
+      </KitRuntimeProvider>
+    );
+    const { rerender } = render(page(true));
+    expect(views.at(-1)).toMatchObject({ view: null, model: null });
+    expect(views.at(-1)!.trail).toEqual([
+      { label: "Org", href: `/organizations/${ORG}` },
+      { label: "Email", href: email },
+    ]);
+    rerender(page(false));
+    expect(views.at(-1)!.trail).toEqual([{ label: "Org", href: `/organizations/${ORG}` }]);
+  });
+
+  it("leaves a newer boundary in place when it unmounts after one was published (#418 review)", () => {
+    const runtime = recordingRuntime();
+    const states: ReturnType<typeof useKitState>[] = [];
+    function Grab() {
+      states.push(useKitState());
+      return null;
+    }
+    const email = `/organizations/${ORG}/email`;
+    const page = (named: boolean) => (
+      <KitRuntimeProvider runtime={{ ...runtime, pathname: email }}>
+        <HostKitProvider manifest={withNav()} initial={initial}>
+          {named && <PageTrail crumbs={[{ label: "Email", href: email }]} />}
+          <Grab />
+        </HostKitProvider>
+      </KitRuntimeProvider>
+    );
+    const { rerender } = render(page(true));
+    const newer = { pathname: email, initial: { ...initial, view: null }, model: null };
+    act(() => states.at(-1)!.setBoundary(newer));
+    rerender(page(false));
+    expect(states.at(-1)!.boundaries.get()).toBe(newer);
   });
 });

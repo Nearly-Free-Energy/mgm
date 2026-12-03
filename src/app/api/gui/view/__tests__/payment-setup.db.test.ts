@@ -224,7 +224,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: a community's payment setup", 
         status: { t: "status", v: "unconfigured", tone: "warning", text: "Not set up" },
         next: { t: "text", text: "No payment provider is configured for this community. Connect one on the community's Payment page." },
       });
-      expect(model.links).toEqual([{ id: "payments.community-payment", label: "Community Payment page", href: `/communities/${COMMUNITY}/payment` }]);
+      expect(model.links).toEqual([{ id: "payments.community-payment", label: "Community payment page", href: `/communities/${COMMUNITY}/payment` }]);
     } finally {
       await setMerchant({ is_default: true });
     }

@@ -22,7 +22,7 @@ test("Today, the home page, renders at 360 px", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Needs you: [1-9]\d*$/ })).toBeVisible();
   // Billing's tile, loaded after the first paint.
   const tile = page.locator('[data-gui-tile="billing.current-periods"]');
-  await expect(tile.getByRole("heading", { name: "Current billing periods" })).toBeVisible();
+  await expect(tile.getByRole("heading", { name: "Latest billing periods" })).toBeVisible();
   await expect(tile.getByText("Smoke microgrid 1", { exact: true })).toBeVisible();
   await checkNarrowPage(page);
   await checkTouchTargets(page, "main");

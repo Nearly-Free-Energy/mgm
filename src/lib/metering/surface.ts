@@ -79,7 +79,7 @@ export const METERING_SURFACE: Contribution = {
     },
     {
       id: "metering.devices",
-      title: "Edges & Devices",
+      title: "Edges & devices",
       icon: "devices",
       group: "operate",
       order: 60,

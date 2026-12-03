@@ -166,7 +166,7 @@ export const BILLING_SURFACE: Contribution = {
     },
     {
       id: "billing.tariff",
-      title: "Rate Schedule",
+      title: "Rate schedule",
       icon: "tariff",
       group: "configure",
       order: 10,

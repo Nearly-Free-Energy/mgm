@@ -29,6 +29,7 @@ import { periodLabel } from "@/lib/billing/surface/period-label";
 import type { PaymentStatus } from "../state";
 import type { AttemptStatus, PaymentAttempt, PaymentReceipt } from "../repository";
 import { RECONCILE_COPY } from "../schemas";
+import { tenantRowLabel } from "@/lib/tenant-label";
 
 export const REFRESH_ATTEMPT_ACTION = { id: "payments.refresh-attempt", title: "Refresh status" } as const;
 export const RECORD_ADJUSTMENT_ACTION = { id: "payments.record-adjustment", title: "Record completed adjustment" } as const;
@@ -175,7 +176,8 @@ type Column = LoadedModel<"collection">["body"]["columns"][number];
 
 export type AttemptsPeriod = { id: string; start_date: string; end_date: string };
 
-export type IndexBill = { id: string; tenantName: string; total_amount: number; payment_status: PaymentStatus };
+/** unitLabel is shown beside the name, so same-named tenants can be told apart (#238 § 7). */
+export type IndexBill = { id: string; tenantName: string; unitLabel?: string | null; total_amount: number; payment_status: PaymentStatus };
 
 export type BillsIndexInput = {
   microgrid: { id: string; currency: string };
@@ -205,7 +207,7 @@ export function buildBillsIndexModel(i: BillsIndexInput): LoadedModel<"collectio
     id: bill.id,
     href: billAttemptsHref(microgrid.id, period.id, bill.id),
     cells: {
-      tenant: fmt.text(bill.tenantName),
+      tenant: fmt.text(tenantRowLabel(bill.tenantName, bill.unitLabel)),
       total: fmt.money(Number(bill.total_amount), microgrid.currency),
       bill_status: fmt.status("billingLineItemPaymentStatus", bill.payment_status),
     },
@@ -222,7 +224,7 @@ export function buildBillsIndexModel(i: BillsIndexInput): LoadedModel<"collectio
 export type BillAttemptsInput = {
   microgrid: { id: string };
   period: AttemptsPeriod;
-  bill: { id: string; tenantName: string };
+  bill: { id: string; tenantName: string; unitLabel?: string | null };
   /** The period's time zone, else the microgrid's, else UTC. */
   timezone: string;
   history: BillHistory;
@@ -294,7 +296,7 @@ export function buildBillAttemptsModel(i: BillAttemptsInput): LoadedModel<"colle
   const balance = `Bill ${money(history.currentTotal)} · Received ${money(history.received)} · Difference ${money(history.difference)}`;
   const links: LinkRef[] = [{ id: ALL_BILLS_LINK, label: "All bills", href: billAttemptsHref(microgrid.id, period.id) }];
   return {
-    title: `Payments: ${bill.tenantName}`,
+    title: `Payments: ${tenantRowLabel(bill.tenantName, bill.unitLabel)}`,
     subtitle: `${periodLabel(fmt, period.start_date, period.end_date)} · ${balance}`,
     actions: [],
     links,

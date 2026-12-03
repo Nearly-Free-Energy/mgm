@@ -273,6 +273,20 @@ describe("Gridtop's attached sections", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
+  // #238: a section sits below the page's h1, so the kit draws its title one level down.
+  it("draws a kit-drawn section's title as an h2, never a second h1", async () => {
+    withPage(PAGE);
+    answer({
+      ...savings({ state: "ready" }, "billing.savings@2"),
+      kind: "record",
+      body: { sections: [{ title: "Details", fields: [] }] },
+    } as ViewModel);
+    await shell();
+    await screen.findByRole("heading", { level: 2, name: "What the site saved" });
+    expect(screen.queryByRole("heading", { level: 1, name: "What the site saved" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 3, name: "Details" })).toBeTruthy();
+  });
+
   it("loads nothing on a page outside the contract, or for views attached as tabs only", async () => {
     const load = answer(READY);
     withPage(null);

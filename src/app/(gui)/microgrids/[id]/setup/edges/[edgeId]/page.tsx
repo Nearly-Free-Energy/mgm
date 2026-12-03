@@ -3,8 +3,6 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { Device, Edge, Tenant, TenantDevice } from "@/lib/types/domain";
 import { StatusChip } from "@/components/ui/status-chip";
-import { HierarchyNav } from "@/components/ui/hierarchy-nav";
-import { getHierarchyLevels } from "@/lib/hierarchy";
 import { DiscoverDevices } from "@/components/DiscoverDevices";
 import { EdgeDetailConfigureButton } from "./edge-detail-configure-button";
 import { DeviceRowActions } from "./device-row-actions";
@@ -15,6 +13,7 @@ import { createOpenEmsClient } from "@/lib/openems";
 import { getMicrogridEmsConfig } from "@/lib/openems/config";
 import type { OpenEmsClientConfig } from "@/lib/openems";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
+import { PageTrail } from "@/lib/gui/host/client/view-boundary";
 
 // Setup > Edges > [edgeId] — edge detail (D2 / #53, #77).
 // Lists devices on this edge. For each device, shows the linked tenant
@@ -22,6 +21,11 @@ import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages"
 //
 // #77 adds: "Configure…" button in the header (via client shell component).
 // #139 adds: edge-online fetch for the empty-state tone (warn if offline).
+// #238: no in-page path. Gridtop's context path above names the
+// organization, community and microgrid, the microgrid layout's h1 names
+// the microgrid again, and the h3 below names the edge, so a HierarchyNav
+// here only repeated them. If the context path stops naming the microgrid,
+// revisit.
 
 async function fetchEdgeOnlineStatus(
   emsConfig: OpenEmsClientConfig | null,
@@ -53,12 +57,6 @@ export default async function EdgeDetailPage({
   await keepTenantOnlyToTenantPages();
   const { id, edgeId } = await params;
   const supabase = await createClient();
-
-  const levels = await getHierarchyLevels(supabase, {
-    kind: "edge",
-    microgridId: id,
-    edgeId,
-  });
 
   // Fetch the edge (scoped to this microgrid via `.eq("microgrid_id")`).
   const { data: edge, error: edgeError } = await supabase
@@ -114,9 +112,13 @@ export default async function EdgeDetailPage({
       .returns<HhRow[]>(),
   ]);
 
+  // The shell's context path ends at Edges & devices; this names the edge after it (#238).
+  const trail = <PageTrail crumbs={[{ label: edge.name, href: `/microgrids/${id}/setup/edges/${edgeId}` }]} />;
+
   if (devicesError) {
     return (
       <div className="rounded-md bg-destructive-muted p-4 text-sm text-destructive-fg">
+        {trail}
         Error loading devices: {devicesError.message}
       </div>
     );
@@ -136,7 +138,7 @@ export default async function EdgeDetailPage({
 
   return (
     <div className="space-y-4">
-      <HierarchyNav levels={levels} className="mb-2" />
+      {trail}
       <div>
         <Link
           href={`/microgrids/${id}/setup/edges`}

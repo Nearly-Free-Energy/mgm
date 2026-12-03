@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MerchantSettings } from "../merchant-settings";
+import { MerchantSettings, onlinePaymentsNotice } from "../merchant-settings";
 const fetchMock = vi.fn();
-const account = { id: "account-1", display_name: "Pilot sandbox", is_default: true, sandbox: true, last_test_status: "ok", consumer_key: "public-key" };
+const account = { id: "account-1", display_name: "Pilot sandbox", is_default: true, sandbox: true, last_test_status: "success", consumer_key: "public-key" };
 function response(value: unknown, ok = true) { return { ok, json: async () => value }; }
 beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal("fetch", fetchMock); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -69,4 +69,30 @@ it("says a save with nothing changed was not tested again", async () => {
  fireEvent.change(screen.getByLabelText("Consumer key"), { target: { value: "public-key" } });
  fireEvent.click(screen.getByText("Save and test changes"));
  expect(await screen.findByRole("status")).toHaveProperty("textContent", unchanged);
+});
+it("shows an account's last test through its status label, not the stored value (#238)", async () => {
+ fetchMock.mockImplementation(async () => response({ accounts: [account, { ...account, id: "account-2", display_name: "Untested", is_default: false, last_test_status: null }, { ...account, id: "account-3", display_name: "Retired", is_default: false, disabled: true }] }));
+ render(<MerchantSettings orgId="org-1" pluginsOff={[]} />);
+ const item = await screen.findByText(/Pilot sandbox/, { selector: "li" });
+ expect(item.textContent).toContain("Connected");
+ expect(item.textContent).not.toMatch(/success/);
+ expect(screen.getByText(/Untested/, { selector: "li" }).textContent).toContain("Not tested");
+ expect(screen.getByText(/Retired/, { selector: "li" }).textContent).toContain("Disabled");
+});
+it.each([
+ ["both plugins are on", [], null],
+ ["the state could not be read", null, /^New online payments require Payments and Pesapal to be enabled in Settings → Plugins\./],
+ ["Pesapal is off", ["Pesapal"], /^Pesapal is off for this organization, so it takes no new online payments\. Turn it on in Settings → Plugins\./],
+ ["both are off", ["Payments", "Pesapal"], /^Payments and Pesapal are off for this organization, so it takes no new online payments\. Turn them on/],
+] as const)("words the online payments notice when %s (#238)", (_label, off, expected) => {
+ const notice = onlinePaymentsNotice(off);
+ if (expected === null) expect(notice).toBeNull();
+ else expect(notice).toMatch(expected);
+});
+it("shows no plugin notice on the page while both plugins are on (#238)", async () => {
+ fetchMock.mockImplementation(async () => response({ accounts: [account] }));
+ render(<MerchantSettings orgId="org-1" pluginsOff={[]} />);
+ await screen.findByText(/Pilot sandbox/, { selector: "li" });
+ expect(screen.queryByText(/New online payments require/)).toBeNull();
+ expect(screen.queryByText(/off for this organization/)).toBeNull();
 });

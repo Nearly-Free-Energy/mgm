@@ -187,8 +187,8 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: tenant.home for the tenant's o
     });
     expect(body.model).toMatchObject({ title: "Unit 7", entity: { kind: "tenant", id: UNIT, label: "Unit 7" } });
     const fields = fieldsOf(body.model);
-    expect(Object.keys(fields).sort()).toEqual(["meters", "microgrid", "month", "today", "unit"].concat(fields.monthNote ? ["monthNote"] : []).sort());
-    expect(fields.meters.value).toEqual({ t: "text", text: "meter1 (Consumption meter) · Primary meter" });
+    expect(Object.keys(fields).sort()).toEqual(["meters", "microgrid", "month", "unit"].concat(fields.monthNote ? ["monthNote"] : []).sort());
+    expect(fields.meters.value).toEqual({ t: "text", text: "meter1 (Consumption meter)" });
     expect(fields.unit.value).toEqual({ t: "text", text: "Unit 7" });
     expect(fields.microgrid.value).toEqual({ t: "text", text: "Agent home site" });
     // The month so far, from the synthetic provider through the usage source.
@@ -205,7 +205,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: tenant.home for the tenant's o
     const { status, body } = await view(tenant, "/my", "browser");
     expect(status).toBe(200);
     expect(body).toMatchObject({ type: "view", view: "tenant.home" });
-    expect(fieldsOf(body).meters.value).toEqual({ t: "text", text: `${METER_NAME} · Primary meter` });
+    expect(fieldsOf(body).meters.value).toEqual({ t: "text", text: `${METER_NAME}` });
   });
 
   it("answers another unit, named with unit=, as a page that does not exist", async () => {
@@ -216,7 +216,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: tenant.home for the tenant's o
     // The other unit's own agent client reads it, with its own meter.
     const own = await view(other, "/my");
     expect(own.status).toBe(200);
-    expect(fieldsOf(own.body.model).meters.value).toEqual({ t: "text", text: "meter2 (Consumption meter) · Primary meter" });
+    expect(fieldsOf(own.body.model).meters.value).toEqual({ t: "text", text: "meter2 (Consumption meter)" });
   });
 
   it("gives a staff member's agent client no tenant view, the unit's own included", async () => {
@@ -257,7 +257,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: tenant.home for the tenant's o
     const { status, body } = await view(staffRenter, "/my");
     expect(status, JSON.stringify(body)).toBe(200);
     expect(body).toMatchObject({ view: "tenant.home", unit: OTHER_UNIT });
-    expect(fieldsOf(body.model).meters.value).toEqual({ t: "text", text: "meter2 (Consumption meter) · Primary meter" });
+    expect(fieldsOf(body.model).meters.value).toEqual({ t: "text", text: "meter2 (Consumption meter)" });
     for (const absent of [METER_NAME, OTHER_METER_NAME, "meter1"]) expect(JSON.stringify(body), absent).not.toContain(absent);
   });
 

@@ -25,8 +25,15 @@ import { microgridSetupHref } from "@/lib/microgrid-links";
 // Operations and Billing are not: they land on the metering.site-day and
 // billing.periods views, which the catch-all (gui)/[[...path]]/page.tsx serves
 // outside this layout, as it serves every billing page (a period's review
-// and history included), so a click on either leaves the header behind (and
-// nothing here renders on those pages). The Billing tab is never
+// and history included), so a click on either leaves this header behind.
+// On those two pages the shell's window bar draws the same three tabs, with
+// the page's own marked (sectionTabs in src/lib/gui/host/shared/legacy-view.ts,
+// #238); change the two lists together. The microgrid header itself (name,
+// address, time zone, Edit) stays on Setup only, on purpose: on Operations
+// and Billing the context path's microgrid crumb names the microgrid and the
+// window bar's tabs lead back to Setup, where it is edited, so those pages do
+// not repeat a header the shell already stands in for (#238 § 4 decided this
+// way). If the shell stops naming the microgrid there, revisit. The Billing tab here is never
 // highlighted, since no billing page renders this nav; it stays as Setup's
 // way to Billing. If a billing page or Operations is served under
 // microgrids/[id]/ again, revisit.
