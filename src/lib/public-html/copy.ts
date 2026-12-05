@@ -21,6 +21,17 @@ export interface PublicCopy {
     body: string;
     startPage: string;
   };
+  /**
+   * A bill's payment link: the bill and a button that starts its checkout.
+   * Whoever holds the link sees this page, signed in or not, so it names
+   * only the bill's period and amount. `{period}` is the period as the
+   * checkout describes it to the provider.
+   */
+  payPage: {
+    heading: string;
+    bill: string;
+    pay: string;
+  };
   /** A bill's payment link that cannot take the tenant to checkout. */
   paymentLink: {
     /** The link is not one MGM could have written. */
@@ -84,6 +95,11 @@ export const PUBLIC_COPY = {
       heading: "Not available in this release",
       body: "This page is not part of the MGM release installed here.",
       startPage: "Go to the start page",
+    },
+    payPage: {
+      heading: "Pay your bill",
+      bill: "Utility bill for {period}",
+      pay: "Pay",
     },
     paymentLink: {
       invalidLink: {

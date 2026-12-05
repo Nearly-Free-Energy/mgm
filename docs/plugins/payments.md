@@ -48,7 +48,7 @@ The encrypted secrets depend on the installation's credential encryption key. Se
 
 - **The installation needs settings of its own first.** `MGM_APP_URL` must be the canonical HTTPS address of the application, and `PAYMENTS_WORKER_SECRET` must be set in the server environment and stored in Supabase Vault with the worker's URL. Without the Vault entries the scheduled reconciliation reports a configuration error, and without the application secret the worker's endpoint refuses every call. [Payments rollout](/payments-rollout) has the details.
 - **MGM sends no payment email.** A manager copies each bill's link and shares it, or uses the same link in an invoice. Whoever holds a link can start a checkout for that bill, so send it only to the bill's tenant.
-- **Share a link once the bill's total is final.** Opening a link starts a checkout, and chat and email apps open links to build previews. If the total changes afterwards, open checkouts for the bill are flagged for reconciliation and new checkouts are refused until a manager reconciles.
+- **Share a link once the bill's total is final.** Opening a link shows the bill's amount and period with a Pay button; pressing Pay starts a checkout. If the total changes after a checkout started, open checkouts for the bill are flagged for reconciliation and new checkouts are refused until a manager reconciles.
 - **MGM does not execute refunds.** A verified reversal updates the accounts. A reconciliation records the amount collected or refunded outside MGM, with its reference and notes.
 - **A large backlog hides signals.** A payments signal that would have to read more than 500 attempts is listed as not checked and reports nothing. Reconcile from each period's Payments tab until the backlog is under 500.
 

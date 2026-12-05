@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { PUBLIC_COPY } from "../copy";
-import { escapeHtml, PUBLIC_PAGE_SECURITY_HEADERS } from "../page";
+import { escapeHtml, formPageSecurityHeaders, PUBLIC_PAGE_SECURITY_HEADERS } from "../page";
 import {
+  payPageResponse,
   paymentLinkResponse,
+  renderPayPage,
   renderPaymentLinkPage,
   wholeSecondsToWait,
   type PaymentLinkNotice,
@@ -70,6 +72,58 @@ describe("the pages a payment link shows instead of checkout", () => {
       ).toThrow(/path on this site/);
     },
   );
+});
+
+describe("the pay page", () => {
+  const BILL = { amount: 4216800, currency: "UGX", periodLabel: "2026-10-01 – 2026-10-31" };
+  const ORIGINS = ["https://pay.pesapal.com", "https://cybqa.pesapal.com"];
+
+  it("shows the period, the amount with its currency, and a Pay button that posts to the link", () => {
+    const html = renderPayPage("en", { bill: BILL, payPath: PAY_PATH });
+    expect(html).toContain("<title>Pay your bill</title>");
+    expect(html).toContain(
+      "<main>\n<h1>Pay your bill</h1>\n<p>Utility bill for 2026-10-01 – 2026-10-31</p>\n" +
+        '<p class="figure">UGX\u00a04,216,800</p>\n' +
+        `<div class="actions"><form method="post" action="${PAY_PATH}"><button class="btn" type="submit">Pay</button></form></div>\n</main>`,
+    );
+    expect(html).not.toMatch(/<script|\son[a-z]+=|https?:\/\/|<link|src=|<a /i);
+    expect(Buffer.byteLength(html, "utf8")).toBeLessThanOrEqual(4096);
+  });
+
+  it.each([
+    [12.5, "USD", "$12.50"],
+    [0, "UGX", "UGX\u00a00"],
+    [1500.4, "KES", "KES\u00a01,500.40"],
+  ])("formats %s %s as the currency primitive does: %s", (amount, currency, text) => {
+    expect(renderPayPage("en", { bill: { ...BILL, amount, currency }, payPath: PAY_PATH })).toContain(
+      `<p class="figure">${text}</p>`,
+    );
+  });
+
+  it("escapes the period it is given", () => {
+    const html = renderPayPage("en", { bill: { ...BILL, periodLabel: "<b>x</b>" }, payPath: PAY_PATH });
+    expect(html).toContain("<p>Utility bill for &lt;b&gt;x&lt;/b&gt;</p>");
+  });
+
+  it.each(["https://pay.example/checkout", "//evil.example", "/\\evil.example"])(
+    "refuses a Pay button that posts off the site: %j",
+    (payPath) => {
+      expect(() => renderPayPage("en", { bill: BILL, payPath })).toThrow(/post to a path on this site/);
+    },
+  );
+
+  it("answers 200 with the page, its language, and the form's security headers", async () => {
+    const res = payPageResponse("en-GB,en;q=0.9", { bill: BILL, payPath: PAY_PATH }, ORIGINS);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(renderPayPage("en", { bill: BILL, payPath: PAY_PATH }));
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("content-language")).toBe("en");
+    expect(res.headers.get("vary")).toBe("Accept-Language");
+    for (const [name, value] of Object.entries(formPageSecurityHeaders(ORIGINS))) {
+      expect(res.headers.get(name), name).toBe(value);
+    }
+  });
 });
 
 describe("wholeSecondsToWait", () => {

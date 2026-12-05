@@ -6,8 +6,9 @@
  *
  * Every string a caller passes is plain text and is escaped here. A link
  * may point only at a path on this site or at a WhatsApp chat
- * (`https://wa.me/<digits>`); anything else throws, because it is a mistake
- * in the calling code, not something a visitor can cause.
+ * (`https://wa.me/<digits>`), and a form may post only to a path on this
+ * site; anything else throws, because it is a mistake in the calling code,
+ * not something a visitor can cause.
  */
 import { NextResponse } from "next/server";
 import { PUBLIC_COPY, type PublicLanguage } from "./copy";
@@ -35,16 +36,30 @@ export interface PublicAction {
   label: string;
 }
 
+/** A button that posts an empty form to a path on this site. */
+export interface PublicForm {
+  /** A path on this site (`/…`). */
+  action: string;
+  label: string;
+}
+
 export interface PublicPageInput {
   /** The language the strings below are written in. */
   lang: PublicLanguage;
   title: string;
   heading: string;
   paragraphs: readonly string[];
+  /** A figure drawn large under the paragraphs, such as an amount to pay. */
+  figure?: string;
   /** "warning" draws the notice on the warning colours. */
   tone?: PublicTone;
   brand?: PublicBrand;
   actions?: readonly PublicAction[];
+  /**
+   * A button that submits, drawn before the actions. Its response must allow
+   * the post (publicHtmlResponse's `formTargets`), or the browser refuses it.
+   */
+  form?: PublicForm;
 }
 
 /** The largest logo a page embeds, so a branded page stays well under 15 KB. */
@@ -57,7 +72,8 @@ export const MAX_BRAND_CHARS = 200;
  * The security headers publicHtmlResponse puts on every page. The policy
  * allows the page's own <style> and `data:` images and nothing else: no
  * script runs, nothing else is fetched, no form submits and no <base>
- * applies, whatever the markup holds.
+ * applies, whatever the markup holds. A page with a form is served with
+ * formPageSecurityHeaders instead.
  */
 export const PUBLIC_PAGE_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   "Content-Security-Policy":
@@ -66,6 +82,32 @@ export const PUBLIC_PAGE_SECURITY_HEADERS: Readonly<Record<string, string>> = Ob
   "X-Content-Type-Options": "nosniff",
   "X-Robots-Tag": "noindex, nofollow",
 });
+
+const ORIGIN = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+
+/**
+ * PUBLIC_PAGE_SECURITY_HEADERS for a page whose form posts to this site, and
+ * whose answer may send the browser on to one of `targets`, each an https
+ * origin (anything else throws): the browser checks a redirect that follows
+ * a form against form-action too. The referrer is sent to this site only,
+ * so the post carries its Origin and passes middleware's check that a
+ * write comes from MGM's own pages (src/lib/security/cross-site.ts); a
+ * page with no-referrer would post `Origin: null`, which that check refuses
+ * from a browser that sends no Sec-Fetch-Site.
+ */
+export function formPageSecurityHeaders(targets: readonly string[]): Readonly<Record<string, string>> {
+  for (const target of targets) {
+    if (!ORIGIN.test(target)) throw new Error(`A form's target must be an https origin, not ${JSON.stringify(target)}`);
+  }
+  return Object.freeze({
+    ...PUBLIC_PAGE_SECURITY_HEADERS,
+    "Content-Security-Policy": PUBLIC_PAGE_SECURITY_HEADERS["Content-Security-Policy"].replace(
+      "form-action 'none'",
+      ["form-action 'self'", ...targets].join(" "),
+    ),
+    "Referrer-Policy": "same-origin",
+  });
+}
 
 const ENTITIES: Record<string, string> = {
   "&": "&amp;",
@@ -117,6 +159,11 @@ function colours(p: Readonly<Record<PublicColour, string>>): string {
 
 const STYLE = `${LAYOUT}${colours(PALETTE.light)}@media (prefers-color-scheme:dark){${colours(PALETTE.dark)}}`;
 
+// Added only to a page that has a figure or a form, so every other page
+// keeps its size. The button takes `.btn`'s colours from STYLE.
+const FIGURE_STYLE = ".figure{font-size:32px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums}";
+const FORM_STYLE = "form{display:inline}button.btn{border:0;font:inherit;font-weight:600;line-height:24px;cursor:pointer}";
+
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 const RASTER_DATA_URI = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/;
 /** The bytes each format starts with. */
@@ -164,20 +211,29 @@ function renderBrand(brand: PublicBrand): { html: string; css: string } {
   return { html, css: accent ? `.brand{border-top-color:${accent}}` : "" };
 }
 
+// A backslash or control character can turn "/x" into another origin in
+// a browser's URL parser, so a path is printable ASCII without one.
+function isSameSitePath(href: string): boolean {
+  return SAME_SITE_PATH.test(href) && !href.includes("\\");
+}
+
 function renderAction({ href, label }: PublicAction): string {
   const external = WHATSAPP_CHAT.test(href);
-  // A backslash or control character can turn "/x" into another origin in
-  // a browser's URL parser, so the path is printable ASCII without one.
-  if (!external && !(SAME_SITE_PATH.test(href) && !href.includes("\\"))) {
+  if (!external && !isSameSitePath(href)) {
     throw new Error("A public page link must be a path on this site or https://wa.me/<digits>");
   }
   const rel = external ? ' rel="noreferrer noopener"' : "";
   return `<a class="btn" href="${escapeHtml(href)}"${rel}>${escapeHtml(label)}</a>`;
 }
 
+function renderForm({ action, label }: PublicForm): string {
+  if (!isSameSitePath(action)) throw new Error("A public page form must post to a path on this site");
+  return `<form method="post" action="${escapeHtml(action)}"><button class="btn" type="submit">${escapeHtml(label)}</button></form>`;
+}
+
 /** The page as a complete HTML document. */
 export function renderPublicPage(input: PublicPageInput): string {
-  const actions = (input.actions ?? []).map(renderAction);
+  const actions = [...(input.form ? [renderForm(input.form)] : []), ...(input.actions ?? []).map(renderAction)];
   const brand = input.brand ? renderBrand(input.brand) : { html: "", css: "" };
   return [
     "<!doctype html>",
@@ -187,13 +243,14 @@ export function renderPublicPage(input: PublicPageInput): string {
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     '<meta name="color-scheme" content="light dark">',
     `<title>${escapeHtml(input.title)}</title>`,
-    `<style>${STYLE}${brand.css}</style>`,
+    `<style>${STYLE}${input.figure === undefined ? "" : FIGURE_STYLE}${input.form ? FORM_STYLE : ""}${brand.css}</style>`,
     "</head>",
     '<body><div class="page">',
     brand.html,
     input.tone === "warning" ? '<main class="warning">' : "<main>",
     `<h1>${escapeHtml(input.heading)}</h1>`,
     ...input.paragraphs.map((text) => `<p>${escapeHtml(text)}</p>`),
+    input.figure === undefined ? "" : `<p class="figure">${escapeHtml(input.figure)}</p>`,
     actions.length > 0 ? `<div class="actions">${actions.join("")}</div>` : "",
     "</main>",
     `<footer>${escapeHtml(PUBLIC_COPY[input.lang].productName)}</footer>`,
@@ -207,17 +264,19 @@ export function renderPublicPage(input: PublicPageInput): string {
 /**
  * An HTML response for a page from renderPublicPage. It always carries
  * `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-store` and
- * PUBLIC_PAGE_SECURITY_HEADERS; `headers` adds to those and cannot replace
- * them.
+ * PUBLIC_PAGE_SECURITY_HEADERS, or formPageSecurityHeaders(`formTargets`)
+ * when the page has a form; `headers` adds to those and cannot replace them.
  */
 export function publicHtmlResponse(
   status: number,
   html: string,
   headers: Readonly<Record<string, string>> = {},
+  options: { formTargets?: readonly string[] } = {},
 ): NextResponse {
   const merged = new Headers(headers);
   merged.set("Content-Type", "text/html; charset=utf-8");
   merged.set("Cache-Control", "no-store");
-  for (const [name, value] of Object.entries(PUBLIC_PAGE_SECURITY_HEADERS)) merged.set(name, value);
+  const security = options.formTargets ? formPageSecurityHeaders(options.formTargets) : PUBLIC_PAGE_SECURITY_HEADERS;
+  for (const [name, value] of Object.entries(security)) merged.set(name, value);
   return new NextResponse(html, { status, headers: merged });
 }
