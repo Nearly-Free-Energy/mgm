@@ -162,6 +162,7 @@ describe("legacyView on every catalog page", () => {
       // their own, so they sit under the microgrid's.
       "/microgrids/[id]/investigations": ["operations.investigations", "community.microgrids"],
       "/microgrids/[id]/investigations/[operationId]": ["operations.investigation", "community.microgrids"],
+      "/microgrids/[id]/investigations/[operationId]/run": ["operations.investigation-run", "community.microgrids"],
     };
     const served = ALL_PAGES.filter((p) => p.servedBy === "view");
     expect(served.map((p) => p.path).sort()).toEqual(Object.keys(SERVED).sort());

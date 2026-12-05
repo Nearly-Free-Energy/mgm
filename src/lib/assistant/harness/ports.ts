@@ -89,12 +89,28 @@ export type ModelInput = {
   readonly step: number;
   readonly tools: readonly { readonly id: ToolId; readonly kind: "view-read" | "calculation" }[];
   readonly observations: readonly Observation[];
+  /**
+   * The wall clock the run has left when this call starts, in milliseconds.
+   * The call's signal already ends at it, so a port never needs this to stay
+   * within the run's limit; it is for a port that would otherwise wait (a
+   * retry's delay) and should give up rather than wait past the limit. Set
+   * by the runner, and absent when a caller builds an input by hand.
+   */
+  readonly remainingMs?: number;
 };
 
+/**
+ * What a model step reports. `tokens` is every token the call was billed for
+ * and `cost` its price, both counted against the run's caps. `outputTokens`,
+ * when a model reports it, is the part of `tokens` that was output, so the
+ * run record can keep input and output apart (A3-9's columns).
+ */
+export type StepUsage = { readonly tokens: number; readonly cost: number; readonly outputTokens?: number };
+
 export type ModelStep =
-  | { readonly kind: "tool_calls"; readonly calls: readonly ToolCallRequest[]; readonly usage: Pick<Usage, "tokens" | "cost"> }
+  | { readonly kind: "tool_calls"; readonly calls: readonly ToolCallRequest[]; readonly usage: StepUsage }
   /** `result` is checked against `siteDayResultSchema` by the runner; a model's value is `unknown` until then. */
-  | { readonly kind: "proposal"; readonly result: unknown; readonly usage: Pick<Usage, "tokens" | "cost"> };
+  | { readonly kind: "proposal"; readonly result: unknown; readonly usage: StepUsage };
 
 export interface ModelPort {
   next(input: ModelInput, signal: AbortSignal): Promise<ModelStep>;

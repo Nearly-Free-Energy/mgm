@@ -284,7 +284,19 @@ never left with a stopped run and no way to finish the investigation.
      found that content the vendor's safety systems flag can be kept longer
      than the retention otherwise in force, up to two years (unverified).
      Zero data retention is not required for A3. The model is chosen by
-     A3-11 and A3-14 and recorded on each run.
+     A3-12 and A3-14, after re-checking the vendor's retention page and the
+     model's Covered Model status, and recorded on each run.
+     **Chosen on 1 December 2026 (tushabe): Claude Sonnet 5.5
+     (`claude-sonnet-5-5`) is the model for A3-12's first harness and for the
+     evaluation (A3-14).** It is the default of the server-side setting
+     `MGM_ANTHROPIC_MODEL` (`docs/setup.md`, "The assistant's model"), which an
+     installation may set to another model's id; every run record names the
+     model, the request configuration's version and the procedure's version.
+     **Its Covered Model status and the vendor's retention page for it were
+     NOT verified when it was chosen or when this was written, and must be
+     re-checked at A3-14's sign-off,** which records the result with the date;
+     until then the sentence above ("a model that is not a Covered Model") is
+     a requirement this choice has not yet been shown to meet.
    - **Who holds the credential.** The key is a server-only environment
      variable (ADR-007 decision 5; never `NEXT_PUBLIC_`, CLAUDE.md), held by
      the installation operator under the operator's own production-change
@@ -300,25 +312,81 @@ never left with a stopped run and no way to finish the investigation.
    - **Whose data.** Sending an organization's data to the provider is that
      organization's choice (ADR-007 decision 5), made by turning on the
      assistant plugin, which is off by default. **That plugin was bundled for a
-     different purpose, and its description does not yet say this:** it lets
-     "the person's own assistant" read through MGM's assistant bridge, with
-     what it reads going "to that assistant's model provider"
-     (`src/lib/plugins/bundled.ts`), and its migration
+     different purpose.** Its description said only that it lets "the person's
+     own assistant" read through MGM's assistant bridge, with what it reads
+     going "to that assistant's model provider", and its migration
      (`20261129100000_assistant_plugin.sql`) is on `main`, so an organization
      may already have it on for the bridge. So a switch that was an organization's
      consent to its own assistant's provider must not become consent to MGM's
-     own call of the installation's key by being reinterpreted.
-   - **Proposed, owner tushabe with arindahills as code owner: a separate
-     consent for the harness.** The in-process harness is gated by the
-     assistant plugin **and** by its own organization setting, off by default
-     for every organization including those that already have the plugin on,
-     whose copy states what leaves and the vendor's terms (below). The
-     alternative, that one switch covers both, requires the plugin's
-     description and the Settings copy to change before the harness ships and
-     a stated rule for organizations already on (a notice and a re-confirmation,
-     or none); it is open until the reviewers choose. Either way, A3-11 does not
-     ship before the choice is made, and the harness refuses an organization
-     that has not given the consent it settles on.
+     own call of the installation's key by being reinterpreted. The description
+     now says this (the Settings copy, below), and the confirm step is what
+     keeps the old switch from being reinterpreted.
+   - **Chosen by tushabe on 1 December 2026: one switch.** The assistant
+     plugin's own on/off is the organization's consent to the harness sending
+     investigation data to the provider. There is no separate harness consent
+     setting. (This settles what the paragraph above left open, replaces the
+     separate consent this ADR had proposed, and is the change that makes the
+     description say what that paragraph says it did not yet say.) What follows from it, each
+     part built with A3-11:
+     - **The Settings copy.** The plugin's description in Settings, then
+       Plugins, states what leaves and to whom, in this decision's words: the
+       provider, Anthropic at `api.anthropic.com`; what a run sends, every
+       item of "What leaves, per model call" below (including each tenant
+       meter's counter readings by device id, the ids of the operation and its
+       evidence records, and closed codes and citations), and the names of the
+       organization, community, microgrid and edges that ADR-007 decision 6
+       admits, with devices by id only; what never leaves;
+       what the provider also sees; the provider's own terms for retention,
+       with the claim about flagged content kept longer marked unverified; and
+       that it is the one switch. A test pins it
+       (`src/lib/assistant-models/__tests__/consent-copy.test.ts`), and
+       `docs/setup.md`, "The assistant's model", says the same.
+     - **The rule for an organization that already has the plugin on.** It
+       turned it on for the person's own assistant, which is an outside
+       assistant reading through MGM's bridge, not MGM sending to a provider,
+       so its being on is not by itself consent to a send it was never told of.
+       No notice-and-reconfirm step and no migration is added. Instead no data
+       leaves for any organization merely because the plugin is on or the key
+       is set: a run is only a person's confirmed click on Ask the assistant,
+       whose step is an `external` action's and names the provider and what is
+       sent (`src/lib/operations/surface/assist-notice.ts`). Where no model
+       provider is registered, which is every installation with no key and
+       every test, the run is the scripted double, which makes no call, and the
+       step says nothing is sent; where one is, the step names the provider,
+       the model and what is sent. A test fails if a harness that reaches a
+       model can be registered while the step still says that nothing is sent.
+       The gate is asked again before every model call, so turning the plugin
+       off ends a run at its next call. So the paragraph above holds: a
+       switch that was consent to the person's own assistant is not
+       reinterpreted, because a send needs the confirmed click as well.
+       **Resolved on 1 December 2026 (#411), in A3-12, by the first option:**
+       the assist action was `confirm: "confirm"`, which sends no digest, so
+       a run started from an operator client with `--yes`, or by a direct
+       POST, was not bound to the step. It is now a `ceremony` (with nothing
+       to tick or type), and the route requires the digest of the step
+       `prepare` returned. The digest is a hash of the destination, the
+       provider, host and model, every line of what is sent and kept, the
+       organization and the investigation, so a step shown before the model
+       or the words changed does not start the run that now differs. A
+       request without it is refused (428
+       `operations_assist_confirmation_required`), one for another step is
+       refused (409 `operations_assist_step_changed`, on which the host
+       prepares the step again), and neither starts a run, captures a record
+       or sends anything. `mgm do` takes a ceremony only from an interactive
+       terminal, so `--yes` supplies no digest. The digest is not a secret and
+       not a signature: a script can ask `prepare` for it, as it can ask for
+       the billing close's digest, so it proves that this version of the step
+       was prepared for this investigation, not that a person read it. The
+       alternatives, one acknowledgement naming the provider and a statement
+       that a terminal `--yes` counts as the confirmation, were not taken.
+     - **Wrong once** an organization wants the person's own assistant but
+       not MGM's own sending to the provider, which one switch cannot express;
+       or the confirm step stops being the way a run starts (a run begun by a
+       schedule, a watcher or an API call that shows no step); or the provider's
+       terms or the list of what leaves changes. Then a separate setting of the
+       harness's own, off by default for every organization, is the
+       alternative this ADR had proposed, and the Settings copy, the step and
+       `docs/setup.md` change with it.
    - **What leaves, per model call:** MGM's fixed instructions and tool
      definitions; the conversation so far; and what the two tools returned.
      Those are only what the marked investigation view emits through
@@ -328,9 +396,18 @@ never left with a stopped run and no way to finish the investigation.
      and component ids, closed codes and citations) and the `/1` document the
      calculation tool derives from that. The view's content is bound by the
      closed string allowlist of `docs/investigation-evidence.md` §4, which
-     holds no names. ADR-007 decision 6 would admit the names of the
-     organization, community, microgrid and edges; if the view as A3-4 builds
-     it carries one (in a title, say), the Settings copy and this list name it.
+     holds no names, and the harness's projection
+     (`src/lib/operations/assisted-projection.ts`) passes on only the stored
+     snapshots' rows, so no name reaches a model today. ADR-007 decision 6
+     admits the names of the organization, community, microgrid and edges, and
+     the Settings copy and the confirm step say "may include" them: they are
+     deliberately wider than the projection, so that a view or projection that
+     came to carry one would already be disclosed. The readings include each
+     tenant meter's counter readings by device id (the stored `meter_readings`
+     item), which A3-5 and A3-8 send on purpose; the copy says so. If the
+     projection carries another kind of value, change this list, the copy and
+     the confirm step with it; if the copy is narrowed to the projection,
+     remove the names from all three together.
      The provider also sees the installation's address, the time and size of
      each call, and the model requested.
    - **What never leaves:** tenant names, ids or contact details; device
@@ -436,7 +513,8 @@ never left with a stopped run and no way to finish the investigation.
      one-request loop; or once more than one run per operation is wanted.
 
 7. **Prompt-injection stance: everything the model reads is data.**
-   (Proposal; tests land in the harness PR, A3-12.)
+   (Proposal; the harness PR, A3-12, built the wrapper
+   (`src/lib/assistant/model/context.ts`) and its fixtures, listed below.)
    - Every tool result is wrapped, as the assistant bridge wraps its own, in a
      delimited block with a fixed preamble saying it is untrusted data and a
      marker the data cannot contain (`packages/mgm-cli/src/mcp.ts`). ADR-007
@@ -481,11 +559,21 @@ never left with a stopped run and no way to finish the investigation.
   operator to accept. Owner: tushabe, with arindahills as code owner.
 - **The M3 compatibility definition** (decision 4): arindahills signs off or
   replaces it.
+- **The confirm step's binding** (decision 5): #411, resolved on 1 December
+  2026 in the pull request that sets the assist step's destination to the
+  provider (A3-12), by the route's requiring the step's digest. Kept here so the
+  reviewers confirm the digest's coverage and that a ceremony without an
+  acknowledgement is enough. Owner: tushabe, with arindahills as code owner.
 - **Vendor terms and the model's classification** (decision 5): re-checked
   against the vendor's current pages at sign-off, and recorded in the
-  evaluation packet with the date. Owner: whoever signs off.
+  evaluation packet with the date. Claude Sonnet 5.5's Covered Model status and
+  retention page are not verified here (decision 5, 1 December 2026). Owner:
+  whoever signs off.
 - **Token ceiling, cost cap and the reservation's stale margin** (decision 6):
-  set by A3-9 and A3-12 from the first runs.
+  A3-12 sets starting values, 500,000 tokens and a cost of 1.00 (US dollars,
+  priced from the vendor's published rates, in `PROVIDER_BUDGETS`,
+  `src/lib/operations/assisted-wiring.ts`), to be tuned from the first runs;
+  the stale margin is A3-9's. Owner: tushabe.
 - **Whether a crashed run frees its operation** (decision 6, the reservation
   row): the A3-9 migration (#386) keeps an expired reservation as the
   operation's one run, so a crash neither leaks the cap nor retries silently,
@@ -500,7 +588,7 @@ never left with a stopped run and no way to finish the investigation.
   where it stands, for the reviewers to confirm or change: the majority
   reading of "median" (decision 2); the fixed view-read tool, the
   calculation tool's input rule and the one-investigation scope (decision 3);
-  the harness's separate consent (decision 5); the reservation row and its
+  the harness's separate consent (decision 5; settled on 1 December 2026 as one switch, so no longer open); the reservation row and its
   stale-row expiry, cooperative cancellation, operator-attested provenance and
   the access-removed test (decision 6); and, in the protocol, the per-case set
   score, running arm 2 twice, the numeric-rule requirement for a dimension,

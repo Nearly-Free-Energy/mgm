@@ -32,20 +32,30 @@ const UUID_RE =
 /**
  * POST /api/microgrids/[id]/investigations/[operationId]/assist: one assisted
  * run of a running investigation, as `operations.assist-investigation`
- * (#133 A3-8; ADR-009 decisions 1, 3 and 6). NOT RELEASABLE AS A FEATURE until
- * A3-10 (history, provenance and the run cap in the view): the only harness is
- * the scripted double, which proposes what the deterministic investigator
- * computes, so nothing reaches a model. The route is released with the rest of
- * the plugin's (released-routes.ts) because an action must name a released
- * route; the plugin and the assistant are both off until an organization turns
- * them on.
+ * (#133 A3-8, A3-12; ADR-009 decisions 1, 3, 5 and 6). The page shows the run,
+ * its source and the cap (A3-10, `operations.investigation-run`). The harness
+ * is the installation's model provider's while one is registered (only while
+ * its key and model are set), and the scripted double, which proposes what the
+ * deterministic investigator computes and sends nothing, while none is
+ * (`assisted-model.ts`). The route is released with the rest of the plugin's
+ * (released-routes.ts) because an action must name a released route; the
+ * plugin and the assistant are both off until an organization turns them on.
  *
  * Human only: the session is the person's own. An agent client is refused
  * (403 `operations_agent_refused`) here as well as by middleware, which lets
  * an agent client call only AGENT_ROUTES (four GETs). Nothing about an
  * assistant widens what an agent client reaches.
  *
- * The body is AssistInvestigationBody (`@/lib/operations/schemas`): `{}`.
+ * The body is AssistInvestigationBody (`@/lib/operations/schemas`):
+ * `{ confirmation }`, the ceremony's confirmation as the host sends it, whose
+ * `digest` is that of the step `prepare` returned (#411). A request without
+ * it, with an empty body or with a stale one starts no run: 428
+ * `operations_assist_confirmation_required`, or 409 `operations_assist_step_changed`
+ * (which the action prepares again on). The check comes after the assistant's
+ * gate and before anything is captured, read or sent (`assistedStep`). A
+ * terminal `--yes` cannot supply it, since a ceremony needs an interactive
+ * terminal; a script that asks `prepare` for the digest and sends it is a
+ * client that chose to, as with the billing close.
  *
  * Order: the ids and body, the session (getUser), the microgrid's
  * organization through the caller's client, composeOperations (the person's
@@ -91,7 +101,8 @@ export async function POST(
   if (!UUID_RE.test(operationId)) {
     return NextResponse.json({ error: "Invalid investigation id — expected UUID", code: "operations_invalid_operation_id" }, { status: 400 });
   }
-  const parsed = await parseJsonBody(request, AssistInvestigationBody);
+  // An empty body is `{}`, which has no confirmation and is refused for that (428), not as bad JSON.
+  const parsed = await parseJsonBody(request, AssistInvestigationBody, { whenEmpty: {} });
   if (!parsed.ok) return parsed.response;
 
   const supabase = await createClient();
@@ -148,6 +159,7 @@ export async function POST(
       operationId,
       microgridId,
       reads: hostReadPort(host.ctx, organizationId, { project: investigationProjection }),
+      confirmation: parsed.data.confirmation,
       signal: request.signal,
     });
     const answer = stepped.ok

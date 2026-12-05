@@ -276,10 +276,11 @@ export async function runAssistedStep(deps: AssistedStepDeps, operationId: strin
         status: end.status,
         steps: cut(usage.modelCalls, RUN_BOUNDS.steps),
         toolCalls: cut(usage.toolCalls, RUN_BOUNDS.toolCalls),
-        // The runner counts one token figure; the double reports none. A model adapter that reports input and output apart
-        // changes `Usage` and this with it (A3-12).
-        inputTokens: cut(usage.tokens, RUN_BOUNDS.tokens),
-        outputTokens: 0,
+        // The runner counts one token figure, `tokens`, and an adapter that reports its output tokens apart (A3-12) adds them
+        // as `outputTokens`, a part of it: the record keeps the input as the rest. The double reports none, so both are zero.
+        // If `Usage` comes to carry cache tokens apart, they are input here until the record has columns for them.
+        inputTokens: cut(usage.tokens - (usage.outputTokens ?? 0), RUN_BOUNDS.tokens),
+        outputTokens: cut(usage.outputTokens ?? 0, RUN_BOUNDS.tokens),
         // The runner's cost is a plain amount in the provider's unit
         // (`Budgets.cost`); the record keeps millionths of it, so 0.37 is
         // stored as 370000. Zero for the double. If the harness's cost

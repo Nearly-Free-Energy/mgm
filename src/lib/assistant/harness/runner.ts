@@ -43,6 +43,7 @@ import type {
   ReadRow,
   ReadTarget,
   RunOptions,
+  StepUsage,
   StopReason,
 } from "./ports";
 import { READ_REFUSALS, RUN_SCOPE_FIELDS } from "./ports";
@@ -70,16 +71,21 @@ function hasArguments(args: unknown): boolean {
 const validPointers = (ids: unknown): ids is readonly string[] =>
   Array.isArray(ids) && ids.length <= TRACE_MAX_POINTERS && ids.every((id) => typeof id === "string" && EVIDENCE_POINTER_RE.test(id));
 
-const validUsage = (value: unknown): value is { tokens: number; cost: number } => {
-  const usage = value as { tokens?: unknown; cost?: unknown } | null;
-  return (
-    typeof usage?.tokens === "number" &&
-    typeof usage?.cost === "number" &&
-    Number.isFinite(usage.tokens) &&
-    Number.isFinite(usage.cost) &&
-    usage.tokens >= 0 &&
-    usage.cost >= 0
-  );
+const validUsage = (value: unknown): value is StepUsage => {
+  const usage = value as { tokens?: unknown; cost?: unknown; outputTokens?: unknown } | null;
+  if (
+    typeof usage?.tokens !== "number" ||
+    typeof usage?.cost !== "number" ||
+    !Number.isFinite(usage.tokens) ||
+    !Number.isFinite(usage.cost) ||
+    usage.tokens < 0 ||
+    usage.cost < 0
+  ) {
+    return false;
+  }
+  // Output tokens are a part of the tokens: a count past the whole is a model reporting wrongly.
+  const output = usage.outputTokens;
+  return output === undefined || (typeof output === "number" && Number.isFinite(output) && output >= 0 && output <= usage.tokens);
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -114,8 +120,12 @@ function raced<T>(work: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** The longest delay AbortSignal.timeout accepts (an unsigned 32-bit number of milliseconds). */
-const MAX_TIMER_MS = 2 ** 32 - 1;
+/**
+ * The longest delay a timer keeps: above a signed 32-bit number of milliseconds (about 24.8 days)
+ * the timer behind AbortSignal.timeout overflows and fires after about a millisecond. If the
+ * platform changes how it clamps, revisit.
+ */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export function createHarness(deps: HarnessDeps): Harness {
   return { run: (task, options) => runHarness(deps, task, options) };
@@ -196,8 +206,17 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     let response: ModelStep;
     const modelSignal = callSignal();
     try {
-      response = await raced(() => deps.model.next({ step, tools, observations: [...observations] }, modelSignal), modelSignal);
-    } catch {
+      const remainingMs = Math.max(0, budgets.wallClockMs - elapsed());
+      response = await raced(() => deps.model.next({ step, tools, observations: [...observations], remainingMs }, modelSignal), modelSignal);
+    } catch (error) {
+      // A call the provider answered and billed but whose reply is not used (refused, truncated) still spends:
+      // the adapter's error carries that usage, and it is counted before the run stops.
+      const billed = (error as { usage?: unknown } | null)?.usage;
+      if (validUsage(billed)) {
+        usage.tokens += billed.tokens;
+        usage.cost += billed.cost;
+        if (billed.outputTokens !== undefined) usage.outputTokens = (usage.outputTokens ?? 0) + billed.outputTokens;
+      }
       return failure(step, modelSignal);
     }
     // The step's output is discarded when the caller aborted while it ran.
@@ -205,6 +224,7 @@ export async function runHarness(deps: HarnessDeps, task: HarnessTask, options: 
     if (!validUsage(response?.usage)) return stop("adapter_failed", { kind: "adapter_failed", step });
     usage.tokens += response.usage.tokens;
     usage.cost += response.usage.cost;
+    if (response.usage.outputTokens !== undefined) usage.outputTokens = (usage.outputTokens ?? 0) + response.usage.outputTokens;
     const overspent = exhaustedBudget(budgets, usage, elapsed(), "after_call");
     if (overspent) return budgetStop(step, overspent);
 

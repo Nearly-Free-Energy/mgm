@@ -182,6 +182,30 @@ describe("readForAssistant: a stored investigation", () => {
     expect(dispose).toHaveBeenCalled();
   });
 
+  it("withholds the assistant's run, the section under the page that is not on the read list, without loading it", async () => {
+    const runView = registered(VIEWS.find((v) => v.id === "operations.investigation-run") as ViewDef);
+    const getAssistantRunHistory = vi.fn();
+    composeOperationsReader.mockImplementation(async () => ({ ok: true, data: { operations: { getInvestigation, getAssistantRunHistory }, dispose } }));
+    const base = await surfaceSnapshot();
+    surfaceSnapshot.mockImplementation(async () => ({ ...base, views: [investigationView, listView, runView] }));
+
+    const out = await read();
+    if (!out.ok) throw new Error(`refused: ${out.code}`);
+    // Named as a section the read interface withheld (as every unlisted attached view is), and never read.
+    expect(out.value.attached).toEqual([]);
+    expect(out.value.withheld).toEqual([
+      expect.objectContaining({ what: "view", view: "operations.investigation-run", title: "Assistant run", hint: "section" }),
+    ]);
+    expect(getAssistantRunHistory).not.toHaveBeenCalled();
+    // Nothing of the run is in the answer, and the investigation's own keys are the ones the entry pins.
+    const text = JSON.stringify(out.value);
+    expect(text).not.toMatch(/run_status|run_harness|run_cap|result_source|scripted/);
+    // The person's page lists the section; the assistant's answer holds none of its content.
+    const page = await dispatchView(ctx(), HREF);
+    if (!page.ok) throw new Error("page refused");
+    expect(page.value.attached.map((a) => [a.view, a.hint])).toEqual([["operations.investigation-run", "section"]]);
+  });
+
   it("keeps the ext's rows intact, whole and in order, with the record's evidence id once", async () => {
     const out = await read();
     const ext = extOf(out);

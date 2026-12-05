@@ -7493,12 +7493,41 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
+          "description": "The route reads an empty body as `{}`.",
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {},
+                "properties": {
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "digest": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "acknowledged": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "typed": {
+                        "type": "string",
+                        "maxLength": 200
+                      }
+                    },
+                    "required": [
+                      "digest",
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
                 "additionalProperties": false
               }
             }
@@ -7560,7 +7589,7 @@
             "x-mgm-codes-complete": false
           },
           "409": {
-            "description": "- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
+            "description": "- `operations_assist_step_changed`: The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one.\n- `operations_disabled`: The plugin is off for the organization the request targets. Its records are kept, and it is turned on in Settings → Plugins.\n\nAnd refusals of the route's own, which this document does not list yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7569,6 +7598,7 @@
               }
             },
             "x-mgm-codes": [
+              "operations_assist_step_changed",
               "operations_disabled"
             ],
             "x-mgm-codes-complete": false
@@ -7623,13 +7653,15 @@
               "properties": {},
               "additionalProperties": false
             },
-            "inputVersion": 1,
-            "risk": "write",
-            "confirm": "confirm",
+            "inputVersion": 2,
+            "risk": "external",
+            "confirm": "ceremony",
             "humanOnly": true,
             "targeted": false,
             "startsFrom": "any",
-            "prepareAgainOn": [],
+            "prepareAgainOn": [
+              "operations_assist_step_changed"
+            ],
             "prepareWithValues": false,
             "repeat": "safe"
           }
@@ -19361,6 +19393,13 @@
         "healthy"
       ],
       "meaning": "Whether the plugin is on could not be read, so nothing was done. Try again."
+    },
+    {
+      "code": "operations_assist_step_changed",
+      "status": [
+        409
+      ],
+      "meaning": "The route's own: what the person confirmed changed after prepare. Prepare the action again and confirm the new step; the route never takes the old one."
     },
     {
       "code": "operations_disabled",

@@ -17,11 +17,20 @@ import { siteDayResultSchema } from "../site-day-result";
 import { captureAllCases } from "../investigator/__tests__/case-evidence";
 import { investigate } from "../investigator";
 import { fitTrace, runAssistedStep, traceStoredBytes, type AssistedStepDeps } from "../assisted-step";
+import { ASSISTED_RUN_DESTINATION } from "../surface/assist-notice";
 import { REGISTERED_BUDGETS, REGISTERED_HARNESS_KINDS, REGISTERED_RUN_IDENTITY, registeredHarness } from "../assisted-wiring";
 import { operationsFailure, type OperationsCapabilityContract } from "../repository";
 import { continueAttemptKey, startInvestigation } from "../start";
 import type { Investigation, InvestigationDetail, InvestigationEvidence } from "../types";
 import { BUDGETS, echoHarness, evidenceRows, readsFrom, testRegistry } from "./assisted-helpers";
+import { ModelCredential } from "@/lib/assistant/model/credential";
+import { ModelProviderRegistry } from "@/lib/assistant/model/providers";
+import { PROCEDURE_VERSION } from "@/lib/assistant/model/procedure";
+import { HARNESS_CODE_VERSION, HARNESS_ID } from "@/lib/assistant-models/anthropic-plugin";
+import { createMessagesPort } from "@/lib/assistant-models/anthropic-messages";
+import { MODEL_CONFIG_VERSION } from "@/lib/assistant-models/messages-api";
+import { failure, fakeFetch, fixture, json } from "@/lib/assistant-models/__tests__/adapter-helpers";
+import { assistedRunFrom } from "../assisted-model";
 
 const MICROGRID = "00000000-0000-4000-8000-0000000000a1";
 const OP = "00000000-0000-4000-8000-0000000000c1";
@@ -376,6 +385,20 @@ describe("the run record (ADR-009 decision 6)", () => {
   it("answers an investigation that ended before the reservation as not running, with no id", async () => {
     const { capability } = fake({ reserveAssistantRun: refuse(409, "operation_not_running") });
     expect(await runAssistedStep(deps(capability), OP)).toMatchObject({ ok: false, failure: { code: "operation_not_running" }, investigationId: null });
+  });
+
+  it("keeps the run's input and output tokens apart when the harness reports its output tokens", async () => {
+    const { capability, finished } = fake();
+    const reporting: Harness = {
+      run: async () => ({
+        status: "stopped",
+        reason: "budget_cost",
+        usage: { modelCalls: 2, toolCalls: 1, tokens: 1_000, cost: 0.25, outputTokens: 300 },
+        trace: [{ kind: "step_start", step: 1 }, { kind: "budget_stop", step: 2, budget: "cost" }],
+      }),
+    };
+    await runAssistedStep(deps(capability, {}, (() => reporting) as never), OP);
+    expect(finished[0]).toMatchObject({ status: "stopped_budget", steps: 2, inputTokens: 700, outputTokens: 300, costMicro: 250_000 });
   });
 
   it("reserves nothing for a capture that ended the investigation or found the day not over", async () => {
@@ -740,8 +763,16 @@ describe("investigate_stored", () => {
 });
 
 describe("what the installation registers", () => {
-  it("is the scripted double and nothing else", () => {
-    expect(REGISTERED_HARNESS_KINDS).toEqual(["scripted"]);
+  it("is the scripted double, and the harness built from the model provider registry, and nothing else", () => {
+    expect(REGISTERED_HARNESS_KINDS).toEqual(["scripted", "provider"]);
+  });
+
+  it("keeps the Ask the assistant step honest about where a run goes (ADR-009 decision 5, one switch)", () => {
+    // A harness that reaches a model sends an organization's data to the provider only on a person's
+    // confirmed click, and the step names the provider only when the destination says "provider": the
+    // pull request that registers one (A3-12) set it, and this fails if one is registered without it.
+    const reachesAModel = REGISTERED_HARNESS_KINDS.some((kind) => kind !== "scripted");
+    expect(ASSISTED_RUN_DESTINATION).toBe(reachesAModel ? "provider" : "none");
   });
 
   it("reads through the reader it is given: what that reader returns is what the proposal is made from", async () => {
@@ -783,7 +814,127 @@ describe("what the installation registers", () => {
         return statSync(full).isDirectory() ? files(full) : /\.(?:[cm]?[jt]sx?)$/.test(entry) ? [full] : [];
       });
     const reach = /\bfetch\s*\(|XMLHttpRequest|WebSocket|node:https?\b|api\.anthropic|anthropic|openai|ANTHROPIC|API_KEY/i;
-    const offenders = roots.flatMap(files).filter((file) => reach.test(readFileSync(file, "utf8")));
+    // The one file that names the provider, as text a person reads in the confirm step (ADR-009 decision 5,
+    // code-owned): it still may not call or reach anything, which the same pattern less the vendor's name checks.
+    const NAMES_PROVIDER = path.resolve(__dirname, "../surface/assist-notice.ts");
+    const reachWithoutVendorName = /\bfetch\s*\(|XMLHttpRequest|WebSocket|node:https?\b|openai|API_KEY/i;
+    const offenders = roots
+      .flatMap(files)
+      .filter((file) => (file === NAMES_PROVIDER ? reachWithoutVendorName : reach).test(readFileSync(file, "utf8")));
     expect(offenders.map((file) => path.relative(path.resolve(__dirname, "../../.."), file))).toEqual([]);
+  });
+});
+
+describe("a run on the model provider's harness", () => {
+  const MODEL = "claude-sonnet-5-5";
+  const IDENTITY = { harnessId: HARNESS_ID, harnessVersion: `${HARNESS_CODE_VERSION}.${PROCEDURE_VERSION}`, modelConfigId: `${MODEL}:${MODEL_CONFIG_VERSION}` };
+
+  /** The step with the provider's harness over the Messages adapter, replies recorded and a fake fetch the only way out. */
+  async function onProvider(replies: Response[], setup: { records?: InvestigationEvidence[]; answers?: Answers } = {}) {
+    const records = setup.records ?? evidence;
+    const net = fakeFetch(replies);
+    const registry = new ModelProviderRegistry();
+    registry.register({
+      name: "anthropic",
+      host: "api.anthropic.com",
+      model: MODEL,
+      identity: IDENTITY,
+      create: (options) =>
+        createMessagesPort({ credential: new ModelCredential("sk-synthetic-run-key-0123456789"), options, fetch: net.fetch, sleep: async () => {}, report: () => {} }),
+    });
+    const run = assistedRunFrom(registry);
+    const made = fake({ gets: [ok({ investigation: inv(), evidence: records } satisfies InvestigationDetail)], ...setup.answers });
+    const reads = readsFrom(made.capability);
+    const answer = await runAssistedStep(
+      { operations: made.capability, identity: run.identity, harness: run.harness({ operations: made.capability, reads }), budgets: run.budgets, gate: allow },
+      OP
+    );
+    return { ...made, fetch: net.fetch, requests: net.calls, answer, reads, run };
+  }
+
+  const resultOf = (records: InvestigationEvidence[]) => investigate(records.map((e) => ({ id: e.id, snapshot: e.snapshot! })));
+  const replies = (result: unknown) => [
+    json(fixture("reply-read.json")),
+    json(fixture("reply-calc.json")),
+    json(fixture("reply-final.json", { RESULT: JSON.stringify(result) })),
+  ];
+
+  it("reads, calculates and writes what the model proposed, through the capability's result function, with the run recorded under the model's identity and its own figures", async () => {
+    const { answer, calls, reserved, finished, capability } = await onProvider(replies(resultOf(evidence)));
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "completed", investigation: { status: "completed" } } });
+    expect(calls.at(-1)).toBe("result");
+    expect((capability.writeResult as ReturnType<typeof vi.fn>).mock.calls[0][1]).toEqual(resultOf(evidence));
+    // The run record names the harness, its version with the procedure's, and the model with its configuration's version.
+    expect(reserved[0][1]).toEqual({ harnessId: "messages-loop", harnessVersion: "1.p2", modelConfigId: "claude-sonnet-5-5:c1" });
+    expect(calls).toContain("get");
+    expect(finished).toHaveLength(1);
+    expect(finished[0]).toMatchObject({
+      status: "completed",
+      steps: 3,
+      toolCalls: 2,
+      inputTokens: 2100 + 9800 + 10400,
+      outputTokens: 180 + 90 + 420,
+      // (22,300 input at 2.00 + 690 output at 10.00) per million, in millionths.
+      costMicro: 51_500,
+    });
+  });
+
+  it("makes its three requests only through the fake and none through the platform's fetch", async () => {
+    const native = vi.spyOn(globalThis, "fetch");
+    try {
+      const { fetch } = await onProvider(replies(resultOf(evidence)));
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(native).not.toHaveBeenCalled();
+    } finally {
+      native.mockRestore();
+    }
+  });
+
+  it("leaves the investigation running when the database refuses a citation that does not resolve, so Continue or Cancel remain", async () => {
+    const records = storedAs(captured.C17.records);
+    const result = structuredClone(resultOf(records));
+    result.findings[0] = { ...result.findings[0], cites: ["99999999-9999-4999-8999-999999999999#/items/no_data"] };
+    const { answer, finished } = await onProvider(replies(result), {
+      records,
+      answers: { writeResult: refuse(422, "result_citation_invalid") },
+    });
+    expect(answer).toMatchObject({
+      ok: true,
+      data: { outcome: "stopped", reason: "proposal_refused", refusal: "result_citation_invalid", investigation: { status: "running" } },
+    });
+    // The run ended as an error, with the figures it spent: nothing it proposed is stored.
+    expect(finished[0]).toMatchObject({ status: "error", steps: 3, toolCalls: 2 });
+  });
+
+  it("stops on a proposal the schema refuses, before any write", async () => {
+    const bad = { ...resultOf(evidence), outcome: "shrug" };
+    const { answer, calls } = await onProvider(replies(bad));
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "proposal_invalid", investigation: { status: "running" } } });
+    expect(calls).not.toContain("result");
+  });
+
+  it("stops on a provider that keeps answering 429, as an adapter failure that leaves the investigation running", async () => {
+    const { answer, calls, finished } = await onProvider([failure(429, "error-429.json"), failure(429, "error-429.json"), failure(429, "error-429.json")]);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "adapter_failed", investigation: { status: "running" } } });
+    expect(calls).not.toContain("result");
+    expect(finished[0]).toMatchObject({ status: "error", steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, costMicro: 0 });
+  });
+
+  it("stops at its own token cap, as a limit and not an error", async () => {
+    const big = json({ ...fixture("reply-calc.json"), usage: { input_tokens: 600_000, output_tokens: 10 } });
+    const { answer, finished } = await onProvider([big]);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "budget_tokens" } });
+    expect(finished[0]).toMatchObject({ status: "stopped_budget" });
+  });
+
+  it("reads only the one view of this investigation, however the model asks", async () => {
+    const { answer, reads } = await onProvider([json(fixture("reply-read.json")), json(fixture("reply-with-arguments.json"))]);
+    expect(answer).toMatchObject({ ok: true, data: { outcome: "stopped", reason: "tool_refused" } });
+    expect(reads.reads).toBe(1);
+  });
+
+  it("is named, in the identity it records, with the procedure's version, so a change of the text is visible in the record", () => {
+    expect(IDENTITY.harnessVersion).toBe(`1.${PROCEDURE_VERSION}`);
+    expect(IDENTITY.modelConfigId).toContain(MODEL_CONFIG_VERSION);
   });
 });

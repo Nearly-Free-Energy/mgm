@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    // A test never reaches the model provider through the platform's fetch (src/test/no-model-egress.ts).
+    setupFiles: ["src/test/no-model-egress.ts"],
     // Per-file environment overrides (vitest 4.x equivalent of environmentMatchGlobs):
     // component tests run in jsdom, lib tests run in node.
     // Use @vitest-environment directive in test files or projects array in workspace config.
@@ -87,6 +89,7 @@ export default defineConfig({
             "src/lib/operations/__tests__/operations.db.test.ts",
             "src/lib/operations/__tests__/start.db.test.ts",
             "src/lib/operations/__tests__/assisted-step.db.test.ts",
+            "src/lib/operations/__tests__/investigation-run.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "src/lib/operations/surface/__tests__/investigation-assistant.db.test.ts",
             // Component tests of the interface kit and host run in the
@@ -108,7 +111,7 @@ export default defineConfig({
           environment: "jsdom",
           // Stand-ins for the browser APIs jsdom lacks, and a matchMedia
           // whose viewport width a test can set.
-          setupFiles: ["src/test/gui-setup.ts"],
+          setupFiles: ["src/test/no-model-egress.ts", "src/test/gui-setup.ts"],
           // Same headroom as "components": these tests open menus, sheets
           // and dialogs through several fireEvent + waitFor steps.
           testTimeout: 15_000,
@@ -185,6 +188,7 @@ export default defineConfig({
             "src/lib/operations/__tests__/operations.db.test.ts",
             "src/lib/operations/__tests__/start.db.test.ts",
             "src/lib/operations/__tests__/assisted-step.db.test.ts",
+            "src/lib/operations/__tests__/investigation-run.db.test.ts",
             "src/lib/operations/investigator/__tests__/cases.db.test.ts",
             "src/lib/operations/surface/__tests__/investigation-assistant.db.test.ts",
             "packages/mgm-cli/src/__tests__/cli.db.test.ts",

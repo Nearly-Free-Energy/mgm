@@ -22,6 +22,8 @@ import type { GuiMeta } from "@/lib/gui/contract";
 import { SurfaceRegistry } from "@/lib/gui/host/server/surface-registry";
 import { PesapalProviderPlugin } from "@/lib/payments/providers/pesapal/plugin";
 import { SmtpTransportPlugin } from "@/lib/email/smtp/plugin";
+import { ModelProviderRegistry } from "@/lib/assistant/model/providers";
+import { AnthropicModelPlugin } from "@/lib/assistant-models/anthropic-plugin";
 import { OrganizationDirectorySurfacePlugin } from "@/lib/organization-directory/surface-plugin";
 import { CommunityManagementSurfacePlugin } from "@/lib/community-management/surface-plugin";
 import { MeteringSurfacePlugin } from "@/lib/metering/surface-plugin";
@@ -106,6 +108,18 @@ export const MailTransportsPlugin = {
   },
 } satisfies Plugin.Object<void>;
 
+/**
+ * The registry of model providers (ADR-007 decision 5). A root service, never
+ * a request one; it starts empty, and a provider is there only because its
+ * plugin registered it.
+ */
+export const ModelProvidersPlugin = {
+  name: "model-providers",
+  apply(ctx: Context) {
+    ctx.provide("modelProviders", new ModelProviderRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
 /** Load order matters only for readability; Cordis resolves `inject`. */
 export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   CatalogPlugin,
@@ -126,6 +140,8 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   PesapalProviderPlugin,
   MailTransportsPlugin,
   SmtpTransportPlugin,
+  ModelProvidersPlugin,
+  AnthropicModelPlugin,
 ];
 
 export type MgmRuntime = {
@@ -137,6 +153,7 @@ export type MgmRuntime = {
   meteringProviders: MeteringProviderFactories;
   paymentProviders: PaymentProviderRegistry;
   mailTransports: MailTransportRegistry;
+  modelProviders: ModelProviderRegistry;
   /** Platform plugin fibers, for diagnostics and tests. */
   fibers: readonly Fiber[];
 };
@@ -189,6 +206,7 @@ async function createRuntime(): Promise<MgmRuntime> {
     meteringProviders: root.get("meteringProviders") as MeteringProviderFactories,
     paymentProviders: root.get("paymentProviderRegistry") as PaymentProviderRegistry,
     mailTransports: root.get("mailTransports") as MailTransportRegistry,
+    modelProviders: root.get("modelProviders") as ModelProviderRegistry,
     fibers,
   };
 }

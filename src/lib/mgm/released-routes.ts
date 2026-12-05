@@ -207,13 +207,14 @@ const TENANT_APP_PAGE_ROUTES = [/^\/my(?:\/usage(?:\/day)?|\/apps)?$/];
 // that person's connected apps (POST, #273).
 const TENANT_ACCESS_API_ROUTES = [/^\/api\/tenants\/[^/]+\/access(?:\/[^/]+(?:\/apps\/end)?)?$/];
 
-// The list of a microgrid's investigations and one investigation by its id,
-// both served by views of the operations plugin.
-const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/]+)?$/];
+// The list of a microgrid's investigations, one investigation by its id and
+// the assistant's run of it (a section under that page, #133 A3-10), all
+// served by views of the operations plugin.
+const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/]+(?:\/run)?)?$/];
 
 // Start one (POST on the collection), and cancel, continue or ask the assistant
 // about a running one (#133 A3-8; the assistant is off for every organization
-// until a manager turns it on, and only the scripted double exists until A3-10).
+// until a manager turns it on, and the run is the scripted double unless the installation holds a model key, A3-12).
 const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/(?:cancel|continue|assist))?$/];
 
 // Sign-in for clients that are not a browser (#271, ADR-008): the page

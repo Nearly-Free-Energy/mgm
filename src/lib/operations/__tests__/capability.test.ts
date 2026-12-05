@@ -848,3 +848,77 @@ describe("reads", () => {
     expect(await make(repo({ listOperations: vi.fn(async () => { throw new Error("x"); }) })).capability.listInvestigations(MICROGRID)).toMatchObject({ status: 503 });
   });
 });
+
+describe("getAssistantRunHistory (#133 A3-10)", () => {
+  const RUN_ROW = {
+    id: "550e8400-e29b-41d4-a716-4466554400f1",
+    status: "stopped_budget",
+    harness_id: "scripted",
+    harness_version: "1",
+    model_config_id: "scripted-echo",
+    steps: 12,
+    tool_calls: 3,
+    input_tokens: 10,
+    output_tokens: 4,
+    cost_micro: 250,
+    latency_ms: 1840,
+    started_at: "2026-11-11T09:00:00Z",
+    ended_at: "2026-11-11T09:00:02Z",
+    trace: [{ kind: "step_start", step: 1 }, { kind: "budget_stop", step: 13, budget: "model_calls" }],
+  };
+
+  it("reads the operation's run and the organization's count from the last 24 hours, with the capability's clock", async () => {
+    const { capability, repository } = make(repo({ getAgentRun: vi.fn(async () => RUN_ROW), countAgentRunsSince: vi.fn(async () => 7) } as never));
+    const result = await capability.getAssistantRunHistory(OP);
+    expect(repository.countAgentRunsSince).toHaveBeenCalledWith(ORG, "2026-11-10T12:00:00.000Z");
+    expect(repository.getAgentRun).toHaveBeenCalledWith(OP);
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        investigation: expect.objectContaining({ id: OP, status: "running" }),
+        startedLast24h: 7,
+        run: {
+          id: RUN_ROW.id,
+          status: "stopped_budget",
+          harnessId: "scripted",
+          harnessVersion: "1",
+          modelConfigId: "scripted-echo",
+          steps: 12,
+          toolCalls: 3,
+          inputTokens: 10,
+          outputTokens: 4,
+          costMicro: 250,
+          latencyMs: 1840,
+          startedAt: "2026-11-11T09:00:00Z",
+          endedAt: "2026-11-11T09:00:02Z",
+          // Read from the trace's last event: nothing of the trace is served.
+          stop: "budget_model_calls",
+        },
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("step_start");
+  });
+
+  it("answers no run as null, and still counts", async () => {
+    const { capability } = make(repo({ getAgentRun: vi.fn(async () => null), countAgentRunsSince: vi.fn(async () => 50) } as never));
+    expect(await capability.getAssistantRunHistory(OP)).toMatchObject({ ok: true, data: { run: null, startedLast24h: 50 } });
+  });
+
+  it("is refused as for any read: not found, another organization's operation, a malformed id, a failed read, a disposed composition", async () => {
+    const reads = { getAgentRun: vi.fn(async () => null), countAgentRunsSince: vi.fn(async () => 0) };
+    expect(await make(repo({ ...reads, getOperation: vi.fn(async () => null) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 404 });
+    expect(await make(repo({ ...reads, getOperation: vi.fn(async () => operation({ org_id: OTHER_ORG })) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 403 });
+    expect(await make(repo(reads as never)).capability.getAssistantRunHistory("x")).toMatchObject({ status: 400 });
+    expect(await make(repo({ ...reads, getAgentRun: vi.fn(async () => { throw new Error("x"); }) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 503 });
+    expect(await make(repo({ ...reads, countAgentRunsSince: vi.fn(async () => { throw new Error("x"); }) } as never)).capability.getAssistantRunHistory(OP)).toMatchObject({ status: 503 });
+    expect(await make(repo(reads as never), metering(), { active: () => false }).capability.getAssistantRunHistory(OP)).toMatchObject({ code: "operations_composition_disposed" });
+  });
+
+  it("asks no plugin gate: the history of a stored investigation stays readable while the plugin is off", async () => {
+    const { capability, repository } = make(
+      repo({ isPluginEnabled: vi.fn(async () => false), getAgentRun: vi.fn(async () => null), countAgentRunsSince: vi.fn(async () => 0) } as never)
+    );
+    expect(await capability.getAssistantRunHistory(OP)).toMatchObject({ ok: true });
+    expect(repository.isPluginEnabled).not.toHaveBeenCalled();
+  });
+});

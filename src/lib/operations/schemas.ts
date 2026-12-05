@@ -78,11 +78,41 @@ export const CANCEL_INVESTIGATION_BODY_VERSION = 1;
 export const ContinueInvestigationBody = z.strictObject({}, { error: bodyError });
 export const CONTINUE_INVESTIGATION_BODY_VERSION = 1;
 
+const ASSIST_CONFIRMATION = "confirmation is the digest of the step Ask the assistant showed, as the host sends it";
+
 /**
  * POST /api/microgrids/[id]/investigations/[operationId]/assist: one assisted
- * run of a running investigation (#133 A3-8). Both ids come from the path;
- * the body is empty. The assistant has one run per investigation (ADR-009
- * decision 6).
+ * run of a running investigation (#133 A3-8). Both ids come from the path.
+ * The assistant has one run per investigation (ADR-009 decision 6).
+ *
+ * `confirmation` (version 2, #133 A3-12, #411) is a ceremony's, as the host
+ * sends it: the `digest` of the step that `prepare` returned
+ * (`assistStepDigest`, `./surface/assist-notice.ts`), which says where the run
+ * goes, which model it uses and what it sends, for this organization and this
+ * investigation. It is optional in the schema so that the route can answer a
+ * request without it with its own 428 (`operations_assist_confirmation_required`)
+ * and a stale one with a 409 (`operations_assist_step_changed`), which the
+ * action prepares again on; a run starts only for a request that carries the
+ * current digest. `acknowledged` is what the host always sends (the step asks
+ * for nothing to tick, so empty); `typed` is a typed step's and this one has
+ * none. If the step comes to ask for either, check it in the route and bump
+ * the version.
  */
-export const AssistInvestigationBody = z.strictObject({}, { error: bodyError });
-export const ASSIST_INVESTIGATION_BODY_VERSION = 1;
+export const AssistInvestigationBody = z.strictObject(
+  {
+    confirmation: z
+      .strictObject(
+        {
+          digest: z.string({ error: ASSIST_CONFIRMATION }).min(1, { error: ASSIST_CONFIRMATION }).max(200, { error: ASSIST_CONFIRMATION }),
+          acknowledged: z
+            .array(z.string({ error: ASSIST_CONFIRMATION }).max(64, { error: ASSIST_CONFIRMATION }), { error: ASSIST_CONFIRMATION })
+            .max(20, { error: ASSIST_CONFIRMATION }),
+          typed: z.string({ error: ASSIST_CONFIRMATION }).max(200, { error: ASSIST_CONFIRMATION }).optional(),
+        },
+        { error: ASSIST_CONFIRMATION }
+      )
+      .optional(),
+  },
+  { error: bodyError }
+);
+export const ASSIST_INVESTIGATION_BODY_VERSION = 2;

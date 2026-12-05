@@ -12,6 +12,7 @@ import type { Context } from "cordis";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BundledPlugin, MgmPluginName } from "@/lib/plugins/bundled";
 import type { MgmSurface } from "@/lib/gui/surface";
+import type { ModelProviderRegistry } from "@/lib/assistant/model/providers";
 import type { MeteringProvider } from "@/lib/metering/types";
 import { MeteringError } from "@/lib/metering/errors";
 import type { MeteringProviderName } from "@/lib/metering/registry";
@@ -237,6 +238,8 @@ declare module "cordis" {
     meteringProviders: MeteringProviderFactories;
     paymentProviderRegistry: PaymentProviderRegistry;
     mailTransports: MailTransportRegistry;
+    /** A root service: no request data, so it is not in REQUEST_SERVICES. */
+    modelProviders: ModelProviderRegistry;
     mgmRequest: MgmRequest;
   }
 }

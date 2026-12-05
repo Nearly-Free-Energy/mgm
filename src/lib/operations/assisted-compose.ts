@@ -4,6 +4,14 @@
  * refusal codes, then run the step with the gate asked again before every
  * model call (`assist-gate.ts`).
  *
+ * The step must be a confirmed one (#411): after the gate and before anything
+ * is read, captured or sent, the request's `confirmation` digest must be the
+ * digest of the Ask the assistant step as it is now, for this organization and
+ * investigation (`checkAssistConfirmation`, `./surface/assist-notice.ts`).
+ * Without it nothing starts (428), and with another step's the host prepares
+ * the step again (409). So a run is never started by a request that did not
+ * come from a step that named the provider and what is sent.
+ *
  * The route composes the operations capability itself, the way every other
  * write route of the plugin does (access, the operations plugin's gate, one
  * request scope: `composeOperations`), and hands the capability here. So the
@@ -12,17 +20,18 @@
  * `assistant_disabled`), then the step, which reserves its one run in the
  * database before the first model call and ends it whatever happens.
  *
- * The harness is an argument, with the registered double
- * (`assisted-wiring.ts`) as the default and the only one MGM registers, so
- * nothing here can call a model. The reader the harness reads through is an
- * argument too: it is the host's reader over this request's session
+ * The harness comes from the installation's model provider registry
+ * (`assisted-model.ts`): the provider's, while one is registered, which is
+ * only while the installation's key and model are set, and the scripted double
+ * (`assisted-wiring.ts`) while none is, which calls no one. A caller that
+ * passes a harness, an identity and budgets of its own (a test) gets those.
+ * The reader the harness reads through is an argument: it is the host's reader over this request's session
  * (`hostReadPort`, built by the route), and this module imports no host
  * module. Plain start and continue never come through here and never ask the
  * assistant's gate, so they work with the plugin off.
  *
- * Not releasable as a feature until A3-10: the double is the only harness,
- * and the view does not yet show a run's history, its provenance or the
- * organization's cap.
+ * The investigation page shows the run, where a result came from and the
+ * organization's cap (A3-10).
  */
 import "server-only";
 
@@ -31,8 +40,10 @@ import type { Budgets } from "@/lib/assistant/harness/budgets";
 import type { ReadPort } from "@/lib/assistant/harness/ports";
 import { assistantGateDecision, assistantStepGate } from "./assist-gate";
 import { runAssistedStep, type AssistedStepResult } from "./assisted-step";
-import { REGISTERED_BUDGETS, REGISTERED_RUN_IDENTITY, registeredHarness, type HarnessFactory } from "./assisted-wiring";
+import { currentAssistedRun, type AssistedRun } from "./assisted-model";
+import type { HarnessFactory } from "./assisted-wiring";
 import { operationsFailure, type OperationsCapabilityContract } from "./repository";
+import { checkAssistConfirmation } from "./surface/assist-notice";
 import type { AssistantRunIdentity } from "./types";
 
 export type AssistedStepOptions = {
@@ -45,10 +56,20 @@ export type AssistedStepOptions = {
   microgridId: string;
   /** The harness's reads, made for this request's session and organization. */
   reads: ReadPort;
+  /**
+   * The request's `confirmation`, as the host sent it: only its digest is
+   * read. Required for a run to start (428 without it); checked against the
+   * step the run would show (`run`, or the installation's own).
+   */
+  confirmation?: { digest?: string };
   signal?: AbortSignal;
-  /** The harness for this step; the registered double when omitted. */
+  /**
+   * The run this step makes: its harness, the identity the run record names
+   * and its limits. The installation's own (`currentAssistedRun`) when
+   * omitted; each of the three below overrides its part.
+   */
+  run?: AssistedRun;
   harness?: HarnessFactory;
-  /** What the run record names; the registered double's when omitted. */
   identity?: AssistantRunIdentity;
   budgets?: Budgets;
   now?: () => number;
@@ -65,13 +86,23 @@ export async function assistedStep(options: AssistedStepOptions): Promise<Assist
     };
   }
   const { operations } = options;
+  // The step the person was shown is the one for the run that would happen now.
+  const run = options.run ?? (await currentAssistedRun());
+  const unconfirmed = checkAssistConfirmation(
+    { run, organizationId: options.organizationId, operationId: options.operationId },
+    options.confirmation
+  );
+  if (unconfirmed) return { ok: false, failure: unconfirmed, investigationId: null };
+  const harness = options.harness ?? run.harness;
+  const identity = options.identity ?? run.identity;
+  const budgets = options.budgets ?? run.budgets;
   return runAssistedStep(
     {
       operations,
-      identity: options.identity ?? REGISTERED_RUN_IDENTITY,
+      identity,
       microgridId: options.microgridId,
-      harness: (options.harness ?? registeredHarness)({ operations, reads: options.reads }),
-      budgets: options.budgets ?? REGISTERED_BUDGETS,
+      harness: harness({ operations, reads: options.reads }),
+      budgets,
       gate: assistantStepGate(options.supabase, options.organizationId),
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.now ? { now: options.now } : {}),

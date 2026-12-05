@@ -23,9 +23,11 @@ loads the platform plugins into it:
 | `pesapal` | registers the `pesapal` factory | `paymentProviders` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
+| `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
+| `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable and `MGM_ANTHROPIC_MODEL` (default `claude-sonnet-5-5`) is a usable model name (`src/lib/assistant-models/anthropic-plugin.ts`); the provider carries its model and the run identity a run record names it by, the credential is held in an opaque `ModelCredential` that only the Messages API adapter reads, and registration makes no network call. The assisted step's harness is built from this registry (`src/lib/operations/assisted-model.ts`): the provider's while one is registered, the scripted double while none is | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
 
-Platform plugins hold no request data, credentials, or database clients.
+Platform plugins hold no request data, organization credentials, or database clients. The one credential one holds is the installation's own model key (`anthropic-model`, from the server's environment, kept in an opaque `ModelCredential` that prints as a placeholder); if a platform plugin comes to hold an organization's credential, revisit this.
 A mail transport is built for one send from settings its caller has already
 authorized and decrypted (an organization's email sender, read by
 `PUT /api/organizations/[id]/email-sender` after its access check); the
@@ -237,12 +239,37 @@ before every model call and before the write, and the proposal written through
 with its figures and closed trace whatever happens
 (`fn_operation_agent_run_finish`). Any stop leaves the investigation running
 (200 `outcome: "stopped"`): Continue stores the standard result, Cancel ends it.
-The slice is not releasable as a feature until A3-10 (history, provenance and
-the run cap in the view), and nothing reaches a model: the only harness is the
-double. The page offers Ask the assistant only while the assistant plugin is on
-(`assistant-state.ts`) and says of a running investigation with a record and no
-result that the assistant may not have been asked yet, may be running or may
-have stopped (A3-10 reads the run record and makes the line exact). The investigation
+The page shows the run (A3-10, below). The harness is the model provider's
+while one is registered (only while the installation's key and model are set)
+and the scripted double, which reaches no model, while none is
+(`src/lib/operations/assisted-model.ts`); the action is a ceremony whose route
+requires the digest of the step it showed (#411). The page offers Ask the assistant only while
+the assistant plugin is on (`assistant-state.ts`), the investigation has no run
+and the organization's cap of runs in 24 hours has room, and says of a running
+investigation with a record and no result that the assistant may not have been
+asked yet, may be running or may have stopped; the section below says which the
+run record knows. The run is its own view, `operations.investigation-run`
+(`/microgrids/[id]/investigations/[operationId]/run`, attached as a section
+under the investigation, not marked and not on `assistant-reads.ts`, so the
+read interface withholds it and the investigation's list entry is unchanged):
+the harness and its version, the model configuration, the steps, tool calls,
+tokens, cost and time of the run record, a closed line for its status and for
+why it stopped (read from the last event of the stored trace), where a stored
+result came from ("An assisted run is recorded for this investigation; form and
+citations checked" for a run recorded `completed`, "Investigator" with no run
+or a run that ended without a proposal, "Not known yet" while the run has not
+reported an end or ended in an error its trace cannot place: the run record's
+attestation and no more, in the words ADR-009 decisions 1 and 6 set, which never
+say "checked by the database", "produced by the assistant" or "verified", since
+nothing ties a stored result to a run), and the organization's count of runs started in the
+last 24 hours against the cap, which the database counts and enforces
+(`fn_operation_agent_run_reserve`; `assistant-run.ts` mirrors its constants and
+`assistant-run.test.ts` fails when the migration differs). A `running` row 10
+minutes old or older is read as `expired`, as the next reserve will write it.
+It reads the run through the person's own client and the table's `FOR SELECT`
+policy (`composeOperationsReader`, `getAssistantRunHistory`), never `started_by`
+and never the trace's events. The investigation view's list entry is unchanged.
+The investigation
 view is marked `agent: "read"` and listed in `assistant-reads.ts` (A3-5,
 ADR-007 decision 9), for the operator's own session only (no `agentClient`);
 the list view is neither. Their
@@ -394,16 +421,33 @@ runs, after the release allowlist:
   off and is refused; a token with no `client_id` is a browser session's,
   sent from a script, and is refused too: ADR-008's amendment of 26 Nov
   2026); the token must be signed with ES256 by one of the project's
-  published keys (`/auth/v1/.well-known/jwks.json`, fetched at most every
-  ten minutes, so a key id not in that set is refused without fetching it
-  again) and not have expired; and Supabase Auth must answer `GET /user`
-  for it (`verifyBearer` in `src/lib/runtime/bearer.ts`), so a revoked
-  client is refused at once; otherwise `401 unauthenticated`. When the keys
-  cannot be fetched, or Auth does not answer within five seconds, cannot be
-  reached, or answers with an error of its own (a `5xx` or `429`), the
-  request is `503 auth_unavailable` instead, still refused,
-  so the client can tell an outage from a dead token and try again rather
-  than sign in again;
+  published keys (`/auth/v1/.well-known/jwks.json`) and not have expired;
+  and Supabase Auth must answer `GET /user` for it (`verifyBearer` in
+  `src/lib/runtime/bearer.ts`), so a revoked client is refused at once;
+  otherwise `401 unauthenticated`. So the project's current signing key
+  must be ES256: on any other key every client request is `401` while
+  browser sessions keep working, since middleware's `getClaims()` also
+  verifies an RSA key and falls back to asking Auth for any other, where
+  `verifyBearer` refuses. The keys are fetched again
+  every ten minutes (`KEYS_TTL_MS`), so a key the key-set endpoint stops
+  serving stops verifying within ten minutes while the set still lists a
+  usable key (otherwise the last keys stay, and Auth refuses the dropped
+  key's tokens at `GET /user`); a token naming a key id the cached set
+  lacks fetches them again first, once the set is at least 30 seconds old
+  (`KEYS_RETRY_MS`), so a key is picked up within about 30 seconds of the
+  endpoint serving it, and the keys are fetched at most once per 30
+  seconds per instance whatever key ids callers send. Supabase's edge
+  caches the endpoint for 10 minutes, so it serves a new key, and stops
+  serving a revoked one, up to 10 minutes late (`docs/setup.md`, "Rotating
+  the signing key"). An answer with no usable key (an
+  error, a body that is not a key set, or a set with no ES256 P-256 signing
+  key) never replaces the last keys fetched; it is logged, and tried again
+  after 30 seconds. With no keys fetched yet, a set with no usable key
+  refuses every token as `401`. When the keys cannot be fetched at all, or
+  Auth does not answer within five seconds, cannot be reached, or answers
+  with an error of its own (a `5xx` or `429`), the request is
+  `503 auth_unavailable` instead, still refused, so the client can tell an
+  outage from a dead token and try again rather than sign in again;
 - once the token is accepted, each request counts against its person and
   client: past 120 in a minute (`CLIENT_REQUESTS_PER_WINDOW` in
   `src/lib/runtime/client-limits.ts`), the request is `429 rate_limited`

@@ -22,15 +22,22 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assertEnvironmentReady,
   cleanupTestData,
+  clientAs,
   createTestUser,
+  mintAgentJwt,
   serviceClient,
   shouldSkip,
+  TEST_AGENT_CLIENT_ID,
   type TestUser,
 } from "@/lib/supabase/__tests__/rls.helpers";
+import { recordCaller } from "@/lib/runtime/caller";
 
 let caller: TestUser | null = null;
+/** An agent client's, when the request is an assistant's: built on the person's agent token (mgm_agent). */
+let agentClient: ReturnType<typeof clientAs> | null = null;
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => {
+    if (agentClient) return agentClient;
     if (!caller) throw new Error("[investigations.db] no caller");
     return caller.client;
   },
@@ -71,12 +78,26 @@ type Model = {
   body: { sections?: { title?: string; fields: { key: string; value: { text: string } }[] }[]; rows?: { id: string; actions: { action: string }[] }[] };
 };
 
-const view = (href: string) => GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}`));
+const view = (href: string, org?: string) =>
+  GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}${org ? `&org=${org}` : ""}`));
 const as = async (user: TestUser | null, href: string) => {
   caller = user;
   return view(href);
 };
+/** The same request as an agent client of `user`, the way createClient builds one from a client's token. */
+const asAgent = async (user: TestUser, href: string) => {
+  caller = user;
+  agentClient = clientAs(await mintAgentJwt(user.userId));
+  recordCaller(agentClient, { kind: "agent", clientId: TEST_AGENT_CLIENT_ID });
+  try {
+    // An assistant names the organization it reads in (`org`).
+    return await view(href, ORG);
+  } finally {
+    agentClient = null;
+  }
+};
 const investigationHref = (op = operation, microgrid = MG) => `/microgrids/${microgrid}/investigations/${op}`;
+const runHref = (op = operation, microgrid = MG) => `${investigationHref(op, microgrid)}/run`;
 
 async function setOperations(enabled: boolean | null) {
   const svc = await serviceClient();
@@ -271,6 +292,46 @@ desc("the investigation view through the host", () => {
   ] as const)("is a plain 404 for %s", async (_name, who, href) => {
     const user = { manager, other, tenant: tenantUser }[who];
     expect((await as(user, href())).status).toBe(404);
+  });
+});
+
+desc("the assistant's run view through the host (A3-10)", () => {
+  it("serves the run at its own path to the organization's manager, as a section of the investigation, and lists it under the investigation's page", async () => {
+    const res = await as(manager, runHref());
+    expect(res.status).toBe(200);
+    const model = (await res.json()) as Model;
+    expect(model).toMatchObject({ view: "operations.investigation-run", org: ORG, entity: { kind: "operations.operation", id: operation } });
+    expect(model.body.sections!.map((s) => s.title)).toEqual(["Assistant run", "Run limit"]);
+    const page = (await (await as(manager, investigationHref())).json()) as Model;
+    expect(page.attached.filter((a) => a.view === "operations.investigation-run").map((a) => [a.hint, a.href])).toEqual([["section", runHref()]]);
+  });
+
+  it.each([
+    ["a tenant-only person", "tenant"],
+    ["another organization's manager", "other"],
+  ] as const)("is a plain 404 for %s, at the run's path and at a path under another microgrid", async (_name, who) => {
+    const user = { other, tenant: tenantUser }[who];
+    expect((await as(user, runHref())).status).toBe(404);
+    expect((await as(user, runHref(operation, MG_OTHER))).status).toBe(404);
+  });
+
+  it("is a plain 404 under another microgrid's path and for an id that is not an investigation, for the manager", async () => {
+    expect((await as(manager, runHref(otherMicrogridOperation, MG))).status).toBe(404);
+    expect((await as(manager, runHref("e7b00000-0000-4000-8006-0000000000ff"))).status).toBe(404);
+    expect((await as(manager, runHref("not-a-uuid"))).status).toBe(404);
+  });
+
+  it("is a 404 for an agent client, the organization's manager's own included, with the assistant on: the view is not one an assistant reads", async () => {
+    await setAssistant(true);
+    try {
+      const res = await asAgent(manager, runHref());
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(404);
+      expect(await res.json()).toMatchObject({ ok: false, code: "gui_not_found" });
+      // A tenant-only person's agent client reaches no more.
+      expect((await asAgent(tenantUser, runHref())).status).toBe(404);
+    } finally {
+      await setAssistant(null);
+    }
   });
 });
 

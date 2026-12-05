@@ -24,21 +24,51 @@ export type BearerCheck =
 /**
  * The project's published signing keys (`/auth/v1/.well-known/jwks.json`),
  * the ES256 keys only, by key id. Supabase Auth signs every access token with
- * one of them (the project's key is ES256; middleware's getClaims() relies on
- * the same), and publishes a new key before it signs with it, so a token
- * whose key id is not in a set at most KEYS_TTL_MS old is refused without
- * fetching the keys again. If the project moves to another algorithm or a
- * shared-secret key, every bearer token is refused here as `auth_refused`:
- * revisit this with middleware's getClaims() note.
+ * one of them when the project's current key is ES256. Middleware's
+ * getClaims() verifies the session cookie against the same published keys,
+ * but also verifies an RSA key and asks Auth instead (getUser()) for a
+ * shared-secret token or a key id the published set lacks, where
+ * verifyBearer refuses: if the project moves to another algorithm or a
+ * shared-secret key, every bearer token is refused here as `auth_refused`
+ * while browser sessions keep working. Revisit this with middleware's
+ * getClaims() note (auth-js v2's behaviour; if it stops falling back,
+ * revisit both).
+ *
+ * A set is used for KEYS_TTL_MS, then fetched again, so a key the endpoint
+ * stops serving stops verifying tokens within KEYS_TTL_MS, provided the
+ * answer still lists a usable key (an answer with none keeps the last set,
+ * and Supabase Auth then refuses the dropped key's tokens at GET /user). A
+ * token naming a key id the set lacks fetches the keys again first, once the
+ * set is at least KEYS_RETRY_MS old (newKeyMayBePublished), so a key is
+ * picked up within about KEYS_RETRY_MS of the endpoint serving it, and the
+ * keys are fetched at most once per KEYS_RETRY_MS whatever key ids callers
+ * send. The endpoint lags the project: Supabase's edge caches it for 10
+ * minutes (its signing keys guide), so docs/setup.md's rotation note keeps a
+ * standby key published for that plus KEYS_TTL_MS before rotating; if that
+ * cache's lifetime changes, revisit the note. This relies on Supabase
+ * publishing a key before it signs with it; if a token's key could be
+ * published only after the token is used, revisit.
  */
 export const KEYS_TTL_MS = 10 * 60_000;
-/** How long a failed fetch of the keys is remembered before trying again. */
+/**
+ * How long a fetch of the keys that gave no usable key is remembered before
+ * trying again, and the least age of a set that a token naming an unknown
+ * key id fetches again.
+ */
 export const KEYS_RETRY_MS = 30_000;
 
+/** A set holding at least one key: an answer with none never replaces one. */
 type SigningKeys = { url: string; keys: Map<string, CryptoKey>; fetchedAt: number };
+/**
+ * The last fetch that gave no usable key. `failed`: no answer, an error
+ * status, or a body that is not a key set. `empty`: a key set with no ES256
+ * P-256 signing key that imports, which is what a project whose current key
+ * is not ES256 publishes.
+ */
+type KeysFailure = { url: string; at: number; kind: "failed" | "empty" };
 let signingKeys: SigningKeys | undefined;
-let keysFailedAt: { url: string; at: number } | undefined;
-let keysInFlight: { url: string; promise: Promise<SigningKeys | undefined> } | undefined;
+let keysFailedAt: KeysFailure | undefined;
+let keysInFlight: { url: string; promise: Promise<void> } | undefined;
 
 /** For tests: forget the cached keys. */
 export function resetSigningKeysForTests(): void {
@@ -47,13 +77,17 @@ export function resetSigningKeysForTests(): void {
   keysInFlight = undefined;
 }
 
-async function fetchSigningKeys(url: string): Promise<SigningKeys | undefined> {
+type KeysAnswer = { keys: Map<string, CryptoKey> } | { kind: KeysFailure["kind"]; detail: string };
+
+async function fetchSigningKeys(url: string): Promise<KeysAnswer> {
   try {
     const res = await boundedFetch(`${url}/auth/v1/.well-known/jwks.json`);
-    if (!res.ok) return undefined;
-    const body = (await res.json()) as { keys?: unknown };
+    if (!res.ok) return { kind: "failed", detail: `HTTP ${res.status}` };
+    const body: unknown = await res.json();
+    const listed = typeof body === "object" && body !== null ? (body as { keys?: unknown }).keys : undefined;
+    if (!Array.isArray(listed)) return { kind: "failed", detail: "the answer is not a key set" };
     const keys = new Map<string, CryptoKey>();
-    for (const jwk of Array.isArray(body.keys) ? body.keys : []) {
+    for (const jwk of listed) {
       if (typeof jwk !== "object" || jwk === null) continue;
       const k = jwk as JsonWebKey & { kid?: unknown; use?: unknown };
       if (typeof k.kid !== "string" || k.kty !== "EC" || k.crv !== "P-256") continue;
@@ -72,43 +106,83 @@ async function fetchSigningKeys(url: string): Promise<SigningKeys | undefined> {
         // A key that does not import verifies nothing; the others still do.
       }
     }
-    return { url, keys, fetchedAt: Date.now() };
-  } catch {
-    return undefined;
+    if (keys.size === 0) return { kind: "empty", detail: `${listed.length} key(s) listed, none an ES256 P-256 signing key` };
+    return { keys };
+  } catch (error) {
+    return { kind: "failed", detail: error instanceof Error ? error.name : "unknown error" };
   }
+}
+
+/**
+ * Fetches the keys, or joins the fetch already under way. An answer with a
+ * usable key replaces the set; any other answer keeps the set it had and is
+ * remembered (keysFailedAt), so nothing fetches again for KEYS_RETRY_MS, and
+ * is logged once, which is therefore at most once per KEYS_RETRY_MS.
+ */
+function refreshSigningKeys(url: string): Promise<void> {
+  if (keysInFlight?.url === url) return keysInFlight.promise;
+  const promise = fetchSigningKeys(url).then((answer) => {
+    if ("keys" in answer) {
+      signingKeys = { url, keys: answer.keys, fetchedAt: Date.now() };
+      keysFailedAt = undefined;
+    } else {
+      keysFailedAt = { url, at: Date.now(), kind: answer.kind };
+      const kept = signingKeys?.url === url ? "keeping the last keys fetched" : "no keys to check client tokens with";
+      console.error(`[bearer] the project's signing keys gave no usable key (${answer.detail}); ${kept}, trying again after ${KEYS_RETRY_MS / 1000} s`);
+    }
+    if (keysInFlight?.promise === promise) keysInFlight = undefined;
+  });
+  keysInFlight = { url, promise };
+  return promise;
+}
+
+const cachedKeys = (url: string) => (signingKeys?.url === url ? signingKeys : undefined);
+const failedRecently = (url: string, now: number) => keysFailedAt?.url === url && now - keysFailedAt.at < KEYS_RETRY_MS;
+
+/**
+ * The keys to check with: the last set fetched, whatever its age; with none,
+ * an empty set when the project's last answer listed no usable key (every
+ * token is then refused, as for a project not on ES256), and undefined when
+ * the keys could not be fetched at all.
+ */
+function knownSigningKeys(url: string): Map<string, CryptoKey> | undefined {
+  const cached = cachedKeys(url);
+  if (cached) return cached.keys;
+  return keysFailedAt?.url === url && keysFailedAt.kind === "empty" ? new Map() : undefined;
 }
 
 /**
  * The cached keys while fresh; otherwise one fetch shared by every request
- * that waits for it. A failed fetch keeps the last keys it had, if any, and
- * is not tried again for KEYS_RETRY_MS. Undefined: no keys to check with.
+ * that waits for it, unless a fetch gave no usable key within KEYS_RETRY_MS.
+ * Undefined: no keys to check with.
  */
 async function currentSigningKeys(url: string): Promise<Map<string, CryptoKey> | undefined> {
   const now = Date.now();
-  const cached = signingKeys?.url === url ? signingKeys : undefined;
+  const cached = cachedKeys(url);
   if (cached && now - cached.fetchedAt < KEYS_TTL_MS) return cached.keys;
-  if (keysFailedAt?.url === url && now - keysFailedAt.at < KEYS_RETRY_MS) return cached?.keys;
-  if (keysInFlight?.url !== url) {
-    const promise = fetchSigningKeys(url).then((fetched) => {
-      if (fetched) {
-        signingKeys = fetched;
-        keysFailedAt = undefined;
-      } else {
-        keysFailedAt = { url, at: Date.now() };
-      }
-      keysInFlight = undefined;
-      return fetched;
-    });
-    keysInFlight = { url, promise };
-  }
-  const fetched = await keysInFlight!.promise;
-  return fetched?.keys ?? cached?.keys;
+  if (!failedRecently(url, now)) await refreshSigningKeys(url);
+  return knownSigningKeys(url);
+}
+
+/**
+ * Whether a token naming a key id the set lacks may fetch the keys again:
+ * only when the set is at least KEYS_RETRY_MS old and no fetch gave no
+ * usable key within KEYS_RETRY_MS, so callers sending made-up key ids cause
+ * at most one fetch per KEYS_RETRY_MS.
+ */
+function newKeyMayBePublished(url: string): boolean {
+  const now = Date.now();
+  const cached = cachedKeys(url);
+  if (failedRecently(url, now)) return false;
+  return !cached || now - cached.fetchedAt >= KEYS_RETRY_MS;
 }
 
 /**
  * Whether the token is signed with ES256 by one of the project's published
- * keys and, when it carries `exp`, has not expired. `unavailable`: no keys
- * could be fetched, so nothing is known about the token.
+ * keys and, when it carries `exp`, has not expired. A key id the cached set
+ * lacks fetches the keys again first when newKeyMayBePublished allows it.
+ * `unavailable`: no keys could be fetched, so nothing is known about the
+ * token.
  */
 async function signatureCheck(token: string, url: string): Promise<"valid" | "invalid" | "unavailable"> {
   const parts = token.split(".");
@@ -122,7 +196,13 @@ async function signatureCheck(token: string, url: string): Promise<"valid" | "in
   if (typeof header !== "object" || header === null || header.alg !== "ES256" || typeof header.kid !== "string") return "invalid";
   const keys = await currentSigningKeys(url);
   if (!keys) return "unavailable";
-  const key = keys.get(header.kid);
+  let key = keys.get(header.kid);
+  if (!key) {
+    // Look again in whatever set is current after the fetch, or after one
+    // another request finished while this one waited.
+    if (newKeyMayBePublished(url)) await refreshSigningKeys(url);
+    key = knownSigningKeys(url)?.get(header.kid);
+  }
   if (!key) return "invalid";
   const signature = Buffer.from(parts[2], "base64url");
   if (signature.length !== 64) return "invalid";

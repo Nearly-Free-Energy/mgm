@@ -1,0 +1,14 @@
+{
+  "id": "msg_01FixtureReply",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "content": [
+    {
+      "type": "text",
+      "text": "x"
+    }
+  ],
+  "stop_reason": "end_turn",
+  "stop_sequence": null
+}

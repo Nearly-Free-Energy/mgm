@@ -230,6 +230,8 @@ browser bundle or the image. The decision is recorded in
 | `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL` | no | no | `1` allows `MGM_SMTP_URL` to be plaintext `smtp://` to a name with no dot, such as docker compose's `smtp://mailpit:1025`. Set it only where that name is a mail catcher in the same container network, never in production: sign-in links are credentials, and a dotless name may resolve to another machine |
 | `MGM_GUI` | no | no | Which compiled-in interface (`src/gui/meta.ts`) serves this installation's pages. Unset or blank means `gridtop`, the default. The interface pages read it and link that interface's stylesheet; payment and sign-in pages do not |
 | `MGM_METERING_FIXTURES` | no | no | `on` (or `1`, `true`) lets the fixture metering provider generate synthetic site data and meter energy for edges whose id starts with `SYNTHETIC-EDGE-` ([Synthetic site data](#synthetic-site-data)). Unset, blank, `off`, `0` or `false` means off. Read when the server's runtime starts, so a change needs a restart |
+| `MGM_ANTHROPIC_API_KEY` | no | no | The installation's key for the Claude API, which MGM's own assistant calls with ([The assistant's model](#the-assistants-model)). Unset or blank means no model is configured and MGM works as it did; a value that cannot be a key (spaces, control or non-ASCII characters, over 512 characters) counts as unset and is logged at server start, naming the variable and never the value. Read when the server's runtime starts, so a change needs a restart. Never `NEXT_PUBLIC_`, never sent to the browser, never logged. The vendor's own `ANTHROPIC_API_KEY` is not read |
+| `MGM_ANTHROPIC_MODEL` | no | no | The model MGM's own assistant calls ([The assistant's model](#the-assistants-model)). Unset or blank means `claude-sonnet-5-5`. A value that is not a model id of the shape MGM keeps in a run record (lower-case letters, digits, `.`, `_` and `-`, at most 60) registers no model provider at all, and is logged at server start, naming the variable and never the value, so a mistyped id never becomes another model. Read when the server's runtime starts, with the key, so a change needs a restart. Server-side only, never `NEXT_PUBLIC_`. Every run record names the model, the request configuration's version and the procedure's version. Whether the model is a Covered Model, and the vendor's retention terms for it, are not verified here: re-check them when you change it |
 | `MGM_CLIENT_TOKENS` | no | no | Whether MGM's `/api` routes accept a client's bearer token (the CLI, the assistant bridge; [Clients that are not a browser](#clients-that-are-not-a-browser)). Unset, blank, `on`, `1` or `true` accepts them; `off`, `0` or `false` refuses every one with `403 client_tokens_off`, and so does any other value, so a mistyped value never leaves them on; such a value is also logged at server start, naming the variable and never the value. Browser sessions are unaffected. A running server keeps the environment it started with, so a change takes effect only after a redeploy or restart, never on the next request |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
 
@@ -257,6 +259,10 @@ looks like a GUI name. It does not stop payment pages or webhooks, which render 
 interface. An `MGM_METERING_FIXTURES` value other than on or off is logged
 as an error naming the variable, never the value, and counts as off; `on`
 is logged as a warning, so synthetic data is never on unnoticed. An
+`MGM_ANTHROPIC_API_KEY` that cannot be a key is logged as an error, and a usable
+one as a notice naming the host and the model, both without the value; an
+`MGM_ANTHROPIC_MODEL` that cannot be a model name is logged as an error the same
+way, and no provider is registered. An
 `MGM_CLIENT_TOKENS` value other than on or off is logged as an error the
 same way, naming the variable and never the value; every client token is
 refused while it is set so. A
@@ -412,8 +418,49 @@ the version a project runs with `curl <supabase-url>/auth/v1/health -H
   different lifetime needs a migration that changes the hook to match. The
   project's Site URL must be MGM's address (`MGM_APP_URL`). These dashboard
   steps have not yet been checked against a hosted project (ADR-008,
-  Consequences), so read each setting back after saving. Supabase recommends
-  an asymmetric signing key (ES256) for the OAuth server.
+  Consequences), so read each setting back after saving.
+
+  **Client tokens need the project's current signing key to be ES256**, an
+  asymmetric JWT signing key on the P-256 curve. MGM checks each client
+  token's signature against the project's published keys before asking
+  Supabase Auth about it, and refuses every client token signed any other
+  way (an RSA key or the legacy shared secret) with `401`, while browser
+  sessions keep working (`docs/cordis-runtime.md` § "Who is calling").
+  Nothing in this repository records a hosted project's key type, so read
+  it back before turning the OAuth server on: `curl -sS
+  https://<ref>.supabase.co/auth/v1/.well-known/jwks.json` must list a key
+  with `"kty":"EC"`, `"crv":"P-256"` and `"alg":"ES256"`, and the dashboard's
+  JWT signing keys settings must show that key as the current one. After the
+  first `mgm login` ("What the person sees", below), check that a fresh
+  access token's header names that key: with the token file `mgm whoami`
+  names,
+
+  ```bash
+  jq -r '.access_token | split(".")[0]' <token file> |
+    node -e 'process.stdin.on("data", (d) => console.log(Buffer.from(String(d).trim(), "base64url").toString()))'
+  ```
+
+  prints `"alg":"ES256"` and a `kid` the key set lists.
+
+  *Rotating the signing key.* Create the new ES256 key as a standby key
+  first, check that `/auth/v1/.well-known/jwks.json` lists it, and keep it
+  as the standby key for at least 20 minutes before rotating to it.
+  Supabase's edge caches that endpoint for 10 minutes (Supabase's signing
+  keys guide), and MGM fetches the keys again every ten minutes
+  (`KEYS_TTL_MS` in `src/lib/runtime/bearer.ts`), so after 20 minutes every
+  server instance already knows the key and no client token is refused for
+  it. Rotate sooner and MGM fetches the keys when it first sees a token
+  naming the new key, unless it fetched them in the last 30 seconds
+  (`KEYS_RETRY_MS`); while the edge still serves the old key set, that
+  fetch does not find the key either, so a client token of the new key may
+  be refused with `401` for up to about ten and a half minutes per server
+  instance. A key the project no longer publishes (revoked) stops verifying
+  client tokens in MGM within about 20 minutes (the edge cache plus
+  `KEYS_TTL_MS`) while the key set still lists a usable ES256 key; if it
+  lists none, MGM keeps the last keys it fetched, and Supabase Auth refuses
+  the revoked key's tokens when MGM asks it about them (`GET /user`).
+  Revoke the previous key only once its tokens have expired (`jwt_expiry`,
+  one hour by default).
 - *Docker mode:* the OAuth server stays off, so no client can sign in.
 
 If the access-token hook is not on, or the migrations up to
@@ -665,16 +712,27 @@ clients from `public.mgm_clients`, so the token hook refuses every refresh.
 Tokens already issued keep working at the database API until they expire.
 The browser is unaffected and nothing stored is lost.
 
-**Every client request answers `401` after a Supabase Auth upgrade.** MGM
+**Every client request answers `401`.** Two causes are likely: a Supabase
+Auth upgrade, and the project's signing key (below). After an upgrade: MGM
 checks each bearer token at Supabase Auth's `GET /user`, which Auth
 v2.198.0 still answers for a client's token as a temporary exception. When
 an Auth version stops answering it, every bearer request is refused with
-`401 unauthenticated`, closed, and browser sessions are unaffected. On a
-hosted project, which upgrades Auth without a release of MGM, that is the
-likely cause; the fix is a release of MGM that checks tokens at `GET
-/oauth/userinfo` instead (ADR-008 decision 6). A `503` with
-`"code":"auth_unavailable"` is different: Supabase Auth did not answer in
-time or answered with an error of its own, and the client may try again.
+`401 unauthenticated`, closed, and browser sessions are unaffected. A
+hosted project upgrades Auth without a release of MGM; the fix is a
+release of MGM that checks tokens at `GET /oauth/userinfo` instead
+(ADR-008 decision 6). A `503` with `"code":"auth_unavailable"` is
+different: Supabase Auth did not answer in time or answered with an error
+of its own, and the client may try again.
+
+The signing key: MGM accepts client tokens signed with ES256 only (step 1,
+"Hosted"). If the key set at `/auth/v1/.well-known/jwks.json` lists no EC
+P-256 key with `alg` ES256, or the project's current key is an RSA key or
+the legacy shared secret, every client token is refused. Move the project
+to an ES256 key as step 1 says; MGM picks it up within about 30 seconds of
+the first token signed with it once the endpoint serves it, which
+Supabase's edge cache can delay by up to 10 minutes. When the key set
+answers with no usable key, MGM's server log has a line starting
+`[bearer] the project's signing keys gave no usable key`.
 
 **A client request answers `429`.** MGM limits each person's client to 120
 requests a minute (`CLIENT_REQUESTS_PER_WINDOW`), and to 20 loads a minute
@@ -739,6 +797,106 @@ After renaming, redeploy and confirm login and a payment link.
 Changing an installation's public URL also means updating the payment
 provider's notification registration, the payment worker URL in Vault, and
 Supabase Auth's site and redirect URLs (`docs/payments-rollout.md`).
+
+## The assistant's model
+
+MGM's own assistant (the investigation of a finished site day, #133) calls the
+Claude API with the installation's own key (ADR-009 decision 5). Nothing in MGM
+needs it: with no key set, no model provider is registered and every other
+part of MGM works unchanged.
+
+1. Create a key for a project of its own at the provider, with a spend limit
+   set there. It is the one budget that does not rest on MGM's per-process
+   limits.
+2. Set `MGM_ANTHROPIC_API_KEY` in the server's environment, the way the
+   installation sets its other secrets, and restart the server. For local
+   development set it in `.env.local` with a key of your own. Never put a key
+   in the repository or in CI: CI holds no model credential and runs only the
+   scripted double.
+3. Optionally set `MGM_ANTHROPIC_MODEL` to another model's id. Unset means
+   `claude-sonnet-5-5`, the model chosen for the first harness and its
+   evaluation (ADR-009 decision 5, 1 December 2026). The setting is
+   server-side and read once at start, with the key. Whether a model is a
+   Covered Model (which the vendor holds for 30 days) and what the vendor
+   keeps of a call are the vendor's terms, which this repository does not
+   verify: read the vendor's pages for the model you set, and again at the
+   evaluation's sign-off (A3-14).
+4. At start-up MGM logs that the key is set, the host it is for
+   (`api.anthropic.com`) and the model, or that the key or the model name is
+   not usable. The line says what an organization that has the assistant on can
+   send, when a person confirms a run. It follows the same setting as the
+   confirm step (`ASSISTED_RUN_DESTINATION`). Neither line holds the key.
+
+**One switch.** The assistant plugin's own on/off, in Settings, then Plugins,
+is the organization's consent to MGM's own assistant sending an
+investigation's data to the model provider (ADR-009 decision 5, chosen on 1
+December 2026). There is no second setting of the harness's own. The plugin
+is off for every organization until its manager turns it on, and its
+Settings description says what leaves and to whom: a run sends Anthropic, at
+`api.anthropic.com`, MGM's fixed instructions and tool definitions, the
+conversation so far, the investigation's readings (including each tenant
+meter's counter readings, by device id) and values calculated from them,
+closed codes and citations, device types, dates, the time zone, the ids of
+the organization, community, microgrid, edges and devices, the ids of the
+investigation and its evidence records, and OpenEMS edge and component ids,
+and may include the names of the organization, community, microgrid and
+edges (devices go by id only). It never sends device names,
+tenant names, ids or contact details, billing or payment data, the EMS
+address or user name, staff ids, free text typed by a person or any
+credential. Anthropic also sees the installation's address, the time and size
+of each call and the model requested. MGM stores a closed record of each run
+and never what was sent or answered. How long Anthropic keeps a call is
+Anthropic's own terms, which the installation accepts by setting the key; the
+vendor's current terms, and its keeping content its safety systems flag for
+up to two years, are unverified here, so read the vendor's pages before
+setting a key.
+
+**Setting the key sends nothing, for any organization.** A run starts only from
+a person's confirmed click on Ask the assistant, in an organization that has
+the assistant on, and the step they confirm names the provider and the model
+and says what is sent. That is enforced, not only worded: the step is a
+confirmation of its own kind (a ceremony, with nothing to tick or type), and
+the route that starts a run requires the digest of the step the person was
+shown, for this organization and this investigation, with the provider, model
+and every line of what is sent in it. A request without it (a direct `POST`,
+an empty body) is refused with `428 operations_assist_confirmation_required`
+and starts nothing; one with the digest of a step that has since changed, a
+different model say, is refused with `409 operations_assist_step_changed` and
+the page shows the new step. `mgm do` needs an interactive terminal for a
+ceremony, and `--yes` does not stand in for it. The digest is not a secret: a
+script that asks for the step can send it, as with closing a billing period;
+it proves this version of the step was prepared for this investigation, not
+that a person read it. So an organization that turned the plugin on before
+MGM's own assistant sent anything, for the person's own assistant alone, loses
+nothing to a notice it never saw: its data leaves only when one of its people
+reads that step and confirms, and it can turn the plugin off at any time,
+which ends every run at its next model call. If an organization wants the
+person's own assistant but never MGM's own, the switch cannot say so: it is
+one switch, and ADR-009 decision 5 names that as what would make the choice
+wrong.
+
+While no key is set, or the model name is unusable, no model provider is
+registered and Ask the assistant runs the scripted double, which proposes what
+MGM's own deterministic investigator computes, inside MGM, and its step says
+nothing is sent. A run is one request of the person's session of at most 120
+seconds, 12 model calls, 8 tool calls, 500,000 tokens and a cost of 1.00 (US
+dollars, priced from the vendor's published rates for the model, and at the
+highest rate MGM knows for a model it has not priced); the last two are
+starting values to tune with the first runs, and a call can pass a cap by the
+one call that crossed it. The key's spend limit at the vendor is the budget that does
+not rest on MGM's counting.
+
+The provider is a platform plugin (`src/lib/assistant-models/anthropic-plugin.ts`)
+that registers into the runtime's `modelProviders` registry only while the key
+is set and the model name is usable. Its harness is a hand-written tool loop over
+`fetch` (`src/lib/assistant-models/anthropic-messages.ts`, the one file that
+reads the key and makes the call), with MGM's own procedure
+(`src/lib/assistant/model/procedure.ts`) as its instructions and no vendor tool.
+A call failing is retried at most twice, for 429, 408, 5xx and network errors only,
+by the vendor's `retry-after` within what is left of the run's 120 seconds; a
+vendor's message or body is never kept in an error, a log line or a record.
+Each model call logs one line of counts (the model, the attempts, the
+milliseconds and the tokens) and a closed outcome.
 
 ## Synthetic site data
 

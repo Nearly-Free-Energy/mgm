@@ -529,6 +529,13 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
       params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
       servedBy: "view",
     },
+    // The assistant's run of that investigation, a section under it, as the
+    // operations.investigation-run view (#133 A3-10).
+    {
+      path: "/microgrids/[id]/investigations/[operationId]/run",
+      params: { id: "microgrid", operationId: OPERATION_ENTITY_KIND },
+      servedBy: "view",
+    },
   ],
   tables: ["operations", "operation_evidence", "operation_agent_runs"],
 };
@@ -542,7 +549,7 @@ export const ASSISTANT_PLUGIN: BundledPlugin = {
   version: ASSISTANT_PLUGIN_VERSION,
   displayName: "Assistant",
   description:
-    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. What it reads goes to that assistant's model provider. Off until an organization manager turns it on.",
+    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. What it reads goes to that assistant's model provider, which is separate from the rest of this text. This switch is also this organization's consent for MGM's own assistant (Ask the assistant, on an investigation) to send that investigation's data to Anthropic (api.anthropic.com) with the key this installation holds, and there is no other setting. Nothing is sent until a person confirms a run, and the confirmation names the provider, the model and what is sent. A run sends MGM's fixed instructions and tool definitions, the conversation so far, the investigation's readings (including each tenant meter's counter readings, by device id) and values calculated from them, closed codes and citations, device types, dates, the time zone, the ids of this organization, community, microgrid, edges and devices, the ids of the investigation and its evidence records, and OpenEMS edge and component ids, and may include the names of this organization, community, microgrid and edges. Devices go by id only. It never sends device names, tenant names, ids or contact details, billing or payment data, the EMS address or user name, staff ids, anything a person typed or any credential. Anthropic also sees this installation's address, the time and size of each call and the model requested. Anthropic's own terms govern how long it keeps a call (unverified: content its safety systems flag may be kept longer, up to two years). MGM stores only a closed record of each run, never what was sent or answered. Off until an organization manager turns it on.",
   // None. It reads only through the GUI host, which asks the gate of each
   // view's and watcher's own plugin as for a page, and no other plugin
   // depends on it (ADR-007 decision 5). If it comes to read a plugin's
@@ -555,8 +562,21 @@ export const ASSISTANT_PLUGIN: BundledPlugin = {
   provides: [],
   // Its route is the GUI host's (GET /api/gui/agent/places, under /api/gui,
   // which the organization directory owns), and it has no page, view or
-  // table. MGM's own model provider, which ADR-007 decision 5 registers only
-  // when the installation's model credential is set, is not part of it yet.
+  // table. MGM's own model provider registers into the root's
+  // `modelProviders` only while the installation's model credential is set
+  // (src/lib/assistant-models/anthropic-plugin.ts, ADR-007 decision 5), so it
+  // is not part of this entry. The description above is the one consent
+  // copy: ADR-009 decision 5 (chosen by tushabe on 1 December 2026) is one
+  // switch, so this plugin's being on is the organization's consent to MGM's
+  // own assistant sending an investigation's data to the provider, with no
+  // setting of the harness's own, and the Ask the assistant step names the
+  // provider, the model and what is sent for each run, and a run starts only
+  // with the digest of that step (#411; src/lib/operations/surface/
+  // assist-notice.ts). It lists what ADR-009 decision 5 lists and names the
+  // organization's, community's, microgrid's and edges' names that ADR-007
+  // decision 6 admits. If either list changes, a second provider is added, or
+  // a setting of the harness's own is added, change this together with
+  // assistant-models/__tests__/consent-copy.test.ts and the ADR.
   routes: [],
   pages: [],
   tables: [],
