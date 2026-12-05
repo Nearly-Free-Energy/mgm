@@ -3,7 +3,7 @@
 This page is for the operator of a running installation who wants to move it to a new release. It gives the order of the steps and links to the documents that hold the detail.
 
 ::: warning Not yet followed end to end by an outside operator
-MGM is pre-0.1: releases are `v0.0.N` pre-releases, and a release may change the database or the configuration. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253)). The deployment steps are written for Vercel; the repository has no upgrade procedure for a container installation. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
+MGM is pre-0.1: releases are `v0.0.N` pre-releases, and a release may change the database or the configuration. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #254](https://github.com/Nearly-Free-Energy/mgm/issues/254)). The deployment steps are written for Vercel; the repository has no upgrade procedure for a container installation. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
 :::
 
 ## What an upgrade is

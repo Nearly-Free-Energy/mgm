@@ -75,7 +75,9 @@ starts the stack. The manual commands do not copy it.
   `postgres:15`, so the migration statements that use them fail and the rest
   apply. `docker compose logs mgm-migrate` shows those `ERROR` lines on a run
   that works. What depends on them is not available here: stored credentials
-  for OpenEMS or payments, invoice logos and the scheduled payment check. If
+  for OpenEMS or payments, invoice logos and the scheduled payment check. This
+  follows from the missing services; the dry run did not try these features
+  ([dry run](install/dry-run.md#found-not-fixed-here)). If
   `docker-compose.yml` moves to a database image that has them, revisit this.
 
 ## Dev path (developer)
@@ -1261,7 +1263,7 @@ If using local/dev mode, run `npm run dev` after setup.
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
-| Docker mode: a container cannot bind a port | Another program listens on `3000`, `54321` or `8025` (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports |
+| Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports. How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |
 | Docker mode: `./setup.sh --docker` stops in `npm run build` with `JavaScript heap out of memory` | The image build's type check ran out of memory. Seen with about 6 GB given to Docker Desktop; see [Dry run of the local paths](install/dry-run.md#found-not-fixed-here) |
 | Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. `ERROR` lines that name `supabase_vault`, `vault.secrets`, `storage`, `pg_cron`, `pg_net`, `cron` or the privilege `maintain` are expected on this stack (see *Limitations*); any other error is not. Try `./setup.sh --docker --force` for a fresh start. |
 

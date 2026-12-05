@@ -3,7 +3,7 @@
 This page is for an operator or tester who wants to run MGM in a container. It says what the repository's `Dockerfile` and `docker-compose.yml` give you today, and what is missing before the container path is a production path.
 
 ::: warning Not yet followed end to end by an outside operator
-MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253)). The container path is the least complete of the installation paths. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
+MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #254](https://github.com/Nearly-Free-Energy/mgm/issues/254)). The container path is the least complete of the installation paths. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
 :::
 
 ## Where the container path stands

@@ -3,7 +3,7 @@
 This page is for the person who runs an MGM installation after it is installed: the one who deploys releases, keeps backups, holds the credential key and helps people who cannot sign in. It points to the document for each job; the procedures themselves are in those documents.
 
 ::: warning Pre-release software
-MGM is before 0.1: releases are `v0.0.N` pre-releases. The installation guides have not yet been followed end to end by someone outside the project (issue [#253](https://github.com/Nearly-Free-Energy/mgm/issues/253)). Rehearse a procedure in an isolated environment before you rely on it.
+MGM is before 0.1: releases are `v0.0.N` pre-releases. The installation guides have not yet been followed end to end by someone outside the project (issue [#254](https://github.com/Nearly-Free-Energy/mgm/issues/254)). Rehearse a procedure in an isolated environment before you rely on it.
 :::
 
 ## Runbooks

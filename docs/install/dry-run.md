@@ -9,7 +9,7 @@ The run was made on 5 December 2026 by the project, not by someone outside it. A
 ## What was followed
 
 - **The page:** [Quick start](/start/quickstart), step by step, as it stood on `main` that day.
-- **The checkout:** a fresh `git clone` of the public repository for each path, at the commit that merged pull request #423.
+- **The checkout:** a `git clone` of the public repository for each path, made at the commit that merged pull request #419. The Docker path's first run, which failed in the image build, was on that commit. Both clones were then fast-forwarded (`git pull --ff-only`) to the commit that merged pull request #423, and every run that succeeded, on both paths, was made there, in the same clones.
 - **The machine:** macOS with Docker Desktop, with about 6 GB of memory given to Docker, Node.js 24 and npm 11. Another local Supabase stack was running on the same machine throughout and was left alone.
 - **The browser steps** were driven through the real pages by a script (Playwright, headless Chromium): open the app, enter the address, press the button, read the mail catcher, open the link.
 
@@ -24,7 +24,7 @@ The run was made on 5 December 2026 by the project, not by someone outside it. A
 
 ### Deviations from the page
 
-1. **One host port was moved.** The compose stack binds host ports `3000`, `54321` and `8025`. `54321` was taken by the other stack. A `docker-compose.override.yml` in the fresh clone published the API gateway on another port and changed the two settings that name it (the app's `MGM_PUBLIC_SUPABASE_URL` and Supabase Auth's `API_EXTERNAL_URL`).
+1. **One host port was moved.** The compose stack binds host ports `3000`, `54321` and `8025`. `54321` was taken by the other stack. The stack was never started with the port taken, so how `./setup.sh --docker` reports a taken port was not observed. A `docker-compose.override.yml` in the clone published the API gateway on another port and changed the two settings that name it (the app's `MGM_PUBLIC_SUPABASE_URL` and Supabase Auth's `API_EXTERNAL_URL`).
 2. **The image build was given a larger Node.js heap.** The first run, with no override, stopped in the image build ([below](#found-not-fixed-here)). The same override file built the image from the `Dockerfile`'s text with one line added, `ENV NODE_OPTIONS=--max-old-space-size=3072`, in the build stage.
 
 Nothing else in the clone was changed.
@@ -33,8 +33,9 @@ Nothing else in the clone was changed.
 
 | Step | Result |
 |---|---|
-| `./setup.sh --docker`, first run | Failed after about three and a half minutes: `npm run build` in the image build ended with `JavaScript heap out of memory` during the type check |
-| `./setup.sh --docker`, with the override | Succeeded in about two and a half minutes with the earlier layers cached, of which the type check took 82 seconds. The script printed its summary |
+| `./setup.sh --docker`, first run (at the #419 merge commit) | Failed after about three and a half minutes: `npm run build` in the image build ended with `JavaScript heap out of memory` during the type check |
+| `./setup.sh --docker`, second run | Interrupted during the type check; no result |
+| `./setup.sh --docker`, with the override (at the #423 merge commit) | Succeeded in about two and a half minutes with the earlier layers cached, of which the type check took 82 seconds. The script printed its summary |
 | Open `http://localhost:3000` | Redirected to `/login` |
 | Enter `admin@example.org`, **Email me a sign-in link** | The page answered that an email is on its way. The server log recorded `auth.sign_in_link` with outcome `sent` |
 | Open the mail catcher at `http://localhost:8025` | One email, "Your MGM sign-in link", to `admin@example.org` |
@@ -52,7 +53,7 @@ Nothing else in the clone was changed.
 
 ### Deviations from the page
 
-1. **Its own Supabase project id and ports.** The repository's `supabase/config.toml` names the project `mgm` and uses ports between `54320` and `54329`. The other stack on the machine had the same id and ports, so in the fresh clone the id was changed and every port in the file was moved to another range. The mail settings of step 3 and the mail catcher's address followed the moved ports.
+1. **Its own Supabase project id and ports.** The repository's `supabase/config.toml` names the project `mgm` and uses ports between `54320` and `54329`. The other stack on the machine had the same id and ports, so in the clone the id was changed and every port in the file was moved to another range. The mail settings of step 3 and the mail catcher's address followed the moved ports.
 2. **The pinned Supabase CLI.** The machine's global Supabase CLI was 3.1.0. Run as written, `./setup.sh` refused it, as the page says it will: "Supabase CLI 3.1.0 is older than 3.4.0, which this repository needs." The run then used the 3.4.0 that `package-lock.json` pins, placed first on the `PATH`, instead of upgrading the global one.
 
 Nothing else in the clone was changed.
@@ -99,8 +100,8 @@ Each of these was a point where the page was wrong, incomplete or needed a guess
 
 These need a change to the setup script, the compose file or the `Dockerfile`, which this documentation change did not touch. Each is worded as what does not work for a newcomer.
 
-1. **The Docker path's image build can stop with `JavaScript heap out of memory`.** On the first run, as written, the type check inside `npm run build` ran out of heap and `./setup.sh --docker` failed. Node.js in the build container reported a heap limit of about 2 GB, with about 6 GB of memory given to Docker. With the limit raised to 3 GB in an override file, the same build passed. Whether giving Docker more memory is enough by itself was not tested. No workflow in the repository builds the `Dockerfile`, so nothing reports this before a newcomer meets it.
-2. **The Docker path's migration job reports success while some statements fail.** The job runs each migration file with `psql` and does not stop at an error. On this run 24 statements in 11 files failed, in four groups: Supabase Vault (the extension and `vault.secrets`), Supabase Storage (`storage.buckets` and the `storage` schema), the scheduling extensions (`pg_cron`, `pg_net` and the `cron` schema), and two grants of a privilege that Postgres 15 does not have. The compose stack runs plain Postgres 15 with none of those. The rest of each file applied. So the stack has no credential encryption key in Vault, no invoice-logo bucket and no payment reconciliation job. The features that depend on them (saving an OpenEMS or payment credential, uploading an invoice logo, the scheduled payment check) were not exercised in this run and should be expected not to work there.
+1. **The Docker path's image build can stop with `JavaScript heap out of memory`.** On the first run, as written, the type check inside `npm run build` ran out of heap and `./setup.sh --docker` failed. Node.js in the build container reported a heap limit of about 2 GB, with about 6 GB of memory given to Docker. With the limit raised to 3 GB in an override file, the build passed, on the later commit (the one that merged pull request #423). The build without the override was not tried again on that commit, so the failure is recorded for the earlier one only. Whether giving Docker more memory is enough by itself was not tested. No workflow in the repository builds the `Dockerfile`, so nothing reports this before a newcomer meets it.
+2. **The Docker path's migration job reports success while some statements fail.** The job runs each migration file with `psql` and does not stop at an error. On this run 24 statements in 11 files failed, in four groups: Supabase Vault (the extension and `vault.secrets`), Supabase Storage (`storage.buckets` and the `storage` schema), the scheduling extensions (`pg_cron`, `pg_net` and the `cron` schema), and two grants of a privilege that Postgres 15 does not have. The compose stack runs plain Postgres 15 with none of those. The rest of each file applied. So the stack has no credential encryption key in Vault, no invoice-logo bucket and no payment reconciliation job. The features that depend on them (saving an OpenEMS or payment credential, uploading an invoice logo, the scheduled payment check) were not exercised in this run. They cannot work on this stack: the compose file has no Storage service and no pg_cron, and the credential functions read `vault.decrypted_secrets`, which is absent.
 3. **The Docker path's ports cannot be chosen.** `docker-compose.yml` fixes host ports `3000`, `54321` and `8025`, and several settings in it name `localhost:54321` and `localhost:3000`. Moving one took an override file that also changed those settings.
 4. **The Docker path builds on Node.js 20.** `npm ci` in the image build warns that the package requires Node.js 24. This is already recorded in [What is supported](/start/status).
 5. **`./setup.sh --docker` prints fixed addresses.** Its summary names `http://localhost:54321` whatever the stack published, and the developer path's summary names the default Studio, mail catcher and database ports whatever `supabase/config.toml` says. With the default ports both are right.

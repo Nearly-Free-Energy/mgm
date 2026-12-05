@@ -19,7 +19,7 @@ A payment account in MGM is either a sandbox account or a live one. The **Sandbo
 | Sandbox | Pesapal's sandbox, `https://cybqa.pesapal.com/pesapalv3` | Tests |
 | Live | Pesapal's live service, `https://pay.pesapal.com/v3` | Real |
 
-Sandbox keys work only against the sandbox and live keys only against the live service, so the tick and the keys must agree. Both addresses are in [`provider.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/payments/providers/pesapal/provider.ts).
+MGM sends the keys you enter to whichever service the tick selects, so enter the keys Pesapal issued for that service and set the tick to match. Both addresses are in [`provider.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/payments/providers/pesapal/provider.ts).
 
 ## Before you start
 
@@ -42,7 +42,7 @@ The save does two things with Pesapal before anything is stored: it checks the k
 
 | What you see | Meaning |
 |---|---|
-| "Authentication failed. Verify the consumer key and consumer secret on your Pesapal dashboard." | Pesapal refused the keys. Check that they are sandbox keys and that **Sandbox** is ticked |
+| "Authentication failed. Verify the consumer key and consumer secret on your Pesapal dashboard." | Pesapal refused the keys. Check that they are the keys Pesapal issued for its sandbox and that **Sandbox** is ticked |
 | "Could not reach Pesapal. Check your network and try again." | The server could not reach Pesapal |
 | "Could not register the payment notification URL. Active configuration was preserved." | The keys worked and the registration failed |
 | A message naming `MGM_APP_URL` | The application's address is not set or not valid |
@@ -74,7 +74,7 @@ Payment links are offered only while readiness is ready or sandbox. The other st
 1. In a billing period that has a bill for your test tenant, open the period's payment links page (**Payment links** on the period).
 2. Copy the bill's link. MGM sends no payment email: the manager shares each link.
 3. Open the link. It starts a checkout for the bill, or reuses the one already open, and sends you to Pesapal's sandbox.
-4. Complete the payment there with the test details Pesapal gives for its sandbox.
+4. Complete the payment on Pesapal's sandbox page. The test payment details come from Pesapal; the repository does not describe them.
 5. Pesapal brings you back to MGM's return page.
 
 Share or open a bill's link only once its total is final. A change to the total flags every open checkout for the bill for reconciliation ([Payments rollout](/payments-rollout)).

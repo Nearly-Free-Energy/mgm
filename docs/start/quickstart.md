@@ -50,7 +50,7 @@ In the dry run, the image build failed this way in `npm run build` with about 6 
 :::
 
 ::: info The migration log has errors on a run that works
-`docker compose logs mgm-migrate` shows `ERROR` lines for Supabase Vault, Supabase Storage, `pg_cron` and `pg_net`. This stack runs plain Postgres without them, so those statements fail and the rest apply. The app starts and sign-in works. What depends on them is not available on this path: stored credentials for OpenEMS or payments, invoice logos and the scheduled payment check. Use the developer path for those.
+`docker compose logs mgm-migrate` shows `ERROR` lines for Supabase Vault, Supabase Storage, `pg_cron` and `pg_net`. This stack runs plain Postgres without them, so those statements fail and the rest apply. The app starts and sign-in works. What depends on them is not available on this path: stored credentials for OpenEMS or payments, invoice logos and the scheduled payment check. That follows from what the stack lacks; the dry run did not try them. Use the developer path for those.
 :::
 
 What this path leaves out:
