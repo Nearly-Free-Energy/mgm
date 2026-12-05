@@ -2,7 +2,7 @@
 
 ## Status: Accepted
 
-Records the sign-in decisions of RFC #259 (accepted 25 November 2026), as phase 0's two spikes found them (#267, #268). Hillary asked for this record in his review of #259, including the way out of the beta dependency below.
+Records the sign-in decisions of RFC #259 (accepted 25 November 2026), as phase 0's two spikes found them (#267, #268). `arindahills` asked for this record when reviewing #259, including the way out of the beta dependency below.
 
 ## Context
 

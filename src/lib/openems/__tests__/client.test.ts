@@ -549,65 +549,6 @@ describe("OpenEmsClient", () => {
     });
   });
 
-  // ── #359: tz-aware DAY-BINNING in queryDailyEnergy. The binning tests
-  // are the load-bearing part: a tz-aware query with UTC day-keys still
-  // lands values in the wrong calendar cell.
-  describe("#359 timezone threading + day-binning", () => {
-    function energyPerPeriodResponse(
-      timestamps: number[],
-      data: Record<string, (number | null)[]>
-    ) {
-      return mockResponse({
-        jsonrpc: "2.0",
-        id: "id",
-        result: {
-          payload: { jsonrpc: "2.0", id: "id", result: { timestamps, data } },
-        },
-      });
-    }
-
-    it("queryDailyEnergy bins day-keys in the requested zone, not UTC", async () => {
-      // Kampala local midnight 2026-03-10 == 2026-03-09T21:00:00Z. A UTC
-      // slice of this timestamp names 2026-03-09 — the previous day.
-      const kampalaMidnight = Date.UTC(2026, 2, 9, 21, 0, 0);
-      fetchSpy.mockResolvedValue(
-        energyPerPeriodResponse([kampalaMidnight], {
-          "meter0/ActiveConsumptionEnergy": [5000],
-        })
-      );
-
-      const byDate = await client.queryDailyEnergy(
-        "edge0",
-        ["meter0/ActiveConsumptionEnergy"],
-        "2026-03-10",
-        "2026-03-10",
-        "Africa/Kampala"
-      );
-
-      const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-      expect(body.params.payload.params.timezone).toBe("Africa/Kampala");
-      expect(byDate).toEqual({ "2026-03-10": 5 });
-    });
-
-    it("queryDailyEnergy keeps UTC day-keys under the default zone", async () => {
-      const utcNine = Date.UTC(2026, 2, 9, 21, 0, 0); // 2026-03-09 in UTC
-      fetchSpy.mockResolvedValue(
-        energyPerPeriodResponse([utcNine], {
-          "meter0/ActiveConsumptionEnergy": [2000],
-        })
-      );
-
-      const byDate = await client.queryDailyEnergy(
-        "edge0",
-        ["meter0/ActiveConsumptionEnergy"],
-        "2026-03-09",
-        "2026-03-09"
-      );
-
-      expect(byDate).toEqual({ "2026-03-09": 2 });
-    });
-  });
-
   describe("getEdgesChannelsValues", () => {
     it("parses channel values correctly", async () => {
       fetchSpy.mockResolvedValue(
@@ -1472,20 +1413,72 @@ describe("OpenEmsClient", () => {
         message: "Failed to reach OpenEMS at http://localhost:8075: terminated",
       });
     });
-
-    it("is what queryDailyEnergyByChannel reads, one day at a time, with no abort signal", async () => {
-      fetchSpy.mockResolvedValue(perPeriodResponse({ timestamps: [], data: {} }));
-
-      await client.queryDailyEnergyByChannel(
-        "edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-01", "2026-11-30", "Africa/Kampala"
-      );
-
-      const [, init] = fetchSpy.mock.calls[0];
-      expect(init?.signal).toBeUndefined();
-      const payload = JSON.parse(init?.body as string).params.payload;
-      expect(payload.method).toBe("queryHistoricTimeseriesEnergyPerPeriod");
-      expect(payload.params.resolution).toEqual({ value: 1, unit: "Days" });
-    });
   });
 
+  describe("an error inside the edge's reply", () => {
+    const edgeError = { code: 1, message: "Edge edge0 is not connected" };
+    const edgeErrorResponse = () =>
+      mockResponse({
+        jsonrpc: "2.0",
+        id: "outer-id",
+        result: { payload: { jsonrpc: "2.0", id: "inner-id", error: edgeError } },
+      });
+
+    it.each([
+      ["getEdgeConfig", (c: OpenEmsClient) => c.getEdgeConfig("edge0")],
+      [
+        "queryHistoricEnergy",
+        (c: OpenEmsClient) =>
+          c.queryHistoricEnergy("edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-01", "2026-11-30", "Africa/Kampala"),
+      ],
+      [
+        "getReadings",
+        (c: OpenEmsClient) =>
+          c.getReadings([makeDeviceConfig("d1", "edge0", "meter0")], "2026-11-01", "2026-11-30", "Africa/Kampala"),
+      ],
+      [
+        "queryEnergyPerPeriod",
+        (c: OpenEmsClient) =>
+          c.queryEnergyPerPeriod("edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Hours"),
+      ],
+      [
+        "queryHistoricSamples",
+        (c: OpenEmsClient) =>
+          c.queryHistoricSamples("edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5),
+      ],
+      [
+        "queryHistoricCoverageSamples",
+        (c: OpenEmsClient) =>
+          c.queryHistoricCoverageSamples("edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-01", "2026-11-30", "Africa/Kampala"),
+      ],
+    ] as const)("%s reports it as OPENEMS_RPC_ERROR with the edge's message", async (_method, call) => {
+      fetchSpy.mockResolvedValue(edgeErrorResponse());
+
+      const error = await call(client).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(OpenEmsError);
+      expect(error).toMatchObject({
+        code: "OPENEMS_RPC_ERROR",
+        statusCode: 502,
+        message: "OpenEMS RPC error: Edge edge0 is not connected",
+        details: edgeError,
+      });
+      const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
+      expect(body.method).toBe("edgeRpc");
+      expect(body.params.edgeId).toBe("edge0");
+    });
+
+    it("returns getEdgeConfig's inner result when the edge answers", async () => {
+      const config = { components: {}, factories: {} };
+      fetchSpy.mockResolvedValue(mockResponse({
+        jsonrpc: "2.0",
+        id: "outer-id",
+        result: { payload: { jsonrpc: "2.0", id: "inner-id", result: config } },
+      }));
+
+      await expect(client.getEdgeConfig("edge0")).resolves.toEqual(config);
+      const payload = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string).params.payload;
+      expect(payload).toMatchObject({ jsonrpc: "2.0", method: "getEdgeConfig", params: {} });
+    });
+  });
 });

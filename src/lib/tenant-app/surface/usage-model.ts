@@ -218,6 +218,14 @@ function missingNote(count: number, unit: [one: string, many: string]): string {
   return `${count} ${count === 1 ? unit[0] : unit[1]} missing`;
 }
 
+/**
+ * A billed month's note (#239). The bill is the difference between the
+ * meter's register at the start and the end of the month, so it includes
+ * the energy of days the gateway did not report, which the calendar shows
+ * as no data; the summed days would read lower than the bill.
+ */
+export const BILLED_NOTE = "As billed, from meter readings";
+
 /** How many missing days the home names before it says "and N more". */
 const NAMED_MISSING_DAYS = 3;
 
@@ -259,8 +267,23 @@ function totalCells(
     digits: 1 | 2;
     /** The shared-use label's part, or "" (sharedMonthNote, SHARED_USE_NOTE). */
     shared: string;
+    /**
+     * A closed month's billed kWh (#239): shown as the total in place of the
+     * summed days, with a note that it comes from the meter readings and how
+     * many days the calendar has no figure for.
+     */
+    billed?: number;
   },
 ): { cells: Record<string, Value>; text: string; note: string } {
+  if (o.billed !== undefined && !o.problem) {
+    const usage = o.fmt.energy(o.billed * 1000, {
+      digits: totalDigits(o.billed, o.digits),
+      ...(o.synthetic ? { synthetic: true } : {}),
+    });
+    const gaps = total.withoutData > 0 ? `${total.withoutData} ${total.withoutData === 1 ? o.unit[0] : o.unit[1]} with no daily figure` : "";
+    const note = [BILLED_NOTE, gaps, o.shared].filter(Boolean).join(" · ");
+    return { cells: { usage, note: o.fmt.text(note) }, text: usage.text, note };
+  }
   const usage =
     total.kwh === null
       ? o.fmt.text(NO_DATA)
@@ -368,7 +391,9 @@ export function buildUsageMonthModel(month: TenantUsageMonth, o: Options): Loade
     unit: ["day", "days"],
     digits: 1,
     shared: sharedMonthNote(month),
+    ...(month.billed ? { billed: month.billed.kwh } : {}),
   });
+  const billed = month.billed !== undefined && read.problem === null;
 
   const tier = tiers(month.days.map((d) => (hasFigure(d) ? d.kwh : null)));
   const first = new Date(`${month.month}-01T12:00:00Z`).getUTCDay();
@@ -396,7 +421,12 @@ export function buildUsageMonthModel(month: TenantUsageMonth, o: Options): Loade
       tier: tier[i],
       href: d.state === "future" ? null : dayHref(d.date, links),
     })),
-    total: { kwh: month.total.kwh, text: footer.text, note: footer.note, withoutData: month.total.withoutData },
+    total: {
+      kwh: billed ? month.billed!.kwh : month.total.kwh,
+      text: footer.text,
+      note: footer.note,
+      withoutData: month.total.withoutData,
+    },
     synthetic,
     stale: read.stale,
     readAt: readAtExt(read, timezone, locale),

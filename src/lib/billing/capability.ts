@@ -123,6 +123,11 @@ function validateTiers(tiers: unknown): { tiers?: TierInput[]; error?: string } 
   return { tiers: out };
 }
 
+/** What a failed organization lookup answers, per record (#366). */
+const MICROGRID_LOOKUP = { code: "billing_microgrid_unavailable", what: "microgrid" };
+const PERIOD_LOOKUP = { code: "billing_period_unavailable", what: "billing period" };
+const LINE_ITEM_LOOKUP = { code: "billing_line_item_unavailable", what: "bill" };
+
 export class BillingCapability implements BillingCapabilityContract {
   constructor(
     private readonly repo: BillingRepository,
@@ -149,6 +154,34 @@ export class BillingCapability implements BillingCapabilityContract {
       message: "Not authorized to act on this organization.",
       reason: "forbidden",
     };
+  }
+
+  /**
+   * Refuses a record outside this organization, or one whose lookup failed.
+   * A lookup that threw is a 503 a retry may clear, never the person's 403:
+   * the repository returns null only for a row that is not there (#366,
+   * as #365 did for metering). If a repository comes to return null for a
+   * failed read, this answers 403 for it again.
+   */
+  private async outsideScope(
+    lookup: () => Promise<{ orgId: string } | null>,
+    record: { code: string; what: string }
+  ): Promise<Extract<BillingResult<never>, { ok: false }> | null> {
+    let resolved: { orgId: string } | null;
+    try {
+      resolved = await lookup();
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        code: record.code,
+        message: `This ${record.what} could not be looked up. Try again shortly.`,
+      };
+    }
+    if (!resolved || resolved.orgId !== this.scope.organizationId) {
+      return this.scopeMismatch();
+    }
+    return null;
   }
 
   /**
@@ -196,10 +229,8 @@ export class BillingCapability implements BillingCapabilityContract {
     if (!UUID_RE.test(microgridId)) {
       return tariffError("microgrid_id must be a valid UUID.", "microgrid_id");
     }
-    const resolved = await this.repo.getMicrogridOrganization(microgridId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getMicrogridOrganization(microgridId), MICROGRID_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
@@ -259,10 +290,8 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid microgrid id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getMicrogridOrganization(microgridId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getMicrogridOrganization(microgridId), MICROGRID_LOOKUP);
+    if (outside) return outside;
     // Reads stay available while the plugin is disabled — only scope applies.
     const row = await this.repo.getLatestRateSchedule(microgridId);
     return { ok: true as const, data: row ? [row] : [] };
@@ -290,10 +319,8 @@ export class BillingCapability implements BillingCapabilityContract {
     }
     // Past the check above, microgrid_id parsed: zod reports the shape's keys in order.
     const microgridId = (input as { microgrid_id: string }).microgrid_id;
-    const resolved = await this.repo.getMicrogridOrganization(microgridId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getMicrogridOrganization(microgridId), MICROGRID_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
@@ -371,10 +398,8 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid billing period id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getPeriodOrganization(periodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
     // Reads stay available while the plugin is disabled — only scope applies.
     const loaded = await this.loadPeriodSummary(periodId);
     if (!loaded.ok) return loaded;
@@ -414,10 +439,8 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid billing period id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getPeriodOrganization(periodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
     // Reads stay available while the plugin is disabled — only scope applies.
     return this.loadCloseReview(periodId);
   }
@@ -442,10 +465,8 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid billing period id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getPeriodOrganization(periodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
@@ -594,10 +615,8 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid billing period id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getPeriodOrganization(periodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
@@ -748,10 +767,8 @@ export class BillingCapability implements BillingCapabilityContract {
       };
     }
     const parsed = body.data;
-    const resolved = await this.repo.getPeriodOrganization(parsed.billingPeriodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(parsed.billingPeriodId), PERIOD_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
@@ -897,10 +914,8 @@ export class BillingCapability implements BillingCapabilityContract {
       }
       notes = trimmed.length === 0 ? null : trimmed;
     }
-    const resolved = await this.repo.getLineItemOrganization(lineItemId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getLineItemOrganization(lineItemId), LINE_ITEM_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 

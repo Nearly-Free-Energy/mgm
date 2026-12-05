@@ -4,41 +4,27 @@
  * settles the session before it creates that client; this module creates
  * no client of its own.
  */
-import type { SupabaseClient, User } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
-/** listUsers' largest page. */
-const PER_PAGE = 1000;
-/**
- * Pages read before giving up, so a lookup ends. Past it the lookup answers
- * { ok: false }, never "no account", which would create a second account
- * for the address.
- */
-const MAX_PAGES = 50;
-
-export type AccountLookup = { ok: true; user: User | null } | { ok: false };
+export type AccountLookup = { ok: true; userId: string | null } | { ok: false };
 
 /**
- * The account whose address is `email` (compared lowercased), paging through
- * the Auth admin list. Answers { ok: false } when a page cannot be read or
- * the list is longer than MAX_PAGES pages. If Supabase Auth gains a lookup
- * by address, use it here.
+ * The id of the account whose address is `email` (compared lowercased), in
+ * one query: fn_auth_account_by_email (20261205110000, #227), which the
+ * service role alone may run. Answers { ok: false } when the lookup fails,
+ * never "no account", which would create a second account for the address.
  */
 export async function findAuthAccountByEmail(
   svc: SupabaseClient,
   email: string
 ): Promise<AccountLookup> {
-  const wanted = email.trim().toLowerCase();
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const { data, error } = await svc.auth.admin.listUsers({ page, perPage: PER_PAGE });
-    if (error || !data) return { ok: false };
-    const user = data.users.find((u) => u.email?.toLowerCase() === wanted);
-    if (user) return { ok: true, user };
-    if (data.users.length < PER_PAGE) return { ok: true, user: null };
-  }
-  console.warn(
-    JSON.stringify({ event: "auth.find_account", outcome: "page_limit", pages: MAX_PAGES })
-  );
-  return { ok: false };
+  const { data, error } = await svc.rpc("fn_auth_account_by_email", {
+    _email: email.trim().toLowerCase(),
+  });
+  if (error) return { ok: false };
+  if (data === null || data === undefined) return { ok: true, userId: null };
+  if (typeof data !== "string") return { ok: false };
+  return { ok: true, userId: data };
 }
 
 /**

@@ -2,7 +2,7 @@
 
 This page describes how MGM is run today: who maintains it, where decisions are written down, and what a change needs before it merges. It is for contributors and for operators deciding whether to depend on MGM.
 
-It describes what the repository states and no more. Two documents are still to be published, and this page says so [below](#what-is-not-written-yet).
+It describes what the repository states and no more. Some documents are still to be published, and this page says so [below](#what-is-not-written-yet).
 
 ## Who maintains MGM
 
@@ -84,11 +84,12 @@ The technical roadmap is public. It lives in the [issues of the repository](http
 
 This page gives no release dates. MGM is pre-0.1, and [What is supported](/start/status) says what that means today.
 
+## Code of conduct
+
+Everyone taking part in MGM's issues, pull requests, discussions and security advisories is asked to follow the [code of conduct](https://github.com/Nearly-Free-Energy/mgm/blob/main/CODE_OF_CONDUCT.md), which is the Contributor Covenant, version 2.1. It says what behaviour is expected, and how to report a problem: by email to `team@nearlyfreeenergy.com`. That address is for conduct reports only; a vulnerability is reported privately, as [Report a security problem](/community/security) describes.
+
 ## What is not written yet
 
-Two documents a project of this kind usually has are still to be published. Both are tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253):
+A written path to becoming a maintainer is still to be published. It is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253).
 
-- **A code of conduct.**
-- **A written path to becoming a maintainer.**
-
-The same issue lists an RFC process, issue templates and a support model as still to be published. Until they exist, this page does not describe any of them. The rules above are the ones the repository records.
+The same issue lists an RFC process and a support model as still to be published. Until they exist, this page does not describe any of them. The rules above are the ones the repository records.

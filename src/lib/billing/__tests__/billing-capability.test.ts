@@ -982,3 +982,79 @@ describe("BillingCapability plugin re-check before each write", () => {
     expect(calledAfterRecheck()).not.toEqual([]);
   });
 });
+
+/**
+ * A failed organization lookup is a 503 a retry may clear, never the
+ * person's 403 (#366): the repository throws only when a read fails and
+ * returns null for a row that is not there.
+ */
+const LOOKUP_FAILURE_CASES: {
+  method: string;
+  lookup: "getMicrogridOrganization" | "getPeriodOrganization" | "getLineItemOrganization";
+  code: string;
+  run: (capability: BillingCapability) => Promise<unknown>;
+}[] = [
+  ...WRITES.map(({ method, run }) => ({
+    method,
+    run,
+    ...(method === "createTariff" || method === "createPeriod"
+      ? { lookup: "getMicrogridOrganization" as const, code: "billing_microgrid_unavailable" }
+      : method === "recordManualPayment"
+        ? { lookup: "getLineItemOrganization" as const, code: "billing_line_item_unavailable" }
+        : { lookup: "getPeriodOrganization" as const, code: "billing_period_unavailable" }),
+  })),
+  {
+    method: "listTariffs",
+    lookup: "getMicrogridOrganization",
+    code: "billing_microgrid_unavailable",
+    run: (c) => c.listTariffs(MG_ID),
+  },
+  {
+    method: "getPeriodSummary",
+    lookup: "getPeriodOrganization",
+    code: "billing_period_unavailable",
+    run: (c) => c.getPeriodSummary(PERIOD_ID),
+  },
+  {
+    method: "getCloseReview",
+    lookup: "getPeriodOrganization",
+    code: "billing_period_unavailable",
+    run: (c) => c.getCloseReview(PERIOD_ID),
+  },
+];
+
+describe("BillingCapability when an organization lookup fails (#366)", () => {
+  it.each(LOOKUP_FAILURE_CASES)(
+    "$method answers 503, not 403, and goes no further",
+    async ({ lookup, code, run }) => {
+      const repo = Object.fromEntries(
+        Object.entries(
+          stubRepo({
+            [lookup]: async () => {
+              throw new Error("Could not read the microgrid: canceling statement due to statement timeout (57014)");
+            },
+          })
+        ).map(([name, fn]) => [name, vi.fn(fn)])
+      ) as unknown as BillingRepository & Record<string, ReturnType<typeof vi.fn>>;
+      const generationRun = vi.fn(stubGeneration().run);
+      const capability = new BillingCapability(repo, scope, { run: generationRun }, () => true);
+      const result = await run(capability);
+      expect(result).toMatchObject({ ok: false, status: 503, code });
+      expect(result).not.toMatchObject({ status: 403 });
+      const called = Object.entries(repo)
+        .filter(([name, spy]) => name !== lookup && spy.mock.calls.length > 0)
+        .map(([name]) => name);
+      expect(called).toEqual([]);
+      expect(generationRun).not.toHaveBeenCalled();
+    }
+  );
+
+  it("still answers 403 for a record the lookup does not find", async () => {
+    const { capability } = setup({ getPeriodOrganization: async () => null });
+    expect(await capability.getPeriodSummary(PERIOD_ID)).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "billing_scope_mismatch",
+    });
+  });
+});

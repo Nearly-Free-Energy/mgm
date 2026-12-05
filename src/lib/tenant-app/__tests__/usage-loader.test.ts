@@ -77,6 +77,7 @@ const LINKS: TenantMeter[] = [
 const repo: TenantAppRepository = {
   listMetersInForce: async () => LINKS,
   listMeterAssignments: async () => LINKS,
+  billedMonth: async () => null,
 };
 const scope: TenantAppScope = {
   tenantId: UNIT,

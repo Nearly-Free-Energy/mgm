@@ -140,11 +140,17 @@ reports what ruled it out and what one would need.
 
 ### Requirements
 
-- The PostgreSQL client programs `pg_dump` and `pg_dumpall`, of at least the
-  database server's major version (`SHOW server_version;`): `pg_dump` refuses
-  to dump a newer server. Operating systems and CI images often ship an older
-  client; the PostgreSQL project's package repositories provide every
-  supported version. Neither the Supabase CLI nor Docker is needed.
+- The PostgreSQL client programs `pg_dump` and `pg_dumpall`, of the database
+  server's major version (`SHOW server_version;`), neither older nor newer.
+  `pg_dump` refuses to dump a newer server, and the script refuses a newer
+  client: `pg_dump` 18 against Supabase's Postgres 17 writes a `pg_attver`
+  option on every column that `pg_dump` 17 leaves out, and the restore check
+  rejects it. Requiring the server's version was chosen over leaving
+  `pg_attver` out of exports (#296), since an export made by a newer client
+  has not been shown to restore. Operating systems and CI images often ship
+  a client of another version; the PostgreSQL project's package repositories
+  provide every supported version. Neither the Supabase CLI nor Docker is
+  needed.
 - `bash`, `sed`, `awk`, and `sha256sum` or `shasum`; to encrypt, also `age`,
   `tar` and `gzip`.
 - The database's `postgres` connection string, from the project's **Connect**
@@ -292,7 +298,7 @@ on an encrypted disk for an immediate restore, never on a schedule.
 |---|---|
 | 0 | Export written |
 | 2 | Usage error, including naming neither or both of `--age-recipients` and `--plaintext` |
-| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program. Nothing was dumped. |
+| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program, or `pg_dump` and `pg_dumpall` of another major version than each other or than the server. Nothing was exported: for the server's version, only the first read of the migration history ran, into the staging directory, which is removed. |
 | 4 | `pg_dump` or `pg_dumpall` failed or wrote nothing; its error is shown, with the connection string and password removed. Or the migration history changed while the export ran: a deploy ran, and the export must be run again after it. |
 | 5 | Computing a size or SHA-256, packaging, encryption or moving the export into place failed |
 

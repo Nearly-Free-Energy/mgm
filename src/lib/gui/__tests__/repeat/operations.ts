@@ -178,6 +178,6 @@ export const OPERATIONS_CASES: CaseModule = {
       }) as never,
     });
     if (kept.error) throw new Error(`[repeat operations] capture: ${kept.error.message}`);
-    return { orgId: ORG, users: { manager } };
+    return { orgId: ORG, users: { manager }, people: Object.values(EMAILS) };
   },
 };

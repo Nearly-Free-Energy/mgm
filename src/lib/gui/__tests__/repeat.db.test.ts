@@ -5,8 +5,11 @@
  * identical request, must leave every row the snapshot reads
  * (./repeat/harness.ts) as the first left it. Both are judged apart from
  * the columns the case lists in `ignore`, each of one row and with why. The
- * second may answer unlike the first. This is the evidence for each "safe"
- * declaration: where a case fails, the action is not "safe".
+ * second may answer unlike the first. Each send must also cause the number
+ * of emails the case states in `emails`, none unless it says otherwise, so
+ * an action whose second send writes no row but emails again is caught.
+ * This is the evidence for each "safe" declaration: where a case fails, the
+ * action is not "safe".
  *
  * The sends are one after the other, so this shows nothing about two copies
  * sent at once: those rest on each route's own locks. Outside state is held
@@ -50,7 +53,17 @@ import {
 import { BILLING_CASES } from "./repeat/billing";
 import { COMMUNITY_MANAGEMENT_CASES } from "./repeat/community-management";
 import { ORGANIZATION_DIRECTORY_CASES } from "./repeat/organization-directory";
-import { absentIgnores, handlerFor, send, snapshot, without, type CaseModule, type Fixture } from "./repeat/harness";
+import {
+  absentIgnores,
+  handlerFor,
+  mailSend,
+  send,
+  snapshot,
+  stubMailTransports,
+  without,
+  type CaseModule,
+  type Fixture,
+} from "./repeat/harness";
 import { METERING_CASES } from "./repeat/metering";
 import { OPERATIONS_CASES } from "./repeat/operations";
 import { PAYMENTS_CASES } from "./repeat/payments";
@@ -140,6 +153,7 @@ describe("the twice-sent cases", () => {
 describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () => {
   const fixtures = new Map<MgmPluginName, Fixture>();
   let fetchSpy: MockInstance<typeof fetch> | null = null;
+  let restoreMailTransports: (() => void) | null = null;
 
   beforeAll(async () => {
     await assertEnvironmentReady();
@@ -152,17 +166,17 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
     vi.stubEnv("MGM_PUBLIC_SUPABASE_URL", LOCAL_SUPABASE_URL);
     vi.stubEnv("SUPABASE_INTERNAL_URL", "");
     // No deployment sender (src/lib/config/mail-sender.ts reads these per
-    // call), so a notice a route sends, such as community management's grant,
-    // finds no sender here whatever the environment sets, and no mail leaves
-    // the test: the fetch guard below cannot see SMTP. Organization senders
-    // exist only in the organization directory's module, whose fixture and
-    // cases send through a transport it replaces with one that contacts
-    // nothing (./repeat/organization-directory.ts). If sendNotice comes to
-    // read another sender, revisit.
+    // call), so a notice a route sends finds no sender here whatever the
+    // environment sets, unless its organization has one saved. A sender a
+    // fixture saves, and the test email of one a case saves, reach only
+    // the harness's transport (stubMailTransports), which contacts nothing
+    // and counts each message: the fetch guard below cannot see SMTP. If
+    // sendNotice comes to read another sender, revisit.
     vi.stubEnv("MGM_SMTP_URL", "");
     vi.stubEnv("MGM_MAIL_FROM", "");
     fetchSpy = vi.spyOn(globalThis, "fetch");
     const runtime = await getMgmRuntime();
+    restoreMailTransports = stubMailTransports(runtime);
     for (const [plugin, module] of modules) {
       await module.cleanup(runtime);
       fixtures.set(plugin, await module.seed(runtime));
@@ -173,6 +187,7 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
     session.caller = null;
     const runtime = await getMgmRuntime();
     for (const [, module] of modules) await module.cleanup(runtime);
+    restoreMailTransports?.();
     fetchSpy?.mockRestore();
     vi.unstubAllEnvs();
   }, 180_000);
@@ -192,18 +207,26 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
 
     const orgs = [fixture.orgId, ...(fixture.otherOrgIds ?? [])];
     const file = c.file?.();
-    const before = await snapshot(orgs, fixture.appUsers);
+    const [firstEmails, secondEmails] = c.emails ?? [0, 0];
+    // Each message's recipient, so a failing count prints who was mailed.
+    const mailed = () => mailSend.mock.calls.map(([message]) => message.to);
+
+    const before = await snapshot(orgs, fixture.appUsers, fixture.people);
+    mailSend.mockClear();
     const first = await send(handler, def, c.params, body, file);
     expect(first.status, first.text).toBe(c.first);
     if (c.firstAnswer) expect(JSON.parse(first.text), "the first answer").toMatchObject(c.firstAnswer);
-    const once = await snapshot(orgs, fixture.appUsers);
+    expect(mailed(), "the emails the first send caused").toHaveLength(firstEmails);
+    const once = await snapshot(orgs, fixture.appUsers, fixture.people);
     // Compared as the second send is, so a first send that moved only an
     // ignored column does not count as having written.
     expect(without(once, c.ignore), "the first send must write, or the case shows nothing").not.toEqual(without(before, c.ignore));
 
+    mailSend.mockClear();
     const second = await send(handler, def, c.params, body, file);
     expect(second.status, second.text).toBe(c.second);
-    const twice = await snapshot(orgs, fixture.appUsers);
+    expect(mailed(), "the emails the second send caused").toHaveLength(secondEmails);
+    const twice = await snapshot(orgs, fixture.appUsers, fixture.people);
     expect(absentIgnores(twice, c.ignore), "each ignored column must be one of a row the snapshot reads").toEqual([]);
     expect(without(twice, c.ignore), "the second send changed a row").toEqual(without(once, c.ignore));
   }, 60_000);
