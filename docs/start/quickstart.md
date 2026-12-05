@@ -59,27 +59,20 @@ This path runs Supabase locally through its CLI and the app with hot reload.
    ./setup.sh
    ```
 
-   The script starts the local Supabase containers, applies the database migrations, seeds the sample administrator, writes `.env.local` and installs the npm dependencies.
+   The script starts the local Supabase containers, applies the database migrations, seeds the sample administrator, writes `.env.local` and installs the npm dependencies. The `.env.local` it writes includes the mail settings sign-in needs, `MGM_SMTP_URL` and `MGM_MAIL_FROM`, pointing at the local mail catcher.
 
-3. Add the mail settings to `.env.local`. Sign-in needs them, and the setup script does not write them. These are the values `.env.local.example` gives for the local mail catcher:
-
-   ```bash
-   MGM_SMTP_URL=smtp://127.0.0.1:54325
-   MGM_MAIL_FROM=MGM <no-reply@localhost.test>
-   ```
-
-4. Start the app:
+3. Start the app:
 
    ```bash
    npm run dev
    ```
 
-5. Open `http://localhost:3000`.
-6. Enter `admin@example.org` and choose **Email me a sign-in link**.
-7. Open the local mail catcher at `http://127.0.0.1:54324` and follow the link in the email.
+4. Open `http://localhost:3000`.
+5. Enter `admin@example.org` and choose **Email me a sign-in link**.
+6. Open the local mail catcher at `http://127.0.0.1:54324` and follow the link in the email.
 
 ::: warning If you run `./setup.sh --force`
-On the developer path, `--force` resets the local database and rewrites `.env.local` with only the Supabase keys, `MGM_APP_URL` and the OpenEMS defaults. That drops `MGM_SMTP_URL` and `MGM_MAIL_FROM` again, so repeat step 3 afterwards.
+On the developer path, `--force` resets the local database and rewrites `.env.local` with only the Supabase keys, `MGM_APP_URL`, the mail settings and the OpenEMS defaults. Anything else you added to the file is dropped, so add it back afterwards.
 :::
 
 ## Signing in

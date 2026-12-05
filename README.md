@@ -35,7 +35,7 @@ To run MGM on your own machine, with a local Supabase:
 npm run dev     # start dev server at http://localhost:3000
 ```
 
-MGM signs people in by email link, and the setup script does not write the mail settings. Before `npm run dev`, copy the `MGM_SMTP_URL` and `MGM_MAIL_FROM` lines from [`.env.local.example`](.env.local.example) into `.env.local`; they point at the local mail catcher, where the sign-in link arrives. The [quick start](https://nearly-free-energy.github.io/mgm/start/quickstart) walks through both local paths, and [docs/setup.md](docs/setup.md) has the prerequisites and the configuration reference.
+MGM signs people in by email link. When the setup script creates `.env.local`, it points MGM's mail at the local mail catcher: open the catcher at `http://127.0.0.1:54324` to read the sign-in link. The [quick start](https://nearly-free-energy.github.io/mgm/start/quickstart) walks through both local paths, and [docs/setup.md](docs/setup.md) has the prerequisites and the configuration reference.
 
 ## Documentation
 

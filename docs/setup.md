@@ -85,9 +85,11 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) and sign in. MGM has no
 passwords (RFC #186): enter `admin@example.org`, choose **Email me a sign-in
 link**, then open the email in the local mail catcher at
-[http://127.0.0.1:54324](http://127.0.0.1:54324) and follow its link. This
-needs `MGM_SMTP_URL` and `MGM_MAIL_FROM` in `.env.local`, which
-`.env.local.example` sets for the catcher.
+[http://127.0.0.1:54324](http://127.0.0.1:54324) and follow its link. Sign-in
+needs `MGM_SMTP_URL` and `MGM_MAIL_FROM`, and `./setup.sh` writes both to
+`.env.local`, pointing at the catcher, when it creates the file. It leaves an
+existing `.env.local` as it is: if yours was written before the script did
+this, copy the two lines from `.env.local.example`.
 
 **Already set up before the seed changed?** Your copied
 `supabase/migrations/00003_seed.sql` and your database still have the old
@@ -100,9 +102,9 @@ MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset
 ```
 
 `./setup.sh --force` also does both, but it rewrites `.env.local` as well,
-with only the Supabase keys, `MGM_APP_URL` and the OpenEMS defaults. That
-drops `MGM_SMTP_URL` and `MGM_MAIL_FROM`, which sign-in needs, and
-`SUPABASE_JWT_SECRET`, which the RLS tests need, so add them back after it.
+with only the Supabase keys, `MGM_APP_URL`, the mail catcher's two settings
+and the OpenEMS defaults. That drops anything else you added, such as
+`SUPABASE_JWT_SECRET`, which the RLS tests need, so add it back after it.
 On the Docker path, see *Reset to fresh state* above.
 
 `npm run dev` builds the interface's stylesheet once before it starts. While
@@ -1231,7 +1233,7 @@ If using local/dev mode, run `npm run dev` after setup.
 | `inbucket in supabase/config.toml is no longer supported` | The branch predates the move to Supabase CLI 3, which renamed the section to `[local_smtp]`. Rebase it on `main`, or run `npm ci` on that branch so `npx supabase` is its pinned 2.x CLI (and `npm ci` again after switching back). Until then its pre-commit `db:types:check` skips as if no database were running. |
 | `./setup.sh` says the Supabase CLI is older than 3.4.0, or an older global `supabase` refuses `supabase/config.toml` | [Upgrading to Supabase CLI 3](#upgrading-to-supabase-cli-3) |
 | `No credential encryption key` from `supabase start` or `supabase db reset` | Local database: rerun with `MGM_ALLOW_DEV_CREDENTIAL_KEY=1`. Shared database: follow [docs/runbooks/dek.md](runbooks/dek.md) |
-| No sign-in email arrives | Check the server log for `auth.sign_in_link`: `no_access` means the address has no MGM role (run `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset`, or `./setup.sh --docker --force` in docker mode, to re-seed the admin user); `send_failed` with a setting name means `MGM_SMTP_URL` or `MGM_MAIL_FROM` is missing; `limited` means wait a minute (1 a minute, 5 an hour per address). In production, if a super admin must get in before the mail server is fixed, follow `docs/runbooks/emergency-sign-in.md` |
+| No sign-in email arrives | Check the server log for `auth.sign_in_link`: `no_access` means the address has no MGM role (run `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset`, or `./setup.sh --docker --force` in docker mode, to re-seed the admin user); `send_failed` with a setting name means `MGM_SMTP_URL` or `MGM_MAIL_FROM` is missing (in local mode `./setup.sh` writes both, but only when it creates `.env.local`: copy them from `.env.local.example` into a file it left alone); `limited` means wait a minute (1 a minute, 5 an hour per address). In production, if a super admin must get in before the mail server is fixed, follow `docs/runbooks/emergency-sign-in.md` |
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
