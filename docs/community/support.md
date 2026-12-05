@@ -19,13 +19,23 @@ An issue and a pull request are both public. If what you found could let someone
 
 ## What to expect
 
-Support for MGM is community support, through the public channels above. The repository states no response time for questions or issues, and this page promises none. A written support model is not published yet; it is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253), which also records that commercial support is kept separate from this project.
+Support for MGM is community support, through the public channels above.
 
-The one commitment the repository makes about response is for vulnerability reports: [`SECURITY.md`](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md) says every private report is acknowledged within 7 days.
+- **Weekly triage.** New issues and discussions are triaged once a week, by `@tushabe`. Triage means each one is read and sorted.
+- **No response time.** No response time is promised, for a question, an issue or a pull request. Triage is not a promise of a reply or a fix by any time.
+- **One exception.** [`SECURITY.md`](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md) says every private vulnerability report is acknowledged within 7 days.
+- **No commercial support through this project.** Any commercial support Nearly Free Energy offers is separate from MGM and is not provided through these channels ([How the project is run](/community/governance#mgm-and-nearly-free-energy)).
+
+Sponsoring MGM does not change any of this ([Sponsor MGM](/community/sponsor)).
 
 ## Which versions are supported
 
-MGM is pre-0.1. Releases are `v0.0.N` pre-releases. The security policy sets out which versions receive fixes:
+The support window is short:
+
+- **Before 0.1:** run the latest `v0.0.N` pre-release. Fixes are made on `main` and ship in the next pre-release; earlier pre-releases receive none.
+- **From 0.1:** the latest minor release.
+
+MGM is pre-0.1 today, and releases are `v0.0.N` pre-releases. The security policy sets out which versions receive fixes:
 
 | Version | Receives security fixes |
 |---|---|
@@ -35,11 +45,11 @@ MGM is pre-0.1. Releases are `v0.0.N` pre-releases. The security policy sets out
 
 In practice, before 0.1.0:
 
-- Only the `main` branch is supported.
+- Fixes are made on the `main` branch.
 - Each fix ships in the next `v0.0.N` pre-release. Earlier `v0.0.N` releases receive no fixes.
 - If you have a problem on an older pre-release, upgrade to the latest one first ([Upgrade](/install/upgrade)).
 
-[What is supported](/start/status) says more about what is and is not ready.
+[What is supported](/start/status) says more about what is and is not ready, which [version of this documentation](/start/status#versions-of-this-documentation) the site shows, and what is agreed about [compatibility](/start/status#compatibility).
 
 ## Before you ask
 
