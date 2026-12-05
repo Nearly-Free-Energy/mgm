@@ -50,7 +50,7 @@ export type TenantMeterLabels = "name" | "component";
 /**
  * Whether the billed month is read (#239): `read` for a person's own
  * session, `withheld` for an agent client, whose token cannot run
- * fn_tenant_billed_month anyway (20261205110000) and to which ADR-007
+ * fn_tenant_billed_month anyway (20261205120000) and to which ADR-007
  * decision 7 lets no billing figure reach.
  */
 export type TenantBills = "read" | "withheld";

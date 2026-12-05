@@ -373,6 +373,8 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
   await insert(svc, "payment_notifications", [{ org_id: F.org, tracking_id: TRACKING, merchant_reference: REFERENCE }]);
   await insert(svc, "pilot_import_batches", [{ billing_period_id: F.period, source_label: "synthetic-pilot" }]);
   await insert(svc, "auth_sign_in_requests", [{ email_hash: SIGN_IN_HASH, outcome: "no_access" }]);
+  // Goes with the organization by cascade (20261205110000).
+  await insert(svc, "tenant_access_notices", [{ org_id: F.org }]);
   // No API role writes the operations tables (20261126190000), so the owner
   // does. They go with the organization by cascade.
   const operation = runAsDatabaseOwner(
@@ -591,6 +593,7 @@ desc("a tenant reads nothing staff-only", () => {
     rate_schedules: `microgrid_id = '${F.microgrid}'`,
     staff_access_accounts: `user_id = '${manager.userId}'`,
     tenant_access_accounts: `user_id = '${tenantOfC.userId}'`,
+    tenant_access_notices: `org_id = '${F.org}'`,
     tenant_devices: `tenant_id = '${F.tenantB}'`,
     tenants: `id = '${F.tenantB}'`,
     user_profiles: `user_id = '${manager.userId}'`,
@@ -947,7 +950,7 @@ desc("fn_tenant_shared_meter_days", () => {
   });
 });
 
-// ── fn_tenant_billed_month (#239, 20261205110000) ─────────────────────────
+// ── fn_tenant_billed_month (#239, 20261205120000) ─────────────────────────
 
 desc("fn_tenant_billed_month", () => {
   // Two more periods of the fixture's microgrid, after May's draft: June

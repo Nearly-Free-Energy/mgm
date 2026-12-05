@@ -215,7 +215,7 @@ export async function composeTenantApp(options: {
       // mgm_agent, which is not granted devices.name (20261130110000). It
       // reads no billed month either (#239): ADR-007 decision 7 keeps
       // billing figures from an assistant, and mgm_agent is not granted
-      // fn_tenant_billed_month (20261205110000).
+      // fn_tenant_billed_month (20261205120000).
       repository: createSupabaseTenantAppRepository(options.supabase, {
         meterLabels: agent ? "component" : "name",
         bills: agent ? "withheld" : "read",
