@@ -15,6 +15,7 @@ import { findAuthAccountByEmail, isEmailExistsError } from "@/lib/auth/find-acco
 import { tenantAccessNotice } from "@/lib/auth/tenant-access-notice";
 import { sendNotice } from "@/lib/email/notices";
 import { getMgmRuntime } from "@/lib/runtime/root";
+import { TENANT } from "@/lib/roles";
 
 /**
  * POST /api/tenants/[id]/access — give a person access to a unit's tenant
@@ -44,8 +45,10 @@ import { getMgmRuntime } from "@/lib/runtime/root";
  *      Tenant access does not depend on staff rows: an address that holds
  *      or held a staff role is given the unit like any other.
  *   6. The notice, through the organization's sender (sendNotice), once the
- *      access is saved. It carries no sign-in link or code. A notice that
- *      cannot be sent leaves the access in place and answers
+ *      access is saved and the organization's notice cap
+ *      (fn_tenant_access_notice_claim, counted in the database) allows it.
+ *      It carries no sign-in link or code. A notice that cannot be sent, or
+ *      that the cap holds back, leaves the access in place and answers
  *      email_sent: false.
  *
  * Response: 201 { access_id, email, email_sent }.
@@ -167,6 +170,9 @@ export async function POST(
       return failed();
     }
     const accessId = granted.data;
+    // For the log only: whether an existing account given a unit holds a
+    // staff row (#227). Tenant access does not depend on it.
+    const staffAccount = created ? false : await holdsStaffRow(svc, userId);
 
     const { data: org } = await supabase
       .from("organizations")
@@ -188,6 +194,7 @@ export async function POST(
         access_id: accessId,
         actor_id: actorId,
         new_account: created,
+        staff_account: staffAccount,
         email_sent: emailSent,
         at: new Date().toISOString(),
       })
@@ -214,14 +221,14 @@ async function accountFor(
 ): Promise<{ ok: true; userId: string; created: boolean } | { ok: false; response: NextResponse }> {
   const found = await findAuthAccountByEmail(svc, email);
   if (!found.ok) return { ok: false, response: unavailable() };
-  if (found.user) return { ok: true, userId: found.user.id, created: false };
+  if (found.userId) return { ok: true, userId: found.userId, created: false };
 
   const res = await svc.auth.admin.createUser({ email, email_confirm: false });
   if (res.error) {
     if (!isEmailExistsError(res.error)) return { ok: false, response: failed() };
     // Created by another request since the lookup: use it.
     const again = await findAuthAccountByEmail(svc, email);
-    if (again.ok && again.user) return { ok: true, userId: again.user.id, created: false };
+    if (again.ok && again.userId) return { ok: true, userId: again.userId, created: false };
     return { ok: false, response: unavailable() };
   }
   const newId = res.data.user?.id;
@@ -241,6 +248,19 @@ async function sendTenantAccessNotice(input: {
   organizationName: string | null;
 }): Promise<boolean> {
   try {
+    // The organization's cap on access notices (#227): past it the access
+    // stays given and no notice goes. A failed claim sends nothing either.
+    const claim = await input.svc.rpc("fn_tenant_access_notice_claim", { _org_id: input.orgId });
+    if (claim.error || claim.data !== true) {
+      console.warn(
+        JSON.stringify({
+          event: "tenant_access.notice_held",
+          org_id: input.orgId,
+          reason: claim.error ? "claim_failed" : "organization_cap",
+        })
+      );
+      return false;
+    }
     const runtime = await getMgmRuntime();
     const result = await sendNotice({
       service: input.svc,
@@ -253,4 +273,19 @@ async function sendTenantAccessNotice(input: {
     console.error("[tenant-access] The access notice failed:", (error as Error).name);
     return false;
   }
+}
+
+/**
+ * Whether the account holds a role row other than tenant, for the grant's
+ * log line. null when the read fails; the grant goes ahead either way.
+ */
+async function holdsStaffRow(svc: SupabaseClient, userId: string): Promise<boolean | null> {
+  const { data, error } = await svc
+    .from("user_roles")
+    .select("id")
+    .eq("user_id", userId)
+    .neq("role", TENANT)
+    .limit(1);
+  if (error || !data) return null;
+  return data.length > 0;
 }

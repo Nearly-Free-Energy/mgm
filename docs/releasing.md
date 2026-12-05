@@ -203,6 +203,13 @@ shows.
 5. [Verify the asset](#verify-an-asset) as an operator would before you
    announce the release.
 
+6. Check that the `Docs` workflow's `Deploy docs` job is green for the
+   release. Publishing a release also publishes the documentation site, built
+   from the docs at the release's tag (`.github/workflows/docs.yml`, whose
+   header names the two repository settings the deployment needs). It deploys
+   the site only, never MGM. If the job failed, re-run it, or run `Docs` by
+   hand from `main`.
+
 If the run fails before uploading, nothing was published: fix the cause and
 re-run the failed jobs. The built files are kept with the run for 7 days, so
 within that time a failed `Publish release asset` can be re-run on its own.

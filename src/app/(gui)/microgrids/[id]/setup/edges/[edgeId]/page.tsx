@@ -3,8 +3,6 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import type { Device, Edge, Tenant, TenantDevice } from "@/lib/types/domain";
 import { StatusChip } from "@/components/ui/status-chip";
-import { HierarchyNav } from "@/components/ui/hierarchy-nav";
-import { getHierarchyLevels } from "@/lib/hierarchy";
 import { DiscoverDevices } from "@/components/DiscoverDevices";
 import { EdgeDetailConfigureButton } from "./edge-detail-configure-button";
 import { DeviceRowActions } from "./device-row-actions";
@@ -15,6 +13,7 @@ import { createOpenEmsClient } from "@/lib/openems";
 import { getMicrogridEmsConfig } from "@/lib/openems/config";
 import type { OpenEmsClientConfig } from "@/lib/openems";
 import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages";
+import { PageTrail } from "@/lib/gui/host/client/view-boundary";
 
 // Setup > Edges > [edgeId] — edge detail (D2 / #53, #77).
 // Lists devices on this edge. For each device, shows the linked tenant
@@ -22,6 +21,17 @@ import { keepTenantOnlyToTenantPages } from "@/lib/gui/host/server/tenant-pages"
 //
 // #77 adds: "Configure…" button in the header (via client shell component).
 // #139 adds: edge-online fetch for the empty-state tone (warn if offline).
+// #238: no in-page path. Gridtop's context path above names the
+// organization, community and microgrid, the microgrid layout's h1 names
+// the microgrid again, and the h3 below names the edge, so a HierarchyNav
+// here only repeated them. If the context path stops naming the microgrid,
+// revisit.
+
+// How long the empty state waits for the edge's status before it treats the
+// edge as offline. Every render of this page, router.refresh() after Edit
+// device among them, waits for this call, so a backend that answers slowly
+// kept the device table showing a renamed device's old name (#237).
+const EDGE_STATUS_TIMEOUT_MS = 4_000;
 
 async function fetchEdgeOnlineStatus(
   emsConfig: OpenEmsClientConfig | null,
@@ -30,7 +40,9 @@ async function fetchEdgeOnlineStatus(
   if (!emsConfig || !openemsEdgeId) return false;
   try {
     const client = createOpenEmsClient(emsConfig);
-    const statuses = await client.getEdgesStatus([openemsEdgeId]);
+    const statuses = await client.getEdgesStatus([openemsEdgeId], {
+      timeoutMs: EDGE_STATUS_TIMEOUT_MS,
+    });
     return statuses.find((s) => s.edgeId === openemsEdgeId)?.online === true;
   } catch (err) {
     void err; // treat fetch error as offline
@@ -54,12 +66,6 @@ export default async function EdgeDetailPage({
   const { id, edgeId } = await params;
   const supabase = await createClient();
 
-  const levels = await getHierarchyLevels(supabase, {
-    kind: "edge",
-    microgridId: id,
-    edgeId,
-  });
-
   // Fetch the edge (scoped to this microgrid via `.eq("microgrid_id")`).
   const { data: edge, error: edgeError } = await supabase
     .from("edges")
@@ -74,28 +80,33 @@ export default async function EdgeDetailPage({
 
   const canManage = await currentUserCanAccessMicrogrid(supabase, id);
 
-  // Fetch edge online status for the devices empty-state tone (#139 P6).
-  // Treat emsConfig fetch failure or missing openems_edge_id as offline.
-  // The credential decrypt runs on the service role, so it waits for
-  // canManage, whose getUser() refuses a session signed out elsewhere;
-  // middleware only verifies the token's signature. If
-  // currentUserCanAccessMicrogrid stops calling getUser(), revisit.
-  let emsConfig: OpenEmsClientConfig | null = null;
-  if (canManage && edge.openems_edge_id) {
-    try {
-      emsConfig = await getMicrogridEmsConfig(supabase, id);
-    } catch {
-      emsConfig = null;
-    }
-  }
-  const edgeOnline = await fetchEdgeOnlineStatus(emsConfig, edge.openems_edge_id ?? null);
-
   const { data: devices, error: devicesError } = await supabase
     .from("devices")
     .select("id, name, device_type, openems_component_id")
     .eq("edge_id", edgeId)
     .order("name")
     .returns<DeviceRow[]>();
+
+  // Fetch edge online status for the devices empty-state tone (#139 P6),
+  // the only thing that reads it, so only when the edge lists no devices.
+  // Treat emsConfig fetch failure, a missing openems_edge_id or no answer
+  // within EDGE_STATUS_TIMEOUT_MS as offline.
+  // The credential decrypt runs on the service role, so it waits for
+  // canManage, whose getUser() refuses a session signed out elsewhere;
+  // middleware only verifies the token's signature. If
+  // currentUserCanAccessMicrogrid stops calling getUser(), revisit.
+  const needsStatus = !devicesError && (devices ?? []).length === 0;
+  let emsConfig: OpenEmsClientConfig | null = null;
+  if (needsStatus && canManage && edge.openems_edge_id) {
+    try {
+      emsConfig = await getMicrogridEmsConfig(supabase, id);
+    } catch {
+      emsConfig = null;
+    }
+  }
+  const edgeOnline = needsStatus
+    ? await fetchEdgeOnlineStatus(emsConfig, edge.openems_edge_id ?? null)
+    : false;
 
   const deviceIds = (devices ?? []).map((d) => d.id);
 
@@ -114,9 +125,13 @@ export default async function EdgeDetailPage({
       .returns<HhRow[]>(),
   ]);
 
+  // The shell's context path ends at Edges & devices; this names the edge after it (#238).
+  const trail = <PageTrail crumbs={[{ label: edge.name, href: `/microgrids/${id}/setup/edges/${edgeId}` }]} />;
+
   if (devicesError) {
     return (
       <div className="rounded-md bg-destructive-muted p-4 text-sm text-destructive-fg">
+        {trail}
         Error loading devices: {devicesError.message}
       </div>
     );
@@ -136,7 +151,7 @@ export default async function EdgeDetailPage({
 
   return (
     <div className="space-y-4">
-      <HierarchyNav levels={levels} className="mb-2" />
+      {trail}
       <div>
         <Link
           href={`/microgrids/${id}/setup/edges`}
@@ -182,7 +197,7 @@ export default async function EdgeDetailPage({
             }
             footnote={
               canManage
-                ? "The Discover devices card is above this section."
+                ? "The Discover button is above this section."
                 : "Ask a super admin to run discovery on this edge."
             }
           />

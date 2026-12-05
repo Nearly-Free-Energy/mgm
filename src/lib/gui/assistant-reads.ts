@@ -364,16 +364,15 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    *   tenant's display name, and the entity is the tenant's own id, the
    *   three things about a tenant decision 6 lets this view carry; both
    *   come from fn_tenant_home, never a read of `tenants`;
-   * - `microgrid`: the microgrid's name; `today`: the date in its zone;
+   * - `microgrid`: the microgrid's name, labelled "Site";
    * - `month` and `monthNote`: the unit's own summed kWh so far this month
    *   and what it leaves out, as the usage views show them;
    * - `meters`: the unit's primary consumption meters in force today, one
    *   list under this one key (decided on #302), each labelled by its
    *   component id and type, never by `devices.name`, which the repository
    *   does not select for an agent client
-   *   (src/lib/tenant-app/infrastructure/supabase-repository.ts), with its
-   *   role and whether it is also another unit's primary today, never which
-   *   unit.
+   *   (src/lib/tenant-app/infrastructure/supabase-repository.ts), and
+   *   whether it is also another unit's primary today, never which unit.
    *
    * No ext and no links. The grants its loader needs under mgm_agent, the
    * twins of the tenant policies it reads and the RESTRICTIVE policies of
@@ -384,7 +383,7 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
   {
     kind: "view",
     id: "tenant.home",
-    declares: { keys: ["unit", "microgrid", "today", "month", "monthNote", "meters"], ext: null },
+    declares: { keys: ["unit", "microgrid", "month", "monthNote", "meters"], ext: null },
     links: [],
     agentClient: true,
   },

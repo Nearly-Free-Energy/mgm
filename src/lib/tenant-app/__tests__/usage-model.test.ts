@@ -116,7 +116,7 @@ describe("the month model", () => {
     expect(cells["2026-11-01"]).toEqual({ date: fmt.date("2026-11-01"), usage: fmt.energy(2000, { synthetic: true }) });
     expect(cells[TODAY]).toEqual({
       date: fmt.date(TODAY),
-      usage: fmt.energy(500, { synthetic: true }),
+      usage: fmt.energy(500, { digits: 2, synthetic: true }),
       note: { t: "text", text: "So far today" },
     });
     expect(model.body.totals).toEqual({ usage: fmt.energy(34_500, { synthetic: true }), note: { t: "text", text: "So far" } });
@@ -124,7 +124,7 @@ describe("the month model", () => {
     expect(TenantUsageMonthExt.safeParse(ext).success).toBe(true);
     expect(ext.days).toHaveLength(30);
     expect(ext.days.slice(18).every((d) => d.state === "future" && d.text === "" && d.tier === null && d.href === null)).toBe(true);
-    expect(ext.days[17]).toMatchObject({ date: TODAY, day: 18, state: "partial", kwh: 0.5, text: kwh(0.5), note: "So far today" });
+    expect(ext.days[17]).toMatchObject({ date: TODAY, day: 18, state: "partial", kwh: 0.5, text: kwh(0.5, 2), note: "So far today" });
     expect(ext.days[0]).toMatchObject({ state: "data", note: null });
     expect(ext.days[18]).toMatchObject({ state: "future", note: null });
     expect(ext.total).toEqual({ kwh: 34.5, text: kwh(34.5), note: "So far", withoutData: 0 });
@@ -151,8 +151,8 @@ describe("the month model", () => {
     // 18 days of 2 Wh: 36 Wh, "0.04 kWh" rather than "0.0 kWh".
     expect(model.body.totals).toEqual({ usage: fmt.energy(36, { digits: 2 }), note: { t: "text", text: "So far" } });
     expect(ext.total).toEqual({ kwh: 0.036, text: kwh(0.036, 2), note: "So far", withoutData: 0 });
-    // The days keep 1 decimal.
-    expect(cellsOf(model)["2026-11-01"].usage).toEqual(fmt.energy(2, { digits: 1 }));
+    // A day under 1 kWh shows 2 decimals too, as its own page's total does (#238).
+    expect(cellsOf(model)["2026-11-01"].usage).toEqual(fmt.energy(2, { digits: 2 }));
   });
 
   it("gives each day of the ext the note its row carries", () => {
@@ -273,6 +273,50 @@ describe("the month model", () => {
   });
 });
 
+describe("a closed month's billed kWh (#239)", () => {
+  /** October 2026 with days 29 and 30 not reported and 0.5 kWh on every other day. */
+  const OCTOBER = Object.fromEntries(
+    datesOfMonth("2026-10").map((d) => [d, d === "2026-10-29" || d === "2026-10-30" ? null : 0.5]),
+  );
+  const billedOctober = (bill: number | null, f: UsageFigures = figures(OCTOBER)) => {
+    const computed = computeUsageMonth({
+      tenant: TENANT,
+      timezone: KAMPALA,
+      month: "2026-10",
+      today: TODAY,
+      nowMs: NOW,
+      assignments: [link("m", "2026-01-01")],
+      figures: f,
+    });
+    const withBill = bill === null ? computed : { ...computed, billed: { kwh: bill } };
+    const model = buildUsageMonthModel(withBill, { fmt, locale: LOCALE, links: ONE });
+    return { model, ext: model.ext!.data as TenantUsageMonthExtData };
+  };
+
+  it("shows the billed kWh as the total, says where it comes from and counts the days with no figure", () => {
+    const { model, ext } = billedOctober(16.4);
+    const note = "As billed, from meter readings · 2 days with no daily figure";
+    expect(model.body.totals).toEqual({ usage: fmt.energy(16_400), note: { t: "text", text: note } });
+    expect(ext.total).toEqual({ kwh: 16.4, text: kwh(16.4), note, withoutData: 2 });
+    expect(TenantUsageMonthExt.safeParse(ext).success).toBe(true);
+    // The days themselves are the meter's daily figures, unchanged.
+    expect(ext.days[0]).toMatchObject({ state: "data", kwh: 0.5 });
+    expect(ext.days[28]).toMatchObject({ state: "no-data", kwh: null });
+  });
+
+  it("names no missing days when every day has a figure", () => {
+    const full = Object.fromEntries(datesOfMonth("2026-10").map((d) => [d, 0.5]));
+    const { ext } = billedOctober(15.5, figures(full));
+    expect(ext.total).toEqual({ kwh: 15.5, text: kwh(15.5), note: "As billed, from meter readings", withoutData: 0 });
+  });
+
+  it("sums the days as before when there is no bill", () => {
+    const { ext } = billedOctober(null);
+    expect(ext.total.kwh).toBe(14.5);
+    expect(ext.total.note).not.toContain("billed");
+  });
+});
+
 describe("a meter that is also another unit's primary (D12)", () => {
   const LABEL = "Shared with another unit, not only yours";
 
@@ -334,9 +378,9 @@ describe("the day model", () => {
       usage: fmt.energy(40, { digits: 2, synthetic: true }),
       note: { t: "text", text: "So far" },
     });
-    // The total has the hours' two decimals.
-    expect(model.body.totals).toEqual({ usage: fmt.energy(1230, { digits: 2, synthetic: true }), note: { t: "text", text: "So far" } });
-    expect(ext.total.text).toBe(kwh(1.23, 2));
+    // The total has the day's precision, as the calendar prints the day (#238): 1 decimal from 1 kWh.
+    expect(model.body.totals).toEqual({ usage: fmt.energy(1230, { digits: 1, synthetic: true }), note: { t: "text", text: "So far" } });
+    expect(ext.total.text).toBe(kwh(1.23, 1));
     expect(ext.hours[0].note).toBeNull();
     expect(ext.hours[14].note).toBe("So far");
     expect(ext.hours[15].note).toBeNull();
@@ -383,14 +427,28 @@ describe("the day model", () => {
     expect(TenantUsageDayExt.safeParse(ext).success).toBe(true);
   });
 
+  it("prints a day's use the same in the month's calendar and as its own page's total (#238)", () => {
+    const date = "2026-11-10";
+    const starts = localHourStarts(date, KAMPALA);
+    for (const total of [0.37, 3.42]) {
+      // The day's use spread over its hours, and the same day in the month.
+      const hourly = Object.fromEntries(starts.map((s, i) => [String(s), i === 0 ? total : 0]));
+      const dayText = day(date, figures(hourly)).ext.total.text;
+      const monthText = month("2026-11", figures({ ...NOVEMBER, [date]: total })).ext.days.find((d) => d.date === date)!.text;
+      expect(dayText, String(total)).toBe(monthText);
+    }
+    expect(month("2026-11", figures({ ...NOVEMBER, [date]: 0.37 })).ext.days[9].text).toBe(kwh(0.37, 2));
+    expect(month("2026-11", figures({ ...NOVEMBER, [date]: 3.42 })).ext.days[9].text).toBe(kwh(3.42, 1));
+  });
+
   it("shows an hour a meter did not report as No data, and totals the other hours with the hours missing", () => {
     const past = "2026-11-10";
     const values = Object.fromEntries(localHourStarts(past, KAMPALA).map((s, i) => [String(s), i >= 21 ? null : 0.1]));
     const { model, ext } = day(past, figures(values));
     expect(model.body.rows).toHaveLength(24);
     expect(model.body.rows[21].cells).toEqual({ hour: { t: "text", text: "21:00" }, usage: { t: "text", text: "No data" } });
-    expect(model.body.totals).toEqual({ usage: fmt.energy(2_100, { digits: 2 }), note: { t: "text", text: "3 hours missing" } });
-    expect(ext.total).toEqual({ kwh: 2.1, text: "2.10 kWh", note: "3 hours missing", withoutData: 3 });
+    expect(model.body.totals).toEqual({ usage: fmt.energy(2_100, { digits: 1 }), note: { t: "text", text: "3 hours missing" } });
+    expect(ext.total).toEqual({ kwh: 2.1, text: "2.1 kWh", note: "3 hours missing", withoutData: 3 });
     expect(ext.next).toEqual({ date: "2026-11-11", label: "11 Nov 2026", href: "/my/usage/day?date=2026-11-11" });
   });
 

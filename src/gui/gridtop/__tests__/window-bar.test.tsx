@@ -221,6 +221,25 @@ describe("Gridtop's window bar", () => {
     ]);
   });
 
+  it("puts a microgrid's section tabs first, then the attached tabs they do not already hold (#238)", () => {
+    const sections = [
+      { title: "Operations", href: "/microgrids/m1/operations" as const, current: false },
+      { title: "Billing", href: "/microgrids/m1/billing" as const, current: true },
+      { title: "Setup", href: "/microgrids/m1/setup/edges" as const, current: false },
+    ];
+    const model: ViewModel = {
+      ...MODEL,
+      attached: [
+        { view: "metering.site-day", title: "Operations", href: "/microgrids/m1/operations", hint: "tab" },
+        { view: "operations.investigations", title: "Investigations", href: "/microgrids/m1/investigations", hint: "tab" },
+      ],
+    };
+    expect(tabsOf({ tabs: sections }, model, "/microgrids/m1/billing")).toEqual([
+      ...sections,
+      { title: "Investigations", href: "/microgrids/m1/investigations", current: false },
+    ]);
+  });
+
   it("presses an action once while it runs, and shows no message for one that worked", async () => {
     withModel(MODEL);
     let finish: (v: Awaited<ReturnType<typeof kit.act>>) => void = () => {};

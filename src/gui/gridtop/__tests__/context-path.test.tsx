@@ -31,6 +31,7 @@ async function openSheet(button: HTMLElement, name: string | RegExp) {
 const rows = (root: HTMLElement) => within(root).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
 const listed = (sheet: HTMLElement, name: string) => rows(within(sheet).getByRole("list", { name }));
 const classes = (el: Element) => [...el.classList];
+const ORG_CRUMB = { label: "Org One", href: "/organizations/o1" as const };
 
 describe("Gridtop's context path", () => {
   it("shows organization, community, microgrid and app, the app as the current page", async () => {
@@ -164,6 +165,47 @@ describe("Gridtop's context path", () => {
       ["Kasana", "/communities/c1"],
     ]);
     expect(within(here).getByRole("button", { name: "Switch organization" })).toBeTruthy();
+  });
+
+  it("keeps the organization's switcher and marks it the page when Organizations comes before it (#238)", async () => {
+    const here = await shell(
+      placesFixture({
+        pathname: "/organizations/o1",
+        orgs: ORGS,
+        initial: { title: "Organizations", trail: [{ label: "Organizations", href: "/organizations" }, { label: "Org One", href: "/organizations/o1" }] },
+      }),
+    );
+    expect(rows(here)).toEqual([
+      ["Organizations", "/organizations"],
+      ["Org One", "/organizations/o1"],
+    ]);
+    expect(within(here).getAllByRole("link", { current: "page" }).map((a) => a.textContent)).toEqual(["Org One"]);
+    expect(within(here).getByRole("button", { name: "Switch organization" })).toBeTruthy();
+  });
+
+  it("names the record last, after the app, with the community's switcher where its list comes first (#238)", async () => {
+    const period = { label: "Oct 1, 2026 – Oct 31, 2026", href: "/microgrids/m1/billing/p4" as const };
+    const here = await shell(
+      inEast("/microgrids/m1/billing/p4", {
+        initial: { trail: [...EAST_TRAIL, { label: "Billing", href: "/microgrids/m1/billing" }, period] },
+      }),
+    );
+    expect(rows(here).at(-1)).toEqual([period.label, period.href]);
+    expect(within(here).getAllByRole("link", { current: "page" }).map((a) => a.textContent)).toEqual([period.label]);
+
+    rendered?.unmount();
+    const community = await shell(
+      placesFixture({
+        pathname: "/communities/c1",
+        places: [KASANA, OTHER, EAST],
+        initial: {
+          trail: [ORG_CRUMB, { label: "Communities", href: "/communities" }, { label: "Kasana", href: "/communities/c1" }],
+          scope: { organization: ORG, community: KASANA },
+        },
+      }),
+    );
+    expect(rows(community).map(([label]) => label)).toEqual(["Org One", "Communities", "Kasana"]);
+    expect(within(community).getByRole("button", { name: "Switch community" })).toBeTruthy();
   });
 
   it("shows only the last crumb below 600 px, with the switchers from 600 px", async () => {

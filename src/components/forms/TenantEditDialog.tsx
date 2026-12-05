@@ -38,14 +38,16 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DialogFooter, DialogOverlay, DialogPanel } from "@/components/ui/dialog";
 import { DeviceSelect, type DeviceOption } from "@/components/ui/device-select";
 import { cn } from "@/lib/utils";
-import type { Tenant } from "@/lib/types/domain";
+import type { TenantEditFields } from "./tenant-edit-fields";
+
+export type { TenantEditFields };
 
 // ── Types ────────────────────────────────────────────────────────────────
 
 export interface TenantEditDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  tenant: Tenant;
+  tenant: TenantEditFields;
   /**
    * All consumption_meter devices on this microgrid, including ones already
    * assigned to another tenant. The dialog filters the *current* device
@@ -80,7 +82,7 @@ type FormState = {
   customer_type: "residential" | "commercial";
 };
 
-function initialState(h: Tenant, deviceId: string | null): FormState {
+function initialState(h: TenantEditFields, deviceId: string | null): FormState {
   return {
     display_name: h.display_name ?? "",
     primary_email: h.primary_email ?? "",

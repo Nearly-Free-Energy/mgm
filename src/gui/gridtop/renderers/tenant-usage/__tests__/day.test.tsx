@@ -1,7 +1,7 @@
 /**
  * The tenant's day as Gridtop draws it: a bar per hour the ext gives (23,
- * 24 or 25), a list of the hours up to now with the server's labels and the
- * total after them, the steps to the previous and next day and to the
+ * 24 or 25), a list of the hours up to now with the server's labels, the
+ * total once after them (#238), the steps to the previous and next day and to the
  * month, the problem band, the empty state and the unit's name.
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
@@ -29,6 +29,8 @@ const text = () => document.body.textContent ?? "";
 const count = (needle: string) => text().split(needle).length - 1;
 const article = () => document.querySelector<HTMLElement>("[data-gridtop-renderer='tenant-usage-day']")!;
 const list = () => screen.getByRole("table", { name: /^Use per hour, / });
+/** The TotalLine after the hours: the <p> whose first part reads "Total". */
+const totalLine = () => [...article().querySelectorAll("p")].find((p) => p.firstElementChild?.textContent === "Total")!;
 const bars = () => [...document.querySelectorAll("figure[aria-hidden='true'] svg [data-state]")];
 const extHours = (model: ModelOf<"collection">) => (model.ext!.data as { hours: { start: string; label: string; state: string }[] }).hours;
 
@@ -85,13 +87,13 @@ describe("Gridtop's tenant day", () => {
     expect(tokens(running[0].querySelector("th")!)).toContain("gt:border-dashed");
   });
 
-  it("prints dense figures in the list and its footer, and sets one text colour per element", async () => {
+  it("prints dense figures in the list, and sets one text colour per element", async () => {
     await draw(dayModel({ problem: "unavailable" }));
     for (const el of article().querySelectorAll("*")) expect(colourClasses(el).length, el.outerHTML.slice(0, 120)).toBeLessThanOrEqual(1);
     unmount?.();
     await draw(dayModel({ synthetic: true }));
     for (const el of article().querySelectorAll("*")) expect(colourClasses(el).length, el.outerHTML.slice(0, 120)).toBeLessThanOrEqual(1);
-    const figures = [...list().querySelectorAll("tbody td .gt\\:font-semibold, tfoot td .gt\\:font-semibold")];
+    const figures = [...list().querySelectorAll("tbody td .gt\\:font-semibold")];
     expect(figures.length).toBeGreaterThan(10);
     for (const f of figures) {
       expect(tokens(f)).toContain("gt:text-dense");
@@ -99,15 +101,16 @@ describe("Gridtop's tenant day", () => {
     }
   });
 
-  it("shows the total above and after the hours, with what it covers", async () => {
+  it("shows the total once, after the hours, with what it covers (#238)", async () => {
     const model = dayModel();
     await draw(model);
     const total = model.body.totals!.usage.text;
-    expect(count(total)).toBe(2);
-    const foot = list().querySelector("tfoot")!;
-    expect(foot.textContent).toContain(total);
-    expect(foot.textContent).toContain("So far");
-    expect(list().querySelector("tbody")!.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(count(total)).toBe(1);
+    expect(list().querySelector("tfoot")).toBeNull();
+    const line = totalLine();
+    expect(line.textContent).toContain(total);
+    expect(line.textContent).toContain("So far");
+    expect(list().compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("totals the hours read, and says how many are missing, when an hour was not read", async () => {
@@ -115,9 +118,9 @@ describe("Gridtop's tenant day", () => {
     await draw(model);
     const total = model.body.totals!.usage.text;
     expect(total).toMatch(/kWh$/);
-    expect(count(total)).toBe(2);
-    expect(count("So far · 1 hour missing")).toBe(2);
-    expect(list().querySelector("tfoot")!.textContent).toContain("So far · 1 hour missing");
+    expect(count(total)).toBe(1);
+    expect(count("So far · 1 hour missing")).toBe(1);
+    expect(totalLine().textContent).toContain("So far · 1 hour missing");
   });
 
   it("marks every synthetic figure, and shows the host's notice once", async () => {
@@ -125,7 +128,7 @@ describe("Gridtop's tenant day", () => {
     await draw(model);
     const rows = [...list().querySelectorAll("tbody tr")];
     for (const tr of rows.filter((r) => r.getAttribute("data-state") === "data")) expect(tr.textContent).toContain("(synthetic)");
-    expect(list().querySelector("tfoot")!.textContent).toContain("(synthetic)");
+    expect(totalLine().textContent).toContain("(synthetic)");
     expect(count(SYNTHETIC_NOTICE.text)).toBe(1);
   });
 

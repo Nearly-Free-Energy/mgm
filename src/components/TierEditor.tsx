@@ -238,11 +238,6 @@ export function TierEditor({
 
   return (
     <div className="space-y-6">
-      {/* Mid-year amendment caveat banner */}
-      <Banner tone="warn" title="Rate changes apply to future periods only.">
-        {'Closed periods preserve their snapshotted rates; only open drafts re-price.'}
-      </Banner>
-
       <div className="rounded-lg border border-border bg-card p-6">
         {/* Last-tier warning ConfirmDialog */}
         <ConfirmDialog
@@ -256,14 +251,24 @@ export function TierEditor({
         />
 
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-foreground">Rate Schedule</h2>
+          <h2 className="text-lg font-semibold text-foreground">Rate schedule</h2>
           <button
             onClick={addTier}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90"
           >
-            Add Tier
+            Add tier
           </button>
         </div>
+
+        {/* Mid-year amendment caveat banner. It sits under the "Rate schedule"
+            heading so its h3 title follows an h2 (#238). */}
+        <Banner
+          tone="warn"
+          title="Rate changes apply to future periods only."
+          className="mb-4"
+        >
+          {'Closed periods preserve their snapshotted rates; only open drafts re-price.'}
+        </Banner>
 
         {error && (
           <div className="mb-4 rounded-md bg-destructive-muted p-3 text-sm text-destructive-fg">
@@ -409,7 +414,7 @@ export function TierEditor({
         <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-sm font-medium text-foreground">
-              Service Charge ({currency})
+              Service charge ({currency})
             </label>
             <Input
               type="number"
@@ -422,7 +427,7 @@ export function TierEditor({
           </div>
           <div>
             <label className="block text-sm font-medium text-foreground">
-              Tax Rate (%)
+              Tax rate (%)
             </label>
             <Input
               type="number"
@@ -497,7 +502,7 @@ export function TierEditor({
           disabled={saving}
           className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {saving ? "Saving..." : "Save Rate Schedule"}
+          {saving ? "Saving..." : "Save rate schedule"}
         </button>
       </div>
     </div>

@@ -219,6 +219,34 @@ function missingNote(count: number, unit: [one: string, many: string]): string {
 }
 
 /**
+ * A billed month's note (#239). The bill is the difference between the
+ * meter's register at the start and the end of the month, so it includes
+ * the energy of days the gateway did not report, which the calendar shows
+ * as no data; the summed days would read lower than the bill.
+ */
+export const BILLED_NOTE = "As billed, from meter readings";
+
+/** How many missing days the home names before it says "and N more". */
+const NAMED_MISSING_DAYS = 3;
+
+/**
+ * The days a month's total leaves out, by date ("17 Nov", "3 Nov, 17 Nov",
+ * "3 Nov, 7 Nov, 9 Nov and 2 more"), or null when the month's days do not
+ * account for `total.withoutData` one to one, so the note never names fewer
+ * days than it counts. The home names them because it has no calendar to
+ * mark them (#238); the month view's note keeps the count, beside its calendar.
+ */
+function missingDays(month: TenantUsageMonth, locale: string): string | null {
+  const dates = month.days.filter((d) => d.state === "no-data").map((d) => d.date);
+  if (dates.length === 0 || dates.length !== month.total.withoutData) return null;
+  const named = dates
+    .slice(0, NAMED_MISSING_DAYS)
+    .map((date) => formatLocalDate(new Date(`${date}T12:00:00Z`), locale, { day: "numeric", month: "short", timeZone: "UTC" }));
+  const rest = dates.length - named.length;
+  return rest > 0 ? `${named.join(", ")} and ${rest} more` : named.join(", ");
+}
+
+/**
  * The footer: the total, or "No data", with what it covers. A total with
  * gaps is the sum of the rest and its note says how many it leaves out
  * ("So far · 2 days missing"), so it is never read as the whole period's
@@ -231,12 +259,31 @@ function totalCells(
     current: boolean;
     problem: boolean;
     unit: [one: string, many: string];
-    /** The rows' own decimals, so the total never rounds away what they show; 2 under 1 kWh. */
+    /**
+     * The total's decimals, 2 under 1 kWh (totalDigits): the month's are its
+     * days' (1); a day's are 1 too, so the day page prints its total as the
+     * calendar prints that day (dayDigits), while its hours keep 2 (#238).
+     */
     digits: 1 | 2;
     /** The shared-use label's part, or "" (sharedMonthNote, SHARED_USE_NOTE). */
     shared: string;
+    /**
+     * A closed month's billed kWh (#239): shown as the total in place of the
+     * summed days, with a note that it comes from the meter readings and how
+     * many days the calendar has no figure for.
+     */
+    billed?: number;
   },
 ): { cells: Record<string, Value>; text: string; note: string } {
+  if (o.billed !== undefined && !o.problem) {
+    const usage = o.fmt.energy(o.billed * 1000, {
+      digits: totalDigits(o.billed, o.digits),
+      ...(o.synthetic ? { synthetic: true } : {}),
+    });
+    const gaps = total.withoutData > 0 ? `${total.withoutData} ${total.withoutData === 1 ? o.unit[0] : o.unit[1]} with no daily figure` : "";
+    const note = [BILLED_NOTE, gaps, o.shared].filter(Boolean).join(" · ");
+    return { cells: { usage, note: o.fmt.text(note) }, text: usage.text, note };
+  }
   const usage =
     total.kwh === null
       ? o.fmt.text(NO_DATA)
@@ -257,17 +304,28 @@ function totalCells(
 }
 
 /**
- * A total's decimals: its rows' own, or 2 under 1 kWh, as an hour's use is
- * shown, so a small month's total never reads "0.0".
+ * A total's decimals: `digits`, or 2 under 1 kWh, as an hour's use is
+ * shown, so a small total never reads "0.0".
  */
-function totalDigits(kwh: number, rows: 1 | 2): 1 | 2 {
-  return kwh < 1 ? 2 : rows;
+function totalDigits(kwh: number, digits: 1 | 2): 1 | 2 {
+  return kwh < 1 ? 2 : digits;
+}
+
+/**
+ * A day's decimals wherever a day's use is printed: the calendar's cell,
+ * the month's row and the day page's total all use this rule (1, or 2
+ * under 1 kWh), so one day never reads 0.4 kWh in the calendar and 0.37 kWh
+ * on its own page (#238).
+ */
+function dayDigits(kwh: number | null): 1 | 2 {
+  return kwh !== null ? totalDigits(kwh, 1) : 1;
 }
 
 /**
  * The current month's use as the tenant home shows it (RFC mgm#197 § 3):
  * the month's total so far, or why there is none, and a note with what the
- * total leaves out and when a kept read was made. Built from the same
+ * total leaves out, naming the days (missingDays), and when a kept read was
+ * made. Built from the same
  * `getUsageMonth` result and copy as the month view, so the two never
  * disagree; `note` is null when there is nothing to add.
  */
@@ -275,14 +333,14 @@ export function monthSoFar(month: TenantUsageMonth, o: { fmt: Fmt; locale: strin
   const { read, total, timezone } = month;
   if (read.problem) return { value: o.fmt.text(NO_DATA), note: TENANT_USAGE_PROBLEMS[read.problem].message };
   if (read.readAt === null) return { value: o.fmt.text("No meter in use this month"), note: null };
+  const named = total.withoutData > 0 ? missingDays(month, o.locale) : null;
   if (total.kwh === null) {
-    return {
-      value: o.fmt.text(NO_DATA),
-      note: total.withoutData > 0 ? `No data for ${total.withoutData} ${total.withoutData === 1 ? "day" : "days"}` : null,
-    };
+    const count = `No data for ${total.withoutData} ${total.withoutData === 1 ? "day" : "days"}`;
+    return { value: o.fmt.text(NO_DATA), note: total.withoutData > 0 ? (named ? `${count}: ${named}` : count) : null };
   }
+  const missing = total.withoutData > 0 ? missingNote(total.withoutData, ["day", "days"]) : "";
   const parts = [
-    total.withoutData > 0 ? missingNote(total.withoutData, ["day", "days"]) : "",
+    named ? `${missing}: ${named}` : missing,
     sharedMonthNote(month),
     staleNote(read, timezone, o.locale) ?? "",
   ].filter(Boolean);
@@ -318,7 +376,7 @@ export function buildUsageMonthModel(month: TenantUsageMonth, o: Options): Loade
           id: d.date,
           cells: {
             date: fmt.date(d.date),
-            usage: usageValue(d, o, synthetic, 1),
+            usage: usageValue(d, o, synthetic, dayDigits(d.kwh)),
             ...(note ? { note: fmt.text(note) } : {}),
           },
           actions: [],
@@ -333,7 +391,9 @@ export function buildUsageMonthModel(month: TenantUsageMonth, o: Options): Loade
     unit: ["day", "days"],
     digits: 1,
     shared: sharedMonthNote(month),
+    ...(month.billed ? { billed: month.billed.kwh } : {}),
   });
+  const billed = month.billed !== undefined && read.problem === null;
 
   const tier = tiers(month.days.map((d) => (hasFigure(d) ? d.kwh : null)));
   const first = new Date(`${month.month}-01T12:00:00Z`).getUTCDay();
@@ -356,12 +416,17 @@ export function buildUsageMonthModel(month: TenantUsageMonth, o: Options): Loade
       day: Number(d.date.slice(8, 10)),
       state: d.state,
       kwh: d.kwh,
-      text: bucketText(d, o, synthetic, 1),
+      text: bucketText(d, o, synthetic, dayDigits(d.kwh)),
       note: dayNote(d),
       tier: tier[i],
       href: d.state === "future" ? null : dayHref(d.date, links),
     })),
-    total: { kwh: month.total.kwh, text: footer.text, note: footer.note, withoutData: month.total.withoutData },
+    total: {
+      kwh: billed ? month.billed!.kwh : month.total.kwh,
+      text: footer.text,
+      note: footer.note,
+      withoutData: month.total.withoutData,
+    },
     synthetic,
     stale: read.stale,
     readAt: readAtExt(read, timezone, locale),
@@ -419,7 +484,7 @@ export function buildUsageDayModel(day: TenantUsageDay, o: Options): LoadedModel
     current: day.date === day.today,
     problem: read.problem !== null,
     unit: ["hour", "hours"],
-    digits: 2,
+    digits: 1,
     shared: day.shared && day.total.kwh !== null ? SHARED_USE_NOTE : "",
   });
   const month = day.date.slice(0, 7);

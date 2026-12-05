@@ -32,6 +32,8 @@ const fmt = createFmt({ locale: "en-GB" });
 const MG = "e8200000-0000-4000-8000-0000000000a1";
 const PERIOD = { id: "e8200000-0000-4000-8000-0000000000b1", start_date: "2026-10-01", end_date: "2026-10-31" };
 const B1 = "e8200000-0000-4000-8000-0000000000d1";
+const B2 = "e8200000-0000-4000-8000-0000000000d2";
+const B3 = "e8200000-0000-4000-8000-0000000000d3";
 const A1 = "e8200000-0000-4000-8000-0000000000e1";
 const A2 = "e8200000-0000-4000-8000-0000000000e2";
 const CHECKOUT = "https://pay.pesapal.com/iframe/PesapalIframe3/Index?OrderTrackingId=canary-track";
@@ -106,6 +108,24 @@ describe("the bills index", () => {
     expect(model.entity).toBeUndefined();
   });
 
+  it("names each unit beside the name, so same-named tenants can be told apart (#238)", () => {
+    const twoUnits = buildBillsIndexModel({
+      microgrid: { id: MG, currency: "UGX" },
+      period: PERIOD,
+      bills: [
+        { id: B1, tenantName: "Acme Ltd", unitLabel: "Unit 1", total_amount: 5000, payment_status: "unpaid" },
+        { id: B2, tenantName: "Acme Ltd", unitLabel: "Unit 2", total_amount: 5000, payment_status: "unpaid" },
+        { id: B3, tenantName: "Kato", unitLabel: null, total_amount: 5000, payment_status: "unpaid" },
+      ],
+      fmt,
+    });
+    expect(twoUnits.body.rows.map((r) => r.cells.tenant)).toEqual([
+      { t: "text", text: "Acme Ltd · Unit 1" },
+      { t: "text", text: "Acme Ltd · Unit 2" },
+      { t: "text", text: "Kato" },
+    ]);
+  });
+
   it("says to generate bills when there are none", () => {
     const empty = buildBillsIndexModel({ microgrid: { id: MG, currency: "UGX" }, period: PERIOD, bills: [], fmt });
     expect(empty.body.empty).toEqual(BILL_ATTEMPTS_EMPTY.index);
@@ -116,6 +136,15 @@ describe("one bill's attempts", () => {
   it("shows the balance in the subtitle, a negative difference included", () => {
     const model = billModel(history([raw({})], [receipt({})]));
     expect(model.title).toBe("Payments: Akello Grace");
+    const withUnit = buildBillAttemptsModel({
+      microgrid: { id: MG },
+      period: PERIOD,
+      bill: { id: B1, tenantName: "Akello Grace", unitLabel: "Unit 4" },
+      timezone: "Africa/Kampala",
+      history: history([raw({})], [receipt({})]),
+      fmt,
+    });
+    expect(withUnit.title).toBe("Payments: Akello Grace · Unit 4");
     expect(model.subtitle).toBe(`1 Oct 2026 – 31 Oct 2026 · Bill ${fmt.money(5000, "UGX").text} · Received ${fmt.money(3000, "UGX").text} · Difference ${fmt.money(-2000, "UGX").text}`);
     expect(model.links).toEqual([{ id: "payments.all-bills", label: "All bills", href: billAttemptsHref(MG, PERIOD.id) }]);
   });

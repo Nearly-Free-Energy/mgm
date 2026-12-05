@@ -49,6 +49,12 @@ describe("ConfirmSignInPage", () => {
     ["?token_hash=abc", "/"],
     ["?token_hash=abc&next=%2Fmicrogrids%2Fm1%2Foperations%3Fdate%3D2026-11-08", "/microgrids/m1/operations?date=2026-11-08"],
     ["?token_hash=abc&next=https%3A%2F%2Fexample.com%2F", "/"],
+    // Browsers read a backslash as a slash and strip a tab, so each of these
+    // is another host once loaded; safeReturnPath refuses them before it
+    // parses (#227).
+    ["?token_hash=abc&next=%2F%5Cevil.example", "/"],
+    ["?token_hash=abc&next=%5C%5Cevil", "/"],
+    ["?token_hash=abc&next=%2F%09%2Fevil.example", "/"],
   ])("after a good token at %s, loads %s in full", async (search, expected) => {
     mocks.verifyOtp.mockResolvedValue({ error: null });
     const button = await openAt(search);

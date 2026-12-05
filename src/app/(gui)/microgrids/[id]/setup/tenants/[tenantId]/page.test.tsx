@@ -47,6 +47,15 @@ vi.mock("next/link", () => ({
   },
 }));
 
+// The shell's context path publisher needs the kit; its props are recorded.
+const { pageTrail } = vi.hoisted(() => ({ pageTrail: vi.fn() }));
+vi.mock("@/lib/gui/host/client/view-boundary", () => ({
+  PageTrail: (props: unknown) => {
+    pageTrail(props);
+    return null;
+  },
+}));
+
 // ── Auth access mock ──────────────────────────────────────────────────────────
 // Stub so currentUserCanAccessMicrogrid doesn't hit Supabase auth.getUser.
 vi.mock("@/lib/auth/access", () => ({
@@ -79,6 +88,15 @@ vi.mock("./tenant-access-section", async (importOriginal) => {
     },
   };
 });
+
+// The Edit tenant button is a client component; its props are recorded.
+const { editButtonProps } = vi.hoisted(() => ({ editButtonProps: vi.fn() }));
+vi.mock("./tenant-edit-button", () => ({
+  TenantEditButton: (props: unknown) => {
+    editButtonProps(props);
+    return React.createElement("button", { type: "button" }, "Edit tenant");
+  },
+}));
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -149,15 +167,22 @@ const MICROGRID_ROW = { timezone: "Africa/Kampala", communities: { org_id: "org-
 
 /**
  * Builds a mock Supabase query chain for billing_line_items.
- * Supports `.select().eq().eq().order().limit().returns()` pattern.
+ * Supports `.select().eq().eq().order().limit().returns()` (the closed bills)
+ * and an awaited `.select(…, { head: true }).eq()` (the current meter's bill
+ * count, answered with `count`).
  */
-function buildLineItemsQuery(data: unknown) {
+function buildLineItemsQuery(data: unknown, count = 0) {
   const chain = {
     select: () => chain,
     eq: () => chain,
     order: () => chain,
     limit: () => chain,
     returns: () => Promise.resolve({ data, error: null }),
+    then: (onFulfilled: unknown, onRejected: unknown) =>
+      Promise.resolve({ data: null, count, error: null }).then(
+        onFulfilled as never,
+        onRejected as never,
+      ),
   };
   return chain;
 }
@@ -189,6 +214,7 @@ function buildFlexQuery(data: unknown[] = [], count = 0) {
 // ── Import page (after mocks) ─────────────────────────────────────────────────
 
 import TenantDetailPage from "./page";
+import { currentUserCanAccessMicrogrid } from "@/lib/auth/access";
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -236,6 +262,11 @@ describe("TenantDetailPage", () => {
     });
     const html = renderToStaticMarkup(jsx as React.ReactElement);
 
+    // The shell's context path names the tenant after Tenants (#238).
+    expect(pageTrail).toHaveBeenCalledWith({
+      crumbs: [{ label: "Block A, Unit 1", href: "/microgrids/mg-1/setup/tenants/hh-1" }],
+    });
+
     // Tenant basics
     expect(html).toContain("Block A, Unit 1");
     expect(html).toContain("+256 772 414 001");
@@ -261,9 +292,11 @@ describe("TenantDetailPage", () => {
     // Primary row has bg-warning-muted highlight on the row
     expect(html).toContain("bg-warning-muted");
 
-    // Billing history
-    expect(html).toContain("2026-03-01");
-    expect(html).toContain("2026-03-31");
+    // Billing history: calendar days through <LocalDate>, as the billing
+    // pages show a period (#238), never the raw ISO dates.
+    expect(html).toContain("Mar 1, 2026");
+    expect(html).toContain("Mar 31, 2026");
+    expect(html).not.toContain("2026-03-01");
     expect(html).toContain("45.3");
     expect(html).toContain("12,500");
   });
@@ -460,11 +493,110 @@ describe("TenantDetailPage", () => {
 
     expect(html).toContain("Meter assignment history");
     expect(html).toContain("Chint Meter 01");
-    expect(html).toContain("2026-01-01");
+    expect(html).toContain("Jan 1, 2026");
+    expect(html).not.toContain("2026-01-01");
     expect(html).toContain("Assignment gaps need attention");
-    expect(html).toContain("2026-03-01");
+    expect(html).toContain("No meter assigned from Mar 1, 2026 to Apr 1, 2026.");
     expect(html).toContain("Record opening register");
   });
+
+  // A meter the gateway already bills has no reading rows but needs no
+  // opening register (#238).
+  it("leaves the opening-register prompt off a meter that already has a bill", async () => {
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "tenants") {
+        return buildTenantQuery({
+          ...TENANT_BASE,
+          tenant_devices: [
+            { role: "primary_consumption_meter", devices: DEVICE_ROW },
+          ],
+        });
+      }
+      if (table === "billing_line_items") {
+        return buildLineItemsQuery(
+          [{ usage_kwh: 45.3, total_amount: 12500, billing_periods: BILLING_PERIOD }],
+          1,
+        );
+      }
+      if (table === "tenant_devices") {
+        return buildFlexQuery([
+          {
+            device_id: "dev-1",
+            effective_from: "2026-01-01",
+            effective_to: null,
+            devices: { id: "dev-1", name: "Chint Meter 01" },
+          },
+        ]);
+      }
+      // meter_readings count → 0 readings.
+      return buildFlexQuery([], 0);
+    });
+
+    const jsx = await TenantDetailPage({
+      params: Promise.resolve({ id: "mg-1", tenantId: "hh-1" }),
+    });
+    const html = renderToStaticMarkup(jsx as React.ReactElement);
+
+    expect(html).toContain("Meter assignment history");
+    expect(html).not.toContain("Record opening register");
+    expect(html).not.toContain("No readings recorded");
+  });
+  describe("Edit tenant (#238)", () => {
+    function withMeters() {
+      mockFrom.mockImplementation((table: string) => {
+        if (table === "tenants") {
+          return buildTenantQuery({ ...TENANT_BASE, tenant_devices: [] });
+        }
+        if (table === "billing_line_items") return buildLineItemsQuery([]);
+        if (table === "edges") return buildFlexQuery([{ id: "edge-1", name: "Metering Pi" }]);
+        if (table === "devices") {
+          return buildFlexQuery([
+            { id: "dev-1", name: "Chint Meter 01", device_type: "consumption_meter", edge_id: "edge-1" },
+            { id: "dev-2", name: "Chint Meter 02", device_type: "consumption_meter", edge_id: "edge-1" },
+          ]);
+        }
+        if (table === "tenant_devices") {
+          return buildFlexQuery([
+            { tenant_id: "hh-1", device_id: "dev-1" },
+            { tenant_id: "hh-2", device_id: "dev-2" },
+          ]);
+        }
+        return buildFlexQuery([]);
+      });
+    }
+
+    it("offers the list's Edit dialog on the page, with the tenant's own meter unmarked", async () => {
+      withMeters();
+      const jsx = await TenantDetailPage({ params: Promise.resolve({ id: "mg-1", tenantId: "hh-1" }) });
+      const html = renderToStaticMarkup(jsx as React.ReactElement);
+      expect(html).toContain("Edit tenant");
+      const props = editButtonProps.mock.calls[0][0] as {
+        tenant: { id: string; unit_label: string };
+        availableDevices: { id: string; linkedToTenantName: string | null }[];
+        currentDeviceId: string | null;
+        edgesSetupHref: string;
+      };
+      expect(props.tenant).toMatchObject({ id: "hh-1", unit_label: "Unit 1" });
+      expect(props.currentDeviceId).toBe("dev-1");
+      expect(props.edgesSetupHref).toBe("/microgrids/mg-1/setup/edges");
+      // Another tenant's meter is marked by that tenant (named by id when the
+      // name is not read), the tenant's own is not.
+      expect(props.availableDevices.map((d) => [d.id, d.linkedToTenantName])).toEqual([
+        ["dev-1", null],
+        ["dev-2", "hh-2"],
+      ]);
+    });
+
+    it("offers no Edit to someone who may not manage the microgrid", async () => {
+      withMeters();
+      vi.mocked(currentUserCanAccessMicrogrid).mockResolvedValueOnce(false);
+      const jsx = await TenantDetailPage({ params: Promise.resolve({ id: "mg-1", tenantId: "hh-1" }) });
+      const html = renderToStaticMarkup(jsx as React.ReactElement);
+      expect(html).not.toContain("Edit tenant");
+      expect(editButtonProps).not.toHaveBeenCalled();
+    });
+  });
+
   describe("App access", () => {
     function withMicrogrid() {
       mockFrom.mockImplementation((table: string) => {

@@ -114,8 +114,11 @@ export function ProfileForm(props: ProfileFormProps) {
           readOnly
           disabled
         />
+        {/* True for every role while no route changes an account's email
+            (Supabase Auth's admin updateUserById); if one is added, revisit
+            this and EditUserDialog's copy (#238). */}
         <p className="mt-1 text-xs text-muted-foreground">
-          Contact admin to change email.
+          Your sign-in address. It can&apos;t be changed in MGM.
         </p>
       </div>
 

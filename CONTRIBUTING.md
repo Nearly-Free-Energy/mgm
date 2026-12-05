@@ -2,7 +2,8 @@
 
 Thank you for helping. This guide covers the minimum to get a change merged.
 The reasons behind the rules are in `docs/operating-model.md` and
-`CLAUDE.md`.
+`CLAUDE.md`. Everyone taking part is asked to follow the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Setup
 

@@ -128,7 +128,7 @@ describe("loadSendQueue", () => {
       {
         table: "tenants",
         ops: [
-          ["select", ["id, display_name, primary_email, primary_phone", { count: "exact" }]],
+          ["select", ["id, display_name, unit_label, primary_email, primary_phone", { count: "exact" }]],
           ["eq", ["microgrid_id", MG]],
           ["order", ["display_name"]],
           ["order", ["id"]],

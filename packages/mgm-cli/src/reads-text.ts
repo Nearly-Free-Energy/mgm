@@ -9,9 +9,24 @@ import { refSelector, refSlots } from "./act/refs.ts";
 import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, type SignalsAnswer, type ViewAnswer, orgLabel } from "./reads.ts";
 
 /**
+ * Characters that can hide or reorder text a person reads: DEL and C1, the
+ * invisible formatters (soft hyphen, combining grapheme joiner, Arabic
+ * letter mark, Mongolian vowel separator and free variation selectors,
+ * zero-width marks, the line and paragraph separators, the bidirectional
+ * overrides and isolates, the word joiner and invisible operators), the
+ * Hangul and halfwidth fillers, variation selectors, the byte-order mark,
+ * the specials before U+FFF9, and all of plane 14 (the tag characters,
+ * U+E0000 to U+E007F, hide text in plain sight). The assistant's
+ * `safeJson` (src/lib/assistant/model/context.ts, #412) escapes the same
+ * set before data reaches a model; if either changes, change both.
+ */
+const HIDING =
+  /[\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8]|[\u{e0000}-\u{effff}]/u;
+
+/**
  * `text` with every control character written as a visible escape: C0
- * (newline and tab included), DEL and C1 as `\xNN`, and the bidirectional
- * overrides and isolates (U+202A to U+202E, U+2066 to U+2069) as `\uNNNN`.
+ * (newline and tab included), DEL, C1 and the soft hyphen as `\xNN`, and the
+ * other characters of `HIDING` as `\uNNNN` (`\u{NNNNN}` above U+FFFF).
  * Names people type into MGM reach the terminal through the text output,
  * and an escape sequence in one could retitle the terminal, write the
  * clipboard or forge a line. cli.ts passes every line it prints in text
@@ -21,22 +36,26 @@ import { type ActionsAnswer, type Opened, type PlacesAnswer, type SearchAnswer, 
  * applying it again changes nothing.
  */
 export function terminalSafe(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => {
-    const n = c.charCodeAt(0);
-    return n <= 0xff ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
+  return text.replace(new RegExp(`[\\u0000-\\u001f]|${HIDING.source}`, "gu"), (c) => {
+    const n = c.codePointAt(0)!;
+    if (n <= 0xff) return `\\x${n.toString(16).padStart(2, "0")}`;
+    return n <= 0xffff ? `\\u${n.toString(16).padStart(4, "0")}` : `\\u{${n.toString(16)}}`;
   });
 }
 
 /**
  * JSON text with the characters terminalSafe escapes and JSON.stringify
- * leaves raw (DEL, C1 such as U+009B, and the bidirectional overrides and
- * isolates) written as `\uNNNN`. JSON.stringify escapes only C0, `"` and
+ * leaves raw (`HIDING`: DEL, C1 such as U+009B, the bidirectional overrides
+ * and isolates, the other invisible characters) written as `\uNNNN`, one
+ * escape per UTF-16 unit, so a tag character becomes its surrogate pair. JSON.stringify escapes only C0, `"` and
  * `\`, so a name typed into MGM could otherwise still reach a terminal
  * through `--json`. These characters can only stand inside a JSON string,
  * so the result is valid JSON that decodes to the same value.
  */
 export function jsonSafe(json: string): string {
-  return json.replace(/[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return json.replace(new RegExp(HIDING.source, "gu"), (c) =>
+    Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""),
+  );
 }
 
 /**

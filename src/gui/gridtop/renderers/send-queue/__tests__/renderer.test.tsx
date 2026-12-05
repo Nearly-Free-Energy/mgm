@@ -140,6 +140,22 @@ const clipboard = (fail = false) => {
 };
 const cards = () => within(screen.getByRole("list", { name: "Bills" })).getAllByRole("listitem").filter((li) => li.parentElement?.getAttribute("aria-label") === "Bills");
 
+describe("Gridtop's send-queue renderer: heading levels (#238)", () => {
+  it("puts an h2 above the bills, so each bill's h3 follows one", async () => {
+    await draw(model());
+    const h2 = screen.getByRole("heading", { level: 2, name: "Bills" });
+    const h3s = screen.getAllByRole("heading", { level: 3 });
+    expect(h3s.length).toBe(ROWS.length);
+    for (const h3 of h3s) expect(h2.compareDocumentPosition(h3) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("has no Bills heading when there are no bills", async () => {
+    await draw(noBills());
+    expect(screen.queryByRole("heading", { name: "Bills" })).toBeNull();
+  });
+});
+
 describe("Gridtop's send-queue renderer: choosing it", () => {
   it("is registered for version 1, and leaves the page's controls to the window bar", () => {
     expect(GRIDTOP_RENDERERS["billing.send-queue"].reads).toEqual([1]);

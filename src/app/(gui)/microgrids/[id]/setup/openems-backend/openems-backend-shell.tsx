@@ -616,8 +616,12 @@ export function OpenemsBackendShell(props: OpenemsBackendShellProps) {
       <p className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
         OpenEMS Backend
       </p>
+      {/* A saved connection is described, not offered again (#238); its
+          state is the status line below. */}
       <h3 className="text-lg font-semibold text-foreground">
-        Connect this microgrid to OpenEMS
+        {mode === "empty"
+          ? "Connect this microgrid to OpenEMS"
+          : "OpenEMS connection"}
       </h3>
       {/* Release 2 (issue #4): plugin-enabled and connection-ready are
           separate states. The toggle gates the metering surface; readiness
@@ -1172,8 +1176,8 @@ export function OpenemsBackendShell(props: OpenemsBackendShellProps) {
           without rewriting the other. */}
       {!canConfigure && mode === "configured" && (
         <Banner tone="info" title="Read-only">
-          You can view this connection but not change it. Configuration is
-          limited to the people listed below, plus super admins.
+          You can view this connection but not change it. The organization
+          managers listed below and super admins can.
         </Banner>
       )}
 
@@ -1311,11 +1315,14 @@ function EmsOperatorLine({
         </>
       ) : (
         <>
-          Can configure this connection:{" "}
+          {/* Names the role the list holds: a super admin who also
+              manages the organization is listed for that row, so "plus
+              super admins" read as if they were not one (#238). */}
+          Organization managers who can configure this connection:{" "}
           <span className="text-foreground">
             {operators.map((o) => o.name).join(", ")}
           </span>
-          , plus super admins.
+          . Super admins can too.
         </>
       )}
     </p>

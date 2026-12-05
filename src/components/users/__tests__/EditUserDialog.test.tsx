@@ -64,6 +64,10 @@ describe("EditUserDialog — render", () => {
     expect(screen.getByText("Profile")).toBeDefined();
     const emailInput = screen.getByLabelText(/^Email$/i) as HTMLInputElement;
     expect(emailInput.readOnly).toBe(true);
+    // No one can change it in MGM, so the dialog does not send a super admin
+    // to "an admin" (#238).
+    expect(screen.getByText("Sign-in address. It can't be changed in MGM.")).toBeDefined();
+    expect(screen.queryByText(/contact admin/i)).toBeNull();
   });
 
   it("hides the Role section when canChangeRole is false", () => {

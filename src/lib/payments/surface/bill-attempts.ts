@@ -72,12 +72,14 @@ type BillRow = {
   id: string;
   total_amount: number | string;
   payment_status: PaymentStatus;
-  tenants: Embedded<{ display_name: string | null }>;
+  tenants: Embedded<{ display_name: string | null; unit_label: string | null }>;
 };
-const BILL_COLUMNS = "id, total_amount, payment_status, tenants(display_name)";
+const BILL_COLUMNS = "id, total_amount, payment_status, tenants(display_name, unit_label)";
 
 const one = <T>(v: Embedded<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
 const tenantName = (b: { tenants: Embedded<{ display_name: string | null }> }) => (one(b.tenants)?.display_name ?? "").trim();
+/** Shown beside the name in the bills index and a bill's title (#238 § 7); never part of the name typed to confirm. */
+const unitLabel = (b: BillRow) => one(b.tenants)?.unit_label ?? null;
 
 /**
  * One bill's history through the capability, narrowed for the model. A
@@ -129,7 +131,7 @@ export async function loadBillAttempts(req: SurfaceRequest): Promise<Loaded<Load
     const rows = data as unknown as BillRow[];
     if (rows.length > BILL_ATTEMPTS_MAX_BILLS) return BILL_ATTEMPTS_REFUSALS.tooLarge;
     const bills = rows
-      .map((b) => ({ id: b.id, tenantName: tenantName(b), total_amount: Number(b.total_amount), payment_status: b.payment_status }))
+      .map((b) => ({ id: b.id, tenantName: tenantName(b), unitLabel: unitLabel(b), total_amount: Number(b.total_amount), payment_status: b.payment_status }))
       // In tenant name order, as the period review lists them.
       .sort((a, b) => a.tenantName.localeCompare(b.tenantName) || a.id.localeCompare(b.id));
     return {
@@ -157,7 +159,7 @@ export async function loadBillAttempts(req: SurfaceRequest): Promise<Loaded<Load
     model: buildBillAttemptsModel({
       microgrid: { id: microgrid.id },
       period,
-      bill: { id: bill.id, tenantName: tenantName(bill) },
+      bill: { id: bill.id, tenantName: tenantName(bill), unitLabel: unitLabel(bill) },
       timezone: period.timezone ?? microgrid.timezone ?? "UTC",
       history: read.history,
       fmt: req.fmt,

@@ -49,7 +49,12 @@ npm run db:types:check
 
 # Write docs/api/openapi.json from the action registry (openapi.test.ts checks it in the Test gate)
 npm run api:openapi
+
+# Build and check the documentation site (its own package in docs/; the Docs workflow runs both)
+(cd docs && npm ci && npm run build && node .vitepress/check-site.mjs)
 ```
+
+**Documentation site:** the Markdown in `docs/` is also the public site (VitePress, `docs/.vitepress/`; issue #253), published to GitHub Pages by `.github/workflows/docs.yml` on a release or a manual run from `main`. A new page needs its sidebar entry in `docs/.vitepress/config.ts`. A new bundled plugin needs a page under `docs/plugins/` whose frontmatter names it, or the site's build fails (`docs/.vitepress/theme/plugins.data.ts`). The pages must not name the upstream project (`no-legacy-names.test.ts`); they point to `NOTICE` instead.
 
 **Codegen workflow:** After any schema migration (`supabase/migrations/*.sql`), run `npm run db:types` to regenerate `src/lib/types/database.gen.ts`. A husky pre-commit hook (`npm run db:types:check`) blocks commits when the generated file is out of date, and the `Test` gate regenerates it from a database built from the migrations alone and fails on any difference. The pinned Supabase CLI (3.x, from `package-lock.json`) prints the types unformatted, so the `db:types` scripts (`scripts/db-types.sh`) pass them through the pinned prettier (`--no-semi`, the style postgres-meta formats with), and write the file only when every stage succeeds; regenerate through those scripts, not with `npx supabase gen types` alone, or the file will not match. Regenerate from a local database built from this branch's migrations (`supabase db reset`). `npm run db:types:linked` only prints the linked project's types (`gen types --remote`), for comparison: the CLI reads that database directly only when a database password is available and otherwise asks Supabase's hosted generator, and a project's schema can drift from the migrations (production has), so those types are not the committed file's.
 

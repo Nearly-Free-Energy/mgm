@@ -72,7 +72,7 @@ standard output. Prompts and progress always go to standard error.
 | `mgm view <link>` | Shows a view, such as `/` (Today) or a link another command printed | `--org <id>` |
 | `mgm actions` | Lists the actions in an organization, or on records, and whether each is available | `--org <id>`, or `--entity <kind>:<id>` up to four times |
 | `mgm signals` | Shows what needs attention in an organization, and which sources did not answer | `--org <id>` |
-| `mgm search <query>` | Searches: `@<text>` for places and people, `#<text>` for records | `--org <id>` |
+| `mgm search <query>` | Searches: `@<text>` for places, `#<text>` for records | `--org <id>` |
 | `mgm open <link>` | Prints a link's full address and opens it in your browser | `--print` only prints |
 | `mgm do <action>` | Runs an action as you, with its confirmation step on this terminal ([below](#running-an-action-mgm-do)) | `--entity <kind>:<id>` or `--org <id>`, or `--from <link>` with `--param <name>=<value>` and `--label <text>`; `--input <json>` or `--input-file <path>`; `--file <path>`; `--yes` |
 | `mgm mcp` | Runs the assistant bridge, a local MCP server for your own assistant | `--url` picks the installation |
@@ -241,8 +241,11 @@ organization; with `--json` it prints `{ installation, href, url, opened }`.
   source unchecked is not "nothing needs you", and it says so. When MGM
   checked no source at all (no watcher, or every watcher's plugin off), it
   says that nothing was checked.
-- `mgm search <query>` takes the page's prefixes: `@` for places and people,
-  `#` for records. Quote a `#` query (`mgm search "#INV-12"`), since some
+- `mgm search <query>` takes the page's prefixes: `@` for places, `#` for
+  records. Today `@` finds communities and microgrids, and `#`
+  tenants, edges, devices and billing periods, each by its name as shown
+  (a period also by its dates and microgrid); no plugin searches people
+  yet (#415). Quote a `#` query (`mgm search "#north"`), since some
   shells read `#` as a comment. A search answer does not name its
   organization, so `mgm` reads the manifest first, searches in the
   organization it names, and says which. With `--org` it checks the

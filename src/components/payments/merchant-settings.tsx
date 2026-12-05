@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { StatusChip } from "@/components/ui/status-chip";
 import type { MerchantAccountPublic } from "@/lib/payments/repository";
 
 /**
@@ -22,7 +23,21 @@ import type { MerchantAccountPublic } from "@/lib/payments/repository";
  * again" sends `retest`, which tests the keys and registers the
  * notification URL again anyway (docs/payments-rollout.md).
  */
-export function MerchantSettings({ orgId, communityId }: { orgId: string; communityId?: string }) {
+/**
+ * The notice that new online payments need Payments and Pesapal names the
+ * plugins that are off (`pluginsOff`, read by the page from
+ * mgm_plugin_enabled_for_org), shows nothing when both are on, and keeps its
+ * general wording when their state could not be read (null or omitted).
+ */
+export function onlinePaymentsNotice(pluginsOff: readonly string[] | null | undefined): string | null {
+  const tail = "Manual payments and existing receipt reconciliation remain available.";
+  if (pluginsOff == null) return `New online payments require Payments and Pesapal to be enabled in Settings → Plugins. ${tail}`;
+  if (pluginsOff.length === 0) return null;
+  const several = pluginsOff.length > 1;
+  return `${pluginsOff.join(" and ")} ${several ? "are" : "is"} off for this organization, so it takes no new online payments. Turn ${several ? "them" : "it"} on in Settings → Plugins. ${tail}`;
+}
+
+export function MerchantSettings({ orgId, communityId, pluginsOff }: { orgId: string; communityId?: string; pluginsOff?: readonly string[] | null }) {
   const [accounts, setAccounts] = useState<(MerchantAccountPublic & { is_default: boolean })[]>([]);
   const [selected, setSelected] = useState("");
   const [consumerKey, setKey] = useState("");
@@ -86,13 +101,14 @@ export function MerchantSettings({ orgId, communityId }: { orgId: string; commun
     if (!response.ok) throw new Error(typeof value?.error === "string" && value.error ? value.error : "Could not change the community's payment account. Try again shortly.");
     setMessage("Community payment account updated."); await load();
   }
+  const notice = onlinePaymentsNotice(pluginsOff);
   return <section className="max-w-2xl space-y-4">
     <h1 className="text-2xl font-semibold">Payment accounts</h1>
-    <p>New online payments require Payments and Pesapal to be enabled in Settings → Plugins. Manual payments and existing receipt reconciliation remain available.</p>
+    {notice && <p>{notice}</p>}
     {errorMessage && <div role="alert" className="rounded-md border border-destructive bg-destructive-muted p-4 text-destructive-fg"><h2 className="font-semibold">Payment configuration failed</h2><p className="mt-1">{errorMessage}</p></div>}
     {message && <p role="status" className="rounded-md border border-success bg-success-muted p-4 text-success-fg">{message}</p>}
     {!ready && <p>Loading accounts…</p>}
-    <ul>{accounts.map(account => <li key={account.id}>{account.display_name} · {account.is_default ? "Organization default" : "Optional override"} · {account.sandbox ? "Sandbox" : "Live"} · {account.disabled ? "Disabled" : account.last_test_status ?? "Not tested"}</li>)}</ul>
+    <ul>{accounts.map(account => <li key={account.id}>{account.display_name} · {account.is_default ? "Organization default" : "Optional override"} · {account.sandbox ? "Sandbox" : "Live"} · <StatusChip kind="merchantAccountTest" status={account.disabled ? "disabled" : account.last_test_status ?? "not_tested"} /></li>)}</ul>
     {communityId && <div className="space-y-2"><label>Community account<select aria-label="Community account" value={selected} onChange={event => setSelected(event.target.value)} className="ml-2 rounded border p-2"><option value="">Inherit organization default</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.display_name} ({account.sandbox ? "Sandbox" : "Live"})</option>)}</select></label><button disabled={busy || !ready} onClick={setOverride} className="rounded border p-2">Save community selection</button></div>}
     <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save(); }}>
       <label className="block">Account to configure<select aria-label="Account to configure" className="ml-2 rounded border p-2" value={createOverride ? "new" : accountId} onChange={event => { const id = event.target.value; setCreateOverride(id === "new"); if (id === "new") setRetest(false); setAccountId(id === "new" ? "" : id); const account = accounts.find(a => a.id === id); setKey(account?.consumer_key ?? ""); setSandbox(account?.sandbox ?? true); setSecret(""); }}><option value="">Organization default</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.display_name}</option>)}<option value="new">Create optional override account</option></select></label>

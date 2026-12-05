@@ -79,6 +79,17 @@ describe("buildSendQueueModel: the rows", () => {
     expect(model.body.rows.map((r) => r.id)).toEqual([b(3).id, b(1).id]);
   });
 
+  it("names each unit beside the name, so same-named tenants can be told apart (#238)", () => {
+    const tenants = [
+      { ...t(1), display_name: "Acme Ltd", unit_label: "Unit 1" },
+      { ...t(2), display_name: "Acme Ltd", unit_label: "Unit 2" },
+      { ...t(3), unit_label: null },
+    ];
+    const model = build({ tenants });
+    expect(model.body.rows.map((r) => (r.cells.tenant as { text: string }).text)).toEqual(["Acme Ltd · Unit 1", "Acme Ltd · Unit 2", "House 3"]);
+    expect(model.body.rows.map((r) => r.entity?.label)).toEqual(["Acme Ltd · Unit 1", "Acme Ltd · Unit 2", "House 3"]);
+  });
+
   it("gives each row its bill, tenant, link, note, download and no actions", () => {
     const row = build().body.rows[0];
     const tenantRef = { kind: "tenant", id: t(1).id, label: "House 1", href: `/microgrids/${MG}/setup/tenants/${t(1).id}` };

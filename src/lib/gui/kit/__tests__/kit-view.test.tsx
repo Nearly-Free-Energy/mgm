@@ -1,4 +1,4 @@
-import { act as flush, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionRef, ModelOf, Value, ViewModel } from "../../contract";
 import { KitProvider } from "../../host/client/kit-provider";
@@ -405,6 +405,62 @@ describe("KitView: what every view shares", () => {
     expect(screen.queryByRole("button", { name: "Close period" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Export" })).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Readings are late");
+    // The notice is a status, not a section: no h3 straight under the h1 (#238).
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+  });
+
+  it("draws a view passed as a section one heading level down (#238)", () => {
+    render(
+      <KitRuntimeProvider runtime={runtime}>
+        <KitView
+          section
+          model={{
+            ...model({}),
+            kind: "record",
+            title: "Payment setup",
+            body: { sections: [{ title: "Provider", fields: [] }] },
+          } as ViewModel}
+        />
+      </KitRuntimeProvider>,
+    );
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Payment setup" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: "Provider" })).toBeTruthy();
+  });
+
+  it("draws a section's embedded views and tiles one heading level down too (#238)", async () => {
+    const inner = model({ title: "Inner" });
+    render(
+      <KitRuntimeProvider runtime={runtime}>
+        <KitView
+          section
+          model={model({
+            kind: "feed",
+            title: "Activity",
+            body: { entries: [{ id: "e", at: "2026-11-10T11:00:00Z", author: { kind: "system", name: "MGM" }, text: [], embed: { type: "view", href: "/inner", model: inner } }] },
+          } as Partial<ViewModel>)}
+        />
+      </KitRuntimeProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "Activity" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: "Inner" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2, name: "Inner" })).toBeNull();
+    cleanup();
+
+    runtime = recordingRuntime({ act, fetch: vi.fn(async () => Response.json(model({ view: "billing.current-periods", title: "Latest billing periods", ...collection({}) }))) });
+    render(
+      <KitRuntimeProvider runtime={runtime}>
+        <KitView
+          section
+          model={model({ title: "Today", attached: [{ view: "billing.current-periods", title: "Latest billing periods", href: "/billing", hint: "tile" }] })}
+        />
+      </KitRuntimeProvider>,
+    );
+    const region = screen.getByRole("region", { name: "At a glance" });
+    expect(within(region).getByRole("heading", { level: 3, name: "Latest billing periods" })).toBeTruthy();
+    await within(region).findByRole("link", { name: "Aisha" });
+    expect(within(region).getAllByRole("heading", { level: 3, name: "Latest billing periods" })).toHaveLength(1);
+    expect(within(region).queryByRole("heading", { level: 2 })).toBeNull();
   });
 
   it("hides only the page view's header in the shell: an embedded view keeps its title and actions", () => {
@@ -451,24 +507,29 @@ describe("KitView: what every view shares", () => {
 
   it("loads each view attached as a tile and draws it one level down, with a link to its page", async () => {
     const tiles: ViewModel["attached"] = [
-      { view: "billing.current-periods", title: "Current billing periods", href: "/billing?org=o1", hint: "tile" },
+      { view: "billing.current-periods", title: "Latest billing periods", href: "/billing?org=o1", hint: "tile" },
       { view: "metering.devices", title: "Devices", href: "/microgrids/m/devices", hint: "section" },
     ];
-    const tile = model({ view: "billing.current-periods", title: "Current billing periods", ...collection({}) });
+    const tile = model({ view: "billing.current-periods", title: "Latest billing periods", ...collection({}) });
     runtime = recordingRuntime({
       act,
       fetch: vi.fn(async () => Response.json(tile)),
     });
     show({ attached: tiles });
     const region = screen.getByRole("region", { name: "At a glance" });
-    expect(within(region).getByRole("status", { name: "Loading Current billing periods" })).toBeTruthy();
-    expect(await within(region).findByRole("heading", { level: 2, name: "Current billing periods" })).toBeTruthy();
-    expect(within(region).getByRole("link", { name: "Aisha" }).getAttribute("href")).toBe("/tenants/h1");
-    expect(within(region).getByRole("link", { name: "Open Current billing periods" }).getAttribute("href")).toBe("/billing?org=o1");
+    expect(within(region).getByRole("status", { name: "Loading Latest billing periods" })).toBeTruthy();
+    // The title shows while the tile loads too, above the link that reads "Open".
+    expect(within(region).getByRole("heading", { level: 2, name: "Latest billing periods" })).toBeTruthy();
+    expect((await within(region).findByRole("link", { name: "Aisha" })).getAttribute("href")).toBe("/tenants/h1");
+    expect(within(region).getAllByRole("heading", { level: 2, name: "Latest billing periods" })).toHaveLength(1);
+    const open = within(region).getByRole("link", { name: "Open Latest billing periods" });
+    expect(open.getAttribute("href")).toBe("/billing?org=o1");
+    // Its visible text is "Open" alone: the tile's heading shows the title above (#238).
+    expect([...open.children].filter((el) => !el.classList.contains("sr-only")).map((el) => el.textContent)).toEqual(["Open"]);
     expect(vi.mocked(runtime.fetch).mock.calls.map(([url]) => url)).toEqual([`/api/gui/view?href=${encodeURIComponent("/billing?org=o1")}`]);
     // Only the section is listed as a link; the tile is not repeated there.
     const related = screen.getByRole("navigation", { name: "Related views" });
-    expect(within(related).queryByRole("link", { name: "Current billing periods" })).toBeNull();
+    expect(within(related).queryByRole("link", { name: "Latest billing periods" })).toBeNull();
     expect(within(related).getByRole("link", { name: "Devices" })).toBeTruthy();
   });
 
@@ -477,17 +538,17 @@ describe("KitView: what every view shares", () => {
       act,
       fetch: vi.fn(async () => Response.json({ code: "gui_view_refused", error: "Could not load the billing periods right now." }, { status: 503 })),
     });
-    show({ title: "Today", attached: [{ view: "billing.current-periods", title: "Current billing periods", href: "/billing", hint: "tile" }] });
+    show({ title: "Today", attached: [{ view: "billing.current-periods", title: "Latest billing periods", href: "/billing", hint: "tile" }] });
     const region = screen.getByRole("region", { name: "At a glance" });
     expect(await within(region).findByText("Could not load the billing periods right now.")).toBeTruthy();
-    expect(within(region).getByRole("heading", { level: 2, name: "Current billing periods" })).toBeTruthy();
+    expect(within(region).getByRole("heading", { level: 2, name: "Latest billing periods" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Today" })).toBeTruthy();
   });
 
-  const TODAY_TILES: ViewModel["attached"] = [{ view: "billing.current-periods", title: "Current billing periods", href: "/billing", hint: "tile" }];
-  const tileModel = () => model({ view: "billing.current-periods", title: "Current billing periods", ...collection({}) });
+  const TODAY_TILES: ViewModel["attached"] = [{ view: "billing.current-periods", title: "Latest billing periods", href: "/billing", hint: "tile" }];
+  const tileModel = () => model({ view: "billing.current-periods", title: "Latest billing periods", ...collection({}) });
   /** A model the kit's view cannot draw: a collection with no columns. */
-  const broken = () => model({ view: "billing.current-periods", title: "Current billing periods", kind: "collection", body: { rows: [{ id: "x" }] } } as unknown as Partial<ViewModel>);
+  const broken = () => model({ view: "billing.current-periods", title: "Latest billing periods", kind: "collection", body: { rows: [{ id: "x" }] } } as unknown as Partial<ViewModel>);
   const page = (over: Partial<ViewModel> = {}) => (
     <KitRuntimeProvider runtime={runtime}>
       <KitView model={model({ title: "Today", attached: TODAY_TILES, ...over })} />
@@ -530,7 +591,7 @@ describe("KitView: what every view shares", () => {
     render(page());
     const region = screen.getByRole("region", { name: "At a glance" });
     expect(await within(region).findByText("This tile could not be loaded.")).toBeTruthy();
-    expect(within(region).getByRole("link", { name: "Open Current billing periods" })).toBeTruthy();
+    expect(within(region).getByRole("link", { name: "Open Latest billing periods" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Today" })).toBeTruthy();
   });
 
@@ -540,6 +601,37 @@ describe("KitView: what every view shares", () => {
     await flush(async () => {});
     expect(screen.queryByRole("region", { name: "At a glance" })).toBeNull();
     expect(runtime.fetch).not.toHaveBeenCalled();
+  });
+
+  describe("Today's layout: the empty body and the tiles share one column (#238)", () => {
+    const nothing = { rows: [], empty: { title: "Nothing needs you right now." } } as Partial<CollectionBody>;
+    const emptyCard = () => screen.getByRole("region", { name: "Nothing needs you right now." });
+
+    it("draws a single tile at the page's width, and the empty body beside it uncentred at the same width", async () => {
+      runtime = recordingRuntime({ act, fetch: vi.fn(async () => Response.json(tileModel())) });
+      render(page(collection(nothing)));
+      const grid = screen.getByRole("region", { name: "At a glance" });
+      expect(grid.className).not.toContain("min-[600px]:grid-cols-2");
+      expect(emptyCard().className).not.toContain("mx-auto");
+      expect(emptyCard().className).not.toContain("max-w-[560px]");
+      expect(emptyCard().className).toContain("max-w-none");
+      await within(grid).findByRole("link", { name: "Aisha" });
+    });
+
+    it("puts two tiles or more in two columns", async () => {
+      runtime = recordingRuntime({ act, fetch: vi.fn(async () => Response.json(tileModel())) });
+      const two: ViewModel["attached"] = [...TODAY_TILES, { view: "operations.today", title: "Operations", href: "/operations", hint: "tile" }];
+      render(page({ ...collection(nothing), attached: two }));
+      const grid = screen.getByRole("region", { name: "At a glance" });
+      expect(grid.className).toContain("min-[600px]:grid-cols-2");
+      await waitFor(() => expect(within(grid).getAllByRole("link", { name: "Aisha" })).toHaveLength(2));
+    });
+
+    it("keeps the centred empty card on a page with no tiles", () => {
+      show(collection(nothing));
+      expect(emptyCard().className).toContain("mx-auto");
+      expect(emptyCard().className).toContain("max-w-[560px]");
+    });
   });
 
   it("shows a warning notice in the warning tone", () => {

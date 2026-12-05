@@ -23,7 +23,7 @@
 //     `aria-describedby` wires up to both `description` and `body` when
 //     supplied so screen-readers announce the blast-radius counts on
 //     open.
-//   • Use cases: Delete Period, Delete Meter, Delete Tenant, last-tier
+//   • Use cases: delete period, delete meter, delete tenant, last-tier
 //     warning, entity-delete (#89).
 //
 // Tone:

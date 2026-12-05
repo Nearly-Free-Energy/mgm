@@ -14,7 +14,7 @@ test("the invoice page shows the logo and previews the PDF at 360 px", async ({ 
   const { communityId } = readSmokeFixtures();
   const watch = await watchPage(page);
   await page.goto(`/communities/${communityId}/invoice`);
-  await expect(page.getByRole("heading", { name: "Configure Smoke community's invoice template" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Configure Smoke community's invoice template" })).toBeVisible();
   await reportTiming(page, "Invoice branding");
 
   // The logo the fixtures uploaded, loaded from its signed URL.

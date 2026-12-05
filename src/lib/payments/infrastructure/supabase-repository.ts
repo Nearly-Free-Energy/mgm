@@ -23,6 +23,26 @@ import type {
 } from "../repository";
 import { ATTEMPT_NOT_OPEN } from "../repository";
 
+/**
+ * How many worker passes check a notification before it is dead-lettered.
+ * `fn_payment_due_notifications` (newest definition in
+ * `20261010202643_payments_integrity.sql`) writes the same 12 twice: it
+ * leases only rows below it and dead-letters due rows at it. If that function
+ * is re-issued with another limit, change this with it.
+ */
+export const NOTIFICATION_TRY_LIMIT = 12;
+
+/**
+ * Seconds until a failed notification is due again after `tries` worker
+ * passes: doubling from a minute, at most an hour, and never less than the
+ * caller's `retryInSeconds` (five minutes by default, the worker's schedule).
+ * With one try counted per pass, the twelfth pass comes about seven hours
+ * after the first.
+ */
+export function notificationRetryDelaySeconds(tries: number, retryInSeconds?: number | null): number {
+  return Math.max(retryInSeconds ?? 300, Math.min(3600, 60 * 2 ** tries));
+}
+
 const ACCOUNT_COLUMNS = "id, org_id, provider, display_name, sandbox, consumer_key, base_url, ipn_id, ipn_url, version, disabled, last_tested_at, last_test_status, last_test_message";
 
 const SETUP_COLUMNS = "id, version, is_default, display_name, sandbox, consumer_key, ipn_id, ipn_url, disabled, last_test_status";
@@ -525,22 +545,24 @@ export function createSupabasePaymentsRepository(
 
     async markNotification(input) {
       if (input.status === "failed") {
+        // Reads the count and leaves it as it is: the worker's lease
+        // (fn_payment_due_notifications) has already counted this try, and
+        // counting it here too reached the limit after six passes. A failure
+        // handled inline, for Pesapal's notification or the payer's return,
+        // is not a worker pass and counts nothing.
         const { data: current } = await writer
           .from("payment_notifications")
           .select("attempt_count")
           .eq("id", input.id)
           .maybeSingle<{ attempt_count: number }>();
-        const nextCount = (current?.attempt_count ?? 0) + 1;
+        const tries = current?.attempt_count ?? 0;
         const { error } = await writer
           .from("payment_notifications")
           .update({
-            status: nextCount >= 12 ? "dead_letter" : "failed",
+            status: tries >= NOTIFICATION_TRY_LIMIT ? "dead_letter" : "failed",
             last_error: input.lastError ?? null,
             processed_attempt_id: input.processedAttemptId ?? null,
-            attempt_count: nextCount,
-            next_retry_at: new Date(
-              Date.now() + Math.max(input.retryInSeconds ?? 300, Math.min(3600, 60 * 2 ** nextCount)) * 1000
-            ).toISOString(),
+            next_retry_at: new Date(Date.now() + notificationRetryDelaySeconds(tries, input.retryInSeconds) * 1000).toISOString(),
           })
           .eq("id", input.id);
         return error ? toError(error) : null;

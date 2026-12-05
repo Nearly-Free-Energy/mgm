@@ -110,15 +110,26 @@ function makeGrid(
   name: string,
   city: string | null,
   hhCount: number,
-  devCount: number
+  devCount: number | number[]
 ) {
+  // The page selects edges(devices(count)): one entry per edge, each with
+  // that edge's device count.
+  const perEdge = Array.isArray(devCount) ? devCount : [devCount];
   return {
     id,
     name,
     address_city: city,
     tenants: [{ count: hhCount }],
-    devices: [{ count: devCount }],
+    edges: perEdge.map((count) => ({ devices: [{ count }] })),
   };
+}
+
+/** The number the stats strip shows above `label`. */
+function statFor(html: string, label: string): string | undefined {
+  const m = html.match(
+    new RegExp(`>(\\d+)</div><div class="[^"]*">${label}</div>`)
+  );
+  return m?.[1];
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -217,6 +228,27 @@ describe("CommunityDetailPage", () => {
     expect(html).toContain("Microgrid");
     expect(html).toContain("Tenant");
     expect(html).toContain("Device");
+  });
+
+  // 4b. Devices hang off edges, so a microgrid with several edges counts them all (#238).
+  it("counts the devices on every edge of every microgrid", async () => {
+    communityData = {
+      ...BASE_COMMUNITY,
+      microgrids: [
+        makeGrid("mg-1", "Block A", "Kampala", 9, [5, 7]),
+        makeGrid("mg-2", "Block B", "Entebbe", 0, []),
+      ],
+    };
+    mockSingle.mockResolvedValue({ data: communityData, error: null });
+
+    const jsx = await CommunityDetailPage({
+      params: Promise.resolve({ id: "comm-1" }),
+    });
+    const html = renderToStaticMarkup(jsx as React.ReactElement);
+
+    expect(statFor(html, "Devices")).toBe("12");
+    expect(statFor(html, "Tenants")).toBe("9");
+    expect(statFor(html, "Microgrids")).toBe("2");
   });
 
   // 5. Edit button hidden for user without access.
