@@ -3,7 +3,7 @@
 This page is for an operator who will run MGM on their own Vercel project, against their own Supabase Cloud project. It gives the order of the steps and links to the documents that hold the detail.
 
 ::: warning Not yet followed end to end by an outside operator
-MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253)). The repository documents deployment in outline only, and the maintainers' own deployment procedure is kept outside it. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
+MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #254](https://github.com/Nearly-Free-Energy/mgm/issues/254)). The repository documents deployment in outline only, and the maintainers' own deployment procedure is kept outside it. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
 :::
 
 ## What you deploy

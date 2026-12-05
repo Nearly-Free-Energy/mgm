@@ -83,7 +83,7 @@ Two things to expect:
 
 Work starts as a GitHub issue that describes the outcome ([Operating model](/operating-model#how-work-moves)). The operating model lists [invariants](/operating-model#invariants) that hold for every change, and says that a change which needs to break one is a design discussion first, not a pull request. Open an issue and agree the design before you write the code.
 
-Some larger designs in this repository have been proposed as RFC issues, and decisions that cut across areas are recorded as ADRs under [`docs/adr`](https://github.com/Nearly-Free-Energy/mgm/tree/main/docs/adr). The repository does not define a formal RFC procedure yet; publishing one is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253).
+A larger design is proposed as an RFC: an issue whose title begins `[RFC]`, discussed there and accepted when a code owner records the acceptance in a comment. Its lasting decisions are recorded as ADRs under [`docs/adr`](https://github.com/Nearly-Free-Energy/mgm/tree/main/docs/adr). [How the project is run](/community/governance#larger-changes-the-rfc-process) describes the process.
 
 ## Change the documentation
 

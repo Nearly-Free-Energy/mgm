@@ -17,6 +17,10 @@ Run the entire stack in Docker. No Node.js, npm, or Supabase CLI required.
 |------|---------|---------|
 | Docker Desktop | 4.0+ | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) |
 
+Host ports `3000` (the app), `54321` (the API gateway) and `8025` (the mail
+catcher) must be free: `docker-compose.yml` fixes them. The dev path's local
+Supabase uses `54321` too, so stop one before starting the other.
+
 ### Quick Start
 
 ```bash
@@ -28,7 +32,14 @@ cd mgm
 Open [http://localhost:3000](http://localhost:3000) and sign in. MGM has no
 passwords (RFC #186): enter `admin@example.org`, choose **Email me a sign-in
 link**, then open the email in Mailpit at
-[http://localhost:8025](http://localhost:8025) and follow its link.
+[http://localhost:8025](http://localhost:8025), open its link and choose
+**Continue** on the page it opens.
+
+The first run builds the application's image and takes several minutes. The
+project's own run of this path on 5 December 2026 is recorded in
+[Dry run of the local paths](install/dry-run.md), with what it found: the
+image build can stop with `JavaScript heap out of memory`, and the migration
+job's log holds errors on a run that works (see *Limitations* below).
 
 ### Data persistence
 
@@ -37,6 +48,7 @@ link**, then open the email in Mailpit at
 | `docker compose stop` / `start` | Yes |
 | `docker compose down` | Yes (volume kept) |
 | `docker compose down -v` | **No** (fresh start) |
+| `docker compose down -v --rmi local` | **No**, and the image the script built is removed too |
 | `docker compose up --build` | Yes (images rebuilt, data kept) |
 
 ### Reset to fresh state
@@ -59,6 +71,14 @@ starts the stack. The manual commands do not copy it.
 - No sign-in for clients that are not a browser -- docker mode leaves
   Supabase Auth's OAuth server off, so the CLI and the assistant bridge cannot
   sign in. Use the dev path ([Clients that are not a browser](#clients-that-are-not-a-browser)).
+- No Supabase Vault, Storage, pg_cron or pg_net -- the stack runs plain
+  `postgres:15`, so the migration statements that use them fail and the rest
+  apply. `docker compose logs mgm-migrate` shows those `ERROR` lines on a run
+  that works. What depends on them is not available here: stored credentials
+  for OpenEMS or payments, invoice logos and the scheduled payment check. This
+  follows from the missing services; the dry run did not try these features
+  ([dry run](install/dry-run.md#found-not-fixed-here)). If
+  `docker-compose.yml` moves to a database image that has them, revisit this.
 
 ## Dev path (developer)
 
@@ -73,6 +93,12 @@ Runs local Supabase via CLI with hot reload and full dev tooling.
 | Docker Desktop | 4.0+ | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) |
 | Supabase CLI | 3.4+ (`package-lock.json` pins 3.4.0, which `npx supabase` runs; `./setup.sh` refuses an older global CLI) | `brew install supabase/tap/supabase` or [docs](https://supabase.com/docs/guides/cli/getting-started); upgrading from 2.x: [Upgrading to Supabase CLI 3](#upgrading-to-supabase-cli-3) |
 
+Host ports `3000` (the app) and `54321` to `54325` (the local Supabase; see
+[Local Supabase Services](#local-supabase-services)) must be free.
+`supabase/config.toml` names the project `mgm`, so a second checkout cannot
+run its own local Supabase beside the first without a `project_id` and ports
+of its own.
+
 ### Quick Start — Local Supabase (recommended)
 
 ```bash
@@ -85,9 +111,11 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) and sign in. MGM has no
 passwords (RFC #186): enter `admin@example.org`, choose **Email me a sign-in
 link**, then open the email in the local mail catcher at
-[http://127.0.0.1:54324](http://127.0.0.1:54324) and follow its link. This
+[http://127.0.0.1:54324](http://127.0.0.1:54324), open its link and choose
+**Continue** on the page it opens. This
 needs `MGM_SMTP_URL` and `MGM_MAIL_FROM` in `.env.local`, which
-`.env.local.example` sets for the catcher.
+`.env.local.example` sets for the catcher and `./setup.sh` does not write:
+copy those two lines into `.env.local` before `npm run dev`.
 
 **Already set up before the seed changed?** Your copied
 `supabase/migrations/00003_seed.sql` and your database still have the old
@@ -181,7 +209,7 @@ Usage:
 
 **Docker mode:**
 1. Checks prerequisites (Docker, docker compose)
-2. Builds and starts 6 containers (Postgres, GoTrue, PostgREST, Kong, migrations, Next.js app)
+2. Builds and starts 7 containers (Postgres, GoTrue, PostgREST, Kong, a one-off migration job, the Next.js app, and the Mailpit mail catcher)
 3. Waits for the app to be ready
 4. Prints summary with URLs and credentials
 
@@ -1019,7 +1047,7 @@ After `./setup.sh` in local mode, these services are running:
 |---------|-----|-------------|
 | API (PostgREST) | http://127.0.0.1:54321 | REST API used by the app |
 | Studio | http://127.0.0.1:54323 | Database admin UI |
-| Mailpit | http://127.0.0.1:54324 | Email testing (catches auth emails) |
+| Mailpit | http://127.0.0.1:54324 | Email testing: the mail catcher's web page. Its SMTP port, which `MGM_SMTP_URL` points at, is `54325` |
 | Database | postgresql://postgres:postgres@127.0.0.1:54322/postgres | Direct psql access |
 
 ### Useful commands
@@ -1235,7 +1263,9 @@ If using local/dev mode, run `npm run dev` after setup.
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
-| Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. Try `./setup.sh --docker --force` for a fresh start. |
+| Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports. How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |
+| Docker mode: `./setup.sh --docker` stops in `npm run build` with `JavaScript heap out of memory` | The image build's type check ran out of memory. Seen with about 6 GB given to Docker Desktop; see [Dry run of the local paths](install/dry-run.md#found-not-fixed-here) |
+| Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. `ERROR` lines that name `supabase_vault`, `vault.secrets`, `storage`, `pg_cron`, `pg_net`, `cron` or the privilege `maintain` are expected on this stack (see *Limitations*); any other error is not. Try `./setup.sh --docker --force` for a fresh start. |
 
 ## Architecture
 
