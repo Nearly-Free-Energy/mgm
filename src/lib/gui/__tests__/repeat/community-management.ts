@@ -10,12 +10,16 @@
  * community.create-community and community.create-tenant are "unsafe" (a
  * second send adds a second record), so they have no case here.
  *
- * Giving access sends its notice through sendNotice, which finds no sender
- * here: the fixture saves no organization sender, and ../repeat.db.test.ts
- * blanks MGM_SMTP_URL and MGM_MAIL_FROM whatever the environment sets. So
- * the first grant answers email_sent: false, which its case checks, and no
- * mail is sent. If that test stops blanking them, or this fixture saves a
- * sender, revisit.
+ * Giving access sends its notice through sendNotice. In the organization
+ * the other cases use it finds no sender: the fixture saves none there, and
+ * ../repeat.db.test.ts blanks MGM_SMTP_URL and MGM_MAIL_FROM whatever the
+ * environment sets. So that grant answers email_sent: false, which its case
+ * checks, and emails no one. A second organization, which the manager also
+ * manages, has the tenant app on and a sender saved, so the grant to its
+ * unit emails once through the harness's transport (stubMailTransports in
+ * ./harness.ts), which contacts nothing, and its second send no one. If
+ * that test stops blanking the deployment's sender, or this fixture saves a
+ * sender for the first organization, revisit.
  *
  * Ending a connected app (community.end-tenant-app) needs one: a person
  * whose only row is a tenant row of its own unit, with an operator client
@@ -43,6 +47,11 @@ const DOOMED_TENANT = tenant(4);
 const GRANTING = tenant(5);
 const REVOKING = tenant(6);
 const APPS = tenant(7);
+/** The organization with a sender saved, its community, microgrid and the unit the second grant goes to. */
+const MAIL_ORG = "e2780000-0000-4000-8000-000000000002";
+const MAIL_COMMUNITY = "e2780000-0000-4000-8001-000000000003";
+const MAIL_MG = "e2780000-0000-4000-8002-000000000003";
+const MAILED = tenant(8);
 /** The revoked person's tenant row: the access id the removal's path names. */
 const ACCESS = "e2780000-0000-4000-800a-000000000001";
 /** The app user's tenant row, which the end's path names. */
@@ -54,6 +63,8 @@ const EMAILS = {
   manager: "repeat-cm-manager@test.local",
   /** The address the grant case gives access to; the route creates its account. */
   grantee: "repeat-cm-grantee@test.local",
+  /** The address the grant to the unit with a sender saved gives access to. */
+  mailedGrantee: "repeat-cm-mailed-grantee@test.local",
   revokee: "repeat-cm-revokee@test.local",
   appUser: "repeat-cm-app-user@test.local",
 };
@@ -161,12 +172,25 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
     // second notice.
     "community.grant-tenant-access": [
       {
+        label: "no sender saved",
         as: "manager",
         params: { id: GRANTING },
         body: () => ({ email: EMAILS.grantee }),
         first: 201,
         firstAnswer: { email: EMAILS.grantee, email_sent: false },
         second: 409,
+      },
+      // The organization's own sender sends the first notice; the second
+      // send answers before any notice.
+      {
+        label: "a sender saved",
+        as: "manager",
+        params: { id: MAILED },
+        body: () => ({ email: EMAILS.mailedGrantee }),
+        first: 201,
+        firstAnswer: { email: EMAILS.mailedGrantee, email_sent: true },
+        second: 409,
+        emails: [1, 0],
       },
     ],
     // The access is gone: 404 access_not_found.
@@ -196,8 +220,11 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
   async cleanup() {
     await removeApp(APP);
     const svc = await serviceClient();
-    await svc.from("mgm_plugins").delete().eq("org_id", ORG);
-    await cleanupTestData({ orgIds: [ORG], userEmails: Object.values(EMAILS) });
+    for (const table of ["mgm_plugins", "organization_email_senders"]) {
+      const { error } = await svc.from(table).delete().in("org_id", [ORG, MAIL_ORG]);
+      if (error) throw new Error(`[repeat community-management] cleanup ${table}: ${error.message}`);
+    }
+    await cleanupTestData({ orgIds: [ORG, MAIL_ORG], userEmails: Object.values(EMAILS) });
   },
 
   async seed(): Promise<Fixture> {
@@ -209,13 +236,23 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
       primary_phone: `+256700278${String(n).padStart(3, "0")}`,
     });
     const rows: [string, Record<string, unknown> | Record<string, unknown>[]][] = [
-      ["organizations", { id: ORG, name: "Repeat CM Org" }],
-      ["mgm_plugins", { org_id: ORG, plugin_name: TENANT_APP_PLUGIN_NAME, version: TENANT_APP_PLUGIN_VERSION, enabled: true }],
+      [
+        "organizations",
+        [
+          { id: ORG, name: "Repeat CM Org" },
+          { id: MAIL_ORG, name: "Repeat CM Mail Org" },
+        ],
+      ],
+      [
+        "mgm_plugins",
+        [ORG, MAIL_ORG].map((org) => ({ org_id: org, plugin_name: TENANT_APP_PLUGIN_NAME, version: TENANT_APP_PLUGIN_VERSION, enabled: true })),
+      ],
       [
         "communities",
         [
           { id: COMMUNITY, org_id: ORG, name: "Repeat CM Community", address_city: "Kampala" },
           { id: DOOMED_COMMUNITY, org_id: ORG, name: NAMES.doomedCommunity },
+          { id: MAIL_COMMUNITY, org_id: MAIL_ORG, name: "Repeat CM Mail Community" },
         ],
       ],
       [
@@ -223,6 +260,7 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
         [
           { id: MG, community_id: COMMUNITY, name: "Repeat CM Site", currency: "UGX", timezone: "Africa/Kampala" },
           { id: DOOMED_MG, community_id: COMMUNITY, name: NAMES.doomedMicrogrid, currency: "UGX", timezone: "Africa/Kampala" },
+          { id: MAIL_MG, community_id: MAIL_COMMUNITY, name: "Repeat CM Mail Site", currency: "UGX", timezone: "Africa/Kampala" },
         ],
       ],
       ["edges", { id: EDGE, microgrid_id: MG, name: "Repeat CM edge", openems_edge_id: "repeat-cm-edge" }],
@@ -243,6 +281,7 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
           unit(GRANTING, 5),
           unit(REVOKING, 6),
           unit(APPS, 7),
+          { ...unit(MAILED, 8), microgrid_id: MAIL_MG },
         ],
       ],
       ["tenant_devices", { tenant_id: UNLINKING, device_id: LINKED_METER, role: "primary_consumption_meter", effective_from: "2026-01-01" }],
@@ -251,6 +290,17 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
       const { error } = await svc.from(table).insert(value);
       if (error) throw new Error(`[repeat community-management] ${table}: ${error.message}`);
     }
+    const { data: encrypted, error: encryptError } = await svc.rpc("fn_ems_encrypt_secret", { p_plaintext: "repeat-cm-saved" });
+    if (encryptError || !encrypted) throw new Error(`[repeat community-management] encrypt: ${encryptError?.message ?? "none"}`);
+    const sender = await svc.from("organization_email_senders").insert({
+      org_id: MAIL_ORG,
+      host: "smtp.example.com",
+      port: 587,
+      username: "notices",
+      password_encrypted: encrypted,
+      from_address: "notices@example.com",
+    });
+    if (sender.error) throw new Error(`[repeat community-management] organization_email_senders: ${sender.error.message}`);
     const revokee = await createTestUser({ email: EMAILS.revokee, role: null });
     const { error } = await svc
       .from("user_roles")
@@ -262,10 +312,18 @@ export const COMMUNITY_MANAGEMENT_CASES: CaseModule = {
       .insert({ id: APP_ACCESS, user_id: appUser.userId, role: "tenant", scope_type: "tenant", scope_id: APPS });
     if (appRow.error) throw new Error(`[repeat community-management] user_roles: ${appRow.error.message}`);
     appClient = await connectApp(APP, appUser.userId);
+    const manager = await createTestUser({
+      email: EMAILS.manager,
+      role: "org_manager",
+      scopeId: ORG,
+      extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: MAIL_ORG }],
+    });
     return {
       orgId: ORG,
-      users: { manager: await createTestUser({ email: EMAILS.manager, role: "org_manager", scopeId: ORG }) },
+      otherOrgIds: [MAIL_ORG],
+      users: { manager },
       appUsers: [appUser.userId],
+      people: Object.values(EMAILS),
     };
   },
 };
