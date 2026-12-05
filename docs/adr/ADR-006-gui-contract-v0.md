@@ -426,7 +426,7 @@ read a stored credential, or to send data to another origin.
    - The first is `billing.upload-invoice-logo`. Its route stores the image
      and makes it the community's logo in the invoice settings
      (`invoice_config.branding.logo_storage_path`) in the same request,
-     leaving the other settings as they were (Aaron's decision on #310,
+     leaving the other settings as they were (`tushabe`'s decision on #310,
      29 Nov), so a send from the host or the CLI does the whole job and
      its answer, which is all the host shows, says the logo is set.
      It sets the path through `fn_set_invoice_logo`, with the caller's own
