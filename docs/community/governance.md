@@ -1,8 +1,8 @@
 # How the project is run
 
-This page describes how MGM is run today: who maintains it, where decisions are written down, and what a change needs before it merges. It is for contributors and for operators deciding whether to depend on MGM.
+This page describes how MGM is run today: who maintains it and how someone becomes a maintainer, how a larger change is proposed and accepted, where decisions are written down, and what a change needs before it merges. It is for contributors and for operators deciding whether to depend on MGM.
 
-It describes what the repository states and no more. Some documents are still to be published, and this page says so [below](#what-is-not-written-yet).
+It describes what the repository and its issues state and no more. What is still unwritten is listed [below](#what-is-not-written-yet).
 
 ## Who maintains MGM
 
@@ -21,6 +21,26 @@ The code owners are the GitHub accounts named in [`.github/CODEOWNERS`](https://
 - the surface and model files of the views and watchers on the assistant read list
 
 A change to an owned path needs approval from a code owner other than the person who pushed it. Any other change may be merged by its author once the checks pass.
+
+### Maintainers
+
+MGM's maintainers are the code owners in `.github/CODEOWNERS`. There is no separate list. `@tushabe` is the project lead.
+
+A contributor with a record of merged, reviewed work is invited to become a maintainer by the existing code owners. Nothing more formal than that exists: there is no application to fill in and no fixed number of contributions. A new maintainer is added to `.github/CODEOWNERS`, which is itself an owned path, so that change is reviewed like any other change to one.
+
+## MGM and Nearly Free Energy
+
+Nearly Free Energy (NFE) started MGM and maintains it, and the repository is in NFE's GitHub organization. MGM is the project: the code, these pages, the issues and the releases.
+
+Three things of NFE's are separate from this project and are not provided through it:
+
+- **NFE's own installation of MGM.** It is one installation among others. It is deployed by its operators from a published release, as any installation is ([Releasing and deploying](/releasing)), and during the 0.x series no installation, NFE's included, is upgraded ahead of a release that carries a security fix ([`SECURITY.md`](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md)). A problem with that installation's configuration or data goes to its operator, as for any installation, not to this project's issues.
+- **NFE's operations records.** How NFE runs its installation is recorded outside this repository.
+- **Any commercial support NFE offers.** This project's support is the community support that [Get help](/community/support) describes, and nothing more.
+
+A proposal from another operator is welcome and goes through the same issues and RFCs as any other. [Issue #30](https://github.com/Nearly-Free-Energy/mgm/issues/30) records the agreed position: NFE's "deployment needs inform priorities but are not prerequisites for accepting contributions".
+
+[Forks and the MGM name](/community/forks) covers what a fork may do and what the project asks of one.
 
 ## How work moves
 
@@ -48,7 +68,25 @@ The [operating model](/operating-model#how-work-moves) sets out seven steps:
 | A security weakness whose advisory is not yet published | A private security advisory, never an issue, pull request, commit, comment or test name |
 | Strategy, pricing, customer information | Outside the public repository |
 
-Some larger designs have been proposed and discussed as RFC issues in the repository. The repository defines no formal RFC procedure yet.
+## Larger changes: the RFC process
+
+A larger change starts as a request for comments (RFC) before any code is written. Earlier RFCs include sign-in by email link ([#186](https://github.com/Nearly-Free-Energy/mgm/issues/186)), the tenant app ([#197](https://github.com/Nearly-Free-Energy/mgm/issues/197)) and the API and command line ([#259](https://github.com/Nearly-Free-Energy/mgm/issues/259)). The steps below are the process from here on; #259 was accepted in this way, by a code owner's recorded comment:
+
+1. **Open an issue whose title begins `[RFC]`.** Those three state the goal, the approach with the alternatives considered, and the questions to decide.
+2. **It is discussed on the issue.** Review comments, and the answers to them, are posted there.
+3. **It is accepted when a code owner records the acceptance in a comment on the issue.** Until then it is a proposal.
+4. **Its decisions are folded into the issue body.** The body is edited so that it reads as the agreed design, with a status line at the top, and the points a review raised are marked where they were taken up.
+5. **Lasting decisions go into an ADR** under [`docs/adr`](https://github.com/Nearly-Free-Energy/mgm/tree/main/docs/adr). [ADR-008](/adr/ADR-008-sign-in-for-clients-that-are-not-a-browser), for example, records the sign-in decisions of #259.
+
+The work then proceeds as pull requests, under the [merge controls](#merge-controls) below. Those three issues were closed once their work had shipped.
+
+There is no template for an RFC and no fixed period for comments. What counts as "larger" is a judgment. [Issue #30](https://github.com/Nearly-Free-Energy/mgm/issues/30) records the agreed rule as "significant architecture and compatibility decisions" being discussed through public RFCs, and the [operating model](/operating-model#invariants) says a change that needs to break an invariant is a design discussion first, not a pull request. If you are unsure, ask in [Discussions](https://github.com/Nearly-Free-Energy/mgm/discussions) first.
+
+A design that describes a security weakness which is not yet public is never an RFC. It goes in a private advisory ([Security fixes](#security-fixes)).
+
+## Triage
+
+New issues and discussions are triaged once a week, by `@tushabe`. Triage means each one is read and sorted. It is not a promise of a reply or a fix by any time, and this project states no response time. The one exception is a private vulnerability report, which [`SECURITY.md`](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md) says is acknowledged within 7 days.
 
 ## Merge controls
 
@@ -80,9 +118,20 @@ A fix for a weakness that is not yet public starts from a private security advis
 
 ## The roadmap
 
-The technical roadmap is public. It lives in the [issues of the repository](https://github.com/Nearly-Free-Energy/mgm/issues), alongside the RFC issues about how MGM should work. Business strategy, pricing and customer information are kept outside the public repository.
+The technical roadmap is public. It lives in the [issues of the repository](https://github.com/Nearly-Free-Energy/mgm/issues):
 
-This page gives no release dates. MGM is pre-0.1, and [What is supported](/start/status) says what that means today.
+| Issue | What it tracks |
+|---|---|
+| [#252](https://github.com/Nearly-Free-Energy/mgm/issues/252) | Milestone M4: an installable and upgradeable MGM |
+| [#253](https://github.com/Nearly-Free-Energy/mgm/issues/253) | Milestone M5: documentation and community entry points |
+| [#254](https://github.com/Nearly-Free-Energy/mgm/issues/254) | Milestone M6: independent verification and the 0.1 launch |
+| [#133](https://github.com/Nearly-Free-Energy/mgm/issues/133) | The architecture roadmap, an RFC |
+
+Other RFC issues about how MGM should work sit beside them. The closed [issue #30](https://github.com/Nearly-Free-Energy/mgm/issues/30) is the earlier launch roadmap those three milestone trackers came from.
+
+What is not published: business strategy, customer plans and commercial context, pricing, customer information, and the operations of any installation. The repository's rule is in [`CLAUDE.md`](https://github.com/Nearly-Free-Energy/mgm/blob/main/CLAUDE.md), "Sensitive Information": the technical roadmap is public, and those are not.
+
+The roadmap gives no release dates, and neither does this page. MGM is pre-0.1, and [What is supported](/start/status) says what that means today.
 
 ## Code of conduct
 
@@ -90,6 +139,8 @@ Everyone taking part in MGM's issues, pull requests, discussions and security ad
 
 ## What is not written yet
 
-A written path to becoming a maintainer is still to be published. It is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253).
+- **Compatibility commitments.** They start at 1.0 and are not yet written. [What is supported](/start/status#compatibility) quotes what has been agreed about them.
+- **Who holds which responsibility beyond code ownership**, such as publishing releases and looking after the documentation. Recording that publicly is tracked in [issue #40](https://github.com/Nearly-Free-Energy/mgm/issues/40).
+- **A rehearsal of the merge controls with a pull request from an outside fork**, as the warning under [Merge controls](#merge-controls) says.
 
-The same issue lists an RFC process and a support model as still to be published. Until they exist, this page does not describe any of them. The rules above are the ones the repository records.
+Nothing on this page is a promise beyond what it states. In particular, it promises no response time, no release date and no service level.
