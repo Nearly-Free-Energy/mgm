@@ -46,7 +46,7 @@ In practice, before 0.1.0:
 A report that someone else can act on saves a round of questions. Include:
 
 - The MGM release tag you run, or the commit SHA if you run from a branch. The version in `package.json` is not enough.
-- How MGM was installed (on Vercel, from the container image, or from source) and which Supabase setup it runs on.
+- How MGM was installed (on Vercel from a release's deployment asset, from an image you built from the `Dockerfile`, or from source) and which Supabase setup it runs on.
 - What you did, what you expected, and what happened instead.
 - Steps to reproduce, using synthetic data.
 

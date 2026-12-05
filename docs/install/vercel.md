@@ -67,8 +67,6 @@ Set these in the Vercel project's settings. The full table, with what each value
 | `MGM_SMTP_URL` and `MGM_MAIL_FROM` | Sign-in by email. Without them the sign-in button sends nothing |
 | `MGM_BOOTSTRAP_TOKEN` | Creating the first organization ([First sign-in and first organization](/install/first-run)). A secret you choose; remove it afterwards |
 
-`MGM_BOOTSTRAP_TOKEN` is not in the Runtime configuration table yet. It is described here from the route that reads it, [`src/app/api/mgm/bootstrap/route.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/app/api/mgm/bootstrap/route.ts).
-
 Variables are read when a request is served. A running server keeps the environment it started with, so a change takes effect only after a redeploy or restart.
 
 ### 6. Verify the asset
@@ -104,7 +102,7 @@ Each of these is off or unconfigured until you set it up.
 | Online payments (Pesapal), the payment worker and its secrets | [Payments rollout](/payments-rollout) |
 | The `mgm` command line and the assistant bridge, which sign in through Supabase Auth's OAuth server | [Clients that are not a browser](/setup#clients-that-are-not-a-browser), and the checks at the top of [Releasing and deploying](/releasing) |
 | MGM's own assistant, which calls a model provider with your key | [The assistant's model](/setup#the-assistants-model) |
-| OpenEMS with Keycloak client credentials (`OPENEMS_KEYCLOAK_TOKEN_URLS`) | The [README](https://github.com/Nearly-Free-Energy/mgm/blob/main/README.md) |
+| OpenEMS with Keycloak client credentials (`OPENEMS_KEYCLOAK_TOKEN_URLS`) | [OpenEMS Keycloak token endpoints](/setup#openems-keycloak-token-endpoints) |
 
 ## After the first deployment
 
