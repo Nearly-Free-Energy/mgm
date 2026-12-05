@@ -25,7 +25,9 @@ export class UsageEstimate {
   constructor(
     readonly scope: UsageEstimateScope,
     private readonly provider: MeteringProvider,
-    private readonly isActive: () => boolean
+    private readonly isActive: () => boolean,
+    /** The organization a microgrid belongs to, or null when the caller cannot see it. */
+    private readonly organizationOf: (microgridId: string) => Promise<string | null>
   ) {}
 
   /** How many totals this request has asked for. One request's count, never another's. */
@@ -36,6 +38,12 @@ export class UsageEstimate {
   async total(request: MeteringReadRequest): Promise<UsageTotal> {
     if (!this.isActive()) throw new Error("The request this usage estimate was made for has ended");
     this.asked += 1;
+    // The scope's organization is the one access and the gate were checked
+    // for. A microgrid of any other organization is refused before a source
+    // is asked, in the same words as one the caller cannot see.
+    if ((await this.organizationOf(request.microgridId)) !== this.scope.organizationId) {
+      throw new Error("This microgrid is not in the organization this request was made for");
+    }
     const readings = await this.provider.getReadings(request);
     const missing = readings.some((reading) => reading.usageKwh === null);
     return {

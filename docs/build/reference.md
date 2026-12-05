@@ -163,7 +163,7 @@ A request to the gate names:
 
 A missing state row means the plugin's default, so existing organizations need no backfill. Disabling a plugin deletes nothing.
 
-The tutorial's [`gating.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/examples/__tests__/gating.test.ts) runs each of these answers.
+The tutorial's [`gating.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/examples/__tests__/gating.test.ts) runs the unknown plugin, the read, the plugin on, the plugin off and the unreadable plugin state. The core plugin, the target the caller cannot see and the failed organization lookup are in [`gate.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/runtime/__tests__/gate.test.ts).
 
 ## Provider registries
 

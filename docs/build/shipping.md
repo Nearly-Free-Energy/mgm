@@ -44,7 +44,7 @@ A plugin's data is its tables. The catalog entry names them in `tables`, migrati
 [Backup and restore](/runbooks/backup-and-restore) is the runbook. Its database export holds the installation's schema and data, so a plugin's tables are part of it like any other table. The same runbook lists what an export does not hold, and a plugin that adds to that list adds to what a restore needs:
 
 - **Stored secrets.** An encrypted column needs the credential encryption key, which is kept apart from the export. A new encrypted column is added to the key's runbook in the same pull request ([Credential encryption key](/runbooks/dek)).
-- **Vault secrets, scheduled jobs and uploaded files.** The runbook asks for each new one to be added to it and to its restore steps.
+- **Vault secrets, scheduled jobs and uploaded files.** The runbook asks for a Vault secret a migration adds to be added to it and to its restore steps. A job a migration schedules is left out of the export and must be re-created at the cutover, and a test fails until the runbook schedules it. Uploaded files are copied separately from the export, and the runbook covers only the bucket MGM has today (invoice logos); it states no rule for a new one, so a plugin that stores files in another bucket adds that bucket to the runbook's copy and restore steps itself.
 - **Settings outside the database**, such as the application's environment.
 
 The runbook is written for the plugins MGM bundles. Nothing in it has been tried with a plugin MGM does not bundle.

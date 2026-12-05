@@ -1,8 +1,9 @@
 /**
  * Isolation (docs/build/tutorial.md, step 4): two requests on one root each
- * get their own service, and a request reads only through its own client.
+ * get their own service, a request reads only through its own client, and
+ * the capability answers only for microgrids of its request's organization.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Fiber } from "cordis";
 import { getMgmRuntime, requireActive, resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import { openOrganizationScope } from "@/lib/runtime/scope";
@@ -50,6 +51,8 @@ const FlatRate = flatRateMeteringPlugin({
   },
 });
 
+const NOT_THIS_ORGANIZATION = "This microgrid is not in the organization this request was made for";
+
 let added: Fiber | null = null;
 let managerOfA: FakeClient;
 let managerOfB: FakeClient;
@@ -60,7 +63,15 @@ async function compose(supabase: FakeClient) {
   return composed.data;
 }
 
+// The root these tests build is the one MGM runs, which also registers the
+// synthetic metering source when this setting is on (src/lib/runtime/root.ts).
+// Pinned off, so the tests give one answer whatever the shell exports.
+beforeEach(() => {
+  vi.stubEnv("MGM_METERING_FIXTURES", "");
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await added?.dispose();
   added = null;
   mocks.selectorCalls.length = 0;
@@ -108,24 +119,43 @@ describe("isolation", () => {
     }
   });
 
-  it("reads only through the request's own client, so one organization's request does not reach another's", async () => {
+  it("refuses a microgrid of another organization before any source is asked, and reads its own through its own client", async () => {
     await start();
     const [a, b] = await Promise.all([compose(managerOfA), compose(managerOfB)]);
     try {
-      // A's manager asks about B's microgrid. The flat-rate source's selector
-      // is asked through A's client, which cannot see that microgrid, so the
-      // source does not serve it and no figure of B's comes back.
-      await expect(a.estimate.total(readRequest(MICROGRID_B))).resolves.toEqual({ totalKwh: null, meters: 2 });
-      expect(mocks.selectorCalls).toEqual([{ client: managerOfA, microgridId: MICROGRID_B }]);
-      expect(mocks.fallbackReads).toEqual([{ client: managerOfA, microgridId: MICROGRID_B }]);
+      // A's manager asks about B's microgrid. The capability looks the
+      // microgrid's organization up through A's client, finds none, and
+      // refuses: no source's selector is asked and no source is read.
+      await expect(a.estimate.total(readRequest(MICROGRID_B))).rejects.toThrow(NOT_THIS_ORGANIZATION);
+      expect(mocks.selectorCalls).toEqual([]);
+      expect(mocks.fallbackReads).toEqual([]);
 
       // B's own request, on the same root at the same time, gets B's figures through B's client.
       await expect(b.estimate.total(readRequest(MICROGRID_B))).resolves.toEqual({ totalKwh: 150, meters: 2 });
-      expect(mocks.selectorCalls.at(-1)).toEqual({ client: managerOfB, microgridId: MICROGRID_B });
-      expect(mocks.fallbackReads).toHaveLength(1);
+      expect(mocks.selectorCalls).toEqual([{ client: managerOfB, microgridId: MICROGRID_B }]);
+      expect(mocks.fallbackReads).toEqual([]);
     } finally {
       await a.dispose();
       await b.dispose();
+    }
+  });
+
+  it("refuses another organization's microgrid to a person who can see both, so one organization's request does not reach another's", async () => {
+    await start();
+    // Row-level security shows this person both microgrids, as it would a
+    // manager of both organizations. The request was authorized and gated for
+    // A alone, so B's microgrid is refused although the person could read it.
+    const seesBoth = fakeClient({ userId: "user-a", organizationId: ORG_A, microgrids: [MICROGRID_A, MICROGRID_B] });
+    const a = await compose(seesBoth);
+    try {
+      await expect(a.estimate.total(readRequest(MICROGRID_B))).rejects.toThrow(NOT_THIS_ORGANIZATION);
+      expect(mocks.selectorCalls).toEqual([]);
+      expect(mocks.fallbackReads).toEqual([]);
+
+      await expect(a.estimate.total(readRequest(MICROGRID_A))).resolves.toEqual({ totalKwh: 150, meters: 2 });
+      expect(mocks.selectorCalls).toEqual([{ client: seesBoth, microgridId: MICROGRID_A }]);
+    } finally {
+      await a.dispose();
     }
   });
 

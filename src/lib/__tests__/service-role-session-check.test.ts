@@ -120,7 +120,7 @@ const MODULES: Record<string, Module> = {
   "src/lib/examples/flat-rate/usage-estimate-plugin.ts": {
     privilegedExports: ["UsageEstimatePlugin"],
     reason:
-      "The plugin tutorial's example. UsageEstimatePlugin binds meteringProviders to the request's client in whatever scope loads it, as MeteringPlugin does, so a read through it can build a bundled provider. Only the example's composer under src/lib/examples/__tests__ loads it, after authorizeOrganization (getUser); a file outside the tests that imports it inherits the privilege and is listed here or in ENTRIES.",
+      "The plugin tutorial's example. UsageEstimatePlugin binds meteringProviders to the request's client in whatever scope loads it, as MeteringPlugin does, so a read through it can build a bundled provider. Nothing loads it but the files under src/lib/examples/__tests__: the example's composer (compose-usage-estimate.ts) after authorizeOrganization (getUser), and lifecycle.test.ts and isolation.test.ts directly, into scopes they open on fake clients; a file outside the tests that imports it inherits the privilege and is listed here or in ENTRIES.",
   },
   "src/lib/organization-directory/surface-plugin.ts": {
     privilegedExports: [],

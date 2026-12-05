@@ -88,7 +88,7 @@ How the registry chooses, from `select` in [`src/lib/runtime/services.ts`](https
 - A source whose selector matches comes ahead of a fallback.
 - Exactly one source must be left. None or several is a `503`, and an error a selector throws passes through. Selection never falls back silently.
 
-The synthetic source's selector, `syntheticSupports` in the same file, reads the microgrid's edges and serves the microgrid only when every edge id carries the reserved prefix. It refuses a microgrid that mixes them with real edges. [Synthetic site data](/setup#synthetic-site-data) describes that source for an operator.
+The synthetic source's selector, `syntheticSupports` in [`src/lib/metering/fixture/plugin.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/metering/fixture/plugin.ts), reads the microgrid's edges and serves the microgrid only when every edge id carries the reserved prefix. It refuses a microgrid that mixes them with real edges. [Synthetic site data](/setup#synthetic-site-data) describes that source for an operator.
 
 ### What does not change
 
@@ -217,7 +217,7 @@ Pesapal is also a catalog entry of its own, which depends on Payments, so an org
 ### What does not change, and what names Pesapal today
 
 - **Billing does not change.** Billing and the shared interface call the Payments capability and never import a provider. [`payments-import-boundary.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/payments/__tests__/payments-import-boundary.test.ts) keeps Pesapal's imports inside the provider.
-- **The payment routes do not choose a provider.** They compose Payments, and the capability asks the registry for the provider of the account it resolved.
+- **The routes that start a checkout or check a payment do not choose a provider.** They compose Payments, and the capability asks the registry for the provider of the account it resolved.
 
 The registry takes any name, but several things beside it name only Pesapal today. A second provider would change them too:
 
@@ -225,6 +225,9 @@ The registry takes any name, but several things beside it name only Pesapal toda
 - The database's check on a merchant account's provider, in the migration that created the payment tables.
 - The Payments capability, which checks that the Pesapal plugin is on before a new checkout and tests an account's credentials as a Pesapal account.
 - The shape of `testConfiguration`'s input, which is a consumer key, a consumer secret and a sandbox flag.
+- The reconcile worker's route ([`src/app/api/payments/reconcile-worker/route.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/app/api/payments/reconcile-worker/route.ts)), which queues a notification for every pending attempt under the provider `pesapal`, with Pesapal's payload keys (`OrderTrackingId`, `OrderMerchantReference`).
+- The payer's link route ([`src/app/api/billing-line-items/[lineItemId]/pay/route.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/app/api/billing-line-items/%5BlineItemId%5D/pay/route.ts)), which does not choose a provider but matches two of MGM's codes that are named after Pesapal: the refusal `pesapal_disabled` and the error `PESAPAL_LINE_ITEM_NOT_FOUND`.
+- The bill's `pesapal_order_id` and `pesapal_redirect_url` columns, which the invoice PDF route ([`src/app/api/billing-line-items/[lineItemId]/pdf/route.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/app/api/billing-line-items/%5BlineItemId%5D/pdf/route.ts)) reads.
 
 That work has not been done or designed. Treat the list as what the code shows, not as a plan.
 

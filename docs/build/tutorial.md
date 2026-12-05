@@ -134,7 +134,9 @@ export class UsageEstimate {
   constructor(
     readonly scope: UsageEstimateScope,
     private readonly provider: MeteringProvider,
-    private readonly isActive: () => boolean
+    private readonly isActive: () => boolean,
+    /** The organization a microgrid belongs to, or null when the caller cannot see it. */
+    private readonly organizationOf: (microgridId: string) => Promise<string | null>
   ) {}
 
   /** How many totals this request has asked for. One request's count, never another's. */
@@ -145,6 +147,12 @@ export class UsageEstimate {
   async total(request: MeteringReadRequest): Promise<UsageTotal> {
     if (!this.isActive()) throw new Error("The request this usage estimate was made for has ended");
     this.asked += 1;
+    // The scope's organization is the one access and the gate were checked
+    // for. A microgrid of any other organization is refused before a source
+    // is asked, in the same words as one the caller cannot see.
+    if ((await this.organizationOf(request.microgridId)) !== this.scope.organizationId) {
+      throw new Error("This microgrid is not in the organization this request was made for");
+    }
     const readings = await this.provider.getReadings(request);
     const missing = readings.some((reading) => reading.usageKwh === null);
     return {
@@ -157,7 +165,7 @@ export class UsageEstimate {
 
 Source: [`src/lib/examples/flat-rate/usage-estimate.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/examples/flat-rate/usage-estimate.ts)
 
-It takes what it needs as arguments: the scope it acts for, a provider and an `isActive` guard. It imports no Cordis, no database client and no route code, so it can be tested alone. It also holds state, the count of requests, which makes isolation between requests something a test can observe.
+It takes what it needs as arguments: the scope it acts for, a provider, an `isActive` guard and a function that answers which organization a microgrid belongs to. It imports no Cordis, no database client and no route code, so it can be tested alone. It also holds state, the count of requests, which makes isolation between requests something a test can observe.
 
 ## Step 4: provide it for one request
 
@@ -178,7 +186,8 @@ export const UsageEstimatePlugin = {
       // Bound to this request's client: the registry asks each source's
       // selector through it, so the caller's row-level security applies.
       ctx.meteringProviders.forRequest(request.supabase),
-      () => active
+      () => active,
+      organizationOfMicrogrid(request.supabase)
     );
     ctx.provide(USAGE_ESTIMATE_SERVICE, estimate);
     ctx.effect(() => () => {
@@ -193,6 +202,7 @@ Source: [`src/lib/examples/flat-rate/usage-estimate-plugin.ts`](https://github.c
 What each line is for:
 
 - **`requireOrganizationAudience` comes first.** The plugin trusts `organizationId` as access its composer has checked. A tenant's request carries an organization the caller need not be staff of, so the plugin refuses to load into one.
+- **That trust covers the organization only.** The composer checked access and the gate for one organization, and a request may name any microgrid. So the capability looks up each microgrid it is asked about through the request's own client, and refuses one that is not in its organization before any source is asked, as the bundled capability in [`src/lib/metering/capability.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/metering/capability.ts) does. The lookup is the last argument, `organizationOfMicrogrid` in the same file. It gives the same refusal for a microgrid the caller cannot see, so the answer does not say whether one exists.
 - **`ctx.provide` makes the service available in this request's scope only.** The plugin also declares the service's type on Cordis's `Context`, in the same file.
 - **The effect's cleanup turns the capability off.** When the scope is disposed, `active` becomes false, so a reference kept after the request cannot be used.
 
@@ -206,7 +216,8 @@ Proved by:
 
 - `isolation.test.ts`: "gives two concurrent requests their own service, with their own state"
 - `isolation.test.ts`: "ends one request without touching the other"
-- `isolation.test.ts`: "reads only through the request's own client, so one organization's request does not reach another's"
+- `isolation.test.ts`: "refuses a microgrid of another organization before any source is asked, and reads its own through its own client"
+- `isolation.test.ts`: "refuses another organization's microgrid to a person who can see both, so one organization's request does not reach another's"
 - `isolation.test.ts`: "fails loudly, and leaks nothing, when a service name is not isolated"
 - `isolation.test.ts`: "refuses to load into a tenant's request, whose organization the caller need not be staff of"
 - `lifecycle.test.ts`: "ends the capability and removes its service when the request's scope is disposed"
@@ -271,7 +282,7 @@ Source: [`src/lib/examples/__tests__/compose-usage-estimate.ts`](https://github.
 
 The caller owns `dispose` and calls it in a `finally` block. A scope that is never disposed stays registered on the root for the life of the process, holding the caller's database client.
 
-The example asks the gate of the bundled metering plugin because it has no catalog entry of its own, and the gate knows only plugins in the catalog. The second group of gating tests builds a gate whose catalog also lists the example's entry, to show what an entry gives a plugin: refusal codes named after it, and the display name in the message.
+The example asks the gate of the bundled metering plugin because the runtime's catalog does not list the example's entry, and the gate knows only plugins in the catalog. The second group of gating tests builds a gate whose catalog also lists the example's entry, to show what an entry gives a plugin: refusal codes named after it, and the display name in the message.
 
 ::: info Why the composer is in the tests directory
 Only the modules listed in `COMPOSER_MODULES` in [`scope-dispose.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/runtime/__tests__/scope-dispose.test.ts) may call `openOrganizationScope`, and that list names the bundled plugins' composers. A bundled plugin's composer is its `compose.ts`, listed there. The real one to read is `composeMetering` in [`src/lib/metering/compose.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/metering/compose.ts).

@@ -2,7 +2,7 @@
  * Lifecycle (docs/build/tutorial.md, steps 2 and 4): what a plugin registers
  * or provides goes when its fiber or its request's scope is disposed.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { Context, type Fiber } from "cordis";
@@ -33,7 +33,15 @@ async function runtimeWithFlatRate() {
   return runtime;
 }
 
+// The root these tests build is the one MGM runs, which also registers the
+// synthetic metering source when this setting is on (src/lib/runtime/root.ts).
+// Pinned off, so the tests give one answer whatever the shell exports.
+beforeEach(() => {
+  vi.stubEnv("MGM_METERING_FIXTURES", "");
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await added?.dispose();
   added = null;
   await resetMgmRuntimeForTests();

@@ -12,6 +12,7 @@
 import "server-only";
 
 import type { Context, Plugin } from "cordis";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireOrganizationAudience } from "@/lib/runtime/services";
 import { UsageEstimate } from "./usage-estimate";
 
@@ -21,6 +22,32 @@ declare module "cordis" {
   interface Context {
     exampleUsageEstimate?: UsageEstimate;
   }
+}
+
+/**
+ * The organization a microgrid belongs to, read through the request's own
+ * client as metering's repository reads it (getMicrogridOrganization in
+ * src/lib/metering/infrastructure/supabase-repository.ts). Null means the
+ * caller cannot see the microgrid; a read that fails throws, so a database
+ * that did not answer is not mistaken for "not yours".
+ */
+function organizationOfMicrogrid(supabase: SupabaseClient) {
+  return async (microgridId: string): Promise<string | null> => {
+    const { data: microgrid, error: microgridError } = await supabase
+      .from("microgrids")
+      .select("id, community_id")
+      .eq("id", microgridId)
+      .maybeSingle<{ id: string; community_id: string }>();
+    if (microgridError) throw new Error(`Could not read the microgrid: ${microgridError.message}`);
+    if (!microgrid) return null;
+    const { data: community, error: communityError } = await supabase
+      .from("communities")
+      .select("id, org_id")
+      .eq("id", microgrid.community_id)
+      .maybeSingle<{ id: string; org_id: string }>();
+    if (communityError) throw new Error(`Could not read the microgrid's community: ${communityError.message}`);
+    return community?.org_id ?? null;
+  };
 }
 
 export const UsageEstimatePlugin = {
@@ -36,7 +63,8 @@ export const UsageEstimatePlugin = {
       // Bound to this request's client: the registry asks each source's
       // selector through it, so the caller's row-level security applies.
       ctx.meteringProviders.forRequest(request.supabase),
-      () => active
+      () => active,
+      organizationOfMicrogrid(request.supabase)
     );
     ctx.provide(USAGE_ESTIMATE_SERVICE, estimate);
     ctx.effect(() => () => {
