@@ -190,6 +190,20 @@ function token(value: string, field: string, shape: RegExp): string {
 const MODEL_ID = /^[a-z0-9][a-z0-9._:/-]{0,63}$/;
 const CONFIG_VERSION = /^(?=.*[0-9])[a-z0-9]+(?:[._-][a-z0-9]+){0,4}$/;
 
+/**
+ * The run record's model and configuration version from the identity a run
+ * row names (`<harness_id>-<harness_version>`), or a thrown error: the
+ * provider registry accepts wider ids than these, so a harness whose identity
+ * outgrows them is refused here. evaluation-identity.test.ts runs the
+ * registered messages loop's identity through it, so that happens in CI.
+ */
+export function runIdentity(run: Pick<RunRow, "modelConfigId" | "harnessId" | "harnessVersion">): { model: string; configVersion: string } {
+  return {
+    model: token(run.modelConfigId, "model", MODEL_ID),
+    configVersion: token(`${run.harnessId}-${run.harnessVersion}`, "configuration version", CONFIG_VERSION),
+  };
+}
+
 export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
   const { installation, store, targets, expectations, commit, seed } = options;
   const say = options.say ?? (() => {});
@@ -328,10 +342,7 @@ export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
     }
     let identity: { model: string; configVersion: string };
     try {
-      identity = {
-        model: token(run.modelConfigId, "model", MODEL_ID),
-        configVersion: token(`${run.harnessId}-${run.harnessVersion}`, "configuration version", CONFIG_VERSION),
-      };
+      identity = runIdentity(run);
     } catch (error) {
       // The run cannot be recorded until the runner learns this harness's identity: its investigation is not left running.
       await settle("agent", target, repeat, id);

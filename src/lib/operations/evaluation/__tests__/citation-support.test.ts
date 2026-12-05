@@ -10,7 +10,8 @@ import { CASES, type CaseId } from "@/lib/metering/__tests__/investigation-cases
 import { investigate } from "../../investigator";
 import { captureAllCases, type CapturedCase } from "../../investigator/__tests__/case-evidence";
 import type { SiteDayResult } from "../../site-day-result";
-import { citationSupport } from "../citation-support";
+import { DEVICE_KEYED } from "@/lib/metering/site-day-evidence";
+import { CITED_DEVICE_KEYED, citationSupport } from "../citation-support";
 
 let cases: Record<CaseId, CapturedCase>;
 const OTHER = "00000000-0000-4000-8000-0000000ab001";
@@ -49,6 +50,23 @@ describe("citation support", () => {
     expect(finding.cites.some((c) => c.includes("/items/meter_outcomes/"))).toBe(true);
     finding.cites = finding.cites.map((c) => c.replace(/(\/items\/meter_outcomes\/).*$/, "$100000000-0000-4000-8000-0000000c0b12"));
     expect(citationSupport(result, reference).unsupported).toBe(1);
+  });
+
+  it("knows the same device-keyed items as the evidence schema", () => {
+    expect([...CITED_DEVICE_KEYED].sort()).toEqual([...DEVICE_KEYED].sort());
+  });
+
+  it("does not let the whole of a device-keyed item cover one meter's outcome (C15)", () => {
+    const reference = resultOf("C15");
+    const result = clone(reference);
+    const finding = result.findings.find((f) => f.cat === "meter_no_reading")!;
+    finding.cites = finding.cites.map((c) => c.replace(/(\/items\/meter_outcomes)\/.*$/, "$1"));
+    expect(finding.cites.some((c) => c.endsWith("#/items/meter_outcomes"))).toBe(true);
+    expect(citationSupport(result, reference).unsupported).toBe(1);
+    const member = clone(reference);
+    const exact = member.findings.find((f) => f.cat === "meter_no_reading")!;
+    exact.cites = exact.cites.map((c) => c.replace(/(\/items\/meter_outcomes\/[^/]+).*$/, "$1"));
+    expect(citationSupport(member, reference).unsupported).toBe(0);
   });
 
   it("counts a hypothesis whose supports miss an item the reference cites as unsupported (C05)", () => {
