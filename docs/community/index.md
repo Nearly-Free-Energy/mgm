@@ -1,0 +1,3 @@
+# community/index
+
+Placeholder.

@@ -1,0 +1,19 @@
+{
+  "name": "mgm-docs-site",
+  "private": true,
+  "version": "0.0.0",
+  "license": "EPL-2.0",
+  "type": "module",
+  "description": "MGM's documentation site: VitePress over the Markdown in this directory.",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4"
+  }
+}

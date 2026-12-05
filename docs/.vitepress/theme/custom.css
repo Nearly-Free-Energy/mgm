@@ -1,0 +1,199 @@
+/* MGM's brand hue (262 in oklch, src/styles/tokens.css) on VitePress's
+   default theme. Each pair below meets WCAG 4.5:1 for text on its
+   background in its own palette. */
+:root {
+  --vp-c-brand-1: oklch(46% 0.16 262);
+  --vp-c-brand-2: oklch(52% 0.16 262);
+  --vp-c-brand-3: oklch(52% 0.16 262);
+  --vp-c-brand-soft: oklch(52% 0.16 262 / 0.12);
+  --vp-home-hero-name-color: var(--vp-c-brand-1);
+  --mgm-badge-on: oklch(42% 0.11 155);
+  --mgm-badge-off: oklch(45% 0.02 262);
+  --mgm-badge-outbound: oklch(45% 0.13 60);
+}
+
+.dark {
+  --vp-c-brand-1: oklch(78% 0.12 262);
+  --vp-c-brand-2: oklch(70% 0.14 262);
+  --vp-c-brand-3: oklch(52% 0.16 262);
+  --vp-c-brand-soft: oklch(70% 0.14 262 / 0.16);
+  --mgm-badge-on: oklch(80% 0.12 155);
+  --mgm-badge-off: oklch(78% 0.02 262);
+  --mgm-badge-outbound: oklch(82% 0.11 75);
+}
+
+/* Card grids: the home page's "Browse the docs" and each section's hub. */
+.card-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr;
+  margin: 20px 0 28px;
+}
+
+@media (min-width: 640px) {
+  .card-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (min-width: 960px) {
+  .card-grid[data-columns="3"] { grid-template-columns: repeat(3, 1fr); }
+  .card-grid[data-columns="4"] { grid-template-columns: repeat(4, 1fr); }
+}
+
+.vp-doc a.doc-card,
+.doc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 44px;
+  padding: 16px 18px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+  font-weight: 400;
+  text-decoration: none;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.vp-doc a.doc-card:hover,
+.doc-card:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-text-1);
+}
+
+.doc-card-icon { font-size: 20px; line-height: 1; }
+.doc-card-title { font-size: 15px; font-weight: 600; color: var(--vp-c-brand-1); }
+.doc-card-body { font-size: 14px; line-height: 1.5; color: var(--vp-c-text-2); }
+
+/* The home page's sections below the hero share the hero's width. */
+.VPHome .vp-doc.container {
+  max-width: 1152px;
+  padding-top: 24px;
+}
+
+/* Plugin catalogue. */
+.plugin-filters {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr;
+  margin: 20px 0 8px;
+}
+
+@media (min-width: 720px) {
+  .plugin-filters { grid-template-columns: 2fr 1fr 1fr; }
+}
+
+.plugin-filter { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--vp-c-text-2); }
+
+.plugin-filter input,
+.plugin-filter select {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 16px;
+}
+
+.plugin-filter input:focus-visible,
+.plugin-filter select:focus-visible,
+.plugin-card:focus-visible,
+.doc-card:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+.plugin-count { margin: 8px 0 12px; font-size: 14px; color: var(--vp-c-text-2); }
+
+.vp-doc ul.plugin-list {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vp-doc ul.plugin-list > li { margin: 0; }
+
+@media (min-width: 720px) {
+  .vp-doc ul.plugin-list { grid-template-columns: repeat(2, 1fr); }
+}
+
+.vp-doc a.plugin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  padding: 16px 18px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+  font-weight: 400;
+  text-decoration: none;
+  transition: border-color 0.2s;
+}
+
+.vp-doc a.plugin-card:hover { border-color: var(--vp-c-brand-1); }
+
+.plugin-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.plugin-card-title { font-size: 16px; font-weight: 600; color: var(--vp-c-brand-1); }
+.plugin-card-version { font-family: var(--vp-font-family-mono); font-size: 12px; color: var(--vp-c-text-2); }
+.plugin-card-summary { font-size: 14px; line-height: 1.5; color: var(--vp-c-text-2); }
+.plugin-card-needs { font-size: 13px; color: var(--vp-c-text-2); }
+
+.plugin-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.plugin-badge {
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--vp-c-text-2);
+}
+
+.plugin-badge[data-tone="category"] { color: var(--vp-c-brand-1); }
+.plugin-badge[data-tone="core"],
+.plugin-badge[data-tone="on"] { color: var(--mgm-badge-on); }
+.plugin-badge[data-tone="off"] { color: var(--mgm-badge-off); }
+.plugin-badge[data-tone="outbound"] { color: var(--mgm-badge-outbound); }
+
+.plugin-empty button {
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--vp-c-brand-1);
+  text-decoration: underline;
+}
+
+/* A plugin page's facts. */
+.plugin-facts {
+  margin: 20px 0 28px;
+  padding: 16px 18px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+}
+
+.vp-doc .plugin-facts-description { margin-top: 0; }
+.vp-doc .plugin-facts dl { margin: 0; }
+
+.plugin-facts dl > div {
+  display: grid;
+  gap: 2px 16px;
+  grid-template-columns: 1fr;
+  padding: 8px 0;
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+@media (min-width: 640px) {
+  .plugin-facts dl > div { grid-template-columns: 220px 1fr; }
+}
+
+.plugin-facts dt { font-size: 14px; font-weight: 600; color: var(--vp-c-text-2); }
+.vp-doc .plugin-facts dd { margin: 0; font-size: 14px; }
+.plugin-facts dd code { margin-right: 6px; white-space: nowrap; }
+.vp-doc .plugin-facts-source { margin-bottom: 0; font-size: 13px; color: var(--vp-c-text-2); }

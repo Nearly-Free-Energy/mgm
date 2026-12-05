@@ -1,0 +1,3 @@
+# install/first-run
+
+Placeholder.

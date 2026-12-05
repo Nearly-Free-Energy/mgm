@@ -19,6 +19,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The documentation site is its own package (docs/package.json), built
+    // and checked by the Docs workflow.
+    "docs/**",
   ]),
 ]);
 
