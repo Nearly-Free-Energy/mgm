@@ -89,10 +89,12 @@ const install: DefaultTheme.SidebarItem[] = [
     text: "Install",
     items: [
       { text: "Choose a path", link: "/install/" },
+      { text: "What an installation needs", link: "/install/requirements" },
       { text: "Vercel and Supabase Cloud", link: "/install/vercel" },
       { text: "Docker image and Supabase Cloud", link: "/install/docker" },
       { text: "First sign-in and first organization", link: "/install/first-run" },
       { text: "Upgrade", link: "/install/upgrade" },
+      { text: "Dry run of the local paths", link: "/install/dry-run" },
     ],
   },
   {
@@ -111,6 +113,9 @@ const operate: DefaultTheme.SidebarItem[] = [
       { text: "Running an installation", link: "/operate/" },
       { text: "Turn plugins on and off", link: "/operate/plugins" },
       { text: "Payments rollout", link: "/payments-rollout" },
+      { text: "Try payments with the Pesapal sandbox", link: "/operate/pesapal-sandbox" },
+      { text: "Getting your data out", link: "/operate/data-export" },
+      { text: "Troubleshooting", link: "/operate/troubleshooting" },
     ],
   },
   {
