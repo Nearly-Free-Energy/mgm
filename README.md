@@ -1,19 +1,57 @@
 # MGM — Microgrid Manager
 
-An operating system for microgrid operators. Organizations manage their communities, microgrids, tenants, and meters; read consumption from OpenEMS; bill tenants against tariffs; and collect payments — each as a plugin they can turn on or off.
+MGM is free software for running community microgrids. An organization keeps its communities, microgrids, tenants and meters in it, reads consumption from OpenEMS, bills tenants against tariffs and collects payments. Each of those is a plugin the organization turns on or off.
 
-**Stack:** Next.js (App Router) + [Cordis](https://github.com/cordiverse/cordis) plugin runtime + Supabase (Postgres, Auth, RLS) + OpenEMS (meter data via its B2B API) + Pesapal (payments)
+**Documentation: <https://nearly-free-energy.github.io/mgm/>**
 
-**Docs:** [operating model](docs/operating-model.md) · [Cordis runtime](docs/cordis-runtime.md) · [entity model](docs/entity-model.md) · [setup](docs/setup.md) · [releasing](docs/releasing.md) · [runbooks](docs/runbooks/)
+MGM is in development: releases so far are `v0.0.N` pre-releases, and the installation guides have not yet been followed end to end by someone outside the project ([#253](https://github.com/Nearly-Free-Energy/mgm/issues/253)). It was started and is maintained by Nearly Free Energy, and is developed in public in this repository.
 
-## Getting Started
+## What is in it
 
-See [docs/setup.md](docs/setup.md) for prerequisites and setup instructions.
+MGM's features are [Cordis](https://github.com/cordiverse/cordis) plugins. The [plugin catalogue](https://nearly-free-energy.github.io/mgm/plugins/) describes each one; it is generated from [`src/lib/plugins/bundled.ts`](src/lib/plugins/bundled.ts).
+
+| Plugin | What it is for | For a new organization |
+|---|---|---|
+| Organization directory | Organizations, roles, invitations and settings | Always on |
+| Community management | Communities, microgrids and tenants | On |
+| Metering | OpenEMS connections, meters, meter assignments and consumption reads | On |
+| Billing | Tariffs, billing periods, tenant bills, invoices and manual payments | On |
+| Payments | Online checkout, verification, receipts and reconciliation | On |
+| Pesapal | The Pesapal provider for Payments | On |
+| Tenant app | A tenant's own view of their unit and its use | Off until turned on |
+| Investigations | Investigations of a site's day, answered from stored readings with citations | Off until turned on |
+| Assistant | Lets a person's own assistant read the views marked for it. Turning it on is also the organization's consent to send an investigation's data to a model provider when a person confirms an assisted run | Off until turned on |
+
+People reach MGM from a browser, from the [`mgm` command line](packages/mgm-cli/README.md), or through an assistant connected with `mgm mcp`.
+
+**Stack:** Next.js (App Router) + Cordis plugin runtime + Supabase (Postgres, Auth, row level security) + OpenEMS (meter data through its B2B API) + Pesapal (payments).
+
+## Getting started
+
+To run MGM on your own machine, with a local Supabase:
 
 ```bash
 ./setup.sh      # bootstrap local Supabase + .env.local
 npm run dev     # start dev server at http://localhost:3000
 ```
+
+MGM signs people in by email link, and the setup script does not write the mail settings. Before `npm run dev`, copy the `MGM_SMTP_URL` and `MGM_MAIL_FROM` lines from [`.env.local.example`](.env.local.example) into `.env.local`; they point at the local mail catcher, where the sign-in link arrives. The [quick start](https://nearly-free-energy.github.io/mgm/start/quickstart) walks through both local paths, and [docs/setup.md](docs/setup.md) has the prerequisites and the configuration reference.
+
+## Documentation
+
+The site is built from the Markdown in [`docs/`](docs/), so every page can also be read here.
+
+- **Install and operate:** [setup and configuration](docs/setup.md) · [releasing and deploying](docs/releasing.md) · [runbooks](docs/runbooks/) · [payments rollout](docs/payments-rollout.md)
+- **Understand:** [operating model](docs/operating-model.md) · [entity model](docs/entity-model.md) · [decision records](docs/adr/)
+- **Extend:** [Cordis runtime](docs/cordis-runtime.md) · [GUI contract](docs/adr/ADR-006-gui-contract-v0.md) · [API description](docs/api/openapi.json)
+
+To build the site locally: `cd docs && npm ci && npm run build` (`npm run dev` for a live preview).
+
+## Taking part
+
+- [Contributing](CONTRIBUTING.md): setup, the checks to run, and signed, signed-off commits.
+- [Security policy](SECURITY.md): report a vulnerability privately, never in a public issue.
+- [Discussions](https://github.com/Nearly-Free-Energy/mgm/discussions) for questions and ideas, and [issues](https://github.com/Nearly-Free-Energy/mgm/issues) for bugs and gaps in the documentation.
 
 ## Related
 

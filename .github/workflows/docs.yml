@@ -1,0 +1,109 @@
+name: Docs
+
+# The documentation site (docs/, VitePress; issue #253).
+#
+#   - `Build docs` builds the site from the Markdown in docs/ and the app's
+#     plugin catalog (src/lib/plugins/bundled.ts, which the Plugins page is
+#     generated from). The build is also the link check: VitePress fails on a
+#     link to a page that does not exist, docs/.vitepress/config.ts fails on a
+#     relative link to a repository path that does not exist, and the plugin
+#     data loader fails when a bundled plugin has no page. It runs on a pull
+#     request that touches any of those, with a read-only token and no secret,
+#     under `pull_request` (never `pull_request_target`), so a fork's pull
+#     request builds safely.
+#   - `Deploy docs` publishes that build to GitHub Pages. It runs only for a
+#     published release and for a manual run from `main`, never for a pull
+#     request. A release event runs the workflow file of the tagged commit and
+#     builds the docs at that tag, so during 0.x the site shows the latest
+#     release's documentation; a manual run from `main` publishes `main`'s,
+#     for a correction that should not wait for a release. There is no
+#     version switcher yet: earlier documentation is in the repository at each
+#     release's tag.
+#
+# `Docs` is not one of the checks the merge checklist names (`Test`, `CodeQL`
+# and `Build`; CLAUDE.md, "Required Merge Controls"), because it does not run
+# on every pull request. When it does run, it must be green before merging. If
+# it is added to that checklist, give it no path filter, or a pull request
+# that does not touch the docs would wait on a check that never reports.
+#
+# The site is served under /mgm/ (docs/.vitepress/config.ts, `base`). If a
+# custom domain is configured for Pages, set DOCS_BASE to `/` in the build
+# step, or every asset link breaks.
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'src/lib/plugins/bundled.ts'
+      - '.github/workflows/docs.yml'
+
+permissions:
+  contents: read
+
+# One deployment at a time, and never cancel one that has started: a
+# half-finished Pages deployment can leave the site on the previous version
+# with no clear error.
+concurrency:
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      # Full history: each page's "last updated" date is read from git.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install the site's dependencies
+        working-directory: docs
+        run: npm ci
+
+      - name: Build the site
+        working-directory: docs
+        run: npm run build
+
+      - name: Check the built site
+        working-directory: docs
+        run: node .vitepress/check-site.mjs
+
+      - name: Upload the site for GitHub Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/.vitepress/dist
+
+  deploy:
+    name: Deploy docs
+    # A manual run deploys only from main, so a branch cannot publish itself.
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

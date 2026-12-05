@@ -63,6 +63,15 @@ function sourceLinks(md: import("markdown-it").default): void {
   });
 }
 
+/** A heading's id as GitHub derives it: lowercase, punctuation dropped, spaces to hyphens. */
+function githubSlug(heading: string): string {
+  return heading
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "")
+    .replace(/ /g, "-");
+}
+
 const start: DefaultTheme.SidebarItem[] = [
   {
     text: "Get started",
@@ -218,6 +227,11 @@ export default defineConfig({
   head: [["link", { rel: "icon", href: `${base}icon.svg`, type: "image/svg+xml" }]],
   markdown: {
     config: sourceLinks,
+    // The same ids GitHub gives headings, so a #fragment written for the file
+    // on GitHub also works on the site ("The command line's archive" is
+    // #the-command-lines-archive in both). check-site.mjs checks every
+    // fragment against the built pages.
+    anchor: { slugify: githubSlug },
   },
   vite: {
     // An inline PostCSS configuration stops Vite searching upwards from
