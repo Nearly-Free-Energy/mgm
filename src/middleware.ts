@@ -161,8 +161,8 @@ async function bearerRequest(
 /**
  * Release 4 public payment surfaces (no MGM session). The line-item id /
  * short slug is the bearer token and verification is always server-side.
- * Deliberately narrow: only the customer redirect (`/pay`, `/p/<slug>`)
- * and the IPN webhook are public. Sibling mutation routes
+ * Deliberately narrow: only the customer payment link (`/pay`, its page and
+ * the Pay it posts, and `/p/<slug>`) and the IPN webhook are public. Sibling mutation routes
  * (`/payment-status`, attempts refresh/reconcile) stay
  * session-gated — guards against a broad `/api/billing-line-items/` prefix
  * silently exposing them.

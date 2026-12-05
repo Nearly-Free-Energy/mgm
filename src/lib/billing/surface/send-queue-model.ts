@@ -8,8 +8,8 @@
  *
  * A bill's payment link is stable (PaymentsCapability.stablePaymentLink,
  * src/lib/payments/capability.ts): it is the same URL for the bill's whole
- * life, and opening it starts or reuses a checkout for the bill's current
- * revision. Handing it out writes nothing and contacts no provider, so the
+ * life, and opening it shows the bill with a Pay button that starts or
+ * reuses a checkout for the bill's current revision. Handing it out writes nothing and contacts no provider, so the
  * queue shows every link there is, ready to copy, where the legacy row menu
  * made a person ask for each one (Generate, Regenerate, and Retry after a
  * failure). It is a bearer link: whoever holds it can start a checkout for

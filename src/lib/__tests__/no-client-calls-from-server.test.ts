@@ -277,7 +277,7 @@ describe("server code and \"use client\" modules", () => {
   it("follows server code into the formatters' string helpers", () => {
     // Server modules such as src/lib/gui/fmt.ts use them; if this fails, the
     // walk lost them, not the app. Revisit if no server code formats money.
-    expect(serverCalls(roots).reached).toContain("src/components/format/currency.tsx#formatCurrency");
+    expect(serverCalls(roots).reached).toContain("src/components/format/currency-text.ts#formatCurrency");
   });
 
   it("flags a server component that renders <Kwh> (#194)", () => {

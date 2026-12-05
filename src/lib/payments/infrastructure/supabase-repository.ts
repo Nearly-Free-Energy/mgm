@@ -22,6 +22,7 @@ import type {
   RepositoryError,
 } from "../repository";
 import { ATTEMPT_NOT_OPEN } from "../repository";
+import { billCurrency, billPeriodLabel } from "../bill-label";
 
 /**
  * How many worker passes check a notification before it is dead-lettered.
@@ -190,7 +191,7 @@ export function createSupabasePaymentsRepository(
         orgId: community.org_id,
         communityId: microgrid.community_id,
         totalAmount: Number(item.total_amount),
-        currency: microgrid.currency || "UGX",
+        currency: billCurrency(microgrid.currency),
         updatedAt: item.updated_at ?? null,
         paymentStatus: item.payment_status,
         periodStatus: period.status,
@@ -198,7 +199,7 @@ export function createSupabasePaymentsRepository(
         contactPhone: tenant.primary_phone,
         contactFirstName: parts[0] ?? "",
         contactLastName: parts.slice(1).join(" "),
-        periodLabel: `${period.start_date} – ${period.end_date}`,
+        periodLabel: billPeriodLabel(period.start_date, period.end_date),
       };
     },
 
