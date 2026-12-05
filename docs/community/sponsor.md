@@ -1,14 +1,26 @@
 # Sponsor MGM
 
-This page is for people and organizations who want to support MGM with money. The short answer is that sponsorship is not open yet.
+This page is for people and organizations who want to support MGM with money, and for those who would rather help another way. Sponsorship is open.
 
-## Where this stands
+## How to sponsor
 
-[Issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) records the plan: verify the funding recipient, then add a GitHub Sponsor button to the [repository](https://github.com/Nearly-Free-Energy/mgm) and welcome additional sponsors. That work is on hold until the recipient is verified, and the issue gives no date.
+MGM is sponsored through GitHub Sponsors, on the profile of the organization that maintains it:
 
-Until the button exists, there is no way to sponsor MGM through this project, and this page makes no statement about what sponsorship will fund.
+**[github.com/sponsors/Nearly-Free-Energy](https://github.com/sponsors/Nearly-Free-Energy)**
 
-## What helps now
+The **Sponsor** button at the top of the [repository](https://github.com/Nearly-Free-Energy/mgm) leads to the same profile. The button is set by [`.github/FUNDING.yml`](https://github.com/Nearly-Free-Energy/mgm/blob/main/.github/FUNDING.yml).
+
+## Who receives it
+
+Sponsorship goes to Nearly Free Energy, the organization that started MGM and maintains it. [How the project is run](/community/governance#mgm-and-nearly-free-energy) says how the project and that organization relate.
+
+## Additional sponsors are welcome
+
+Nearly Free Energy has funded MGM's maintenance so far. Additional sponsors are welcome, whether a person or an organization, and whether or not they run MGM themselves.
+
+Sponsoring is a way to support the project. It is not a purchase: this project makes no promise of a feature, a release date, a response time or help with an installation in return. [Get help](/community/support) describes the support there is, and it is the same for everyone.
+
+## Other ways to help
 
 | How | Where |
 |---|---|

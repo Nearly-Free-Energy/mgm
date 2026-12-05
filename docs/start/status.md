@@ -5,7 +5,8 @@ This page says what you can rely on in MGM today and what you cannot. It is for 
 ## The short version
 
 - MGM is **pre-0.1**. Releases are `v0.0.N` pre-releases, listed on the [releases page](https://github.com/Nearly-Free-Energy/mgm/releases). `v0.0.11` was the latest when this page was written, on 5 December 2026.
-- Before 0.1.0, only the `main` branch receives fixes, and each fix ships in the next `v0.0.N` pre-release. Earlier pre-releases receive no fixes.
+- Before 0.1.0, only the `main` branch receives fixes, and each fix ships in the next `v0.0.N` pre-release. Earlier pre-releases receive no fixes. From 0.1.0, the latest minor release is the supported one.
+- Compatibility commitments **start at 1.0 and are not yet written** ([Compatibility](#compatibility)).
 - The installation guides on this site have **not yet been followed end to end by someone outside the project**. That dry run is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253).
 - The contract plugins use to contribute to the interface, and the API described from it, are **experimental**.
 
@@ -25,6 +26,33 @@ This page says what you can rely on in MGM today and what you cannot. It is for 
 | Security fixes | On `main` until 0.1.0, released in the next `v0.0.N` pre-release. No backports to earlier pre-releases. | [Supported versions](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md#supported-versions) |
 | Advance notice of security fixes | None during 0.x. Every operator upgrades from the published release. | [Security policy](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md) |
 | Automatic deployment | None. Publishing a release deploys nothing, and neither does a merge to `main`. | [Releasing](/releasing) |
+
+## Versions of this documentation
+
+During the 0.x series this site has one version and no version switcher.
+
+| Question | Answer |
+|---|---|
+| Which version does the site show? | The latest release's documentation. Publishing a release publishes the site, built from the docs at that release's tag. |
+| Can it be newer than the latest release? | Yes, between releases, when a maintainer publishes `main`'s documentation by hand for a correction that should not wait. The site carries no version label, so it does not say which of the two it is showing. |
+| Where is the documentation of an earlier release? | In the repository, at that release's tag: the Markdown files under `docs/`. Tags are listed on the [releases page](https://github.com/Nearly-Free-Energy/mgm/releases). |
+| Is there a version switcher? | No. It is deferred. |
+
+The [`Docs` workflow](https://github.com/Nearly-Free-Energy/mgm/blob/main/.github/workflows/docs.yml) does the publishing, and [Releasing](/releasing) has the release step that checks it. Publication from a release tag has not yet been proven by a release: the site's first publication was a manual run from `main`, and [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) keeps that item open until a release has done it.
+
+Because only the latest pre-release and `main` are supported before 0.1.0, and the latest minor release from 0.1.0, the documentation the site shows is the documentation of the supported version. [Get help](/community/support#which-versions-are-supported) has the support window.
+
+## Compatibility
+
+Compatibility commitments start at 1.0 and are not yet written. During 0.x, MGM promises no compatibility from one release to the next; the tables on this page say which parts are expected to change.
+
+What is agreed so far is what 1.0 requires, and one rule for 0.x. The closed launch roadmap, [issue #30](https://github.com/Nearly-Free-Energy/mgm/issues/30), records both under the decisions it marks "agreed":
+
+> The 1.0 milestone requires established compatibility commitments for core operator workflows, installation, upgrades, and documented extension interfaces, rather than completion of every planned feature.
+
+> During 0.x, document interface changes; a stable extension contract is part of 1.0.
+
+The same issue records that breaking changes and migration guidance are documented even during 0.x. That issue and the milestone trackers that followed it ([#252](https://github.com/Nearly-Free-Energy/mgm/issues/252), [#253](https://github.com/Nearly-Free-Energy/mgm/issues/253), [#254](https://github.com/Nearly-Free-Energy/mgm/issues/254)) set no date for 1.0 and do not list the commitments themselves.
 
 ## Installing and running
 
