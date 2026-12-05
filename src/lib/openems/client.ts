@@ -1,6 +1,5 @@
 import type { DeviceConfig, DeviceDataAdapter, DeviceReading } from "@/lib/adapters/types";
 import { OpenEmsError } from "./errors";
-import { dayKeyInZone } from "@/lib/timezone/day-key";
 import { validateBackendUrl } from "./backend-url";
 import type { OpenEmsAuth } from "./auth";
 import type {
@@ -239,6 +238,41 @@ export class OpenEmsClient implements DeviceDataAdapter {
   }
 
   /**
+   * Send a JSON-RPC request to one edge, through the backend's `edgeRpc`.
+   *
+   * The edge's own answer travels inside the backend's, so its error can come
+   * back there, in place of the result, inside a successful outer reply. That
+   * is an RPC error, as one in the outer reply is, and every edge method
+   * reports it the same way: OPENEMS_RPC_ERROR, with the edge's message.
+   */
+  private async edgeRpc<T>(
+    edgeId: string,
+    method: string,
+    params: Record<string, unknown>,
+    options: RpcOptions = {}
+  ): Promise<T> {
+    const { payload } = await this.rpc<{
+      payload: JsonRpcResponse<T> | JsonRpcErrorResponse;
+    }>(
+      "edgeRpc",
+      {
+        edgeId,
+        payload: { jsonrpc: "2.0", id: crypto.randomUUID(), method, params },
+      },
+      options
+    );
+    if (payload !== null && typeof payload === "object" && "error" in payload) {
+      throw new OpenEmsError(
+        `OpenEMS RPC error: ${payload.error?.message}`,
+        "OPENEMS_RPC_ERROR",
+        502,
+        payload.error
+      );
+    }
+    return payload.result;
+  }
+
+  /**
    * Get online/offline status for a list of edges. `options` as for
    * queryHistoricSamples: a timeout of this request's own, or a signal to
    * give up on; neither set waits as long as the platform allows.
@@ -260,19 +294,7 @@ export class OpenEmsClient implements DeviceDataAdapter {
    * Get the full configuration of an edge (components + factories).
    */
   async getEdgeConfig(edgeId: string): Promise<EdgeConfig> {
-    const result = await this.rpc<{
-      payload: JsonRpcResponse<EdgeConfig>;
-    }>("edgeRpc", {
-      edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "getEdgeConfig",
-        params: {},
-      },
-    });
-
-    return result.payload.result;
+    return this.edgeRpc<EdgeConfig>(edgeId, "getEdgeConfig", {});
   }
 
   /**
@@ -286,24 +308,12 @@ export class OpenEmsClient implements DeviceDataAdapter {
     toDate: string,
     timezone: string = "UTC"
   ): Promise<Record<string, number | null>> {
-    const result = await this.rpc<{
-      payload: JsonRpcResponse<{ data: Record<string, number | null> }>;
-    }>("edgeRpc", {
+    const result = await this.edgeRpc<{ data: Record<string, number | null> }>(
       edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "queryHistoricTimeseriesEnergy",
-        params: {
-          fromDate,
-          toDate,
-          channels,
-          timezone,
-        },
-      },
-    });
-
-    return result.payload.result.data;
+      "queryHistoricTimeseriesEnergy",
+      { fromDate, toDate, channels, timezone }
+    );
+    return result.data;
   }
 
   /**
@@ -415,74 +425,6 @@ export class OpenEmsClient implements DeviceDataAdapter {
   }
 
   /**
-   * Query per-day energy totals for a single edge across a date range.
-   *
-   * Uses the OpenEMS `queryHistoricTimeseriesEnergyPerPeriod` method, which
-   * returns per-day energy consumption (Wh) for each channel.
-   *
-   * Returns a map of { date (YYYY-MM-DD) → totalKwh } summed across all channels.
-   * Days with no data for any channel are omitted from the result.
-   *
-   * The day-KEYS are bucketed in `timezone` (#359), not just the query
-   * window: OpenEMS returns period-start timestamps at local midnight in
-   * the requested zone, and `toISOString().slice(0, 10)` would name the
-   * UTC day — 21:00 the previous day for a Kampala midnight — so a
-   * tz-aware query with UTC binning still lands values in the wrong cell.
-   */
-  async queryDailyEnergy(
-    edgeId: string,
-    channels: string[],
-    fromDate: string,
-    toDate: string,
-    timezone: string = "UTC"
-  ): Promise<Record<string, number>> {
-    const byChannel = await this.queryDailyEnergyByChannel(
-      edgeId, channels, fromDate, toDate, timezone
-    );
-    const byDate: Record<string, number> = {};
-    for (const days of Object.values(byChannel)) {
-      for (const [date, kwh] of Object.entries(days)) {
-        byDate[date] = (byDate[date] ?? 0) + kwh;
-      }
-    }
-    return byDate;
-  }
-
-  /**
-   * Per-channel daily coverage; absent dates are unavailable, never zero.
-   * Each date holds the backend's daily bucket, which on NFE's backend is the
-   * UTC day stamped at local midnight (see queryEnergyPerPeriod), so in
-   * Kampala a date runs 03:00 to 03:00. If daily buckets ever follow the
-   * requested zone, this note goes.
-   */
-  async queryDailyEnergyByChannel(
-    edgeId: string,
-    channels: string[],
-    fromDate: string,
-    toDate: string,
-    timezone: string = "UTC"
-  ): Promise<Record<string, Record<string, number>>> {
-    const { timestamps, data } = await this.queryEnergyPerPeriod(
-      edgeId, channels, fromDate, toDate, timezone, "Days"
-    );
-    const byChannel: Record<string, Record<string, number>> = {};
-
-    for (let i = 0; i < timestamps.length; i++) {
-      const dateStr = dayKeyInZone(new Date(timestamps[i]), timezone);
-      for (const [channel, channelValues] of Object.entries(data)) {
-        const wh = channelValues[i];
-        if (wh !== null && wh !== undefined) {
-          const days = byChannel[channel] ?? {};
-          days[dateStr] = (days[dateStr] ?? 0) + wh / 1000;
-          byChannel[channel] = days;
-        }
-      }
-    }
-
-    return byChannel;
-  }
-
-  /**
    * Energy per period (Wh) for each channel, as OpenEMS's
    * queryHistoricTimeseriesEnergyPerPeriod returns it: one bucket per `unit`
    * over whole local days `fromDate`..`toDate` (inclusive) in `timezone`, null
@@ -494,6 +436,11 @@ export class OpenEmsClient implements DeviceDataAdapter {
    * hour, and a daily bucket is stamped at local midnight but holds the UTC
    * day. The tenant usage reads hours and handles this in
    * `getDeviceEnergySeries` (`src/lib/metering/openems-provider.ts`).
+   *
+   * Stamps come back as the backend sent them, epoch or ISO: no method of
+   * this client reads one. Their readers use `toEpochMs` in that file, which
+   * refuses an ISO string with no `Z` or offset rather than read it in the
+   * server's zone; a method added here that reads stamps uses it too.
    */
   async queryEnergyPerPeriod(
     edgeId: string,
@@ -504,41 +451,15 @@ export class OpenEmsClient implements DeviceDataAdapter {
     unit: "Hours" | "Days",
     options: RpcOptions = {}
   ): Promise<{ timestamps: Array<number | string>; data: Record<string, (number | null)[]> }> {
-    const result = await this.rpc<{
-      payload:
-        | JsonRpcResponse<{
-            timestamps: Array<number | string>;
-            data: Record<string, (number | null)[]>;
-          }>
-        | JsonRpcErrorResponse;
-    }>("edgeRpc", {
+    return this.edgeRpc<{
+      timestamps: Array<number | string>;
+      data: Record<string, (number | null)[]>;
+    }>(
       edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "queryHistoricTimeseriesEnergyPerPeriod",
-        params: {
-          fromDate,
-          toDate,
-          channels,
-          timezone,
-          resolution: { value: 1, unit },
-        },
-      },
-    }, options);
-    // The edge's own answer travels inside the backend's, so its error can
-    // come back there, in place of the result, inside a successful outer
-    // reply: it is an RPC error, as one in the outer reply is.
-    const { payload } = result;
-    if ("error" in payload) {
-      throw new OpenEmsError(
-        `OpenEMS RPC error: ${payload.error?.message}`,
-        "OPENEMS_RPC_ERROR",
-        502,
-        payload.error
-      );
-    }
-    return payload.result;
+      "queryHistoricTimeseriesEnergyPerPeriod",
+      { fromDate, toDate, channels, timezone, resolution: { value: 1, unit } },
+      options
+    );
   }
 
   /** Fifteen-minute channel samples used only to prove billing coverage. */
@@ -561,7 +482,8 @@ export class OpenEmsClient implements DeviceDataAdapter {
   /**
    * Channel samples at a fixed resolution in minutes, as OpenEMS aggregates
    * them (the mean of each bin; `null` where the edge sent nothing). The
-   * dates are whole local days in `timezone`, `toDate` inclusive.
+   * dates are whole local days in `timezone`, `toDate` inclusive. Stamps
+   * come back raw, as for queryEnergyPerPeriod.
    */
   async queryHistoricSamples(
     edgeId: string,
@@ -577,26 +499,20 @@ export class OpenEmsClient implements DeviceDataAdapter {
      */
     options: RpcOptions = {}
   ): Promise<{ timestamps: Array<number | string>; data: Record<string, (number | null)[]> }> {
-    const result = await this.rpc<{
-      payload: JsonRpcResponse<{
-        timestamps: Array<number | string>;
-        data: Record<string, (number | null)[]>;
-      }>;
-    }>("edgeRpc", {
+    return this.edgeRpc<{
+      timestamps: Array<number | string>;
+      data: Record<string, (number | null)[]>;
+    }>(
       edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "queryHistoricTimeseriesData",
-        params: {
-          fromDate,
-          toDate,
-          channels,
-          timezone,
-          resolution: { value: resolutionMinutes, unit: "Minutes" },
-        },
+      "queryHistoricTimeseriesData",
+      {
+        fromDate,
+        toDate,
+        channels,
+        timezone,
+        resolution: { value: resolutionMinutes, unit: "Minutes" },
       },
-    }, options);
-    return result.payload.result;
+      options
+    );
   }
 }
