@@ -22,6 +22,15 @@ MGM is before 0.1: releases are `v0.0.N` pre-releases. The installation guides h
 <DocCard title="Upgrade" href="/install/upgrade">The order of the steps for moving a running installation to a new release, with links to the documents that hold the detail.</DocCard>
 <DocCard title="Turn plugins on and off" href="/operate/plugins">Which plugins are on for a new organization, how to change them in Settings, and what happens to data while one is off.</DocCard>
 <DocCard title="Payments rollout" href="/payments-rollout">The migrations, settings and sandbox checks to complete before an organization takes live online payments.</DocCard>
+<DocCard title="Try payments with the Pesapal sandbox" href="/operate/pesapal-sandbox">Connect a sandbox account, make a test checkout, and the checklist before live payments.</DocCard>
+<DocCard title="Getting your data out" href="/operate/data-export">The billing CSV, invoice PDFs and the database export, and what is not built yet.</DocCard>
+</CardGrid>
+
+## When something goes wrong
+
+<CardGrid :columns="2">
+<DocCard title="Troubleshooting" href="/operate/troubleshooting">Symptoms, likely causes and what to do, for setup, sign-in, refused requests and payments.</DocCard>
+<DocCard title="What an installation needs" href="/install/requirements">The services and settings an installation depends on, to check against when one is missing.</DocCard>
 </CardGrid>
 
 ## Routine work

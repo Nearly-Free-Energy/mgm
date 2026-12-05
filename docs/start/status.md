@@ -6,7 +6,7 @@ This page says what you can rely on in MGM today and what you cannot. It is for 
 
 - MGM is **pre-0.1**. Releases are `v0.0.N` pre-releases, listed on the [releases page](https://github.com/Nearly-Free-Energy/mgm/releases). `v0.0.11` was the latest when this page was written, on 5 December 2026.
 - Before 0.1.0, only the `main` branch receives fixes, and each fix ships in the next `v0.0.N` pre-release. Earlier pre-releases receive no fixes.
-- The installation guides on this site have **not yet been followed end to end by someone outside the project**. That dry run is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253).
+- The installation guides on this site have **not yet been followed end to end by someone outside the project**. That walkthrough is tracked in [issue #254](https://github.com/Nearly-Free-Energy/mgm/issues/254). The project ran the two local paths itself on 5 December 2026 ([Dry run of the local paths](/install/dry-run)).
 - The contract plugins use to contribute to the interface, and the API described from it, are **experimental**.
 
 ## What the words mean
@@ -33,13 +33,13 @@ This page says what you can rely on in MGM today and what you cannot. It is for 
 | Vercel with Supabase Cloud | Supported, documented in outline | Each release carries a prebuilt deployment asset for Vercel, with a SHA-256 file and a build-provenance attestation. Deploying it is documented in outline only, and the guide has not yet been dry-run by an outside operator. | [Releasing](/releasing#deploying-an-asset), [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) |
 | Docker image with Supabase Cloud | Not yet released | The repository has a `Dockerfile`, but releases publish no container image. The `Dockerfile` still builds on Node.js 20, while the app requires Node.js 24; moving it is recorded as follow-up work. This path remains a launch target. | [Releasing](/releasing), [Operating model](/operating-model#merge-controls), [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) |
 | Self-hosted Supabase | Experimental | The documentation milestone says self-hosted Supabase remains experimental. The repository has no guide for it and nothing in the repository tests it ([Choose a path](/install/)). | [Issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) |
-| Local development (`./setup.sh`) | Supported | Local Supabase through its CLI. The project's own `Test` check starts a local Supabase with the same CLI. | [Setup](/setup#dev-path-developer) |
-| Local Docker stack (`./setup.sh --docker`) | Supported, for trying MGM | No hot reload, no Supabase Studio, and no sign-in for the command line or the assistant bridge. Not an installation path for production. | [Setup](/setup) |
+| Local development (`./setup.sh`) | Supported | Local Supabase through its CLI. The project's own `Test` check starts a local Supabase with the same CLI. Run from a fresh clone by the project on 5 December 2026, under its own project id and ports; sign-in reached the home page. | [Setup](/setup#dev-path-developer), [dry run](/install/dry-run) |
+| Local Docker stack (`./setup.sh --docker`) | Supported, for trying MGM, with known gaps | No hot reload, no Supabase Studio, and no sign-in for the command line or the assistant bridge. Not an installation path for production. In the project's run on 5 December 2026 the image build ran out of memory as written and passed with a larger Node.js heap; sign-in then reached the home page. The stack has no Supabase Vault, Storage or scheduled jobs, so stored credentials, invoice logos and the scheduled payment check are not available on it. | [Setup](/setup), [dry run](/install/dry-run) |
 | Node.js | Version 24 | `package.json` requires `>=24 <25`. | [`.nvmrc`](https://github.com/Nearly-Free-Energy/mgm/blob/main/.nvmrc) |
 | Backup and restore | Documented | The runbook needs no paid Supabase feature. Rehearse it in an isolated target before you need it. | [Backup and restore](/runbooks/backup-and-restore) |
 
 ::: warning Installation guides are not yet tested from outside
-The guides under [Install](/install/) are written from the repository's own procedures. Until the dry run recorded in issue #253 is done, expect gaps, and please report the ones you find.
+The guides under [Install](/install/) are written from the repository's own procedures. Until the walkthrough by an outside operator (issue #254) is done, expect gaps, and please report the ones you find.
 :::
 
 ## Plugins
