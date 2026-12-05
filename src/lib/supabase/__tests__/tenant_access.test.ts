@@ -173,7 +173,7 @@ const desc = skip ? describe.skip : describe;
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-type PgError = { code?: string; message?: string } | null;
+type PgError = { code?: string; message?: string; details?: string } | null;
 
 function expectCode(error: PgError, code: string): void {
   expect(error, `expected SQLSTATE ${code}`).not.toBeNull();
@@ -1611,7 +1611,20 @@ desc("fn_tenant_access_grant, _list and _revoke", () => {
       _access_id: tenantOnlyAccess,
     });
     expectCode(error, "P0002");
+    // The revoke route matches this DETAIL, not the message (#227).
+    expect(error?.details).toBe("access_not_found");
     expect(await accessIdOf(F.tenantA, EMAIL.tenantOnly)).toBe(tenantOnlyAccess);
+  });
+
+  it("a revoke names an unknown tenant in DETAIL (#227)", async () => {
+    // Only a super admin gets past the access check for a tenant that does
+    // not exist; anyone else is refused with 42501 first.
+    const { error } = await superAdmin.client.rpc("fn_tenant_access_revoke", {
+      _tenant_id: F.unknown,
+      _access_id: F.unknown,
+    });
+    expectCode(error, "P0002");
+    expect(error?.details).toBe("tenant_not_found");
   });
 
   it("revoking a person's last role row ends their sessions", async () => {
