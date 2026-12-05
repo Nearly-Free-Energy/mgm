@@ -126,6 +126,12 @@ export interface BillingRepository {
   getUserRoles(): Promise<UserRoleRecord[]>;
   /** Rejects when plugin state cannot be read; the capability answers 503. */
   isPluginEnabled(organizationId: string): Promise<boolean>;
+  /**
+   * The three organization lookups return null only for a row that is not
+   * there (the capability refuses it as outside the organization) and throw
+   * when a read fails (the capability answers 503), so a database that did
+   * not answer is not taken for a refusal of the person.
+   */
   getMicrogridOrganization(
     microgridId: string
   ): Promise<{ microgridId: string; communityId: string; orgId: string } | null>;

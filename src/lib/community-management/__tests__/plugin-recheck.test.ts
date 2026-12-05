@@ -143,3 +143,119 @@ describe("CommunityManagementCapability plugin re-check before each write", () =
     expect(repo.isPluginEnabled).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * A failed organization lookup is a 503 a retry may clear, never the
+ * person's 403 or 404 (#366): the repository throws only when a read fails
+ * and returns null for a row that is not there, and findTenant reports a
+ * failed read as its error.
+ */
+const TIMEOUT = "Could not read the microgrid: canceling statement due to statement timeout (57014)";
+const throws = async (): Promise<never> => {
+  throw new Error(TIMEOUT);
+};
+const tenantReadFails: Partial<CommunityManagementRepository> = {
+  findTenant: async () => ({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } }),
+};
+
+const LOOKUP_FAILURES: {
+  name: string;
+  failing: Partial<CommunityManagementRepository>;
+  code: string;
+  run: (capability: CommunityManagementCapability) => Promise<unknown>;
+}[] = [
+  {
+    name: "updateCommunity, its community",
+    failing: { getCommunityOrganizationId: throws },
+    code: "community_lookup_unavailable",
+    run: (c) => c.updateCommunity(COMMUNITY_ID, { name: "Community B" }),
+  },
+  {
+    name: "createMicrogrid, its community",
+    failing: { getCommunityOrganizationId: throws },
+    code: "community_lookup_unavailable",
+    run: (c) => c.createMicrogrid({ community_id: COMMUNITY_ID, name: "North", currency: "UGX" }),
+  },
+  {
+    name: "updateMicrogrid, its microgrid",
+    failing: { getMicrogridOrganization: throws },
+    code: "microgrid_lookup_unavailable",
+    run: (c) => c.updateMicrogrid(MG_ID, { name: "North II" }),
+  },
+  {
+    name: "createTenant, its microgrid",
+    failing: { getMicrogridOrganization: throws },
+    code: "microgrid_lookup_unavailable",
+    run: (c) => c.createTenant({ microgrid_id: MG_ID, display_name: "Tenant 1", primary_phone: "+256700000000" }),
+  },
+  {
+    name: "updateTenant, its tenant",
+    failing: tenantReadFails,
+    code: "tenant_lookup_unavailable",
+    run: (c) => c.updateTenant(HH_ID, { display_name: "Tenant 2" }),
+  },
+  {
+    name: "updateTenant, its microgrid",
+    failing: { getMicrogridOrganization: throws },
+    code: "microgrid_lookup_unavailable",
+    run: (c) => c.updateTenant(HH_ID, { display_name: "Tenant 2" }),
+  },
+  {
+    name: "deleteTenant, its tenant",
+    failing: tenantReadFails,
+    code: "tenant_lookup_unavailable",
+    run: (c) => c.deleteTenant(HH_ID),
+  },
+  {
+    name: "deleteTenant, its microgrid",
+    failing: { getMicrogridOrganization: throws },
+    code: "microgrid_lookup_unavailable",
+    run: (c) => c.deleteTenant(HH_ID),
+  },
+  {
+    name: "resolveHierarchy, a community",
+    failing: { getCommunityOrganizationId: throws },
+    code: "community_lookup_unavailable",
+    run: (c) => c.resolveHierarchy({ kind: "community", communityId: COMMUNITY_ID }),
+  },
+  {
+    name: "resolveHierarchy, a microgrid",
+    failing: { getMicrogridOrganization: throws },
+    code: "microgrid_lookup_unavailable",
+    run: (c) => c.resolveHierarchy({ kind: "microgrid", microgridId: MG_ID }),
+  },
+  {
+    name: "resolveHierarchy, a tenant",
+    failing: tenantReadFails,
+    code: "tenant_lookup_unavailable",
+    run: (c) => c.resolveHierarchy({ kind: "tenant", microgridId: MG_ID, tenantId: HH_ID }),
+  },
+];
+
+describe("CommunityManagementCapability when an organization lookup fails (#366)", () => {
+  it.each(LOOKUP_FAILURES)("$name: answers 503, not 403 or 404, and goes no further", async ({ failing, code, run }) => {
+    const repo = Object.fromEntries(
+      Object.entries({ ...stubRepo(async () => true), ...failing }).map(([name, fn]) => [name, vi.fn(fn)])
+    ) as unknown as CommunityManagementRepository & Record<string, ReturnType<typeof vi.fn>>;
+    const capability = new CommunityManagementCapability(repo, scope, () => true);
+    const result = await run(capability);
+    expect(result).toMatchObject({ ok: false, status: 503, code });
+    const calledAfter = Object.entries(repo)
+      .filter(([name, spy]) => !READ_BEFORE_RECHECK.has(name) && spy.mock.calls.length > 0)
+      .map(([name]) => name);
+    expect(calledAfter).toEqual([]);
+    expect(repo.isPluginEnabled).not.toHaveBeenCalled();
+  });
+
+  it("still answers 403 for a microgrid the lookup does not find", async () => {
+    const capability = new CommunityManagementCapability(
+      { ...stubRepo(async () => true), getMicrogridOrganization: async () => null },
+      scope,
+      () => true
+    );
+    expect(await capability.updateMicrogrid(MG_ID, { name: "North II" })).toMatchObject({
+      ok: false,
+      status: 403,
+    });
+  });
+});

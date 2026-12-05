@@ -41,8 +41,8 @@ Two databases, given as connection strings for their `postgres` role:
                          (`npx supabase db reset --workdir <dir>`) before the
                          next run.
 
-The programs, on PATH: psql, pg_dump and pg_dumpall of at least the servers'
-major version, age, age-keygen, jq, tar, gzip and sha256sum.
+The programs, on PATH: psql, pg_dump and pg_dumpall of the servers' major
+version, neither older nor newer (the export refuses any other, #296), age, age-keygen, jq, tar, gzip and sha256sum.
 
 Without both variables the tests are skipped, unless MGM_TEST_REQUIRE_DATABASE=1
 is set, as in the Test workflow: then a missing variable, program or database

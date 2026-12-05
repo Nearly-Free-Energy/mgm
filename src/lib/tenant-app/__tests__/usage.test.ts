@@ -74,19 +74,27 @@ function link(
 }
 
 /** Answers the links that cover any day of [from, to), as the database's half-open read does. */
-function repositoryOf(links: TenantMeter[] | (() => TenantMeter[]) | Error) {
+function repositoryOf(
+  links: TenantMeter[] | (() => TenantMeter[]) | Error,
+  bill: { kwh: number; timezone: string } | null | Error = null
+) {
   const listMeterAssignments = vi.fn(async (_tenantId: string, from: string, to: string) => {
     if (links instanceof Error) throw links;
     const all = typeof links === "function" ? links() : links;
     return all.filter((l) => l.effectiveFrom < to && (l.effectiveTo === null || l.effectiveTo > from));
+  });
+  const billedMonth = vi.fn(async (_tenantId: string, _monthStart: string) => {
+    if (bill instanceof Error) throw bill;
+    return bill;
   });
   const repo: TenantAppRepository = {
     listMetersInForce: async () => {
       throw new Error("the usage views read assignments over a range");
     },
     listMeterAssignments,
+    billedMonth,
   };
-  return { repo, listMeterAssignments };
+  return { repo, listMeterAssignments, billedMonth };
 }
 
 /** The synthetic provider behind the source port, with `nowMs` from the test clock. */
@@ -142,9 +150,9 @@ function capabilityFor(
   tenantId: string,
   links: Parameters<typeof repositoryOf>[0],
   source: SeriesSource,
-  options: { timezone?: string; active?: () => boolean } = {}
+  options: { timezone?: string; active?: () => boolean; bill?: Parameters<typeof repositoryOf>[1] } = {}
 ) {
-  const { repo, listMeterAssignments } = repositoryOf(links);
+  const { repo, listMeterAssignments, billedMonth } = repositoryOf(links, options.bill);
   const capability = new TenantAppCapability(
     repo,
     unitScope(tenantId, options.timezone),
@@ -152,7 +160,7 @@ function capabilityFor(
     () => clock.now,
     { listPrimaryElsewhere: async () => [], ...source }
   );
-  return { capability, listMeterAssignments };
+  return { capability, listMeterAssignments, billedMonth };
 }
 
 /** What the generator gives meter `id` for `date` (kWh), read at the test clock. */
@@ -806,6 +814,47 @@ describe("which month and day are shown", () => {
     const shown = await month(months());
     expect(shown.tenant).toEqual({ id: UNIT_A, displayName: "Tenant of b1", unitLabel: null });
     expect(JSON.stringify(shown)).not.toContain(MICROGRID);
+  });
+});
+
+describe("a closed month's billed kWh (#239)", () => {
+  const billed = (bill: Parameters<typeof repositoryOf>[1], timezone = KAMPALA) => {
+    // Days 29 and 30 of October unreported, so the summed days read less than the bill.
+    const { source } = fakeSource((_id, _start, date) => (date >= "2026-10-29" && date <= "2026-10-30" ? null : 0.5));
+    return capabilityFor(UNIT_A, [link("p", "2026-01-01", null)], source, { bill, timezone });
+  };
+
+  it("is asked for a past month by its first day, and carried beside the summed days", async () => {
+    const { capability, billedMonth } = billed({ kwh: 16.4, timezone: KAMPALA });
+    const october = await month(capability, { month: "2026-10" });
+    expect(billedMonth).toHaveBeenCalledWith(UNIT_A, "2026-10-01");
+    expect(october.billed).toEqual({ kwh: 16.4 });
+    // The calendar and the summed total are unchanged: 29 days of 0.5 kWh, 2 missing.
+    expect(october.total).toEqual({ kwh: 14.5, withoutData: 2 });
+  });
+
+  it("is not asked for the current month, which no closed period covers yet", async () => {
+    const { capability, billedMonth } = billed({ kwh: 16.4, timezone: KAMPALA });
+    const november = await month(capability);
+    expect(billedMonth).not.toHaveBeenCalled();
+    expect(november).not.toHaveProperty("billed");
+  });
+
+  it("is left out when the month has no closed bill", async () => {
+    const { capability } = billed(null);
+    expect(await month(capability, { month: "2026-10" })).not.toHaveProperty("billed");
+  });
+
+  it("is left out when the bill's period was in another zone, whose days are not the calendar's", async () => {
+    const { capability } = billed({ kwh: 16.4, timezone: "Europe/London" });
+    expect(await month(capability, { month: "2026-10" })).not.toHaveProperty("billed");
+  });
+
+  it("is left out, and the month still loads, when the read fails", async () => {
+    const { capability } = billed(new Error("permission denied"));
+    const october = await month(capability, { month: "2026-10" });
+    expect(october).not.toHaveProperty("billed");
+    expect(october.total).toEqual({ kwh: 14.5, withoutData: 2 });
   });
 });
 
