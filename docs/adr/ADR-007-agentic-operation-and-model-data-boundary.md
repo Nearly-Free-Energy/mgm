@@ -85,6 +85,15 @@ says so.
      in `src/lib/runtime/agent-routes.ts`), each behind the assistant
      plugin's gate (decision 5), with views and signals read only through
      the assistant read interface.
+     Recorded for #427, which put it into the plugin's description in
+     Settings: the catalog gives it one organization's actions as MGM
+     describes them, each marked available or not, with the reason when
+     it is not (its route is not part of the release, or its plugin is
+     off or could not be checked), in MGM's own fixed copy, which can
+     show whether a plugin is on. `entity=` is refused and no
+     action's `available()` is asked, so it is told nothing about a named
+     record, and it prepares and sends nothing (`buildActionCatalog` in
+     `src/lib/gui/host/server/catalog.ts`).
      A marked view's loader may still read on the server after a
      `getUser()`-backed check, as it does for a browser session (decision
      8): that read belongs to the view, not to the agent client.

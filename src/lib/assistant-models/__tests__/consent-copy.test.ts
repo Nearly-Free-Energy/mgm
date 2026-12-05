@@ -31,6 +31,25 @@ describe("the assistant plugin's Settings copy (one switch)", () => {
     expect(copy).toContain("MGM's own assistant (Ask the assistant, on an investigation)");
   });
 
+  // #427. What the catalog route gives an agent client (buildActionCatalog in
+  // src/lib/gui/host/server/catalog.ts, behind assistantGate): one
+  // organization's actions as MGM describes them, each with its release and
+  // plugin-gate reasons, never an answer about an entity, and nothing
+  // prepared or sent. If an agent client may ask about an entity, an action's
+  // available() is asked for it, or MGM's own assistant reads the catalog,
+  // change the copy and this in one commit.
+  it("names the list of actions the person's own assistant can read, and its limits", () => {
+    expect(copy).toContain(
+      "Through the bridge that assistant can also read the list of actions MGM offers in this organization: each action's description and whether it is available here, which can show whether a plugin is on."
+    );
+    expect(copy).toContain(
+      "The list is about the organization as a whole, never about one record such as a tenant, a bill, a payment or a person, and that assistant cannot run an action."
+    );
+    // Before the sentence that says where what it reads goes, so that sentence covers the list too.
+    expect(copy.indexOf("the list of actions")).toBeLessThan(copy.indexOf("What it reads goes to that assistant's model provider"));
+    expect(copy.indexOf("the list of actions")).toBeLessThan(copy.indexOf("This switch is also"));
+  });
+
   it("says the switch is the consent, that there is no other setting, and that a person confirms each run", () => {
     expect(copy).toContain("This switch is also this organization's consent");
     expect(copy).toContain("there is no other setting");

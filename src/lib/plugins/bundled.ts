@@ -549,7 +549,7 @@ export const ASSISTANT_PLUGIN: BundledPlugin = {
   version: ASSISTANT_PLUGIN_VERSION,
   displayName: "Assistant",
   description:
-    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. What it reads goes to that assistant's model provider, which is separate from the rest of this text. This switch is also this organization's consent for MGM's own assistant (Ask the assistant, on an investigation) to send that investigation's data to Anthropic (api.anthropic.com) with the key this installation holds, and there is no other setting. Nothing is sent until a person confirms a run, and the confirmation names the provider, the model and what is sent. A run sends MGM's fixed instructions and tool definitions, the conversation so far, the investigation's readings (including each tenant meter's counter readings, by device id) and values calculated from them, closed codes and citations, device types, dates, the time zone, the ids of this organization, community, microgrid, edges and devices, the ids of the investigation and its evidence records, and OpenEMS edge and component ids, and may include the names of this organization, community, microgrid and edges. Devices go by id only. It never sends device names, tenant names, ids or contact details, billing or payment data, the EMS address or user name, staff ids, anything a person typed or any credential. Anthropic also sees this installation's address, the time and size of each call and the model requested. Anthropic's own terms govern how long it keeps a call (unverified: content its safety systems flag may be kept longer, up to two years). MGM stores only a closed record of each run, never what was sent or answered. Off until an organization manager turns it on.",
+    "Lets the person's own assistant read this organization's places and the views and signals marked for an assistant, through MGM's assistant bridge. Through the bridge that assistant can also read the list of actions MGM offers in this organization: each action's description and whether it is available here, which can show whether a plugin is on. The list is about the organization as a whole, never about one record such as a tenant, a bill, a payment or a person, and that assistant cannot run an action. What it reads goes to that assistant's model provider, which is separate from the rest of this text. This switch is also this organization's consent for MGM's own assistant (Ask the assistant, on an investigation) to send that investigation's data to Anthropic (api.anthropic.com) with the key this installation holds, and there is no other setting. Nothing is sent until a person confirms a run, and the confirmation names the provider, the model and what is sent. A run sends MGM's fixed instructions and tool definitions, the conversation so far, the investigation's readings (including each tenant meter's counter readings, by device id) and values calculated from them, closed codes and citations, device types, dates, the time zone, the ids of this organization, community, microgrid, edges and devices, the ids of the investigation and its evidence records, and OpenEMS edge and component ids, and may include the names of this organization, community, microgrid and edges. Devices go by id only. It never sends device names, tenant names, ids or contact details, billing or payment data, the EMS address or user name, staff ids, anything a person typed or any credential. Anthropic also sees this installation's address, the time and size of each call and the model requested. Anthropic's own terms govern how long it keeps a call (unverified: content its safety systems flag may be kept longer, up to two years). MGM stores only a closed record of each run, never what was sent or answered. Off until an organization manager turns it on.",
   // None. It reads only through the GUI host, which asks the gate of each
   // view's and watcher's own plugin as for a page, and no other plugin
   // depends on it (ADR-007 decision 5). If it comes to read a plugin's
@@ -577,6 +577,19 @@ export const ASSISTANT_PLUGIN: BundledPlugin = {
   // decision 6 admits. If either list changes, a second provider is added, or
   // a setting of the harness's own is added, change this together with
   // assistant-models/__tests__/consent-copy.test.ts and the ADR.
+  // Its sentences about the list of actions (#427) say what the catalog
+  // route gives an agent client (buildActionCatalog in
+  // src/lib/gui/host/server/catalog.ts): one organization's catalog behind
+  // this plugin's gate, each action as MGM describes it with its release and
+  // plugin-gate reasons, `entity=` refused and no action's available() asked,
+  // and nothing prepared (prepareAction). MGM's own assistant does not read
+  // the catalog. "Can show whether a plugin is on" and not "shows which
+  // plugins are on": Pesapal, the tenant app and this plugin contribute no
+  // action, and every Payments action stays available while Payments is off
+  // (whilePluginOff, WHILE_OFF_ACTIONS in gui/__tests__/gui-surface.test.ts).
+  // If an agent client comes to ask about an entity, an action's available()
+  // is asked for it, or another assistant reads the catalog, change those
+  // sentences, the test and docs/plugins/assistant.md.
   routes: [],
   pages: [],
   tables: [],
