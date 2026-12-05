@@ -30,9 +30,9 @@ Sponsoring MGM does not change any of this ([Sponsor MGM](/community/sponsor)).
 
 ## Which versions are supported
 
-The support window is short, and it is the same for questions, bugs and security fixes:
+The support window is short:
 
-- **Before 0.1:** the latest `v0.0.N` pre-release, and `main`.
+- **Before 0.1:** run the latest `v0.0.N` pre-release. Fixes are made on `main` and ship in the next pre-release; earlier pre-releases receive none.
 - **From 0.1:** the latest minor release.
 
 MGM is pre-0.1 today, and releases are `v0.0.N` pre-releases. The security policy sets out which versions receive fixes:

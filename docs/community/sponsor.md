@@ -16,7 +16,7 @@ Sponsorship goes to Nearly Free Energy, the organization that started MGM and ma
 
 ## Additional sponsors are welcome
 
-Nearly Free Energy has funded MGM's maintenance so far. Additional sponsors are welcome, whether a person or an organization, and whether or not they run MGM themselves.
+Additional sponsors are welcome, whether a person or an organization, and whether or not they run MGM themselves.
 
 Sponsoring is a way to support the project. It is not a purchase: this project makes no promise of a feature, a release date, a response time or help with an installation in return. [Get help](/community/support) describes the support there is, and it is the same for everyone.
 

@@ -40,7 +40,7 @@ During the 0.x series this site has one version and no version switcher.
 
 The [`Docs` workflow](https://github.com/Nearly-Free-Energy/mgm/blob/main/.github/workflows/docs.yml) does the publishing, and [Releasing](/releasing) has the release step that checks it. Publication from a release tag has not yet been proven by a release: the site's first publication was a manual run from `main`, and [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) keeps that item open until a release has done it.
 
-Because only the latest pre-release and `main` are supported before 0.1.0, and the latest minor release from 0.1.0, the documentation the site shows is the documentation of the supported version. [Get help](/community/support#which-versions-are-supported) has the support window.
+Because the latest pre-release is the one to run before 0.1.0, and the latest minor release from 0.1.0, the documentation the site shows is the documentation of the supported version. [Get help](/community/support#which-versions-are-supported) has the support window.
 
 ## Compatibility
 

@@ -22,9 +22,9 @@ Read the section itself, and the licence, before you rely on any row: the table 
 A fork keeps the files that say where the code came from and under what terms:
 
 - [`LICENSE`](https://github.com/Nearly-Free-Energy/mgm/blob/main/LICENSE), the licence text.
-- [`NOTICE`](https://github.com/Nearly-Free-Energy/mgm/blob/main/NOTICE), which carries the copyright notice of the MGM contributors and the attribution to the project MGM is derived from. The repository's own [check on names](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/__tests__/no-legacy-names.test.ts) records the reason that attribution stays: EPL-2.0 section 3.3 does not allow it to be removed.
+- [`NOTICE`](https://github.com/Nearly-Free-Energy/mgm/blob/main/NOTICE), which carries the copyright notice of the MGM contributors and the attribution to the project MGM is derived from.
 
-The copyright in each file belongs to the people who wrote it, so a fork adds its own notice for its own changes and leaves the existing ones in place.
+The copyright in each file belongs to the people who wrote it.
 
 Third-party packages bundled into a release are listed, with their licence texts, in the `mgm-third-party-notices` file published beside each release asset ([Releasing and deploying](/releasing)). A fork that publishes its own builds is responsible for its own list.
 

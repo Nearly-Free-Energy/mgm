@@ -70,7 +70,7 @@ The [operating model](/operating-model#how-work-moves) sets out seven steps:
 
 ## Larger changes: the RFC process
 
-A larger change starts as a request for comments (RFC) before any code is written. The process is the one the repository has already used, for example for sign-in by email link ([#186](https://github.com/Nearly-Free-Energy/mgm/issues/186)), the tenant app ([#197](https://github.com/Nearly-Free-Energy/mgm/issues/197)) and the API and command line ([#259](https://github.com/Nearly-Free-Energy/mgm/issues/259)):
+A larger change starts as a request for comments (RFC) before any code is written. Earlier RFCs include sign-in by email link ([#186](https://github.com/Nearly-Free-Energy/mgm/issues/186)), the tenant app ([#197](https://github.com/Nearly-Free-Energy/mgm/issues/197)) and the API and command line ([#259](https://github.com/Nearly-Free-Energy/mgm/issues/259)). The steps below are the process from here on; #259 was accepted in this way, by a code owner's recorded comment:
 
 1. **Open an issue whose title begins `[RFC]`.** Those three state the goal, the approach with the alternatives considered, and the questions to decide.
 2. **It is discussed on the issue.** Review comments, and the answers to them, are posted there.
