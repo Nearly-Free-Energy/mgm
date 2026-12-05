@@ -27,6 +27,12 @@ import { PageTrail } from "@/lib/gui/host/client/view-boundary";
 // here only repeated them. If the context path stops naming the microgrid,
 // revisit.
 
+// How long the empty state waits for the edge's status before it treats the
+// edge as offline. Every render of this page, router.refresh() after Edit
+// device among them, waits for this call, so a backend that answers slowly
+// kept the device table showing a renamed device's old name (#237).
+const EDGE_STATUS_TIMEOUT_MS = 4_000;
+
 async function fetchEdgeOnlineStatus(
   emsConfig: OpenEmsClientConfig | null,
   openemsEdgeId: string | null,
@@ -34,7 +40,9 @@ async function fetchEdgeOnlineStatus(
   if (!emsConfig || !openemsEdgeId) return false;
   try {
     const client = createOpenEmsClient(emsConfig);
-    const statuses = await client.getEdgesStatus([openemsEdgeId]);
+    const statuses = await client.getEdgesStatus([openemsEdgeId], {
+      timeoutMs: EDGE_STATUS_TIMEOUT_MS,
+    });
     return statuses.find((s) => s.edgeId === openemsEdgeId)?.online === true;
   } catch (err) {
     void err; // treat fetch error as offline
@@ -72,28 +80,33 @@ export default async function EdgeDetailPage({
 
   const canManage = await currentUserCanAccessMicrogrid(supabase, id);
 
-  // Fetch edge online status for the devices empty-state tone (#139 P6).
-  // Treat emsConfig fetch failure or missing openems_edge_id as offline.
-  // The credential decrypt runs on the service role, so it waits for
-  // canManage, whose getUser() refuses a session signed out elsewhere;
-  // middleware only verifies the token's signature. If
-  // currentUserCanAccessMicrogrid stops calling getUser(), revisit.
-  let emsConfig: OpenEmsClientConfig | null = null;
-  if (canManage && edge.openems_edge_id) {
-    try {
-      emsConfig = await getMicrogridEmsConfig(supabase, id);
-    } catch {
-      emsConfig = null;
-    }
-  }
-  const edgeOnline = await fetchEdgeOnlineStatus(emsConfig, edge.openems_edge_id ?? null);
-
   const { data: devices, error: devicesError } = await supabase
     .from("devices")
     .select("id, name, device_type, openems_component_id")
     .eq("edge_id", edgeId)
     .order("name")
     .returns<DeviceRow[]>();
+
+  // Fetch edge online status for the devices empty-state tone (#139 P6),
+  // the only thing that reads it, so only when the edge lists no devices.
+  // Treat emsConfig fetch failure, a missing openems_edge_id or no answer
+  // within EDGE_STATUS_TIMEOUT_MS as offline.
+  // The credential decrypt runs on the service role, so it waits for
+  // canManage, whose getUser() refuses a session signed out elsewhere;
+  // middleware only verifies the token's signature. If
+  // currentUserCanAccessMicrogrid stops calling getUser(), revisit.
+  const needsStatus = !devicesError && (devices ?? []).length === 0;
+  let emsConfig: OpenEmsClientConfig | null = null;
+  if (needsStatus && canManage && edge.openems_edge_id) {
+    try {
+      emsConfig = await getMicrogridEmsConfig(supabase, id);
+    } catch {
+      emsConfig = null;
+    }
+  }
+  const edgeOnline = needsStatus
+    ? await fetchEdgeOnlineStatus(emsConfig, edge.openems_edge_id ?? null)
+    : false;
 
   const deviceIds = (devices ?? []).map((d) => d.id);
 
