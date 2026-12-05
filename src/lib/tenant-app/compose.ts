@@ -208,12 +208,17 @@ export async function composeTenantApp(options: {
       },
       { audience: "tenant" }
     );
+    const agent = callerOf(options.supabase).kind === "agent";
     await requestScope.load(TenantAppPlugin, {
       // An agent client, the person's own assistant, reads its meters by
       // component id, never by name (decided on #302): its token runs as
-      // mgm_agent, which is not granted devices.name (20261130110000).
+      // mgm_agent, which is not granted devices.name (20261130110000). It
+      // reads no billed month either (#239): ADR-007 decision 7 keeps
+      // billing figures from an assistant, and mgm_agent is not granted
+      // fn_tenant_billed_month (20261205120000).
       repository: createSupabaseTenantAppRepository(options.supabase, {
-        meterLabels: callerOf(options.supabase).kind === "agent" ? "component" : "name",
+        meterLabels: agent ? "component" : "name",
+        bills: agent ? "withheld" : "read",
       }),
       unit: access.unit,
       now: options.now,

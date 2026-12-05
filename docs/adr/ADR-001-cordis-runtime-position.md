@@ -3,7 +3,7 @@
 ## Status: Accepted
 
 ## Context
-MGM is built as capabilities (community management, metering, billing, billing review, payments) that must be enabled per organization, run in isolation per request, and never leak between organizations. Aaron's PR #23 runs them on one Cordis runtime per process, with an isolated child scope per API call and a per-organization plugin gate that fails closed. An independent review of #23 found no cross-organization path and no scope-lifetime break (one P2 on a route the new test wrongly counted as gated, fixed in #29, and four P3). Release 2 (OpenEMS metering as a plugin, issue #4) is the first feature that depends on the plugin model, and its metering plugin is now on `main`; this records the position it was built on.
+MGM is built as capabilities (community management, metering, billing, billing review, payments) that must be enabled per organization, run in isolation per request, and never leak between organizations. Pull request #23, by `tushabe`, runs them on one Cordis runtime per process, with an isolated child scope per API call and a per-organization plugin gate that fails closed. An independent review of #23 found no cross-organization path and no scope-lifetime break (one P2 on a route the new test wrongly counted as gated, fixed in #29, and four P3). Release 2 (OpenEMS metering as a plugin, issue #4) is the first feature that depends on the plugin model, and its metering plugin is now on `main`; this records the position it was built on.
 
 Facts that shape the decision:
 - Cordis is a context-based plugin framework with dependency injection, scoped services and lifecycle cleanup. MGM pins `cordis` at exactly `4.0.0-rc.12` (since #81), a release candidate.

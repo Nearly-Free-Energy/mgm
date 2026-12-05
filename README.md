@@ -51,6 +51,7 @@ To build the site locally: `cd docs && npm ci && npm run build` (`npm run dev` f
 
 - [Contributing](CONTRIBUTING.md): setup, the checks to run, and signed, signed-off commits.
 - [Security policy](SECURITY.md): report a vulnerability privately, never in a public issue.
+- [Code of conduct](CODE_OF_CONDUCT.md): what is expected of everyone taking part.
 - [Discussions](https://github.com/Nearly-Free-Energy/mgm/discussions) for questions and ideas, and [issues](https://github.com/Nearly-Free-Energy/mgm/issues) for bugs and gaps in the documentation.
 
 ## Related

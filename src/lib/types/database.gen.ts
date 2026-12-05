@@ -1693,6 +1693,33 @@ export type Database = {
         }
         Relationships: []
       }
+      tenant_access_notices: {
+        Row: {
+          created_at: string
+          id: number
+          org_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: never
+          org_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: never
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tenant_access_notices_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tenant_devices: {
         Row: {
           created_at: string
@@ -1994,6 +2021,7 @@ export type Database = {
         }
       }
       fn_auth_access_token_hook: { Args: { event: Json }; Returns: Json }
+      fn_auth_account_by_email: { Args: { _email: string }; Returns: string }
       fn_auth_claim_sign_in_request: {
         Args: { _email_hash: string; _ip_hash: string }
         Returns: number
@@ -2839,9 +2867,20 @@ export type Database = {
           email: string
         }[]
       }
+      fn_tenant_access_notice_claim: {
+        Args: { _org_id: string }
+        Returns: boolean
+      }
       fn_tenant_access_revoke: {
         Args: { _access_id: string; _tenant_id: string }
         Returns: boolean
+      }
+      fn_tenant_billed_month: {
+        Args: { _month: string; _tenant_id: string }
+        Returns: {
+          timezone: string
+          usage_kwh: number
+        }[]
       }
       fn_tenant_home: {
         Args: { _tenant_id: string }

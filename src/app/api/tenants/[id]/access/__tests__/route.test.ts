@@ -33,16 +33,17 @@ let tenantRow: { id: string; microgrid_id: string } | null;
 let microgridRow: { id: string; communities: { org_id: string } } | null;
 let listResult: { data: { access_id: string; email: string; created_at: string }[] | null; error: PgError | null };
 let authUsers: { id: string; email: string }[];
-let listUsersError: { message: string } | null;
+let lookupError: { message: string } | null;
+let noticeClaim: { data: boolean | null; error: PgError | null };
+let staffRows: { data: { id: string }[] | null; error: PgError | null };
 let createResult: { data: { user: { id: string } | null }; error: PgError | null };
-/** Accounts that appear in the Auth list once createUser has run (the email_exists race). */
+/** Accounts the address lookup finds once createUser has run (the email_exists race). */
 let appearAfterCreate: { id: string; email: string }[];
 let grantResult: { data: string | null; error: PgError | null };
 let noticeResult: { ok: true; via: string } | { ok: false; reason: string } | "throw";
 
 const events: string[] = [];
 const createServiceSpy = vi.fn();
-const listUsersSpy = vi.fn();
 const createUserSpy = vi.fn();
 const deleteUserSpy = vi.fn();
 const userRpcSpy = vi.fn();
@@ -83,12 +84,6 @@ vi.mock("@/lib/supabase/service", () => ({
     return {
       auth: {
         admin: {
-          listUsers: async (args: unknown) => {
-            events.push("service:listUsers");
-            listUsersSpy(args);
-            if (listUsersError) return { data: null, error: listUsersError };
-            return { data: { users: created ? [...authUsers, ...appearAfterCreate] : authUsers }, error: null };
-          },
           createUser: async (args: unknown) => {
             events.push("service:createUser");
             createUserSpy(args);
@@ -106,9 +101,26 @@ vi.mock("@/lib/supabase/service", () => ({
         events.push(`service:rpc:${fn}`);
         svcRpcSpy(fn, args);
         if (fn === "fn_tenant_access_grant") return grantResult;
+        if (fn === "fn_tenant_access_notice_claim") return noticeClaim;
+        if (fn === "fn_auth_account_by_email") {
+          if (lookupError) return { data: null, error: lookupError };
+          const wanted = (args as { _email: string })._email;
+          const users = created ? [...authUsers, ...appearAfterCreate] : authUsers;
+          return { data: users.find((u) => u.email.toLowerCase() === wanted)?.id ?? null, error: null };
+        }
         throw new Error(`Unexpected RPC on the service client: ${fn}`);
       },
       from: (table: string) => {
+        events.push(`service:${table}`);
+        if (table === "user_roles") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            neq: () => chain,
+            limit: async () => staffRows,
+          };
+          return chain;
+        }
         throw new Error(`Unexpected table on the service client: ${table}`);
       },
     };
@@ -186,7 +198,9 @@ beforeEach(() => {
   microgridRow = { id: MG_ID, communities: { org_id: ORG_ID } };
   listResult = { data: [], error: null };
   authUsers = [];
-  listUsersError = null;
+  lookupError = null;
+  noticeClaim = { data: true, error: null };
+  staffRows = { data: [], error: null };
   createResult = { data: { user: { id: NEW_ID } }, error: null };
   appearAfterCreate = [];
   grantResult = { data: ACCESS_ID, error: null };
@@ -392,10 +406,11 @@ describe("POST /api/tenants/[id]/access: the account", () => {
       "user:microgrids",
       "user:rpc:fn_tenant_access_list",
       "service:create",
-      "service:listUsers",
+      "service:rpc:fn_auth_account_by_email",
       "service:createUser",
       "service:rpc:fn_tenant_access_grant",
       "user:organizations",
+      "service:rpc:fn_tenant_access_notice_claim",
       "notice",
     ]);
   });
@@ -431,7 +446,7 @@ describe("POST /api/tenants/[id]/access: the account", () => {
     const out = await call();
     expect(out.status).toBe(503);
     expect(out.body).toEqual({ error: "Could not give access. Retry the request.", code: "tenant_access_unavailable" });
-    expect(svcRpcSpy).not.toHaveBeenCalled();
+    expect(svcRpcSpy).not.toHaveBeenCalledWith("fn_tenant_access_grant", expect.anything());
   });
 
   it("answers 500 with fixed copy when the account cannot be created", async () => {
@@ -441,8 +456,8 @@ describe("POST /api/tenants/[id]/access: the account", () => {
     expect(out.body).toEqual({ error: "Could not give access. Retry the request.", code: "tenant_access_failed" });
   });
 
-  it("answers 503 when the account list cannot be read", async () => {
-    listUsersError = { message: "down" };
+  it("answers 503 when the account lookup fails", async () => {
+    lookupError = { message: "down" };
     const out = await call();
     expect(out.status).toBe(503);
     expect(createUserSpy).not.toHaveBeenCalled();
@@ -522,10 +537,48 @@ describe("POST /api/tenants/[id]/access: the notice", () => {
       access_id: ACCESS_ID,
       actor_id: MANAGER_ID,
       new_account: true,
+      staff_account: false,
       email_sent: true,
       at: expect.any(String),
     });
     expect(logged[0]).not.toContain("renter");
+    // A new account holds no rows, so nothing is read for it.
+    expect(events).not.toContain("service:user_roles");
+  });
+
+  it.each([
+    ["holds a staff row", { data: [{ id: "row-1" }], error: null }, true],
+    ["holds none", { data: [], error: null }, false],
+    ["cannot be read", { data: null, error: { message: "down" } }, null],
+  ])("logs whether an existing account %s (#227), and gives the unit either way", async (_name, rows, expected) => {
+    authUsers = [{ id: EXISTING_ID, email: "renter@example.test" }];
+    staffRows = rows;
+    const out = await call();
+    expect(out.status).toBe(201);
+    expect(svcRpcSpy).toHaveBeenCalledWith("fn_tenant_access_grant", expect.objectContaining({ _user_id: EXISTING_ID }));
+    const line = (console.info as unknown as { mock: { calls: unknown[][] } }).mock.calls
+      .map((args) => String(args[0]))
+      .find((l) => l.includes("tenant_access.granted"));
+    expect(JSON.parse(line!)).toMatchObject({ new_account: false, staff_account: expected });
+  });
+
+  it.each([
+    ["the organization's cap is reached", { data: false, error: null }, "organization_cap"],
+    ["the cap cannot be checked", { data: null, error: { message: "down" } }, "claim_failed"],
+  ])("keeps the access and sends no notice when %s (#227)", async (_name, claim, reason) => {
+    noticeClaim = claim;
+    const out = await call();
+    expect(out).toEqual({
+      status: 201,
+      body: { access_id: ACCESS_ID, email: "renter@example.test", email_sent: false },
+    });
+    expect(sendNoticeSpy).not.toHaveBeenCalled();
+    expect(svcRpcSpy).toHaveBeenCalledWith("fn_tenant_access_notice_claim", { _org_id: ORG_ID });
+    const warned = (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls
+      .map((args) => String(args[0]))
+      .find((l) => l.includes("tenant_access.notice_held"));
+    expect(JSON.parse(warned!)).toEqual({ event: "tenant_access.notice_held", org_id: ORG_ID, reason });
+    expect(warned).not.toContain("renter");
   });
 
   it("never reaches the sign-in link module or generateLink", () => {

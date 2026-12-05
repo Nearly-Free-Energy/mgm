@@ -14,6 +14,7 @@ MGM is pre-0.1. Releases so far are `v0.0.N` pre-releases, and [What is supporte
 <DocCard title="Report a security problem" href="/community/security">Report a vulnerability privately. Never in a public issue.</DocCard>
 <DocCard title="How the project is run" href="/community/governance">Who maintains MGM, how decisions are recorded, and what a merge needs.</DocCard>
 <DocCard title="Sponsor MGM" href="/community/sponsor">Sponsorship is not open yet. What helps in the meantime.</DocCard>
+<DocCard title="Code of conduct" href="https://github.com/Nearly-Free-Energy/mgm/blob/main/CODE_OF_CONDUCT.md">What is expected of everyone taking part, and how to report a problem.</DocCard>
 <DocCard title="GitHub Issues" href="https://github.com/Nearly-Free-Energy/mgm/issues">Reproducible bugs, documentation gaps, and the work in progress.</DocCard>
 <DocCard title="GitHub Discussions" href="https://github.com/Nearly-Free-Energy/mgm/discussions">Questions, ideas, and how other people use MGM.</DocCard>
 </CardGrid>
