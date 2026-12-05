@@ -95,6 +95,8 @@ import { countEntityDescendants } from "@/lib/entity-descendants";
 import {
   MGM_BUNDLED_PLUGINS,
   ASSISTANT_PLUGIN_NAME,
+  BILLING_PLUGIN_NAME,
+  BILLING_PLUGIN_VERSION,
   OPERATIONS_PLUGIN_NAME,
   TENANT_APP_PLUGIN_NAME,
   TENANT_APP_PLUGIN_VERSION,
@@ -945,6 +947,177 @@ desc("fn_tenant_shared_meter_days", () => {
     expect(row.prosecdef).toBe(true);
     expect(row.provolatile).toBe("s");
     expect(row.config?.split(";")).toContain("search_path=public, pg_temp");
+  });
+});
+
+// ── fn_tenant_billed_month (#239, 20261205120000) ─────────────────────────
+
+desc("fn_tenant_billed_month", () => {
+  // Two more periods of the fixture's microgrid, after May's draft: June
+  // closed with gateway-read bills for A (12.5 kWh) and B, July closed with
+  // a manual bill for A. Removed in afterAll, so the sweeps below see only
+  // the base fixture's billing.
+  const JUNE = "7e4a0000-0000-4000-8006-000000000002";
+  const JULY = "7e4a0000-0000-4000-8006-000000000003";
+  const BILLS = {
+    juneA: "7e4a0000-0000-4000-8007-000000000002",
+    juneB: "7e4a0000-0000-4000-8007-000000000003",
+    julyA: "7e4a0000-0000-4000-8007-000000000004",
+  };
+  const ask = (client: SupabaseClient, tenantId: string, month: string) =>
+    client.rpc("fn_tenant_billed_month", { _tenant_id: tenantId, _month: month });
+  const setPlugin = async (plugin: string, enabled: boolean | null) => {
+    const svc = await serviceClient();
+    const { error } =
+      enabled === null
+        ? await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", plugin)
+        : await svc
+            .from("mgm_plugins")
+            .upsert(
+              { org_id: F.org, plugin_name: plugin, version: plugin === TENANT_APP_PLUGIN_NAME ? TENANT_APP_PLUGIN_VERSION : BILLING_PLUGIN_VERSION, enabled },
+              { onConflict: "org_id,plugin_name" },
+            );
+    if (error) throw new Error(`[tenant_access] ${plugin} ${enabled}: ${error.message}`);
+  };
+
+  beforeAll(async () => {
+    if (skip) return;
+    const svc = await serviceClient();
+    await insert(svc, "billing_periods", [
+      { id: JUNE, microgrid_id: F.microgrid, start_date: "2026-06-01", end_date: "2026-06-30", status: "draft" },
+      { id: JULY, microgrid_id: F.microgrid, start_date: "2026-07-01", end_date: "2026-07-31", status: "draft" },
+    ]);
+    // Every row names its reading_source: a bulk insert sends the union of
+    // the rows' keys, so a row without it would send NULL, not the default.
+    await insert(svc, "billing_line_items", [
+      { id: BILLS.juneA, billing_period_id: JUNE, tenant_id: F.tenantA, device_id: F.deviceA, usage_kwh: 12.5, total_amount: 6250, reading_source: "edge" },
+      { id: BILLS.juneB, billing_period_id: JUNE, tenant_id: F.tenantB, device_id: F.deviceMoved, usage_kwh: 3, total_amount: 1500, reading_source: "edge" },
+      {
+        id: BILLS.julyA,
+        billing_period_id: JULY,
+        tenant_id: F.tenantA,
+        device_id: F.deviceA,
+        usage_kwh: 9,
+        total_amount: 4500,
+        reading_source: "manual",
+        manual_reason: "Gateway offline",
+      },
+    ]);
+    // The service role is not held to fn_close_billing_period
+    // (trg_billing_period_transitions_by_close).
+    const closed = await svc
+      .from("billing_periods")
+      .update({ status: "closed", closed_at: new Date().toISOString() })
+      .in("id", [JUNE, JULY]);
+    if (closed.error) throw new Error(`[tenant_access] close: ${closed.error.message}`);
+    await setPlugin(TENANT_APP_PLUGIN_NAME, true);
+  });
+
+  afterAll(async () => {
+    if (skip) return;
+    await setPlugin(TENANT_APP_PLUGIN_NAME, null);
+    await setPlugin(BILLING_PLUGIN_NAME, null);
+    const removed = runAsDatabaseOwner(
+      [
+        "DO $billed$",
+        "BEGIN",
+        "  ALTER TABLE billing_periods DISABLE TRIGGER trg_billing_period_before_delete_guard;",
+        "  ALTER TABLE billing_line_items DISABLE TRIGGER trg_billing_line_item_before_delete_guard;",
+        `  DELETE FROM billing_line_items WHERE billing_period_id IN ('${JUNE}', '${JULY}');`,
+        `  DELETE FROM billing_periods WHERE id IN ('${JUNE}', '${JULY}');`,
+        "  ALTER TABLE billing_periods ENABLE TRIGGER trg_billing_period_before_delete_guard;",
+        "  ALTER TABLE billing_line_items ENABLE TRIGGER trg_billing_line_item_before_delete_guard;",
+        "END",
+        "$billed$",
+      ].join("\n"),
+    );
+    if (!removed.ok) throw new Error(`[tenant_access] remove the billed months: ${removed.output}`);
+  });
+
+  it("answers the unit's own tenant with a closed month's gateway-read kWh and the period's zone", async () => {
+    const { data, error } = await ask(tenantOnly.client, F.tenantA, "2026-06-01");
+    expect(error).toBeNull();
+    expect(data).toEqual([{ usage_kwh: 12.5, timezone: "Africa/Kampala" }]);
+  });
+
+  it("answers nothing for a draft period, a manual bill or a month with no period", async () => {
+    for (const month of ["2026-05-01", "2026-07-01", "2026-08-01"]) {
+      const { data, error } = await ask(tenantOnly.client, F.tenantA, month);
+      expect(error, month).toBeNull();
+      expect(data, month).toEqual([]);
+    }
+  });
+
+  it("answers nothing while billing is off for the organization", async () => {
+    await setPlugin(BILLING_PLUGIN_NAME, false);
+    try {
+      const { data, error } = await ask(tenantOnly.client, F.tenantA, "2026-06-01");
+      expect(error).toBeNull();
+      expect(data).toEqual([]);
+    } finally {
+      await setPlugin(BILLING_PLUGIN_NAME, null);
+    }
+  });
+
+  it("refuses staff, another unit's tenant, an unknown unit and an account with no role", async () => {
+    for (const [label, client, tenant] of [
+      ["manager", manager.client, F.tenantA],
+      ["superAdmin", superAdmin.client, F.tenantA],
+      ["dual for B", dual.client, F.tenantB],
+      ["tenantOnly for B", tenantOnly.client, F.tenantB],
+      ["tenantOnly for an unknown unit", tenantOnly.client, F.unknown],
+      ["noRole", noRole.client, F.tenantA],
+    ] as const) {
+      const { data, error } = await ask(client, tenant, "2026-06-01");
+      expect(error?.code, label).toBe("42501");
+      expect(data, label).toBeNull();
+    }
+  });
+
+  it("refuses the unit's own tenant while the tenant app is off", async () => {
+    await setPlugin(TENANT_APP_PLUGIN_NAME, null);
+    try {
+      expectCode((await ask(tenantOnly.client, F.tenantA, "2026-06-01")).error, "42501");
+    } finally {
+      await setPlugin(TENANT_APP_PLUGIN_NAME, true);
+    }
+  });
+
+  it("takes only the first day of a month", async () => {
+    expectCode((await ask(tenantOnly.client, F.tenantA, "2026-06-15")).error, "22023");
+    expectCode((await ask(tenantOnly.client, F.tenantA, "infinity")).error, "22023");
+  });
+
+  it("is a SECURITY DEFINER, STABLE function for authenticated alone", async () => {
+    const [row] = ownerRows<{
+      prosecdef: boolean;
+      provolatile: string;
+      config: string | null;
+      anon: boolean;
+      authenticated: boolean;
+      service_role: boolean;
+      mgm_agent: boolean;
+    }>(
+      `SELECT prosecdef, provolatile, array_to_string(proconfig, ';') AS config,
+              has_function_privilege('anon', oid, 'EXECUTE') AS anon,
+              has_function_privilege('authenticated', oid, 'EXECUTE') AS authenticated,
+              has_function_privilege('service_role', oid, 'EXECUTE') AS service_role,
+              has_function_privilege('mgm_agent', oid, 'EXECUTE') AS mgm_agent
+         FROM pg_proc
+        WHERE oid = 'public.fn_tenant_billed_month(uuid, date)'::regprocedure`,
+    );
+    expect(row).toMatchObject({
+      prosecdef: true,
+      provolatile: "s",
+      anon: false,
+      authenticated: true,
+      service_role: false,
+      mgm_agent: false,
+    });
+    expect(row.config?.split(";")).toContain("search_path=public, pg_temp");
+    const { error } = await anonClient().rpc("fn_tenant_billed_month", { _tenant_id: F.tenantA, _month: "2026-06-01" });
+    expectAnonDenied(error);
+    expectGrantLayerDenied(error);
   });
 });
 

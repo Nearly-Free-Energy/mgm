@@ -273,6 +273,50 @@ describe("the month model", () => {
   });
 });
 
+describe("a closed month's billed kWh (#239)", () => {
+  /** October 2026 with days 29 and 30 not reported and 0.5 kWh on every other day. */
+  const OCTOBER = Object.fromEntries(
+    datesOfMonth("2026-10").map((d) => [d, d === "2026-10-29" || d === "2026-10-30" ? null : 0.5]),
+  );
+  const billedOctober = (bill: number | null, f: UsageFigures = figures(OCTOBER)) => {
+    const computed = computeUsageMonth({
+      tenant: TENANT,
+      timezone: KAMPALA,
+      month: "2026-10",
+      today: TODAY,
+      nowMs: NOW,
+      assignments: [link("m", "2026-01-01")],
+      figures: f,
+    });
+    const withBill = bill === null ? computed : { ...computed, billed: { kwh: bill } };
+    const model = buildUsageMonthModel(withBill, { fmt, locale: LOCALE, links: ONE });
+    return { model, ext: model.ext!.data as TenantUsageMonthExtData };
+  };
+
+  it("shows the billed kWh as the total, says where it comes from and counts the days with no figure", () => {
+    const { model, ext } = billedOctober(16.4);
+    const note = "As billed, from meter readings · 2 days with no daily figure";
+    expect(model.body.totals).toEqual({ usage: fmt.energy(16_400), note: { t: "text", text: note } });
+    expect(ext.total).toEqual({ kwh: 16.4, text: kwh(16.4), note, withoutData: 2 });
+    expect(TenantUsageMonthExt.safeParse(ext).success).toBe(true);
+    // The days themselves are the meter's daily figures, unchanged.
+    expect(ext.days[0]).toMatchObject({ state: "data", kwh: 0.5 });
+    expect(ext.days[28]).toMatchObject({ state: "no-data", kwh: null });
+  });
+
+  it("names no missing days when every day has a figure", () => {
+    const full = Object.fromEntries(datesOfMonth("2026-10").map((d) => [d, 0.5]));
+    const { ext } = billedOctober(15.5, figures(full));
+    expect(ext.total).toEqual({ kwh: 15.5, text: kwh(15.5), note: "As billed, from meter readings", withoutData: 0 });
+  });
+
+  it("sums the days as before when there is no bill", () => {
+    const { ext } = billedOctober(null);
+    expect(ext.total.kwh).toBe(14.5);
+    expect(ext.total.note).not.toContain("billed");
+  });
+});
+
 describe("a meter that is also another unit's primary (D12)", () => {
   const LABEL = "Shared with another unit, not only yours";
 
