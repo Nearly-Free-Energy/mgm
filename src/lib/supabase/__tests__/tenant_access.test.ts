@@ -984,9 +984,11 @@ desc("fn_tenant_billed_month", () => {
       { id: JUNE, microgrid_id: F.microgrid, start_date: "2026-06-01", end_date: "2026-06-30", status: "draft" },
       { id: JULY, microgrid_id: F.microgrid, start_date: "2026-07-01", end_date: "2026-07-31", status: "draft" },
     ]);
+    // Every row names its reading_source: a bulk insert sends the union of
+    // the rows' keys, so a row without it would send NULL, not the default.
     await insert(svc, "billing_line_items", [
-      { id: BILLS.juneA, billing_period_id: JUNE, tenant_id: F.tenantA, device_id: F.deviceA, usage_kwh: 12.5, total_amount: 6250 },
-      { id: BILLS.juneB, billing_period_id: JUNE, tenant_id: F.tenantB, device_id: F.deviceMoved, usage_kwh: 3, total_amount: 1500 },
+      { id: BILLS.juneA, billing_period_id: JUNE, tenant_id: F.tenantA, device_id: F.deviceA, usage_kwh: 12.5, total_amount: 6250, reading_source: "edge" },
+      { id: BILLS.juneB, billing_period_id: JUNE, tenant_id: F.tenantB, device_id: F.deviceMoved, usage_kwh: 3, total_amount: 1500, reading_source: "edge" },
       {
         id: BILLS.julyA,
         billing_period_id: JULY,

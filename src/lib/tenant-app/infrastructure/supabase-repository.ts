@@ -177,7 +177,7 @@ export function createSupabaseTenantAppRepository(
       });
       if (error) throw new Error(`Could not read the tenant's billed month: ${error.code ?? "unknown"}`);
       const rows = (data ?? []) as { usage_kwh: unknown; timezone: unknown }[];
-      // One bill per unit and period (idx_billing_line_items_period_household),
+      // One bill per unit and period (a unique index on the two),
       // and periods of a microgrid do not overlap, so more than one row is
       // not a figure this view can trust: show the summed days instead.
       if (rows.length !== 1) return null;
