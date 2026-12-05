@@ -212,6 +212,7 @@ const community: DefaultTheme.SidebarItem[] = [
       { text: "Report a security problem", link: "/community/security" },
       { text: "How the project is run", link: "/community/governance" },
       { text: "Sponsor MGM", link: "/community/sponsor" },
+      { text: "Forks and the MGM name", link: "/community/forks" },
     ],
   },
 ];

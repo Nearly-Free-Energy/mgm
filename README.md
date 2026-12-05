@@ -53,6 +53,7 @@ To build the site locally: `cd docs && npm ci && npm run build` (`npm run dev` f
 - [Security policy](SECURITY.md): report a vulnerability privately, never in a public issue.
 - [Code of conduct](CODE_OF_CONDUCT.md): what is expected of everyone taking part.
 - [Discussions](https://github.com/Nearly-Free-Energy/mgm/discussions) for questions and ideas, and [issues](https://github.com/Nearly-Free-Energy/mgm/issues) for bugs and gaps in the documentation.
+- [Sponsor](https://github.com/sponsors/Nearly-Free-Energy): sponsorship is open through GitHub Sponsors and goes to Nearly Free Energy, which maintains MGM. Additional sponsors are welcome ([more](https://nearly-free-energy.github.io/mgm/community/sponsor)).
 
 ## Related
 
