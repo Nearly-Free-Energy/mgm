@@ -14,6 +14,8 @@ import {
   accessDenied,
   mapRlsError,
   requireScopedAccess,
+  lookupOrganization,
+  lookupUnavailable,
   UUID_RE,
 } from "./shared";
 import {
@@ -253,7 +255,11 @@ export async function createTenantOperation(
 
   // Preserve the route contract: RLS decides cross-microgrid access, so an
   // invisible parent microgrid surfaces as 403 here.
-  const resolved = await repo.getMicrogridOrganization(parsed.data.microgridId);
+  const lookup = await lookupOrganization("microgrid", () =>
+    repo.getMicrogridOrganization(parsed.data.microgridId)
+  );
+  if (!lookup.ok) return lookup;
+  const resolved = lookup.value;
   if (!resolved) {
     return accessDenied("Not authorized to create a tenant on this microgrid.");
   }
@@ -534,15 +540,21 @@ export async function updateTenantOperation(
   // RLS-filtered fetch: a missing or hidden tenant is a 404, preserving
   // the route contract.
   const { data: existing, error: fetchError } = await repo.findTenant(id);
-  if (fetchError || !existing) {
+  // A read that failed is a 503 a retry may clear, not a missing tenant (#366).
+  if (fetchError) return lookupUnavailable("tenant");
+  if (!existing) {
     return communityFailure({
       status: 404,
       code: "tenant_not_found",
-      message: fetchError?.message ?? "Tenant not found",
+      message: "Tenant not found",
     });
   }
 
-  const resolved = await repo.getMicrogridOrganization(existing.microgrid_id);
+  const lookup = await lookupOrganization("microgrid", () =>
+    repo.getMicrogridOrganization(existing.microgrid_id)
+  );
+  if (!lookup.ok) return lookup;
+  const resolved = lookup.value;
   if (!resolved) {
     return accessDenied("You do not have permission to update this tenant.");
   }
@@ -717,7 +729,9 @@ export async function deleteTenantOperation(
   }
 
   const { data: existing, error: fetchError } = await repo.findTenant(id);
-  if (fetchError || !existing) {
+  // A read that failed is a 503 a retry may clear, not a missing tenant (#366).
+  if (fetchError) return lookupUnavailable("tenant");
+  if (!existing) {
     return communityFailure({
       status: 404,
       code: "tenant_not_found",
@@ -725,7 +739,11 @@ export async function deleteTenantOperation(
     });
   }
 
-  const resolved = await repo.getMicrogridOrganization(existing.microgrid_id);
+  const lookup = await lookupOrganization("microgrid", () =>
+    repo.getMicrogridOrganization(existing.microgrid_id)
+  );
+  if (!lookup.ok) return lookup;
+  const resolved = lookup.value;
   if (!resolved) {
     return accessDenied("You do not have permission to delete this tenant.");
   }
