@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { withBase } from "vitepress";
 import { data as plugins } from "./plugins.data";
 
@@ -8,6 +8,7 @@ type State = "all" | "on" | "off";
 const category = ref<string>("all");
 const state = ref<State>("all");
 const query = ref("");
+const search = ref<HTMLInputElement | null>(null);
 
 const categories = computed(() => [...new Set(plugins.map((plugin) => plugin.category))]);
 
@@ -29,6 +30,9 @@ function reset() {
   category.value = "all";
   state.value = "all";
   query.value = "";
+  // The button that called this leaves the page with the empty state, so
+  // focus goes to the first filter rather than being lost.
+  void nextTick(() => search.value?.focus());
 }
 </script>
 
@@ -36,8 +40,8 @@ function reset() {
   <div class="plugin-catalogue">
     <form class="plugin-filters" role="search" aria-label="Filter the plugins" @submit.prevent>
       <label class="plugin-filter">
-        <span>Search</span>
-        <input v-model="query" type="search" placeholder="Name or what it provides" />
+        <span>Find a plugin</span>
+        <input ref="search" v-model="query" type="search" placeholder="Name or what it provides" />
       </label>
       <label class="plugin-filter">
         <span>Category</span>
@@ -73,7 +77,7 @@ function reset() {
             <span v-if="plugin.core" class="plugin-badge" data-tone="core">Always on</span>
             <span v-else-if="plugin.enabledByDefault" class="plugin-badge" data-tone="on">On by default</span>
             <span v-else class="plugin-badge" data-tone="off">Off until turned on</span>
-            <span v-if="plugin.outbound" class="plugin-badge" data-tone="outbound">Sends data outside</span>
+            <span v-if="plugin.outbound" class="plugin-badge" data-tone="outbound">Sends data to a third party</span>
           </span>
           <span v-if="plugin.dependencies.length" class="plugin-card-needs">
             Needs {{ plugin.dependencies.map((d) => d.displayName).join(", ") }}

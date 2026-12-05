@@ -2,7 +2,6 @@
 plugin: metering
 category: Capability
 summary: Connects a microgrid to its OpenEMS backend, registers its gateways and meters, links meters to tenants and reads their use.
-outbound: Read requests, signed in with the stored credentials, to the OpenEMS backend each microgrid is configured with
 ---
 
 # Metering

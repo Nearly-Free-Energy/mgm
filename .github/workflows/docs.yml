@@ -7,10 +7,11 @@ name: Docs
 #     generated from). The build is also the link check: VitePress fails on a
 #     link to a page that does not exist, docs/.vitepress/config.ts fails on a
 #     relative link to a repository path that does not exist, and the plugin
-#     data loader fails when a bundled plugin has no page. It runs on a pull
-#     request that touches any of those, with a read-only token and no secret,
-#     under `pull_request` (never `pull_request_target`), so a fork's pull
-#     request builds safely.
+#     data loader fails when a bundled plugin has no page. It runs on every
+#     pull request, because the docs link to files all over the repository
+#     and a pull request that moves one need not touch docs/; it has a
+#     read-only token and no secret, under `pull_request` (never
+#     `pull_request_target`), so a fork's pull request builds safely.
 #   - `Deploy docs` publishes that build to GitHub Pages. It runs only for a
 #     published release and for a manual run from `main`, never for a pull
 #     request. A release event runs the workflow file of the tagged commit and
@@ -20,15 +21,29 @@ name: Docs
 #     version switcher yet: earlier documentation is in the repository at each
 #     release's tag.
 #
-# `Docs` is not one of the checks the merge checklist names (`Test`, `CodeQL`
-# and `Build`; CLAUDE.md, "Required Merge Controls"), because it does not run
-# on every pull request. When it does run, it must be green before merging. If
-# it is added to that checklist, give it no path filter, or a pull request
-# that does not touch the docs would wait on a check that never reports.
+# `Docs` is not yet one of the checks the merge checklist names (`Test`,
+# `CodeQL` and `Build`; CLAUDE.md, "Required Merge Controls"). It runs on
+# every pull request, so it can be added there; until it is, a red `Build
+# docs` is still a reason not to merge, since the next release would fail to
+# publish the site.
 #
 # The site is served under /mgm/ (docs/.vitepress/config.ts, `base`). If a
-# custom domain is configured for Pages, set DOCS_BASE to `/` in the build
-# step, or every asset link breaks.
+# custom domain is configured for Pages, set `DOCS_BASE: /` in an `env:` block
+# on the `build` job, not on one step: `Build the site` and `Check the built
+# site` (docs/.vitepress/check-site.mjs) both read it, and the check fails
+# every link if it still assumes /mgm/. Without it every asset link breaks.
+#
+# Repository settings this workflow needs (set once, by a repository admin;
+# nothing in this file can set them):
+#   - Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+#     Without it `Deploy docs` fails, because there is no Pages site to
+#     deploy to.
+#   - Settings -> Environments -> github-pages -> Deployment branches and
+#     tags: keep `main` and add a tag rule `v*`. GitHub creates the
+#     environment allowing the default branch only, and a release run's ref
+#     is the tag, so without the tag rule every release deploy is refused
+#     and only the manual run from `main` publishes. If release tags stop
+#     starting with `v`, change the rule with them.
 
 on:
   workflow_dispatch:
@@ -36,20 +51,21 @@ on:
     types: [published]
   pull_request:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'src/lib/plugins/bundled.ts'
-      - '.github/workflows/docs.yml'
 
 permissions:
   contents: read
 
 # One deployment at a time, and never cancel one that has started: a
 # half-finished Pages deployment can leave the site on the previous version
-# with no clear error.
+# with no clear error. Only a run that deploys (a release, or a manual run
+# from main; the `if` on the deploy job) joins the deploy group. A group holds
+# one pending run and a newer one replaces it, so a manual run from a branch,
+# which only builds, must not share the group or it could cancel a release's
+# deployment waiting there. If the deploy job's `if` changes, change both
+# expressions with it.
 concurrency:
-  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: docs-${{ (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'deploy' || github.ref }}
+  cancel-in-progress: ${{ !(github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
 
 jobs:
   build:
@@ -63,6 +79,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # A release publishes the docs of its tag. Refuse a tag that is not on
+      # main, as release.yml does for the deployment asset. This catches a
+      # mistaken tag only: a release event runs the tagged commit's own copy
+      # of this file, so it is not an access control.
+      - name: Check that the release's tag is on main
+        if: github.event_name == 'release'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::The release's tag points at $GITHUB_SHA, which is not on main. The docs are not deployed."
+            exit 1
+          fi
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

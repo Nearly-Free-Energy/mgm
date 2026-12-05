@@ -5,8 +5,11 @@ import { MGM_BUNDLED_PLUGINS, isEnabledByDefault } from "../../../src/lib/plugin
 // cannot list a plugin MGM does not bundle or miss one it does. Each bundled
 // plugin has one page under docs/plugins/ whose frontmatter names it
 // (`plugin: billing`) and adds what the catalog does not hold: a category, a
-// one-line summary and whether the plugin sends data outside the
-// installation. The build fails when a bundled plugin has no page, a page
+// one-line summary and whether the plugin sends an organization's data to a
+// third party's service (a payment provider, a model provider). Systems the
+// operator configures and runs for the installation, such as its mail server
+// and its OpenEMS backend, are not marked: each plugin's page says what it
+// reaches. The build fails when a bundled plugin has no page, a page
 // names a plugin that is not bundled, or a page's frontmatter is incomplete.
 
 export const CATEGORIES = ["Core", "Capability", "Provider", "Interface", "Assistance"] as const;
@@ -21,7 +24,7 @@ export interface PluginEntry {
   category: Category;
   core: boolean;
   enabledByDefault: boolean;
-  /** Where the plugin sends an organization's data, when it sends any outside the installation. */
+  /** The third party's service the plugin sends an organization's data to, when there is one. */
   outbound: string | null;
   dependencies: { name: string; displayName: string }[];
   dependents: { name: string; displayName: string }[];
@@ -60,7 +63,7 @@ export default createContentLoader("plugins/*.md", {
         throw new Error(`${url}: "summary" must be one line of at most 160 characters`);
       }
       if (frontmatter.outbound !== undefined && typeof frontmatter.outbound !== "string") {
-        throw new Error(`${url}: "outbound", when present, says in a few words where data is sent`);
+        throw new Error(`${url}: "outbound", when present, names in a few words the third party data is sent to`);
       }
       return {
         name: plugin.name,

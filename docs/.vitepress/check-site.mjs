@@ -6,6 +6,7 @@
 // fragments, links written in components, or the base path.
 //
 // Run after `npm run build`, from docs/: node .vitepress/check-site.mjs
+// Reads DOCS_BASE as docs/.vitepress/config.ts does; set the same value for both.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";

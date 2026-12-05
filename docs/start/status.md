@@ -14,7 +14,7 @@ This page says what you can rely on in MGM today and what you cannot. It is for 
 | Status | Meaning on this page |
 |---|---|
 | Supported | Released in the latest pre-release and maintained on `main`, the only branch that receives fixes. It is not a promise of stability across versions, of a response time, or of help with an installation: MGM is pre-0.1. |
-| Experimental | Released, but its shape may change between versions, or it depends on something that is itself in beta. |
+| Experimental | Released, but its shape may change between versions, or it depends on something that is itself in beta. For an installation path, the project's plan names it experimental and the repository neither documents nor tests it. |
 | Not yet released | Planned or partly present in the repository, with no published artifact to install. |
 
 ## Releases and fixes
@@ -32,7 +32,7 @@ This page says what you can rely on in MGM today and what you cannot. It is for 
 |---|---|---|---|
 | Vercel with Supabase Cloud | Supported, documented in outline | Each release carries a prebuilt deployment asset for Vercel, with a SHA-256 file and a build-provenance attestation. Deploying it is documented in outline only, and the guide has not yet been dry-run by an outside operator. | [Releasing](/releasing#deploying-an-asset), [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) |
 | Docker image with Supabase Cloud | Not yet released | The repository has a `Dockerfile`, but releases publish no container image. The `Dockerfile` still builds on Node.js 20, while the app requires Node.js 24; moving it is recorded as follow-up work. This path remains a launch target. | [Releasing](/releasing), [Operating model](/operating-model#merge-controls), [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) |
-| Self-hosted Supabase | Experimental | The documentation milestone says self-hosted Supabase remains experimental. The repository has no guide for it. | [Issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) |
+| Self-hosted Supabase | Experimental | The documentation milestone says self-hosted Supabase remains experimental. The repository has no guide for it and nothing in the repository tests it ([Choose a path](/install/)). | [Issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253) |
 | Local development (`./setup.sh`) | Supported | Local Supabase through its CLI. The project's own `Test` check starts a local Supabase with the same CLI. | [Setup](/setup#dev-path-developer) |
 | Local Docker stack (`./setup.sh --docker`) | Supported, for trying MGM | No hot reload, no Supabase Studio, and no sign-in for the command line or the assistant bridge. Not an installation path for production. | [Setup](/setup) |
 | Node.js | Version 24 | `package.json` requires `>=24 <25`. | [`.nvmrc`](https://github.com/Nearly-Free-Energy/mgm/blob/main/.nvmrc) |

@@ -17,7 +17,7 @@ MGM is pre-0.1: releases are `v0.0.N` pre-releases, and a release may change the
 
 1. **Read the release notes** on the [releases page](https://github.com/Nearly-Free-Energy/mgm/releases), for every version between the one you run and the one you want. They say which migrations to apply, which settings to add, and whether the release needs a cutover.
 
-2. **Back up first.** Take an export and check that you hold everything a restore needs, not only the database: [Backup and restore](/runbooks/backup-and-restore). The source documents do not list an export as a step of an upgrade; it is here because redeploying an older release does not undo a migration.
+2. **Back up first.** Take an export and check that you hold everything a restore needs, not only the database: [Backup and restore](/runbooks/backup-and-restore). The backup runbook asks for an export before every upgrade, but not while a deploy runs ([Schedule it](/runbooks/backup-and-restore#schedule-it)); the release procedure does not repeat it as a step. It matters here because redeploying an older release does not undo a migration.
 
 3. **Verify the asset.** Download it, check its SHA-256 and verify its build attestation against the commit you reviewed: [Verify an asset](/releasing#verify-an-asset).
 
@@ -26,13 +26,13 @@ MGM is pre-0.1: releases are `v0.0.N` pre-releases, and a release may change the
    - `MGM_GUI` unset, or naming an interface the release includes;
    - a function duration limit of 300 seconds, for a release that includes the assistant's run route.
 
-5. **Apply the migrations** the notes list, naming the project:
+5. **Apply the migrations** the notes list, with the development opt-in cleared and the project named:
 
    ```bash
-   supabase db push --remote=<project ref>
+   MGM_ALLOW_DEV_CREDENTIAL_KEY= supabase db push --remote=<project ref>
    ```
 
-   Since Supabase CLI 3 a bare `db push` targets the local database. Never set `MGM_ALLOW_DEV_CREDENTIAL_KEY` when migrating a shared database ([Credential encryption key](/runbooks/dek#local-development-and-ci)).
+   Since Supabase CLI 3 a bare `db push` targets the local database. The empty assignment clears the development opt-in, so a value in a `.env` file cannot apply; never set `MGM_ALLOW_DEV_CREDENTIAL_KEY` when migrating a shared database ([Credential encryption key](/runbooks/dek#local-development-and-ci)).
 
 6. **Deploy the verified asset** with your own credentials, as [Deploying an asset](/releasing#deploying-an-asset) describes, and record the version and commit you deployed.
 

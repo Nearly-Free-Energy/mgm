@@ -55,7 +55,7 @@ The [operating model](/operating-model#invariants) lists the rules every change 
 
 ## Licence
 
-MGM is free software under the [Eclipse Public License 2.0](https://github.com/Nearly-Free-Energy/mgm/blob/main/LICENSE) (EPL-2.0). It began as a fork of [`energy-iot/metering-billing-engine`](https://github.com/energy-iot/metering-billing-engine), which is also EPL-2.0, and keeps that licence. The [README](https://github.com/Nearly-Free-Energy/mgm/blob/main/README.md#licence) explains what the licence means for changes, hosted use and plugins.
+MGM is free software under the [Eclipse Public License 2.0](https://github.com/Nearly-Free-Energy/mgm/blob/main/LICENSE) (EPL-2.0). It began as a fork of an earlier project, which is also EPL-2.0 and which [`NOTICE`](https://github.com/Nearly-Free-Energy/mgm/blob/main/NOTICE) names, and keeps that licence. The [README](https://github.com/Nearly-Free-Energy/mgm/blob/main/README.md#licence) explains what the licence means for changes, hosted use and plugins.
 
 ## Where next
 

@@ -8,7 +8,7 @@ It describes what the repository states and no more. Two documents are still to 
 
 Nearly Free Energy started MGM and maintains it. The repository is [Nearly-Free-Energy/mgm](https://github.com/Nearly-Free-Energy/mgm) on GitHub.
 
-MGM began on 23 September 2026 as a fork of [`energy-iot/metering-billing-engine`](https://github.com/energy-iot/metering-billing-engine). Both are under the Eclipse Public License 2.0. The copyright in each file belongs to the people who wrote it, and there is no contributor licence agreement.
+MGM began on 23 September 2026 as a fork of an earlier project, which [`NOTICE`](https://github.com/Nearly-Free-Energy/mgm/blob/main/NOTICE) names. Both are under the Eclipse Public License 2.0. The copyright in each file belongs to the people who wrote it, and there is no contributor licence agreement.
 
 The code owners are the GitHub accounts named in [`.github/CODEOWNERS`](https://github.com/Nearly-Free-Energy/mgm/blob/main/.github/CODEOWNERS): `@tushabe`, `@arindahills` and `@dismasfriday`. That file is the single list of owned paths. The [operating model](/operating-model#merge-controls) summarises the owned areas as:
 

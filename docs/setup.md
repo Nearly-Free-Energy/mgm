@@ -213,8 +213,8 @@ OPENEMS_B2B_PASSWORD=Icui4cyou
 ## Runtime configuration
 
 MGM reads its deployment settings from the server environment **at request
-time**, so one build (a Vercel deployment or the published container image)
-can serve any installation. Nothing deployment-specific is baked into the
+time**, so one build (a Vercel deployment or a container image built from the
+`Dockerfile`) can serve any installation. Nothing deployment-specific is baked into the
 browser bundle or the image. The decision is recorded in
 `docs/adr/ADR-003-runtime-public-configuration.md`.
 

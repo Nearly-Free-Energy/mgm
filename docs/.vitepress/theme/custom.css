@@ -17,6 +17,11 @@
   --vp-c-brand-2: oklch(70% 0.14 262);
   --vp-c-brand-3: oklch(52% 0.16 262);
   --vp-c-brand-soft: oklch(70% 0.14 262 / 0.16);
+  /* White button text needs a dark background: VitePress takes the brand
+     button's hover and pressed backgrounds from brand-2 and brand-1, which
+     are light here. */
+  --vp-button-brand-hover-bg: oklch(46% 0.16 262);
+  --vp-button-brand-active-bg: oklch(40% 0.16 262);
   --mgm-badge-on: oklch(80% 0.12 155);
   --mgm-badge-off: oklch(78% 0.02 262);
   --mgm-badge-outbound: oklch(82% 0.11 75);
@@ -89,12 +94,23 @@
 .plugin-filter select {
   min-height: 44px;
   padding: 0 12px;
-  border: 1px solid var(--vp-c-divider);
+  /* A control's edge needs 3:1 against the page (WCAG 1.4.11); the divider
+     colour is fainter than that. */
+  border: 1px solid var(--vp-c-text-3);
   border-radius: 8px;
   background: var(--vp-c-bg);
   color: var(--vp-c-text-1);
   font-size: 16px;
 }
+
+/* VitePress's base stylesheet sets `select { -webkit-appearance: none }`,
+   which removes the arrow; if that rule goes, this one can too. */
+.plugin-filter select {
+  -webkit-appearance: menulist;
+  appearance: auto;
+}
+
+.plugin-filter input::placeholder { color: var(--vp-c-text-2); opacity: 1; }
 
 .plugin-filter input:focus-visible,
 .plugin-filter select:focus-visible,

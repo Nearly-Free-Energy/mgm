@@ -67,7 +67,7 @@ Turning a plugin off deletes nothing. The rules below come from the plugin gate,
 
 - **Records are kept.** Tariffs, billing periods, bills, meter assignments, readings and payment history all stay in the database.
 - **Writes are refused.** A request that would change the plugin's records is answered `409` with the code of the plugin, such as `metering_disabled` or `billing_disabled`.
-- **Reads stay available**, with the exceptions below.
+- **Reads of stored records stay available.** A view that needs a live read from an outside source is refused, and some plugins differ, as below.
 - **If MGM cannot read the plugin's state, it refuses the write** with `503` and a code ending `_gate_unavailable`, such as `metering_gate_unavailable`. Nothing is written. Try again.
 - **In the interface**, the plugin's actions are shown disabled, its sections are still listed, and its tabs and tiles are left out.
 
@@ -75,10 +75,12 @@ Some plugins differ:
 
 | Plugin | While it is off |
 |---|---|
+| Metering | Anything that would call OpenEMS with the stored credentials is refused too: the connection test, discovery and the Operations day, which is read live from the metering source. Stored configuration, meter assignments and readings stay readable. |
+| Billing | The savings view, which needs a live read from the metering source, is refused. Views of stored periods and bills still open. |
 | Tenant app | Reads are refused too. The organization's tenants cannot open the tenant app. The access they have been given is kept. |
 | Investigations | No investigation can be started, continued or cancelled, and the assistant cannot be asked about one. Stored investigations stay readable. Retention does not look at the plugin's state: the retention pass runs whenever an investigation is started anywhere in the installation, and it ends and deletes investigations past their 90 days in every organization. |
 | Assistant | No assistant can read the organization through MGM. |
-| Payments, Pesapal | New checkouts are refused. Payment history, checking the status of attempts already submitted, and reconciliation keep working. Recording a payment by hand in billing does not depend on these plugins. |
+| Payments, Pesapal | New checkouts are refused. Payment history, checking the status of attempts already submitted, and reconciliation keep working. Recording a payment by hand in billing does not depend on these plugins. Payment account setup and a community's account choice also stay available: they are configuration, done before Payments is turned on. |
 
 Under a disabled Investigations plugin, Settings still shows the note "Turning it on or off changes nothing yet." That note is older than the plugin's routes. The table above follows [The Cordis runtime](/cordis-runtime#two-lifetimes) and the plugin's own description.
 

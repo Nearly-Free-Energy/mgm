@@ -46,11 +46,12 @@ const urlOf = (name: string) => withBase(plugins.find((entry) => entry.name === 
       </div>
       <div>
         <dt>Provides</dt>
-        <dd>{{ plugin.provides.join(", ") }}</dd>
+        <dd v-if="plugin.provides.length">{{ plugin.provides.join(", ") }}</dd>
+        <dd v-else>Nothing of its own.</dd>
       </div>
       <div>
-        <dt>Data outside the installation</dt>
-        <dd>{{ plugin.outbound ?? "None sent by this plugin." }}</dd>
+        <dt>Data sent to a third party</dt>
+        <dd>{{ plugin.outbound ?? "None. See the page below for the systems it reaches." }}</dd>
       </div>
       <div>
         <dt>Tables it owns</dt>

@@ -107,7 +107,7 @@ The GUI host's routes refuse with a body of the shape `{ error, code }`. Read `c
 | Gate codes | `metering_disabled` (`409`), `metering_gate_unavailable` (`503`) | The plugin gate: two for each plugin that is not core. The plugin is off for the organization, or its state could not be read |
 | Body codes | `invalid_body` | A route that could not parse the JSON body, or the file, it was sent |
 | Middleware code | `cross_site_request` (`403`) | A write sent without a bearer token from a page that is not one of MGM's own |
-| Assistant codes | `assistant_not_listed`, `assistant_reference_refused` | The assistant read interface's refusals, which the view and signals routes answer an assistant's client with |
+| Assistant codes | `assistant_output_too_large`, `assistant_reference_refused` | The assistant read interface's refusals, which the view route answers an assistant's client with, and the signals route with the first. A view an assistant's client may not read is `gui_not_found`; `assistant_not_listed` goes only to an assistant inside MGM, in the person's own session, and no route answers with it |
 | Prepare-again codes | `billing_period_totals_changed`, `version_conflict` | An action route's own `409`, on which the caller prepares the action again and shows the new step |
 
 Three things to allow for:

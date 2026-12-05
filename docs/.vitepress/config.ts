@@ -246,7 +246,7 @@ export default defineConfig({
       { text: "Install", link: "/install/", activeMatch: "^/(install/|setup)" },
       { text: "Operate", link: "/operate/", activeMatch: "^/(operate/|runbooks/|payments-rollout|releasing)" },
       { text: "Plugins", link: "/plugins/", activeMatch: "^/plugins/" },
-      { text: "Build a plugin", link: "/build/", activeMatch: "^/(build/|cordis-runtime)" },
+      { text: "Build", link: "/build/", activeMatch: "^/(build/|cordis-runtime)" },
       {
         text: "Reference",
         link: "/reference/",

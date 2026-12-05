@@ -2,7 +2,6 @@
 plugin: community-management
 category: Capability
 summary: The places an organization serves, their microgrids, and the tenants each microgrid supplies.
-outbound: Emails (the notice that tenant access was given) through the configured mail server
 ---
 
 # Community management

@@ -76,7 +76,7 @@ This is not Supabase Cloud and not a production stack.
 - `docker-compose.yml` holds fixed sample keys and a fixed database password that are public in the repository. Never expose the stack to a network you do not control.
 - It loads the sample seed: a sample organization and sample accounts.
 - Mail goes to the mail catcher. Nothing is delivered.
-- It runs plain `postgres:15`, not Supabase's database image. The credential key runbook covers Supabase projects, the Supabase CLI's local stack and CI; it does not cover this stack. The migrations expect Supabase Vault (migration `00018` creates the extension), and how stored credentials behave here without it is not documented and not checked by any workflow.
+- It runs plain `postgres:15`, not Supabase's database image. The credential key runbook covers Supabase projects, the Supabase CLI's local stack and CI; it does not cover this stack. The migrations expect Supabase Vault (migration `00018` creates the extension), which this stack does not provide. Use it to try MGM with sample data, and enter no real metering or payment credential in it.
 :::
 
 Its documented [limitations](/setup#limitations):

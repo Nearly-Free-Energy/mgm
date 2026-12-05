@@ -80,8 +80,7 @@ Download the asset and its notices, check their SHA-256 files, and verify the bu
 [Deploying an asset](/releasing#deploying-an-asset) gives the outline:
 
 1. Extract the archive into `.vercel/output` of an empty directory outside any Git checkout.
-2. Deploy with `vercel deploy --prebuilt --prod`, naming your project with `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
-3. Record what you deployed with `--meta`.
+2. Deploy with `vercel deploy --prebuilt --prod`, naming your project with `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. Record what you deploy in the same command with `--meta`, for example `--meta mgmVersion=v0.0.N --meta mgmCommit=<commit>`; `vercel ls --meta` finds it again.
 
 Two checks from the same section come first:
 

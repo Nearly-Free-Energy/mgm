@@ -2,7 +2,6 @@
 plugin: organization-directory
 category: Core
 summary: Organizations, the people who work in them, sign-in by email, and the settings every other plugin is switched from.
-outbound: Emails (sign-in links, invitation notices, the notice that an app was connected) through the configured mail server
 ---
 
 # Organization directory
@@ -15,7 +14,7 @@ The organization directory is MGM's core plugin. It holds the organizations of a
 
 With it an operator can:
 
-- Create, edit and delete organizations. All three are a super admin's only: the routes answer anyone else `403`.
+- Create, edit and delete organizations. All three are a super admin's only: the routes answer anyone else `403`. The one exception is the first organization of a new installation: while none exists, a signed-in person creates it on `/setup` with the installation's bootstrap token and becomes its organization manager, not a super admin ([First sign-in and first organization](/install/first-run)).
 - Invite staff by email and resend an invitation, on Settings → Users. Changing a person's role and removing a person are there too, for super admins only. Two staff roles ship: `super_admin` (all organizations) and `org_manager` (one organization). See [Roles](/entity-model#roles).
 - Sign in by a link sent to their email address. MGM has no passwords.
 - Turn each of the organization's plugins on or off, on Settings → Plugins.
