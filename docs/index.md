@@ -45,7 +45,7 @@ features:
 <DocCard title="Install" href="/install/">Installation paths, first sign-in and upgrades.</DocCard>
 <DocCard title="Operate" href="/operate/">Running an installation, plugin switches and the runbooks.</DocCard>
 <DocCard title="Plugins" href="/plugins/">The catalogue of bundled plugins and how a plugin gets listed.</DocCard>
-<DocCard title="Build a plugin" href="/build/">The anatomy of a plugin, the Cordis runtime and the GUI contract.</DocCard>
+<DocCard title="Build a plugin" href="/build/">A tested tutorial, a reference, a cookbook, the Cordis runtime and the GUI contract.</DocCard>
 <DocCard title="Reference" href="/reference/">The API, the command line, the entity model and the decision records.</DocCard>
 <DocCard title="Community" href="/community/">Contributing, getting help, security reports and how the project is run.</DocCard>
 <DocCard title="Releases" href="https://github.com/Nearly-Free-Energy/mgm/releases">Published versions and their assets on GitHub.</DocCard>

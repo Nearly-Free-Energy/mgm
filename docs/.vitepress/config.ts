@@ -153,7 +153,11 @@ const build: DefaultTheme.SidebarItem[] = [
     text: "Build a plugin",
     items: [
       { text: "Where to begin", link: "/build/" },
+      { text: "Write your first plugin", link: "/build/tutorial" },
       { text: "Anatomy of a plugin", link: "/build/anatomy" },
+      { text: "Plugin reference", link: "/build/reference" },
+      { text: "Cookbook", link: "/build/cookbook" },
+      { text: "Shipping a plugin", link: "/build/shipping" },
       { text: "The Cordis runtime", link: "/cordis-runtime" },
       { text: "The GUI contract (ADR-006)", link: "/adr/ADR-006-gui-contract-v0" },
       { text: "Why Cordis (ADR-001)", link: "/adr/ADR-001-cordis-runtime-position" },

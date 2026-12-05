@@ -81,10 +81,13 @@ describe("provider registration and lookup by name", () => {
 
   it("registers beside the bundled sources on the root MGM runs, and leaves it as it was when unloaded", async () => {
     const runtime = await getMgmRuntime();
-    expect(runtime.meteringProviders.names()).toEqual(["openems"]);
+    // The bundled sources: "openems", and "synthetic" while MGM_METERING_FIXTURES is on.
+    const bundled = runtime.meteringProviders.names();
+    expect(bundled).toContain("openems");
+    expect(bundled).not.toContain(FLAT_RATE_PROVIDER);
     const fiber = await requireActive(runtime.root.plugin(FlatRate), "example-flat-rate-metering");
-    expect(runtime.meteringProviders.names()).toEqual(["openems", "example-flat-rate"]);
+    expect(runtime.meteringProviders.names()).toEqual([...bundled, "example-flat-rate"]);
     await fiber.dispose();
-    expect(runtime.meteringProviders.names()).toEqual(["openems"]);
+    expect(runtime.meteringProviders.names()).toEqual(bundled);
   });
 });
