@@ -36,7 +36,7 @@ A repeatable first-admin setup is open work in [issue #252](https://github.com/N
 
 While no organization exists, a signed-in person who is not a tenant is sent to `/setup` from the application's pages. The page exists only until the first organization does; afterwards it redirects to the home page.
 
-1. Choose a secret and set it as `MGM_BOOTSTRAP_TOKEN` in the server environment, then redeploy or restart. The variable is not in the Runtime configuration table yet; it is read by [`src/app/api/mgm/bootstrap/route.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/app/api/mgm/bootstrap/route.ts). Without it, setup answers "Organization bootstrap is not configured."
+1. Choose a secret and set it as `MGM_BOOTSTRAP_TOKEN` in the server environment, then redeploy or restart. The variable is described in [Runtime configuration](/setup#runtime-configuration). Without it, setup answers "Organization bootstrap is not configured."
 2. Sign in and open the installation. You land on **Set up your organization**.
 3. Enter the bootstrap token, the organization's name, its city and its country, and choose **Create organization**.
 4. Remove `MGM_BOOTSTRAP_TOKEN` from the environment once the organization exists.

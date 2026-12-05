@@ -46,7 +46,7 @@ The variables for step 5, with the full table in [Runtime configuration](/setup#
 | `SUPABASE_SERVICE_ROLE_KEY` | Every request. Server-only |
 | `MGM_APP_URL` | Sign-in links and payments. `https`, except on `localhost` |
 | `MGM_SMTP_URL` and `MGM_MAIL_FROM` | Sign-in by email |
-| `MGM_BOOTSTRAP_TOKEN` | Creating the first organization ([First sign-in and first organization](/install/first-run)). Not in the Runtime configuration table yet |
+| `MGM_BOOTSTRAP_TOKEN` | Creating the first organization ([First sign-in and first organization](/install/first-run)) |
 | `SUPABASE_INTERNAL_URL` and `MGM_PUBLIC_SUPABASE_COOKIE_NAME` | Only when the server reaches Supabase at a different host from the browser's |
 
 ::: warning What is missing

@@ -19,8 +19,8 @@ loads the platform plugins into it:
 | `metering-providers` | `meteringProviders` — registry of metering provider factories | — |
 | `openems-metering` | registers the `openems` factory | `meteringProviders` |
 | `fixture-metering` | registers the `synthetic` factory (site samples and per-meter energy series), only while `MGM_METERING_FIXTURES` is on (`src/lib/metering/fixture/plugin.ts`) | `meteringProviders` |
-| `payment-providers` | `paymentProviders` — registry of payment provider factories | — |
-| `pesapal` | registers the `pesapal` factory | `paymentProviders` |
+| `payment-providers` | `paymentProviderRegistry` — registry of payment provider factories | — |
+| `pesapal` | registers the `pesapal` factory | `paymentProviderRegistry` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
 | `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
