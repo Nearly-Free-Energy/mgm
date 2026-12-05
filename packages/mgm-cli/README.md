@@ -131,6 +131,17 @@ old file held, as `mgm logout` would; when it cannot, it says that the
 earlier session may still be live until it expires, and that revoking the
 MGM command line from Connected apps ends it (and the new one too).
 
+`mgm login` does not replace a token file the token store refuses (others
+can read it, it is a symbolic link or another user's, or its folder is
+refused; see the token store below). It says why and how to fix it, before
+it opens the browser, and signs nothing in. Replacing the file would leave
+its session live, with a refresh token others may have read, in no file
+`mgm` could end it from; once the file is fixed, the next `mgm login` reads
+it and ends that session. A file that is not a token file at all (empty,
+from another version, or naming an address `mgm` will not send a token to)
+is replaced, with a note that the session it held, if any, may still be
+live, and that revoking the MGM command line from Connected apps ends it.
+
 ### `mgm whoami`
 
 Names the installation, the signed-in person, the client kind and the file
@@ -165,19 +176,32 @@ What it does not end:
   keeps working there until it expires: the project's JWT expiry, one hour
   by default (ADR-008 decision 4). MGM's own routes refuse it at once.
 
-It sends the token only to the installation the token file names.
+It sends the token only to the installation and the Supabase Auth the
+token file names, after checking them as `mgm login` did (see the token
+store below).
+
+It takes the token file's lock only to read the file and delete it, and
+makes its requests after releasing it: once the file is gone no other
+command can refresh with its tokens, so `mgm logout` needs the lock for no
+longer than that.
 
 When MGM answers that it does not accept the token (401), `mgm` asks
-Supabase Auth itself (`GET /user`) before saying the session had already
-ended, since MGM answers 401 to every app request while it cannot reach
-Supabase Auth. The session counts as already ended only when Supabase Auth
-refuses the token too.
+Supabase Auth's token endpoint whether the session is still there, by
+refreshing the token it holds (no other command can be using it, since the
+file is deleted). The session counts as already ended (exit status 0) only
+when MGM refuses the token and the token endpoint refuses its refresh token
+outright (`invalid_grant`, or one of the codes Supabase Auth uses for a
+refresh token it no longer has). When the refresh works, `mgm` asks MGM
+once more with the new token. Any other answer from the token endpoint (a
+redirect, a 404 while its OAuth server is off, a proxy's page) is no answer
+about the session.
 
 If MGM cannot be reached, or does not answer that the session ended (its
 release has no logout route, client tokens are turned off, or Supabase Auth
-still accepts a token MGM refused), `mgm` still deletes the token file,
-exits with status 1, and says to revoke the MGM command line from Connected
-apps in MGM, which ends every session of it at once.
+still accepts a token MGM refused, or gives no definite answer), `mgm`
+still deletes the token file, exits with status 1, and says to revoke the
+MGM command line from Connected apps in MGM, which ends every session of it
+at once.
 
 ## The read commands
 
@@ -442,46 +466,129 @@ Where the files are:
 
 A token file holds the installation, its Supabase URL, anon key and token
 endpoint, the client id and kind, the access and refresh tokens, when the
-access token expires, and who it is signed in as.
+access token expires, and who it is signed in as. Every read checks the
+three addresses with the rules `mgm login` checked them by (https, or http
+only on this computer, and no user name or password in them), that the
+token endpoint is on the Supabase URL's origin, and that a file under
+`installations/` names the installation its folder is named for. A file
+that fails is refused before its token is sent anywhere, by every command.
+Which Supabase an installation uses cannot be checked from the file
+without asking the installation, so the Supabase URL itself is held only
+to those address rules.
 
-Only you can read them:
+Only you can read them. What `mgm` checks is the owner, the mode bits and,
+on macOS, the access list, of the files and of the folders from the base
+(`…/mgm`) down; it does not check the folders above the base.
 
 - `mgm` makes its directories `0700` and its files `0600`, and refuses a
   directory that is a symbolic link, belongs to someone else or that others
-  can write to.
+  can write to. When it writes, a folder of its own that others can only
+  list or enter is made `0700`.
 - It writes a file to a new temporary file, checks it, and renames it over
   the old one. If the file system left it readable by others (some report
   every file as `0777`), it deletes it and saves nothing.
-- It checks the file again on every read, without following a symbolic link,
-  and refuses one that is not yours or that others can read or write, saying
+- It checks the file and its folders again on every read, without following
+  a symbolic link (and without waiting on a FIFO in the file's place), and
+  refuses a file that is not yours or that others can read or write, saying
   why and how to fix it (`chmod 600 <file>`).
+- On macOS the mode bits do not show an access list, and an entry inherited
+  from a folder can let others read a `0600` file. So `mgm` also reads each
+  file's and folder's access list (`/bin/ls -led`) and refuses one with an
+  entry that allows anyone but you anything, saying to run `chmod -N <path>`;
+  when it writes, it removes such a list from its own folders and new file
+  (`/bin/chmod -N`) and saves nothing if one stays. Entries that only deny,
+  like the `group:everyone deny delete` macOS puts on your home folder, and
+  your own `user:<you> allow` entries are left alone. A list `mgm` cannot
+  read whole (an entry it cannot place under a file, a line in a shape it
+  does not know) is refused rather than passed over. On Linux, an access
+  list shows in the group bits, which the mode check already refuses.
 - Windows is refused for now: Node.js reports every file there as readable
   by everyone, so the check cannot be made from the mode, and checking the
   file's access list instead is not decided (#297). Use `mgm` from WSL.
 - The operating system's credential store is left for later.
 
 Each file has its own lock, `<file>.lock`. Supabase Auth replaces the refresh
-token on every refresh, and a refresh token used again after the project's
-reuse window (`refresh_token_reuse_interval`, 10 seconds locally; a hosted
-project's own setting governs) signs you out. So a command whose access token
-has less than a minute left takes the file's lock, reads the file again, and
-refreshes only if no other command did so meanwhile. Two commands never
-refresh with the same token. A lock is taken over once the command that holds
-it has stopped (when it was taken on this computer), or after 60 seconds; a
-lock taken on another computer, as with a config folder on a network disk,
-counts as held until then. Every request gives up after 20 seconds, so a
-running command always finishes well before that. A command waits up to 30
-seconds for another's lock.
+token on every refresh, and reusing a refresh token two or more rotations old
+after the project's reuse window (`refresh_token_reuse_interval`, 10 seconds
+locally; a hosted project's own setting governs) signs you out. So a command
+whose access token has less than a minute left takes the file's lock, reads
+the file again, and refreshes only if no other command did so meanwhile.
+`mgm logout` holds the lock only while it reads and deletes the file. If a
+refresh works but the new file cannot be saved, the file still holds the
+refresh token before it, which Supabase Auth accepts again, so the next
+command usually gets the sign-in back; run `mgm login` only if it says the
+sign-in has ended.
+
+A lock records the host name and boot id of the computer that took it (on
+Linux `/proc/sys/kernel/random/boot_id`, on macOS `kern.bootsessionuuid`;
+both change when the computer restarts and not when its clock is set).
+
+- A lock taken on this computer since it last started (the same host name
+  and boot id) is taken over only once the command that holds it has
+  stopped. How old it is, or what the clock said when it was taken, does
+  not matter: a command that is slow, suspended (Ctrl-Z) or waiting on the
+  network keeps it for as long as it runs.
+- Any other lock (taken on another computer, as with a config folder on a
+  network disk, including one with the same host name; taken on this one
+  before it last started; or taken where the boot id cannot be read) has a
+  process that cannot be checked from here. It is taken over once the
+  waiting command has seen it unchanged for 60 seconds, counted on a clock
+  that setting the time does not move (a monotonic clock), so neither a
+  step in its own clock (a time sync, or a person setting it) nor another
+  computer's clock shortens the minute. The command holding a lock touches
+  it every 10 seconds, which changes the file, so only one that has
+  stopped, or stalled for a minute (a laptop asleep), loses it. The time a
+  touch writes is never compared with the waiting command's clock, so
+  computers whose clocks differ do not take each other's locks.
+- A lock is written whole to a temporary file and then linked into place,
+  so a command killed while taking it leaves no lock behind.
+
+Two limits: two computers that share a config folder and report the same
+host name and boot id (containers given the same host name on one
+computer, each with its own process ids) would check each other's process
+ids among their own; and a process id the system gives to another program
+after the holder stopped keeps its lock until you delete it, as does a
+holder that has stopped but whose parent has not yet collected it (a
+zombie process), which still counts as running.
+
+A command waits up to 30 seconds for another's lock, then says so, naming
+the lock file and, for a command on this computer, its process id; delete
+the lock only if no `mgm` command is running. While the lock in the way is
+one whose process it cannot check and that has not changed since it
+started waiting, it waits on until it can judge it, 60 seconds after it
+first saw that lock, rather than giving up just before it could take it
+over; never more than two and a half minutes in all.
 
 Only one waiting command takes over a stale lock at a time: it first takes a
-second, short-lived lock (`<file>.lock.break`), checks again that the lock is
-the stale one, moves it aside, and deletes it only if it moved that same
-file. A `.lock.break` left behind by a command killed in those few file
-operations is removed after 5 seconds; only that removal is a plain check
-then delete.
+second lock, `<file>.lock.break`, under the same rules, checks again that the
+lock is the stale one, moves it aside, and deletes it only if what it moved
+is that same lock and still stale. Anything else it moved is put back (by a
+copy, on a file system without hard links); if another command took the
+place meanwhile, it is left beside the lock as
+`<file>.lock.stale.<random>` rather than deleted, since it may be a running
+command's. The place is empty while a lock is aside, so in the rare case
+that the lock moved was a running command's (it touched or replaced its lock
+in the same instant), a third command taking the place then can run beside
+it. A command releases its own lock the same way, so it never deletes
+a lock that replaced its own. While the command taking over a lock is
+stalled, others wait for it, and give up after 30 seconds naming
+`<file>.lock.break`. A stale lock that cannot be moved (a file system that
+refuses) is tried again until the 30 seconds are up, and the error then
+names it so you can delete it.
+
+So beside a token file you may find, rarely, a `<file>.lock.stale.<random>`
+or `<file>.lock.break.stale.<random>` left as above, or a
+`<file>.lock.<random>.new` or `<file>.lock.break.<random>.new`, the record
+of a command killed in the moment between writing it and linking it into
+place, which every waiting command also does each time it tries for the
+lock. None of them is a lock, and `mgm` never reads them; delete them when
+no `mgm` command is running.
 
 When a refresh is refused (you revoked the app, or the session ended), the
-command says to run `mgm login` again.
+command says to run `mgm login` again. Only a 400 or 401 whose code says the
+refresh token is no good counts as a refusal; any other answer from the token
+endpoint (a redirect, a 404, a proxy's page) is reported as Supabase Auth not
+answering, and the token file is kept as it is.
 
 ## The assistant bridge: `mgm mcp`
 
