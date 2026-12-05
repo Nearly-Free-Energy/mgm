@@ -47,8 +47,11 @@ function repository(meters: TenantMeter[] | Error) {
   const listMeterAssignments = vi.fn(async () => {
     throw new Error("the home reads no assignments over a range");
   });
+  const billedMonth = vi.fn(async () => {
+    throw new Error("the home reads no bill");
+  });
   return {
-    repo: { listMetersInForce, listMeterAssignments } satisfies TenantAppRepository,
+    repo: { listMetersInForce, listMeterAssignments, billedMonth } satisfies TenantAppRepository,
     listMetersInForce,
   };
 }

@@ -2843,6 +2843,13 @@ export type Database = {
         Args: { _access_id: string; _tenant_id: string }
         Returns: boolean
       }
+      fn_tenant_billed_month: {
+        Args: { _month: string; _tenant_id: string }
+        Returns: {
+          timezone: string
+          usage_kwh: number
+        }[]
+      }
       fn_tenant_home: {
         Args: { _tenant_id: string }
         Returns: {

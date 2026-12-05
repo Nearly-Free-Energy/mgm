@@ -47,6 +47,17 @@ type MeterLinkRow = {
  */
 export type TenantMeterLabels = "name" | "component";
 
+/**
+ * Whether the billed month is read (#239): `read` for a person's own
+ * session, `withheld` for an agent client, whose token cannot run
+ * fn_tenant_billed_month anyway (20261205110000) and to which ADR-007
+ * decision 7 lets no billing figure reach.
+ */
+export type TenantBills = "read" | "withheld";
+
+/** A month's first day, the only date fn_tenant_billed_month takes. */
+const MONTH_START_RE = /^\d{4}-\d{2}-01$/;
+
 /** The columns of the linked device each read selects, by how meters are labelled. */
 const DEVICE_COLUMNS: Record<TenantMeterLabels, string> = {
   name: "devices!inner(id, name, device_type)",
@@ -86,9 +97,10 @@ function toMeters(rows: MeterLinkRow[], labels: TenantMeterLabels): TenantMeter[
 
 export function createSupabaseTenantAppRepository(
   supabase: SupabaseClient,
-  options: { meterLabels?: TenantMeterLabels } = {}
+  options: { meterLabels?: TenantMeterLabels; bills?: TenantBills } = {}
 ): TenantAppRepository {
   const labels = options.meterLabels ?? "name";
+  const bills = options.bills ?? "read";
   const columns = `device_id, role, effective_from, effective_to, ${DEVICE_COLUMNS[labels]}`;
   return {
     async listMetersInForce(tenantId: string, date: string): Promise<TenantMeter[]> {
@@ -150,6 +162,29 @@ export function createSupabaseTenantAppRepository(
         .order("effective_from");
       if (error) throw new Error(`Could not read the tenant's meters: ${error.message}`);
       return toMeters((data ?? []) as unknown as MeterLinkRow[], labels);
+    },
+
+    async billedMonth(tenantId: string, monthStart: string): Promise<{ kwh: number; timezone: string } | null> {
+      if (bills === "withheld") return null;
+      if (!MONTH_START_RE.test(monthStart)) throw new Error(`Invalid month start: ${monthStart}`);
+      // The function checks that the caller holds a tenant row for the unit
+      // and that the tenant app is on, answers nothing while billing is off,
+      // and returns only a closed, gateway-read bill for exactly this
+      // calendar month: its usage_kwh and the period's zone, nothing else.
+      const { data, error } = await supabase.rpc("fn_tenant_billed_month", {
+        _tenant_id: tenantId,
+        _month: monthStart,
+      });
+      if (error) throw new Error(`Could not read the tenant's billed month: ${error.code ?? "unknown"}`);
+      const rows = (data ?? []) as { usage_kwh: unknown; timezone: unknown }[];
+      // One bill per unit and period (idx_billing_line_items_period_household),
+      // and periods of a microgrid do not overlap, so more than one row is
+      // not a figure this view can trust: show the summed days instead.
+      if (rows.length !== 1) return null;
+      const [{ usage_kwh: usage, timezone }] = rows;
+      const kwh = typeof usage === "number" ? usage : typeof usage === "string" ? Number(usage) : NaN;
+      if (!Number.isFinite(kwh) || kwh < 0 || typeof timezone !== "string") return null;
+      return { kwh, timezone };
     },
   };
 }
