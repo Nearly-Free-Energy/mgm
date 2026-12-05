@@ -67,6 +67,13 @@ export interface CommunityManagementRepository {
   getUserRoles(): Promise<UserRoleRecord[]>;
   /** Rejects when plugin state cannot be read; the operations answer 503. */
   isPluginEnabled(organizationId: string): Promise<boolean>;
+  /**
+   * The two organization lookups return null only for a row that is not
+   * there (the operations refuse it as outside the organization) and throw
+   * when a read fails (the operations answer 503 through
+   * `lookupOrganization`), so a database that did not answer is not taken
+   * for a refusal of the person.
+   */
   getCommunityOrganizationId(communityId: string): Promise<string | null>;
   getMicrogridOrganization(
     microgridId: string
