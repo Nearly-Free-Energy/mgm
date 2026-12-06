@@ -152,8 +152,8 @@ const RELEASE_4_API_ROUTES = [
   /^\/api\/billing-line-items\/[^/]+\/pay$/,
   // Pesapal IPN webhook (unauthenticated server-to-server).
   /^\/api\/payments\/ipn$/,
-  // Payment attempts: refresh, reconcile, worker.
-  /^\/api\/payments\/attempts\/[^/]+\/(?:refresh|reconcile)$/,
+  // Payment attempts: refresh, close, reconcile, worker.
+  /^\/api\/payments\/attempts\/[^/]+\/(?:refresh|close|reconcile)$/,
   /^\/api\/payments\/reconcile-worker$/,
   // Org-default merchant accounts + community overrides.
   /^\/api\/organizations\/[^/]+\/payment-accounts(?:\/[^/]+)?$/,

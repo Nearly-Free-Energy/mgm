@@ -18,6 +18,8 @@ import type {
   BillSnapshot,
   CommunityOverrideInput,
   MerchantAccountSetup,
+  PaymentAttempt,
+  PaymentReceipt,
   PaymentsCapabilityContract,
   PaymentsRepository,
   PaymentsResult,
@@ -26,7 +28,7 @@ import type {
   RepositoryError,
   SaveMerchantAccountInput,
 } from "./repository";
-import { ATTEMPT_NOT_OPEN, CHECKOUT_NOT_SUBMITTED, MAX_ATTENTION_ATTEMPTS, PAYMENT_NOTIFICATION_PATH } from "./repository";
+import { ATTEMPT_NOT_OPEN, CHECKOUT_NOT_SUBMITTED, CLOSED_UNPAID, MAX_ATTENTION_ATTEMPTS, PAYMENT_NOTIFICATION_PATH } from "./repository";
 import { checkoutWasNotSubmitted, snapshotToAttemptOutcome } from "./providers/types";
 import type { CheckoutResult } from "./providers/types";
 import { stablePaymentLinkPath } from "./payment-link";
@@ -42,8 +44,9 @@ export const READINESS_UNREADABLE = "Could not check whether online payments are
  * Failure codes this class writes for its own bookkeeping, which listAttention
  * leaves out of failures: a checkout replaced by a newer one before it
  * reached the provider (ensureCheckout), and one the provider never
- * accepted, which the customer is told to retry (ensureCheckout). No money
- * moved in either, and a manager has nothing to do about the bill. If either
+ * accepted, which the customer is told to retry (ensureCheckout), and one a
+ * manager closed unpaid (closeUnpaidAttempt). No money moved in any of
+ * them, and a manager has nothing to do about the bill. If either
  * code starts meaning a payment the customer made, or another bookkeeping
  * code is written, revisit.
  *
@@ -52,7 +55,7 @@ export const READINESS_UNREADABLE = "Could not check whether online payments are
  * the `payments.not-submitted` watcher reports
  * (./surface/attention-signals.ts).
  */
-const BOOKKEEPING_FAILURES = ["checkout_superseded", CHECKOUT_NOT_SUBMITTED] as const;
+const BOOKKEEPING_FAILURES = ["checkout_superseded", CHECKOUT_NOT_SUBMITTED, CLOSED_UNPAID] as const;
 
 type AttentionQuery = { status: AttentionAttempt["status"]; since?: string; failureCode?: typeof CHECKOUT_NOT_SUBMITTED };
 
@@ -86,6 +89,33 @@ const sameSpacing = (s: string) => s.trim().split(/\s+/).filter(Boolean).join(" 
  * (20261010202643_payments_integrity.sql, its only definition); if they
  * change, revisit. Anything else is a 500 with no detail.
  */
+/** The attempt statuses a checkout is open in: the provider has not reported it final. */
+const OPEN_ATTEMPT_STATUSES: readonly PaymentAttempt["status"][] = ["pending", "confirmation_pending"];
+
+/** closeUnpaidAttempt's refusals: fixed copy, never a database message. */
+export const CLOSE_ATTEMPT_COPY = {
+  notOpen: "This checkout is no longer open, so there is nothing to close.",
+  unknownOutcome:
+    "Submission outcome is unknown. Await provider notification or investigate this reference with the provider; do not resubmit.",
+  paid: "The provider has recorded a payment on this checkout, so it cannot be closed unpaid.",
+  forbidden: "Only a manager of this organization can close a checkout.",
+  notFound: "Payment attempt not found.",
+  unavailable: "Could not close this checkout. Try again shortly.",
+} as const;
+
+/** fn_payment_close_unpaid's refusals, by the DETAIL code it raises (20261206110000), never by message. */
+function closeRefusal(error: RepositoryError) {
+  const refuse = (status: 403 | 404 | 409 | 500, code: string, message: string) => ({ ok: false as const, status, code, message });
+  switch (error.details) {
+    case "forbidden": return refuse(403, "payments_scope_mismatch", CLOSE_ATTEMPT_COPY.forbidden);
+    case "attempt_not_found": return refuse(404, "payments_attempt_not_found", CLOSE_ATTEMPT_COPY.notFound);
+    case "attempt_not_open": return refuse(409, "payments_attempt_not_open", CLOSE_ATTEMPT_COPY.notOpen);
+    case "unknown_outcome": return refuse(409, "payments_no_tracking", CLOSE_ATTEMPT_COPY.unknownOutcome);
+    case "attempt_paid": return refuse(409, "payments_attempt_paid", CLOSE_ATTEMPT_COPY.paid);
+    default: return refuse(500, "payments_unavailable", CLOSE_ATTEMPT_COPY.unavailable);
+  }
+}
+
 function reconcileRefusal(error: RepositoryError) {
   const refuse = (status: 403 | 409 | 500, code: string, message: string) => ({ ok: false as const, status, code, message });
   if (error.code === "42501") return refuse(403, "payments_scope_mismatch", RECONCILE_COPY.forbidden);
@@ -653,16 +683,25 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
     if (!attempt.provider_tracking_id) {
       return { ok: false as const, status: 409 as const, code: "payments_no_tracking", message: "Submission outcome is unknown. Await provider notification or investigate this reference with the provider; do not resubmit." };
     }
+    const asked = await this.askProvider(attempt as PaymentAttempt & { provider_tracking_id: string });
+    if (!asked.ok) return asked;
+    return this.applySnapshot({ attemptId, snapshot: asked.snapshot });
+  }
+
+  /**
+   * The provider's own answer about an attempt with a tracking id, read
+   * with the merchant account version the attempt was created under, or the
+   * refusal Refresh status gives when it cannot be had.
+   */
+  private async askProvider(attempt: PaymentAttempt & { provider_tracking_id: string }) {
     const original = await this.repo.loadAttemptAccount(attempt);
     if (!original) return { ok: false as const, status: 409 as const, code: "payments_not_configured", message: "The original merchant account version is unavailable." };
-    const account = { account: original };
-    const provider = await this.providers.forAccount(account.account);
+    const provider = await this.providers.forAccount(original);
     if (!provider.ok) {
       return { ok: false as const, status: 503 as const, code: provider.code, message: provider.message };
     }
-    let snapshot;
     try {
-      snapshot = await provider.provider.getTransaction(attempt.provider_tracking_id);
+      return { ok: true as const, snapshot: await provider.provider.getTransaction(attempt.provider_tracking_id) };
     } catch {
       return {
         ok: false as const,
@@ -671,7 +710,63 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
         message: "Provider verification is unavailable. Please try refreshing later.",
       };
     }
-    return this.applySnapshot({ attemptId, snapshot });
+  }
+
+  /**
+   * Closes an open checkout attempt the provider has not reported paid, so
+   * the bill can get a new one (payments.close-attempt; #85). The provider
+   * is asked first, as Refresh status asks it, and what it verifies is
+   * recorded: an attempt it reports paid or failed is settled by that, not
+   * closed (`closed: false`). Only an attempt still open afterwards is
+   * closed, by fn_payment_close_unpaid, which checks the actor, the status
+   * and the receipts again under the bill's lock. If the provider cannot be
+   * asked, nothing is closed: closing on no answer could leave a payment
+   * the payer made unrecorded until Pesapal notifies MGM.
+   *
+   * An attempt already closed answers as it is, asking no provider, so a
+   * repeated send changes nothing (repeat "safe").
+   *
+   * Runs while the plugins are off, as Refresh status and reconciliation
+   * do (__tests__/capability-gating.test.ts): it submits nothing new.
+   */
+  async closeUnpaidAttempt(attemptId: string) {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    if (!UUID_RE.test(attemptId)) {
+      return { ok: false as const, status: 400 as const, code: "payments_invalid_attempt", message: "Invalid attempt id — expected UUID." };
+    }
+    if (!this.scope.userId) {
+      return { ok: false as const, status: 401 as const, code: "payments_unauthenticated", message: "Authentication required." };
+    }
+    const attempt = await this.repo.getAttempt(attemptId);
+    if (!attempt || attempt.org_id !== this.scope.organizationId) {
+      return this.scopeMismatch();
+    }
+    const receiptsAfter = () => this.repo.listReceiptsForAttempt(attemptId).catch(() => [] as PaymentReceipt[]);
+    if (attempt.status === "failed" && attempt.failure_code === CLOSED_UNPAID) {
+      return { ok: true as const, data: { attempt, receipts: await receiptsAfter(), closed: true } };
+    }
+    if (!OPEN_ATTEMPT_STATUSES.includes(attempt.status)) {
+      return { ok: false as const, status: 409 as const, code: "payments_attempt_not_open", message: CLOSE_ATTEMPT_COPY.notOpen };
+    }
+    if (!attempt.provider_tracking_id) {
+      return { ok: false as const, status: 409 as const, code: "payments_no_tracking", message: CLOSE_ATTEMPT_COPY.unknownOutcome };
+    }
+    const asked = await this.askProvider(attempt as PaymentAttempt & { provider_tracking_id: string });
+    if (!asked.ok) return asked;
+    const applied = await this.applySnapshot({ attemptId, snapshot: asked.snapshot });
+    if (!applied.ok) return applied;
+    if (!OPEN_ATTEMPT_STATUSES.includes(applied.data.attempt.status)) {
+      return { ok: true as const, data: { ...applied.data, closed: false } };
+    }
+    const { error } = await this.repo.closeUnpaidAttempt({
+      attemptId,
+      actorUserId: this.scope.userId,
+      actorClientId: this.scope.clientId,
+    });
+    if (error) return closeRefusal(error);
+    const closed = (await this.repo.getAttempt(attemptId)) ?? attempt;
+    return { ok: true as const, data: { attempt: closed, receipts: await receiptsAfter(), closed: closed.status === "failed" } };
   }
 
   private async applySnapshot(input: {

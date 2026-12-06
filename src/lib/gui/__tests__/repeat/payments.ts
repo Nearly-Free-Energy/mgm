@@ -1,6 +1,6 @@
 /**
  * The twice-sent cases of the payments plugin's actions (../repeat.db.test.ts),
- * with their fixture: one organization with a draft period of four bills, a
+ * with their fixture: one organization with a draft period of five bills, a
  * default Pesapal merchant account with an encrypted secret (so the attempts'
  * account version decrypts), and an attempt on each bill.
  *
@@ -47,6 +47,8 @@ const WAITING = attempt(2);
 const SHORT = attempt(3);
 /** Bill 4 (3,000): held, with a receipt of exactly 3,000. */
 const EXACT = attempt(4);
+/** Bill 5 (2,000): a checkout the provider reports still unpaid, to close. */
+const UNPAID = attempt(5);
 
 const reference = (n: number) => `MGM-repeat-${n}`;
 
@@ -63,6 +65,7 @@ const TRANSACTIONS: Readonly<Record<string, TransactionSnapshot>> = {
     raw: {},
   },
   "trk-wait": { trackingId: "trk-wait", status: "pending", raw: {} },
+  "trk-unpaid": { trackingId: "trk-unpaid", status: "pending", raw: {} },
 };
 
 const unused = () => {
@@ -114,6 +117,14 @@ export const PAYMENTS_CASES: CaseModule = {
           { column: "payment_attempts.updated_at", row: { id: WAITING }, reason: "stamped on every update, not read for a pending attempt" },
         ],
       },
+    ],
+    // The attempt is closed already: fn_payment_close_unpaid answers
+    // already_closed, and the capability returns before it asks the
+    // provider, so the second send writes nothing: 200. If the capability
+    // comes to ask the provider about a closed attempt first, this case's
+    // second send may write, and the case fails.
+    "payments.close-attempt": [
+      { label: "the provider reports it unpaid", as: "manager", params: { id: UNPAID }, body: () => ({}), first: 200, second: 200 },
     ],
     // The attempt no longer needs reconciliation: 409.
     "payments.record-adjustment": [
@@ -196,7 +207,7 @@ export const PAYMENTS_CASES: CaseModule = {
       const { error } = await svc.from(table).insert(value);
       if (error) throw new Error(`[repeat payments] ${table}: ${error.message}`);
     };
-    const totals = [15000, 15000, 5000, 3000];
+    const totals = [15000, 15000, 5000, 3000, 2000];
     await insert("organizations", { id: ORG, name: "Repeat Payments Org" });
     await insert("communities", [
       { id: COMMUNITY, org_id: ORG, name: "Repeat Payments Community" },
@@ -278,6 +289,7 @@ export const PAYMENTS_CASES: CaseModule = {
       checkout(2, "trk-wait", "pending"),
       checkout(3, "trk-short", "needs_reconciliation"),
       checkout(4, "trk-exact", "needs_reconciliation"),
+      checkout(5, "trk-unpaid", "pending"),
     ]);
     const receipt = (n: number, amount: number, tracking: string) => ({
       org_id: ORG,

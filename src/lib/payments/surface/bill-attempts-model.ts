@@ -34,6 +34,7 @@ import { tenantRowLabel } from "@/lib/tenant-label";
 export const REFRESH_ATTEMPT_ACTION = { id: "payments.refresh-attempt", title: "Refresh status" } as const;
 export const RECORD_ADJUSTMENT_ACTION = { id: "payments.record-adjustment", title: "Record completed adjustment" } as const;
 export const ACCEPT_RECEIPTS_ACTION = { id: "payments.accept-receipts", title: "Accept exact receipts" } as const;
+export const CLOSE_ATTEMPT_ACTION = { id: "payments.close-attempt", title: "Close unpaid checkout" } as const;
 
 /** The query parameter naming the bill whose attempts are shown. */
 export const BILL_PARAM = "bill";
@@ -65,6 +66,7 @@ export const FAILURE_NOTES: Readonly<Record<string, string>> = {
   checkout_superseded: "Replaced by a newer checkout.",
   checkout_not_submitted: "The checkout never reached the provider.",
   confirmation_pending: "The provider has not confirmed this checkout yet.",
+  closed_unpaid: "Closed unpaid by a manager after the provider reported no payment.",
 };
 export const OTHER_FAILURE_NOTE = "The provider could not start this checkout.";
 /** refreshPaymentStatus's own copy for an attempt with no tracking id (./capability.ts); if it changes, so may this. */
@@ -246,6 +248,9 @@ function receiptsText(fmt: Fmt, receipts: readonly BillReceipt[]): Value {
  * The actions an attempt offers. Refresh status only on an attempt with a
  * tracking id, which refreshPaymentStatus needs (it refuses the others with
  * the unknown-outcome copy, which the row's note already says). Both
+ * Close unpaid checkout on an open attempt with a tracking id, which
+ * closeUnpaidAttempt needs before it asks the provider (./capability.ts:
+ * it refuses an attempt that is not open, or has no tracking id). Both
  * reconciliations on an attempt that needs reconciliation; each action's
  * own input fixes its resolution (../schemas.ts), so neither needs a
  * prefill, and their available() says when one does not apply.
@@ -254,6 +259,9 @@ export function attemptActions(a: BillAttempt): ActionLink[] {
   const params = { id: a.id };
   const out: ActionLink[] = [];
   if (a.hasTracking) out.push({ action: REFRESH_ATTEMPT_ACTION.id, params });
+  if (a.hasTracking && (a.status === "pending" || a.status === "confirmation_pending")) {
+    out.push({ action: CLOSE_ATTEMPT_ACTION.id, params });
+  }
   if (a.status === "needs_reconciliation") {
     out.push({ action: RECORD_ADJUSTMENT_ACTION.id, params });
     out.push({ action: ACCEPT_RECEIPTS_ACTION.id, params });

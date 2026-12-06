@@ -109,6 +109,7 @@ export function baseRepo(overrides: Partial<PaymentsRepository> = {}): PaymentsR
     findAttemptByTracking: async () => null,
     applyBillPayment: async () => ({ error: null }),
     reconcileAttempt: async () => ({ error: null }),
+    closeUnpaidAttempt: async () => ({ outcome: "closed" as const, error: null }),
     findSetupAccount: async () => ({ account: null, error: null }),
     findOverrideAccounts: async () => ({ accounts: [], error: null }),
     readSetupSecret: async () => null,

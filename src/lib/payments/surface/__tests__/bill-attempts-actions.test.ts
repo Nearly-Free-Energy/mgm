@@ -245,6 +245,7 @@ describe("the contributed actions", () => {
   it("stay enabled while Payments is off, as their routes accept them then, and the view's tab stays listed", () => {
     expect(PAYMENTS_SURFACE.actions!.map((a) => [a.id, a.whilePluginOff])).toEqual([
       ["payments.refresh-attempt", "enabled"],
+      ["payments.close-attempt", "enabled"],
       ["payments.record-adjustment", "enabled"],
       ["payments.accept-receipts", "enabled"],
       ["payments.save-merchant-account", "enabled"],

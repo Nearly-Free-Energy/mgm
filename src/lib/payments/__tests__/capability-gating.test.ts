@@ -167,6 +167,19 @@ const GATING = {
       provider: ["forAccount", "getTransaction"],
     },
   },
+  closeUnpaidAttempt: {
+    gate: "available-while-disabled",
+    kind: "verification",
+    reason:
+      "The rollout rule keeps verification available, and the payments_disabled message says reconciliation stays available: it asks the provider about an attempt already submitted, records what it verifies as Refresh status does, and closes the attempt unpaid only when the provider still has no outcome, so the bill is no longer held by a checkout nobody will pay. It submits nothing new.",
+    invalidatedBy:
+      "the rollout rule no longer keeping verification available, the payments_disabled message no longer promising reconciliation, or closing submitting anything new to the provider",
+    // Refresh status's writes, then the close.
+    reaches: {
+      writes: ["closeUnpaidAttempt", "commitVerification", "markAttemptStatus"],
+      provider: ["forAccount", "getTransaction"],
+    },
+  },
   handleNotification: {
     gate: "available-while-disabled",
     kind: "verification",
@@ -230,6 +243,7 @@ const PRIVATE_HELPERS = [
   "scopeMismatch",
   "billToDescription",
   "applySnapshot",
+  "askProvider",
   "parseEnvelope",
   "holdForConfirmation",
   "checkoutSuperseded",
@@ -266,6 +280,7 @@ const REPOSITORY_ACCESS = {
   findAttemptByTracking: "read",
   applyBillPayment: "write",
   reconcileAttempt: "write",
+  closeUnpaidAttempt: "write",
   findSetupAccount: "read",
   findOverrideAccounts: "read",
   readSetupSecret: "read",
@@ -563,6 +578,14 @@ const AVAILABLE_CALLS: Record<
     repo: { getAttempt: async () => attempt() },
     call: (cap) => cap.refreshPaymentStatus(ATTEMPT),
     does: { provider: ["getTransaction"], writes: ["commitVerification"] },
+  },
+  // The runs' provider reports the payment completed while the fake
+  // attempt reads as still open, so the run reaches both the verification
+  // and the close.
+  closeUnpaidAttempt: {
+    repo: { getAttempt: async () => attempt() },
+    call: (cap) => cap.closeUnpaidAttempt(ATTEMPT),
+    does: { provider: ["getTransaction"], writes: ["closeUnpaidAttempt", "commitVerification"] },
   },
   handleNotification: {
     repo: {

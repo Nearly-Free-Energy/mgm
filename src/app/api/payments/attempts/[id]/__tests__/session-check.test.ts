@@ -1,6 +1,6 @@
 /**
- * POST /api/payments/attempts/[id]/refresh and /reconcile look the attempt
- * up on the service role before composing Payments. Both ask Supabase Auth
+ * POST /api/payments/attempts/[id]/refresh, /reconcile and /close look the
+ * attempt up on the service role before composing Payments. Each asks Supabase Auth
  * for the session first, so a session signed out elsewhere (whose token
  * middleware still verifies) gets 401 before that lookup runs.
  */
@@ -29,6 +29,7 @@ vi.mock("@/lib/payments/compose", () => ({
 
 import { POST as refresh } from "../refresh/route";
 import { POST as reconcile } from "../reconcile/route";
+import { POST as close } from "../close/route";
 
 const ATTEMPT_ID = "12345678-1234-1234-1234-123456789012";
 
@@ -36,8 +37,8 @@ function call(handler: typeof refresh, name: string) {
   return handler(
     new NextRequest(`http://localhost/api/payments/attempts/${ATTEMPT_ID}/${name}`, {
       method: "POST",
-      // Each route's own valid body: refresh takes none, reconcile an action.
-      body: JSON.stringify(name === "refresh" ? {} : { action: "accept_exact" }),
+      // Each route's own valid body: refresh and close take none, reconcile an action.
+      body: JSON.stringify(name === "reconcile" ? { action: "accept_exact" } : {}),
     }),
     { params: Promise.resolve({ id: ATTEMPT_ID }) }
   );
@@ -50,6 +51,7 @@ beforeEach(() => {
 describe.each([
   ["refresh", refresh],
   ["reconcile", reconcile],
+  ["close", close],
 ] as const)("POST /api/payments/attempts/[id]/%s", (name, handler) => {
   it("answers 401 without a live session, before the service-role lookup", async () => {
     getUserMock.mockResolvedValue({ data: { user: null }, error: null });

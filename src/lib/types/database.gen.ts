@@ -2543,6 +2543,10 @@ export type Database = {
         Args: { _account_id: string; _org_id: string; _version: number }
         Returns: Json
       }
+      fn_payment_close_unpaid: {
+        Args: { _actor: string; _actor_client_id?: string; _attempt_id: string }
+        Returns: string
+      }
       fn_payment_commit_verification: {
         Args: {
           _amount: number

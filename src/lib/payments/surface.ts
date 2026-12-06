@@ -69,7 +69,9 @@ import {
   ACCEPT_RECEIPTS_BODY_VERSION,
   AcceptReceiptsBody,
   CLEAR_COMMUNITY_OVERRIDE_BODY_VERSION,
+  CLOSE_ATTEMPT_BODY_VERSION,
   ClearCommunityOverrideBody,
+  CloseAttemptBody,
   RECORD_ADJUSTMENT_BODY_VERSION,
   REFRESH_ATTEMPT_BODY_VERSION,
   RecordAdjustmentBody,
@@ -97,6 +99,7 @@ import {
   ACCEPT_RECEIPTS_ACTION,
   BILL_ATTEMPTS_KEYS,
   BILL_PARAM,
+  CLOSE_ATTEMPT_ACTION,
   RECORD_ADJUSTMENT_ACTION,
   REFRESH_ATTEMPT_ACTION,
 } from "./surface/bill-attempts-model";
@@ -180,9 +183,10 @@ export const PAYMENTS_SURFACE: Contribution = {
   // resolution (../schemas.ts). No other view shows payment attempts; if one does, revisit.
   // Who may act is the routes' and the capability's to decide: any staff
   // member with access to the organization (./surface/bill-attempts.ts).
-  // All three stay enabled while Payments is off (whilePluginOff), since
+  // All four stay enabled while Payments is off (whilePluginOff), since
   // their routes are the PaymentExemptions "POST
-  // /api/payments/attempts/[id]/refresh" and "POST
+  // /api/payments/attempts/[id]/refresh", "POST
+  // /api/payments/attempts/[id]/close" and "POST
   // /api/payments/attempts/[id]/reconcile" in
   // src/lib/runtime/__tests__/route-rules.ts; if one goes, drop the field
   // from its actions.
@@ -203,6 +207,28 @@ export const PAYMENTS_SURFACE: Contribution = {
       bind: { path: { id: "paymentAttempt" } },
       risk: "write",
       confirm: "none",
+      humanOnly: true,
+      repeat: "safe",
+      targeted: false,
+      startsFrom: "any",
+      whilePluginOff: "enabled",
+    },
+    // Closes an open checkout the provider says was not paid, so the bill
+    // can take a new one (#85). The capability asks the provider first and
+    // records a payment instead if it finds one; it never records a figure
+    // a person enters, so "write", not "money". Confirmed, since it ends a
+    // checkout a tenant may still have open. The loader offers it only on
+    // open attempts with a tracking id.
+    {
+      ...CLOSE_ATTEMPT_ACTION,
+      target: "paymentAttempt",
+      input: CloseAttemptBody,
+      inputVersion: CLOSE_ATTEMPT_BODY_VERSION,
+      method: "POST",
+      path: "/api/payments/attempts/[id]/close",
+      bind: { path: { id: "paymentAttempt" } },
+      risk: "write",
+      confirm: "confirm",
       humanOnly: true,
       repeat: "safe",
       targeted: false,

@@ -1,5 +1,5 @@
 /**
- * POST /api/payments/attempts/[id]/refresh and /reconcile parse their body
+ * POST /api/payments/attempts/[id]/refresh, /reconcile and /close parse their body
  * (src/lib/payments/schemas.ts) once the session is live and before the
  * attempt is looked up: a body that does not parse answers 400
  * { error, field?, code: "invalid_body" } and reaches neither the service
@@ -22,12 +22,14 @@ vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => createServ
 
 const reconcileMock = vi.fn();
 const refreshMock = vi.fn();
+const closeMock = vi.fn();
 const disposeMock = vi.fn();
 const composePaymentsMock = vi.fn();
 vi.mock("@/lib/payments/compose", () => ({ composePayments: (...args: unknown[]) => composePaymentsMock(...args) }));
 
 import { POST as refresh } from "../refresh/route";
 import { POST as reconcile } from "../reconcile/route";
+import { POST as close } from "../close/route";
 
 const ATTEMPT_ID = "12345678-1234-4234-8234-123456789012";
 
@@ -44,15 +46,17 @@ beforeEach(() => {
   maybeSingleMock.mockResolvedValue({ data: { id: ATTEMPT_ID, org_id: "org-1" }, error: null });
   reconcileMock.mockResolvedValue({ ok: true, data: { attempt: { id: ATTEMPT_ID } } });
   refreshMock.mockResolvedValue({ ok: true, data: { attempt: { id: ATTEMPT_ID }, receipts: [] } });
+  closeMock.mockResolvedValue({ ok: true, data: { attempt: { id: ATTEMPT_ID }, receipts: [], closed: true } });
   composePaymentsMock.mockResolvedValue({
     ok: true,
-    data: { payments: { reconcile: reconcileMock, refreshPaymentStatus: refreshMock }, dispose: disposeMock },
+    data: { payments: { reconcile: reconcileMock, refreshPaymentStatus: refreshMock, closeUnpaidAttempt: closeMock }, dispose: disposeMock },
   });
 });
 
 describe.each([
   ["refresh", refresh, { action: "accept_exact" }, "Unknown field: action"],
   ["reconcile", reconcile, { action: "accept_exact", attemptId: "x" }, "Unknown field: attemptId"],
+  ["close", close, { status: "failed" }, "Unknown field: status"],
 ] as const)("POST /api/payments/attempts/[id]/%s", (name, handler, unknown, message) => {
   it("refuses an unknown key with 400 invalid_body, before the lookup and the capability", async () => {
     const res = await call(handler, name, JSON.stringify(unknown));
@@ -122,5 +126,23 @@ describe("POST /api/payments/attempts/[id]/refresh", () => {
     const res = await call(refresh, "refresh", "{}");
     expect(res.status).toBe(200);
     expect(refreshMock).toHaveBeenCalledWith(ATTEMPT_ID);
+  });
+});
+
+describe("POST /api/payments/attempts/[id]/close", () => {
+  it("closes with an empty body", async () => {
+    const res = await call(close, "close", "{}");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ attempt: { id: ATTEMPT_ID }, receipts: [], closed: true });
+    expect(closeMock).toHaveBeenCalledWith(ATTEMPT_ID);
+    expect(disposeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on the capability's refusal as { error, reason }", async () => {
+    closeMock.mockResolvedValue({ ok: false, status: 409, code: "payments_attempt_not_open", message: "This checkout is no longer open, so there is nothing to close." });
+    const res = await call(close, "close", "{}");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "This checkout is no longer open, so there is nothing to close.", reason: "payments_attempt_not_open" });
+    expect(disposeMock).toHaveBeenCalledTimes(1);
   });
 });

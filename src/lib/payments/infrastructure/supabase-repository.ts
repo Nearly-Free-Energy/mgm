@@ -63,8 +63,12 @@ function toSetup(row: Record<string, unknown>): MerchantAccountSetup {
   };
 }
 
-function toError(error: { code?: string; message?: string }): RepositoryError {
-  return { code: error.code, message: error.message ?? "Unknown database error" };
+function toError(error: { code?: string; message?: string; details?: string | null }): RepositoryError {
+  return {
+    code: error.code,
+    message: error.message ?? "Unknown database error",
+    ...(typeof error.details === "string" && error.details !== "" ? { details: error.details } : {}),
+  };
 }
 
 function toPublic(row: Record<string, unknown>, origin: MerchantAccountPublic["origin"], communityId: string | null): MerchantAccountPublic {
@@ -740,6 +744,17 @@ export function createSupabasePaymentsRepository(
         _actor_client_id: input.actorClientId ?? undefined,
       });
       return { error: error ? toError(error) : null };
+    },
+    async closeUnpaidAttempt(input) {
+      const { data, error } = await writer.rpc("fn_payment_close_unpaid", {
+        _attempt_id: input.attemptId,
+        _actor: input.actorUserId,
+        // As for fn_payment_reconcile above: omitted for a browser session.
+        _actor_client_id: input.actorClientId ?? undefined,
+      });
+      if (error) return { outcome: null, error: toError(error) };
+      if (data === "closed" || data === "already_closed") return { outcome: data, error: null };
+      return { outcome: null, error: { message: "fn_payment_close_unpaid answered an unknown outcome" } };
     },
     async loadAttemptAccount(attempt) {
       // Attempt was read with the caller's RLS client before privileged decrypt.
