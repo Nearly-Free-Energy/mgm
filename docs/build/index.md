@@ -4,14 +4,14 @@ This page is for a developer who wants to add a capability to MGM as a plugin, o
 
 ## What exists today, and what does not
 
-::: warning No tutorial yet, and no runtime plugin install
-A hands-on tutorial and a cookbook for plugin authors are still to be written. That work is tracked in issue [#253](https://github.com/Nearly-Free-Energy/mgm/issues/253). What follows is reference material written for people changing MGM itself, and nobody has yet written a new plugin by following it.
+::: warning A tested example, and no runtime plugin install
+The [tutorial](/build/tutorial) walks through a worked example whose tests run on MGM's real runtime in the `Test` job. It stops where MGM's code-owned files begin: nobody has yet added a new plugin to MGM, or to a build of their own, by following these pages. The work is tracked in issue [#253](https://github.com/Nearly-Free-Energy/mgm/issues/253).
 :::
 
 Be clear about two limits before you plan work:
 
 - **Every plugin is bundled.** MGM's plugins are source code in the repository, listed in one catalog file and loaded by the runtime once for each server process. MGM has no mechanism to install a plugin into a running installation, and Settings refuses any plugin name the build does not bundle.
-- **Another plugin means another build.** A plugin that MGM does not bundle can only be added to the source and compiled into a build the operator makes and reviews themselves. The repository has no documented or tested procedure for that yet; writing one is part of issue #253. A plugin kept in the MGM repository goes through the project's ordinary review ([Contribute](/community/contributing)).
+- **Another plugin means another build.** A plugin that MGM does not bundle can only be added to the source and compiled into a build the operator makes and reviews themselves. The repository has no documented or tested procedure for that yet; [Shipping a plugin](/build/shipping) says what is known. A plugin kept in the MGM repository goes through the project's ordinary review ([Contribute](/community/contributing)).
 
 MGM is before 0.1. The GUI contract a plugin contributes to is marked experimental while its version is 0.x, and the pinned Cordis version is a release candidate. Expect the shapes described here to change between releases.
 
@@ -30,7 +30,20 @@ One feature area, such as metering or billing, has several parts:
 | GUI contribution | The views, actions, navigation, signals and searches the plugin offers to MGM's interfaces | `src/lib/NAME/surface.ts` |
 | Tables | The plugin's tables, each with row-level security, added by migrations | `supabase/migrations/` |
 
-[Anatomy of a plugin](/build/anatomy) walks through each part of the metering plugin with the real code.
+[Write your first plugin](/build/tutorial) builds a small example of the platform and capability parts, with tests. [Anatomy of a plugin](/build/anatomy) walks through each part of the bundled metering plugin with the real code.
+
+## Start here
+
+These pages were written for plugin authors, from MGM's own code. They are original to MGM: nothing in them is adapted from another project's documentation.
+
+<CardGrid :columns="2">
+
+<DocCard title="Write your first plugin" href="/build/tutorial">A worked example, step by step: a metering source registered by a platform plugin and a capability that lives for one request, each step with the test that proves it.</DocCard>
+<DocCard title="Plugin reference" href="/build/reference">The catalog entry's fields, the two lifetimes, the request services, the composers, the gate's answers, and the tests that hold a plugin to the rules.</DocCard>
+<DocCard title="Cookbook" href="/build/cookbook">Two recipes read from the bundled code: a metering source and a payment provider.</DocCard>
+<DocCard title="Shipping a plugin" href="/build/shipping">How a plugin reaches an installation today, compatibility, a plugin's data and backup, and the licence position.</DocCard>
+
+</CardGrid>
 
 ## Read these
 
@@ -67,7 +80,7 @@ MGM is under the Eclipse Public License 2.0. The [README](https://github.com/Nea
 - Distributing a plugin together with MGM, including in the same bundle, requires that the terms of both licences can be met at once.
 - No Secondary Licence is designated, so GPL code cannot be combined with MGM, whether in the repository or in a bundle distributed with it.
 
-Since every plugin today is compiled into the build, the last two points apply to any build you distribute. The README is the authoritative text; this list is a summary.
+Since every plugin today is compiled into the build, the last two points apply to any build you distribute. The README is the authoritative text; this list is a summary. [Shipping a plugin](/build/shipping#licence) says more.
 
 ## Contributing a plugin
 

@@ -5,7 +5,7 @@ This page reads one bundled plugin, metering, part by part, so a developer can s
 Every snippet is copied from the repository and links to its file. The rules behind each part are in [The Cordis runtime](/cordis-runtime); this page links to the section that states them.
 
 ::: warning Reference reading, not a tutorial
-This page describes code that exists. It is not a step-by-step guide to writing a new plugin, and MGM cannot install a plugin at runtime: a plugin is added to the source and built in. See [Where to begin](/build/).
+This page describes code that exists. It is not a step-by-step guide to writing a new plugin: [Write your first plugin](/build/tutorial) is. MGM cannot install a plugin at runtime: a plugin is added to the source and built in. See [Where to begin](/build/).
 :::
 
 ## The parts at a glance
@@ -233,4 +233,4 @@ Reading the metering plugin back as a list, a new capability plugin touches at l
 6. Its API routes, each write gated.
 7. Its surface contribution, and the test lists that pin it.
 
-Most of these files are code-owned, so the change needs a code owner's review ([Contribute](/community/contributing)). The detailed rules for each step are in [The Cordis runtime](/cordis-runtime).
+Most of these files are code-owned, so the change needs a code owner's review ([Contribute](/community/contributing)). The detailed rules for each step are in [The Cordis runtime](/cordis-runtime), and [Plugin reference](/build/reference) lists them by part.
