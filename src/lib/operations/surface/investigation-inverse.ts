@@ -32,10 +32,12 @@
  * (`row_invalid`). It accepts a record only when the rebuilt snapshot parses
  * through the capability's schema, which holds every cross-field rule (a
  * range's `min`, a list aligned with its ranges, a pointer resolving to the
- * value it repeats, a series as long as the window), and when `snapshotRows`
- * of it gives back the very rows it was given, so a record that is not what
- * the forward code writes (rows out of order, a meter's row out of its place)
- * is refused and not silently reshaped.
+ * value it repeats, a series as long as the window), and when `storedRecord`
+ * of it gives back the very record it was given, header and rows, so a record
+ * that is not what the forward code writes (rows out of order, a meter's row
+ * out of its place, a header that disagrees with its rows) is refused and not
+ * silently reshaped. A value whose getter or Proxy trap throws while it is
+ * read is `record_unreadable`, not `row_invalid`: it is not a record at all.
  *
  * What it cannot see: an optional item's row, or a meter row, removed with
  * `omitted` left at 0. A `dark_cut`, `dark_lowbat`, `dark_after_lowbat`,
@@ -43,7 +45,7 @@
  * snapshot and nothing in the rows says whether it existed (the summary's
  * nulls do not), and meters are the one list with no row that counts it, so
  * such a record rebuilds to a snapshot with that item absent or fewer meters,
- * and `snapshotRows` of it equals the rows given. The host's own cut
+ * and `storedRecord` of it equals the record given. The host's own cut
  * (`fitToBudget`) always says so in `omitted`, and a record altered after it
  * left the host is not what this function defends against. If a row ever
  * counts the optional items or the meters (a new ext version), derive the
@@ -69,7 +71,7 @@ import {
   type SourceKey,
 } from "@/lib/metering/site-day-evidence";
 import { storedRecordSchema, type EvidenceRow, type StoredRecordExt } from "./investigation-ext";
-import { snapshotRows } from "./investigation-rows";
+import { storedRecord } from "./investigation-rows";
 
 /** Why a record cannot be rebuilt, closed. */
 export const INVERSE_REFUSALS = ["record_cut_for_size", "record_unreadable", "row_invalid"] as const;
@@ -330,20 +332,28 @@ function same(a: unknown, b: unknown): boolean {
  * checked here and not assumed) and never throws.
  */
 export function snapshotFromRows(record: unknown): SnapshotFromRows {
+  // Reading the value is apart from rebuilding it: a getter or a Proxy trap that throws while the state or the
+  // record is read means a value that cannot be read, which is not a record the page served
+  // (`record_unreadable`); `row_invalid` is kept for a record that reads but does not map. The parse returns
+  // plain data, so nothing after it runs a getter of the caller's.
+  let stored: StoredRecordExt;
   try {
-    // The `state` read is inside the try too: a getter or a Proxy trap on the record can throw there, and a
-    // value whose state cannot be read is not a stored record.
     const state = record !== null && typeof record === "object" ? (record as { state?: unknown }).state : undefined;
     if (state !== "stored") return { ok: false, reason: "record_unreadable" };
     const parsed = storedRecordSchema.safeParse(record);
     if (!parsed.success) return { ok: false, reason: "row_invalid" };
-    const stored = parsed.data;
+    stored = parsed.data;
+  } catch {
+    return { ok: false, reason: "record_unreadable" };
+  }
+  try {
     if (stored.omitted > 0) return { ok: false, reason: "record_cut_for_size" };
     const snapshot = siteDayEvidenceSchema.safeParse(rebuild(stored));
     if (!snapshot.success) return { ok: false, reason: "row_invalid" };
     const rebuilt = snapshot.data as SiteDayEvidence;
-    // The forward code's own rows for it must be the rows given: nothing was dropped, added or reshaped.
-    if (!same(snapshotRows(rebuilt), stored.rows)) return { ok: false, reason: "row_invalid" };
+    // The forward code's own record for it must be the record given, header and rows: nothing was dropped,
+    // added or reshaped, and the outcome, window, provider and parameters say what the rows say.
+    if (!same(storedRecord(stored.evidence, stored.outcome, rebuilt), stored)) return { ok: false, reason: "row_invalid" };
     return { ok: true, snapshot: rebuilt };
   } catch (error) {
     if (error instanceof Missing) return { ok: false, reason: "record_cut_for_size" };

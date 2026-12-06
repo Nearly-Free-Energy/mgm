@@ -279,11 +279,9 @@ describe("the largest snapshots, and a record cut for size", () => {
     const records = fitToBudget(ids.map((id) => extOf(id, big)));
     const cut = records.filter((r) => r.state === "stored" && r.omitted > 0);
     expect(cut.length).toBeGreaterThanOrEqual(1);
-    for (const record of records) {
-      const back = snapshotFromRows(overJson(record));
-      if (record.state === "stored" && record.omitted > 0) expect(back).toEqual({ ok: false, reason: "record_cut_for_size" });
-      else expect(back.ok).toBe(true);
-    }
+    const answers = records.map((record) => [record.state === "stored" && record.omitted > 0, snapshotFromRows(overJson(record))] as const);
+    expect(answers.filter(([isCut]) => isCut).map(([, back]) => back)).toEqual(cut.map(() => ({ ok: false, reason: "record_cut_for_size" })));
+    expect(answers.filter(([isCut]) => !isCut).map(([, back]) => back.ok)).toEqual(records.filter((r) => !cut.includes(r)).map(() => true));
   });
 
   it("a record cut at any row, as fitToBudget cuts (a prefix, with the count), is refused as cut", () => {
@@ -311,6 +309,65 @@ describe("the largest snapshots, and a record cut for size", () => {
 
   it("is under the rows' budget as one record, which is why one whole record is rebuilt above", () => {
     expect(JSON.stringify(extOf(ids[0], big).rows).length).toBeLessThan(EXT_ROWS_BUDGET_CHARS);
+  });
+});
+
+describe("the header round-trips with the rows", () => {
+  it("storedRecord of every rebuilt snapshot is the whole record given: outcome, window, provider, parameters and rows", () => {
+    const records: [string, StoredRecordExt][] = [
+      ["a read", extOf("00000000-0000-4000-8000-0000000000e1", exampleReadSnapshot())],
+      ["a read in the fallback zone", extOf("00000000-0000-4000-8000-0000000000e2", exampleReadSnapshot({ zone: "fallback", tz: "UTC" }))],
+      ["a refusal", extOf("00000000-0000-4000-8000-0000000000e3", exampleRefusedSnapshot("metering_disabled"))],
+      ...CASES.map((c): [string, StoredRecordExt] => [c.id, extOf(evidenceIdOf(c.id), cases[c.id].snapshot)]),
+    ];
+    for (const [name, record] of records) {
+      const back = snapshotFromRows(overJson(record));
+      expect(back.ok, name).toBe(true);
+      expect(back.ok && storedRecord(record.evidence, record.outcome, back.snapshot), name).toEqual(overJson(record));
+    }
+  });
+});
+
+describe("the ext's schema stays as strict as the inverse needs", () => {
+  /** Every plain object inside a value, by its path, the value itself first. */
+  const objectPaths = (value: unknown, path: (string | number)[] = []): (string | number)[][] => {
+    if (Array.isArray(value)) return value.flatMap((v, i) => objectPaths(v, [...path, i]));
+    if (value === null || typeof value !== "object") return [];
+    return [path, ...Object.entries(value).flatMap(([k, v]) => objectPaths(v, [...path, k]))];
+  };
+  const withKeyAt = (record: StoredRecordExt, path: (string | number)[]): unknown => {
+    const copy = structuredClone(record) as unknown as Record<string | number, unknown>;
+    let at: Record<string | number, unknown> = copy;
+    for (const step of path) at = at[step] as Record<string | number, unknown>;
+    at.extra = 1;
+    return copy;
+  };
+
+  it("refuses a key it does not name on the record, its window, provider, parameters, every row and every object in a row", () => {
+    // A loosened object (z.object, .passthrough(), .catchall()) would let a record carry what the inverse
+    // never reads, and the round trip would then compare only what it does: so every object is pinned strict.
+    const records = [
+      extOf("00000000-0000-4000-8000-0000000000e1", exampleReadSnapshot()),
+      extOf("00000000-0000-4000-8000-0000000000e3", exampleRefusedSnapshot("metering_disabled")),
+      ...CASES.map((c) => extOf(evidenceIdOf(c.id), cases[c.id].snapshot)),
+    ];
+    const reached = new Set<string>();
+    for (const record of records) {
+      for (const path of objectPaths(record)) {
+        const where = path.map((p) => (typeof p === "number" ? "[]" : p)).join(".");
+        const mutated = withKeyAt(record, path);
+        expect(storedRecordSchema.safeParse(mutated).success, where).toBe(false);
+        expect(snapshotFromRows(mutated), where).toEqual({ ok: false, reason: "row_invalid" });
+        const row = path[0] === "rows" ? (record.rows[path[1] as number] as { row: string }).row : null;
+        reached.add(row ? `row:${row}${path.length > 2 ? ".nested" : ""}` : where);
+      }
+    }
+    for (const place of ["", "window", "by", "params", ...ROW_KINDS.filter((k) => k !== "gap_unavailable").map((k) => `row:${k}`)]) {
+      expect(reached.has(place), place || "the record").toBe(true);
+    }
+    // Objects inside rows: a cut or low-battery gap's deciding readings, and no-data's ruled-out readings.
+    expect(reached.has("row:dark.nested")).toBe(true);
+    expect(reached.has("row:no_data.nested")).toBe(true);
   });
 });
 
@@ -350,13 +407,14 @@ describe("what is not a stored record", () => {
         },
       },
     ];
+    // A value that throws while it is read is not a record the page served: record_unreadable, whichever field
+    // throws, and never row_invalid, which is for a record that reads but does not map.
     for (const value of hostile) {
       let result: ReturnType<typeof snapshotFromRows> | undefined;
       expect(() => {
         result = snapshotFromRows(value);
       }).not.toThrow();
-      expect(result!.ok).toBe(false);
-      if (!result!.ok) expect(INVERSE_REFUSALS).toContain(result!.reason);
+      expect(result).toEqual({ ok: false, reason: "record_unreadable" });
     }
   });
 
@@ -573,7 +631,7 @@ describe("a sweep of mutations of valid row lists", { timeout: 30_000 }, () => {
     }
   });
 
-  it("never invents a value: an accepted record's snapshot has no number, string or id that no row holds", () => {
+  it("never invents a value: an accepted record's snapshot has no number, string or id that no row or header holds", () => {
     const rnd = seeded(5);
     const leaves = (value: unknown, into: Set<string>): Set<string> => {
       if (Array.isArray(value)) value.forEach((v) => leaves(v, into));
@@ -581,25 +639,60 @@ describe("a sweep of mutations of valid row lists", { timeout: 30_000 }, () => {
       else if (typeof value === "string" || typeof value === "number") into.add(`${typeof value}:${String(value)}`);
       return into;
     };
-    // Items' own words: the keys' implied `c`, `k` and `cause`, the schema name, the units and `res`.
-    const implied = new Set(["string:fact", "string:calculated", "string:unavailable", "string:site-day-evidence/1", "number:5", "string:zone_fallback"]);
+    // What an item's key implies and the rows never write: its `k`, a dark item's `cause` and its `c`, which is
+    // one of three words. Each is checked against its key here, and then left out of the leaves below, so no
+    // other word gets through as "implied".
+    const C = ["fact", "calculated", "unavailable"];
+    let checked = 0;
     for (const [name, record] of records()) {
       for (let i = 0; i < 40; i++) {
         const mutated = MUTATIONS[1 + Math.floor(rnd() * (MUTATIONS.length - 1))].mutate(record, rnd);
         const back = snapshotFromRows(mutated);
         if (!back.ok) continue;
+        checked++;
         const held = leaves(mutated, new Set());
         const snapshot = JSON.parse(JSON.stringify(back.snapshot)) as SiteDayEvidence;
+        const { caveat, ...window } = snapshot.window as SiteDayEvidence["window"] & { caveat?: unknown };
+        expect(caveat, `${name}: caveat`).toEqual((mutated as StoredRecordExt).window.zoneFallback ? ["zone_fallback"] : undefined);
+        const items: Record<string, unknown> = {};
+        for (const [key, item] of Object.entries(snapshot.items as Record<string, { c: string; k: string; cause?: string }>)) {
+          const { c, k, cause, ...rest } = item;
+          expect(C, `${name}: ${key}.c`).toContain(c);
+          expect({ k, cause }, `${name}: ${key}`).toEqual(IMPLIED[key]);
+          items[key] = rest;
+        }
         // `schema` and `units` are the closed constants of the snapshot's envelope, not read from a row.
-        for (const leaf of leaves({ window: snapshot.window, by: snapshot.by, params: snapshot.params, items: snapshot.items }, new Set())) {
-          const text = leaf.slice(leaf.indexOf(":") + 1);
-          const known = held.has(leaf) || implied.has(leaf) || /^string:(source|carry_in|series|timestamps|dark|no_data|meter_window|meters|meter_readings|meter_outcomes|summary|read|known_cut|low_battery|after_low_battery)$/.test(leaf);
-          expect(known, `${name}: ${text} is in no row`).toBe(true);
+        for (const leaf of leaves({ window, by: snapshot.by, params: snapshot.params, items }, new Set())) {
+          expect(held.has(leaf), `${name}: ${leaf} is in no row`).toBe(true);
         }
       }
     }
+    // The sweep's mutations leave some records accepted (a dropped optional row, a changed number): the check above ran.
+    expect(checked).toBeGreaterThan(records().length);
   });
 });
+
+/** An item's `k` and `cause`, as its key implies them (`cause` only on a dark item). */
+const IMPLIED: Record<string, { k: string; cause?: string }> = {
+  src_battery: { k: "source" },
+  src_grid: { k: "source" },
+  src_load: { k: "source" },
+  src_pv: { k: "source" },
+  carry_in: { k: "carry_in" },
+  series: { k: "series" },
+  timestamps: { k: "timestamps" },
+  dark_cut: { k: "dark", cause: "known_cut" },
+  dark_lowbat: { k: "dark", cause: "low_battery" },
+  dark_after_lowbat: { k: "dark", cause: "after_low_battery" },
+  no_data: { k: "no_data" },
+  meter_window: { k: "meter_window" },
+  meter_readings: { k: "meter_readings" },
+  meter_outcomes: { k: "meter_outcomes" },
+  m_unreadable: { k: "meters" },
+  m_id_not_storable: { k: "meters" },
+  summary: { k: "summary" },
+  read: { k: "read" },
+};
 
 describe("storedRecord and the ext's schema still describe what is rebuilt", () => {
   it("every case's record passes the ext's strict schema before it is rebuilt (so the sweep starts from valid rows)", () => {
