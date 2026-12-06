@@ -49,8 +49,8 @@ The whole stack runs in Docker. You need no Node.js, npm or Supabase CLI.
 In the dry run, before the `Dockerfile` set the build's Node.js heap to 3 GB, the image build failed this way in `npm run build` with about 6 GB of memory given to Docker Desktop. The build now sets that heap itself, and a workflow builds the image on every change. If it still stops this way, give Docker Desktop more memory. [Dry run of the local paths](/install/dry-run#found-not-fixed-here) has the detail.
 :::
 
-::: info The migration log has errors on a run that works
-`docker compose logs mgm-migrate` shows `ERROR` lines for Supabase Vault, Supabase Storage, `pg_cron` and `pg_net`. This stack runs plain Postgres without them, so those statements fail and the rest apply. The app starts and sign-in works. What depends on them is not available on this path: stored credentials for OpenEMS or payments, invoice logos and the scheduled payment check. That follows from what the stack lacks; the dry run did not try them. Use the developer path for those.
+::: info If the stack stops at the migrations
+The migration job stops at the first migration that fails, and the app then does not start. `docker compose logs mgm-migrate` names the file. The stack runs Supabase's own Postgres image with a throwaway credential key, so enter no real metering or payment credential in it.
 :::
 
 What this path leaves out:

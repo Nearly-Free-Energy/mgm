@@ -45,8 +45,8 @@ The first run builds the application's image and takes several minutes. The
 project's own run of this path on 5 December 2026 is recorded in
 [Dry run of the local paths](install/dry-run.md), with what it found: the
 image build stopped with `JavaScript heap out of memory` (the `Dockerfile` now
-sets the heap the build needs), and the migration job's log holds errors on a
-run that works (see *Limitations* below).
+sets the heap the build needs), and the migration job reported success while
+statements failed (it now stops at the first error; see *Limitations* below).
 
 ### Data persistence
 
@@ -78,14 +78,16 @@ starts the stack. The manual commands do not copy it.
 - No sign-in for clients that are not a browser -- docker mode leaves
   Supabase Auth's OAuth server off, so the CLI and the assistant bridge cannot
   sign in. Use the dev path ([Clients that are not a browser](#clients-that-are-not-a-browser)).
-- No Supabase Vault, Storage, pg_cron or pg_net -- the stack runs plain
-  `postgres:15`, so the migration statements that use them fail and the rest
-  apply. `docker compose logs mgm-migrate` shows those `ERROR` lines on a run
-  that works. What depends on them is not available here: stored credentials
-  for OpenEMS or payments, invoice logos and the scheduled payment check. This
-  follows from the missing services; the dry run did not try these features
-  ([dry run](install/dry-run.md#found-not-fixed-here)). If
-  `docker-compose.yml` moves to a database image that has them, revisit this.
+- A throwaway credential key -- the stack runs Supabase's own Postgres image
+  (`supabase/postgres`, the one the Supabase CLI runs), so Vault, pg_cron and
+  pg_net are there, and the migration job gives Vault a generated credential
+  encryption key under the development opt-in (`docs/runbooks/dek.md`), as
+  the dev path does. Enter no real metering or payment credential here.
+- The migration job applies each migration in its own transaction and stops
+  at the first error, so `docker compose logs mgm-migrate` names the file that
+  failed and the app does not start. The scheduled payment check and invoice
+  logo uploads (Supabase Storage runs as its own container) have not been
+  tried on this stack.
 
 ## Dev path (developer)
 
@@ -1289,7 +1291,7 @@ If using local/dev mode, run `npm run dev` after setup.
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
 | Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it, or choose another port with `MGM_APP_PORT`, `MGM_SUPABASE_PORT` or `MGM_MAIL_PORT` (see [Prerequisites](#prerequisites) under the Docker path). How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |
 | Docker mode: `./setup.sh --docker` stops in `npm run build` with `JavaScript heap out of memory` | The image build's type check ran out of heap. The `Dockerfile` gives the build a 3 GB heap, so Docker needs memory beyond that (the dry run had about 6 GB); give Docker Desktop more memory. Before the `Dockerfile` set the heap, the build failed this way; see [Dry run of the local paths](install/dry-run.md#found-not-fixed-here) |
-| Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. `ERROR` lines that name `supabase_vault`, `vault.secrets`, `storage`, `pg_cron`, `pg_net`, `cron` or the privilege `maintain` are expected on this stack (see *Limitations*); any other error is not. Try `./setup.sh --docker --force` for a fresh start. |
+| Docker mode: migration failures | `docker compose logs mgm-migrate` names the migration that failed; nothing after it was applied, and the app does not start. A stack first started before the move to Supabase's Postgres image kept its data in a volume this image cannot use: `./setup.sh --docker --force` starts fresh (the old `pgdata` volume stays until `docker volume rm`). |
 
 ## Architecture
 
