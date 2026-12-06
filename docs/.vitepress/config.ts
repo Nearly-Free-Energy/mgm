@@ -15,10 +15,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(here, "../..");
 const docsRoot = join(repositoryRoot, "docs");
 
-// Files in docs/ that are kept in the repository and left off the site: notes
-// about one installation's history, not guidance for another operator.
-// A link to one of them goes to the file on GitHub (see sourceLinks).
-const NOT_ON_SITE = ["pilot-import.md", "release3-tariff-reconciliation.md"];
+// Files in docs/ that are kept in the repository and left off the site. A
+// link to one of them goes to the file on GitHub (see sourceLinks). Notes
+// about one installation's history belong in that installation's own records,
+// not here (#39), so the list is empty today.
+const NOT_ON_SITE: string[] = [];
 
 // GitHub Pages serves a project site under /<repository>/. A custom domain
 // serves from the root: build with DOCS_BASE=/ then.
@@ -113,6 +114,7 @@ const operate: DefaultTheme.SidebarItem[] = [
       { text: "Running an installation", link: "/operate/" },
       { text: "Turn plugins on and off", link: "/operate/plugins" },
       { text: "Payments rollout", link: "/payments-rollout" },
+      { text: "Billing periods from before tariff pinning", link: "/release3-tariff-reconciliation" },
       { text: "Try payments with the Pesapal sandbox", link: "/operate/pesapal-sandbox" },
       { text: "Getting your data out", link: "/operate/data-export" },
       { text: "Troubleshooting", link: "/operate/troubleshooting" },
@@ -179,6 +181,7 @@ const reference: DefaultTheme.SidebarItem[] = [
       { text: "Command line", link: "/reference/cli" },
       { text: "Entity model", link: "/entity-model" },
       { text: "Operating model", link: "/operating-model" },
+      { text: "Pilot import module", link: "/pilot-import" },
     ],
   },
   {
@@ -254,13 +257,13 @@ export default defineConfig({
     nav: [
       { text: "Get started", link: "/start/", activeMatch: "^/start/" },
       { text: "Install", link: "/install/", activeMatch: "^/(install/|setup)" },
-      { text: "Operate", link: "/operate/", activeMatch: "^/(operate/|runbooks/|payments-rollout|releasing)" },
+      { text: "Operate", link: "/operate/", activeMatch: "^/(operate/|runbooks/|payments-rollout|release3-tariff-reconciliation|releasing)" },
       { text: "Plugins", link: "/plugins/", activeMatch: "^/plugins/" },
       { text: "Build", link: "/build/", activeMatch: "^/(build/|cordis-runtime)" },
       {
         text: "Reference",
         link: "/reference/",
-        activeMatch: "^/(reference/|adr/|entity-model|operating-model|investigation-|agent-evaluation)",
+        activeMatch: "^/(reference/|adr/|entity-model|operating-model|investigation-|agent-evaluation|pilot-import)",
       },
       { text: "Community", link: "/community/", activeMatch: "^/community/" },
       { text: "Releases", link: `${REPOSITORY}/releases` },
@@ -272,6 +275,8 @@ export default defineConfig({
       "/operate/": operate,
       "/releasing": operate,
       "/payments-rollout": operate,
+      "/release3-tariff-reconciliation": operate,
+      "/pilot-import": reference,
       "/runbooks/": operate,
       "/plugins/": plugins,
       "/build/": build,
