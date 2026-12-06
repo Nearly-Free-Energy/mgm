@@ -196,10 +196,25 @@ if [ "$MODE" = "docker" ]; then
   log "Building and starting Docker stack..."
   docker compose up --build -d
 
+  # The addresses the stack published: docker-compose.yml lets each host
+  # port be chosen (MGM_APP_PORT, MGM_SUPABASE_PORT, MGM_MAIL_PORT, from the
+  # environment or a .env file beside it), so ask Docker which it used. A
+  # container that is not running answers nothing; then fall back to the
+  # environment's value or the default, as the compose file does.
+  published() {
+    docker compose port "$1" "$2" 2>/dev/null | sed 's/^0\.0\.0\.0:/localhost:/; s/^\[::\]:/localhost:/' | head -n 1
+  }
+  APP_ADDR="http://$(published mgm-app 3000 || true)"
+  [ "$APP_ADDR" = "http://" ] && APP_ADDR="http://localhost:${MGM_APP_PORT:-3000}"
+  SUPABASE_ADDR="http://$(published kong 8000 || true)"
+  [ "$SUPABASE_ADDR" = "http://" ] && SUPABASE_ADDR="http://localhost:${MGM_SUPABASE_PORT:-54321}"
+  MAIL_ADDR="http://$(published mailpit 8025 || true)"
+  [ "$MAIL_ADDR" = "http://" ] && MAIL_ADDR="http://localhost:${MGM_MAIL_PORT:-8025}"
+
   log "Waiting for app to be ready..."
   RETRIES=0
   MAX_RETRIES=60
-  until curl -sf http://localhost:3000/ >/dev/null 2>&1; do
+  until curl -sf "$APP_ADDR/" >/dev/null 2>&1; do
     RETRIES=$((RETRIES + 1))
     if [ "$RETRIES" -ge "$MAX_RETRIES" ]; then
       err "App did not become ready within ${MAX_RETRIES} seconds."
@@ -212,8 +227,9 @@ if [ "$MODE" = "docker" ]; then
   log ""
   log "=== Setup Complete (docker mode) ==="
   log ""
-  log "  App:         http://localhost:3000"
-  log "  Supabase:    http://localhost:54321"
+  log "  App:         $APP_ADDR"
+  log "  Supabase:    $SUPABASE_ADDR"
+  log "  Mail:        $MAIL_ADDR (sign-in links arrive here)"
   log ""
   log "  Sign in as:  admin@example.org (email link; docs/setup.md)"
   log ""
