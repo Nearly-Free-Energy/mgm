@@ -269,9 +269,20 @@ elif [ "$MODE" = "local" ]; then
       exit 1
     fi
 
-    # Append the application origin and OpenEMS defaults
+    # Append the application origin, the mail settings and OpenEMS defaults.
+    # MGM signs people in by email link and the mail sender has no default, so
+    # local mode points it at the local Supabase's mail catcher: the SMTP port
+    # is [local_smtp] smtp_port in supabase/config.toml (if that port moves,
+    # move it here and in .env.local.example), and the two values are the ones
+    # .env.local.example gives (scripts/tests/test_setup_local_env.py fails
+    # while either differs). Cloud mode writes neither: it starts no local
+    # Supabase, so no mail catcher listens on this machine.
     cat >> .env.local <<'ENVEOF'
 MGM_APP_URL=http://localhost:3000
+
+# Mail for sign-in links: the local mail catcher (read it at http://127.0.0.1:54324)
+MGM_SMTP_URL=smtp://127.0.0.1:54325
+MGM_MAIL_FROM=MGM <no-reply@localhost.test>
 
 # OpenEMS B2B REST API
 OPENEMS_B2B_URL=http://localhost:8075
