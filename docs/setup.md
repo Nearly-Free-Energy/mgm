@@ -262,6 +262,9 @@ browser bundle or the image. The decision is recorded in
 | `MGM_ANTHROPIC_MODEL` | no | no | The model MGM's own assistant calls ([The assistant's model](#the-assistants-model)). Unset or blank means `claude-sonnet-5-5`. A value that is not a model id of the shape MGM keeps in a run record (lower-case letters, digits, `.`, `_` and `-`, at most 60) registers no model provider at all, and is logged at server start, naming the variable and never the value, so a mistyped id never becomes another model. Read when the server's runtime starts, with the key, so a change needs a restart. Server-side only, never `NEXT_PUBLIC_`. Every run record names the model, the request configuration's version and the procedure's version. Whether the model is a Covered Model, and the vendor's retention terms for it, are not verified here: re-check them when you change it |
 | `MGM_CLIENT_TOKENS` | no | no | Whether MGM's `/api` routes accept a client's bearer token (the CLI, the assistant bridge; [Clients that are not a browser](#clients-that-are-not-a-browser)). Unset, blank, `on`, `1` or `true` accepts them; `off`, `0` or `false` refuses every one with `403 client_tokens_off`, and so does any other value, so a mistyped value never leaves them on; such a value is also logged at server start, naming the variable and never the value. Browser sessions are unaffected. A running server keeps the environment it started with, so a change takes effect only after a redeploy or restart, never on the next request |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
+| `MGM_BOOTSTRAP_TOKEN` | to create the first organization | no | A secret you choose. `POST /api/mgm/bootstrap`, which the first-run page `/setup` sends, creates the installation's first organization only when the token typed on that page matches it, the person is signed in and no organization exists yet. No default: while it is unset or empty the route answers `503 bootstrap_not_configured`. Once an organization exists the route creates nothing more (`409` for a matching token), so remove the variable then ([First sign-in and first organization](install/first-run.md)) |
+| `PAYMENTS_WORKER_SECRET` | for online payments | no | A strong random secret for the payment reconcile worker, `POST /api/payments/reconcile-worker`, which the database's scheduled job calls every five minutes. The route compares it with the request's `x-payments-worker-secret` header and answers 403 when they differ. No default: while it is unset or blank the route answers `503` and reconciles nothing. The same value is stored in Supabase Vault as `payments_worker_secret` ([Payments rollout](payments-rollout.md)) |
+| `OPENEMS_KEYCLOAK_TOKEN_URLS` | for OpenEMS with Keycloak client credentials | no | The Keycloak token endpoints this installation approves: a comma-separated list of exact `https` URLs ([OpenEMS Keycloak token endpoints](#openems-keycloak-token-endpoints)). No default: while it is unset or empty no endpoint is approved and every Keycloak token request is refused. Read each time a token is needed (`src/lib/openems/keycloak.ts`) |
 
 How it works: the root layout renders per request (it is never prerendered or
 served from a shared cache), validates the three `MGM_PUBLIC_*` values, and
@@ -303,6 +306,20 @@ Variables are read when a request is served. Set them in the hosting
 environment (Vercel project settings, the container's `environment:`, or
 `.env.local` for `npm run dev`); for the container there are no build
 arguments.
+
+### OpenEMS Keycloak token endpoints
+
+A microgrid's OpenEMS backend can be reached with Keycloak client
+credentials. Before enabling them, set the server-only
+`OPENEMS_KEYCLOAK_TOKEN_URLS` to a comma-separated list of the exact HTTPS
+token endpoint URLs this installation approves. The token endpoint entered in
+a microgrid's OpenEMS configuration must equal one entry, character for
+character apart from surrounding spaces. MGM asks for a token only at an
+endpoint on the list: an unlisted endpoint is refused before any request is
+made, an entry that is not `https` is refused, and a redirect from the
+endpoint is never followed. The setting holds URLs only, never client
+secrets: each microgrid's client id and encrypted client secret stay in its
+own configuration in MGM.
 
 ### Supabase Auth settings
 

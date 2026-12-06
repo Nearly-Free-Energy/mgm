@@ -202,8 +202,7 @@ code. The workflow reads no secret and holds no hosting credentials; see
 - **Vercel** runs the release asset below; `package.json` `engines.node`
   (`>=24 <25`) agrees with its runtime.
 - **Container image** (`Dockerfile`): still `node:20-alpine`. Moving it to
-  Node 24 is a follow-up PR, linked from #33 and covered by the container
-  work in #51.
+  Node 24 is a follow-up PR, part of the container work tracked in #252.
 - **`Test`** and **`Build`**: Node.js 24 from `.nvmrc`.
 - **Release asset** (`docs/releasing.md`): built on Node.js 24 from `.nvmrc`,
   and its functions declare the `nodejs24.x` runtime, taken from the same
