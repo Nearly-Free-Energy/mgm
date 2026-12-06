@@ -34,7 +34,14 @@ vi.mock("@/lib/runtime/gate", async (importOriginal) => ({
   resolveTargetOrganization: async () => resolved.org,
 }));
 let snapshot: SurfaceSnapshot;
-vi.mock("../snapshot", () => ({ surfaceSnapshot: async () => snapshot }));
+/** Run while the surface is looked up (step 4), as a case sets it. */
+const onSnapshot = vi.hoisted(() => ({ run: null as null | (() => void) }));
+vi.mock("../snapshot", () => ({
+  surfaceSnapshot: async () => {
+    onSnapshot.run?.();
+    return snapshot;
+  },
+}));
 /** The code-owned list, as each case sets it. */
 const reads: AssistantRead[] = vi.hoisted(() => []);
 vi.mock("@/lib/gui/assistant-reads", () => ({ ASSISTANT_READS: reads }));
@@ -125,6 +132,7 @@ const askedGates = () => checkGate.mock.calls.map(([, r]) => r as { plugin: stri
 
 beforeEach(() => {
   events.length = 0;
+  onSnapshot.run = null;
   resolved.org = ORG_A;
   roles = [managerOf(ORG_A)];
   gates = new Map();
@@ -217,6 +225,26 @@ describe("hostReadPort, a read", () => {
     const aborted = AbortSignal.abort(new Error("stop"));
     await expect(port().read(TARGET, aborted)).rejects.toThrow("stop");
     expect(checkGate).not.toHaveBeenCalled();
+  });
+
+  it("checks the signal again just before the read: a run stopped while the surface is looked up runs no loader", async () => {
+    const stop = new AbortController();
+    onSnapshot.run = () => stop.abort(new Error("stop"));
+    await expect(port().read(TARGET, stop.signal)).rejects.toThrow("stop");
+    expect(readForAssistant).not.toHaveBeenCalled();
+    expect(loadOf(inv)).not.toHaveBeenCalled();
+  });
+
+  it("checks the signal after the read: a run stopped while the view loads is handed no answer", async () => {
+    const stop = new AbortController();
+    const real = vi.mocked(readForAssistant).getMockImplementation();
+    vi.mocked(readForAssistant).mockImplementationOnce(async (...args) => {
+      const out = await real!(...args);
+      stop.abort(new Error("stop"));
+      return out;
+    });
+    await expect(port().read(TARGET, stop.signal)).rejects.toThrow("stop");
+    expect(readForAssistant).toHaveBeenCalledTimes(1);
   });
 });
 

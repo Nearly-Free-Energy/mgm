@@ -235,8 +235,12 @@ export function hostReadPort(ctx: HostContext, organizationId: string, options: 
       if (href === null) return refuse("read_failed");
       if (!named) return refuse("not_listed");
 
-      // 5. The assistant read interface, in the organization the gate was asked for.
+      // 5. The assistant read interface, in the organization the gate was asked for. The signal is
+      // checked before the read, so a run stopped while the surface was looked up pays for no loader,
+      // and after it, so a stopped run is never handed an answer.
+      signal.throwIfAborted();
       const out = await readForAssistant(ctx, { type: "view", href, org });
+      signal.throwIfAborted();
       if (!out.ok) return refuse(readRefusalFor(out));
       // The answer is the target's view and no other, whatever the read interface resolved
       // the href to: the harness's tool guarantee is that `target.view` names the one view read.
