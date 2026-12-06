@@ -980,12 +980,13 @@ after it was created is first ended as `expired`. Old exports and
 rehearsals bring such rows back, and the routine thing that removes them is
 the retention pass that every later create of an operation runs, in the
 creating person's session. A pass ends at most 50 expired operations and
-deletes at most 50 eligible ones (and no more than 200 rows), so a large
-backlog takes several creations to clear, in a rehearsal target as in a
-production one. The documents give no way to remove restored rows sooner, so
-do not improvise one with SQL; whether to add one is open, for the code
-owners. How long old export files, which keep every row they held,
-stay on disk is the operator's decision, outside this runbook.
+deletes at most 50 eligible ones (and no more than 200 rows of operations and
+evidence, to which the cascade adds at most one assisted-run record each, 250
+rows in all), so a large backlog takes several creations to clear, in a
+rehearsal target as in a production one. The documents give no way to remove
+restored rows sooner, so do not improvise one with SQL; whether to add one is
+open, for the code owners. How long old export files, which keep every row
+they held, stay on disk is the operator's decision, outside this runbook.
 
 **Deletion.** Deleting a microgrid deletes its operations, their evidence and
 their assisted-run records (`ON DELETE CASCADE`, which runs as the tables'
@@ -1009,8 +1010,12 @@ a later release gives `mgm_agent` a read on them, which the design plans as
 changes with it: its column statement then lists that role's rows.
 
 **Check after a restore.** Run these read-only statements in the target, after
-the row-count comparison and before anyone creates an operation there: a
-create runs the retention pass and changes what checks 3 and 5 show. Each says what it should return.
+the row-count comparison and before anyone creates an operation or starts an
+assisted run there. A create adds an operation and runs the retention pass,
+which changes what checks 1, 3, 5 and 7 show (the runs of the operations it
+deletes go with them), and starting a run ends the organization's stale
+`running` runs as `expired`, which changes what check 7 shows. Each says what
+it should return.
 
 1. Rows by state, and evidence rows. The row counts must equal the export's,
    which the [row-count comparison](#verification-checklist) already checks;
@@ -1133,9 +1138,10 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
 7. Assisted runs (a source at `20261130120000` or later). The first statement
    returns no row: a run without its operation (the load skips the foreign
    keys), a run whose microgrid or organization differs from its operation's,
-   or a finished run with a trace over 16 KiB. The second counts runs by
-   status for the record; `running` rows older than ten minutes are runs that
-   were open at the export and read as expired (see "Assisted-run records").
+   or a run whose trace is over 16 KiB (only a finished run holds a trace).
+   The second counts runs by status for the record; `running` rows older than
+   ten minutes are runs that were open at the export and read as expired (see
+   "Assisted-run records").
 
    ```sql
    SELECT 'run without its operation' AS problem, r.id FROM public.operation_agent_runs r
@@ -1150,9 +1156,10 @@ create runs the retention pass and changes what checks 3 and 5 show. Each says w
    FROM public.operation_agent_runs GROUP BY status ORDER BY status;
    ```
 
-   The budget figure and the 128 KiB and 16 KiB bounds are the migrations'
-   (`20261126200000`, `20261126210000`); if a later migration changes one,
-   change this section with it.
+   The budget figure, the 128 KiB evidence bound and the 16 KiB result bound
+   are the migrations' (`20261126200000`, `20261126210000`), and the 16 KiB
+   trace bound is `20261130120000`'s (the trace is not counted in the budget);
+   if a later migration changes one, change this section with it.
 
 On a plan whose database-size quota is counted across the whole organization,
 a restore rehearsal in that organization adds the whole restored database,
@@ -1275,10 +1282,11 @@ starts only when every other item has passed.
   every bill the source first rendered after the export has the number the
   source gave it
   ([Invoice numbers issued after the export](#invoice-numbers-issued-after-the-export)).
-- [ ] **Investigation records.** The six checks of
-  [Investigation records](#investigation-records) returned what that section
-  says, on an export that has the operations tables, and the operations that
-  came back `running` are listed in the record.
+- [ ] **Investigation records.** The seven checks of
+  [Investigation records](#investigation-records) (six on an export from
+  before `20261130120000`, which has no `operation_agent_runs`) returned what
+  that section says, on an export that has the operations tables, and the
+  operations that came back `running` are listed in the record.
 - [ ] **Files.** `SELECT bucket_id, count(*) FROM storage.objects GROUP BY 1;`
   matches the number of objects copied per bucket. A known invoice logo
   loads in the application and appears on an invoice PDF.
@@ -1347,7 +1355,7 @@ Row-count mismatches and their explanation:
 Billing periods compared (identifiers in private records), what was compared, payments that postdate the export, result:
 Production replacement: billing periods closed in the source after the data dump started and open in the target (identifiers in private records); for each, who closed it in the application and when, or why it stays open:
 Production replacement: invoice counters before and after, per community and year; where the highest numbers came from; bills given the number the source gave them after the export (identifiers in private records); who reviewed the SQL; any gap left; bills that will be numbered again:
-Investigation records: counts by state, counted bytes, retention backlog (to_expire, to_delete), operations that came back running (identifiers in private records) and who continued or cancelled them:
+Investigation records: checks run (1 to 7, or 1 to 6 for a source before 20261130120000); counts by state and evidence rows (check 1); counted bytes (check 3); retention backlog, to_expire and to_delete, and any microgrid at ten running operations (check 5); assisted runs by status and how many were stale (check 7); any row returned by checks 2 or 4, or by check 7's first statement, and any privilege check 6 did not expect; operations that came back running (identifiers in private records) and who continued or cancelled them:
 Deviations from this runbook, and the runbook changes they need:
 Target and decrypted files deleted on:
 ```
