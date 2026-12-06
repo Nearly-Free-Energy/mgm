@@ -7,9 +7,13 @@
  * against a database.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   createSupabasePaymentsRepository,
+  NOTIFICATION_RECHECK_DAYS,
+  NOTIFICATION_RECHECK_SECONDS,
   NOTIFICATION_TRY_LIMIT,
   notificationRetryDelaySeconds,
 } from "../infrastructure/supabase-repository";
@@ -91,5 +95,28 @@ describe("the retry schedule with one try per pass", () => {
     let seconds = 0;
     for (let tries = 1; tries < NOTIFICATION_TRY_LIMIT; tries += 1) seconds += notificationRetryDelaySeconds(tries, 300);
     expect(seconds).toBe(25_560);
+  });
+
+  it("waits a day after the limit, when the lease checks a dead-lettered row only while its attempt is open", () => {
+    expect(NOTIFICATION_RECHECK_SECONDS).toBe(86_400);
+    for (const tries of [NOTIFICATION_TRY_LIMIT, NOTIFICATION_TRY_LIMIT + 1, NOTIFICATION_TRY_LIMIT + 13]) {
+      expect(notificationRetryDelaySeconds(tries, 300)).toBe(NOTIFICATION_RECHECK_SECONDS);
+      expect(notificationRetryDelaySeconds(tries)).toBe(NOTIFICATION_RECHECK_SECONDS);
+    }
+    // A caller's longer wait still wins.
+    expect(notificationRetryDelaySeconds(NOTIFICATION_TRY_LIMIT, 2 * 86_400)).toBe(2 * 86_400);
+  });
+
+  it("writes the 12 and the 14 days the newest lease holds in SQL", () => {
+    const dir = join(process.cwd(), "supabase/migrations");
+    const newest = readdirSync(dir)
+      .filter((f) => f.endsWith(".sql") && readFileSync(join(dir, f), "utf8").includes("FUNCTION fn_payment_due_notifications"))
+      .sort()
+      .at(-1)!;
+    const sql = readFileSync(join(dir, newest), "utf8");
+    expect(sql).toContain(`attempt_count < ${NOTIFICATION_TRY_LIMIT}`);
+    expect(sql).toContain(`attempt_count >= ${NOTIFICATION_TRY_LIMIT}`);
+    expect(sql).toContain(`interval '${NOTIFICATION_RECHECK_DAYS} days'`);
+    expect(sql).toContain(`next_retry_at = now() + interval '1 day'`);
   });
 });

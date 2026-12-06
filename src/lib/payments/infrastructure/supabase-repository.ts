@@ -27,20 +27,31 @@ import { billCurrency, billPeriodLabel } from "../bill-label";
 /**
  * How many worker passes check a notification before it is dead-lettered.
  * `fn_payment_due_notifications` (newest definition in
- * `20261010202643_payments_integrity.sql`) writes the same 12 twice: it
- * leases only rows below it and dead-letters due rows at it. If that function
- * is re-issued with another limit, change this with it.
+ * `20261206100000_payment_notifications_recheck_open_attempts.sql`) writes the
+ * same 12 twice: it leases only rows below it and dead-letters due rows at
+ * it. If that function is re-issued with another limit, change this with it.
  */
 export const NOTIFICATION_TRY_LIMIT = 12;
+
+/**
+ * After the limit, a dead-lettered notification whose attempt is still open
+ * is checked once a day while it is younger than this many days. The lease
+ * (same migration) holds both numbers in SQL: the day here is the wait this
+ * repository writes, and the days are the lease's window. Change them with it.
+ */
+export const NOTIFICATION_RECHECK_SECONDS = 86_400;
+export const NOTIFICATION_RECHECK_DAYS = 14;
 
 /**
  * Seconds until a failed notification is due again after `tries` worker
  * passes: doubling from a minute, at most an hour, and never less than the
  * caller's `retryInSeconds` (five minutes by default, the worker's schedule).
  * With one try counted per pass, the twelfth pass comes about seven hours
- * after the first.
+ * after the first. From the twelfth on, the row is dead-lettered and its next
+ * check, which the lease takes only while its attempt is open, is a day ahead.
  */
 export function notificationRetryDelaySeconds(tries: number, retryInSeconds?: number | null): number {
+  if (tries >= NOTIFICATION_TRY_LIMIT) return Math.max(retryInSeconds ?? 300, NOTIFICATION_RECHECK_SECONDS);
   return Math.max(retryInSeconds ?? 300, Math.min(3600, 60 * 2 ** tries));
 }
 
