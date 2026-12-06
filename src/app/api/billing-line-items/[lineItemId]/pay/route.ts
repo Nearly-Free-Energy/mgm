@@ -1,41 +1,60 @@
 /**
- * GET /api/billing-line-items/[lineItemId]/pay
+ * GET  /api/billing-line-items/[lineItemId]/pay  — the bill and a Pay button
+ * POST /api/billing-line-items/[lineItemId]/pay  — Pay: start or reuse the checkout
  *
- * Public, stable redirect URL embedded in the consumer-facing PDF invoice
- * (#202 / D6). The customer (Aaron's tenant) clicks the link in WhatsApp
- * and lands here; this route 302s them to the cached Pesapal hosted-checkout
- * URL, minting one on first call if necessary.
- *
- * **Legacy / backward-compat note (#223):** As of #223 (2026-05) new PDF
- * bills embed the shorter `/p/<6-8 char slug>` indirection instead of this
- * long URL. The `/p/` route resolves the slug to a line_item_id and 302s
- * here — both paths converge on the Payments capability's `ensureCheckout`
- * (`composePaymentsPublic`). This route is kept FOREVER for backward compatibility with
- * bills already shipped to customers before the slug change: those PDFs
- * embed the long URL in WhatsApp threads, and we cannot rewrite already-
- * delivered messages. Behavior, status codes, and response shapes here
- * MUST NOT change without an explicit follow-up ticket. New behavior
- * (additional auditing, rate-limit knobs, etc.) is fine; observable
- * semantics on the happy path are not.
+ * Public, stable payment link embedded in the consumer-facing PDF invoice
+ * (#202 / D6) and copied from the period's payment links page. The tenant
+ * opens it from WhatsApp or email; the short `/p/<slug>` form (#223)
+ * resolves to it with a 302. Until #219 the GET started the checkout and
+ * redirected straight to it; chat and email apps fetch a pasted link to
+ * build a preview, so a preview could start a checkout. Now the GET only
+ * shows the bill, and the checkout starts when the tenant presses Pay,
+ * which posts the page's form back here. The link itself is unchanged, so
+ * links already sent keep working: they open the page.
  *
  *   - NO session auth (the line-item ID is the access token; UUID v4 entropy
- *     + IP rate-limit defends against scraping).
+ *     + per-IP rate limits defend against scraping).
  *   - Service-role Supabase client (RLS bypassed by design).
- *   - 10 req/min per IP via in-memory sliding window. Per-Vercel-instance,
- *     not cluster-wide; defends against accidental scraping but a coordinated
- *     attacker across instances bypasses it. A future ticket can swap in
- *     Upstash / Vercel KV when abuse signal appears (the call site only
- *     depends on `checkRateLimit(...)`'s contract). Only allowed requests
- *     count toward the window: `checkRateLimit` does not record a refused
- *     one, so pressing Try again on the 429 page cannot lengthen the wait.
- *     A replacement limiter must keep that, or the page's promise breaks;
+ *   - Per-IP sliding-window limits, per Vercel instance, not cluster-wide
+ *     (src/lib/payments/payment-link-limits.ts): 10 presses of Pay a minute,
+ *     in the shared store as before #219, and 30 page views a minute in a
+ *     store of their own, so views never use up the presses. A coordinated
+ *     attacker across instances bypasses them; a future ticket can swap in
+ *     Upstash / Vercel KV when abuse signal appears. Only allowed requests
+ *     count toward a window: a refused one is not recorded, so pressing Try
+ *     again on the 429 page cannot lengthen the wait. A replacement limiter
+ *     must keep that, or the page's promise breaks;
  *     `src/lib/rate-limit/__tests__/in-memory.test.ts` pins it.
  *
- * Status-code map (RFC 7231-aligned):
+ * GET — what anyone holding the link sees, signed in or not: the amount,
+ * its currency and "Utility bill for <period>", as the provider's checkout
+ * already shows, and a Pay button. No tenant, unit, meter, address or
+ * organization (src/lib/payments/payment-link-bill.ts). The page is shown
+ * for any bill that exists, paid or not and whether or not online payment
+ * is on; pressing Pay gets the refusal the bill's state calls for.
+ *
+ *   | Condition                    | Status | Body                                 |
+ *   |------------------------------|--------|--------------------------------------|
+ *   | The bill exists              | 200    | HTML: the bill and a Pay button      |
+ *   | Malformed line-item id       | 400    | HTML "isn't valid"                   |
+ *   | Rate-limit exceeded          | 429    | HTML "Too many tries" + Retry-After  |
+ *   | Line item not found          | 404    | HTML "not available"                 |
+ *   | The bill could not be read   | 502    | HTML "could not be retrieved"        |
+ *
+ * The page's policy lets its form post here and the answer send the
+ * browser on to the provider's checkout (CHECKOUT_ORIGINS), and its
+ * referrer goes to this site only, so the post carries its Origin past
+ * middleware's own-pages check (formPageSecurityHeaders).
+ *
+ * POST — Pay. The Payments capability's `ensureCheckout`
+ * (`composePaymentsPublic`) starts a checkout or reuses the open one, and
+ * the answer is a 303 to it. It is the route file's only capability call,
+ * and it refuses while Payments or Pesapal is off, which is how the route
+ * surface test counts this write as gated (route-surface.test.ts).
  *
  *   | Condition                                              | Status      | Body                                 |
  *   |--------------------------------------------------------|-------------|--------------------------------------|
- *   | Happy path                                             | 302         | Redirect to Pesapal URL              |
+ *   | Happy path                                             | 303         | Redirect to the checkout URL         |
  *   | Malformed line-item id                                 | 400         | HTML "isn't valid"                   |
  *   | Rate-limit exceeded                                    | 429         | HTML "Too many tries" + Retry-After  |
  *   | Line item not found (or PESAPAL_LINE_ITEM_NOT_FOUND)   | 404         | HTML "not available"                 |
@@ -43,7 +62,12 @@
  *   | Online payment off or no account (ONLINE_PAYMENT_OFF)  | 409         | HTML "pay the usual way"             |
  *   | Any other checkout refusal                             | as returned | HTML "cannot accept another checkout"|
  *   | Community has no payment provider (PAYMENT_NOT_CONFIG) | 409         | HTML "not configured"                |
+ *   | Checkout URL not on a CHECKOUT_ORIGINS origin          | 502         | HTML "could not be retrieved"        |
  *   | Any other error (Pesapal upstream / auth / etc)        | 502         | HTML "could not be retrieved"        |
+ *
+ * The 303 makes the browser GET the checkout, whatever the method of the
+ * request it answers, and carries `Referrer-Policy: no-referrer`, so the
+ * provider is not told the link.
  *
  * The HTML pages come from src/lib/public-html/payment-link.ts, in the
  * language the request's Accept-Language picks, with the frame's security
@@ -55,24 +79,33 @@
  *   column (verified at 00001_schema.sql:237-248). Hard-deletes cascade from
  *   `billing_periods.ON DELETE CASCADE` and surface here as 404.
  *
- * Audit logging: the malformed id, the rate limit, the redirect and every
- * thrown error write a structured log line via
- * `scrubSecretValues(payload, { extra: [redirectUrl].filter(Boolean) })` so
- * the persisted Pesapal URL never lands in stdout. The log includes the
- * truncated IP, line_item_id, and outcome (400 / 429 / 302, or the thrown
- * error's 404 / 409 / 502). An unknown bill, payments that cannot be
- * composed and a checkout refusal write no line.
+ * Audit logging: each request writes a structured line,
+ * `payment.pay_page` for the GET and `payment.pay_redirect` for the POST,
+ * via `scrubSecretValues(payload, { extra: [redirectUrl].filter(Boolean) })`
+ * so the persisted Pesapal URL never lands in stdout. The line holds the
+ * truncated IP, line_item_id, and outcome (the status). An unknown bill on
+ * the POST, payments that cannot be composed and a checkout refusal write
+ * no line, as before #219.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 
 import { PaymentError } from "@/lib/payments";
+import { CHECKOUT_ORIGINS, isCheckoutUrl } from "@/lib/payments/checkout-origins";
 import { composePaymentsPublic } from "@/lib/payments/compose";
+import { loadPaymentLinkBill } from "@/lib/payments/payment-link-bill";
+import {
+  PAY_PAGE_VIEWS_PER_WINDOW,
+  PAY_PRESSES_PER_WINDOW,
+  PAYMENT_LINK_WINDOW_MS,
+  payPageViews,
+} from "@/lib/payments/payment-link-limits";
 import { resolveOrgForLineItem } from "@/lib/payments/resolve-org";
 import { createServiceClient } from "@/lib/supabase/service";
 import { scrubSecretValues } from "@/lib/logging/scrub-secrets";
-import { checkRateLimit } from "@/lib/rate-limit/in-memory";
+import { checkRateLimit, type RateLimitResult } from "@/lib/rate-limit/in-memory";
 import {
+  payPageResponse,
   paymentLinkResponse,
   wholeSecondsToWait,
   type PaymentLinkNotice,
@@ -91,9 +124,6 @@ export const maxDuration = 30;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const RATE_LIMIT_PER_MIN = 10;
-const RATE_LIMIT_WINDOW_MS = 60_000;
-
 /**
  * Checkout refusals that mean the tenant cannot pay this bill online at
  * all, so the page tells them to pay their operator the usual way. The codes
@@ -110,47 +140,92 @@ const ONLINE_PAYMENT_OFF: ReadonlySet<string> = new Set([
   "payments_account_disabled",
 ]);
 
+type PayEvent = "payment.pay_page" | "payment.pay_redirect";
+
+/** The link's path; the id has passed the UUID check, so it is a path on this site. */
+const payPath = (lineItemId: string) => `/api/billing-line-items/${lineItemId}/pay`;
+
+/** A malformed id (400) or the limit reached (429), with its audit line, or null to go on. */
+function refuseEarly(
+  event: PayEvent,
+  lineItemId: string,
+  ipFull: string,
+  startedAt: number,
+  acceptLanguage: string | null,
+  limit: (ip: string) => RateLimitResult,
+): Response | null {
+  const ipTruncated = truncateIp(ipFull);
+  if (!UUID_RE.test(lineItemId)) {
+    logPayEvent(event, { lineItemId, ipTruncated, outcome: "400", durationMs: Date.now() - startedAt });
+    return paymentLinkResponse(400, acceptLanguage, { notice: "invalidLink" });
+  }
+  const rl = limit(ipFull);
+  if (rl.ok) return null;
+  logPayEvent(event, { lineItemId, ipTruncated, outcome: "429", durationMs: Date.now() - startedAt });
+  // Whole seconds and at least 1, so Retry-After is always a valid
+  // positive integer and the page's wait matches it.
+  const retryAfter = wholeSecondsToWait(rl.retryAfter, PAYMENT_LINK_WINDOW_MS / 1000);
+  return paymentLinkResponse(
+    429,
+    acceptLanguage,
+    // Try again opens the page, from which the tenant presses Pay again.
+    { notice: "tooManyTries", retryAfterSeconds: retryAfter, tryAgainHref: payPath(lineItemId) },
+    { "Retry-After": String(retryAfter) },
+  );
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ lineItemId: string }> },
 ): Promise<Response> {
   const startedAt = Date.now();
   const { lineItemId } = await params;
+  const ipFull = readClientIp(request);
+  const ipTruncated = truncateIp(ipFull);
+  const acceptLanguage = request.headers.get("accept-language");
 
+  const early = refuseEarly("payment.pay_page", lineItemId, ipFull, startedAt, acceptLanguage, (ip) =>
+    payPageViews.check(ip, PAY_PAGE_VIEWS_PER_WINDOW, PAYMENT_LINK_WINDOW_MS),
+  );
+  if (early) return early;
+
+  let bill;
+  try {
+    bill = await loadPaymentLinkBill(createServiceClient(), lineItemId);
+  } catch {
+    console.warn(
+      JSON.stringify({
+        event: "payment.pay_page.error",
+        line_item_id: lineItemId,
+        ip_truncated: ipTruncated,
+        at: new Date().toISOString(),
+      }),
+    );
+    logPayEvent("payment.pay_page", { lineItemId, ipTruncated, outcome: "502", durationMs: Date.now() - startedAt });
+    return paymentLinkResponse(502, acceptLanguage, { notice: "linkUnavailable" });
+  }
+  if (!bill) {
+    logPayEvent("payment.pay_page", { lineItemId, ipTruncated, outcome: "404", durationMs: Date.now() - startedAt });
+    return paymentLinkResponse(404, acceptLanguage, { notice: "billNotFound" });
+  }
+
+  logPayEvent("payment.pay_page", { lineItemId, ipTruncated, outcome: "200", durationMs: Date.now() - startedAt });
+  return payPageResponse(acceptLanguage, { bill, payPath: payPath(lineItemId) }, CHECKOUT_ORIGINS);
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ lineItemId: string }> },
+): Promise<Response> {
+  const startedAt = Date.now();
+  const { lineItemId } = await params;
   const ipFull = readClientIp(request);
   const acceptLanguage = request.headers.get("accept-language");
 
-  if (!UUID_RE.test(lineItemId)) {
-    logPayEvent({
-      lineItemId,
-      ipTruncated: truncateIp(ipFull),
-      outcome: "400",
-      durationMs: Date.now() - startedAt,
-    });
-    return paymentLinkResponse(400, acceptLanguage, { notice: "invalidLink" });
-  }
-
-  // ── Rate limit ──────────────────────────────────────────────────────────
-  const rl = checkRateLimit(ipFull, RATE_LIMIT_PER_MIN, RATE_LIMIT_WINDOW_MS);
-  if (!rl.ok) {
-    logPayEvent({
-      lineItemId,
-      ipTruncated: truncateIp(ipFull),
-      outcome: "429",
-      durationMs: Date.now() - startedAt,
-    });
-    // Whole seconds and at least 1, so Retry-After is always a valid
-    // positive integer and the page's wait matches it.
-    const retryAfter = wholeSecondsToWait(rl.retryAfter, RATE_LIMIT_WINDOW_MS / 1000);
-    // The id passed the UUID check above, so this is a path on this site.
-    const tryAgainHref = `/api/billing-line-items/${lineItemId}/pay`;
-    return paymentLinkResponse(
-      429,
-      acceptLanguage,
-      { notice: "tooManyTries", retryAfterSeconds: retryAfter, tryAgainHref },
-      { "Retry-After": String(retryAfter) },
-    );
-  }
+  const early = refuseEarly("payment.pay_redirect", lineItemId, ipFull, startedAt, acceptLanguage, (ip) =>
+    checkRateLimit(ip, PAY_PRESSES_PER_WINDOW, PAYMENT_LINK_WINDOW_MS),
+  );
+  if (early) return early;
 
   const supabase = createServiceClient();
   let result;
@@ -171,22 +246,46 @@ export async function GET(
     return handleError(err, { lineItemId, ipTruncated: truncateIp(ipFull), startedAt, acceptLanguage });
   }
 
-  logPayEvent({
+  // The page's form-action policy allows only these origins, and a browser
+  // that checks the redirect would stop on a blank refusal; this says why.
+  if (!isCheckoutUrl(result.redirectUrl)) {
+    console.warn(
+      JSON.stringify({
+        event: "payment.pay_redirect.error",
+        line_item_id: lineItemId,
+        ip_truncated: truncateIp(ipFull),
+        err_code: "checkout_origin_unlisted",
+        err_message: "The checkout URL is on no origin in CHECKOUT_ORIGINS.",
+        at: new Date().toISOString(),
+      }),
+    );
+    logPayEvent("payment.pay_redirect", {
+      lineItemId,
+      ipTruncated: truncateIp(ipFull),
+      outcome: "502",
+      durationMs: Date.now() - startedAt,
+      redirectUrl: result.redirectUrl,
+    });
+    return paymentLinkResponse(502, acceptLanguage, { notice: "linkUnavailable" });
+  }
+
+  logPayEvent("payment.pay_redirect", {
     lineItemId,
     ipTruncated: truncateIp(ipFull),
-    outcome: "302",
+    outcome: "303",
     durationMs: Date.now() - startedAt,
     redirectUrl: result.redirectUrl,
   });
 
-  // 302 redirect with no-store so the URL never gets cached by intermediate
-  // proxies or the browser. Pesapal session URLs are sensitive even in our
-  // "stable redirect" model — the *MGM* URL is stable; the *Pesapal* URL it
-  // resolves to is one-shot-ish.
+  // 303 with no-store so the URL never gets cached by intermediate proxies
+  // or the browser. Pesapal session URLs are sensitive even in our "stable
+  // link" model — the *MGM* URL is stable; the *Pesapal* URL it resolves
+  // to is one-shot-ish.
   return NextResponse.redirect(result.redirectUrl, {
-    status: 302,
+    status: 303,
     headers: {
       "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
     },
   });
 }
@@ -195,7 +294,12 @@ export async function GET(
 
 function handleError(
   err: unknown,
-  ctx: { lineItemId: string; ipTruncated: string; startedAt: number; acceptLanguage: string | null },
+  ctx: {
+    lineItemId: string;
+    ipTruncated: string;
+    startedAt: number;
+    acceptLanguage: string | null;
+  },
 ): Response {
   const isPaymentErr = err instanceof PaymentError;
   let status = 502;
@@ -229,7 +333,7 @@ function handleError(
     }),
   );
 
-  logPayEvent({
+  logPayEvent("payment.pay_redirect", {
     lineItemId: ctx.lineItemId,
     ipTruncated: ctx.ipTruncated,
     outcome: String(status),
@@ -281,15 +385,18 @@ function truncateIp(ip: string): string {
   return ip;
 }
 
-function logPayEvent(args: {
-  lineItemId: string;
-  ipTruncated: string;
-  outcome: string;
-  durationMs: number;
-  redirectUrl?: string;
-}): void {
+function logPayEvent(
+  event: PayEvent,
+  args: {
+    lineItemId: string;
+    ipTruncated: string;
+    outcome: string;
+    durationMs: number;
+    redirectUrl?: string;
+  },
+): void {
   const payload = {
-    event: "payment.pay_redirect",
+    event,
     line_item_id: args.lineItemId,
     ip_truncated: args.ipTruncated,
     outcome: args.outcome,

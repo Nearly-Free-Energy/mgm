@@ -490,7 +490,7 @@ const ENTRIES: Record<string, Entry> = {
     kind: "public",
     path: "/api/billing-line-items/12345678-1234-1234-1234-123456789012/pay",
     reason:
-      "The customer's payment redirect; the line-item id is the bearer token, with a UUID check and a per-IP rate limit.",
+      "The customer's payment link: the GET shows the bill's amount, currency and period, read with enumerated columns and nothing about the tenant, and the POST its Pay button sends starts the checkout through the Payments capability. The line-item id is the bearer token, with a UUID check and a per-IP rate limit on each.",
   },
   "src/app/p/[slug]/route.ts": {
     kind: "public",

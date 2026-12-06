@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   escapeHtml,
+  formPageSecurityHeaders,
   MAX_BRAND_CHARS,
   MAX_LOGO_BYTES,
   PUBLIC_PAGE_SECURITY_HEADERS,
@@ -255,6 +256,39 @@ describe("renderPublicPage", () => {
     });
   });
 
+  describe("figure and form", () => {
+    const PAY_PATH = "/api/billing-line-items/8a8c1d0e-5b7f-4c35-9a2e-1f0b6c3d2e10/pay";
+
+    it("draws a figure under the paragraphs, escaped", () => {
+      const html = renderPublicPage({ ...PLAIN, figure: "UGX <1>" });
+      expect(html).toContain('<p>Second paragraph.</p>\n<p class="figure">UGX &lt;1&gt;</p>\n</main>');
+      expect(styleOf(html)).toContain(".figure{");
+    });
+
+    it("draws a form that posts nothing but itself, before the links", () => {
+      const html = renderPublicPage({ ...PLAIN, form: { action: PAY_PATH, label: "Pay <now>" }, actions: [{ href: "/", label: "Start" }] });
+      expect(html).toContain(
+        `<div class="actions"><form method="post" action="${PAY_PATH}"><button class="btn" type="submit">Pay &lt;now&gt;</button></form><a class="btn" href="/">Start</a></div>`,
+      );
+      expect(html).not.toMatch(/<input|<script|\son[a-z]+\s*=/i);
+      expect(styleOf(html)).toContain("button.btn{");
+    });
+
+    it("adds the figure's and the form's styles only to a page that has them", () => {
+      const style = styleOf(renderPublicPage(PLAIN));
+      expect(style).not.toContain(".figure");
+      expect(style).not.toContain("button");
+      expect(style).not.toContain("form{");
+    });
+
+    it.each(["", "relative", "//evil.example/", "/\\evil.example", "https://evil.example/", "javascript:alert(1)", "/with space"])(
+      "refuses a form posting to %j",
+      (action) => {
+        expect(() => renderPublicPage({ ...PLAIN, form: { action, label: "Pay" } })).toThrow(/post to a path on this site/);
+      },
+    );
+  });
+
   describe("size", () => {
     it("keeps a page without a brand under 4 KB", () => {
       const html = renderPublicPage({ ...PLAIN, tone: "warning", actions: [{ href: "/", label: "Go to the start page" }] });
@@ -333,6 +367,13 @@ describe("publicHtmlResponse", () => {
     expect(res.headers.get("vary")).toBe("Accept-Language");
   });
 
+  it("serves a page with a form with formPageSecurityHeaders", () => {
+    const res = publicHtmlResponse(200, "", {}, { formTargets: ["https://pay.pesapal.com"] });
+    for (const [name, value] of Object.entries(formPageSecurityHeaders(["https://pay.pesapal.com"]))) {
+      expect(res.headers.get(name), name).toBe(value);
+    }
+  });
+
   it("does not let a caller's headers replace its own, in any case", () => {
     const res = publicHtmlResponse(200, "", {
       "content-type": "text/plain",
@@ -346,5 +387,37 @@ describe("publicHtmlResponse", () => {
     expect(res.headers.get("content-security-policy")).toBe(PUBLIC_PAGE_SECURITY_HEADERS["Content-Security-Policy"]);
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");
     expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
+});
+
+describe("formPageSecurityHeaders", () => {
+  it("lets a form post to this site and go on to the targets, and sends the referrer to this site only", () => {
+    const headers = formPageSecurityHeaders(["https://pay.pesapal.com", "https://cybqa.pesapal.com"]);
+    expect(headers["Content-Security-Policy"]).toBe(
+      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://pay.pesapal.com https://cybqa.pesapal.com",
+    );
+    expect(headers["Referrer-Policy"]).toBe("same-origin");
+    expect(headers["X-Content-Type-Options"]).toBe("nosniff");
+    expect(headers["X-Robots-Tag"]).toBe("noindex, nofollow");
+    expect(Object.keys(headers).sort()).toEqual(Object.keys(PUBLIC_PAGE_SECURITY_HEADERS).sort());
+    expect(Object.isFrozen(headers)).toBe(true);
+  });
+
+  it("allows only this site with no targets", () => {
+    expect(formPageSecurityHeaders([])["Content-Security-Policy"]).toMatch(/form-action 'self'$/);
+  });
+
+  it.each([
+    "http://pay.pesapal.com",
+    "https://pay.pesapal.com/",
+    "https://pay.pesapal.com/iframe",
+    "https://*.pesapal.com",
+    "https://pay.pesapal.com; script-src *",
+    "*",
+    "'unsafe-inline'",
+    "https://localhost",
+    "https://PAY.pesapal.com",
+  ])("refuses the target %j", (target) => {
+    expect(() => formPageSecurityHeaders([target])).toThrow(/https origin/);
   });
 });

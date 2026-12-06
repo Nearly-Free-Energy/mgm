@@ -1,13 +1,66 @@
 /**
- * The pages a tenant sees when a bill's payment link cannot take them to
- * checkout: the `/api/billing-line-items/<id>/pay` link and its short
- * `/p/<slug>` form. The routes choose the status and any extra header, such
- * as Retry-After; this module renders the notice in the request's language
- * and adds the frame's headers, Content-Language and Vary.
+ * The pages a tenant sees from a bill's payment link: the
+ * `/api/billing-line-items/<id>/pay` link and its short `/p/<slug>` form.
+ * The link first shows the bill with a Pay button (renderPayPage), and
+ * shows a notice instead when it cannot take them to checkout. The routes
+ * choose the status and any extra header, such as Retry-After; this module
+ * renders the page in the request's language and adds the frame's headers,
+ * Content-Language and Vary.
  */
 import type { NextResponse } from "next/server";
+import { formatCurrency } from "@/components/format/currency-text";
 import { PUBLIC_COPY, pickPublicLanguage, type PublicCopy, type PublicLanguage } from "./copy";
 import { publicHtmlResponse, renderPublicPage } from "./page";
+
+/** What the pay page shows: nothing about the tenant, unit or organization. */
+export interface PayPageBill {
+  amount: number;
+  /** ISO 4217. */
+  currency: string;
+  /** The period as the checkout describes it to the provider. */
+  periodLabel: string;
+}
+
+export interface PayPage {
+  bill: PayPageBill;
+  /** The path the Pay button posts to: the link itself. */
+  payPath: string;
+}
+
+/**
+ * The bill and its Pay button. The amount is formatted as the app's
+ * currency primitive formats it, in the page's language.
+ */
+export function renderPayPage(lang: PublicLanguage, page: PayPage): string {
+  const copy = PUBLIC_COPY[lang].payPage;
+  return renderPublicPage({
+    lang,
+    title: copy.heading,
+    heading: copy.heading,
+    paragraphs: [copy.bill.replace("{period}", page.bill.periodLabel)],
+    figure: formatCurrency(page.bill.amount, lang, page.bill.currency),
+    form: { action: page.payPath, label: copy.pay },
+  });
+}
+
+/**
+ * 200 with the pay page in the language the request's Accept-Language
+ * picks. Its form may post to this site and the answer send the browser on
+ * to one of `checkoutOrigins` (formPageSecurityHeaders).
+ */
+export function payPageResponse(
+  acceptLanguage: string | null,
+  page: PayPage,
+  checkoutOrigins: readonly string[],
+): NextResponse {
+  const lang = pickPublicLanguage(acceptLanguage);
+  return publicHtmlResponse(
+    200,
+    renderPayPage(lang, page),
+    { "Content-Language": lang, Vary: "Accept-Language" },
+    { formTargets: checkoutOrigins },
+  );
+}
 
 type Notices = PublicCopy["paymentLink"];
 

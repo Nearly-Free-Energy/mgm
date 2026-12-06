@@ -5,10 +5,12 @@
  * when its release opens it in src/lib/mgm/released-routes.ts:
  *   1. exactly one bundled plugin owns it (catalog `routes`), and
  *   2. every write handler of a non-core plugin enters the runtime — through
- *      a capability composer or the plugin gate — unless it is listed below
- *      with the reason it is allowed to run while its plugin is disabled;
- *      an exempt route that reaches the Payments capability is held to the
- *      one method its exemption names.
+ *      a capability composer or the plugin gate, or, for a Payments or
+ *      Pesapal route, through Payments capability methods that all refuse
+ *      while the plugin is off — unless it is listed below with the reason
+ *      it is allowed to run while its plugin is disabled; an exempt route
+ *      that reaches the Payments capability is held to the one method its
+ *      exemption names.
  *
  * This is what keeps Settings → Plugins honest: a new write route that
  * forgets the gate fails the build instead of staying writable.
@@ -102,10 +104,13 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
 //
 // `composePayments` and `composePaymentsPublic` are left out for another
 // reason: the Payments capability decides per method and refuses only a new
-// checkout (ensureCheckout), which no write route starts; checkout begins at
-// the `/pay` GET. The payment write routes are therefore exemptions above,
-// each naming the method it reaches. A payments write route that must refuse
-// a disabled plugin outright calls `checkGate`/`gateRoute` itself.
+// checkout (ensureCheckout). A Payments or Pesapal write route whose every
+// capability call is such a method is gated by the capability itself
+// (`refusesThroughCapability` below), as the payment link's Pay (`POST
+// /api/billing-line-items/[id]/pay`, #219) is. The other payment write
+// routes are exemptions, each naming the method it reaches. A payments
+// write route that must refuse a disabled plugin outright calls
+// `checkGate`/`gateRoute` itself.
 //
 // Every call to a composer above counts: none takes an option that skips its
 // plugin check. If one ever does, a call passing it must not count here, and
@@ -477,6 +482,35 @@ function exemptionProblems(
   return result;
 }
 
+/**
+ * Whether a write handler of a Payments or Pesapal route is gated by the
+ * Payments capability itself (#219): the handler composes Payments, and the
+ * route file (all of it, as for an exemption, since any code in the file can
+ * run for the handler) reaches the capability only through a composer,
+ * hands neither the capability nor its composition on, and calls only
+ * methods capability-gating.test.ts classifies as refusing while Payments or
+ * Pesapal is off. Such a method writes nothing and asks no provider before
+ * it refuses (capability-gating.test.ts), and check 4 of
+ * payments-route-boundary.test.ts keeps the code a route of these owners
+ * runs from writing anything or calling out except through the capability,
+ * so while the plugin is off the handler can only refuse. Check 4 holds only
+ * routes these owners own, hence the owner check; if its `COMPOSER_OWNERS`
+ * changes, revisit PAYMENT_EXEMPTION_OWNERS and this.
+ */
+function refusesThroughCapability(text: string, handlerSource: string, owner: string): boolean {
+  if (!PAYMENT_EXEMPTION_OWNERS.has(owner)) return false;
+  if (![...PAYMENT_COMPOSERS].some((name) => new RegExp(`\\b${name}\\(`).test(handlerSource))) return false;
+  const file = ts.createSourceFile("route.ts", text, ts.ScriptTarget.Latest, true);
+  const other = capabilityReach(file).filter((found) => !PAYMENT_COMPOSERS.has(found) && modulePath(found) !== COMPOSE_MODULE);
+  if (other.length) return false;
+  const composition = compositionEscapes(file);
+  if (!composition.results.length || composition.escapes.length) return false;
+  const calls = capabilityCalls(file);
+  if (calls.escapes.length || !calls.methods.length) return false;
+  const gating = paymentsGating();
+  return calls.methods.every((method) => gating.get(method) === "refuses-when-disabled");
+}
+
 const routes = collectRoutes(API_ROOT).map((file) => ({ file, route: routePath(file) }));
 
 describe("MGM runtime route surface", () => {
@@ -621,6 +655,34 @@ describe("MGM runtime route surface", () => {
     expect(check("export async function POST() { return gone(); }", "Retired.")).toBe("");
   });
 
+  it("counts a payments write as gated when every capability method its file calls refuses while off", () => {
+    const COMPOSE = 'import { composePaymentsPublic } from "@/lib/payments/compose";\n';
+    const post = (body: string) =>
+      `export async function POST() { const composed = await composePaymentsPublic({ supabase, organizationId }); if (!composed.ok) return off(); ${body} await composed.data.dispose(); }`;
+    const gated = (text: string, owner = "payments") =>
+      refusesThroughCapability(text, handlerSources(text).get("POST") ?? "", owner);
+    const CHECKOUT = "await composed.data.payments.ensureCheckout(id);";
+    expect(gated(COMPOSE + post(CHECKOUT))).toBe(true);
+    expect(gated(COMPOSE + post(CHECKOUT), "pesapal")).toBe(true);
+    // A sibling GET that reads without the capability changes nothing.
+    expect(gated(`${COMPOSE}export async function GET() { return page(await loadBill(db, id)); }\n${post(CHECKOUT)}`)).toBe(true);
+    // A method that runs while off, instead or as well, anywhere in the file.
+    expect(gated(COMPOSE + post("await composed.data.payments.refreshPaymentStatus(id);"))).toBe(false);
+    expect(gated(COMPOSE + post(`${CHECKOUT} await composed.data.payments.listHistory(id);`))).toBe(false);
+    expect(gated(`${COMPOSE}export async function GET() { const composed = await composePaymentsPublic({ supabase, organizationId }); return composed.data.payments.listHistory(id); }\n${post(CHECKOUT)}`))
+      .toBe(false);
+    // The capability or its composition handed on, so it could call anything.
+    expect(gated(COMPOSE + post(`const p = composed.data.payments; await p.ensureCheckout(id);`))).toBe(false);
+    expect(gated(COMPOSE + post(`${CHECKOUT} await settle(composed);`))).toBe(false);
+    // The capability reached other than through a composer.
+    expect(gated(`${COMPOSE}import { PaymentsCapability } from "@/lib/payments/capability";\n${post(CHECKOUT)}`)).toBe(false);
+    // A handler that does not compose, though its file does.
+    expect(gated(`${COMPOSE}export async function GET() { const composed = await composePaymentsPublic({ supabase, organizationId }); return composed.data.payments.ensureCheckout(id); }\nexport async function POST() { mutate(); }`))
+      .toBe(false);
+    // A route check 4 of payments-route-boundary.test.ts does not hold.
+    expect(gated(COMPOSE + post(CHECKOUT), "billing")).toBe(false);
+  });
+
   it("finds the API routes", () => {
     expect(routes.length).toBeGreaterThan(55);
   });
@@ -672,7 +734,9 @@ describe("MGM runtime route surface", () => {
         }
         const key = exemptionKey(method, route);
         if (UNGATED_WRITES[key]) continue;
-        if (!entersRuntime(source, owner.name)) offenders.push(`${key} (${owner.name})`);
+        if (entersRuntime(source, owner.name)) continue;
+        if (refusesThroughCapability(readFileSync(file, "utf8"), source, owner.name)) continue;
+        offenders.push(`${key} (${owner.name})`);
       }
     }
     expect(

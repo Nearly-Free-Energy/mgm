@@ -194,6 +194,11 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
     reason:
       "Emails a sign-in link to someone who has no session yet (RFC #186), while an action is offered to a signed-in person. Wrong once it reads the caller's session.",
   },
+  "POST /api/billing-line-items/[id]/pay": {
+    kind: "permanent",
+    reason:
+      "The Pay button on a bill's payment link page (#219), pressed by whoever holds the link, usually a tenant with no MGM account and no session; the line-item id is its only credential. An action is offered to a signed-in person in an organization's catalog. Wrong once it reads the caller's session, or once paying through the link requires signing in.",
+  },
   "POST /api/communities/[id]/invoice-preview": {
     kind: "permanent",
     reason:
