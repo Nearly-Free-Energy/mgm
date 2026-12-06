@@ -17,9 +17,15 @@ Run the entire stack in Docker. No Node.js, npm, or Supabase CLI required.
 |------|---------|---------|
 | Docker Desktop | 4.0+ | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) |
 
-Host ports `3000` (the app), `54321` (the API gateway) and `8025` (the mail
-catcher) must be free: `docker-compose.yml` fixes them. The dev path's local
-Supabase uses `54321` too, so stop one before starting the other.
+The stack listens on host ports `3000` (the app), `54321` (the API gateway)
+and `8025` (the mail catcher) unless you choose others. To run it beside the
+dev path's local Supabase, which also uses `54321`, or beside anything else
+on those ports, set `MGM_APP_PORT`, `MGM_SUPABASE_PORT` and `MGM_MAIL_PORT` in
+the environment or in a `.env` file at the repository's root, for example
+`MGM_SUPABASE_PORT=55321 ./setup.sh --docker`. The compose file uses them for
+every address that names a port, and `./setup.sh --docker` prints the
+addresses the stack published. Use the same values for every later
+`docker compose` command, or put them in `.env`.
 
 ### Quick Start
 
@@ -38,8 +44,9 @@ link**, then open the email in Mailpit at
 The first run builds the application's image and takes several minutes. The
 project's own run of this path on 5 December 2026 is recorded in
 [Dry run of the local paths](install/dry-run.md), with what it found: the
-image build can stop with `JavaScript heap out of memory`, and the migration
-job's log holds errors on a run that works (see *Limitations* below).
+image build stopped with `JavaScript heap out of memory` (the `Dockerfile` now
+sets the heap the build needs), and the migration job's log holds errors on a
+run that works (see *Limitations* below).
 
 ### Data persistence
 
@@ -1280,8 +1287,8 @@ If using local/dev mode, run `npm run dev` after setup.
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
-| Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports. How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |
-| Docker mode: `./setup.sh --docker` stops in `npm run build` with `JavaScript heap out of memory` | The image build's type check ran out of memory. Seen with about 6 GB given to Docker Desktop; see [Dry run of the local paths](install/dry-run.md#found-not-fixed-here) |
+| Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it, or choose another port with `MGM_APP_PORT`, `MGM_SUPABASE_PORT` or `MGM_MAIL_PORT` (see [Prerequisites](#prerequisites) under the Docker path). How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |
+| Docker mode: `./setup.sh --docker` stops in `npm run build` with `JavaScript heap out of memory` | The image build's type check ran out of heap. The `Dockerfile` gives the build a 3 GB heap, so Docker needs memory beyond that (the dry run had about 6 GB); give Docker Desktop more memory. Before the `Dockerfile` set the heap, the build failed this way; see [Dry run of the local paths](install/dry-run.md#found-not-fixed-here) |
 | Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. `ERROR` lines that name `supabase_vault`, `vault.secrets`, `storage`, `pg_cron`, `pg_net`, `cron` or the privilege `maintain` are expected on this stack (see *Limitations*); any other error is not. Try `./setup.sh --docker --force` for a fresh start. |
 
 ## Architecture

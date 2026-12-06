@@ -15,7 +15,11 @@ services:
 plugins:
   - name: cors
     config:
-      origins: ["http://localhost:3000"]
+      # Any port on localhost, since docker-compose.yml lets the app's host
+      # port be chosen (MGM_APP_PORT). Kong reads an entry with regex
+      # characters as a regex. This stack is for one machine only; if it is
+      # ever served beyond localhost, name the origin instead.
+      origins: ["http://localhost:\\d+"]
       methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
       headers: [Authorization, Content-Type, apikey, x-client-info, x-supabase-api-version, content-profile, prefer]
       exposed_headers: [X-Total-Count, Link, X-Supabase-Api-Version]
