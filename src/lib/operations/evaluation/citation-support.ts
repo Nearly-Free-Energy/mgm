@@ -20,7 +20,12 @@
  * reference names one member of a device-keyed item
  * (`/items/meter_outcomes/<device>`), the claim must name that member or
  * something inside it, since citing the whole item cites every meter and
- * would let a claim that cites them all pass (C15). A finding's citations are its `cites`; a
+ * would let a claim that cites them all pass (C15). And a citation names at
+ * least one item (`/items/<item>`): `#` or `#/items` cites nothing in
+ * particular and covers no reference pointer. The result schema
+ * (`RESULT_CITATION_RE`) and `fn_operation_result` already refuse such a
+ * citation, so no stored result holds one; the check keeps this measure
+ * sound for a result that was never parsed. A finding's citations are its `cites`; a
  * hypothesis's are its `supports` and `against` together. `unavailable` holds
  * no claim, so it is not compared. A claim the reference does not make has
  * nothing to compare with: it is counted apart, as unreferenced, and is
@@ -58,8 +63,12 @@ function memberOf(pointer: string): string | null {
   return `/items/${item}/${key}`;
 }
 
-/** `have` cites `want`: the same item, or one inside the other, but never the whole of a device-keyed item for one member. */
+/** A pointer that names at least one item: `/items/<item>`, or something inside it. */
+const ITEM_POINTER = /^\/items\/[^/]+(?:\/|$)/;
+
+/** `have` cites `want`: the same item, or one inside the other, but never the whole of a device-keyed item for one member, and never less than one item. */
 function related(have: string, want: string): boolean {
+  if (!ITEM_POINTER.test(have)) return false;
   if (have === want || have.startsWith(`${want}/`)) return true;
   if (!want.startsWith(`${have}/`)) return false;
   const member = memberOf(want);

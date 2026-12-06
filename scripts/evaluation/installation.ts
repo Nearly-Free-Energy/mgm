@@ -44,6 +44,21 @@ const REQUEST_TIMEOUT_MS = 330_000;
 const REFRESH_MARGIN_MS = 10 * 60_000;
 
 /** `url` if it is an http(s) address on this machine with nothing but a host, port and path. */
+/**
+ * Minutes after which a run still reserved is expired: `c_stale` in migration
+ * 20261130120000, which `ASSISTANT_RUN_STALE_MINUTES` (src/lib/operations/assistant-run.ts)
+ * also copies. The runner resolves no `@/` import, so it keeps its own copy, pinned to
+ * that constant by evaluation-runner.test.ts; if `c_stale` changes, change both.
+ */
+export const RUN_STALE_MINUTES = 10;
+
+/** A run record's status as the runner reads it: a reservation at or past the stale margin is `expired`, as the next reserve writes it, so the runner never waits on a run that crashed. */
+export function runStatus(status: string, startedAt: string, nowMs: number): string {
+  if (status !== "running") return status;
+  const started = Date.parse(startedAt);
+  return Number.isFinite(started) && started <= nowMs - RUN_STALE_MINUTES * 60_000 ? "expired" : "running";
+}
+
 export function loopbackUrl(url: string, what: string): URL {
   let parsed: URL;
   try {
@@ -204,7 +219,7 @@ export async function openInstallation(options: { repoRoot: string; appUrl: stri
       await fresh();
       const { data, error } = await session
         .from("operation_agent_runs")
-        .select("harness_id, harness_version, model_config_id, status, tool_calls, input_tokens, output_tokens, cost_micro, latency_ms")
+        .select("harness_id, harness_version, model_config_id, status, started_at, tool_calls, input_tokens, output_tokens, cost_micro, latency_ms")
         .eq("operation_id", id)
         .maybeSingle();
       if (error) throw new Error("the run record could not be read");
@@ -212,13 +227,14 @@ export async function openInstallation(options: { repoRoot: string; appUrl: stri
       const row = data as Record<string, unknown>;
       // An unfinished record holds 0 in every figure column
       // (operation_agent_runs_unfinished_has_no_figures): unknown, not zero.
-      const unfinished = row.status === "running" || row.status === "expired";
+      const status = runStatus(String(row.status), String(row.started_at), Date.now());
+      const unfinished = status === "running" || status === "expired";
       const figure = (v: unknown) => (!unfinished && typeof v === "number" ? v : null);
       return {
         harnessId: String(row.harness_id),
         harnessVersion: String(row.harness_version),
         modelConfigId: String(row.model_config_id),
-        status: String(row.status),
+        status,
         toolCalls: figure(row.tool_calls),
         inputTokens: figure(row.input_tokens),
         outputTokens: figure(row.output_tokens),

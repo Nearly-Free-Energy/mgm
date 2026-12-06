@@ -63,13 +63,26 @@ function git(...args: string[]): string {
   return out.stdout.trim();
 }
 
-/** The paths whose code the app, the runner or the seed run. */
-const CODE_PATHS = ["src", "scripts", "supabase", "packages", "package.json", "package-lock.json", "next.config.ts"];
+/**
+ * The paths whose code the app, the runner or the seed run, the cases document the runner
+ * takes its case days and expected results from, and the protocol the packet cites.
+ */
+export const CODE_PATHS = [
+  "src",
+  "scripts",
+  "supabase",
+  "packages",
+  "package.json",
+  "package-lock.json",
+  "next.config.ts",
+  "docs/investigation-cases.md",
+  "docs/agent-evaluation.md",
+];
 
-/** The commit the checkout is at, refusing uncommitted changes to the code, new files included (ignored ones aside). */
+/** The commit the checkout is at, refusing uncommitted changes to the code or those documents, new files included (ignored ones aside). */
 function cleanCommit(): string {
   if (git("status", "--porcelain", "--", ...CODE_PATHS)) {
-    throw new Error("the checkout has uncommitted changes to its code; commit or discard them, so the records name the code that ran");
+    throw new Error("the checkout has uncommitted changes to its code or its evaluation documents; commit or discard them, so the records name what ran");
   }
   return git("rev-parse", "HEAD");
 }
@@ -82,8 +95,13 @@ export function caseList(value: string | undefined): CaseKey[] {
   return CASE_KEYS.filter((k) => keys.includes(k));
 }
 
+/** The cases document as committed at the evaluation's commit, so a packet is scored against the expected results the records name, whatever the checkout holds now. */
+function casesAt(commit: string): string {
+  return git("show", `${commit}:${path.relative(REPO_ROOT, CASES_DOC)}`);
+}
+
 function writePacket(store: FileStore, evaluation: Evaluation): string {
-  const expectations = parseCaseExpectations(readFileSync(CASES_DOC, "utf8"));
+  const expectations = parseCaseExpectations(casesAt(evaluation.commit));
   return store.writePacket(
     renderPacket({
       records: store.records(),
@@ -157,9 +175,10 @@ async function main(argv: string[]): Promise<number> {
   const agentRepeats = Number(values.repeats ?? AGENT_REPEATS);
   if (!Number.isInteger(agentRepeats) || agentRepeats < 1 || agentRepeats > 100) throw new Error("--repeats is a whole number from 1 to 100");
 
-  const doc = readFileSync(CASES_DOC, "utf8");
   const cases = caseList(values.cases);
-  const evaluation: Evaluation = { commit: cleanCommit(), seed: fixtureSeed(readFileSync(SEED_SOURCE, "utf8")), agentRepeats, cases };
+  const commit = cleanCommit();
+  const doc = casesAt(commit);
+  const evaluation: Evaluation = { commit, seed: fixtureSeed(readFileSync(SEED_SOURCE, "utf8")), agentRepeats, cases };
   const store = openStore(out, evaluation);
   const installation = await openInstallation({ repoRoot: REPO_ROOT, appUrl: values["app-url"] ?? "http://127.0.0.1:3000", cookieName: values["cookie-name"] });
   const targets = await installation.targets(parseCaseDays(doc), cases);

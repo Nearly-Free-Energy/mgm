@@ -110,6 +110,8 @@ export type LogEvent =
   | { event: "pass" }
   | { event: "setting"; organization: string; plugin: string; enabled: boolean }
   | { event: "setup_refused"; arm: EvaluationArm; case: CaseKey; repeat: number; code: string }
+  /** A run whose answer never reached the runner, left pending while its record is still a reservation. */
+  | { event: "still_running"; arm: EvaluationArm; case: CaseKey; repeat: number }
   /** The state an investigation was left in, and what its cancel answered (`not_needed` when it was not running). */
   | { event: "settled"; arm: EvaluationArm; case: CaseKey; repeat: number; status: string; cancel: string };
 
@@ -340,6 +342,18 @@ export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
       }
       return;
     }
+    if (run.status === "running" && (pending.latencyMs === null || pending.code === "network_error")) {
+      // No answer reached the runner and the record is still a reservation: the
+      // assist route may still be running it, for up to its maxDuration. A record
+      // written now, or a cancel, would score as no result a run that may yet
+      // complete. It stays pending, and a later invocation finishes it once the
+      // route has recorded it, or once the installation reads it as expired
+      // (installation.ts, RUN_STALE_MINUTES).
+      store.log({ event: "still_running", arm: "agent", case: target.key, repeat });
+      say(`agent ${target.key} repeat ${repeat}: still running on the installation; run the runner again later with the same --out to finish it`);
+      outcome.remaining += 1;
+      return;
+    }
     let identity: { model: string; configVersion: string };
     try {
       identity = runIdentity(run);
@@ -369,18 +383,28 @@ export async function runBatch(options: BatchOptions): Promise<BatchOutcome> {
 
   // Runs an earlier invocation started and did not finish.
   for (const pending of store.pending()) {
-    const target = targetOf.get(pending.case);
-    if (!target || store.has("agent", pending.case, pending.repeat)) {
+    if (store.has("agent", pending.case, pending.repeat)) {
       store.clearPending(pending.case, pending.repeat);
+      continue;
+    }
+    const target = targetOf.get(pending.case);
+    // A case this invocation does not run (a narrower --cases): its run stays
+    // pending for the invocation that does, never dropped and never run again.
+    if (!target) {
+      outcome.remaining += 1;
       continue;
     }
     say(`agent ${pending.case} repeat ${pending.repeat}: finishing a run an earlier invocation started`);
     await finish(pending, target);
   }
+  /** Runs still pending: never started again, whatever this invocation targets. */
+  const isPending = (key: CaseKey, repeat: number) => store.pending().some((p) => p.case === key && p.repeat === repeat);
 
   for (let repeat = 1; repeat <= options.agentRepeats; repeat += 1) {
     for (const target of targets) {
       if (store.has("agent", target.key, repeat)) continue;
+      // Counted in remaining where it was left pending, above.
+      if (isPending(target.key, repeat)) continue;
       if (capped.has(target.organizationId)) {
         outcome.remaining += 1;
         continue;

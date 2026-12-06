@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { STOP_REASONS as HARNESS_STOP_REASONS } from "@/lib/assistant/harness/ports";
+import { ASSISTANT_RUN_STALE_MINUTES } from "@/lib/operations/assistant-run";
 import { SITE_FIXTURE_SEED } from "@/lib/metering/fixture/site-samples";
 import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import { CASES, type CaseId } from "@/lib/metering/__tests__/investigation-cases.pins";
@@ -32,7 +33,8 @@ import { investigate } from "@/lib/operations/investigator";
 import { captureAllCases, type CapturedCase } from "@/lib/operations/investigator/__tests__/case-evidence";
 import type { SiteDayResult } from "@/lib/operations/site-day-result";
 import { runBatch, type CaseTarget, type Installation, type RouteAnswer, type RunRow } from "../../../scripts/evaluation/batch.ts";
-import { caseList, fixtureSeed } from "../../../scripts/evaluation/run.ts";
+import { RUN_STALE_MINUTES, runStatus } from "../../../scripts/evaluation/installation.ts";
+import { CODE_PATHS, caseList, fixtureSeed } from "../../../scripts/evaluation/run.ts";
 import { openStore, type FileStore } from "../../../scripts/evaluation/store.ts";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -72,7 +74,7 @@ type Fault = (step: {
   key: CaseKey;
   attempt: number;
   assist: boolean;
-}) => RouteAnswer | "throw" | "throw_after_reserve" | "drop_after_commit" | "unfinished" | "unreadable" | undefined;
+}) => RouteAnswer | "throw" | "throw_after_reserve" | "drop_after_commit" | "unfinished" | "unreadable" | "in_flight" | undefined;
 
 /** The installation, as its routes answer: a fresh investigation per start, results the investigator computes on the case's captured evidence. */
 class DoubleInstallation implements Installation {
@@ -83,6 +85,7 @@ class DoubleInstallation implements Installation {
   private readonly unreadable = new Set<string>();
   private readonly ops = new Map<string, { key: CaseKey; status: string; result: SiteDayResult | null; run: RunRow | null }>();
   private readonly attempts = new Map<string, number>();
+  private landing: (() => void)[] = [];
   private counter = 0;
   private clock = 0;
   constructor(private readonly fault: Fault = () => undefined) {}
@@ -107,6 +110,10 @@ class DoubleInstallation implements Installation {
   /** Reads of the investigations made unreadable work again, as after a passing outage. */
   heal() {
     this.unreadable.clear();
+  }
+  /** Runs whose connection dropped while the route was still running them finish, as the route would on its own. */
+  land() {
+    for (const done of this.landing.splice(0)) done();
   }
 
   async pluginEnabled(organizationId: string, plugin: string) {
@@ -147,6 +154,17 @@ class DoubleInstallation implements Installation {
       // As the installation reads a reservation that was never finished: no figures.
       op.run = { ...run, status: "running", toolCalls: null, inputTokens: null, outputTokens: null, costMicro: null, latencyMs: null };
       return this.answer(200, { investigation_id: id, status: "running", outcome: "stopped", stop_reason: "aborted", run_recorded: false });
+    }
+    if (fault === "in_flight") {
+      // The connection drops while the route is still running: the record is a reservation until it finishes.
+      op.run = { ...run, status: "running", toolCalls: null, inputTokens: null, outputTokens: null, costMicro: null, latencyMs: null };
+      this.landing.push(() => {
+        if (op.status !== "running") return;
+        op.status = "completed";
+        op.result = this.computed(target.key);
+        op.run = run;
+      });
+      throw new Error(SENTINEL);
     }
     if (fault === "throw") throw new Error(SENTINEL);
     if (fault && typeof fault === "object") {
@@ -335,6 +353,51 @@ describe("the evaluation runner", () => {
     expect(text).not.toMatch(/0000000c(?!00)[0-9a-f]{4}/);
     // The references keep evidence pointers, so they stay in private/.
     expect(readdirSync(path.join(store.dir, "private")).length).toBe(48);
+  });
+
+  it("leaves a run the route may still be running pending, neither cancelled nor started again, and scores what it stored once it finished", async () => {
+    const store = freshStore();
+    const installation = new DoubleInstallation(({ kind, key, attempt }) => (kind === "assist" && key === "C11" && attempt === 2 ? "in_flight" : undefined));
+    const first = await batch(installation, store);
+    expect(first.remaining).toBe(1);
+    expect(store.has("agent", "C11", 2)).toBe(false);
+    expect(store.pending()).toMatchObject([{ case: "C11", repeat: 2 }]);
+    expect(installation.cancelled).not.toContain("C11");
+    expect(store.events().filter((e) => e.event === "still_running")).toEqual([expect.objectContaining({ case: "C11", repeat: 2 })]);
+    // Still running on the next invocation: held again, not started again.
+    expect((await batch(installation, store)).remaining).toBe(1);
+    installation.land();
+    expect(await batch(installation, store)).toEqual({ stopped: null, capped: [], remaining: 0 });
+    expect(store.pending()).toEqual([]);
+    expect(store.records().find((r) => r.arm === "agent" && r.case === "C11" && r.repeat === 2)).toMatchObject({ outcome: expectations.C11.outcome, stopReason: "completed", toolCalls: 2 });
+    expect(installation.assistedStarts.filter((k) => k === "C11")).toHaveLength(5);
+    expect(installation.cancelled).not.toContain("C11");
+  });
+
+  it("reads a reservation past the stale margin as expired, as the installation's next reserve writes it", () => {
+    expect(RUN_STALE_MINUTES).toBe(ASSISTANT_RUN_STALE_MINUTES);
+    const now = Date.parse("2026-12-06T12:00:00.000Z");
+    expect(runStatus("running", "2026-12-06T11:51:00.000Z", now)).toBe("running");
+    expect(runStatus("running", "2026-12-06T11:50:00.000Z", now)).toBe("expired");
+    expect(runStatus("completed", "2026-12-06T10:00:00.000Z", now)).toBe("completed");
+  });
+
+  it("keeps a run an earlier invocation left pending when a narrower --cases leaves its case out, and finishes it later without running it again", async () => {
+    const store = freshStore();
+    const installation = new DoubleInstallation(({ kind, key, attempt }) => (kind === "assist" && key === "C11" && attempt === 2 ? "unreadable" : undefined));
+    await expect(batch(installation, store)).rejects.toThrow("the investigation of C11 repeat 2 could not be read");
+    installation.heal();
+    const narrow = await runBatch({ installation, store, targets: targets().filter((t) => t.key === "C01"), expectations, arms: ["deterministic", "agent"], agentRepeats: 5, commit: COMMIT, seed: SITE_FIXTURE_SEED, retryDelayMs: 0 });
+    expect(narrow.remaining).toBe(1);
+    expect(store.pending()).toMatchObject([{ case: "C11", repeat: 2 }]);
+    expect(await batch(installation, store)).toEqual({ stopped: null, capped: [], remaining: 0 });
+    expect(store.pending()).toEqual([]);
+    expect(store.records().find((r) => r.arm === "agent" && r.case === "C11" && r.repeat === 2)).toMatchObject({ stopReason: "completed" });
+    expect(installation.assistedStarts.filter((k) => k === "C11")).toHaveLength(5);
+  });
+
+  it("refuses uncommitted changes to the documents it scores against and cites", () => {
+    expect(CODE_PATHS).toEqual(expect.arrayContaining(["docs/investigation-cases.md", "docs/agent-evaluation.md"]));
   });
 
   it("has a record value for every stop the assisted step can answer", () => {

@@ -9,7 +9,7 @@ import { CASE_NOW } from "@/lib/metering/__tests__/investigation-cases.capture";
 import { CASES, type CaseId } from "@/lib/metering/__tests__/investigation-cases.pins";
 import { investigate } from "../../investigator";
 import { captureAllCases, type CapturedCase } from "../../investigator/__tests__/case-evidence";
-import type { SiteDayResult } from "../../site-day-result";
+import { siteDayResultSchema, type SiteDayResult } from "../../site-day-result";
 import { DEVICE_KEYED } from "@/lib/metering/site-day-evidence";
 import { CITED_DEVICE_KEYED, citationSupport } from "../citation-support";
 
@@ -85,6 +85,18 @@ describe("citation support", () => {
     const fine = clone(reference);
     fine.findings[0].cites = fine.findings[0].cites.map((c) => `${c}/0`);
     expect(citationSupport(fine, reference).unsupported).toBe(0);
+  });
+
+  it("does not let a citation that names no item cover the reference's items", () => {
+    const reference = resultOf("C05");
+    const id = reference.findings[0].cites[0].split("#")[0];
+    for (const pointer of ["", "/", "/items", "/items/"]) {
+      const root = clone(reference);
+      root.findings[0].cites = [`${id}#${pointer}`];
+      expect(citationSupport(root, reference).unsupported, pointer).toBe(1);
+      // The result schema refuses it too, so no stored result holds one.
+      expect(siteDayResultSchema.safeParse(root).success, pointer).toBe(false);
+    }
   });
 
   it("counts a claim the reference does not make apart, not as unsupported", () => {
