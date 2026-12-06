@@ -82,8 +82,6 @@ Some plugins differ:
 | Assistant | No assistant can read the organization through MGM. |
 | Payments, Pesapal | New checkouts are refused. Payment history, checking the status of attempts already submitted, and reconciliation keep working. Recording a payment by hand in billing does not depend on these plugins. Payment account setup and a community's account choice also stay available: they are configuration, done before Payments is turned on. |
 
-Under a disabled Investigations plugin, Settings still shows the note "Turning it on or off changes nothing yet." That note is older than the plugin's routes. The table above follows [The Cordis runtime](/cordis-runtime#two-lifetimes) and the plugin's own description.
-
 ## The core plugin
 
 The organization directory owns organizations, membership roles, invitations and settings, including the Plugins page itself. It is the one core plugin. It is always on, its routes are never gated, and both the application and the database refuse a request to turn it off.
