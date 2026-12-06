@@ -1,8 +1,9 @@
-# Release 3 tariff migration and historical periods
+# Billing periods from before tariff pinning
 
-The MGM pilot Supabase project had **zero billing periods and zero billed
-periods** when checked on 2026-09-29, before this migration was deployed.
-Other installations may contain billed periods from the older schema.
+This page is for an operator whose database holds billing periods billed or
+closed before the release that pinned each period to a tariff version (the
+third billing release, 2026). A database created from the current migration
+chain has none, and needs nothing here.
 
 The migration does not guess the tariff for a billed or closed period. Older
 tariff rows could have been edited in place, so the newest row is not evidence

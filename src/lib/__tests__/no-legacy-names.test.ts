@@ -49,7 +49,7 @@ const LEGACY_COMPAT: Record<string, string> = {
  */
 const UPSTREAM_ATTRIBUTION: Record<string, string> = {
   "README.md": "names the upstream repository in the Licence section",
-  "NOTICE": "keeps the upstream attribution, which EPL-2.0 § 3.3 forbids removing",
+  "NOTICE": "carries the upstream attribution MGM decided to keep (mgm#38)",
 };
 const UPSTREAM_REPOSITORY = /energy-iot\/metering-billing-engine/g;
 

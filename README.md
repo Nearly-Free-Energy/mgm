@@ -84,28 +84,32 @@ What EPL-2.0 means here:
   modified one. For an unmodified release, the Source Code is the
   release's source in this repository. Whoever hosts a modified MGM also
   makes the Source Code of their modified files that reach the browser
-  available to those users, in a manner customarily used for software
-  exchange (a public repository linked from the running app is one way).
-  MGM does not show such a statement yet; adding one is a follow-up.
+  available to those users, together with the release they started from,
+  in a manner customarily used for software exchange (a public repository
+  linked from the running app is one way). MGM does not show such a
+  statement yet; adding one is
+  [#448](https://github.com/Nearly-Free-Energy/mgm/issues/448).
 - **Plugins.** A plugin kept in this repository is a contribution to MGM
   and is under EPL-2.0 ([contributing](CONTRIBUTING.md)). A plugin
   distributed separately, in files of its own, carries the licence its
   author chooses. A plugin that alters MGM's files, or copies MGM code
   into its own files, is a change to MGM (EPL-2.0 § 1, "Modified Works").
-  Distributing a plugin together with MGM, including in the same bundle,
-  requires that the terms of both licences can be met at once.
+  Distributing a plugin together with MGM in the same JavaScript bundle
+  or other combined work requires that the terms of both licences can be
+  met at once; mere aggregation, such as separate programs shipped in the
+  same container image, is not affected.
 - **No Secondary Licence is designated** (EPL-2.0 § 3.2 and Exhibit A), so
   MGM's code is not available under the GNU General Public License (GPL),
   and GPL code cannot be combined with MGM, whether in this repository or
-  in a bundle distributed with it. Keep that in mind when choosing
+  in the same JavaScript bundle or other combined work distributed with
+  it; mere aggregation is not affected. Keep that in mind when choosing
   dependencies and plugins.
 - **Third-party packages** bundled into a release are listed, with their
   licence texts, in the `mgm-third-party-notices-<version>.txt` file
   published beside each release asset ([releasing](docs/releasing.md)).
   The Inter typeface, self-hosted by `next/font`, is under the
-  [SIL Open Font License 1.1](https://openfontlicense.org/) (not yet
-  listed in that file; see
-  [#37](https://github.com/Nearly-Free-Energy/mgm/issues/37)).
+  [SIL Open Font License 1.1](https://openfontlicense.org/), and that file
+  lists it with its licence text.
 
 Contributions are accepted under EPL-2.0 with a
 [Developer Certificate of Origin](https://developercertificate.org/)
