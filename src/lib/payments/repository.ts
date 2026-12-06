@@ -37,7 +37,12 @@ export function paymentsFailure(
   return { ok: false, ...error };
 }
 
-export type RepositoryError = { code?: string; message: string };
+/**
+ * A database error as the repository passes it on: its SQLSTATE, message
+ * and, where the function raised one, its DETAIL, which names a refusal
+ * (fn_payment_close_unpaid raises its codes there).
+ */
+export type RepositoryError = { code?: string; message: string; details?: string };
 
 /** updateAttemptTracking({ requireOpen: true }) found the attempt no longer open. */
 export const ATTEMPT_NOT_OPEN = "attempt_not_open";
@@ -192,6 +197,13 @@ export type BillSnapshot = {
  * checkout (no order exists there, and the customer is told to retry).
  */
 export const CHECKOUT_NOT_SUBMITTED = "checkout_not_submitted";
+
+/**
+ * The failure code of an attempt a manager closed unpaid
+ * (fn_payment_close_unpaid, 20261206110000): the provider had not reported
+ * it paid, and the bill may get a new checkout.
+ */
+export const CLOSED_UNPAID = "closed_unpaid";
 
 /**
  * An attempt that needs a manager's attention, as listAttention returns it:
@@ -402,6 +414,17 @@ export interface PaymentsRepository {
     /** Recorded on the payment event as actor_client_id; null for a browser session. */
     actorClientId: string | null;
   }): Promise<{ error: RepositoryError | null }>;
+  /**
+   * Closes an open attempt unpaid (fn_payment_close_unpaid): `closed`, or
+   * `already_closed` for one it closed before. Refusals come back as the
+   * error, with the function's DETAIL code in `details`.
+   */
+  closeUnpaidAttempt(input: {
+    attemptId: string;
+    actorUserId: string;
+    /** Recorded in the attempt's resolve notes; null for a browser session. */
+    actorClientId: string | null;
+  }): Promise<{ outcome: "closed" | "already_closed" | null; error: RepositoryError | null }>;
 }
 
 export interface ProviderFactory {
@@ -439,6 +462,15 @@ export interface PaymentsCapabilityContract {
   refreshPaymentStatus(
     attemptId: string
   ): Promise<PaymentsResult<{ attempt: PaymentAttempt; receipts: PaymentReceipt[] }>>;
+  /**
+   * Closes an open attempt the provider has not reported paid
+   * (POST /api/payments/attempts/[id]/close). `closed` is false when asking
+   * the provider settled it instead (it reported the attempt paid or
+   * failed).
+   */
+  closeUnpaidAttempt(
+    attemptId: string
+  ): Promise<PaymentsResult<{ attempt: PaymentAttempt; receipts: PaymentReceipt[]; closed: boolean }>>;
   handleNotification(
     raw: unknown,
     input?: { orgId?: string | null }

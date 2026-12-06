@@ -293,6 +293,107 @@ describe("PaymentsCapability verified payment regressions", () => {
   });
 });
 
+describe("PaymentsCapability closeUnpaidAttempt", () => {
+  const cap = (repo: ReturnType<typeof baseRepo>, factory: ProviderFactory = providers()) =>
+    new PaymentsCapability(repo, scope(), factory, () => true, (p) => p);
+
+  it("asks the provider first and closes an attempt it still has no outcome for", async () => {
+    let status: "pending" | "confirmation_pending" | "failed" = "pending";
+    const close = vi.fn(async () => {
+      status = "failed";
+      return { outcome: "closed" as const, error: null };
+    });
+    const mark = vi.fn(async () => {
+      status = "confirmation_pending";
+      return null;
+    });
+    const repo = baseRepo({
+      getAttempt: async () => ({ ...attempt(status), ...(status === "failed" ? { failure_code: "closed_unpaid" } : {}) }),
+      markAttemptStatus: mark,
+      closeUnpaidAttempt: close,
+    });
+    const result = await cap(repo).closeUnpaidAttempt(ATTEMPT);
+    expect(result).toMatchObject({ ok: true, data: { closed: true, attempt: { status: "failed", failure_code: "closed_unpaid" } } });
+    expect(mark).toHaveBeenCalledWith({ attemptId: ATTEMPT, status: "confirmation_pending" });
+    expect(close).toHaveBeenCalledWith({ attemptId: ATTEMPT, actorUserId: "user-1", actorClientId: null });
+  });
+
+  it("records a payment the provider reports instead of closing the attempt", async () => {
+    let status: "pending" | "verified" = "pending";
+    const commit = vi.fn(async () => {
+      status = "verified";
+      return { error: null };
+    });
+    const close = vi.fn();
+    const repo = baseRepo({ getAttempt: async () => attempt(status), commitVerification: commit, closeUnpaidAttempt: close });
+    const result = await cap(repo, verifiedProvider().factory).closeUnpaidAttempt(ATTEMPT);
+    expect(result).toMatchObject({ ok: true, data: { closed: false, attempt: { status: "verified" } } });
+    expect(commit).toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("closes nothing when the provider cannot be asked", async () => {
+    const close = vi.fn();
+    const factory = providers();
+    const original = factory.forAccount;
+    factory.forAccount = async (account) => {
+      const built = await original(account);
+      return built.ok ? { ...built, provider: { ...built.provider, getTransaction: async () => { throw new Error("down"); } } } : built;
+    };
+    const repo = baseRepo({ getAttempt: async () => attempt(), closeUnpaidAttempt: close });
+    expect(await cap(repo, factory).closeUnpaidAttempt(ATTEMPT)).toMatchObject({ ok: false, status: 502, code: "payments_provider_error" });
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("answers an attempt it closed before as it is, asking no provider", async () => {
+    const provider = verifiedProvider();
+    const close = vi.fn();
+    const repo = baseRepo({ getAttempt: async () => ({ ...attempt("failed"), failure_code: "closed_unpaid" }), closeUnpaidAttempt: close });
+    expect(await cap(repo, provider.factory).closeUnpaidAttempt(ATTEMPT)).toMatchObject({ ok: true, data: { closed: true } });
+    expect(provider.forAccount).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it.each(["verified", "failed", "needs_reconciliation", "resolved", "reversed"] as const)(
+    "refuses a %s attempt as not open, asking no provider",
+    async (status) => {
+      const provider = verifiedProvider();
+      const repo = baseRepo({ getAttempt: async () => attempt(status) });
+      expect(await cap(repo, provider.factory).closeUnpaidAttempt(ATTEMPT)).toMatchObject({ ok: false, status: 409, code: "payments_attempt_not_open" });
+      expect(provider.forAccount).not.toHaveBeenCalled();
+    }
+  );
+
+  it("refuses an attempt with no tracking id, whose outcome must be investigated", async () => {
+    const repo = baseRepo({ getAttempt: async () => ({ ...attempt(), provider_tracking_id: null }) });
+    expect(await cap(repo).closeUnpaidAttempt(ATTEMPT)).toMatchObject({ ok: false, status: 409, code: "payments_no_tracking" });
+  });
+
+  it("refuses another organization's attempt and a missing session", async () => {
+    const other = baseRepo({ getAttempt: async () => ({ ...attempt(), org_id: "99999999-9999-9999-9999-999999999999" }) });
+    expect(await cap(other).closeUnpaidAttempt(ATTEMPT)).toMatchObject({ ok: false, status: 403 });
+    const anonymous = new PaymentsCapability(baseRepo({ getAttempt: async () => attempt() }), { ...scope(), userId: null }, providers(), () => true, (p) => p);
+    expect(await anonymous.closeUnpaidAttempt(ATTEMPT)).toMatchObject({ ok: false, status: 401 });
+  });
+
+  it.each([
+    ["forbidden", "42501", 403, "payments_scope_mismatch"],
+    ["attempt_not_open", "P0001", 409, "payments_attempt_not_open"],
+    ["unknown_outcome", "P0001", 409, "payments_no_tracking"],
+    ["attempt_paid", "P0001", 409, "payments_attempt_paid"],
+    ["attempt_not_found", "P0002", 404, "payments_attempt_not_found"],
+    [undefined, "XX000", 500, "payments_unavailable"],
+  ] as const)("maps the function's %s refusal by its DETAIL, never by message", async (details, code, status, answer) => {
+    const repo = baseRepo({
+      getAttempt: async () => attempt("confirmation_pending"),
+      closeUnpaidAttempt: async () => ({ outcome: null, error: { code, message: "nothing to reconcile", ...(details ? { details } : {}) } }),
+    });
+    const result = await cap(repo).closeUnpaidAttempt(ATTEMPT);
+    expect(result).toMatchObject({ ok: false, status, code: answer });
+    expect(JSON.stringify(result)).not.toContain("nothing to reconcile");
+  });
+});
+
 describe("PaymentsCapability reconcile", () => {
   const RECORD = { action: "record_external", externalAmount: -500, externalReference: "refund", notes: "Completed externally" };
   const named = (typed: string) => ({ ...RECORD, confirmation: { acknowledged: [], typed } });

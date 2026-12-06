@@ -24,6 +24,7 @@ import {
   RECORD_ADJUSTMENT_ACTION,
   reconcileReason,
   REFRESH_ATTEMPT_ACTION,
+  CLOSE_ATTEMPT_ACTION,
   UNTRACKED_NOTE,
   type BillHistory,
 } from "../bill-attempts-model";
@@ -181,6 +182,18 @@ describe("one bill's attempts", () => {
       { action: ACCEPT_RECEIPTS_ACTION.id, params: { id: A1 } },
     ]);
     expect(model.body.rows[1].actions).toEqual([]);
+  });
+
+  it("offers Close unpaid checkout only on an open attempt with a tracking id", () => {
+    const actionsOf = (o: Partial<PaymentAttempt>) =>
+      billModel(history([raw({ failure_code: null, ...o })], [])).body.rows[0].actions.map((a) => a.action);
+    for (const status of ["pending", "confirmation_pending"] as const) {
+      expect(actionsOf({ status })).toEqual([REFRESH_ATTEMPT_ACTION.id, CLOSE_ATTEMPT_ACTION.id]);
+      expect(actionsOf({ status, provider_tracking_id: null })).toEqual([]);
+    }
+    for (const status of ["verified", "failed", "reversed", "resolved"] as const) {
+      expect(actionsOf({ status })).not.toContain(CLOSE_ATTEMPT_ACTION.id);
+    }
   });
 
   it("says when a bill has no attempts", () => {

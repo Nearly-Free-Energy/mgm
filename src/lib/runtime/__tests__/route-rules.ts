@@ -78,6 +78,11 @@ export const UNGATED_WRITES: Record<string, string | PaymentExemption> = {
       "Re-verifies an attempt already submitted to the provider; the rollout rule keeps verification available while Payments is off. Wrong once that rule changes or refresh submits anything new.",
     reaches: "refreshPaymentStatus",
   },
+  "POST /api/payments/attempts/[id]/close": {
+    reason:
+      "Closes an attempt already submitted to the provider once the provider reports it unpaid, or records the payment it reports instead; it submits nothing new, so it stays available with verification while Payments is off. Wrong once that rule changes or close comes to submit or cancel anything with the provider.",
+    reaches: "closeUnpaidAttempt",
+  },
   "POST /api/payments/attempts/[id]/reconcile": {
     reason:
       "Records a manager's resolution of an attempt already flagged for reconciliation, which the payments_disabled message promises to preserve; calls no provider. Wrong once that promise is withdrawn.",

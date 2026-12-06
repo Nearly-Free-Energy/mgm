@@ -119,6 +119,7 @@ const ACTION_IDS = [
   "org.update-profile",
   "payments.accept-receipts",
   "payments.clear-community-account",
+  "payments.close-attempt",
   "payments.record-adjustment",
   "payments.refresh-attempt",
   "payments.save-merchant-account",
@@ -132,6 +133,7 @@ const PERSON_ACTION_IDS = ["org.change-role", "org.end-user-app", "org.remove-us
 const KEPT_WHILE_PAYMENTS_OFF = [
   "payments.accept-receipts",
   "payments.clear-community-account",
+  "payments.close-attempt",
   "payments.record-adjustment",
   "payments.refresh-attempt",
   "payments.save-merchant-account",

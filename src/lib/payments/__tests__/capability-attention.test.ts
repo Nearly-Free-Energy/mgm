@@ -41,7 +41,7 @@ describe("PaymentsCapability.listAttention", () => {
       orgId: ORG,
       status: "failed",
       since: "2026-11-13T09:00:00.000Z",
-      exceptFailureCodes: ["checkout_superseded", "checkout_not_submitted"],
+      exceptFailureCodes: ["checkout_superseded", "checkout_not_submitted", "closed_unpaid"],
       limit: MAX_ATTENTION_ATTEMPTS + 1,
     });
   });

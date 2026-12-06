@@ -81,6 +81,15 @@ const confirmation = () =>
     .optional();
 
 /**
+ * POST /api/payments/attempts/[id]/close (payments.close-attempt). The
+ * attempt comes from the path; the body is empty (a confirm-level action is
+ * sent no confirmation: invoke in src/lib/gui/host/client/invoke.ts). The
+ * capability asks the provider before it closes anything.
+ */
+export const CloseAttemptBody = z.strictObject({}, { error: bodyError });
+export const CLOSE_ATTEMPT_BODY_VERSION = 1;
+
+/**
  * payments.accept-receipts: the verified receipts settle the bill exactly.
  * It takes no amount; a reference and notes are kept with the event if
  * given. `action` admits one value, so the kit's form sends it without

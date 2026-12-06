@@ -448,6 +448,10 @@ const ENTRIES: Record<string, Entry> = {
     kind: "session",
     reason: "getUser() answers 401 before the service-role attempt lookup.",
   },
+  "src/app/api/payments/attempts/[id]/close/route.ts": {
+    kind: "session",
+    reason: "getUser() answers 401 before the service-role attempt lookup.",
+  },
   "src/app/api/payments/attempts/[id]/reconcile/route.ts": {
     kind: "session",
     reason: "getUser() answers 401 before the service-role attempt lookup.",

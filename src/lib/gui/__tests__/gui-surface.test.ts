@@ -163,6 +163,8 @@ const CONTRACT = /CapabilityContract$/;
 const WHILE_OFF_ACTIONS: Readonly<Record<string, string>> = {
   // Verification: asks the provider about an attempt already submitted.
   "payments.refresh-attempt": "POST /api/payments/attempts/[id]/refresh",
+  // Verification too: asks the provider, then closes only what it reports unpaid.
+  "payments.close-attempt": "POST /api/payments/attempts/[id]/close",
   // Reconciliation: a manager resolves a held attempt; nothing reaches the provider.
   "payments.record-adjustment": "POST /api/payments/attempts/[id]/reconcile",
   "payments.accept-receipts": "POST /api/payments/attempts/[id]/reconcile",

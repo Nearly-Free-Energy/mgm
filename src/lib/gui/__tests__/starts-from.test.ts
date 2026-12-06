@@ -79,6 +79,7 @@ const STARTS_FROM: Readonly<Record<Id, StartsFrom>> = {
   "payments.clear-community-account": "any",
   "payments.record-adjustment": "any",
   "payments.refresh-attempt": "any",
+  "payments.close-attempt": "any",
   "payments.save-merchant-account": "any",
   "payments.set-community-account": "any",
 };

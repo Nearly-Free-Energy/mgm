@@ -1426,8 +1426,9 @@ exemption is a plain reason may not reach the capability at all, under any
 import name or module path. A new payments write route fails the build until
 it calls `checkGate`/`gateRoute` itself or carries a `PaymentExemption`.
 For the same reason the GUI host keeps `payments.refresh-attempt`,
-`payments.record-adjustment` and `payments.accept-receipts`, whose routes are
-the refresh and reconcile exemptions, and `payments.save-merchant-account`,
+`payments.close-attempt`, `payments.record-adjustment` and
+`payments.accept-receipts`, whose routes are the refresh, close and
+reconcile exemptions, and `payments.save-merchant-account`,
 `payments.set-community-account` and `payments.clear-community-account`,
 whose routes are the merchant setup and override exemptions, enabled and
 preparable while Payments is off, and still lists the period review's Payments tab
