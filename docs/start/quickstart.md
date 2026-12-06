@@ -17,14 +17,14 @@ The project ran both paths from a fresh clone on 5 December 2026. [Dry run of th
 
 ## Before you start
 
-Each path listens on fixed ports of your machine, and stops if another program already has one:
+Each path listens on these ports of your machine, and stops if another program already has one:
 
 | Path | Ports that must be free |
 |---|---|
-| Docker path | `3000` (the app), `54321` (the API gateway) and `8025` (the mail catcher) |
+| Docker path | `3000` (the app), `54321` (the API gateway) and `8025` (the mail catcher), each of which you can change: `MGM_APP_PORT`, `MGM_SUPABASE_PORT` and `MGM_MAIL_PORT` |
 | Developer path | `3000` (the app) and `54321` to `54325` (the local Supabase: API, database, Studio, and the mail catcher's web page and SMTP port) |
 
-The two paths share ports `3000` and `54321`, so run one at a time. A second checkout of the repository cannot run the developer path beside a first one either: both would start a local Supabase with the project id `mgm` on the same ports.
+The two paths share ports `3000` and `54321`, so run one at a time, or start the Docker path on other ports, for example `MGM_APP_PORT=3100 MGM_SUPABASE_PORT=55321 ./setup.sh --docker`. A second checkout of the repository cannot run the developer path beside a first one either: both would start a local Supabase with the project id `mgm` on the same ports.
 
 ## Docker path
 
@@ -38,7 +38,7 @@ The whole stack runs in Docker. You need no Node.js, npm or Supabase CLI.
    ./setup.sh --docker
    ```
 
-   The script builds the application's image, starts the containers, waits for the app, and prints its address. The first run downloads the container images and installs the npm dependencies inside the image build, so allow several minutes.
+   The script builds the application's image, starts the containers, waits for the app, and prints its address, the API gateway's and the mail catcher's. If you chose other ports, use the addresses it prints in the steps below. The first run downloads the container images and installs the npm dependencies inside the image build, so allow several minutes.
 
 2. Open `http://localhost:3000`.
 3. Enter `admin@example.org` and choose **Email me a sign-in link**.
@@ -46,11 +46,11 @@ The whole stack runs in Docker. You need no Node.js, npm or Supabase CLI.
 5. On the page the link opens, choose **Continue**. You are signed in on the home page.
 
 ::: warning If the build stops with "JavaScript heap out of memory"
-In the dry run, the image build failed this way in `npm run build` with about 6 GB of memory given to Docker Desktop. It passed with a larger Node.js heap set in a compose override file. The repository has no setting for this yet, and whether more memory for Docker is enough by itself was not tested. [Dry run of the local paths](/install/dry-run#found-not-fixed-here) has the detail.
+In the dry run, before the `Dockerfile` set the build's Node.js heap to 3 GB, the image build failed this way in `npm run build` with about 6 GB of memory given to Docker Desktop. The build now sets that heap itself, and a workflow builds the image on every change. If it still stops this way, give Docker Desktop more memory. [Dry run of the local paths](/install/dry-run#found-not-fixed-here) has the detail.
 :::
 
-::: info The migration log has errors on a run that works
-`docker compose logs mgm-migrate` shows `ERROR` lines for Supabase Vault, Supabase Storage, `pg_cron` and `pg_net`. This stack runs plain Postgres without them, so those statements fail and the rest apply. The app starts and sign-in works. What depends on them is not available on this path: stored credentials for OpenEMS or payments, invoice logos and the scheduled payment check. That follows from what the stack lacks; the dry run did not try them. Use the developer path for those.
+::: info If the stack stops at the migrations
+The migration job stops at the first migration that fails, and the app then does not start. `docker compose logs mgm-migrate` names the file. The stack runs Supabase's own Postgres image with a throwaway credential key, so enter no real metering or payment credential in it.
 :::
 
 What this path leaves out:

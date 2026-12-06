@@ -68,7 +68,7 @@ cd mgm
 
 Then open `http://localhost:3000`, enter `admin@example.org`, choose **Email me a sign-in link**, open the email in the mail catcher at `http://localhost:8025`, open its link and choose **Continue**.
 
-The stack is six containers plus a mail catcher, on host ports `3000`, `54321` and `8025`: Postgres, Supabase Auth (GoTrue), PostgREST, Kong, a one-off migration job, and the MGM application built from the `Dockerfile`. Data persistence, resetting and troubleshooting are in [Setup and configuration](/setup).
+The stack is seven containers plus a mail catcher, on host ports `3000`, `54321` and `8025` unless `MGM_APP_PORT`, `MGM_SUPABASE_PORT` and `MGM_MAIL_PORT` choose others: Supabase's Postgres image, Supabase Auth (GoTrue), PostgREST, Supabase Storage, Kong, a one-off migration job that stops at the first failing migration, and the MGM application built from the `Dockerfile`. Data persistence, resetting and troubleshooting are in [Setup and configuration](/setup).
 
 ::: warning For testing only
 This is not Supabase Cloud and not a production stack.
@@ -76,8 +76,8 @@ This is not Supabase Cloud and not a production stack.
 - `docker-compose.yml` holds fixed sample keys and a fixed database password that are public in the repository. Never expose the stack to a network you do not control.
 - It loads the sample seed: a sample organization and sample accounts.
 - Mail goes to the mail catcher. Nothing is delivered.
-- It runs plain `postgres:15`, not Supabase's database image. The credential key runbook covers Supabase projects, the Supabase CLI's local stack and CI; it does not cover this stack. The migrations expect Supabase Vault (migration `00018` creates the extension), which this stack does not provide. Use it to try MGM with sample data, and enter no real metering or payment credential in it.
-- The project's run of this stack on 5 December 2026 found that the migration job reports success while the statements for Vault, Storage, `pg_cron` and `pg_net` fail, and that the image build can run out of memory ([Dry run of the local paths](/install/dry-run#found-not-fixed-here)).
+- It runs Supabase's database image (`supabase/postgres`, as the Supabase CLI does), and the migration job gives Vault a throwaway credential encryption key under the development opt-in (`docs/runbooks/dek.md`). Use it to try MGM with sample data, and enter no real metering or payment credential in it.
+- The project's run of this stack on 5 December 2026 found that the migration job reported success while the statements for Vault, Storage, `pg_cron` and `pg_net` failed, and that the image build could run out of memory. Both have since been addressed ([Dry run of the local paths](/install/dry-run#found-not-fixed-here)).
 :::
 
 Its documented [limitations](/setup#limitations):

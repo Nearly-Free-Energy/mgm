@@ -1,0 +1,36 @@
+name: Docker image
+
+# Builds the Dockerfile on every PR and push to main, so a change that breaks
+# the image `./setup.sh --docker` builds is seen before a newcomer meets it
+# (#446). It builds and discards: nothing is pushed or published, no secret is
+# read and the token is read-only. The build runs with the Dockerfile's own
+# heap limit (NODE_OPTIONS in its build stage), so a type check that outgrows
+# it fails here.
+#
+# Not on the merge checklist (CLAUDE.md, "Required Merge Controls"): adding it
+# there is the maintainers' call. If it is added, its job name below becomes a
+# check name the checklist refers to.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docker-image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --tag mgm:ci .
+        env:
+          DOCKER_BUILDKIT: '1'
