@@ -68,11 +68,11 @@ export async function whoIs(fetch: Fetch, file: TokenFile): Promise<Identity | n
 }
 
 /**
- * Asks Supabase Auth itself for the token's user (GET /user): null when Auth
- * refuses the token (401 or 403: the session has ended), and Unreachable
- * when it gives no answer that says either way. Auth, not MGM, is asked
- * whether a session has ended: MGM answers 401 for every bearer request
- * while it cannot reach Auth (src/lib/runtime/bearer.ts).
+ * Asks Supabase Auth itself for the token's user (GET /user), for whoIs:
+ * null when Auth refuses the token (401 or 403), and Unreachable when it
+ * gives no answer that says either way. Logout does not rely on it to
+ * decide that a session has ended (commands.ts, endSession): GET /user
+ * answers a client's token only as a temporary exception (above).
  */
 export async function authUser(fetch: Fetch, file: TokenFile): Promise<{ id: string; email: string | null } | null> {
   const res = await send(fetch, `${file.supabase_url.replace(/\/+$/, "")}/auth/v1/user`, {
