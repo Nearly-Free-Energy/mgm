@@ -32,13 +32,16 @@ function offNote(name: string): string {
     return "While it is off, this organization's tenants cannot open the tenant app. The access they have been given is kept.";
   }
   if (name === OPERATIONS_PLUGIN_NAME) {
-    // Nothing reads this plugin's state yet (OPERATIONS_PLUGIN in
-    // bundled.ts, whose description already says nothing uses it, so this
-    // note does not repeat that). When investigations ship, say what turning
-    // it off does, and promise nothing about kept records: their retention
-    // deletes expired investigations whatever the plugin's state (ADR-007
-    // decision 3).
-    return "Turning it on or off changes nothing yet.";
+    // The four routes under /api/microgrids/[id]/investigations (start,
+    // continue, cancel and assist) call composeOperations, which refuses
+    // while the plugin is off, and the plugin's views read through
+    // composeOperationsReader, which asks no gate
+    // (src/lib/operations/compose.ts). If a route there stops calling
+    // composeOperations, or a view stops reading through the reader, revisit
+    // this note. It says "stored" and does not say records are kept:
+    // retention deletes expired investigations whatever the plugin's state
+    // (ADR-007 decision 3).
+    return "While it is off, no investigation can be started, continued or cancelled, and the assistant cannot be asked about one. Stored investigations stay readable.";
   }
   if (name === ASSISTANT_PLUGIN_NAME) {
     // The GUI host refuses every assistant step about an organization whose

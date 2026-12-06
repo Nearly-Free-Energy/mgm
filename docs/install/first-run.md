@@ -3,7 +3,7 @@
 This page is for the operator of a new installation, once the application is deployed and the database is migrated. It explains how sign-in works, how the first organization is created, and which plugins to turn on.
 
 ::: warning Not yet followed end to end by an outside operator
-MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253)). One step on this page, the very first account, is not documented in the repository at all. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
+MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #254](https://github.com/Nearly-Free-Energy/mgm/issues/254)). One step on this page, the very first account, is not documented in the repository at all. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
 :::
 
 ## How sign-in works
@@ -36,7 +36,7 @@ A repeatable first-admin setup is open work in [issue #252](https://github.com/N
 
 While no organization exists, a signed-in person who is not a tenant is sent to `/setup` from the application's pages. The page exists only until the first organization does; afterwards it redirects to the home page.
 
-1. Choose a secret and set it as `MGM_BOOTSTRAP_TOKEN` in the server environment, then redeploy or restart. The variable is not in the Runtime configuration table yet; it is read by [`src/app/api/mgm/bootstrap/route.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/app/api/mgm/bootstrap/route.ts). Without it, setup answers "Organization bootstrap is not configured."
+1. Choose a secret and set it as `MGM_BOOTSTRAP_TOKEN` in the server environment, then redeploy or restart. The variable is described in [Runtime configuration](/setup#runtime-configuration). Without it, setup answers "Organization bootstrap is not configured."
 2. Sign in and open the installation. You land on **Set up your organization**.
 3. Enter the bootstrap token, the organization's name, its city and its country, and choose **Create organization**.
 4. Remove `MGM_BOOTSTRAP_TOKEN` from the environment once the organization exists.

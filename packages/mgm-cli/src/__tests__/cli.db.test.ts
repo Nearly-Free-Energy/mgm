@@ -33,6 +33,16 @@
  * prepare and the route, with a scripted terminal typing the name, while
  * the route refuses the same token's write without the confirmation.
  *
+ * The read commands (#298, #352) run against the real GUI host routes too,
+ * one case per route, signed in as a manager of two organizations and each
+ * asking for the second with --org (and --entity for the catalog), so a
+ * parameter name the CLI sends that the route does not read shows as the
+ * wrong organization's answer or a refusal, which the stand-in installation
+ * of the other read tests (fake-installation.ts) cannot show: `mgm places`
+ * (GET /api/gui/manifest), `mgm view` (GET /api/gui/view), `mgm actions`
+ * (GET /api/gui/catalog), `mgm signals` (GET /api/gui/signals) and
+ * `mgm search` (GET /api/gui/search).
+ *
  * Opt-out: SKIP_RLS_TESTS=1, for running without a local Supabase.
  */
 import { lstat } from "node:fs/promises";
@@ -104,13 +114,22 @@ const F = {
   microgrid: "29710000-0000-4000-8002-000000000001",
   unit: "29710000-0000-4000-8005-000000000001",
   period: "29710000-0000-4000-8006-000000000001",
+  /** The second organization the read commands' manager manages, which they ask for with --org. */
+  org2: "29710000-0000-4000-8000-000000000002",
+  community2: "29710000-0000-4000-8001-000000000002",
+  microgrid2: "29710000-0000-4000-8002-000000000002",
+  unit2: "29710000-0000-4000-8005-000000000002",
 };
-const EMAIL = { staff: "mgm-cli-staff@test.local", tenant: "mgm-cli-tenant@test.local" };
+const EMAIL = { staff: "mgm-cli-staff@test.local", tenant: "mgm-cli-tenant@test.local", reader: "mgm-cli-reader@test.local" };
+/** Names only the second organization's records carry, so a search finds them there and nowhere else. */
+const SECOND = { org: "CLI second org", community: "CLI northern community", microgrid: "CLI northern grid", unit: "Northerner" };
 
 type Person = { userId: string; email: string; browser: SupabaseClient; browserToken: string };
 let svc: SupabaseClient;
 let staff: Person;
 let tenant: Person;
+/** The read commands' manager, of both organizations. */
+let reader: Person;
 let clientId = "";
 
 async function admin(method: string, path: string, json?: object) {
@@ -157,6 +176,9 @@ async function installation(input: string, init: RequestInit = {}): Promise<Resp
   if (route === "GET /api/auth/discovery") return (await import("@/app/api/auth/discovery/route")).GET(passed);
   if (route === "GET /api/gui/manifest") return (await import("@/app/api/gui/manifest/route")).GET(passed);
   if (route === "GET /api/gui/catalog") return (await import("@/app/api/gui/catalog/route")).GET(passed);
+  if (route === "GET /api/gui/view") return (await import("@/app/api/gui/view/route")).GET(passed);
+  if (route === "GET /api/gui/signals") return (await import("@/app/api/gui/signals/route")).GET(passed);
+  if (route === "GET /api/gui/search") return (await import("@/app/api/gui/search/route")).GET(passed);
   if (route === "POST /api/gui/prepare") return (await import("@/app/api/gui/prepare/route")).POST(passed);
   const period = route.match(/^DELETE \/api\/billing-periods\/([^/]+)$/);
   if (period) {
@@ -265,13 +287,37 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", await mintServiceRoleJwt());
     vi.spyOn(console, "info").mockImplementation(() => {});
     svc = await serviceClient();
-    await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    await cleanupTestData({ orgIds: [F.org, F.org2], userEmails: Object.values(EMAIL) });
 
     const inserts: [string, Record<string, unknown>[]][] = [
-      ["organizations", [{ id: F.org, name: "CLI org" }]],
-      ["communities", [{ id: F.community, org_id: F.org, name: "CLI community" }]],
-      ["microgrids", [{ id: F.microgrid, community_id: F.community, name: "CLI grid", currency: "UGX", timezone: "Africa/Kampala" }]],
-      ["tenants", [{ id: F.unit, microgrid_id: F.microgrid, display_name: "Renter", unit_label: "A1", primary_phone: "+256700000298" }]],
+      [
+        "organizations",
+        [
+          { id: F.org, name: "CLI org" },
+          { id: F.org2, name: SECOND.org },
+        ],
+      ],
+      [
+        "communities",
+        [
+          { id: F.community, org_id: F.org, name: "CLI community" },
+          { id: F.community2, org_id: F.org2, name: SECOND.community },
+        ],
+      ],
+      [
+        "microgrids",
+        [
+          { id: F.microgrid, community_id: F.community, name: "CLI grid", currency: "UGX", timezone: "Africa/Kampala" },
+          { id: F.microgrid2, community_id: F.community2, name: SECOND.microgrid, currency: "UGX", timezone: "Africa/Kampala" },
+        ],
+      ],
+      [
+        "tenants",
+        [
+          { id: F.unit, microgrid_id: F.microgrid, display_name: "Renter", unit_label: "A1", primary_phone: "+256700000298" },
+          { id: F.unit2, microgrid_id: F.microgrid2, display_name: SECOND.unit, unit_label: "N1", primary_phone: "+256700000352" },
+        ],
+      ],
       // A tenant-only person's manifest needs the tenant app on.
       ["mgm_plugins", [{ org_id: F.org, plugin_name: "tenant-app", version: "0.1.0", enabled: true }]],
     ];
@@ -279,12 +325,19 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
       const { error } = await svc.from(table).insert(rows);
       if (error) throw new Error(`[fixture] ${table}: ${error.message}`);
     }
-    const [staffUser, tenantUser] = await Promise.all([
+    const [staffUser, tenantUser, readerUser] = await Promise.all([
       createTestUser({ email: EMAIL.staff, role: "org_manager", scopeId: F.org }),
       createTestUser({ email: EMAIL.tenant, role: "tenant", scopeId: F.unit }),
+      createTestUser({
+        email: EMAIL.reader,
+        role: "org_manager",
+        scopeId: F.org,
+        extraRoles: [{ role: "org_manager", scopeType: "org", scopeId: F.org2 }],
+      }),
     ]);
     staff = await browserFor(staffUser.userId, EMAIL.staff);
     tenant = await browserFor(tenantUser.userId, EMAIL.tenant);
+    reader = await browserFor(readerUser.userId, EMAIL.reader);
 
     // Registered and listed as docs/setup.md registers and lists the CLI.
     const created = await admin("POST", "/admin/oauth/clients", {
@@ -304,7 +357,7 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
     vi.restoreAllMocks();
     if (svc && clientId) await svc.from("mgm_clients").delete().eq("client_id", clientId);
     if (clientId) await admin("DELETE", `/admin/oauth/clients/${clientId}`);
-    if (svc) await cleanupTestData({ orgIds: [F.org], userEmails: Object.values(EMAIL) });
+    if (svc) await cleanupTestData({ orgIds: [F.org, F.org2], userEmails: Object.values(EMAIL) });
   }, 60_000);
 
   it("signs a staff member in, names them, refreshes once for two commands, and logs out of that session only", async () => {
@@ -444,5 +497,87 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
     } finally {
       await cleanup();
     }
+  });
+
+  describe("the read commands against the real GUI host routes (#352)", () => {
+    let store: Store;
+    let cleanup: () => Promise<void> = async () => {};
+
+    beforeAll(async () => {
+      ({ store, cleanup } = await temporaryStore());
+      const login = await mgm(["login", "--url", APP], reader, store);
+      expect(login.err).toBe("");
+      expect(login.code).toBe(0);
+    });
+
+    afterAll(async () => {
+      if (store) await mgm(["logout"], reader, store);
+      await cleanup();
+    });
+
+    /** `mgm <argv> --json` as the reader: it succeeds, and stdout is one JSON value. */
+    async function read(argv: string[]) {
+      const result = await mgm([...argv, "--json"], reader, store);
+      expect(result.err).toBe("");
+      expect(result.code).toBe(0);
+      return JSON.parse(result.out);
+    }
+
+    it("mgm places reads GET /api/gui/manifest for the organization --org names", async () => {
+      for (const [org, name, community, microgrid] of [
+        [F.org, "CLI org", F.community, F.microgrid],
+        [F.org2, SECOND.org, F.community2, F.microgrid2],
+      ]) {
+        const answer = await read(["places", "--org", org]);
+        expect(answer.org).toEqual({ id: org, name });
+        expect(answer.tenant_only).toBe(false);
+        expect(answer.orgs.map((o: { id: string }) => o.id).sort()).toEqual([F.org, F.org2].sort());
+        const ids = answer.places.map((p: { id: string }) => p.id);
+        expect(ids).toEqual(expect.arrayContaining([community, microgrid]));
+        expect(ids).not.toContain(org === F.org ? F.microgrid2 : F.microgrid);
+      }
+    });
+
+    it("mgm view reads GET /api/gui/view with the link, given ?org= by --org", async () => {
+      const answer = await read(["view", "/billing", "--org", F.org2]);
+      expect(answer.href).toBe(`/billing?org=${F.org2}`);
+      expect(answer.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(answer.model.org).toBe(F.org2);
+      expect(answer.contract_note).toBeNull();
+    });
+
+    it("mgm actions reads GET /api/gui/catalog for an organization (--org) and for a record (--entity)", async () => {
+      const inOrg = await read(["actions", "--org", F.org2]);
+      expect(inOrg.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(inOrg.actions.map((a: { id: string }) => a.id)).toContain("community.create-microgrid");
+
+      const onRecord = await read(["actions", "--entity", `microgrid:${F.microgrid2}`]);
+      expect(onRecord.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(onRecord.entities).toEqual([expect.objectContaining({ kind: "microgrid", id: F.microgrid2 })]);
+      expect(onRecord.actions.map((a: { id: string }) => a.id)).toContain("community.update-microgrid");
+    });
+
+    it("mgm signals reads GET /api/gui/signals for the organization --org names", async () => {
+      const answer = await read(["signals", "--org", F.org2]);
+      expect(answer.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(answer.signals.org).toBe(F.org2);
+    });
+
+    it("mgm search reads GET /api/gui/search with the text, its prefix and the organization", async () => {
+      const places = await read(["search", "@northern", "--org", F.org2]);
+      expect(places).toMatchObject({ org: { id: F.org2, name: SECOND.org }, query: "northern", prefix: "@" });
+      expect(places.hits.map((h: { kind: string; id: string }) => `${h.kind}:${h.id}`).sort()).toEqual(
+        [`community:${F.community2}`, `microgrid:${F.microgrid2}`].sort(),
+      );
+
+      const records = await read(["search", `#${SECOND.unit}`, "--org", F.org2]);
+      expect(records.prefix).toBe("#");
+      expect(records.hits.map((h: { kind: string; id: string }) => `${h.kind}:${h.id}`)).toEqual([`tenant:${F.unit2}`]);
+
+      // The same text in the other organization finds none of the second's records.
+      const elsewhere = await read(["search", "@northern", "--org", F.org]);
+      expect(elsewhere.org.id).toBe(F.org);
+      expect(elsewhere.hits).toEqual([]);
+    });
   });
 });

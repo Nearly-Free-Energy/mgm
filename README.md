@@ -35,7 +35,7 @@ To run MGM on your own machine, with a local Supabase:
 npm run dev     # start dev server at http://localhost:3000
 ```
 
-MGM signs people in by email link. When the setup script creates `.env.local`, it points MGM's mail at the local mail catcher: open the catcher at `http://127.0.0.1:54324` to read the sign-in link. The [quick start](https://nearly-free-energy.github.io/mgm/start/quickstart) walks through both local paths, and [docs/setup.md](docs/setup.md) has the prerequisites and the configuration reference.
+MGM signs people in by email link. When the setup script creates `.env.local`, it points MGM's mail at the local mail catcher: open the catcher at `http://127.0.0.1:54324` to read the sign-in link, open it, then choose **Continue** on the page it opens. Ports `3000` and `54321` to `54325` must be free. When you are done, `supabase stop` stops the local Supabase and keeps its database. The [quick start](https://nearly-free-energy.github.io/mgm/start/quickstart) walks through both local paths, and [docs/setup.md](docs/setup.md) has the prerequisites and the configuration reference.
 
 ## Documentation
 
@@ -51,21 +51,13 @@ To build the site locally: `cd docs && npm ci && npm run build` (`npm run dev` f
 
 - [Contributing](CONTRIBUTING.md): setup, the checks to run, and signed, signed-off commits.
 - [Security policy](SECURITY.md): report a vulnerability privately, never in a public issue.
+- [Code of conduct](CODE_OF_CONDUCT.md): what is expected of everyone taking part.
 - [Discussions](https://github.com/Nearly-Free-Energy/mgm/discussions) for questions and ideas, and [issues](https://github.com/Nearly-Free-Energy/mgm/issues) for bugs and gaps in the documentation.
+- [Sponsor](https://github.com/sponsors/Nearly-Free-Energy): sponsorship is open through GitHub Sponsors and goes to Nearly Free Energy, which maintains MGM. Additional sponsors are welcome ([more](https://nearly-free-energy.github.io/mgm/community/sponsor)).
 
 ## Related
 
 - [Nearly-Free-Energy/openems](https://github.com/Nearly-Free-Energy/openems) — OpenEMS energy platform (Edge + Backend + UI)
-
-### OpenEMS Keycloak configuration
-
-Before enabling Keycloak client credentials, set the server-only
-`OPENEMS_KEYCLOAK_TOKEN_URLS` environment variable to a comma-separated list of
-exact approved HTTPS token endpoint URLs. The URL entered in each microgrid's
-OpenEMS configuration must match an entry. Unlisted endpoints fail closed;
-redirects are rejected. Add the pilot's actual token endpoint during deployment.
-This setting contains URLs only, never client secrets. Client IDs and encrypted
-client secrets remain configured per microgrid in MGM.
 
 ## Licence
 

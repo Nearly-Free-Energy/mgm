@@ -63,7 +63,7 @@ An **unsupported claim** is a claim with no figure or citation behind it (`docs/
 
 ## 6. Who runs and who scores
 
-- **Arm 1:** Hillary Arinda (arindahills), the operator evaluator, follows `docs/investigation-cases.md` §5 and times each case. **Someone else scores it**, not the operator.
+- **Arm 1:** `arindahills`, the operator evaluator, follows `docs/investigation-cases.md` §5 and times each case. **Someone else scores it**, not the operator.
 - **Arms 2 and 3:** a maintainer other than the author of the harness runs them, outside CI, on the installation above. The harness author may advise and fix, but does not run the evaluation whose result they build.
 - **Scoring** of arms 2 and 3 is by the scoring library against the expected results of `docs/investigation-cases.md` §2, read in the maintainer's checkout at the commit under evaluation. The scorer of arm 1 is a person; the three scorings use the same rubric.
 - **Manual baseline time** is reported by arindahills when the arm is run; none exists in the repository yet.

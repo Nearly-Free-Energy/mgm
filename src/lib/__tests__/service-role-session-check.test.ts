@@ -112,6 +112,16 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the synthetic factory into meteringProviders when MGM_METERING_FIXTURES is on; the factory reads no credentials and runs only through that registry, which is tracked by name.",
   },
+  "src/lib/examples/flat-rate/provider-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "The plugin tutorial's example (docs/build/tutorial.md). Registers the flat-rate factory into meteringProviders; the factory reads no credentials and ignores the client it is handed, and it runs only through that registry, which is tracked by name. Nothing loads the plugin but the tests under src/lib/examples/__tests__; if PLATFORM_PLUGINS comes to list it, this reason still holds.",
+  },
+  "src/lib/examples/flat-rate/usage-estimate-plugin.ts": {
+    privilegedExports: ["UsageEstimatePlugin"],
+    reason:
+      "The plugin tutorial's example. UsageEstimatePlugin binds meteringProviders to the request's client in whatever scope loads it, as MeteringPlugin does, so a read through it can build a bundled provider. Nothing loads it but the files under src/lib/examples/__tests__: the example's composer (compose-usage-estimate.ts) after authorizeOrganization (getUser), and lifecycle.test.ts and isolation.test.ts directly, into scopes they open on fake clients; a file outside the tests that imports it inherits the privilege and is listed here or in ENTRIES.",
+  },
   "src/lib/organization-directory/surface-plugin.ts": {
     privilegedExports: [],
     reason:

@@ -12,7 +12,9 @@
  */
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { vi } from "vitest";
+import type { MailTransport } from "@/lib/email/types";
 import type { Id } from "@/lib/gui/contract";
 import type { ActionDef } from "@/lib/gui/surface";
 import type { MgmRuntime } from "@/lib/runtime/root";
@@ -43,6 +45,29 @@ export async function handlerFor(def: Pick<ActionDef, "method" | "path">): Promi
   return typeof handler === "function" ? (handler as Handler) : null;
 }
 
+/**
+ * The send of every mail transport the runtime creates while the test runs:
+ * stubMailTransports() makes runtime.mailTransports.create answer a
+ * transport with this send, which accepts every message and contacts
+ * nothing. The test clears its calls before each send of a case and
+ * compares their number with the case's `emails`, so a send that emails
+ * someone it should not fails its case even when the rows match. Every
+ * route that mails goes through runtime.mailTransports (sendNotice, the
+ * sender's test email); if one comes to build a transport another way,
+ * revisit.
+ */
+export const mailSend = vi.fn<MailTransport["send"]>(async () => ({ ok: true as const, messageId: "<repeat@test.local>" }));
+
+/**
+ * Replaces runtime.mailTransports.create, for every module's routes alike,
+ * with one that answers a transport sending through mailSend. Answers the
+ * function that puts the registry's own create back.
+ */
+export function stubMailTransports(runtime: MgmRuntime): () => void {
+  const spy = vi.spyOn(runtime.mailTransports, "create").mockReturnValue({ send: mailSend });
+  return () => spy.mockRestore();
+}
+
 /** Who sends a case: the person the action is offered to. */
 export type Caller = "manager" | "superAdmin";
 
@@ -67,6 +92,12 @@ export interface Case {
   firstAnswer?: Readonly<Record<string, unknown>>;
   /** The status the second, identical send answers; it must leave the snapshot as the first left it. */
   second: number;
+  /**
+   * How many emails each send causes, the first's and then the second's,
+   * counted as calls of mailSend. A case that gives none expects no email
+   * from either send.
+   */
+  emails?: readonly [first: number, second: number];
   /**
    * Columns of single rows that this case's second send may rewrite with a
    * new value of the same meaning, each with why that is not a change.
@@ -103,6 +134,14 @@ export interface Fixture {
    * ends one. Read as the database owner, so only for the people named.
    */
   appUsers?: readonly string[];
+  /**
+   * The address of every person the module seeds and of every address its
+   * cases invite or give access to, whose account (only what a route can
+   * change), profile and staff history the snapshot reads, whatever role
+   * rows they hold or have lost. A module that seeds another person, or a
+   * case that names another address, adds it here.
+   */
+  people: readonly string[];
 }
 
 export interface CaseModule {
@@ -163,6 +202,10 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   mgm_plugin_audit_log: ["id"],
   organization_email_senders: ["org_id"],
   user_profiles: ["user_id"],
+  staff_access_accounts: ["user_id"],
+  // Not served by the database API: the accounts of a fixture's people,
+  // read through Supabase Auth's admin API (accounts below).
+  "auth.users": ["id"],
   communities: ["id"],
   microgrids: ["id"],
   tenants: ["id"],
@@ -261,12 +304,18 @@ async function rows(
  * their billing and payments rows, merchant accounts, their saved versions
  * and the communities' choices of account included, their communities'
  * stored invoice logos, and their microgrids' investigations and the
- * evidence they hold; and the connected apps of the fixture's `appUsers`
- * (their consents, sessions and approval records). A new "safe" action
+ * evidence they hold; the accounts, profiles and staff history of the
+ * fixture's `people`, whatever rows they hold; and the connected apps of
+ * the fixture's `appUsers` (their consents, sessions and approval
+ * records). A new "safe" action
  * whose route writes another table adds that table here, or the test cannot
  * see its writes.
  */
-export async function snapshot(orgIds: readonly string[], appUsers: readonly string[] = []): Promise<Snapshot> {
+export async function snapshot(
+  orgIds: readonly string[],
+  appUsers: readonly string[] = [],
+  people: readonly string[] = [],
+): Promise<Snapshot> {
   const svc = await serviceClient();
   const ids = (list: Row[], column = "id") => list.map((r) => String(r[column]));
   const out: Snapshot = {};
@@ -288,8 +337,11 @@ export async function snapshot(orgIds: readonly string[], appUsers: readonly str
     ["device_id", ids(out.devices)],
   ]);
   out.user_roles = await rows(svc, "user_roles", [["scope_id", [...orgIds, ...ids(out.tenants)]]]);
-  out.user_profiles = await rows(svc, "user_profiles", [["user_id", [...new Set(ids(out.user_roles, "user_id"))]]]);
-  for (const table of ["billing_periods", "rate_schedules", "grid_tariffs", "microgrid_savings_settings"]) {
+  out["auth.users"] = await accounts(svc, people);
+  const persons = ids(out["auth.users"]);
+  // The profiles of the people and of whoever holds those role rows.
+  out.user_profiles = await rows(svc, "user_profiles", [["user_id", [...new Set([...ids(out.user_roles, "user_id"), ...persons])]]]);
+  out.staff_access_accounts = await rows(svc, "staff_access_accounts", [["user_id", persons]]);  for (const table of ["billing_periods", "rate_schedules", "grid_tariffs", "microgrid_savings_settings"]) {
     out[table] = await rows(svc, table, [["microgrid_id", mg]]);
   }
   const periods = ids(out.billing_periods);
@@ -316,6 +368,46 @@ export async function snapshot(orgIds: readonly string[], appUsers: readonly str
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
   Object.assign(out, appRows(appUsers));
   return out;
+}
+
+/** listUsers' largest page. */
+const USERS_PER_PAGE = 1000;
+
+/**
+ * The accounts whose address is one of `emails` (compared lowercased),
+ * read through Supabase Auth's admin API as the routes find them
+ * (src/lib/auth/find-account.ts). Of each, only what a route can change
+ * through that API: its address, confirmation, invitation, ban, deletion
+ * and metadata, and the time Auth stamps on a change to any of them; the
+ * address and the metadata are fingerprinted as SECRETS are, so a failing
+ * case's diff prints neither. An account whose address a send changed
+ * drops out, which changes the snapshot too. If a route comes to change
+ * another of an account's fields, add it.
+ */
+async function accounts(svc: SupabaseClient, emails: readonly string[]): Promise<Row[]> {
+  if (emails.length === 0) return [];
+  const wanted = new Set(emails.map((e) => e.toLowerCase()));
+  const found: User[] = [];
+  for (let page = 1; ; page++) {
+    const { data, error } = await svc.auth.admin.listUsers({ page, perPage: USERS_PER_PAGE });
+    if (error) throw new Error(`[repeat] auth.users: ${error.message}`);
+    found.push(...data.users.filter((u) => u.email && wanted.has(u.email.toLowerCase())));
+    if (data.users.length < USERS_PER_PAGE) break;
+  }
+  return found
+    .map((u) => ({
+      id: u.id,
+      email: fingerprint(u.email),
+      email_confirmed_at: u.email_confirmed_at ?? null,
+      confirmation_sent_at: u.confirmation_sent_at ?? null,
+      invited_at: u.invited_at ?? null,
+      banned_until: u.banned_until ?? null,
+      deleted_at: u.deleted_at ?? null,
+      updated_at: u.updated_at ?? null,
+      user_metadata: fingerprint(u.user_metadata),
+      app_metadata: fingerprint(u.app_metadata),
+    }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /**

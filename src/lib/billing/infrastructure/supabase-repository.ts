@@ -25,6 +25,12 @@ function toError(error: { code?: string; message?: string }): RepositoryError {
   return { code: error.code, message: error.message ?? "Unknown database error" };
 }
 
+/** A failed read as the error a repository method throws. */
+function readFailed(what: string, error: { code?: string; message?: string }): Error {
+  const { code, message } = toError(error);
+  return new Error(`Could not read ${what}: ${message}${code ? ` (${code})` : ""}`);
+}
+
 export function createSupabaseBillingRepository(
   supabase: SupabaseClient
 ): BillingRepository {
@@ -46,18 +52,27 @@ export function createSupabaseBillingRepository(
       return isPluginEnabledForOrg(supabase, organizationId, "billing");
     },
 
+    // The three organization lookups below throw when a select fails and
+    // return null only for a row that is not there, so a database that did
+    // not answer is not mistaken for a refusal of the person (the capability
+    // answers 503 for a throw, 403 for null), as the metering repository's
+    // do (#365). If a lookup is changed to return null on an error, every
+    // caller that treats null as "not in your organization" starts refusing
+    // people for read failures; revisit them together.
     async getMicrogridOrganization(microgridId: string) {
-      const { data: microgrid } = await supabase
+      const { data: microgrid, error: microgridError } = await supabase
         .from("microgrids")
         .select("id, community_id")
         .eq("id", microgridId)
         .maybeSingle<{ id: string; community_id: string }>();
+      if (microgridError) throw readFailed("the microgrid", microgridError);
       if (!microgrid) return null;
-      const { data: community } = await supabase
+      const { data: community, error: communityError } = await supabase
         .from("communities")
         .select("id, org_id")
         .eq("id", microgrid.community_id)
         .maybeSingle<{ id: string; org_id: string }>();
+      if (communityError) throw readFailed("the microgrid's community", communityError);
       if (!community) return null;
       return {
         microgridId: microgrid.id,
@@ -67,11 +82,12 @@ export function createSupabaseBillingRepository(
     },
 
     async getPeriodOrganization(periodId: string) {
-      const { data: period } = await supabase
+      const { data: period, error } = await supabase
         .from("billing_periods")
         .select("id, microgrid_id")
         .eq("id", periodId)
         .maybeSingle<{ id: string; microgrid_id: string }>();
+      if (error) throw readFailed("the billing period", error);
       if (!period) return null;
       const org = await this.getMicrogridOrganization(period.microgrid_id);
       if (!org) return null;
@@ -79,11 +95,12 @@ export function createSupabaseBillingRepository(
     },
 
     async getLineItemOrganization(lineItemId: string) {
-      const { data: item } = await supabase
+      const { data: item, error } = await supabase
         .from("billing_line_items")
         .select("id, billing_period_id")
         .eq("id", lineItemId)
         .maybeSingle<{ id: string; billing_period_id: string }>();
+      if (error) throw readFailed("the bill", error);
       if (!item) return null;
       const period = await this.getPeriodOrganization(item.billing_period_id);
       if (!period) return null;

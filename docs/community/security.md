@@ -20,8 +20,8 @@ Your report creates a private security advisory. It is visible only to you, to t
 ## What to include
 
 - The MGM release tag you run, or the commit SHA if you run from a branch. The version in `package.json` is not enough.
-- How MGM was installed (on Vercel, from the container image, or from source) and which Supabase setup it runs on (Supabase Cloud, the Supabase CLI local stack, or self-hosted).
-- The affected part: a route, a plugin, a database migration or policy, a container image, or a documentation page.
+- How MGM was installed (on Vercel from a release's deployment asset, from an image you built from the `Dockerfile`, or from source) and which Supabase setup it runs on (Supabase Cloud, the Supabase CLI local stack, or self-hosted).
+- The affected part: a route, a plugin, a database migration or policy, a release artifact, the `Dockerfile`, or a documentation page.
 - What an attacker can do, and what access they need first (none, any signed-in user, an organization manager, and so on).
 - Steps to reproduce using synthetic data, and any proof-of-concept code.
 - Any fix or mitigation you suggest.

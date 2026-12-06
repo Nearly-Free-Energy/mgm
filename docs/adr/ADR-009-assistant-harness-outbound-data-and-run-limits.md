@@ -158,7 +158,7 @@ never left with a stopped run and no way to finish the investigation.
      dimension is named, and on `/1` the deterministic investigator scores
      every case by construction (an inference from its tests; no model has
      run) and is instant and free. See decision 8.
-   - Hillary Arinda (arindahills, code owner) runs the manual arm; someone
+   - `arindahills` (a code owner) runs the manual arm; someone
      else scores it. A maintainer other than the harness's author runs arms 2
      and 3, outside CI. Results go in one comment on #133 with the commit and
      the fixture seed.

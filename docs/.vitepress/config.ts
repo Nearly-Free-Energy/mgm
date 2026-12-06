@@ -89,10 +89,12 @@ const install: DefaultTheme.SidebarItem[] = [
     text: "Install",
     items: [
       { text: "Choose a path", link: "/install/" },
+      { text: "What an installation needs", link: "/install/requirements" },
       { text: "Vercel and Supabase Cloud", link: "/install/vercel" },
       { text: "Docker image and Supabase Cloud", link: "/install/docker" },
       { text: "First sign-in and first organization", link: "/install/first-run" },
       { text: "Upgrade", link: "/install/upgrade" },
+      { text: "Dry run of the local paths", link: "/install/dry-run" },
     ],
   },
   {
@@ -111,6 +113,9 @@ const operate: DefaultTheme.SidebarItem[] = [
       { text: "Running an installation", link: "/operate/" },
       { text: "Turn plugins on and off", link: "/operate/plugins" },
       { text: "Payments rollout", link: "/payments-rollout" },
+      { text: "Try payments with the Pesapal sandbox", link: "/operate/pesapal-sandbox" },
+      { text: "Getting your data out", link: "/operate/data-export" },
+      { text: "Troubleshooting", link: "/operate/troubleshooting" },
     ],
   },
   {
@@ -153,7 +158,11 @@ const build: DefaultTheme.SidebarItem[] = [
     text: "Build a plugin",
     items: [
       { text: "Where to begin", link: "/build/" },
+      { text: "Write your first plugin", link: "/build/tutorial" },
       { text: "Anatomy of a plugin", link: "/build/anatomy" },
+      { text: "Plugin reference", link: "/build/reference" },
+      { text: "Cookbook", link: "/build/cookbook" },
+      { text: "Shipping a plugin", link: "/build/shipping" },
       { text: "The Cordis runtime", link: "/cordis-runtime" },
       { text: "The GUI contract (ADR-006)", link: "/adr/ADR-006-gui-contract-v0" },
       { text: "Why Cordis (ADR-001)", link: "/adr/ADR-001-cordis-runtime-position" },
@@ -207,6 +216,7 @@ const community: DefaultTheme.SidebarItem[] = [
       { text: "Report a security problem", link: "/community/security" },
       { text: "How the project is run", link: "/community/governance" },
       { text: "Sponsor MGM", link: "/community/sponsor" },
+      { text: "Forks and the MGM name", link: "/community/forks" },
     ],
   },
 ];

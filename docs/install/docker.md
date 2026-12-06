@@ -3,7 +3,7 @@
 This page is for an operator or tester who wants to run MGM in a container. It says what the repository's `Dockerfile` and `docker-compose.yml` give you today, and what is missing before the container path is a production path.
 
 ::: warning Not yet followed end to end by an outside operator
-MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253)). The container path is the least complete of the installation paths. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
+MGM is pre-0.1: releases are `v0.0.N` pre-releases. Nobody outside the project has yet followed this guide from start to finish (tracked in [issue #254](https://github.com/Nearly-Free-Energy/mgm/issues/254)). The container path is the least complete of the installation paths. Report each gap as an [issue](https://github.com/Nearly-Free-Energy/mgm/issues).
 :::
 
 ## Where the container path stands
@@ -46,7 +46,7 @@ The variables for step 5, with the full table in [Runtime configuration](/setup#
 | `SUPABASE_SERVICE_ROLE_KEY` | Every request. Server-only |
 | `MGM_APP_URL` | Sign-in links and payments. `https`, except on `localhost` |
 | `MGM_SMTP_URL` and `MGM_MAIL_FROM` | Sign-in by email |
-| `MGM_BOOTSTRAP_TOKEN` | Creating the first organization ([First sign-in and first organization](/install/first-run)). Not in the Runtime configuration table yet |
+| `MGM_BOOTSTRAP_TOKEN` | Creating the first organization ([First sign-in and first organization](/install/first-run)) |
 | `SUPABASE_INTERNAL_URL` and `MGM_PUBLIC_SUPABASE_COOKIE_NAME` | Only when the server reaches Supabase at a different host from the browser's |
 
 ::: warning What is missing
@@ -66,9 +66,9 @@ cd mgm
 ./setup.sh --docker
 ```
 
-Then open `http://localhost:3000`, enter `admin@example.org`, choose **Email me a sign-in link**, and open the email in the mail catcher at `http://localhost:8025`.
+Then open `http://localhost:3000`, enter `admin@example.org`, choose **Email me a sign-in link**, open the email in the mail catcher at `http://localhost:8025`, open its link and choose **Continue**.
 
-The stack is six containers plus a mail catcher: Postgres, Supabase Auth (GoTrue), PostgREST, Kong, a one-off migration job, and the MGM application built from the `Dockerfile`. Data persistence, resetting and troubleshooting are in [Setup and configuration](/setup).
+The stack is six containers plus a mail catcher, on host ports `3000`, `54321` and `8025`: Postgres, Supabase Auth (GoTrue), PostgREST, Kong, a one-off migration job, and the MGM application built from the `Dockerfile`. Data persistence, resetting and troubleshooting are in [Setup and configuration](/setup).
 
 ::: warning For testing only
 This is not Supabase Cloud and not a production stack.
@@ -77,6 +77,7 @@ This is not Supabase Cloud and not a production stack.
 - It loads the sample seed: a sample organization and sample accounts.
 - Mail goes to the mail catcher. Nothing is delivered.
 - It runs plain `postgres:15`, not Supabase's database image. The credential key runbook covers Supabase projects, the Supabase CLI's local stack and CI; it does not cover this stack. The migrations expect Supabase Vault (migration `00018` creates the extension), which this stack does not provide. Use it to try MGM with sample data, and enter no real metering or payment credential in it.
+- The project's run of this stack on 5 December 2026 found that the migration job reports success while the statements for Vault, Storage, `pg_cron` and `pg_net` fail, and that the image build can run out of memory ([Dry run of the local paths](/install/dry-run#found-not-fixed-here)).
 :::
 
 Its documented [limitations](/setup#limitations):

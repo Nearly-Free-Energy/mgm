@@ -12,23 +12,24 @@
  * "unsafe" (a second send emails again, replaces the role row again, or
  * adds a second organization), so they have no case here.
  *
- * No mail leaves the test. Saving a mail sender sends its test email
- * through runtime.mailTransports, which seed() replaces with a transport
- * that accepts every message without contacting anything, and cleanup()
- * restores. The invitation is the module's first case, sent while its
+ * No mail leaves the test. Saving a mail sender sends its test email, and
+ * an invitation its notice, through runtime.mailTransports, which the
+ * harness replaces with a transport that accepts every message without
+ * contacting anything and counts them (stubMailTransports in ./harness.ts).
+ * The first invitation is the module's first case, sent while its
  * organization has no sender saved; ../repeat.db.test.ts blanks the
- * deployment's sender, so it answers email_sent: false, which its case
- * checks. If the cases are reordered or that test stops blanking the
- * deployment's sender, revisit.
+ * deployment's sender, so it answers email_sent: false and emails no one,
+ * which its case checks. The second is sent to an organization with a
+ * sender saved, so its first send emails once (email_sent: true) and its
+ * second no one. If the cases are reordered or that test stops blanking
+ * the deployment's sender, revisit.
  *
  * Ending a connected app (org.end-user-app) needs one: a manager of the
  * organization with an operator client connected (./connected-apps.ts),
  * whose consents, sessions and approval records the snapshot reads
  * (`appUsers`).
  */
-import { vi, type MockInstance } from "vitest";
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
-import type { MgmRuntime } from "@/lib/runtime/root";
 import {
   cleanupTestData,
   clientAs,
@@ -42,6 +43,8 @@ import type { CaseModule, Fixture } from "./harness";
 const ORG = "e2810000-0000-4000-8000-000000000001";
 const DOOMED_ORG = "e2810000-0000-4000-8000-000000000002";
 const SENDER_ORG = "e2810000-0000-4000-8000-000000000003";
+/** An organization with a sender saved, which the second invitation goes to. */
+const MAIL_ORG = "e2810000-0000-4000-8000-000000000004";
 const PEOPLE = {
   manager: { id: "e2810000-0000-4000-800b-000000000001", email: "repeat-od-manager@test.local" },
   superAdmin: { id: "e2810000-0000-4000-800b-000000000002", email: "repeat-od-super@test.local" },
@@ -51,12 +54,12 @@ const PEOPLE = {
 /** The client the app user has connected, made by seed(). */
 const APP = "repeat-od-cli";
 let appClient = "";
-/** The address the invitation case invites; the route creates its account. */
+/** The addresses the invitation cases invite; the route creates their accounts. */
 const INVITEE = "repeat-od-invitee@test.local";
+const MAILED_INVITEE = "repeat-od-mailed-invitee@test.local";
 const NAMES = { doomed: "Repeat OD Doomed Org" };
 const HOST = "smtp.example.com";
-
-let transport: MockInstance | null = null;
+const EMAILS = [...Object.values(PEOPLE).map((p) => p.email), INVITEE, MAILED_INVITEE];
 
 /** A person with a fixed id and one staff row, signed in as themselves. */
 async function person(who: { id: string; email: string }, role: "org_manager" | "super_admin", scopeId: string | null): Promise<TestUser> {
@@ -75,12 +78,26 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
     // no second notice. First, so its organization has no sender yet.
     "org.invite-user": [
       {
+        label: "no sender saved",
         as: "manager",
         params: {},
         body: () => ({ email: INVITEE, first_name: "Ivy", last_name: "Repeat", phone: "", role: "org_manager", scope_id: ORG }),
         first: 201,
         firstAnswer: { existing_account: false, email_sent: false },
         second: 409,
+      },
+      // The organization's own sender sends the first notice; the second
+      // send answers before any notice. Sent as a super admin, who reaches
+      // that organization.
+      {
+        label: "a sender saved",
+        as: "superAdmin",
+        params: {},
+        body: () => ({ email: MAILED_INVITEE, first_name: "Mae", last_name: "Repeat", phone: "", role: "org_manager", scope_id: MAIL_ORG }),
+        first: 201,
+        firstAnswer: { existing_account: false, email_sent: true },
+        second: 409,
+        emails: [1, 0],
       },
     ],
     // The same fields again: 200, the organization as it was.
@@ -103,8 +120,9 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
         second: 404,
       },
     ],
-    // The first save moved the version from none to 1, so the same body,
-    // which names none, answers 409 version_conflict before any test email.
+    // The first save sends its test email and moves the version from none
+    // to 1, so the same body, which names none, answers 409
+    // version_conflict before any test email.
     "org.save-email-sender": [
       {
         as: "manager",
@@ -121,6 +139,7 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
         }),
         first: 200,
         second: 409,
+        emails: [1, 0],
       },
     ],
     // No sender is saved any more: 200 { sender: null }, deleting nothing.
@@ -188,45 +207,48 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
   },
 
   async cleanup() {
-    transport?.mockRestore();
-    transport = null;
     await removeApp(APP);
     const svc = await serviceClient();
-    const orgs = [ORG, DOOMED_ORG, SENDER_ORG];
+    const orgs = [ORG, DOOMED_ORG, SENDER_ORG, MAIL_ORG];
     for (const table of ["mgm_plugins", "mgm_plugin_audit_log", "organization_email_senders"]) {
       const { error } = await svc.from(table).delete().in("org_id", orgs);
       if (error) throw new Error(`[repeat organization-directory] cleanup ${table}: ${error.message}`);
     }
-    await cleanupTestData({ orgIds: orgs, userEmails: [...Object.values(PEOPLE).map((p) => p.email), INVITEE] });
+    await cleanupTestData({ orgIds: orgs, userEmails: EMAILS });
   },
 
-  async seed(runtime: MgmRuntime): Promise<Fixture> {
-    transport = vi
-      .spyOn(runtime.mailTransports, "create")
-      .mockReturnValue({ send: async () => ({ ok: true as const, messageId: "<repeat-od@test.local>" }) });
+  async seed(): Promise<Fixture> {
     const svc = await serviceClient();
     const { error } = await svc.from("organizations").insert([
       { id: ORG, name: "Repeat OD Org", address_city: "Kampala", address_country: "Uganda" },
       { id: DOOMED_ORG, name: NAMES.doomed, address_city: "Kampala", address_country: "Uganda" },
       { id: SENDER_ORG, name: "Repeat OD Sender Org", address_city: "Kampala", address_country: "Uganda" },
+      { id: MAIL_ORG, name: "Repeat OD Mail Org", address_city: "Kampala", address_country: "Uganda" },
     ]);
     if (error) throw new Error(`[repeat organization-directory] organizations: ${error.message}`);
     const { data: encrypted, error: encryptError } = await svc.rpc("fn_ems_encrypt_secret", { p_plaintext: "repeat-od-saved" });
     if (encryptError || !encrypted) throw new Error(`[repeat organization-directory] encrypt: ${encryptError?.message ?? "none"}`);
-    const sender = await svc.from("organization_email_senders").insert({
-      org_id: SENDER_ORG,
+    const saved = (orgId: string) => ({
+      org_id: orgId,
       host: HOST,
       port: 587,
       username: "notices",
       password_encrypted: encrypted,
       from_address: "notices@example.com",
     });
+    const sender = await svc.from("organization_email_senders").insert([saved(SENDER_ORG), saved(MAIL_ORG)]);
     if (sender.error) throw new Error(`[repeat organization-directory] organization_email_senders: ${sender.error.message}`);
     const manager = await person(PEOPLE.manager, "org_manager", ORG);
     await person(PEOPLE.colleague, "org_manager", ORG);
     await person(PEOPLE.appUser, "org_manager", ORG);
     appClient = await connectApp(APP, PEOPLE.appUser.id);
     const superAdmin = await person(PEOPLE.superAdmin, "super_admin", null);
-    return { orgId: ORG, otherOrgIds: [DOOMED_ORG, SENDER_ORG], users: { manager, superAdmin }, appUsers: [PEOPLE.appUser.id] };
+    return {
+      orgId: ORG,
+      otherOrgIds: [DOOMED_ORG, SENDER_ORG, MAIL_ORG],
+      users: { manager, superAdmin },
+      appUsers: [PEOPLE.appUser.id],
+      people: EMAILS,
+    };
   },
 };

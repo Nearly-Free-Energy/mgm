@@ -35,12 +35,12 @@ If the plugin is a fix for, or depends on, a security problem in MGM, do not des
 
 ## What a listing is, and is not
 
-Listing criteria are not written yet, and neither is the plugin-author documentation, which is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253). Until then a proposal is a conversation, and nothing here promises that a plugin will be listed.
+Listing criteria are not written yet; the work is tracked in [issue #253](https://github.com/Nearly-Free-Energy/mgm/issues/253). The plugin-author pages start at [Build a plugin](/build/), and [Shipping a plugin](/build/shipping) says what running a plugin MGM does not bundle takes today. Until criteria exist a proposal is a conversation, and nothing here promises that a plugin will be listed.
 
 A listing is a pointer to a plugin someone else maintains. It is not an endorsement, and it is not a security review: an operator who builds a listed plugin into their installation still reviews it themselves.
 
 ## Learn more
 
-- [Build a plugin](/build/) and [Anatomy of a plugin](/build/anatomy)
+- [Build a plugin](/build/), [Write your first plugin](/build/tutorial) and [Shipping a plugin](/build/shipping)
 - [The Cordis runtime](/cordis-runtime)
 - [Plugins](/plugins/), the catalogue of bundled plugins

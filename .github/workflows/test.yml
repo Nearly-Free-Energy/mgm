@@ -278,8 +278,9 @@ jobs:
 
       # scripts/tests/test_export_restore_e2e.py exports the database above
       # and restores it into a second, empty Supabase project, started here.
-      # pg_dump must be at least the server's major version, newer than the
-      # runner's own client, so that client comes from the PostgreSQL apt
+      # pg_dump must be the server's major version, neither older nor newer
+      # (the export refuses any other, #296), and the runner's own client is
+      # older, so that client comes from the PostgreSQL apt
       # repository (added only if the runner does not already list it). The
       # project uses a subset of the images listed for the stack above, so its
       # start pulls only what is missing, and retries as that stack's does.

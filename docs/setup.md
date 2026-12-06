@@ -17,6 +17,10 @@ Run the entire stack in Docker. No Node.js, npm, or Supabase CLI required.
 |------|---------|---------|
 | Docker Desktop | 4.0+ | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) |
 
+Host ports `3000` (the app), `54321` (the API gateway) and `8025` (the mail
+catcher) must be free: `docker-compose.yml` fixes them. The dev path's local
+Supabase uses `54321` too, so stop one before starting the other.
+
 ### Quick Start
 
 ```bash
@@ -28,7 +32,14 @@ cd mgm
 Open [http://localhost:3000](http://localhost:3000) and sign in. MGM has no
 passwords (RFC #186): enter `admin@example.org`, choose **Email me a sign-in
 link**, then open the email in Mailpit at
-[http://localhost:8025](http://localhost:8025) and follow its link.
+[http://localhost:8025](http://localhost:8025), open its link and choose
+**Continue** on the page it opens.
+
+The first run builds the application's image and takes several minutes. The
+project's own run of this path on 5 December 2026 is recorded in
+[Dry run of the local paths](install/dry-run.md), with what it found: the
+image build can stop with `JavaScript heap out of memory`, and the migration
+job's log holds errors on a run that works (see *Limitations* below).
 
 ### Data persistence
 
@@ -37,6 +48,7 @@ link**, then open the email in Mailpit at
 | `docker compose stop` / `start` | Yes |
 | `docker compose down` | Yes (volume kept) |
 | `docker compose down -v` | **No** (fresh start) |
+| `docker compose down -v --rmi local` | **No**, and the image the script built is removed too |
 | `docker compose up --build` | Yes (images rebuilt, data kept) |
 
 ### Reset to fresh state
@@ -59,6 +71,14 @@ starts the stack. The manual commands do not copy it.
 - No sign-in for clients that are not a browser -- docker mode leaves
   Supabase Auth's OAuth server off, so the CLI and the assistant bridge cannot
   sign in. Use the dev path ([Clients that are not a browser](#clients-that-are-not-a-browser)).
+- No Supabase Vault, Storage, pg_cron or pg_net -- the stack runs plain
+  `postgres:15`, so the migration statements that use them fail and the rest
+  apply. `docker compose logs mgm-migrate` shows those `ERROR` lines on a run
+  that works. What depends on them is not available here: stored credentials
+  for OpenEMS or payments, invoice logos and the scheduled payment check. This
+  follows from the missing services; the dry run did not try these features
+  ([dry run](install/dry-run.md#found-not-fixed-here)). If
+  `docker-compose.yml` moves to a database image that has them, revisit this.
 
 ## Dev path (developer)
 
@@ -73,6 +93,12 @@ Runs local Supabase via CLI with hot reload and full dev tooling.
 | Docker Desktop | 4.0+ | [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) |
 | Supabase CLI | 3.4+ (`package-lock.json` pins 3.4.0, which `npx supabase` runs; `./setup.sh` refuses an older global CLI) | `brew install supabase/tap/supabase` or [docs](https://supabase.com/docs/guides/cli/getting-started); upgrading from 2.x: [Upgrading to Supabase CLI 3](#upgrading-to-supabase-cli-3) |
 
+Host ports `3000` (the app) and `54321` to `54325` (the local Supabase; see
+[Local Supabase Services](#local-supabase-services)) must be free.
+`supabase/config.toml` names the project `mgm`, so a second checkout cannot
+run its own local Supabase beside the first without a `project_id` and ports
+of its own.
+
 ### Quick Start — Local Supabase (recommended)
 
 ```bash
@@ -85,7 +111,8 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) and sign in. MGM has no
 passwords (RFC #186): enter `admin@example.org`, choose **Email me a sign-in
 link**, then open the email in the local mail catcher at
-[http://127.0.0.1:54324](http://127.0.0.1:54324) and follow its link. Sign-in
+[http://127.0.0.1:54324](http://127.0.0.1:54324), open its link and choose
+**Continue** on the page it opens. Sign-in
 needs `MGM_SMTP_URL` and `MGM_MAIL_FROM`, and `./setup.sh` writes both to
 `.env.local`, pointing at the catcher, when it creates the file. It leaves an
 existing `.env.local` as it is: if yours was written before the script did
@@ -183,7 +210,7 @@ Usage:
 
 **Docker mode:**
 1. Checks prerequisites (Docker, docker compose)
-2. Builds and starts 6 containers (Postgres, GoTrue, PostgREST, Kong, migrations, Next.js app)
+2. Builds and starts 7 containers (Postgres, GoTrue, PostgREST, Kong, a one-off migration job, the Next.js app, and the Mailpit mail catcher)
 3. Waits for the app to be ready
 4. Prints summary with URLs and credentials
 
@@ -236,6 +263,9 @@ browser bundle or the image. The decision is recorded in
 | `MGM_ANTHROPIC_MODEL` | no | no | The model MGM's own assistant calls ([The assistant's model](#the-assistants-model)). Unset or blank means `claude-sonnet-5-5`. A value that is not a model id of the shape MGM keeps in a run record (lower-case letters, digits, `.`, `_` and `-`, at most 60) registers no model provider at all, and is logged at server start, naming the variable and never the value, so a mistyped id never becomes another model. Read when the server's runtime starts, with the key, so a change needs a restart. Server-side only, never `NEXT_PUBLIC_`. Every run record names the model, the request configuration's version and the procedure's version. Whether the model is a Covered Model, and the vendor's retention terms for it, are not verified here: re-check them when you change it |
 | `MGM_CLIENT_TOKENS` | no | no | Whether MGM's `/api` routes accept a client's bearer token (the CLI, the assistant bridge; [Clients that are not a browser](#clients-that-are-not-a-browser)). Unset, blank, `on`, `1` or `true` accepts them; `off`, `0` or `false` refuses every one with `403 client_tokens_off`, and so does any other value, so a mistyped value never leaves them on; such a value is also logged at server start, naming the variable and never the value. Browser sessions are unaffected. A running server keeps the environment it started with, so a change takes effect only after a redeploy or restart, never on the next request |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
+| `MGM_BOOTSTRAP_TOKEN` | to create the first organization | no | A secret you choose. `POST /api/mgm/bootstrap`, which the first-run page `/setup` sends, creates the installation's first organization only when the token typed on that page matches it, the person is signed in and no organization exists yet. No default: while it is unset or empty the route answers `503 bootstrap_not_configured`. Once an organization exists the route creates nothing more (`409` for a matching token), so remove the variable then ([First sign-in and first organization](install/first-run.md)) |
+| `PAYMENTS_WORKER_SECRET` | for online payments | no | A strong random secret for the payment reconcile worker, `POST /api/payments/reconcile-worker`, which the database's scheduled job calls every five minutes. The route compares it with the request's `x-payments-worker-secret` header and answers 403 when they differ. No default: while it is unset or blank the route answers `503` and reconciles nothing. The same value is stored in Supabase Vault as `payments_worker_secret` ([Payments rollout](payments-rollout.md)) |
+| `OPENEMS_KEYCLOAK_TOKEN_URLS` | for OpenEMS with Keycloak client credentials | no | The Keycloak token endpoints this installation approves: a comma-separated list of exact `https` URLs ([OpenEMS Keycloak token endpoints](#openems-keycloak-token-endpoints)). No default: while it is unset or empty no endpoint is approved and every Keycloak token request is refused. Read each time a token is needed (`src/lib/openems/keycloak.ts`) |
 
 How it works: the root layout renders per request (it is never prerendered or
 served from a shared cache), validates the three `MGM_PUBLIC_*` values, and
@@ -277,6 +307,20 @@ Variables are read when a request is served. Set them in the hosting
 environment (Vercel project settings, the container's `environment:`, or
 `.env.local` for `npm run dev`); for the container there are no build
 arguments.
+
+### OpenEMS Keycloak token endpoints
+
+A microgrid's OpenEMS backend can be reached with Keycloak client
+credentials. Before enabling them, set the server-only
+`OPENEMS_KEYCLOAK_TOKEN_URLS` to a comma-separated list of the exact HTTPS
+token endpoint URLs this installation approves. The token endpoint entered in
+a microgrid's OpenEMS configuration must equal one entry, character for
+character apart from surrounding spaces. MGM asks for a token only at an
+endpoint on the list: an unlisted endpoint is refused before any request is
+made, an entry that is not `https` is refused, and a redirect from the
+endpoint is never followed. The setting holds URLs only, never client
+secrets: each microgrid's client id and encrypted client secret stay in its
+own configuration in MGM.
 
 ### Supabase Auth settings
 
@@ -1021,7 +1065,7 @@ After `./setup.sh` in local mode, these services are running:
 |---------|-----|-------------|
 | API (PostgREST) | http://127.0.0.1:54321 | REST API used by the app |
 | Studio | http://127.0.0.1:54323 | Database admin UI |
-| Mailpit | http://127.0.0.1:54324 | Email testing (catches auth emails) |
+| Mailpit | http://127.0.0.1:54324 | Email testing: the mail catcher's web page. Its SMTP port, which `MGM_SMTP_URL` points at, is `54325` |
 | Database | postgresql://postgres:postgres@127.0.0.1:54322/postgres | Direct psql access |
 
 ### Useful commands
@@ -1237,7 +1281,9 @@ If using local/dev mode, run `npm run dev` after setup.
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
-| Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. Try `./setup.sh --docker --force` for a fresh start. |
+| Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports. How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |
+| Docker mode: `./setup.sh --docker` stops in `npm run build` with `JavaScript heap out of memory` | The image build's type check ran out of memory. Seen with about 6 GB given to Docker Desktop; see [Dry run of the local paths](install/dry-run.md#found-not-fixed-here) |
+| Docker mode: migration failures | Check `docker compose logs mgm-migrate` for errors. `ERROR` lines that name `supabase_vault`, `vault.secrets`, `storage`, `pg_cron`, `pg_net`, `cron` or the privilege `maintain` are expected on this stack (see *Limitations*); any other error is not. Try `./setup.sh --docker --force` for a fresh start. |
 
 ## Architecture
 

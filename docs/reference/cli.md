@@ -151,7 +151,7 @@ The bridge has four tools:
 What you should know before you connect an assistant:
 
 - **What the bridge reads goes to your assistant and on to its model provider.** MGM sends nothing for an organization unless an organization manager has turned the Assistant plugin on for it. It is off by default. See [Turn plugins on and off](/operate/plugins).
-- **The bridge has its own sign-in**, as the installation's agent client. It never reads or sends the command line's token. An agent token reaches only four MGM routes, and the database reads it as a narrower role than yours.
+- **The bridge has its own sign-in**, as the installation's agent client. It never reads or sends the command line's token. An agent token reaches only four MGM routes, and the database reads it as a narrower role than yours, `mgm_agent`, which is granted no write; the README's [Where what it reads goes](https://github.com/Nearly-Free-Energy/mgm/blob/main/packages/mgm-cli/README.md#where-what-it-reads-goes) lists what that role reads.
 - **MGM decides what an assistant may read.** The bridge passes on what MGM answers and keeps no list of views itself.
 - **Everything it returns is marked as untrusted data**, never instructions, because a name someone typed into MGM could read like an instruction.
 - **To end the bridge's session at once**, revoke the MGM assistant bridge from Connected apps in MGM. `mgm logout --agent` only deletes its token file.
