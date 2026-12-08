@@ -16,11 +16,12 @@ exact edits.
 **Nothing in this ADR is built yet.** It records a decided design. Where a
 decision names a table, role, function or route, the work item that builds
 it is named beside it. Until that item merges, the code does not do what
-this ADR says. The work items are #398's E2 to E8:
+this ADR says. E2 was a spike and built nothing; E3 to E8 build the
+design. The work items are #398's E2 to E8:
 
 | Item | What it builds |
 |---|---|
-| E2 (#458) | Phase 0: a spike on a local stack. Whether pg_cron can run a job as `mgm_worker`, where a run's time bound is set, and what records a run that exceeds it. |
+| E2 (#458) | Phase 0: a spike on a local stack, done on 8 December 2026 ([results](https://github.com/Nearly-Free-Energy/mgm/issues/398#issuecomment-7533617147)). It changed nothing in the repository; its findings are folded into decisions 2, 3, 5 and 6 below. |
 | E3 (#459) | Phase 1a: the worker tables, `WORKER_JOBS` and its SQL mirror, and `fn_worker_run_settle`. |
 | E4 (#460) | Phase 1b: the role `mgm_worker`, its helper, the guard test, the dispatcher and the restore grant. |
 | E5 (#461) | Phase 2: the retention duty, the shared retention pass and the re-issued `fn_operation_create`. |
@@ -107,8 +108,10 @@ appears where people are counted.
      lease: a crash rolls back both, and the next tick takes the rows
      again. A pg_cron command is one transaction, so a run is one bounded
      batch and the schedule, not a loop, clears a backlog. Phase 0 (E2,
-     #458) tries a non-definer procedure that commits per batch as the
-     alternative.
+     #458) tried the alternative, a non-definer procedure that commits
+     per batch: it runs, but cannot be bounded, since a cron command that
+     sets the time bound first is one implicit transaction block and the
+     procedure's `COMMIT` then fails. So one batch per tick stands.
    - An application job crosses an HTTP hop, so it leases one run from
      `mgm_worker_runs`. A worker holds at most one live lease: a second
      lease is answered `busy` and records nothing. A lease outlives the
@@ -130,9 +133,14 @@ appears where people are counted.
      to roles granted to `authenticator`, and the access-token hook sets
      only `authenticated` or `mgm_agent`. Only code already running as
      `postgres`, pg_cron's dispatcher, can `SET LOCAL ROLE mgm_worker`. On
-     Postgres 16 and later the creator also gets an implicit membership
-     with `ADMIN OPTION`; the guard allows that row, and phase 0 checks
-     how both rows look on Supabase.
+     Supabase this leaves exactly two membership rows, both with member
+     `postgres` (phase 0): the creator's implicit row (grantor
+     `supabase_admin`, `ADMIN` true, `SET` and `INHERIT` false) and the
+     explicit grant (grantor `postgres`, `SET` true, `ADMIN` and `INHERIT`
+     false). The guard test pins exactly these two rows. It reads
+     `pg_auth_members`, or signs in as the role it tests: `SET ROLE` in a
+     `postgres` session is judged against the session user and proves
+     nothing.
    - **No table grant at all** in the first version. A later job that
      reads a table gets, together: `SELECT` on it (by column where a
      column is outside its job), a permissive `FOR SELECT … TO
@@ -191,7 +199,9 @@ appears where people are counted.
    - `mgm_workers`: `id`, `job`, `scope_type` (`org` or `installation`),
      `org_id` (set exactly when the scope is `org`, by a CHECK), `label`,
      `created_by`, `created_at`, `paused_at`, `paused_by`, `paused_until`,
-     `ended_at`, `ended_by`, `failures_in_a_row`. One worker per job and
+     `ended_at`, `ended_by`, `failures_in_a_row`, and `cron_settled_runid`,
+     the highest pg_cron `runid` of the worker's cron job already settled
+     (decision 6, phase 0). One worker per job and
      organization, and one per installation job: `UNIQUE NULLS NOT
      DISTINCT (job, org_id)`. RLS on, with one `FOR SELECT … TO
      authenticated` policy: `user_can_access_org(org_id)` for an
@@ -251,7 +261,9 @@ appears where people are counted.
      dropped.
    - **The dispatcher** (`fn_worker_dispatch`, E4) is `SECURITY INVOKER`,
      owned by `postgres`, executable by no role but its owner, so it runs
-     as pg_cron's `postgres`. It reads the worker row. If the worker is
+     as pg_cron's `postgres`. It first settles earlier runs of its own cron
+     job that pg_cron recorded as `failed` (the time-bound bullet below).
+     Then it reads the worker row. If the worker is
      paused, ended, or its plugin is off with `skip`, it records a
      `skipped` run. Otherwise it sets `mgm.worker_id`
      transaction-locally, does `SET LOCAL ROLE mgm_worker`, calls the
@@ -265,15 +277,21 @@ appears where people are counted.
      run records older than 90 days, a bounded number per call. So the
      failure limit holds for application jobs whether or not the
      dispatcher is built.
-   - **A run that exceeds its time bound leaves no record**, unless phase
-     0 finds a way. A `statement_timeout` set inside a function does not
-     bound the statement already running, and `WHEN OTHERS` does not
-     catch `query_canceled`. So the bound is set before the cron
-     command's statement starts, and a run that exceeds it aborts its
-     whole transaction. Phase 0 (E2, #458) settles where the bound is set
-     and what records such a run; the proposal to test is that the next
-     run reads `cron.job_run_details` and settles it as `failed` with
-     `statement_timeout`.
+   - **A run's time bound is set in its cron command**, before the
+     statement starts: `SET LOCAL statement_timeout = '<job's value>';
+     SELECT public.fn_worker_dispatch('<job>')`, with the value from
+     `WORKER_JOBS` (phase 0). A `SET` clause on the function does not
+     bound the statement already running, and the bound cannot go on the
+     role, since the command runs as `postgres`. A run that exceeds it
+     aborts its whole transaction (`WHEN OTHERS` does not catch
+     `query_canceled`), so it records nothing itself. The next run of the
+     worker reads `cron.job_run_details` for its own cron job, takes the
+     rows with `status = 'failed'` above `cron_settled_runid`, settles
+     each through `fn_worker_run_settle` as `failed` (`statement_timeout`
+     when the message carries Postgres's statement-timeout phrase, which a
+     database test pins, `cron_failed` otherwise), moves the watermark,
+     and then does its own work. This needs `cron.log_run` on and the run
+     details kept between two runs; the flag below covers the rest.
    - **A worker that has stopped running is flagged.** The workers view
      flags a worker with no recorded run (of any outcome) within three
      times its schedule's interval, worked out when the view is read. A
@@ -445,8 +463,10 @@ Worse, or to watch:
 - The dispatcher is trusted code running as `postgres`. The role bounds a
   job's reach only while the dispatcher is correct, so the dispatcher's
   migration is a code-owner review.
-- A run that exceeds its time bound is not recorded until phase 0 finds a
-  way; until then the "no recorded run" flag is what shows it.
+- A run that exceeds its time bound is recorded only by the worker's next
+  run, from `cron.job_run_details`. If `cron.log_run` is turned off, the run
+  details are purged between runs, or Postgres changes its timeout message
+  (a database test pins it), the "no recorded run" flag is what shows it.
 - A restore must re-create each worker's cron entry and the grant to
   `postgres`, or every duty stops silently until the flag shows it.
 - Paused duties must be resumed after a release or a restore, or the
