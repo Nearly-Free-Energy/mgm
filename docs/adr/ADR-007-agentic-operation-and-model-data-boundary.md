@@ -75,8 +75,16 @@ says so.
    - Each step is an ordinary authenticated request in the operator's own
      session, so the capability composers authorize it again. Operation
      records never hold a user token or request context.
-   - Through A3 there is no background worker, queue or delegated
-     identity, and process-local Cordis events are notifications only.
+   - Through A3 no agent runs in a background worker or a queue, and no
+     agent holds a delegated identity. Process-local Cordis events are
+     notifications only. Amended by #398 decision 7 (8 December 2026):
+     this bullet said "there is no background worker, queue or delegated
+     identity", and now bounds what an agent does. A worker that runs no
+     model, reads no view for an assistant and acts for no person may be
+     built before A3 ends, once #398 is accepted and under its design, and
+     each such worker is reviewed before it is built (the unattended-work
+     bullet below). No other worker, queue or delegated identity is built
+     before A3 ends.
    - An agent client (#259 § 2) is not a delegated identity: it is the
      signed-in person, with no worker and no service role. MGM's routes
      refuse it everything but the catalog and the view route for marked
