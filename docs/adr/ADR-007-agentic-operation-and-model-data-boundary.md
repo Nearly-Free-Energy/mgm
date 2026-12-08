@@ -81,8 +81,10 @@ says so.
      this bullet said "there is no background worker, queue or delegated
      identity", and now bounds what an agent does. A worker that runs no
      model, reads no view for an assistant and acts for no person may be
-     built before A3 ends, under #398's design, and each such worker still
-     needs that RFC's review (the unattended-work bullet below).
+     built before A3 ends, once #398 is accepted and under its design, and
+     each such worker is reviewed before it is built (the unattended-work
+     bullet below). No other worker, queue or delegated identity is built
+     before A3 ends.
    - An agent client (#259 § 2) is not a delegated identity: it is the
      signed-in person, with no worker and no service role. MGM's routes
      refuse it everything but the catalog and the view route for marked
