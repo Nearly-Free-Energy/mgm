@@ -23,7 +23,7 @@ export const FLAT_RATE_PLUGIN: BundledPlugin = {
   dependencies: [METERING_PLUGIN_NAME],
   core: false,
   defaultEnabled: false,
-  provides: ["flat-rate metering source"],
+  provides: ["Measure Energy Use"],
   routes: [],
   pages: [],
   tables: [],

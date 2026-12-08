@@ -43,6 +43,72 @@ export const OPERATIONS_PLUGIN_VERSION = "0.1.0";
 export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
 
 /**
+ * The capabilities a catalog entry may list in `provides`. Each is named as a
+ * behaviour, a verb phrase saying what the platform lets people, devices and
+ * software do ("Measure Energy Use"), never as a domain noun ("Metering"), so
+ * a capability keeps its name when its implementation changes: OpenEMS
+ * measures energy use today and another metering source may tomorrow. The
+ * names and their groups follow Nearly Free Energy's microgrid capability
+ * map. A plugin is named for what people turn on and off, and may provide
+ * several capabilities; one capability may be provided by several plugins (a
+ * capability and its provider, as Payments and Pesapal). A plugin that is an
+ * application on top of others (the tenant app, the assistant) provides none.
+ * Add a capability here, in its group, before a plugin lists it; one MGM
+ * needs that the map does not name yet goes in the last group, named the
+ * same way, and moves when the map gains it.
+ */
+export const MGM_CAPABILITIES = [
+  // Energy and reliability.
+  "Measure Energy Use",
+  "Observe Energy Flows",
+  "Monitor Equipment Health",
+  "Control Equipment",
+  "Dispatch Stored Energy",
+  "Detect Grid Outages",
+  "Forecast Demand & Generation",
+  "Optimize Energy Use",
+  // Commercial and customer.
+  "Configure Tariffs",
+  "Calculate Charges",
+  "Issue Invoices",
+  "Collect Payments",
+  "Vend Energy Credit",
+  "Manage Customer Accounts",
+  "Notify Customers & Operators",
+  // Field and device operations.
+  "Register Devices",
+  "Provision Devices",
+  "Commission Devices",
+  "Configure Devices",
+  "Monitor Device Connectivity",
+  "Update Device Software",
+  "Diagnose Device Faults",
+  // Extensible, future domain capabilities.
+  "Coordinate EV Charging",
+  "Shift Flexible Demand",
+  "Schedule Flexible Loads",
+  "Manage Energy Communities",
+  // The platform kernel.
+  "Load Plugins",
+  "Compose Services",
+  "Publish / Subscribe Events",
+  "Manage Configuration",
+  "Manage Identity & Access",
+  "Persist Data",
+  "Observe Platform Health",
+  // Not on the map yet. Manage Sites: the communities and microgrids an
+  // organization serves. An MGM community is a place that groups microgrids
+  // and shares no energy between its members, so community management does
+  // not provide Manage Energy Communities; if it comes to manage energy
+  // sharing, it provides that one too. Value Energy Savings: valuing a
+  // site's operation against what it pays the grid.
+  "Manage Sites",
+  "Value Energy Savings",
+] as const;
+
+export type MgmCapability = (typeof MGM_CAPABILITIES)[number];
+
+/**
  * The kinds of core record whose owning organization MGM can resolve. Kept
  * here, in a file with no imports, so client code can name a kind.
  * GateTarget in src/lib/runtime/gate.ts has one case per kind, and
@@ -133,7 +199,12 @@ export interface BundledPlugin {
    * lists differ.
    */
   defaultEnabled?: false;
-  provides: string[];
+  /**
+   * The capabilities this plugin provides, from MGM_CAPABILITIES: what it
+   * lets people do, not the features or records it has. Empty for an
+   * application on top of other plugins.
+   */
+  provides: MgmCapability[];
   routes: string[];
   /**
    * The signed-in pages this plugin owns. getRouteOwner reads each path as
@@ -152,12 +223,7 @@ export const ORGANIZATION_DIRECTORY_PLUGIN: BundledPlugin = {
     "Organizations, membership roles, user invitations, and organization settings.",
   dependencies: [],
   core: true,
-  provides: [
-    "organizations",
-    "organization membership",
-    "user invitations",
-    "organization settings",
-  ],
+  provides: ["Manage Identity & Access", "Manage Configuration"],
   routes: [
     "/",
     "/organizations",
@@ -197,12 +263,10 @@ export const COMMUNITY_MANAGEMENT_PLUGIN: BundledPlugin = {
     "Communities, microgrids, tenants, and hierarchy operations for one organization.",
   dependencies: [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
   core: false,
-  provides: [
-    "communities",
-    "microgrids",
-    "tenants",
-    "hierarchy navigation",
-  ],
+  // Manage Customer Accounts includes giving a tenant sign-in access to their
+  // unit, so the organization directory's Manage Identity & Access is staff
+  // access only.
+  provides: ["Manage Sites", "Manage Customer Accounts"],
   routes: [
     "/communities",
     "/microgrids",
@@ -232,7 +296,7 @@ export const METERING_PLUGIN: BundledPlugin = {
   version: METERING_PLUGIN_VERSION,
   displayName: "Metering",
   description:
-    "OpenEMS connection testing, meter discovery and registration, meter-to-tenant assignments, and consumption reads for one organization.",
+    "Connects each microgrid to its metering source (OpenEMS today): connection testing, meter discovery and registration, meter-to-tenant assignments, consumption reads and the site's day, for one organization.",
   dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME],
   core: false,
   // Plugin-enabled and connection-ready are separate states (issue #4): the
@@ -241,10 +305,10 @@ export const METERING_PLUGIN: BundledPlugin = {
   // connection test or discovery run. Disabling preserves all stored
   // configuration, assignments, and readings.
   provides: [
-    "connection testing",
-    "meter discovery and registration",
-    "meter assignments",
-    "consumption reads",
+    "Measure Energy Use",
+    "Observe Energy Flows",
+    "Monitor Device Connectivity",
+    "Register Devices",
   ],
   routes: [
     "/api/microgrids/[id]/openems-backend",
@@ -289,12 +353,14 @@ export const BILLING_PLUGIN: BundledPlugin = {
   // Billing reads metering data through the metering capability — never a
   // vendor client. Disabling preserves tariffs, periods, bills, invoices,
   // and payment history.
+  // Collect Payments is its manual payments; Payments and its provider
+  // collect online.
   provides: [
-    "tariffs",
-    "billing periods",
-    "bill generation",
-    "invoices",
-    "manual payments",
+    "Configure Tariffs",
+    "Calculate Charges",
+    "Issue Invoices",
+    "Collect Payments",
+    "Value Energy Savings",
   ],
   routes: [
     "/api/rate-schedules",
@@ -387,12 +453,7 @@ export const PAYMENTS_PLUGIN: BundledPlugin = {
   // Payments owns checkout attempts, reconciliation and audit history.
   // Disabling stops new checkouts but preserves history and reconciliation
   // of existing attempts.
-  provides: [
-    "checkout attempts",
-    "payment verification",
-    "payment receipts",
-    "reconciliation",
-  ],
+  provides: ["Collect Payments"],
   routes: [
     "/api/payments",
     "/api/billing-line-items/[id]/pay",
@@ -438,11 +499,8 @@ export const PESAPAL_PLUGIN: BundledPlugin = {
   // Pesapal supplies the provider implementation; credentials, API types and
   // status mappings stay inside this plugin. Disabling stops new Pesapal
   // checkouts but preserves history.
-  provides: [
-    "pesapal checkout",
-    "pesapal transaction lookup",
-    "pesapal notifications",
-  ],
+  // A provider of Payments' capability, so it lists the same one.
+  provides: ["Collect Payments"],
   routes: ["/api/payments/ipn"],
   pages: [],
   tables: [],
@@ -466,7 +524,9 @@ export const TENANT_APP_PLUGIN: BundledPlugin = {
   // role, and why, is in src/lib/tenant-app/infrastructure/usage-source.ts.
   // It owns no API route: its views are read through /api/gui/view. Giving
   // a tenant access is community management's (/api/tenants).
-  provides: ["tenant home", "tenant usage", "tenant connected apps"],
+  // An application on top of metering and community management, so it
+  // provides no capability of its own.
+  provides: [],
   routes: [],
   // Each page's unit comes from the query, not the path, so no page has a
   // bracketed segment.
@@ -510,7 +570,7 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   // being turned off: validatePluginToggle counts a dependent with no row
   // at its default.
   defaultEnabled: false,
-  provides: ["investigations"],
+  provides: ["Diagnose Device Faults"],
   // Its tables arrive with migration 20261126190000 (#133 A2-8) and its
   // composers, composeOperations and composeOperationsReader
   // (src/lib/operations/compose.ts), with A2-11 and A2-13. Its three write
