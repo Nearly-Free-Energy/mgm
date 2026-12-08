@@ -79,8 +79,10 @@
 --     change in its migration without rewriting rows.
 --
 --  9. Run records are kept 90 days (§ 4.8). Each settle deletes at most 100
---     of the worker's runs that started more than 90 days ago, oldest first,
---     never the run it has just recorded. A worker records at most one run
+--     of the worker's finished runs that started more than 90 days ago,
+--     oldest first, never the run it has just recorded and never an open
+--     run (a lease, item 10), whose end is still to be recorded however old
+--     it is. A worker records at most one run
 --     a settle, so a bound of 100 a call clears any backlog.
 --
 -- 10. Leases (§ 5, built in E8). An application job's run is a row of
@@ -378,6 +380,7 @@ BEGIN
   DELETE FROM public.mgm_worker_runs
    WHERE id IN (SELECT r.id FROM public.mgm_worker_runs r
                  WHERE r.worker_id = _worker_id
+                   AND r.outcome IS NOT NULL
                    AND r.started_at < now() - interval '90 days'
                    AND r.id <> v_run
                  ORDER BY r.started_at

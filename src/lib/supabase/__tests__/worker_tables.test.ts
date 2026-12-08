@@ -816,6 +816,19 @@ desc("20261208120000_worker_tables.sql", { timeout: 120_000 }, () => {
     expect(report.other_worker_old).toBe(1);
   });
 
+  it("never deletes an open run (a lease), however old its start", () => {
+    const report = ownerReport<{ kept: boolean }>(
+      `${newWorker("old-lease")}
+       INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at)
+         VALUES (v_w, now() - interval '91 days', now() - interval '91 days' + interval '5 minutes')
+         RETURNING id INTO v_run;
+       PERFORM public.fn_worker_run_settle(v_w, 'skipped');
+       v_out := jsonb_build_object('kept', EXISTS (SELECT 1 FROM public.mgm_worker_runs WHERE id = v_run AND outcome IS NULL));`,
+      "v_w uuid; v_run uuid;",
+    );
+    expect(report.kept).toBe(true);
+  });
+
   it("never deletes the run it has just recorded, however old its start", () => {
     const report = ownerReport<{ kept: boolean }>(
       `${newWorker("ancient")}

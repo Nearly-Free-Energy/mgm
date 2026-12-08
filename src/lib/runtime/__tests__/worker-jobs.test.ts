@@ -59,22 +59,28 @@ const ENTRY = new RegExp(
 );
 
 /**
- * The jobs a body of fn_worker_job_spec answers for. Throws when it holds a
- * WHEN this parser cannot read, so a new shape cannot pass as "no jobs".
+ * The jobs a body of fn_worker_job_spec answers for. The whole body must be
+ * one of two shapes, so nothing outside the parsed WHENs can change what the
+ * function answers (an ELSE that assigns, an assignment before the CASE, or
+ * one more after while_off):
+ *   - no job:   BEGIN NULL; END;
+ *   - jobs:     BEGIN CASE _job <WHEN entry>... ELSE NULL; END CASE; END;
+ * Throws otherwise, so a new shape cannot pass as "no jobs".
  */
 function parseSpec(body: string): Record<string, SpecEntry> {
-  const code = body.replace(/--[^\n]*/g, "");
-  const whens = code.match(/\bWHEN\b/g)?.length ?? 0;
+  const code = body.replace(/--[^\n]*/g, "").replace(/\s+/g, " ").trim();
+  if (/^BEGIN NULL ?; END ?;?$/i.test(code)) return {};
+  const shape = /^BEGIN CASE _job (.*) ELSE NULL ?; END CASE ?; END ?;?$/i.exec(code);
+  if (!shape) throw new Error("fn_worker_job_spec is not in the documented shape (BEGIN NULL; END; or one CASE _job … ELSE NULL; END CASE;)");
+  const block = shape[1];
   const entries: Record<string, SpecEntry> = {};
-  for (const m of code.matchAll(ENTRY)) {
+  for (const m of block.matchAll(ENTRY)) {
     if (m[1] in entries) throw new Error(`fn_worker_job_spec answers for ${m[1]} twice`);
     entries[m[1]] = { plugin: m[2], scope: m[3], kind: m[4], failureLimit: Number(m[5]), whileOff: m[6] };
   }
-  if (Object.keys(entries).length !== whens) {
-    throw new Error(`fn_worker_job_spec has ${whens} WHEN but ${Object.keys(entries).length} could be read`);
-  }
-  if (whens > 0 && !/\bCASE\s+_job\b/.test(code)) {
-    throw new Error("fn_worker_job_spec's WHENs are not in a CASE _job");
+  const rest = block.replace(ENTRY, "").trim();
+  if (rest !== "" || Object.keys(entries).length === 0) {
+    throw new Error(`fn_worker_job_spec's CASE holds something other than WHEN entries: ${rest.slice(0, 80) || "(none)"}`);
   }
   return entries;
 }
@@ -100,13 +106,36 @@ describe("the parser of fn_worker_job_spec", () => {
     });
   });
 
+  it("reads the body with no job as no job", () => {
+    expect(parseSpec(`BEGIN\n  -- WORKER_JOBS is empty\n  NULL;\nEND;`)).toEqual({});
+  });
+
+  const WHEN_A = `WHEN 'a' THEN plugin := 'p'; scope := 'org'; kind := 'database'; failure_limit := 1; while_off := 'skip';`;
+
   it("refuses a WHEN it cannot read", () => {
-    expect(() => parseSpec(`CASE _job WHEN 'a' THEN plugin := 'x'; ELSE NULL; END CASE;`)).toThrow(/1 WHEN but 0/);
+    expect(() => parseSpec(`BEGIN CASE _job WHEN 'a' THEN plugin := 'x'; ELSE NULL; END CASE; END;`)).toThrow(/other than WHEN/);
   });
 
   it("refuses a job named twice", () => {
-    const when = `WHEN 'a' THEN plugin := 'p'; scope := 'org'; kind := 'database'; failure_limit := 1; while_off := 'skip';`;
-    expect(() => parseSpec(`CASE _job ${when} ${when} ELSE NULL; END CASE;`)).toThrow(/twice/);
+    expect(() => parseSpec(`BEGIN CASE _job ${WHEN_A} ${WHEN_A} ELSE NULL; END CASE; END;`)).toThrow(/twice/);
+  });
+
+  it("refuses an ELSE that answers for every other name", () => {
+    expect(() =>
+      parseSpec(`BEGIN CASE _job ${WHEN_A} ELSE plugin := 'p'; scope := 'org'; kind := 'database'; failure_limit := 1; while_off := 'run'; END CASE; END;`),
+    ).toThrow(/documented shape/);
+  });
+
+  it("refuses an assignment before the CASE", () => {
+    expect(() => parseSpec(`BEGIN scope := 'org'; CASE _job ${WHEN_A} ELSE NULL; END CASE; END;`)).toThrow(/documented shape/);
+  });
+
+  it("refuses an assignment after while_off inside a WHEN", () => {
+    expect(() => parseSpec(`BEGIN CASE _job ${WHEN_A} scope := 'installation'; ELSE NULL; END CASE; END;`)).toThrow(/other than WHEN/);
+  });
+
+  it("refuses assignments in a body with no CASE", () => {
+    expect(() => parseSpec(`BEGIN plugin := 'p'; scope := 'org'; END;`)).toThrow(/documented shape/);
   });
 });
 
