@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { gridOutage, type GridOutageParams } from "../detectors/grid-outage";
 import { MAX_GAP_MS, MAX_SKEW_MS, STALE_MS } from "../step";
 import type { SiteNow } from "@/lib/metering/types";
-import type { AlertingReading } from "../types";
+import type { MonitoringReading } from "../types";
 import { T0, TICK, answered, kinds, play, ticks, unreadable } from "./helpers";
 
 const PARAMS: GridOutageParams = { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 };
@@ -10,7 +10,7 @@ const PARAMS: GridOutageParams = { floorV: 50, restoreV: 100, confirmations: 3, 
 /** Each entry one reading's phases in V; `null` a reading with no grid values, a number alone L1 only. */
 type Phases = number | [number, number, number] | null;
 
-function readings(phases: Phases[], from = T0): AlertingReading[] {
+function readings(phases: Phases[], from = T0): MonitoringReading[] {
   return phases.map((entry, i) => {
     const at = from + i * TICK;
     if (entry === null) return answered(at);
@@ -60,7 +60,7 @@ describe("grid-outage", () => {
   });
 
   it("counts a stale value as no data", () => {
-    const stale = (at: number): AlertingReading =>
+    const stale = (at: number): MonitoringReading =>
       answered(at, { grid: { l1: { value: 0, at: at - STALE_MS - 1 } } });
     const rows = [...readings([OUT, OUT]), stale(T0 + 2 * TICK)];
     expect(kinds(play(gridOutage, PARAMS, rows))).toEqual([]);
@@ -70,7 +70,7 @@ describe("grid-outage", () => {
   it("judges a value against the source's read time, not the check's", () => {
     // The check's time is taken before the read finishes, and every value
     // is stamped after it but at or before the read's end.
-    const late = (at: number): AlertingReading => ({
+    const late = (at: number): MonitoringReading => ({
       at,
       site: { readAt: at + 500, gateways: [], grid: { l1: { value: 0, at: at + 300 } }, battery: {} },
     });
@@ -78,7 +78,7 @@ describe("grid-outage", () => {
   });
 
   it("allows a value a little after the source's read time, and no more", () => {
-    const ahead = (by: number) => (at: number): AlertingReading =>
+    const ahead = (by: number) => (at: number): MonitoringReading =>
       answered(at, { grid: { l1: { value: 0, at: at + by } } });
     expect(kinds(play(gridOutage, PARAMS, ticks(3, ahead(MAX_SKEW_MS))))).toEqual(["opened@2"]);
     expect(kinds(play(gridOutage, PARAMS, ticks(3, ahead(MAX_SKEW_MS + 1))))).toEqual([]);

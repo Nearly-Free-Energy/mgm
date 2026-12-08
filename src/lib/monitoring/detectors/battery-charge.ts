@@ -10,7 +10,7 @@
  */
 import { COMMON_FIELDS, readFields } from "../params";
 import { isFresh, step, type Observation } from "../step";
-import type { AlertingReading, Detector, Facts, ParamsCheck, ParamsProblem } from "../types";
+import type { MonitoringReading, Detector, Facts, ParamsCheck, ParamsProblem } from "../types";
 
 export type BatteryChargeParams = {
   /** Warn levels, %, highest first, each above the reserve. */
@@ -36,7 +36,7 @@ const LISTS = { levelsPct: { min: 1, max: 99, integer: true, minLength: 0, maxLe
 /** Every level, highest first; the last is the reserve. */
 const levels = (params: BatteryChargeParams) => [...params.levelsPct, params.reservePct];
 
-function charge(reading: AlertingReading): number | null {
+function charge(reading: MonitoringReading): number | null {
   const soc = reading.site?.battery.socPct;
   if (!soc || !Number.isFinite(soc.value) || !isFresh(soc.at, reading)) return null;
   if (soc.value < 0 || soc.value > 100) return null;

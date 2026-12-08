@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { batteryCharge, type BatteryChargeParams } from "../detectors/battery-charge";
 import { MAX_GAP_MS } from "../step";
-import type { AlertingReading } from "../types";
+import type { MonitoringReading } from "../types";
 import { T0, TICK, answered, kinds, play } from "./helpers";
 
 const PARAMS: BatteryChargeParams = {
@@ -14,7 +14,7 @@ const PARAMS: BatteryChargeParams = {
 };
 
 /** Each entry one reading's state of charge, %; `null` a battery that reports none. */
-function readings(socs: (number | null)[], from = T0): AlertingReading[] {
+function readings(socs: (number | null)[], from = T0): MonitoringReading[] {
   return socs.map((soc, i) => {
     const at = from + i * TICK;
     return answered(at, { battery: soc === null ? {} : { socPct: { value: soc, at } } });

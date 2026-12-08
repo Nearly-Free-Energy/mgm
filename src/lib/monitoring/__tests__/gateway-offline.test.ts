@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { gatewayOffline, type GatewayOfflineParams } from "../detectors/gateway-offline";
 import { MAX_GAP_MS, STALE_MS } from "../step";
-import type { AlertingReading, Subject } from "../types";
+import type { MonitoringReading, Subject } from "../types";
 import { T0, TICK, answered, kinds, play, unreadable } from "./helpers";
 
 const PARAMS: GatewayOfflineParams = { confirmations: 3, quietMinutes: 30 };
 const GW: Subject = { kind: "gateway", edgeId: "edge-a" };
 
 /** `+` online, `-` offline, `x` backend unreadable, `?` gateway left out of the answer, `s` stale state. */
-function readings(pattern: string, from = T0): AlertingReading[] {
+function readings(pattern: string, from = T0): MonitoringReading[] {
   return [...pattern].map((c, i) => {
     const at = from + i * TICK;
     if (c === "x") return unreadable(at);

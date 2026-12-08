@@ -27,7 +27,7 @@ const specifiers = (text: string, typeOnly: boolean) =>
 /** A side-effect import, a dynamic import or a require: none is allowed at all. */
 const OTHER_LOADS = /^\s*import\s+["']|\bimport\s*\(|\brequire\s*\(/m;
 
-describe("alerting purity", () => {
+describe("monitoring purity", () => {
   const files = sources(ROOT);
 
   it("finds the capability's modules", () => {

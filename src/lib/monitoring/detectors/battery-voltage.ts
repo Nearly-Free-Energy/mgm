@@ -14,7 +14,7 @@
  */
 import { COMMON_FIELDS, readFields } from "../params";
 import { isFresh, step, type Observation } from "../step";
-import type { AlertingReading, Detector, Facts, ParamsCheck, ParamsProblem } from "../types";
+import type { MonitoringReading, Detector, Facts, ParamsCheck, ParamsProblem } from "../types";
 
 export type BatteryVoltageParams = {
   warnV: number;
@@ -35,7 +35,7 @@ const FIELDS = {
   cutoffV: { min: 1, max: 1000 },
 };
 
-function frame(reading: AlertingReading) {
+function frame(reading: MonitoringReading) {
   const battery = reading.site?.battery;
   const voltage = battery?.voltageV;
   const power = battery?.powerW;

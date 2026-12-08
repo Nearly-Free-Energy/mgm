@@ -2,7 +2,7 @@
  * Synthetic readings for the detector tests: no real site's values.
  */
 import type { SiteNow } from "@/lib/metering/types";
-import type { AlertingReading, Detector, DetectorState, Subject, Transition } from "../types";
+import type { MonitoringReading, Detector, DetectorState, Subject, Transition } from "../types";
 
 /** A fixed start, and the two-minute schedule RFC #454 § 5 proposes. */
 export const T0 = Date.UTC(2026, 0, 5, 9, 0);
@@ -11,7 +11,7 @@ export const TICK = 2 * 60_000;
 export const SITE: Subject = { kind: "site" };
 
 /** A reading the source answered, with the parts given; every value stamped at the reading's time. */
-export function answered(at: number, parts: Partial<Omit<SiteNow, "readAt">> = {}): AlertingReading {
+export function answered(at: number, parts: Partial<Omit<SiteNow, "readAt">> = {}): MonitoringReading {
   return {
     at,
     site: { readAt: at, gateways: [], grid: {}, battery: {}, ...parts },
@@ -19,10 +19,10 @@ export function answered(at: number, parts: Partial<Omit<SiteNow, "readAt">> = {
 }
 
 /** A reading whose source could not be read. */
-export const unreadable = (at: number): AlertingReading => ({ at, site: null });
+export const unreadable = (at: number): MonitoringReading => ({ at, site: null });
 
 /** The readings `build(i)` gives for i = 0.., one TICK apart from T0. */
-export const ticks = (count: number, build: (at: number, i: number) => AlertingReading, from = T0) =>
+export const ticks = (count: number, build: (at: number, i: number) => MonitoringReading, from = T0) =>
   Array.from({ length: count }, (_, i) => build(from + i * TICK, i));
 
 export type Played = {
@@ -35,7 +35,7 @@ export type Played = {
 export function play<P>(
   detector: Detector<P>,
   params: P,
-  readings: AlertingReading[],
+  readings: MonitoringReading[],
   subject: Subject = SITE,
   state: DetectorState | null = null
 ): Played {

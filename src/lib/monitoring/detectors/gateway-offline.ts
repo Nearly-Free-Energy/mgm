@@ -11,11 +11,11 @@
  */
 import { COMMON_FIELDS, readFields } from "../params";
 import { isFresh, step, type Observation } from "../step";
-import type { AlertingReading, Detector, ParamsCheck, Subject } from "../types";
+import type { MonitoringReading, Detector, ParamsCheck, Subject } from "../types";
 
 export type GatewayOfflineParams = { confirmations: number; quietMinutes: number };
 
-function observe(reading: AlertingReading, subject: Subject): Observation {
+function observe(reading: MonitoringReading, subject: Subject): Observation {
   if (subject.kind === "site") {
     return reading.site === null ? { depth: 1, recovered: false } : { depth: 0, recovered: true };
   }

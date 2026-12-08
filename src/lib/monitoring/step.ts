@@ -15,12 +15,12 @@
  *   never opened again, and after it resolves the condition may open again
  *   only once the quiet period has passed.
  */
-import type { AlertingReading, DetectorResult, DetectorState, Facts, Severity, TransitionKind } from "./types";
+import type { MonitoringReading, DetectorResult, DetectorState, Facts, Severity, TransitionKind } from "./types";
 
 /**
  * Readings further apart than this never combine into one run. Ten minutes
  * is five missed checks on the two-minute schedule RFC #454 § 5 proposes,
- * and the age at which `alerting.checking` calls a microgrid unchecked
+ * and the age at which `monitoring.checking` calls a microgrid unchecked
  * (§ 6). If the schedule becomes slower than about five minutes, raise it.
  */
 export const MAX_GAP_MS = 10 * 60_000;
@@ -47,7 +47,7 @@ export const MAX_SKEW_MS = 60_000;
  * stamped the values, and never against `reading.at`, the check's time,
  * which a caller may take before the read finishes.
  */
-export function isFresh(at: number, reading: AlertingReading): boolean {
+export function isFresh(at: number, reading: MonitoringReading): boolean {
   const readAt = reading.site?.readAt ?? reading.at;
   return at - readAt <= MAX_SKEW_MS && readAt - at <= STALE_MS;
 }

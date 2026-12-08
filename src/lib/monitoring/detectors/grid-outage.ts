@@ -10,7 +10,7 @@
  */
 import { COMMON_FIELDS, readFields } from "../params";
 import { isFresh, step, type Observation } from "../step";
-import type { AlertingReading, Detector, Facts, ParamsCheck } from "../types";
+import type { MonitoringReading, Detector, Facts, ParamsCheck } from "../types";
 
 export type GridOutageParams = {
   floorV: number;
@@ -30,7 +30,7 @@ const FIELDS = {
 };
 
 /** The readable phases' voltages, or null when none is readable. */
-function phases(reading: AlertingReading): number[] | null {
+function phases(reading: MonitoringReading): number[] | null {
   const grid = reading.site?.grid;
   if (!grid) return null;
   const readable = [grid.l1, grid.l2, grid.l3]

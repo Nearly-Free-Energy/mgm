@@ -18,7 +18,7 @@ export type Severity = "warn" | "critical";
  * judged against `site.readAt`, the source's own read time, so `at` may be
  * taken before the read finishes (`isFresh` in step.ts).
  */
-export type AlertingReading = { at: number; site: SiteNow | null };
+export type MonitoringReading = { at: number; site: SiteNow | null };
 
 /**
  * What a condition is about: the site (a grid outage, an unreadable
@@ -74,7 +74,7 @@ export type ParamsProblem = {
 export type ParamsCheck<P> = { ok: true; params: P } | { ok: false; problems: ParamsProblem[] };
 
 export type DetectorInput<P> = {
-  reading: AlertingReading;
+  reading: MonitoringReading;
   subject: Subject;
   /** The stored state, or null when none is stored yet (or it was reset). */
   state: DetectorState | null;

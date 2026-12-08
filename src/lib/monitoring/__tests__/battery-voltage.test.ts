@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { batteryVoltage, type BatteryVoltageParams } from "../detectors/battery-voltage";
 import { MAX_GAP_MS } from "../step";
-import type { AlertingReading } from "../types";
+import type { MonitoringReading } from "../types";
 import { T0, TICK, answered, kinds, play } from "./helpers";
 
 const PARAMS: BatteryVoltageParams = { warnV: 46, criticalV: 44, cutoffV: 42, confirmations: 3, quietMinutes: 30 };
@@ -12,7 +12,7 @@ const PARAMS: BatteryVoltageParams = { warnV: 46, criticalV: 44, cutoffV: 42, co
  * a voltage with no power, `45n` a power that is not a number, `NaNd` a
  * voltage that is not a number.
  */
-function readings(frames: string[], from = T0): AlertingReading[] {
+function readings(frames: string[], from = T0): MonitoringReading[] {
   return frames.map((frame, i) => {
     const at = from + i * TICK;
     if (frame === "-") return answered(at);
