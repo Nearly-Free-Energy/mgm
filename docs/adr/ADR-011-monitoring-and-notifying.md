@@ -7,15 +7,16 @@ site's conditions and notifies its operators"). Decisions 1, 2, 3 and 8
 were tushabe's, on 8 December 2026. Decisions 4, 5, 6, 7 (its remaining
 parts), 9, 10 and 11 were accepted as recommended by dismasfriday the same
 day, reviewing as code owner in arindahills's place
-([acceptance](https://github.com/Nearly-Free-Energy/mgm/issues/454#issuecomment-7528091974)),
-who also answered open question 2 (no).
+([acceptance](https://github.com/Nearly-Free-Energy/mgm/issues/454#issuecomment-7528091974)).
+dismasfriday also answered open question 2 (no).
 
 It builds on RFC #398 (ADR-010): Monitoring's and Notifying's jobs are the
 first application jobs that ADR-010 describes, and this ADR answers #398's
 open question 1 for those two jobs only.
 
-**Nothing in this ADR is built yet**, except phase 1's pure code in pull
-request #456 (`readSiteNow` and the first four detectors). It records a
+**Nothing in this ADR is built yet.** Phase 1's pure code (`readSiteNow`
+and the first four detectors, MON 2 and MON 3) is in pull request #456,
+which has not merged. It records a
 decided design. Each part names the work item that builds it, and until
 that item merges the code does not do what this ADR says:
 

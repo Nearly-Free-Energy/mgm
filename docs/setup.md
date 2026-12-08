@@ -350,8 +350,8 @@ minutes" kind, set to alert after a few missed intervals, and check that
 each alerts while its job is paused. Both are optional, because MGM cannot
 require an outside service. Treat each URL as a secret if the check's
 service puts its token in the URL. The scheduler's own header secret, which
-both jobs' routes check, is documented with the worker routes (RFC #398 E8,
-#464).
+both jobs' routes will check, is not documented yet: RFC #398's E8 (#464)
+adds it to this page with the worker routes.
 
 ### Supabase Auth settings
 
