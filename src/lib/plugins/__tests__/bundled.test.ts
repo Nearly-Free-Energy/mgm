@@ -7,6 +7,7 @@ import {
   METERING_PLUGIN,
   METERING_PLUGIN_NAME,
   MGM_BUNDLED_PLUGINS,
+  MGM_CAPABILITIES,
   OPERATIONS_PLUGIN,
   OPERATIONS_PLUGIN_NAME,
   ASSISTANT_PLUGIN,
@@ -25,6 +26,47 @@ import {
 } from "../bundled";
 
 describe("MGM bundled plugins", () => {
+  it("lists the capabilities each plugin provides, named as behaviours", () => {
+    // Each plugin's provides, pinned: a change here is a change to which
+    // capabilities MGM says it implements, so it is made on purpose.
+    expect(Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, plugin.provides]))).toEqual({
+      [ORGANIZATION_DIRECTORY_PLUGIN_NAME]: ["Manage Identity & Access", "Manage Configuration"],
+      [COMMUNITY_MANAGEMENT_PLUGIN_NAME]: ["Manage Sites", "Manage Customer Accounts"],
+      [METERING_PLUGIN_NAME]: [
+        "Measure Energy Use",
+        "Observe Energy Flows",
+        "Monitor Device Connectivity",
+        "Register Devices",
+      ],
+      [BILLING_PLUGIN_NAME]: [
+        "Configure Tariffs",
+        "Calculate Charges",
+        "Issue Invoices",
+        "Collect Payments",
+        "Value Energy Savings",
+      ],
+      [PAYMENTS_PLUGIN_NAME]: ["Collect Payments"],
+      [PESAPAL_PLUGIN_NAME]: ["Collect Payments"],
+      [TENANT_APP_PLUGIN_NAME]: [],
+      [OPERATIONS_PLUGIN_NAME]: ["Diagnose Device Faults"],
+      [ASSISTANT_PLUGIN_NAME]: [],
+    });
+  });
+
+  it("names each capability once, in title case, and each plugin lists one at most once", () => {
+    expect(new Set(MGM_CAPABILITIES).size).toBe(MGM_CAPABILITIES.length);
+    for (const capability of MGM_CAPABILITIES) {
+      // Two or more words, each starting with a capital, or a joining "&" or
+      // "/". That each is a behaviour and not a noun is for review.
+      expect(capability).toMatch(/^[A-Z][a-z]+( ([A-Z][A-Za-z]*|&|\/))+$/);
+    }
+    // The type keeps provides inside MGM_CAPABILITIES; it does not stop a
+    // plugin listing one twice.
+    for (const plugin of MGM_BUNDLED_PLUGINS) {
+      expect(new Set(plugin.provides).size, plugin.name).toBe(plugin.provides.length);
+    }
+  });
+
   it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's and the assistant's", () => {
     const statuses = resolvePluginStatuses();
     expect(
@@ -251,7 +293,7 @@ describe("MGM bundled plugins", () => {
       // that stored investigations outlive turning it off (evidence § 10).
       description: expect.stringContaining("stored investigations stay readable while it is off"),
       dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME],
-      provides: ["investigations"],
+      provides: ["Diagnose Device Faults"],
       routes: ["/api/microgrids/[id]/investigations"],
       pages: [
         { path: "/microgrids/[id]/investigations", params: { id: "microgrid" }, servedBy: "view" },
