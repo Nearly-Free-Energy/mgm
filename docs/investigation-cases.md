@@ -211,7 +211,9 @@ The manual baseline is the first of A3's three arms: an operator answering each 
 
 **Limits to record, not fix.** The Operations day view shows how many tenant meters were left out of the evening total, not which ones or why, and shows a refused read as a problem message. The manual arm therefore cannot name the meter in C09, C15, C17 or C23, and answers the refusal cases (C12–C14, C19, C20, C24) from that message. Those are results of the baseline, not defects in it.
 
-**Where it goes.** A comment on #133, or on A3's tracking issue once A3 is activated, with the commit and seed it ran on. Synthetic data only.
+**The answer form.** `npm run evaluation -- form` prints it: one row per case, with the minutes, the outcome, the role, the findings, the hypotheses and, filled by the scorer, the count of unsupported claims, each in the result's vocabulary. It has no column for notes: the claims and the figures they rest on stay with the scorer, since the records the form becomes are published. `docs/agent-evaluation.md` §10 says how it is imported.
+
+**Where it goes.** A comment on #133, or on A3's tracking issue once A3 is activated, with the commit and seed it ran on, as part of the evidence packet (`docs/agent-evaluation.md` §9). Synthetic data only.
 
 ## 6. A3's proposed acceptance, ratified
 
