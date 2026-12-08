@@ -48,7 +48,7 @@ Access is enforced by the database. Every table has row level security, and ever
 
 ## Plugins
 
-MGM is built from plugins: named units that each own their routes, tables and pages, and that an organization turns on and off. Each plugin provides one or more capabilities, named as behaviours such as Measure Energy Use, so a capability keeps its name when the plugin or provider behind it changes. A provider such as Pesapal provides the same capability as the plugin it serves, and an application on top of other plugins, such as the tenant app, provides none of its own. The [catalogue](/plugins/) lists the nine bundled plugins and what each provides.
+MGM is built from plugins: named units that each own their routes, tables and pages, and that an organization turns on and off. Most plugins provide one or more capabilities, named as behaviours such as Measure Energy Use, so a capability keeps its name when the plugin or provider behind it changes. A provider such as Pesapal provides the same capability as the plugin it serves, and an application on top of other plugins, such as the tenant app, provides none of its own. The [catalogue](/plugins/) lists the nine bundled plugins and what each provides.
 
 Each organization has its own switch for each plugin that can be turned off, in Settings → Plugins.
 

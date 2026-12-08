@@ -49,8 +49,10 @@ export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
  * a capability keeps its name when its implementation changes: OpenEMS
  * measures energy use today and another metering source may tomorrow. The
  * names and their groups follow Nearly Free Energy's microgrid capability
- * map. A plugin is named for what people turn on and off, and may provide
- * several capabilities; one capability may be provided by several plugins (a
+ * map, which is not published, so this list is the source of truth in the
+ * repository: a name is added or changed here, and the map follows. A plugin
+ * is named for what people turn on and off, and may provide several
+ * capabilities; one capability may be provided by several plugins (a
  * capability and its provider, as Payments and Pesapal). A plugin that is an
  * application on top of others (the tenant app, the assistant) provides none.
  * Add a capability here, in its group, before a plugin lists it; one MGM
@@ -570,6 +572,10 @@ export const OPERATIONS_PLUGIN: BundledPlugin = {
   // being turned off: validatePluginToggle counts a dependent with no row
   // at its default.
   defaultEnabled: false,
+  // The nearest name on the map for investigations, though most of
+  // docs/investigation-cases.md asks why a site went dark (grid cuts, the
+  // battery floor, gateway gaps) rather than which device is faulty. If the
+  // map gains a name for explaining a site's day, use that instead.
   provides: ["Diagnose Device Faults"],
   // Its tables arrive with migration 20261126190000 (#133 A2-8) and its
   // composers, composeOperations and composeOperationsReader
