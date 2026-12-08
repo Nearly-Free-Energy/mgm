@@ -128,9 +128,15 @@ says so.
      #259 § 2, so no agent client reads anything.
    - Unattended work needs its own reviewed design for worker identity,
      queueing and settlement before it is built. That review starts from
-     two fixed points: a new role value with its own row-level-security
-     helper, which leaves existing policies untouched, and the scheduled,
-     leased worker pattern payment reconciliation already uses.
+     two fixed points: a new database role (not a `user_role` value) with
+     its own row-level-security helper, which leaves existing policies
+     untouched, and the scheduled, leased worker pattern payment
+     reconciliation already uses (its scheduling, claiming and failure
+     limit, and its lease where work crosses to the application; the
+     identity a worker runs as is set by the unattended-work RFC, #398).
+     Amended by #398 decisions 1 and 2 (8 December 2026), which ADR-010
+     records: this bullet said "a new role value", and did not say which
+     parts of the payments pattern a worker keeps. #398 is that design.
 2. **Capabilities own the work, and each record arrives with its first
    consumer.**
    - Investigations, planning, operations and control are capability-owned
@@ -171,6 +177,19 @@ says so.
      caller pays for a backlog, and the function pins `search_path =
      public, pg_temp`. If Q6 settles on another mechanism, this exception
      changes with it.
+     Amended by #398 decisions 6 and 8 (8 December 2026), which ADR-010
+     records; not yet built (#461). Q6 is reopened: tenant meter readings
+     in stored evidence get a hard maximum, 181 days from an operation's
+     creation to start with. The pass moves into one internal function,
+     `fn_operation_retention_pass()`, `SECURITY DEFINER` and executable by
+     no role, with two callers. Create keeps calling it, unchanged in
+     effect, so the 90-day minimum path stays. The retention duty, a
+     worker run by pg_cron every five minutes as the role `mgm_worker`,
+     calls it through `fn_worker_operation_retention()`, granted to
+     `mgm_worker` alone, which runs while the operations plugin is off. So
+     the exception is now this one pass, reached by those two callers, and
+     the second caller acts for no person and records its runs in
+     `mgm_worker_runs`, not as an actor on the operation.
    - Proposed here, as #255 § 10 asks, for the reviewer: the tables' policy
      shape is **read-only to the API roles**, with each grant naming its
      role:
