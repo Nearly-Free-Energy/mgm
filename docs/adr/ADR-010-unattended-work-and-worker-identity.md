@@ -13,16 +13,16 @@ decision 9 below); the others stay open, with owners.
 This ADR **amends ADR-007 decisions 1 and 3**. Decision 10 below gives the
 exact edits.
 
-**Nothing in this ADR is built yet.** It records a decided design. Where a
+**Most of this ADR is not built yet.** It records a decided design. Where a
 decision names a table, role, function or route, the work item that builds
 it is named beside it. Until that item merges, the code does not do what
-this ADR says. E2 was a spike and built nothing; E3 to E8 build the
-design. The work items are #398's E2 to E8:
+this ADR says. E2 was a spike and built nothing; E3 is built (#479, migration
+`20261208120000`); E4 to E8 build the rest. The work items are #398's E2 to E8:
 
 | Item | What it builds |
 |---|---|
 | E2 (#458) | Phase 0: a spike on a local stack, done on 8 December 2026 ([results](https://github.com/Nearly-Free-Energy/mgm/issues/398#issuecomment-7533617147)). It changed nothing in the repository; its findings are folded into decisions 2, 3, 5 and 6 below. |
-| E3 (#459) | Phase 1a: the worker tables, `WORKER_JOBS` and its SQL mirror, and `fn_worker_run_settle`. |
+| E3 (#459) | Phase 1a: the worker tables, `WORKER_JOBS` and its SQL mirror, and `fn_worker_run_settle`. Built by #479. |
 | E4 (#460) | Phase 1b: the role `mgm_worker`, its helper, the guard test, the dispatcher and the restore grant. |
 | E5 (#461) | Phase 2: the retention duty, the shared retention pass and the re-issued `fn_operation_create`. |
 | E6 (#462) | Phase 3: the workers view, with its flags, pause and resume. |
@@ -179,6 +179,12 @@ appears where people are counted.
      since no person or key may call them. The dispatcher
      (`fn_worker_dispatch`), `fn_worker_run_settle` and the internal
      retention pass are granted to no role and run only as their owner.
+   - **An application job's functions** are granted as open question 1
+     decides for that job. That includes E8's lease and lease-settle
+     functions (#464), which the job's route calls: to `service_role`
+     under option (a), otherwise as E8 decides. `fn_worker_run_settle`
+     stays granted to no role either way; the lease-settle function calls
+     it as its owner.
 
 4. **Scope.** (RFC #398 decision 4.)
    - Database jobs are built (E4, E5).
@@ -314,8 +320,13 @@ appears where people are counted.
      does `mgm-payments-reconcile`. `roles.sql` leaves out grants to the
      roles Supabase manages, so
      `supabase/scripts/restore-managed-schema-objects.sql` re-makes `GRANT
-     mgm_worker TO postgres WITH SET TRUE, INHERIT FALSE`. Each duty's
-     runbook and release steps come with the duty.
+     mgm_worker TO postgres WITH SET TRUE, INHERIT FALSE`. That grant
+     works only while `postgres` holds `ADMIN` on the role, as it does when
+     `postgres` created it (phase 0). If a superuser applies `roles.sql`,
+     the role is re-created without that, the grant fails, and with it the
+     whole single-transaction restore; E4 (#460) makes the script stop
+     with a clear error in that case. Each duty's runbook and release
+     steps come with the duty.
 
 7. **Rules for an application job.** (RFC #398 § 5; E8, #464.)
    - pg_cron posts with `net.http_post` to `/api/workers/<job>` with the
@@ -473,7 +484,9 @@ Worse, or to watch:
   24-hour bound resumes them.
 - An application job on the service role (open question 1, option (a))
   gives up the narrow grant surface of `mgm_worker`. Its worker functions'
-  lease check is what keeps it narrow.
+  lease check makes every write belong to a recorded run, but it does not
+  narrow the key: anyone holding the service-role key can open a lease and
+  then write, so the key itself stays the boundary.
 
 ## Alternatives considered
 

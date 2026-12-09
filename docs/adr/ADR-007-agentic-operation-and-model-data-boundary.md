@@ -187,7 +187,7 @@ says so.
      worker run by pg_cron every five minutes as the role `mgm_worker`,
      calls it through `fn_worker_operation_retention()`, granted to
      `mgm_worker` alone, which runs while the operations plugin is off. So
-     the exception is now this one pass, reached by those two callers, and
+     once #461 is built, the exception is this one pass, reached by those two callers, and
      the second caller acts for no person and records its runs in
      `mgm_worker_runs`, not as an actor on the operation.
    - Proposed here, as #255 § 10 asks, for the reviewer: the tables' policy
