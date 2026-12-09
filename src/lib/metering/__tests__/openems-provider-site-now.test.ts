@@ -10,7 +10,7 @@ const { getMicrogridEmsConfig } = vi.hoisted(() => ({
 vi.mock("@/lib/openems/config", () => ({ getMicrogridEmsConfig }));
 
 import { MeteringError } from "../errors";
-import { BATTERY_IDLE_W, OpenEmsMeteringProvider } from "../openems-provider";
+import { BATTERY_IDLE_W, OpenEmsMeteringProvider, SITE_NOW_TIMEOUT_MS } from "../openems-provider";
 import type { SiteNowRequest, SiteNowSources } from "../types";
 
 const PILOT_ENV = [
@@ -279,6 +279,57 @@ describe("OpenEmsMeteringProvider.readSiteNow", () => {
     expect(now).toMatchObject({ gateways: [], grid: {}, battery: {} });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(getMicrogridEmsConfig).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The read's one deadline, SITE_NOW_TIMEOUT_MS, ended by hand: the deadline
+   * signal readSiteNow makes is swapped for one this test aborts once a
+   * request is hanging, so no test waits ten seconds (#456's review note 7).
+   * `hang` names the method whose request never answers until then.
+   */
+  function hangingBackend(hang: "getEdgesStatus" | "getEdgesChannelsValues") {
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const made = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms: number) => (ms === SITE_NOW_TIMEOUT_MS ? deadline.signal : timeout(ms)));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const { method, params } = sent(init);
+      if (method === hang) {
+        const signal = init?.signal;
+        return new Promise<Response>((_resolve, reject) => {
+          if (!signal) return;
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          setTimeout(() => deadline.abort(new DOMException("The deadline passed", "TimeoutError")), 0);
+        });
+      }
+      if (method === "getEdgesStatus") return result({ "edge-a": { online: true }, "edge-b": { online: true } });
+      const [edgeId] = params.ids as string[];
+      return result({ [edgeId]: Object.fromEntries((params.channels as string[]).map((c) => [c, FULL_VALUES[c as keyof typeof FULL_VALUES] ?? null])) });
+    });
+    return made;
+  }
+
+  it("ends a hanging status request at the read's deadline, and fails the read as not answering in time", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const made = hangingBackend("getEdgesStatus");
+    await expect(provider().readSiteNow(request())).rejects.toMatchObject({
+      code: "METERING_UNAVAILABLE",
+      message: "OpenEMS did not answer in time. Try again shortly.",
+    });
+    expect(made).toHaveBeenCalledWith(SITE_NOW_TIMEOUT_MS);
+  });
+
+  it("ends hanging values requests at the read's deadline, and keeps the gateways' states without their values", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    hangingBackend("getEdgesChannelsValues");
+    const now = await provider().readSiteNow(request());
+    expect(now.gateways.map((g) => [g.edgeId, g.state])).toEqual([
+      ["mgm-edge-a", "online"],
+      ["mgm-edge-b", "online"],
+    ]);
+    expect(now.grid).toEqual({});
+    expect(now.battery).toEqual({});
   });
 
   it("stops when the caller's signal aborts", async () => {
