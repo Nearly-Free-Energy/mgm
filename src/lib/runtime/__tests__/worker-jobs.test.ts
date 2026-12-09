@@ -29,7 +29,11 @@ interface SpecEntry {
   whileOff: string;
 }
 
-/** The body of the newest migration's `CREATE OR REPLACE FUNCTION public.fn_worker_job_spec`. */
+/**
+ * The body of the newest migration's `CREATE [OR REPLACE] FUNCTION public.fn_worker_job_spec`.
+ * A migration that drops the function and creates it again without OR
+ * REPLACE counts too, or the test would compare WORKER_JOBS with an older body.
+ */
 function newestSpecBody(): { file: string; body: string } {
   const files = readdirSync(MIGRATIONS_DIR)
     .filter((file) => file.endsWith(".sql"))
@@ -37,7 +41,7 @@ function newestSpecBody(): { file: string; body: string } {
     .reverse();
   for (const file of files) {
     const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
-    const start = /CREATE OR REPLACE FUNCTION\s+(?:public\.)?fn_worker_job_spec\s*\(/.exec(sql);
+    const start = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?fn_worker_job_spec\s*\(/i.exec(sql);
     if (!start) continue;
     const body = /AS\s+\$\$([\s\S]*?)\$\$/.exec(sql.slice(start.index));
     if (!body) throw new Error(`${file}: could not find the body of fn_worker_job_spec`);

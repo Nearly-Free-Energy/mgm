@@ -26,6 +26,11 @@
 --     function leaves that job's rows in place, and any later UPDATE of such
 --     a row (fn_worker_run_settle's included) then fails the CHECK. A
 --     migration that removes a job therefore removes its worker rows first.
+--     Deleting a person is such an UPDATE: every user reference here is
+--     ON DELETE SET NULL (item 13), so deleting a person rewrites the rows
+--     that name them, and once a job is gone while its rows remain, deleting
+--     any person those rows name fails the CHECK. The cascade runs as the
+--     tables' owner, so it works today, while every row's job exists.
 --     A CHECK runs with the writer's privileges, and no API role may execute
 --     fn_worker_job_spec; every writer of mgm_workers is the owner (the
 --     migrations and the definer functions), so that holds. If an API role
@@ -76,7 +81,11 @@
 --     leaves it for a skipped one. There is no flag column: the workers view
 --     (E6) computes the flag when it is read, from failures_in_a_row and
 --     the job's failure_limit in fn_worker_job_spec, so a job's limit can
---     change in its migration without rewriting rows.
+--     change in its migration without rewriting rows. No API role may
+--     execute fn_worker_job_spec (item 6), so a SECURITY INVOKER view read
+--     by authenticated would be refused: E6 reads the limit through a
+--     definer function, or another path that does not grant authenticated
+--     EXECUTE on fn_worker_job_spec.
 --
 --  9. Run records are kept 90 days (§ 4.8). Each settle deletes at most 100
 --     of the worker's finished runs that started more than 90 days ago,
@@ -93,6 +102,10 @@
 --     one live lease" a fact of the table; E8's lease function settles an
 --     expired open run before it opens another. The run's id is the lease's
 --     handle: settle closes an open run only for the worker that owns it.
+--     Lock order: settle locks the worker row (FOR UPDATE) and then the run.
+--     Anything that locks a worker's runs takes the worker row first, or it
+--     can deadlock with a concurrent settle; so E8's lease function locks
+--     the worker before it locks or settles an expired run.
 --
 -- 11. cron_settled_runid on mgm_workers is the watermark E4's dispatcher
 --     keeps for settling the pg_cron runs that timed out (#398 phase 0,
