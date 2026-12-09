@@ -127,8 +127,11 @@ const ACTION_IDS = [
   "payments.save-merchant-account",
   "payments.set-community-account",
 ];
-/** The actions no organization holds (installation: "only"), listed only in the installation's catalog. */
-const INSTALLATION_ONLY_IDS = ["org.create-organization"];
+/**
+ * The actions no organization holds (installation: "only"), listed only in the installation's catalog:
+ * creating an organization (#324), and pausing and resuming a duty (#462).
+ */
+const INSTALLATION_ONLY_IDS = ["org.create-organization", "org.pause-worker", "org.resume-worker"];
 /** The actions on people, which the installation also holds (installation: "also"). */
 const PERSON_ACTION_IDS = ["org.change-role", "org.end-user-app", "org.remove-user", "org.resend-invite", "org.update-profile"];
 /** Payments actions whose routes take them while Payments is off (whilePluginOff: "enabled"). */

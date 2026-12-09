@@ -272,6 +272,35 @@ export const STATUS_MAPS = {
     floor: { label: "At the floor", tone: "warning" },
     dark:  { label: "Houses dark",  tone: "danger"  },
   },
+  // A worker's pause on the workers view (org.workers, #462; RFC #398
+  // § 4.8): a pause counts only while its end is ahead (`paused_until >
+  // now()`); one whose end has passed shows as "Pause ended" until the
+  // worker's next run, or a pause or resume, clears it (fn_worker_run_settle,
+  // fn_worker_pause, fn_worker_resume; if another path comes to clear it,
+  // revisit). A paused worker asks a person to resume it, so it carries a
+  // dot. An organization job's worker may also end.
+  workerState: {
+    running:      { label: "Running",     tone: "success"            },
+    paused:       { label: "Paused",      tone: "warning", dot: true },
+    pause_lapsed: { label: "Pause ended", tone: "neutral"            },
+    ended:        { label: "Ended",       tone: "neutral"            },
+  },
+  // How a worker's newest recorded run ended (`mgm_worker_runs.outcome`).
+  workerRun: {
+    succeeded: { label: "Succeeded", tone: "success"            },
+    failed:    { label: "Failed",    tone: "danger",  dot: true },
+    skipped:   { label: "Skipped",   tone: "neutral"            },
+  },
+  // The most urgent of the workers view's flags on a worker (RFC #398
+  // § 4.8, § 4.11): failed runs in a row at its job's limit, no recorded
+  // run within three times its schedule's interval, or its oldest eligible
+  // row more than a day old. Each asks a person to look.
+  workerCheck: {
+    ok:      { label: "OK",          tone: "success"            },
+    failing: { label: "Failing",     tone: "danger",  dot: true },
+    stopped: { label: "Not running", tone: "danger",  dot: true },
+    behind:  { label: "Behind",      tone: "warning", dot: true },
+  },
 } as const satisfies Record<string, Record<string, StatusEntry>>;
 
 export type StatusKind = keyof typeof STATUS_MAPS;

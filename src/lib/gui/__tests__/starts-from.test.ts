@@ -71,9 +71,12 @@ const STARTS_FROM: Readonly<Record<Id, StartsFrom>> = {
   "org.delete-organization": "any",
   "org.end-user-app": "any",
   "org.invite-user": "any",
+  // A duty is named by its job, which a person types or the workers view prefills (#462).
+  "org.pause-worker": "any",
   "org.remove-email-sender": "any",
   "org.remove-user": "any",
   "org.resend-invite": "any",
+  "org.resume-worker": "any",
   "org.save-email-sender": "any",
   "org.set-plugin": "any",
   "org.update-organization": "any",

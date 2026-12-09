@@ -437,3 +437,37 @@ export const EndUserAppBody = z.strictObject(
   { error: bodyError }
 );
 export const END_USER_APP_BODY_VERSION = 1;
+
+// ── Workers ──
+
+const JOB = "job must be a job's name, as the workers view lists it.";
+const HOURS = "hours must be a whole number from 1 to 24.";
+/** A job's name, as WORKER_JOBS names it (src/lib/runtime/worker-jobs.ts): lower-case words joined by hyphens. */
+const jobName = z
+  .string({ error: JOB })
+  .max(64, { error: JOB })
+  .regex(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/, { error: JOB })
+  .meta({ title: "Job", description: "The job's name, as the workers view lists it." });
+
+/**
+ * POST /api/mgm/workers/pause (#462, RFC #398 § 4.1): pause the job's duty
+ * for 1 to 24 hours from now. fn_worker_pause decides the rest: who may,
+ * and that a duty already paused stays as it is. A new route, so a refused
+ * body gets the generic 400.
+ */
+export const PauseWorkerBody = z.strictObject(
+  {
+    job: jobName,
+    hours: z
+      .int({ error: HOURS })
+      .min(1, { error: HOURS })
+      .max(24, { error: HOURS })
+      .meta({ title: "Hours", description: "How long the pause lasts, from 1 to 24 hours. It ends by itself then." }),
+  },
+  { error: bodyError }
+);
+export const PAUSE_WORKER_BODY_VERSION = 1;
+
+/** POST /api/mgm/workers/resume (#462): end the job's duty's pause now. A new route: the generic 400. */
+export const ResumeWorkerBody = z.strictObject({ job: jobName }, { error: bodyError });
+export const RESUME_WORKER_BODY_VERSION = 1;

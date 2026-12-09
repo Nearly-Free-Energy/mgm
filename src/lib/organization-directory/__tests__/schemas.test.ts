@@ -48,6 +48,10 @@ import {
   UpdateProfileBody,
   END_USER_APP_BODY_VERSION,
   EndUserAppBody,
+  PAUSE_WORKER_BODY_VERSION,
+  PauseWorkerBody,
+  RESUME_WORKER_BODY_VERSION,
+  ResumeWorkerBody,
 } from "../schemas";
 
 type Answer = { status: number; body: Record<string, unknown> } | { ok: unknown };
@@ -319,6 +323,13 @@ describe("the bodies with nothing but a confirmation", () => {
 // ── Pinned input versions ──
 
 const SCHEMA = "https://json-schema.org/draft/2020-12/schema";
+const JOB_SHAPE = {
+  type: "string",
+  maxLength: 64,
+  pattern: "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+  title: "Job",
+  description: "The job's name, as the workers view lists it.",
+};
 const nullableText = (title: string) => ({ title, type: ["string", "null"] });
 const required = (title: string) => ({ type: "string", minLength: 1, title });
 const confirmation = (typed: boolean) => ({
@@ -466,6 +477,27 @@ const SHAPES: Record<string, Record<number, unknown>> = {
       additionalProperties: false,
     },
   },
+  PauseWorkerBody: {
+    1: {
+      $schema: SCHEMA,
+      type: "object",
+      properties: {
+        job: JOB_SHAPE,
+        hours: {
+          type: "integer",
+          minimum: 1,
+          maximum: 24,
+          title: "Hours",
+          description: "How long the pause lasts, from 1 to 24 hours. It ends by itself then.",
+        },
+      },
+      required: ["job", "hours"],
+      additionalProperties: false,
+    },
+  },
+  ResumeWorkerBody: {
+    1: { $schema: SCHEMA, type: "object", properties: { job: JOB_SHAPE }, required: ["job"], additionalProperties: false },
+  },
 };
 
 describe("pinned input versions", () => {
@@ -482,11 +514,44 @@ describe("pinned input versions", () => {
     ["UpdateProfileBody", UpdateProfileBody, UPDATE_PROFILE_BODY_VERSION, "UPDATE_PROFILE_BODY_VERSION"],
     ["RemoveUserBody", RemoveUserBody, REMOVE_USER_BODY_VERSION, "REMOVE_USER_BODY_VERSION"],
     ["EndUserAppBody", EndUserAppBody, END_USER_APP_BODY_VERSION, "END_USER_APP_BODY_VERSION"],
+    ["PauseWorkerBody", PauseWorkerBody, PAUSE_WORKER_BODY_VERSION, "PAUSE_WORKER_BODY_VERSION"],
+    ["ResumeWorkerBody", ResumeWorkerBody, RESUME_WORKER_BODY_VERSION, "RESUME_WORKER_BODY_VERSION"],
   ] as const)("%s matches the shape pinned for its version", (name, schema, version, constant) => {
     expect(version).toBe(1);
     expect(
       JSON.parse(JSON.stringify(z.toJSONSchema(schema, { io: "input" }))),
       `The JSON Schema changed: bump ${constant} in src/lib/organization-directory/schemas.ts and pin the new shape in this file.`
     ).toEqual(SHAPES[name][version]);
+  });
+});
+
+describe("the workers' bodies (#462), new routes with the generic 400", () => {
+  it.each([
+    ['{"job":"operation-retention","hours":1}', { ok: { job: "operation-retention", hours: 1 } }],
+    ['{"job":"a","hours":24}', { ok: { job: "a", hours: 24 } }],
+  ])("PauseWorkerBody takes %s", async (raw, expected) => {
+    expect(await answer(raw, PauseWorkerBody)).toEqual(expected);
+  });
+
+  it.each([
+    '{"job":"operation-retention","hours":0}',
+    '{"job":"operation-retention","hours":25}',
+    '{"job":"operation-retention","hours":1.5}',
+    '{"job":"operation-retention","hours":"1"}',
+    '{"job":"operation-retention"}',
+    '{"hours":1}',
+    '{"job":"Operation-Retention","hours":1}',
+    '{"job":"-retention","hours":1}',
+    `{"job":"${"a".repeat(65)}","hours":1}`,
+    '{"job":"operation-retention","hours":1,"org_id":"x"}',
+    "[]",
+  ])("PauseWorkerBody refuses %s with a 400", async (raw) => {
+    expect(await answer(raw, PauseWorkerBody)).toMatchObject({ status: 400 });
+  });
+
+  it("ResumeWorkerBody takes a job and nothing else", async () => {
+    expect(await answer('{"job":"operation-retention"}', ResumeWorkerBody)).toEqual({ ok: { job: "operation-retention" } });
+    expect(await answer('{"job":"operation-retention","hours":1}', ResumeWorkerBody)).toMatchObject({ status: 400 });
+    expect(await answer("{}", ResumeWorkerBody)).toMatchObject({ status: 400 });
   });
 });

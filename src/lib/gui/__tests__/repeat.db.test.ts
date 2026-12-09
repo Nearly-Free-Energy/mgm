@@ -213,13 +213,13 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
     // Each message's recipient, so a failing count prints who was mailed.
     const mailed = () => mailSend.mock.calls.map(([message]) => message.to);
 
-    const before = await snapshot(orgs, fixture.appUsers, fixture.people);
+    const before = await snapshot(orgs, fixture.appUsers, fixture.people, fixture.workers);
     mailSend.mockClear();
     const first = await send(handler, def, c.params, body, file);
     expect(first.status, first.text).toBe(c.first);
     if (c.firstAnswer) expect(JSON.parse(first.text), "the first answer").toMatchObject(c.firstAnswer);
     expect(mailed(), "the emails the first send caused").toHaveLength(firstEmails);
-    const once = await snapshot(orgs, fixture.appUsers, fixture.people);
+    const once = await snapshot(orgs, fixture.appUsers, fixture.people, fixture.workers);
     // Compared as the second send is, so a first send that moved only an
     // ignored column does not count as having written.
     expect(without(once, c.ignore), "the first send must write, or the case shows nothing").not.toEqual(without(before, c.ignore));
@@ -228,7 +228,7 @@ describe.skipIf(shouldSkip())("each safe action sent twice (live database)", () 
     const second = await send(handler, def, c.params, body, file);
     expect(second.status, second.text).toBe(c.second);
     expect(mailed(), "the emails the second send caused").toHaveLength(secondEmails);
-    const twice = await snapshot(orgs, fixture.appUsers, fixture.people);
+    const twice = await snapshot(orgs, fixture.appUsers, fixture.people, fixture.workers);
     expect(absentIgnores(twice, c.ignore), "each ignored column must be one of a row the snapshot reads").toEqual([]);
     expect(without(twice, c.ignore), "the second send changed a row").toEqual(without(once, c.ignore));
   }, 60_000);

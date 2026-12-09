@@ -239,6 +239,9 @@ export const ORGANIZATION_DIRECTORY_PLUGIN: BundledPlugin = {
     "/settings",
     "/setup",
     "/api/mgm/bootstrap",
+    // The workers view and pausing and resuming a duty (#462, RFC #398 § 4.12).
+    "/workers",
+    "/api/mgm/workers",
     // Sign-in by email link (RFC #186).
     "/api/auth",
     "/api/organizations",
@@ -259,6 +262,8 @@ export const ORGANIZATION_DIRECTORY_PLUGIN: BundledPlugin = {
     { path: "/settings/plugins", params: {} },
     // The person's own connected apps, with Revoke (#273).
     { path: "/settings/connected-apps", params: {} },
+    // Every worker of the installation, as the org.workers view, for a super admin (#462).
+    { path: "/workers", params: {}, servedBy: "view" },
   ],
   tables: ["organizations", "user_roles", "user_profiles", "mgm_plugins", "organization_email_senders"],
 };
