@@ -104,6 +104,7 @@ describe("MGM root runtime", () => {
     // Each contribution or compiled-in GUI added later shows up here.
     expect(runtime.mgmSurface.snapshot().views.map((v) => `${v.plugin} ${v.def.id}`)).toEqual([
       "organization-directory org.today",
+      "organization-directory org.workers",
       "metering metering.site-day",
       "billing billing.periods",
       "billing billing.period-review",

@@ -17,7 +17,8 @@ exact edits.
 decision names a table, role, function or route, the work item that builds
 it is named beside it. Until that item merges, the code does not do what
 this ADR says. E2 was a spike and built nothing; E3 is built (#479, migration
-`20261208120000`); E4 to E8 build the rest. The work items are #398's E2 to E8:
+`20261208120000`), and so is E6 (#462, migration `20261209100000`); E4, E5,
+E7 and E8 build the rest. The work items are #398's E2 to E8:
 
 | Item | What it builds |
 |---|---|
@@ -25,7 +26,7 @@ this ADR says. E2 was a spike and built nothing; E3 is built (#479, migration
 | E3 (#459) | Phase 1a: the worker tables, `WORKER_JOBS` and its SQL mirror, and `fn_worker_run_settle`. Built by #479. |
 | E4 (#460) | Phase 1b: the role `mgm_worker`, its helper, the guard test, the dispatcher and the restore grant. |
 | E5 (#461) | Phase 2: the retention duty, the shared retention pass and the re-issued `fn_operation_create`. |
-| E6 (#462) | Phase 3: the workers view, with its flags, pause and resume. |
+| E6 (#462) | Phase 3: the workers view, with its flags, pause and resume. Built: `fn_worker_status`, `fn_worker_pause` and `fn_worker_resume` (migration `20261209100000`), the `org.workers` view at `/workers` and the `org.pause-worker` and `org.resume-worker` actions. |
 | E7 (#463) | This ADR, and the edits to #133, ADR-007 and CLAUDE.md. |
 | E8 (#464) | Phase 4: application jobs, `composeWorker`, `WORKER_ROUTES` and the scheduler's header secret. |
 
@@ -397,16 +398,38 @@ appears where people are counted.
      running operations to expire sooner, which changes O4; it is revisited
      if 181 days is judged too long for tenant readings.
    - **Workers show on an installation-level view for a super admin**,
-     under the core plugin `organization-directory`, added to the GUI
-     contract if it has none (E6, #462). It shows each duty, its pause,
-     its last run and its flags: failures in a row, the oldest eligible
-     row's age, and no recorded run within three schedule intervals. The
-     view and its `pause` and `resume` actions belong to a core plugin
-     because the retention duty runs while operations is off, and the
-     GUI host disables an off plugin's actions. The actions are
+     under the core plugin `organization-directory` (E6, #462, built:
+     `org.workers` at `/workers`, migration `20261209100000`). It shows
+     each worker, its pause, its last run and its flags: failures in a row
+     at the job's limit, the oldest eligible row more than a day old, and
+     no recorded run within three schedule intervals. The view and its
+     `pause` and `resume` actions belong to a core plugin because the
+     retention duty runs while operations is off, and the GUI host
+     disables an off plugin's actions. The actions are
      `installation: "only"`, `humanOnly: true` and `repeat: "safe"`, each
      with a repeat case; they are described actions, so they need no
-     `UNDESCRIBED_WRITES` entry.
+     `UNDESCRIBED_WRITES` entry. The GUI contract had installation views
+     already; what E6 added is that such a view, shown to a super admin,
+     may link its own plugin's `installation: "only"` actions with a
+     prefill (ADR-006 decision 13), so the view offers Pause or Resume on
+     each duty's row.
+   - How E6 reads what the database does not show an API role: the
+     failure limit through `fn_worker_status`, a definer function granted
+     to `authenticated` alone that calls `fn_worker_job_spec` as its owner
+     and answers the database's `now()` with the rows, so every age is
+     judged on the database's clock; the schedule from `WORKER_JOBS`,
+     since the database holds none (`worker-jobs.test.ts` fails for a
+     schedule the view cannot read an interval from); and the oldest
+     eligible row's age from the newest succeeded run's counts, under the
+     key `oldest_eligible_seconds`, which a job that keeps a bound by its
+     schedule (the retention duty, E5) writes on each succeeded run.
+   - A worker is named by its job and organization in `fn_worker_pause`
+     and `fn_worker_resume` (`_org_id` NULL for a duty). Pausing a worker
+     whose pause is active changes nothing and answers `already_paused`;
+     to change a pause's end, a person resumes and pauses again, so every
+     change of a pause is a `paused` event with its actor. A lapsed pause
+     either function finds is recorded as settle records one: `resumed`
+     with no actor, stamped at the pause's end.
 
 10. **Edits to ADR-007 and #133.** (RFC #398 decisions 1, 2, 7 and 8.)
     - ADR-007 decision 1, its unattended-work bullet: "a new role value"
