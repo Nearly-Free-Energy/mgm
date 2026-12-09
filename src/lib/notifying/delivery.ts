@@ -52,13 +52,20 @@ export type SettledByClaim = {
 
 export type ClaimAnswer = { claimed: ClaimedDelivery[]; settled: SettledByClaim[] };
 
-/** An organization with deliveries due (fn_notifying_due), oldest first. */
+/**
+ * An organization with deliveries due or failing (fn_notifying_due), oldest
+ * due first. One with only failing deliveries has `due` 0 and no
+ * `oldestDueAt`: its deliveries wait in their backoff.
+ */
 export type DueOrganization = {
   organizationId: string;
+  /** Deliveries claimable now. */
   due: number;
-  oldestDueAt: string;
+  oldestDueAt: string | null;
   /** A delivery has been due for more than ten minutes. */
   overdue: boolean;
+  /** A pending delivery's last attempt failed, more than ten minutes after its creation, and nothing was sent in the last ten. */
+  failing: boolean;
 };
 
 export type PruneAnswer = { noticesDeleted: number; deliveriesDropped: number };

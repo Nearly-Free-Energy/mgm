@@ -19,8 +19,11 @@
  *      others (§ 5.4). An organization whose part throws is counted failed,
  *      and the run goes on to the next.
  *   3. Whether deliveries are stuck (§ 5.2, § 6): a delivery still due for
- *      more than ten minutes after the run (fn_notifying_due's `overdue`), or
- *      a run that handed sends to a channel and sent none.
+ *      more than ten minutes after the run (fn_notifying_due's `overdue`), an
+ *      organization whose pending delivery's last attempt failed, more than
+ *      ten minutes after its creation, with nothing sent there in the last
+ *      ten (`failing`, which holds through the minutes a retry waits in its
+ *      backoff), or a run that handed sends to a channel and sent none.
  *
  * Nothing here takes an id from the request: which organizations and which
  * deliveries come from the database.
@@ -132,6 +135,8 @@ export async function runNotifyingDelivery(input: {
   }
 
   for (const organization of due) {
+    // Only failing deliveries, waiting in their backoff: nothing to claim.
+    if (organization.due === 0) continue;
     if (now() >= lease.deadline || tally.claimed >= limits.perRun) break;
     const part = emptyTally();
     const composed = await composeWorker({ supabase: service, lease, organizationId: organization.organizationId, now });
@@ -169,10 +174,10 @@ export async function runNotifyingDelivery(input: {
     }
   }
 
-  // 3. Stuck: anything still due for more than ten minutes.
+  // 3. Stuck: anything still due for more than ten minutes, or failing.
   let overdue: boolean;
   try {
-    overdue = (await repository.due(lease)).some((o) => o.overdue);
+    overdue = (await repository.due(lease)).some((o) => o.overdue || o.failing);
   } catch (error) {
     fail(codeOf(error, "due_failed"));
     overdue = true;

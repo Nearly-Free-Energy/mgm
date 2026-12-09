@@ -19,8 +19,9 @@
 --       - four worker functions the route calls, each SECURITY DEFINER and
 --         granted to service_role alone (item 2):
 --           fn_notifying_due(_worker, _run)          the organizations with
---                                                    deliveries due, and
---                                                    whether any is overdue;
+--                                                    deliveries due or failing,
+--                                                    and whether any is
+--                                                    overdue or failing;
 --           fn_notifying_claim(_worker, _run, _org, _limit)
 --                                                    claims due deliveries of
 --                                                    one organization;
@@ -49,11 +50,22 @@
 --
 --  3. fn_notifying_due(_worker, _run): one row per organization where
 --     Notifying is on (mgm_plugin_enabled_for_org) that has a claimable
---     delivery (item 4's predicate), oldest first by the earliest time one
---     became due (next_retry_at), with the count, that time and `overdue`,
---     true when it is more than ten minutes before now(). The route takes
---     organizations in this order, and asks it again after its last one: an
---     overdue delivery means the job has stopped or fallen behind, and the
+--     delivery (item 4's predicate) or a failing one, oldest first by the
+--     earliest time a claimable one became due (next_retry_at; an
+--     organization with none last), with the count of claimable ones (0 for
+--     an organization with only failing ones), that time (NULL then),
+--     `overdue`, true when it is more than ten minutes before now(), and
+--     `failing`, true when the organization has a delivery still pending
+--     whose last attempt failed (last_error_code is set, which a settle as
+--     sent clears and a retry sets), that was created more than ten
+--     minutes ago, while no delivery of the organization was sent in the
+--     last ten minutes. A delivery in its backoff is neither claimable nor
+--     overdue, so `failing` is what keeps a low-volume organization whose
+--     every send fails (the mail provider down, the channel unregistered)
+--     from reading as healthy in the minutes between retries. The route
+--     takes organizations in this order, skips one with nothing claimable,
+--     and asks again after its last one: an overdue or failing delivery
+--     means the job has stopped, fallen behind or cannot send, and the
 --     route then requests no heartbeat (RFC § 5.2, § 6). An organization
 --     with Notifying off is left out, so its waiting deliveries hold back
 --     no heartbeat: they wait for the plugin, and the pass drops them after
@@ -241,7 +253,7 @@ SELECT id, 'created', NULL FROM created;
 -- ── fn_notifying_due ────────────────────────────────────────────────────
 -- Header item 3. Granted to service_role alone (header item 2).
 CREATE OR REPLACE FUNCTION public.fn_notifying_due(_worker UUID, _run UUID)
-RETURNS TABLE (org_id UUID, due INTEGER, oldest_due_at TIMESTAMPTZ, overdue BOOLEAN)
+RETURNS TABLE (org_id UUID, due INTEGER, oldest_due_at TIMESTAMPTZ, overdue BOOLEAN, failing BOOLEAN)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
@@ -255,9 +267,17 @@ BEGIN
   PERFORM public.fn_worker_lease_live(_worker, 'notifying-deliver', _run);
 
   -- The claimable predicate is header item 4d's, as fn_notifying_claim
-  -- writes it; change the two together.
+  -- writes it; change the two together. The failing one is item 3's: a
+  -- retry is settled with its error code and a sent clears it
+  -- (fn_notifying_settle), so a pending delivery with one has failed its
+  -- last attempt; if settle stops setting last_error_code on a retry,
+  -- revisit this.
   RETURN QUERY
-  SELECT g.org_id, g.due, g.oldest_due_at, g.oldest_due_at <= now() - interval '10 minutes'
+  SELECT COALESCE(g.org_id, f.org_id),
+         COALESCE(g.due, 0),
+         g.oldest_due_at,
+         COALESCE(g.oldest_due_at <= now() - interval '10 minutes', false),
+         f.org_id IS NOT NULL
     FROM (
       SELECT d.org_id, count(*)::INTEGER AS due, min(d.next_retry_at) AS oldest_due_at
         FROM public.notifying_deliveries d
@@ -276,8 +296,21 @@ BEGIN
               AND (m.created_at, m.id) < (n.created_at, n.id))
        GROUP BY d.org_id
     ) g
-   WHERE public.mgm_plugin_enabled_for_org(g.org_id, 'notifying')
-   ORDER BY g.oldest_due_at, g.org_id;
+    FULL JOIN (
+      SELECT DISTINCT x.org_id
+        FROM public.notifying_deliveries x
+       WHERE x.status = 'pending'
+         AND x.last_error_code IS NOT NULL
+         AND x.created_at <= now() - interval '10 minutes'
+         AND NOT EXISTS (
+           SELECT 1
+             FROM public.notifying_deliveries s
+            WHERE s.org_id = x.org_id
+              AND s.status = 'sent'
+              AND s.settled_at > now() - interval '10 minutes')
+    ) f ON f.org_id = g.org_id
+   WHERE public.mgm_plugin_enabled_for_org(COALESCE(g.org_id, f.org_id), 'notifying')
+   ORDER BY g.oldest_due_at NULLS LAST, COALESCE(g.org_id, f.org_id);
 END;
 $$;
 

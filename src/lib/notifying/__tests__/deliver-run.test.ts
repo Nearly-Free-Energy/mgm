@@ -72,7 +72,15 @@ const claimed = (n: number): ClaimedDelivery => ({
   organizationName: "Org",
 });
 
-const due = (org: string, overdue = false): DueOrganization => ({ organizationId: org, due: 1, oldestDueAt: "2026-12-09T10:00:00Z", overdue });
+const due = (org: string, overdue = false): DueOrganization => ({
+  organizationId: org,
+  due: 1,
+  oldestDueAt: "2026-12-09T10:00:00Z",
+  overdue,
+  failing: false,
+});
+/** An organization whose only deliveries wait in their backoff after failing. */
+const failingOnly = (org: string): DueOrganization => ({ organizationId: org, due: 0, oldestDueAt: null, overdue: false, failing: true });
 
 /** A repository double: due answers in turn, claims by organization in turn. */
 function repository(options: {
@@ -195,6 +203,14 @@ describe("runNotifyingDelivery", () => {
     const { repo } = repository({ due: [[], [due(ORG_A, true)]] });
     const result = await runNotifyingDelivery({ service, lease: lease(), repository: repo, topics, channels: okChannels(), origin: null });
     expect(result).toMatchObject({ outcome: "succeeded", stuck: true });
+  });
+
+  it("is stuck while a delivery is failing in its backoff, with nothing due to claim, and claims nothing for that organization", async () => {
+    const { repo, calls } = repository({ due: [[failingOnly(ORG_A)], [failingOnly(ORG_A)]] });
+    const result = await runNotifyingDelivery({ service, lease: lease(), repository: repo, topics, channels: okChannels(), origin: null });
+    expect(result).toMatchObject({ outcome: "succeeded", stuck: true });
+    expect(result.counts).toMatchObject({ organizations: 0, claimed: 0 });
+    expect(calls.filter((c) => c.fn === "claim")).toEqual([]);
   });
 
   it("is stuck when it handed sends to a channel and sent none", async () => {

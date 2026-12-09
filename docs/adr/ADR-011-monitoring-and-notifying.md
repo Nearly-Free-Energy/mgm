@@ -205,7 +205,7 @@ device connectivity (Metering, unchanged), diagnosing device faults
    - The worker functions the routes call, `fn_monitoring_apply`,
      `fn_monitoring_mark_attempt`, `fn_notifying_claim` and
      `fn_notifying_settle`, with NTF 2's `fn_notifying_due` (the
-     organizations with deliveries due) and `fn_notifying_prune` (the
+     organizations with deliveries due or failing) and `fn_notifying_prune` (the
      retention pass), are `SECURITY DEFINER`, `REVOKE EXECUTE … FROM
      PUBLIC, anon, authenticated` and grant `service_role` alone.
      `fn_notifying_enqueue` is granted to no role (decision 2). Each
@@ -369,7 +369,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
   requested by `monitoring-evaluate` after each completed run, and
   `MGM_NOTIFYING_HEARTBEAT_URL`, requested by `notifying-deliver` after
   each completed run while deliveries are not stuck (a due delivery more
-  than ten minutes old, or a run that attempted sends and sent none). They
+  than ten minutes old, a delivery waiting for a retry after a failed
+  attempt for more than ten minutes while nothing was sent in the
+  organization in the last ten, or a run that attempted sends and sent
+  none). They
   are the one sign that still works when the scheduler, the application or
   the database is down (`docs/setup.md`).
 - **Surface.** Monitoring: the incidents and incident pages and the rules

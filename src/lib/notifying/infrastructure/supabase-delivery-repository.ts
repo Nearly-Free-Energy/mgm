@@ -26,7 +26,7 @@ function refused(what: string, error: NonNullable<RpcError>): NotifyingDeliveryE
   return new NotifyingDeliveryError(`${what}: ${error.message ?? "database error"}`, error.details ?? null);
 }
 
-type DueRow = { org_id: string; due: number; oldest_due_at: string; overdue: boolean };
+type DueRow = { org_id: string; due: number; oldest_due_at: string | null; overdue: boolean; failing: boolean };
 
 type ClaimRow = {
   disposition: "claimed" | "dropped" | "failed";
@@ -93,6 +93,7 @@ export function createSupabaseDeliveryRepository(service: SupabaseClient): Notif
           due: row.due,
           oldestDueAt: row.oldest_due_at,
           overdue: row.overdue,
+          failing: row.failing,
         })
       );
     },

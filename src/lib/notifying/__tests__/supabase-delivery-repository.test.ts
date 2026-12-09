@@ -95,11 +95,11 @@ describe("createSupabaseDeliveryRepository", () => {
   it("reads the due list and the retention pass with the leased run", async () => {
     const { service, rpc } = client((fn) =>
       fn === "fn_notifying_due"
-        ? { data: [{ org_id: "o", due: 2, oldest_due_at: "2026-12-09T10:00:00Z", overdue: true }], error: null }
+        ? { data: [{ org_id: "o", due: 2, oldest_due_at: "2026-12-09T10:00:00Z", overdue: true, failing: false }], error: null }
         : { data: [{ notices_deleted: 3, deliveries_dropped: 4 }], error: null },
     );
     const repo = createSupabaseDeliveryRepository(service);
-    expect(await repo.due(WORKER)).toEqual([{ organizationId: "o", due: 2, oldestDueAt: "2026-12-09T10:00:00Z", overdue: true }]);
+    expect(await repo.due(WORKER)).toEqual([{ organizationId: "o", due: 2, oldestDueAt: "2026-12-09T10:00:00Z", overdue: true, failing: false }]);
     expect(rpc).toHaveBeenLastCalledWith("fn_notifying_due", { _worker: "w", _run: "r" });
     expect(await repo.prune(WORKER)).toEqual({ noticesDeleted: 3, deliveriesDropped: 4 });
     expect(rpc).toHaveBeenLastCalledWith("fn_notifying_prune", { _worker: "w", _run: "r" });

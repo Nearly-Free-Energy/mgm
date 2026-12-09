@@ -375,9 +375,12 @@ application or the database is down.
   this URL after each run that completed.
 - `MGM_NOTIFYING_HEARTBEAT_URL`: the `notifying-deliver` route requests this
   URL after each run that completed, except while deliveries are stuck: a
-  due delivery more than ten minutes old, or a run that attempted sends and
-  sent none. So a check that alerts when the heartbeat stops also alerts
-  when every send fails.
+  due delivery more than ten minutes old, a delivery whose last attempt
+  failed (waiting for its next retry) more than ten minutes after it was
+  created while nothing was sent for that organization in the last ten
+  minutes, or a run that attempted sends and sent none. So a check that
+  alerts when the heartbeat stops also alerts when every send fails, however
+  few notices there are.
 
 Point each at an outside uptime check of the "expect a request every N
 minutes" kind, set to alert after a few missed intervals, and check that

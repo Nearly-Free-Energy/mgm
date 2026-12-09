@@ -23,7 +23,10 @@
  *   - fn_notifying_settle: sent, the retry backoff, failed for good after
  *     the 8th attempt, failed, dropped, and its refusals in order;
  *   - fn_notifying_due: organizations where Notifying is on, oldest first,
- *     held-back deliveries not counted, and `overdue` past ten minutes;
+ *     held-back deliveries not counted, `overdue` past ten minutes, and
+ *     `failing` for an organization whose pending delivery's last attempt
+ *     failed more than ten minutes after its creation, with nothing sent
+ *     there lately, though nothing is claimable;
  *   - fn_notifying_prune: settled notices older than 400 days deleted with
  *     their deliveries, an organization's with Notifying off included
  *     (decided on #454), a notice with a pending delivery kept; pending
@@ -186,11 +189,11 @@ const delivery = (
   n: number,
   noticeN: number,
   subN: number | null,
-  opts: { org?: string; age?: string; due?: string; status?: string; settled?: boolean; attempts?: number; lease?: string } = {},
+  opts: { org?: string; age?: string; due?: string; status?: string; settled?: boolean; attempts?: number; lease?: string; error?: string } = {},
 ) => {
   const age = opts.age ?? "1 minute";
   const settled = opts.settled ? `now() - interval '${age}' + interval '1 minute'` : "NULL";
-  const code = opts.status === "failed" ? "'email_rejected'" : "NULL";
+  const code = opts.error ? `'${opts.error}'` : opts.status === "failed" ? "'email_rejected'" : "NULL";
   return `  INSERT INTO public.notifying_deliveries (id, notice_id, org_id, subscription_id, channel, status, attempt_count,
        next_retry_at, lease_expires_at, last_error_code, created_at, settled_at)
      VALUES ('${id(n)}', '${id(noticeN)}', '${opts.org ?? F.orgA}', ${subN === null ? "NULL" : `'${id(subN)}'`}, 'email',
@@ -543,8 +546,12 @@ desc("20261209130000_notifying_deliver.sql", { timeout: 120_000 }, () => {
         sub(1, managerA.userId),
         notice(10, { age: "3 hours" }),
         notice(11, { age: "10 minutes", source: F.source2 }),
+        // Between the turn-on (1 hour ago) and the re-save (30 minutes ago):
+        // dropped if a re-save counted as turning it on.
+        notice(12, { age: "45 minutes", source: "a4690000-0000-4000-8009-000000000003" }),
         delivery(21, 10, 1, { age: "3 hours" }),
         delivery(22, 11, 1, { age: "10 minutes" }),
+        delivery(23, 12, 1, { age: "45 minutes" }),
         audit(F.orgA, "NULL", true, "4 hours"),
         audit(F.orgA, "true", false, "2 hours"),
         audit(F.orgA, "false", true, "1 hour"),
@@ -556,6 +563,7 @@ desc("20261209130000_notifying_deliver.sql", { timeout: 120_000 }, () => {
     );
     expect(r.claim).toMatchObject([
       { disposition: "dropped", delivery: "21", code: "notifying_turned_on_since", address: null },
+      { disposition: "claimed", delivery: "23" },
       { disposition: "claimed", delivery: "22" },
     ]);
     expect(r.dropped).toMatchObject({ status: "dropped", code: "notifying_turned_on_since", settled: true });
@@ -705,16 +713,51 @@ desc("20261209130000_notifying_deliver.sql", { timeout: 120_000 }, () => {
         delivery(25, 14, 1, { due: "-5 minutes" }),
         val(
           "due",
-          `(SELECT jsonb_agg(jsonb_build_object('org', d.org_id, 'due', d.due, 'overdue', d.overdue,
+          `(SELECT jsonb_agg(jsonb_build_object('org', d.org_id, 'due', d.due, 'overdue', d.overdue, 'failing', d.failing,
               'minutes', round(EXTRACT(EPOCH FROM now() - d.oldest_due_at) / 60)))
               FROM public.fn_notifying_due(v_w, v_run) d WHERE d.org_id IN ('${F.orgA}', '${F.orgB}', '${F.orgC}'))`,
         ),
       ].join("\n"),
     );
     expect(r.due).toEqual([
-      { org: F.orgC, due: 1, overdue: true, minutes: 12 },
-      { org: F.orgA, due: 1, overdue: false, minutes: 5 },
+      { org: F.orgC, due: 1, overdue: true, failing: false, minutes: 12 },
+      { org: F.orgA, due: 1, overdue: false, failing: false, minutes: 5 },
     ]);
+  });
+
+  it("lists an organization whose only deliveries wait in their backoff after failing as failing, with nothing due, and only while nothing was sent there lately", () => {
+    // One pending delivery whose last attempt failed, created 20 minutes ago and due in 5.
+    const failed = (extra: string[] = [], org = F.orgA, age = "20 minutes") => [
+      sub(1, managerA.userId, org),
+      sub(2, managerB.userId, org),
+      notice(10, { org, age }),
+      delivery(21, 10, 1, { org, age, due: "-5 minutes", attempts: 2, error: "email_unreachable" }),
+      ...extra,
+      val(
+        "due",
+        `(SELECT jsonb_agg(jsonb_build_object('org', d.org_id, 'due', d.due, 'oldest', d.oldest_due_at IS NULL, 'overdue', d.overdue,
+            'failing', d.failing)) FROM public.fn_notifying_due(v_w, v_run) d WHERE d.org_id = '${org}')`,
+      ),
+    ];
+    const rows = (lines: string[]) => ownerReport<Record<string, unknown>>(lines.join("\n")).due;
+    // Failing, nothing claimable (so not overdue either).
+    expect(rows(failed())).toEqual([{ org: F.orgA, due: 0, oldest: true, overdue: false, failing: true }]);
+    // Younger than ten minutes: not failing yet, and not listed.
+    expect(rows(failed([], F.orgA, "9 minutes"))).toBeNull();
+    // Something of the organization was sent in the last ten minutes: not failing.
+    expect(rows(failed([notice(11, { source: F.source2, age: "6 minutes" }), delivery(22, 11, 2, { age: "6 minutes", status: "sent", settled: true })]))).toBeNull();
+    // Sent 13 minutes ago: failing again.
+    expect(
+      rows(failed([notice(11, { source: F.source2, age: "14 minutes" }), delivery(22, 11, 2, { age: "14 minutes", status: "sent", settled: true })])),
+    ).toEqual([{ org: F.orgA, due: 0, oldest: true, overdue: false, failing: true }]);
+    // Notifying off for the organization: left out.
+    expect(rows(failed([], F.orgB))).toBeNull();
+    // Claimable and failing both: one row with the count.
+    expect(
+      rows(
+        failed([notice(12, { source: "a4690000-0000-4000-8009-000000000003", age: "2 minutes" }), delivery(23, 12, 2, { age: "2 minutes" })]),
+      ),
+    ).toEqual([{ org: F.orgA, due: 1, oldest: false, overdue: false, failing: true }]);
   });
 
   // ── fn_notifying_prune ─────────────────────────────────────────────────

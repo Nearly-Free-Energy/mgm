@@ -2937,6 +2937,7 @@ export type Database = {
         Args: { _run: string; _worker: string }
         Returns: {
           due: number
+          failing: boolean
           oldest_due_at: string
           org_id: string
           overdue: boolean
