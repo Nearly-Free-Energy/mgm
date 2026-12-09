@@ -13,8 +13,9 @@ import { describe, expect, it } from "vitest";
 import { getRouteOwner } from "@/lib/plugins/bundled";
 import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import { OWN_PAGES_EXEMPT_WRITES } from "@/lib/security/cross-site";
-import { UNDESCRIBED_WRITES, UNGATED_WRITES, exemptionKey, exportedWriteMethods } from "./route-rules";
+import { UNDESCRIBED_WRITES, UNGATED_WRITES, exemptionKey, exportedNames } from "./route-rules";
 import { WORKER_JOBS } from "../worker-jobs";
+import { MAX_APPLICATION_TIME_BOUND_SECONDS, timeBoundSeconds } from "../worker-lease";
 import { WORKER_ROUTES, isWorkerRoute, type WorkerRoute } from "../worker-routes";
 
 const REPO = path.resolve(__dirname, "../../../..");
@@ -30,6 +31,10 @@ function routeFiles(dir: string): string[] {
 }
 
 const fileOf = (route: WorkerRoute) => `src/app${route.path}/route.ts`;
+
+/** Every method a Next.js route file may export a handler for. */
+const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+const exportedMethods = (text: string) => [...exportedNames(text)].filter((name) => HTTP_METHODS.has(name)).sort();
 
 describe("WORKER_ROUTES", () => {
   it("is frozen, entry by entry", () => {
@@ -58,8 +63,27 @@ describe("WORKER_ROUTES", () => {
     expect(routeFiles(WORKERS_DIR).sort()).toEqual(WORKER_ROUTES.map(fileOf).sort());
     for (const route of WORKER_ROUTES) {
       const text = readFileSync(path.join(REPO, fileOf(route)), "utf8");
-      expect([...exportedWriteMethods(text)], route.path).toEqual(["POST"]);
-      expect(text, route.path).not.toMatch(/export\s+(?:async\s+)?function\s+(?:GET|HEAD)\b/);
+      expect(exportedMethods(text), route.path).toEqual(["POST"]);
+    }
+  });
+
+  it("reads every exported method, in any export form, when it checks for POST alone", () => {
+    expect(exportedMethods("export async function POST() {}")).toEqual(["POST"]);
+    for (const text of [
+      "export async function POST() {}\nexport function GET() {}",
+      "export async function POST() {}\nexport const GET = POST;",
+      "export async function POST() {}\nexport { POST as HEAD };",
+      'export async function POST() {}\nexport { handler as OPTIONS } from "./shared";',
+    ]) {
+      expect(exportedMethods(text), text).not.toEqual(["POST"]);
+    }
+  });
+
+  it("gives every application job a time bound fn_worker_lease accepts, 1 to its cap of seconds", () => {
+    for (const [name, job] of Object.entries(WORKER_JOBS)) {
+      if (job.kind !== "application") continue;
+      const seconds = timeBoundSeconds(job);
+      expect(seconds >= 1 && seconds <= MAX_APPLICATION_TIME_BOUND_SECONDS, `${name}: ${job.timeBound}`).toBe(true);
     }
   });
 

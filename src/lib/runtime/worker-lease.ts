@@ -14,7 +14,9 @@
  *
  * The lease records every write against a run; it does not narrow who may
  * write. The job's own worker functions refuse a call that does not name the
- * worker of a live lease (fn_worker_lease_live), but anyone holding the
+ * worker of a live lease and that lease's run (fn_worker_lease_live, given
+ * request.worker.runId), so a route still working after its lease ran out is
+ * refused even once the next lease has opened a new run; but anyone holding the
  * service-role key can open a lease and then write, so the key itself stays
  * the boundary, as it is for the payments worker. If a job moves to another
  * database identity (open question 1, options (b) or (c)), revisit.
@@ -69,11 +71,31 @@ export function applicationJob(job: string): ApplicationWorkerJob {
   return entry;
 }
 
-/** A WorkerSeconds value (`"90s"`) in seconds. */
+/**
+ * The longest time bound fn_worker_lease accepts, in seconds: it refuses a
+ * `_time_bound_seconds` outside 1 to 900 with worker_lease_arguments
+ * (migration 20261208170000). worker-lease.test.ts reads the bound out of the
+ * newest migration that defines fn_worker_lease and fails while the two
+ * differ; if fn_worker_lease's cap changes, change this with it.
+ */
+export const MAX_APPLICATION_TIME_BOUND_SECONDS = 900;
+
+/**
+ * A WorkerSeconds value (`"90s"`) in seconds. Throws for a value that is not
+ * whole seconds or is over MAX_APPLICATION_TIME_BOUND_SECONDS, so a job whose
+ * bound the database would refuse fails here, before any call.
+ */
 export function timeBoundSeconds(job: ApplicationWorkerJob): number {
   const match = /^([1-9]\d*)s$/.exec(job.timeBound);
   if (!match) throw new Error(`Time bound ${job.timeBound} is not whole seconds`);
-  return Number(match[1]);
+  const seconds = Number(match[1]);
+  if (seconds > MAX_APPLICATION_TIME_BOUND_SECONDS) {
+    throw new WorkerLeaseError(
+      `Time bound ${job.timeBound} is over fn_worker_lease's ${MAX_APPLICATION_TIME_BOUND_SECONDS} seconds`,
+      "worker_lease_arguments"
+    );
+  }
+  return seconds;
 }
 
 type LeaseRow = { status: string; run_id: string | null; worker_id: string; expires_at: string | null };

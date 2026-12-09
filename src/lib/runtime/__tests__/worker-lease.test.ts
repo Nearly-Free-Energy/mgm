@@ -8,9 +8,25 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-vi.mock("../worker-jobs", async () => ({ WORKER_JOBS: (await import("./worker-test-jobs")).TEST_WORKER_JOBS }));
+vi.mock("../worker-jobs", async () => {
+  const { TEST_WORKER_JOBS } = await import("./worker-test-jobs");
+  // One more job, whose bound fn_worker_lease would refuse.
+  const tooLong = { ...TEST_WORKER_JOBS["example-duty"], route: "/api/workers/example-too-long", timeBound: "901s" };
+  return { WORKER_JOBS: { ...TEST_WORKER_JOBS, "example-too-long": tooLong } };
+});
 
-import { WorkerLeaseError, applicationJob, leaseWorkerRun, settleWorkerRun, timeBoundSeconds } from "../worker-lease";
+import { readdirSync, readFileSync } from "node:fs";
+import * as path from "node:path";
+import {
+  MAX_APPLICATION_TIME_BOUND_SECONDS,
+  WorkerLeaseError,
+  applicationJob,
+  leaseWorkerRun,
+  settleWorkerRun,
+  timeBoundSeconds,
+} from "../worker-lease";
+
+const MIGRATIONS = path.resolve(__dirname, "../../../../supabase/migrations");
 
 const WORKER = "550e8400-e29b-41d4-a716-446655440001";
 const RUN = "550e8400-e29b-41d4-a716-446655440002";
@@ -29,8 +45,22 @@ describe("applicationJob", () => {
     }
   });
 
-  it("reads a time bound in whole seconds", () => {
+  it("reads a time bound in whole seconds, and refuses one over fn_worker_lease's cap", () => {
     expect(timeBoundSeconds(applicationJob("example-duty"))).toBe(90);
+    expect(timeBoundSeconds({ ...applicationJob("example-duty"), timeBound: "900s" })).toBe(900);
+    expect(() => timeBoundSeconds(applicationJob("example-too-long"))).toThrow(WorkerLeaseError);
+  });
+
+  it("holds the cap the newest migration that defines fn_worker_lease refuses past", () => {
+    const newest = readdirSync(MIGRATIONS)
+      .filter((file) => file.endsWith(".sql"))
+      .sort()
+      .map((file) => readFileSync(path.join(MIGRATIONS, file), "utf8"))
+      .filter((text) => /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.fn_worker_lease\s*\(/.test(text))
+      .at(-1);
+    expect(newest, "a migration defines fn_worker_lease").toBeDefined();
+    const caps = [...(newest ?? "").matchAll(/_time_bound_seconds\s+NOT\s+BETWEEN\s+1\s+AND\s+(\d+)/g)].map((m) => Number(m[1]));
+    expect(caps).toEqual([MAX_APPLICATION_TIME_BOUND_SECONDS]);
   });
 });
 
@@ -82,6 +112,12 @@ describe("leaseWorkerRun", () => {
     for (const data of [[], null, [{ status: "leased", run_id: null, worker_id: WORKER, expires_at: null }], [{ status: "odd", run_id: RUN, worker_id: WORKER, expires_at: null }]]) {
       await expect(leaseWorkerRun(stub({ data }).client, "example-duty"), JSON.stringify(data)).rejects.toBeInstanceOf(WorkerLeaseError);
     }
+  });
+
+  it("leases nothing for a job whose time bound is over the cap", async () => {
+    const { client, rpc } = stub({ data: [] });
+    await expect(leaseWorkerRun(client, "example-too-long")).rejects.toMatchObject({ code: "worker_lease_arguments" });
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it("leases nothing for a name that is not an application job", async () => {

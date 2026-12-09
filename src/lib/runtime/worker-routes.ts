@@ -22,8 +22,10 @@
  *     UNGATED_WRITES (src/lib/runtime/__tests__/route-rules.ts), and
  *     OWN_PAGES_EXEMPT_WRITES (src/lib/security/cross-site.ts), each with its
  *     reason and, where the list asks for one, its "Wrong once …" clause.
- * worker-routes.test.ts fails while any of these is missing for a listed
- * route, or a route file under src/app/api/workers is not listed.
+ * worker-routes.test.ts fails while any of these but the session-check
+ * entry is missing for a listed route, or a route file under
+ * src/app/api/workers is not listed; service-role-session-check.test.ts
+ * fails while the session-check entry is missing.
  *
  * No job exists yet, so the list is empty.
  */
