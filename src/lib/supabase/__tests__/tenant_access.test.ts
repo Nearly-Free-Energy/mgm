@@ -490,6 +490,14 @@ beforeAll(async () => {
   // A client and the tenant's own approval of it: neither is theirs to read.
   await insert(svc, "mgm_clients", [{ client_id: F.client, kind: "operator", label: "Tenant access client" }]);
   await insert(svc, "mgm_client_approvals", [{ user_id: tenantOnly.userId, client_id: F.client }]);
+  // A count of test notices (20261209120000): no API role writes or reads the
+  // table, so the owner writes it, and the tenant's own count is not theirs
+  // to read either. It goes with the account by cascade.
+  const testSends = runAsDatabaseOwner(
+    `INSERT INTO public.notifying_test_sends (user_id, day, sends)
+     VALUES ('${tenantOnly.userId}', (now() AT TIME ZONE 'UTC')::date, 1) ON CONFLICT DO NOTHING`,
+  );
+  if (!testSends.ok) throw new Error(`[fixture] notifying_test_sends: ${testSends.output}`);
 }, 90_000);
 
 afterAll(async () => {
@@ -615,6 +623,7 @@ desc("a tenant reads nothing staff-only", () => {
     staff_access_accounts: `user_id = '${manager.userId}'`,
     tenant_access_accounts: `user_id = '${tenantOfC.userId}'`,
     tenant_access_notices: `org_id = '${F.org}'`,
+    notifying_test_sends: `user_id = '${tenantOnly.userId}'`,
     tenant_devices: `tenant_id = '${F.tenantB}'`,
     tenants: `id = '${F.tenantB}'`,
     user_profiles: `user_id = '${manager.userId}'`,

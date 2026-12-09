@@ -15,7 +15,7 @@ loads the platform plugins into it:
 | `mgm-gate` | `mgmGate` — organization resolution + per-org plugin enablement | `mgmCatalog` |
 | `mgm-surface` | `mgmSurface` — capability GUI contributions and installed GUI metadata, checked when they register (`src/lib/gui/host/server/surface-registry.ts`) | `mgmCatalog` |
 | `<gui name>` | installs a compiled-in GUI's metadata (`src/gui/meta.ts`, `guiInstallPlugin`) | `mgmSurface` |
-| `<capability>-surface` | contributes a capability's GUI navigation, and later its views and actions (`src/lib/<capability>/surface-plugin.ts`, contributing `src/lib/<capability>/surface.ts`), one plugin each for `organization-directory`, `community-management`, `metering`, `billing`, `payments` and `tenant-app` | `mgmSurface` |
+| `<capability>-surface` | contributes a capability's GUI navigation, and later its views and actions (`src/lib/<capability>/surface-plugin.ts`, contributing `src/lib/<capability>/surface.ts`), one plugin each for `organization-directory`, `community-management`, `metering`, `billing`, `payments`, `tenant-app`, `operations` and `notifying` | `mgmSurface` |
 | `metering-providers` | `meteringProviders` — registry of metering provider factories | — |
 | `openems-metering` | registers the `openems` factory | `meteringProviders` |
 | `fixture-metering` | registers the `synthetic` factory (site samples and per-meter energy series), only while `MGM_METERING_FIXTURES` is on (`src/lib/metering/fixture/plugin.ts`) | `meteringProviders` |
@@ -23,9 +23,9 @@ loads the platform plugins into it:
 | `pesapal` | registers the `pesapal` factory | `paymentProviderRegistry` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
-| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins, and empty until one registers (MON 5 adds `monitoring.incident`). It refuses a topic whose audience is not `staff` or whose id is not namespaced by its producer's alias, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
+| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins, and empty until one registers (MON 5 adds `monitoring.incident`). A topic gives its id, producing plugin, title (a short noun phrase, fixed copy, 1 to 60 characters, that the subscriptions page and the `notifying.delivery` watcher show), audience, events, the shape of its facts and labels, and its renderer. It refuses a topic whose audience is not `staff`, whose id is not namespaced by its producer's alias or that has no title of 1 to 60 characters, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
 | `notice-channels` | `noticeChannels` — registry of notice channels (`src/lib/notifying/channels.ts`, RFC #454 § 4.7); a root service. The same test compares its ids with the channel CHECKs | — |
-| `notifying-platform` | registers the `email` channel, which sends through core `sendNotice` with the root's `mailTransports` (`src/lib/notifying/email-channel.ts`); Notifying's surface contribution joins it with NTF 3 | `noticeChannels`, `mailTransports` |
+| `notifying-platform` | registers the `email` channel, which sends through core `sendNotice` with the root's `mailTransports` (`src/lib/notifying/email-channel.ts`); Notifying's surface contribution is `notifying-surface`'s (NTF 3, #470) | `noticeChannels`, `mailTransports` |
 | `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
 | `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable and `MGM_ANTHROPIC_MODEL` (default `claude-sonnet-5-5`) is a usable model name (`src/lib/assistant-models/anthropic-plugin.ts`); the provider carries its model and the run identity a run record names it by, the credential is held in an opaque `ModelCredential` that only the Messages API adapter reads, and registration makes no network call. The assisted step's harness is built from this registry (`src/lib/operations/assisted-model.ts`): the provider's while one is registered, the scripted double while none is | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
@@ -211,8 +211,18 @@ plugin's state before each write; none of those functions is granted to the
 service role. The two reads ask no plugin in the database, so a reader that
 must work while Notifying is off (Monitoring's incident page, MON 6) calls
 `fn_notifying_source_counts` with the person's own client rather than
-composing. Notifying's capability loads into no worker scope yet; NTF 2 opts
-it in, by name, to the `notifying-deliver` job's.
+composing. `composeNotifyingReader` (NTF 3, #470) is Notifying's reader
+composer, built as `composeOperationsReader` is: `authorizeOrganization`, no
+gate, no scope, and only the two reads that ask no plugin
+(`listOwnSubscriptions` and `health`, `NotifyingReaderContract`), so the
+subscriptions page lists a person's subscriptions while Notifying is off and
+the `notifying.delivery` watcher reads delivery health; it is kept out of
+`COMPOSERS` for the same reason. The test send's route composes
+`composeNotifying` and claims the send through the capability
+(`claimTestSend`, `fn_notifying_test_send`) before it creates the service
+client the email channel sends with. Notifying's capability loads into no
+worker scope yet; NTF 2 opts it in, by name, to the `notifying-deliver`
+job's.
 
 `composeMonitoring` (`src/lib/monitoring/compose.ts`, #471, RFC #454 § 3.1)
 is built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`

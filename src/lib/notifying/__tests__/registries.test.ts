@@ -101,6 +101,7 @@ function topic(overrides: Partial<NoticeTopic<{ level: number }, { name: string 
   return {
     // The operations plugin's alias is its name, so it stands in for a producer.
     id: "operations.test-topic",
+    title: "Test notices",
     plugin: "operations",
     audience: "staff",
     events: ["opened", "resolved"],
@@ -137,7 +138,7 @@ describe("NoticeTopicRegistry", () => {
     expect(() => new NoticeTopicRegistry().register(topic({ id: "metering.notice" }))).toThrow(/alias "operations"/);
   });
 
-  it("refuses an id, an event or a plugin of the wrong shape, no event, an event twice and a topic twice", () => {
+  it("refuses an id, an event, a title or a plugin of the wrong shape, no event, an event twice and a topic twice", () => {
     const registry = new NoticeTopicRegistry();
     expect(() => registry.register(topic({ id: "operations" }))).toThrow(/alias, a dot and a name/);
     expect(() => registry.register(topic({ id: "Operations.Topic" }))).toThrow(/alias, a dot and a name/);
@@ -145,6 +146,8 @@ describe("NoticeTopicRegistry", () => {
     expect(() => registry.register(topic({ events: [] }))).toThrow(/declares no event/);
     expect(() => registry.register(topic({ events: ["Opened"] }))).toThrow(/wrong shape/);
     expect(() => registry.register(topic({ events: ["opened", "opened"] }))).toThrow(/event twice/);
+    expect(() => registry.register(topic({ title: " " }))).toThrow(/title of 1 to 60/);
+    expect(() => registry.register(topic({ title: "x".repeat(61) }))).toThrow(/title of 1 to 60/);
     registry.register(topic());
     expect(() => registry.register(topic())).toThrow(/already registered/);
   });

@@ -688,15 +688,20 @@ export const NOTIFYING_PLUGIN: BundledPlugin = {
   // every organization.
   defaultEnabled: false,
   provides: ["Notify Customers & Operators"],
-  // None yet. The notifying-deliver worker's route (/api/workers/notifying-
-  // deliver) comes with NTF 2 (#469), and the subscriptions page
-  // (/organizations/[id]/notifications) and its action routes under
-  // /api/organizations/[id]/notifying with NTF 3 (#470), each added here in
+  // Its action routes, subscribe, unsubscribe and the test send (POST, under
+  // this prefix; NTF 3, #470), are the actions of its view
+  // (src/lib/notifying/surface.ts). The notifying-deliver worker's route
+  // (/api/workers/notifying-deliver) comes with NTF 2 (#469), added here in
   // its own pull request (RFC #454 § 3.2, § 7.2).
-  routes: [],
-  pages: [],
-  // Migration 20261208150000 (#468, NTF 1).
-  tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries"],
+  routes: ["/api/organizations/[id]/notifying"],
+  pages: [
+    // The caller's own subscriptions in the organization, by topic, with the
+    // test send, as the notifying.subscriptions view.
+    { path: "/organizations/[id]/notifications", params: { id: "organization" }, servedBy: "view" },
+  ],
+  // Migration 20261208150000 (#468, NTF 1) for the first three; migration
+  // 20261209120000 (#470, NTF 3) for the count of a person's test sends.
+  tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries", "notifying_test_sends"],
 };
 
 export const MONITORING_PLUGIN: BundledPlugin = {

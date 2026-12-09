@@ -73,6 +73,12 @@ export type NoticeRenderInput<F, L> = {
 export interface NoticeTopic<F = unknown, L = unknown> {
   /** Namespaced by the producing plugin's alias, as `monitoring.incident`. */
   id: string;
+  /**
+   * What a person subscribes to, as the subscriptions page and the
+   * notifying.delivery watcher name it (NTF 3, #470): a short noun phrase,
+   * fixed copy, such as "Site incidents".
+   */
+  title: string;
   /** The plugin that produces it: its worker is the only one that may hand one over. */
   plugin: MgmPluginName;
   audience: NoticeAudience;
@@ -109,6 +115,9 @@ export class NoticeTopicRegistry {
       // RFC #454 § 4.5: a tenant audience needs its own recipient scope,
       // fan-out, re-check and consent decision, none of which is built.
       throw new Error(`Notice topic "${topic.id}" has audience "${topic.audience}", which Notifying does not build; only "staff" is built`);
+    }
+    if (!topic.title.trim() || topic.title.length > 60) {
+      throw new Error(`Notice topic "${topic.id}" needs a title of 1 to 60 characters`);
     }
     if (topic.events.length === 0) throw new Error(`Notice topic "${topic.id}" declares no event`);
     for (const event of topic.events) {

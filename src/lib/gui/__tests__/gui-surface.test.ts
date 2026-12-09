@@ -89,6 +89,7 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   billing: "@/lib/billing/schemas",
   payments: "@/lib/payments/schemas",
   operations: "@/lib/operations/schemas",
+  notifying: "@/lib/notifying/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -106,6 +107,7 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   payments: "@/lib/payments/surface",
   "tenant-app": "@/lib/tenant-app/surface",
   operations: "@/lib/operations/surface",
+  notifying: "@/lib/notifying/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */
@@ -145,9 +147,9 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // (evidence § 10). No other member is listed: a loader, prepare or available() step that creates, captures, writes a
   // result or cancels is refused here, whatever composer it holds.
   OperationsCapabilityContract: ["getInvestigation", "listInvestigations", "getAssistantRunHistory"],
-  // Notifying contributes nothing yet; NTF 3's subscriptions view and notifying.delivery watcher (#470) read the
-  // caller's own subscriptions and the organization's delivery health, and nothing it holds that writes (subscribe,
-  // unsubscribe) is listed.
+  // Notifying's subscriptions view and notifying.delivery watcher (#470) read the caller's own subscriptions and the
+  // organization's delivery health through composeNotifyingReader, which asks no gate and hands out those two reads
+  // alone (NotifyingReaderContract); nothing it holds that writes (subscribe, unsubscribe, claimTestSend) is listed.
   NotifyingCapabilityContract: ["listOwnSubscriptions", "health", "sourceCounts"],
   // Monitoring contributes nothing yet; MON 6's views and watchers (#473) read a microgrid's incidents and rules and
   // the organization's checking health. setRule writes and is not listed. composeMonitoringReader hands out the two

@@ -94,6 +94,12 @@ export type MonitoringIncident =
 /** A row of fn_monitoring_health: one microgrid's last evaluation and attempt, times only. */
 export type MonitoringHealthRow =
   Database["public"]["Functions"]["fn_monitoring_health"]["Returns"][number];
+/**
+ * A row of fn_notifying_test_send (migration 20261209120000): one channel the
+ * caller is reached on, their own address there, and today's test sends.
+ */
+export type NotifyingTestSendRow =
+  Database["public"]["Functions"]["fn_notifying_test_send"]["Returns"][number];
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over

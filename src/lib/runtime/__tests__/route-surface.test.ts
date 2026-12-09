@@ -97,7 +97,11 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
 // a route holding it has nothing to write with. A write route must compose
 // `composeOperations` (above) or gate itself. If the reader composer comes to
 // hand out a write step, it must not stay out of this map's reach: revisit
-// both. `composeMonitoringReader` (#471) is left out for the same reason:
+// both. `composeNotifyingReader` (#470) is left out for the same reasons: it
+// asks no gate, so a person still sees their subscriptions while Notifying is
+// off, and hands out only the two reads that ask no plugin
+// (NotifyingReaderContract).
+// `composeMonitoringReader` (#471) is left out for the same reason:
 // it asks no gate, so that stored incidents stay readable while Monitoring
 // is off (RFC #454 § 4.9), and hands out only the read of stored incidents
 // (MonitoringReaderContract).

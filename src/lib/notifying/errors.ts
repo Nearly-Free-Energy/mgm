@@ -15,7 +15,7 @@ export type NotifyingResult<T> =
   | { ok: true; data: T }
   | {
       ok: false;
-      status: 400 | 401 | 403 | 409 | 500 | 503;
+      status: 400 | 401 | 403 | 409 | 429 | 500 | 503;
       code: string;
       message: string;
       field?: string;
@@ -66,6 +66,12 @@ export const NOTIFYING_REFUSALS: Readonly<Record<string, Omit<NotifyingFailure, 
   notifying_disabled: { status: 409, message: NOTIFYING_DISABLED_MESSAGE },
   notifying_topic_unknown: { status: 400, message: "No such notice topic.", field: "topic" },
   notifying_channel_unknown: { status: 400, message: "No such notice channel.", field: "channel" },
+  // fn_notifying_test_send (20261209120000 header item 5).
+  notifying_test_no_address: { status: 409, message: "Your account has no email address to send a test notice to." },
+  notifying_test_limit: {
+    status: 429,
+    message: "You have sent all of today's test notices. Try again tomorrow (UTC).",
+  },
 };
 
 /**

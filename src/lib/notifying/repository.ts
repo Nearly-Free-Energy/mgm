@@ -12,6 +12,7 @@ import type {
   NotifyingHealthRow,
   NotifyingSourceCountsRow,
   NotifyingSubscription,
+  NotifyingTestSendRow,
   UserRoleRecord,
 } from "@/lib/types/domain";
 import type { NotifyingDatabaseError } from "./errors";
@@ -48,4 +49,10 @@ export interface NotifyingRepository {
     topic: string,
     sourceId: string
   ): Promise<NotifyingOutcome<NotifyingSourceCountsRow[]>>;
+  /**
+   * Claims one of the caller's test sends for today (fn_notifying_test_send,
+   * 20261209120000): their own address on each channel Notifying reaches
+   * them on, or the refusal, notifying_test_limit among them.
+   */
+  claimTestSend(organizationId: string): Promise<NotifyingOutcome<NotifyingTestSendRow[]>>;
 }

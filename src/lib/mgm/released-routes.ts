@@ -51,6 +51,13 @@
  * tenant's apps and links to /oauth/apps. An administrator ends another
  * person's app from the Users page (/api/users/<id>/apps/end) or from a
  * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
+ * Notifying (RFC #454 § 7.2, #470): a person's own subscriptions in an
+ * organization, served by Notifying's view through the GUI host, and the
+ * routes that subscribe, unsubscribe and send a test notice. The plugin is
+ * off for every organization until a manager turns it on, so releasing
+ * these gives nobody a page or a write by itself — if Notifying's
+ * defaultEnabled (src/lib/plugins/bundled.ts) or its place in
+ * mgm_plugin_enabled_for_org's default-off list changes, revisit.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -217,6 +224,13 @@ const INVESTIGATION_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/investigations(?:\/[^/
 // until a manager turns it on, and the run is the scripted double unless the installation holds a model key, A3-12).
 const INVESTIGATION_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/investigations(?:\/[^/]+\/(?:cancel|continue|assist))?$/];
 
+// A person's own subscriptions in an organization, served by the
+// notifying.subscriptions view.
+const NOTIFYING_PAGE_ROUTES = [/^\/organizations\/[^/]+\/notifications$/];
+
+// Subscribe, unsubscribe and the test send, each a POST (#470).
+const NOTIFYING_API_ROUTES = [/^\/api\/organizations\/[^/]+\/notifying\/(?:subscribe|unsubscribe|test-send)$/];
+
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the
 // terminal its sign-in code, and Connected apps for everyone, staff and
@@ -240,6 +254,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...EMAIL_SENDER_PAGE_ROUTES,
     ...TENANT_APP_PAGE_ROUTES,
     ...INVESTIGATION_PAGE_ROUTES,
+    ...NOTIFYING_PAGE_ROUTES,
     ...CLIENT_SIGN_IN_PAGE_ROUTES,
     ...PUBLIC_METADATA_ROUTES,
     ...RELEASE_1_API_ROUTES,
@@ -251,6 +266,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...EMAIL_SENDER_API_ROUTES,
     ...TENANT_ACCESS_API_ROUTES,
     ...INVESTIGATION_API_ROUTES,
+    ...NOTIFYING_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
   ].some((pattern) => pattern.test(path));
 }
