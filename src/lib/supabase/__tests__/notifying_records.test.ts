@@ -48,6 +48,7 @@ import {
   runAsDatabaseOwner,
   clientAs,
   mintAgentJwt,
+  raceAgainstHeldTransaction,
   LOCAL_SUPABASE_URL,
   testAnonKey,
   type TestUser,
@@ -82,11 +83,17 @@ const EMAIL = {
 /** The test producer and its topic: a plugin name no catalog entry has, so nothing else can match it. */
 const PRODUCER = "zzproducer";
 const TOPIC = `${PRODUCER}.test`;
-/** Test jobs: an installation job of the producer, one of another plugin, and an organization job of the producer. */
+/**
+ * Test jobs: an installation job of the producer, one of another plugin, an
+ * organization job of the producer, and a second installation job of the
+ * producer for a worker whose run has settled (each job has one worker row
+ * per scope, mgm_workers_job_org_key).
+ */
 const JOB = {
   duty: `test-notify-duty-${STAMP}`,
   other: `test-notify-other-${STAMP}`,
   orgJob: `test-notify-org-${STAMP}`,
+  settled: `test-notify-settled-${STAMP}`,
 };
 
 const TEST_SPEC = `
@@ -101,6 +108,8 @@ BEGIN
     plugin := 'operations'; scope := 'installation'; kind := 'application'; failure_limit := 3; while_off := 'skip';
   ELSIF _job = '${JOB.orgJob}' THEN
     plugin := '${PRODUCER}'; scope := 'org'; kind := 'application'; failure_limit := 3; while_off := 'skip';
+  ELSIF _job = '${JOB.settled}' THEN
+    plugin := '${PRODUCER}'; scope := 'installation'; kind := 'application'; failure_limit := 3; while_off := 'skip';
   END IF;
 END;
 $spec$`;
@@ -733,6 +742,7 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
       noRun: "a4680000-0000-4000-9000-000000000003",
       other: "a4680000-0000-4000-9000-000000000004",
       orgOfB: "a4680000-0000-4000-9000-000000000005",
+      settled: "a4680000-0000-4000-9000-000000000006",
     };
     const call = (name: string, args: Parameters<typeof enqueue>[0]) =>
       step(name, `PERFORM ${enqueue(args)}`);
@@ -746,6 +756,10 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
         worker(W.expired, JOB.orgJob, "org", F.orgA, null),
         `  INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at) VALUES ('${W.expired}', now() - interval '2 hours', now() - interval '1 hour');`,
         worker(W.other, JOB.other, "installation", null, "10 minutes"),
+        // A run settled before its lease ran out keeps its lease_expires_at
+        // (fn_worker_run_settle leaves it), so only its outcome says it is over.
+        worker(W.settled, JOB.settled, "installation", null, null),
+        `  INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at, ended_at, outcome) VALUES ('${W.settled}', now() - interval '1 hour', now() + interval '10 minutes', now(), 'succeeded');`,
         worker(W.orgOfB, JOB.orgJob, "org", F.orgB, "10 minutes"),
         // Subscriptions in A: the manager from warn, the super admin from critical.
         asUser(managerA.userId),
@@ -757,6 +771,7 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
         call("arguments_facts", { worker: W.live, facts: `'[1]'::jsonb` }),
         call("no_worker", { worker: W.noRun }),
         call("expired", { worker: W.expired }),
+        call("settled", { worker: W.settled }),
         call("other_producer", { worker: W.other }),
         call("org_mismatch", { worker: W.orgOfB, org: F.orgA }),
         call("too_large", { worker: W.live, facts: `jsonb_build_object('x', repeat('a', 2100))` }),
@@ -793,6 +808,7 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
     expect(r.arguments_facts).toMatchObject(refused("22023", "notifying_enqueue_arguments"));
     expect(r.no_worker).toMatchObject(refused("55000", "notifying_no_live_lease"));
     expect(r.expired).toMatchObject(refused("55000", "notifying_no_live_lease"));
+    expect(r.settled).toMatchObject(refused("55000", "notifying_no_live_lease"));
     expect(r.other_producer).toMatchObject(refused("42501", "notifying_not_producer"));
     expect(r.org_mismatch).toMatchObject(refused("42501", "notifying_worker_org_mismatch"));
     expect(r.too_large).toMatchObject(refused("54000", "notifying_notice_too_large"));
@@ -825,6 +841,88 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
     ]);
     expect(r.counts_from_b).toBe(0);
     expect(r.subscribers_after_removal).toBe(1);
+  });
+
+  it("a subscription deleted while fn_notifying_enqueue fans out is skipped, not a foreign-key error that rolls the producer back", async () => {
+    // Two connections need a committed subscription, which needs the test
+    // topic in the committed CHECKs, so this case commits it and puts the
+    // CHECKs back as they were in `finally`. The rls project runs its files
+    // one at a time (vitest.config.ts), so no other file sees the test topic.
+    const SUB = {
+      gone: "a4680000-0000-4000-9100-000000000001",
+      kept: "a4680000-0000-4000-9100-000000000002",
+    };
+    const LIVE = "a4680000-0000-4000-9100-000000000003";
+    const defs = ownerRows<{ conrelid: string; conname: string; def: string }>(
+      `SELECT conrelid::regclass::text AS conrelid, conname, pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conname IN ('notifying_subscriptions_topic_known', 'notifying_notices_topic_known') ORDER BY conname`,
+    );
+    expect(defs).toHaveLength(2);
+    try {
+      const setup = runAsDatabaseOwner(
+        [
+          "DO $setup$",
+          "BEGIN",
+          WITH_TEST_TOPIC,
+          `  INSERT INTO public.notifying_subscriptions (id, user_id, org_id, topic, channel, minimum_severity) VALUES
+               ('${SUB.gone}', '${managerA.userId}', '${F.orgA}', '${TOPIC}', 'email', 'warn'),
+               ('${SUB.kept}', '${superAdmin.userId}', '${F.orgA}', '${TOPIC}', 'email', 'warn');`,
+          "END",
+          "$setup$",
+        ].join("\n"),
+      );
+      expect(setup.ok, setup.output).toBe(true);
+
+      // The holder deletes one subscription and commits only once the
+      // enqueue below waits on it; the enqueue's snapshot still sees the row.
+      const { holder, contender } = await raceAgainstHeldTransaction(
+        `  DELETE FROM public.notifying_subscriptions WHERE id = '${SUB.gone}';`,
+        async () =>
+          runAsDatabaseOwner(
+            [
+              "DO $enqueue$",
+              "DECLARE v_res jsonb := '{}'; v_out jsonb; v_state text; v_con text;",
+              "BEGIN",
+              `  EXECUTE $ddl$${TEST_SPEC}$ddl$;`,
+              worker(LIVE, JOB.duty, "installation", null, "10 minutes"),
+              "  BEGIN",
+              `    SELECT to_jsonb(e) INTO v_out FROM ${enqueue({ worker: LIVE })} e;`,
+              "    v_res := v_res || jsonb_build_object('enqueue', v_out);",
+              "  EXCEPTION WHEN OTHERS THEN",
+              "    GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_con = CONSTRAINT_NAME;",
+              "    v_res := v_res || jsonb_build_object('enqueue', jsonb_build_object('sqlstate', v_state, 'constraint', v_con));",
+              "  END;",
+              val("deliveries", `SELECT jsonb_agg(subscription_id) FROM public.notifying_deliveries WHERE org_id = '${F.orgA}'`),
+              "  RAISE EXCEPTION 'REPORT|%', v_res;",
+              "END",
+              "$enqueue$",
+            ].join("\n"),
+          ),
+      );
+      expect(holder.ok, holder.output).toBe(true);
+      const match = /REPORT\|(.*)/.exec(contender.output);
+      expect(match, contender.output).not.toBeNull();
+      const r = JSON.parse(match![1]) as { enqueue: unknown; deliveries: unknown };
+      expect(r.enqueue).toMatchObject({ disposition: "stored", deliveries: 1 });
+      expect(r.deliveries).toEqual([SUB.kept]);
+    } finally {
+      const restore = runAsDatabaseOwner(
+        [
+          "DO $restore$",
+          "BEGIN",
+          `  DELETE FROM public.notifying_subscriptions WHERE org_id = '${F.orgA}' AND topic = '${TOPIC}';`,
+          `  DELETE FROM public.notifying_notices WHERE org_id = '${F.orgA}' AND topic = '${TOPIC}';`,
+          ...defs.map(
+            (d) =>
+              `  ALTER TABLE ${d.conrelid} DROP CONSTRAINT IF EXISTS ${d.conname};\n` +
+              `  ALTER TABLE ${d.conrelid} ADD CONSTRAINT ${d.conname} ${d.def};`,
+          ),
+          "END",
+          "$restore$",
+        ].join("\n"),
+      );
+      expect(restore.ok, restore.output).toBe(true);
+    }
   });
 
   it.todo(

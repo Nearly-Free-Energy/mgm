@@ -745,6 +745,9 @@ BEGIN
 END;
 $$;
 
+-- Header item 5: decided by auth.uid(), which the service role does not
+-- carry, so authenticated alone (the operations functions' exception to the
+-- definer convention).
 REVOKE EXECUTE ON FUNCTION public.fn_notifying_unsubscribe(UUID, TEXT, TEXT) FROM PUBLIC, anon, service_role;
 GRANT  EXECUTE ON FUNCTION public.fn_notifying_unsubscribe(UUID, TEXT, TEXT) TO authenticated;
 
@@ -829,6 +832,9 @@ BEGIN
 END;
 $$;
 
+-- Header item 5: decided by auth.uid(), which the service role does not
+-- carry, so authenticated alone (the operations functions' exception to the
+-- definer convention).
 REVOKE EXECUTE ON FUNCTION public.fn_notifying_health(UUID) FROM PUBLIC, anon, service_role;
 GRANT  EXECUTE ON FUNCTION public.fn_notifying_health(UUID) TO authenticated;
 
@@ -884,6 +890,9 @@ BEGIN
 END;
 $$;
 
+-- Header item 5: decided by auth.uid(), which the service role does not
+-- carry, so authenticated alone (the operations functions' exception to the
+-- definer convention).
 REVOKE EXECUTE ON FUNCTION public.fn_notifying_source_counts(UUID, TEXT, UUID) FROM PUBLIC, anon, service_role;
 GRANT  EXECUTE ON FUNCTION public.fn_notifying_source_counts(UUID, TEXT, UUID) TO authenticated;
 
@@ -1007,13 +1016,22 @@ BEGIN
   END IF;
 
   -- Header item 7: each subscription whose minimum severity the notice meets.
+  -- FOR KEY SHARE: a subscription being deleted at this moment (by
+  -- fn_notifying_unsubscribe, or by the cascade from auth.users) is waited
+  -- for and then skipped, instead of being read unlocked and failing the
+  -- delivery's foreign key with 23503, which would roll the producer's
+  -- transaction back (header item 6). That holds while the producer's
+  -- transaction runs at READ COMMITTED, Postgres's default; at REPEATABLE
+  -- READ the wait ends in a serialization failure instead, so revisit this
+  -- if a producer ever runs at a higher isolation level.
   INSERT INTO public.notifying_deliveries (notice_id, org_id, subscription_id, channel)
   SELECT notice_id, _org, s.id, s.channel
     FROM public.notifying_subscriptions s
    WHERE s.org_id = _org
      AND s.topic = _topic
      AND (CASE s.minimum_severity WHEN 'info' THEN 1 WHEN 'warn' THEN 2 WHEN 'critical' THEN 3 END)
-         <= (CASE _severity WHEN 'info' THEN 1 WHEN 'warn' THEN 2 WHEN 'critical' THEN 3 END);
+         <= (CASE _severity WHEN 'info' THEN 1 WHEN 'warn' THEN 2 WHEN 'critical' THEN 3 END)
+     FOR KEY SHARE OF s;
   GET DIAGNOSTICS deliveries = ROW_COUNT;
 
   disposition := 'stored';
