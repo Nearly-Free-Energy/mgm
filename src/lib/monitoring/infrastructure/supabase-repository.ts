@@ -76,6 +76,24 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
       return outcome(answer);
     },
 
+    async listOpenIncidents(organizationId, limit) {
+      const answer = await supabase
+        .from("monitoring_incidents")
+        .select(INCIDENT_COLUMNS)
+        .eq("org_id", organizationId)
+        .is("resolved_at", null)
+        // 'critical' sorts before 'warn', the two severities an incident
+        // holds (monitoring_incidents' severity CHECK); if a third is added,
+        // revisit. The reader orders again by rank, so this only decides
+        // which incidents a limit keeps.
+        .order("severity", { ascending: true })
+        .order("opened_at", { ascending: true })
+        .order("id", { ascending: true })
+        .limit(limit)
+        .returns<MonitoringIncident[]>();
+      return outcome(answer);
+    },
+
     async getIncident(incidentId) {
       const answer = await supabase
         .from("monitoring_incidents")

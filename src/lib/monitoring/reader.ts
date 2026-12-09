@@ -1,20 +1,21 @@
 /**
- * MonitoringReader — the read of stored incidents (#471; RFC #454 § 3.1,
- * § 4.9).
+ * MonitoringReader — the read of stored incidents and of when each
+ * microgrid was last checked (#471, #473; RFC #454 § 3.1, § 4.9).
  *
  * Stored incidents stay readable while Monitoring is off (the incidents
- * table's `FOR SELECT` policy asks no plugin), so this read is a class of its
- * own, as the operations reader is: the capability extends it with its other
- * steps, and `composeMonitoringReader` (./compose.ts) hands out only these
- * two methods, with no gate, to a caller that must read while the plugin is
- * off (MON 6's incident pages). Each read goes through the caller's own
+ * table's `FOR SELECT` policy asks no plugin, and neither does
+ * fn_monitoring_health), so this read is a class of its own, as the
+ * operations reader is: the capability extends it with its other steps, and
+ * `composeMonitoringReader` (./compose.ts) hands out only these four
+ * methods, with no gate, to a caller that must read while the plugin is off
+ * (MON 6's incident pages and watchers, #473). Each read goes through the caller's own
  * client, so the policy decides what is visible, and each checks the
  * microgrid or incident against this request's organization first.
  *
  * It keeps nothing between steps and imports the repository interface only
  * (`__tests__/boundary.test.ts`).
  */
-import type { MonitoringIncident } from "@/lib/types/domain";
+import type { MonitoringHealthRow, MonitoringIncident } from "@/lib/types/domain";
 import { monitoringFailure, monitoringRefusal, monitoringUnavailable, type MonitoringFailure, type MonitoringResult } from "./errors";
 import type { MonitoringReaderContract, MonitoringRepository, MonitoringScope } from "./repository";
 
@@ -92,6 +93,45 @@ export class MonitoringReader implements MonitoringReaderContract {
     // The policy shows a super admin every organization's rows, so the
     // organization is checked on each row too.
     return { ok: true, data: answer.data.filter((row) => row.org_id === this.scope.organizationId) };
+  }
+
+  async listOpenIncidents(options: { limit?: number } = {}): Promise<MonitoringResult<MonitoringIncident[]>> {
+    const ended = this.inactive();
+    if (ended) return ended;
+    const limit = options.limit ?? LIST_LIMIT_DEFAULT;
+    if (!Number.isInteger(limit) || limit < 1 || limit > LIST_LIMIT_MAX) {
+      return monitoringFailure({
+        status: 400,
+        code: "monitoring_invalid_limit",
+        message: `Invalid limit — expected a whole number from 1 to ${LIST_LIMIT_MAX}.`,
+        field: "limit",
+      });
+    }
+    const answer = await this.repo.listOpenIncidents(this.scope.organizationId, limit);
+    if (answer.error) return monitoringRefusal(answer.error);
+    // The policy shows a super admin every organization's rows; the query
+    // names the organization, and each row is checked against it too.
+    const rank = (severity: string) => (severity === "critical" ? 0 : severity === "warn" ? 1 : 2);
+    return {
+      ok: true,
+      data: answer.data
+        .filter((row) => row.org_id === this.scope.organizationId && row.resolved_at === null)
+        .sort((a, b) => rank(a.severity) - rank(b.severity) || a.opened_at.localeCompare(b.opened_at) || a.id.localeCompare(b.id)),
+    };
+  }
+
+  /**
+   * Each microgrid's last evaluation and attempt, times only
+   * (fn_monitoring_health, which asks no plugin): so an open incident is
+   * shown with the time it was last checked while the plugin is off too
+   * (RFC #454 § 4.9), and the monitoring.checking watcher reads it.
+   */
+  async health(): Promise<MonitoringResult<MonitoringHealthRow[]>> {
+    const ended = this.inactive();
+    if (ended) return ended;
+    const answer = await this.repo.health(this.scope.organizationId);
+    if (answer.error) return monitoringRefusal(answer.error);
+    return { ok: true, data: answer.data };
   }
 
   async getIncident(incidentId: string): Promise<MonitoringResult<MonitoringIncident>> {

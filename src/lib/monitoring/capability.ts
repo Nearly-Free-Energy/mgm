@@ -18,7 +18,7 @@
  * mirror of the same rules (monitoring_records.test.ts), refuses again whatever
  * reaches it.
  */
-import type { MonitoringHealthRow, MonitoringRule } from "@/lib/types/domain";
+import type { MonitoringRule } from "@/lib/types/domain";
 import {
   monitoringDisabled,
   monitoringFailure,
@@ -105,14 +105,6 @@ export class MonitoringCapability extends MonitoringReader implements Monitoring
     const refused = await this.requireMicrogrid(microgridId);
     if (refused) return refused;
     const answer = await this.repo.setRule({ microgridId, detector, enabled, params });
-    if (answer.error) return monitoringRefusal(answer.error);
-    return { ok: true, data: answer.data };
-  }
-
-  async health(): Promise<MonitoringResult<MonitoringHealthRow[]>> {
-    const ended = this.inactive();
-    if (ended) return ended;
-    const answer = await this.repo.health(this.scope.organizationId);
     if (answer.error) return monitoringRefusal(answer.error);
     return { ok: true, data: answer.data };
   }
