@@ -202,7 +202,9 @@ it. The investigation views' loaders use it and nothing else
 built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
 (`409 notifying_disabled`, `503 notifying_gate_unavailable`), then one scope
 in which `NotifyingPlugin` loads after `requireOrganizationAudience` and
-provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`). It is
+provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`; in a
+worker scope of the `notifying-deliver` job it provides `notifyingDelivery`
+instead, also in that list). It is
 in `COMPOSERS`. The capability reads the caller's own subscriptions under
 their own-rows policy and calls `fn_notifying_subscribe`,
 `fn_notifying_unsubscribe`, `fn_notifying_health` and
