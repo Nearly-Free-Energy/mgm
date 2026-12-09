@@ -49,6 +49,8 @@ export const REQUEST_SERVICES = [
   "operations",
   "notifyingScope",
   "notifying",
+  "monitoringScope",
+  "monitoring",
 ] as const;
 
 export type OrganizationAccess =

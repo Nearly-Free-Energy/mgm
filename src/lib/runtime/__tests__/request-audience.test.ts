@@ -13,6 +13,7 @@ import { BillingReviewPlugin } from "@/lib/cordis/billing-review";
 import { MeteringPlugin } from "@/lib/metering/compose";
 import { OperationsPlugin } from "@/lib/operations/compose";
 import { NotifyingPlugin } from "@/lib/notifying/compose";
+import { MonitoringPlugin } from "@/lib/monitoring/compose";
 import { PaymentsPlugin } from "@/lib/payments/compose";
 import { TenantAppPlugin } from "@/lib/tenant-app/compose";
 import type { TenantUnit } from "@/lib/tenant-app/types";
@@ -43,6 +44,7 @@ const ORGANIZATION_PLUGINS: [string, Plugin.Object<never>, unknown][] = [
   ["billing", BillingPlugin as Plugin.Object<never>, { repository: {} }],
   ["operations", OperationsPlugin as Plugin.Object<never>, { repository: {}, metering: {} }],
   ["notifying", NotifyingPlugin as Plugin.Object<never>, { repository: {} }],
+  ["monitoring", MonitoringPlugin as Plugin.Object<never>, { repository: {}, detectors: {} }],
   ["payments", PaymentsPlugin as Plugin.Object<never>, { repository: {} }],
   ["billing-review", BillingReviewPlugin as Plugin.Object<never>, {}],
 ];

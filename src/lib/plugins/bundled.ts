@@ -5,8 +5,8 @@
  * so Settings, navigation, and mutation gates cannot drift from each other.
  * Database state lives in `mgm_plugins`. A missing row means the plugin's
  * `defaultEnabled`, which is "enabled" for every plugin but the tenant app,
- * the operations plugin, the assistant and Notifying, so existing
- * deployments keep working without a backfill.
+ * the operations plugin, the assistant, Notifying and Monitoring, so
+ * existing deployments keep working without a backfill.
  */
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_NAME =
@@ -21,6 +21,7 @@ export const TENANT_APP_PLUGIN_NAME = "tenant-app" as const;
 export const OPERATIONS_PLUGIN_NAME = "operations" as const;
 export const ASSISTANT_PLUGIN_NAME = "assistant" as const;
 export const NOTIFYING_PLUGIN_NAME = "notifying" as const;
+export const MONITORING_PLUGIN_NAME = "monitoring" as const;
 
 export type MgmPluginName =
   | typeof ORGANIZATION_DIRECTORY_PLUGIN_NAME
@@ -32,7 +33,8 @@ export type MgmPluginName =
   | typeof TENANT_APP_PLUGIN_NAME
   | typeof OPERATIONS_PLUGIN_NAME
   | typeof ASSISTANT_PLUGIN_NAME
-  | typeof NOTIFYING_PLUGIN_NAME;
+  | typeof NOTIFYING_PLUGIN_NAME
+  | typeof MONITORING_PLUGIN_NAME;
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_VERSION = "0.1.0";
 export const COMMUNITY_MANAGEMENT_PLUGIN_VERSION = "0.1.0";
@@ -44,6 +46,7 @@ export const TENANT_APP_PLUGIN_VERSION = "0.1.0";
 export const OPERATIONS_PLUGIN_VERSION = "0.1.0";
 export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
 export const NOTIFYING_PLUGIN_VERSION = "0.1.0";
+export const MONITORING_PLUGIN_VERSION = "0.1.0";
 
 /**
  * The capabilities a catalog entry may list in `provides`. Each is named as a
@@ -195,7 +198,8 @@ export interface BundledPlugin {
    * row for it. Absent means true. `false` makes the plugin off until an
    * operator turns it on for each organization (the tenant app, RFC
    * mgm#197 § 3, the operations plugin, #133, the assistant, ADR-007
-   * decision 5, and Notifying, RFC #454 § 3.3). The database answers the
+   * decision 5, and Notifying and Monitoring, RFC #454 § 3.3). The database
+   * answers the
    * same question in `mgm_plugin_enabled_for_org`, which lists these plugins
    * by name; the gate, the GUI host and the composers read plugin state
    * there, Settings → Plugins reads it here (resolvePluginStatuses). If a
@@ -695,6 +699,43 @@ export const NOTIFYING_PLUGIN: BundledPlugin = {
   tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries"],
 };
 
+export const MONITORING_PLUGIN: BundledPlugin = {
+  name: MONITORING_PLUGIN_NAME,
+  // Its gate code is monitoring_disabled (RFC #454 § 1).
+  alias: "monitoring",
+  version: MONITORING_PLUGIN_VERSION,
+  displayName: "Monitoring",
+  description:
+    "Checks this organization's sites on a schedule, with no one signed in, and records an incident when a site loses the grid or a gateway or the metering backend stops reporting, and when it recovers. Its rules are set per microgrid. With Notifying on, staff who subscribe are also told by email. Off until an organization manager turns it on; stored incidents stay readable while it is off.",
+  // Community management and metering (RFC #454 § 3.1): it checks a
+  // community's microgrids, and reads their present values through
+  // Metering's provider registry. Not Notifying: an organization may turn
+  // Notifying off while Monitoring is on, and incidents then show only in
+  // MGM (§ 3.3). If Monitoring ever reads Notifying's records or needs its
+  // delivery to work, revisit that, and the boundary test
+  // (src/lib/monitoring/__tests__/boundary.test.ts).
+  dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME, METERING_PLUGIN_NAME],
+  core: false,
+  // Off without a state row (RFC #454 § 3.3): it makes MGM read an
+  // organization's backend on a schedule, which a missing row must not do
+  // for every organization. Off also keeps it from blocking metering or
+  // community management from being turned off: validatePluginToggle counts
+  // a dependent with no row at its default.
+  defaultEnabled: false,
+  provides: ["Detect Grid Outages", "Monitor Equipment Health"],
+  // None yet. The monitoring-evaluate worker's route
+  // (/api/workers/monitoring-evaluate) comes with MON 5 (#472), and the
+  // action routes under /api/microgrids/[id]/monitoring with the incidents,
+  // incident and rules pages (/microgrids/[id]/incidents,
+  // /microgrids/[id]/incidents/[incidentId] and
+  // /microgrids/[id]/setup/monitoring) with MON 6 (#473), each added here in
+  // its own pull request (RFC #454 § 3.1, § 7.1).
+  routes: [],
+  pages: [],
+  // Migration 20261209110000 (#471, MON 4).
+  tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
+};
+
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   ORGANIZATION_DIRECTORY_PLUGIN,
   COMMUNITY_MANAGEMENT_PLUGIN,
@@ -706,6 +747,7 @@ export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   OPERATIONS_PLUGIN,
   ASSISTANT_PLUGIN,
   NOTIFYING_PLUGIN,
+  MONITORING_PLUGIN,
 ] as const;
 
 /** Whether `plugin` is on for an organization with no `mgm_plugins` row for it. */

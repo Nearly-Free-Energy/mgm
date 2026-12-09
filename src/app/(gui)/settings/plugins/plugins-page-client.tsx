@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   ASSISTANT_PLUGIN_NAME,
+  MONITORING_PLUGIN_NAME,
   NOTIFYING_PLUGIN_NAME,
   OPERATIONS_PLUGIN_NAME,
   TENANT_APP_PLUGIN_NAME,
@@ -62,6 +63,14 @@ function offNote(name: string): string {
     // before it was turned on again (RFC #454 § 4.9). If either stops
     // holding, revisit this note.
     return "While it is off, no notice is stored or sent for this organization, and notices waiting to be sent are not sent later. Subscriptions are kept.";
+  }
+  if (name === MONITORING_PLUGIN_NAME) {
+    // fn_monitoring_set_rule refuses while it is off (20261209110000), the
+    // incidents' read policy asks no plugin, and MON 5's monitoring-evaluate
+    // job takes no microgrid of an organization with it off and resolves
+    // incidents left open as unchecked when it is turned on again (RFC #454
+    // § 4.9). If any of that stops holding, revisit this note.
+    return "While it is off, this organization's sites are not checked and no incident is opened. Rules and past incidents are kept, and incidents stay readable.";
   }
   return "Disabled plugins keep existing records; community, microgrid, and tenant writes fail closed until the plugin is re-enabled.";
 }

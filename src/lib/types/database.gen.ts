@@ -1011,6 +1011,226 @@ export type Database = {
           },
         ]
       }
+      monitoring_detector_state: {
+        Row: {
+          detector: string
+          id: string
+          last_attempt_at: string
+          last_evaluated_at: string
+          last_reading_at: string | null
+          last_usable_at: string | null
+          microgrid_id: string
+          open_depth: number | null
+          open_opened_at: string | null
+          open_severity: string | null
+          open_since: string | null
+          resolved_at: string | null
+          run_count: number | null
+          run_depth: number | null
+          run_since: string | null
+          run_toward: string | null
+          subject_device_id: string | null
+          subject_edge_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          detector: string
+          id?: string
+          last_attempt_at: string
+          last_evaluated_at: string
+          last_reading_at?: string | null
+          last_usable_at?: string | null
+          microgrid_id: string
+          open_depth?: number | null
+          open_opened_at?: string | null
+          open_severity?: string | null
+          open_since?: string | null
+          resolved_at?: string | null
+          run_count?: number | null
+          run_depth?: number | null
+          run_since?: string | null
+          run_toward?: string | null
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Update: {
+          detector?: string
+          id?: string
+          last_attempt_at?: string
+          last_evaluated_at?: string
+          last_reading_at?: string | null
+          last_usable_at?: string | null
+          microgrid_id?: string
+          open_depth?: number | null
+          open_opened_at?: string | null
+          open_severity?: string | null
+          open_since?: string | null
+          resolved_at?: string | null
+          run_count?: number | null
+          run_depth?: number | null
+          run_since?: string | null
+          run_toward?: string | null
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_detector_state_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_detector_state_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_detector_state_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "microgrid_shared_devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_detector_state_subject_edge_id_fkey"
+            columns: ["subject_edge_id"]
+            isOneToOne: false
+            referencedRelation: "edges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      monitoring_incidents: {
+        Row: {
+          detector: string
+          escalated_at: string | null
+          facts: NonNullable<Json>
+          id: string
+          microgrid_id: string
+          opened_at: string
+          org_id: string
+          resolution: string | null
+          resolved_at: string | null
+          severity: string
+          started_at: string
+          subject_device_id: string | null
+          subject_edge_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          detector: string
+          escalated_at?: string | null
+          facts: NonNullable<Json>
+          id?: string
+          microgrid_id: string
+          opened_at: string
+          org_id: string
+          resolution?: string | null
+          resolved_at?: string | null
+          severity: string
+          started_at: string
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Update: {
+          detector?: string
+          escalated_at?: string | null
+          facts?: NonNullable<Json>
+          id?: string
+          microgrid_id?: string
+          opened_at?: string
+          org_id?: string
+          resolution?: string | null
+          resolved_at?: string | null
+          severity?: string
+          started_at?: string
+          subject_device_id?: string | null
+          subject_edge_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_incidents_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_subject_device_id_fkey"
+            columns: ["subject_device_id"]
+            isOneToOne: false
+            referencedRelation: "microgrid_shared_devices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "monitoring_incidents_subject_edge_id_fkey"
+            columns: ["subject_edge_id"]
+            isOneToOne: false
+            referencedRelation: "edges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      monitoring_rules: {
+        Row: {
+          created_at: string
+          detector: string
+          enabled: boolean
+          id: string
+          microgrid_id: string
+          params: NonNullable<Json>
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          detector: string
+          enabled: boolean
+          id?: string
+          microgrid_id: string
+          params: NonNullable<Json>
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          detector?: string
+          enabled?: boolean
+          id?: string
+          microgrid_id?: string
+          params?: NonNullable<Json>
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_rules_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notifying_deliveries: {
         Row: {
           attempt_count: number
@@ -2611,6 +2831,60 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      fn_monitoring_health: {
+        Args: { _org_id: string }
+        Returns: {
+          last_attempt_at: string
+          last_evaluated_at: string
+          microgrid_id: string
+        }[]
+      }
+      fn_monitoring_incident_facts_error: {
+        Args: { _detector: string; _facts: Json }
+        Returns: string
+      }
+      fn_monitoring_number_problem: {
+        Args: {
+          _field: string
+          _integer: boolean
+          _max: number
+          _min: number
+          _object: Json
+        }
+        Returns: string
+      }
+      fn_monitoring_rule_params_error: {
+        Args: { _detector: string; _params: Json }
+        Returns: string
+      }
+      fn_monitoring_set_rule: {
+        Args: {
+          _detector: string
+          _enabled: boolean
+          _microgrid_id: string
+          _params: Json
+        }
+        Returns: {
+          created_at: string
+          detector: string
+          enabled: boolean
+          id: string
+          microgrid_id: string
+          params: NonNullable<Json>
+          updated_at: string
+          updated_by: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "monitoring_rules"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_monitoring_subject_on_microgrid: {
+        Args: { _device: string; _edge: string; _microgrid: string }
+        Returns: boolean
       }
       fn_next_invoice_number: {
         Args: { p_community_id: string; p_year: number }
