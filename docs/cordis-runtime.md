@@ -15,7 +15,7 @@ loads the platform plugins into it:
 | `mgm-gate` | `mgmGate` — organization resolution + per-org plugin enablement | `mgmCatalog` |
 | `mgm-surface` | `mgmSurface` — capability GUI contributions and installed GUI metadata, checked when they register (`src/lib/gui/host/server/surface-registry.ts`) | `mgmCatalog` |
 | `<gui name>` | installs a compiled-in GUI's metadata (`src/gui/meta.ts`, `guiInstallPlugin`) | `mgmSurface` |
-| `<capability>-surface` | contributes a capability's GUI navigation, and later its views and actions (`src/lib/<capability>/surface-plugin.ts`, contributing `src/lib/<capability>/surface.ts`), one plugin each for `organization-directory`, `community-management`, `metering`, `billing`, `payments`, `tenant-app`, `operations` and `notifying` | `mgmSurface` |
+| `<capability>-surface` | contributes a capability's GUI navigation, and later its views and actions (`src/lib/<capability>/surface-plugin.ts`, contributing `src/lib/<capability>/surface.ts`), one plugin each for `organization-directory`, `community-management`, `metering`, `billing`, `payments`, `tenant-app`, `operations`, `notifying` and `monitoring` | `mgmSurface` |
 | `metering-providers` | `meteringProviders` — registry of metering provider factories | — |
 | `openems-metering` | registers the `openems` factory | `meteringProviders` |
 | `fixture-metering` | registers the `synthetic` factory (site samples and per-meter energy series), only while `MGM_METERING_FIXTURES` is on (`src/lib/metering/fixture/plugin.ts`) | `meteringProviders` |
@@ -209,7 +209,7 @@ their own-rows policy and calls `fn_notifying_subscribe`,
 `fn_notifying_source_counts` with the caller's own client, re-reading the
 plugin's state before each write; none of those functions is granted to the
 service role. The two reads ask no plugin in the database, so a reader that
-must work while Notifying is off (Monitoring's incident page, MON 6) calls
+must work while Notifying is off (Monitoring's incident page, MON 6, #473) calls
 `fn_notifying_source_counts` with the person's own client rather than
 composing. `composeNotifyingReader` (NTF 3, #470) is Notifying's reader
 composer, built as `composeOperationsReader` is: `authorizeOrganization`, no
@@ -237,11 +237,27 @@ state before the write and holding a rule's params to the detector's own
 `checkParams` first; neither function is granted to the service role.
 `composeMonitoringReader` is to it what `composeOperationsReader` is to
 `composeOperations`: it runs `authorizeOrganization`, asks no gate, loads no
-scope, and hands out only `listIncidents` and `getIncident`
-(`MonitoringReaderContract`), so stored incidents stay readable while
-Monitoring is off; it is not in `COMPOSERS`. Monitoring's capability loads
-into no worker scope yet; MON 5 opts it in, by name, to the
-`monitoring-evaluate` job's.
+scope, and hands out only `listIncidents`, `getIncident`, `listOpenIncidents`
+(the organization's open incidents, critical first) and `health`
+(`fn_monitoring_health`'s times, which ask no plugin)
+(`MonitoringReaderContract`), so stored incidents, and when each microgrid
+was last checked, stay readable while Monitoring is off; it is not in
+`COMPOSERS`. Monitoring's capability loads into no worker scope yet; MON 5
+opts it in, by name, to the `monitoring-evaluate` job's.
+
+Monitoring's GUI contribution (`src/lib/monitoring/surface.ts`, registered by
+`MonitoringSurfacePlugin`, MON 6, #473) is the `monitoring.incidents` list,
+attached to a microgrid as a tab, the `monitoring.incident` view at
+`/microgrids/[id]/incidents/[incidentId]` (the plugin's own entity kind,
+`monitoring.incident`, resolved through `incidentOrganization`), both read
+through `composeMonitoringReader`, and the `monitoring.rules` view at
+`/microgrids/[id]/setup/monitoring`, read through `composeMonitoring`; the
+`monitoring.incidents` and `monitoring.checking` watchers, from stored rows
+only; and the `monitoring.set-rule` action, `PUT
+/api/microgrids/[id]/monitoring/rules`, which composes `composeMonitoring`.
+The incident page counts its notices with `fn_notifying_source_counts`, the
+one Notifying function Monitoring's code names, with the person's own
+client.
 
 The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
 registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the

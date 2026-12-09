@@ -8,7 +8,7 @@ summary: Checks an organization's sites on a schedule and records an incident wh
 
 <PluginFacts />
 
-This page is for an organization manager deciding whether to turn Monitoring on, and for the operator of the installation. Monitoring is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records and its rules, and the scheduled check, the incident pages and the rules page arrive in later releases. Until the scheduled check ships, turning it on checks nothing.
+This page is for an organization manager deciding whether to turn Monitoring on, and for the operator of the installation. Monitoring is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records, its rules, its incident pages and its rules page, and the scheduled check arrives in a later release. Until the scheduled check ships, turning it on checks nothing, so the incident pages stay empty and every microgrid shows as not checked yet.
 
 ## What it does
 
@@ -19,11 +19,19 @@ Monitoring checks each microgrid of the organization on a schedule, with no one 
 - **Rules per microgrid.** Each detector has a rule per microgrid: whether it runs, and its settings. The gateway and grid detectors run with settings that suit any site until someone changes them; a detector whose levels depend on the site's equipment stays off until someone enters them.
 - **Telling people.** With [Notifying](/plugins/notifying) on, the staff who subscribe are told by email when an incident opens, gets worse and ends. Without it, incidents show only in MGM.
 
+## The pages
+
+Each microgrid has an **Incidents** tab while Monitoring is on (`/microgrids/<id>/incidents`): its incidents, open ones first, each with what it is about, its severity, when its condition began and ended, and how long it lasted. An incident's own page adds what the check read (a voltage, a level, how many checks in a row), when the microgrid was last checked while the incident is open, how many notices were sent about it at each step (or that Notifying is off), and links to that day's Operations page and to the microgrid's investigations. An incident is never closed by hand: it ends when the condition does, or as unchecked when checking stopped.
+
+The **Rules** page (`/microgrids/<id>/setup/monitoring`, linked from the incident pages) shows each condition Monitoring checks on the microgrid, its settings and when they were last changed, and **Change** for each: whether it is checked, how many checks in a row confirm a change, how long to stay quiet after an incident, and, for a grid outage, the voltage it is below and the voltage it is back at. It also says when the microgrid was last checked, whether its metering backend is set up, and who is told: while Notifying is on, the staff who subscribe, from their Notifications page; while it is off, nobody, and incidents show only in MGM.
+
+The organization's staff see a signal, while Monitoring is on, for each open incident, and for each microgrid that is not being checked: Metering is off, it has no metering backend set up, its checks are not completing, it has not been checked yet, or it has not been checked for ten minutes. An offline gateway shows both as an incident and as Metering's own gateway signal.
+
 ## Turning it on and off
 
 Monitoring is off for an organization until an organization manager turns it on, because it makes MGM read the organization's metering backend on a schedule. It needs [Community management](/plugins/community-management) and [Metering](/plugins/metering). It does not need Notifying, and no plugin needs it. See [Turn plugins on and off](/operate/plugins).
 
-While it is off, rules cannot be changed and the organization's sites are not checked. Rules and past incidents are kept, and incidents stay readable.
+While it is off, rules cannot be changed, the Rules page is closed and the organization's sites are not checked. Rules and past incidents are kept, and the incident pages stay readable.
 
 ## What it keeps
 
