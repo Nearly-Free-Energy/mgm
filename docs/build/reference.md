@@ -120,6 +120,8 @@ A composer is the function a route calls. It checks access, decides on the plugi
 | `composeBilling` | Yes | Yes: `409` or `503` |
 | `composeOperations` | Yes | Yes, reads included: `409` or `503` |
 | `composeOperationsReader` | Yes | No. It hands out the capability's two reads only, so stored investigations stay readable while the plugin is off |
+| `composeNotifying` | Yes | Yes, reads included: `409` or `503` |
+| `composeNotifyingReader` | Yes | No. It hands out a person's own subscriptions and the delivery health only, so the subscriptions page stays readable while the plugin is off |
 | `composeTenantApp` | Yes, as the unit's tenant, not as staff | Yes, reads included: `409` or `503` |
 | `composePayments` | Yes | New checkouts only, inside the capability |
 | `composePaymentsPublic` | No: the caller has no user session | New checkouts only, inside the capability |

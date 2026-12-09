@@ -8,7 +8,7 @@ summary: Sends staff, by email, the notices they subscribe to when another plugi
 
 <PluginFacts />
 
-This page is for an organization manager deciding whether to turn Notifying on, and for the operator of the installation. Notifying is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records and its email channel, and the page, the subscriptions and the sending job arrive in later releases. Until another plugin produces notices (Monitoring, which reports a site's incidents), there is nothing to subscribe to.
+This page is for an organization manager deciding whether to turn Notifying on, and for the operator of the installation. Notifying is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records, its email channel and its Notifications page, and the sending job arrives in a later release. Until another plugin produces notices (Monitoring, which reports a site's incidents), there is nothing to subscribe to, and the page says so.
 
 ## What it does
 
@@ -19,6 +19,17 @@ Notifying is general-purpose. It knows nothing of incidents or sites: a plugin t
 - **Email.** Notices go by email through the organization's own mail sender when it has one, and through the installation's otherwise, the same way invitations do. A later channel, such as SMS, would be a plugin of its own.
 - **Not moved here.** Invitations, tenant-access notices and sign-in mail stay where they are and do not depend on this switch.
 
+## The Notifications page
+
+Each person has their own Notifications page in each organization they are staff of (**Notifications** in the system menu, at `/organizations/<id>/notifications`). It lists the topics whose producing plugin is on for the organization, and for each one whether you subscribe and from which severity:
+
+- **Subscribe** to a topic, from everything, from warnings, or from critical notices only; **Change** the severity, or **Unsubscribe**. A subscription to a topic whose producing plugin has since been turned off is shown as paused, so you can still remove it.
+- **Send me a test notice** sends you a test notice by email at once, so you can see that notices reach you before the night it matters. Each person can send five a day (counted by UTC date); a send counts even when it cannot be delivered, and the page tells you why it failed.
+
+Nobody else sees your subscriptions or your address, and nobody can subscribe you. While Notifying is off the page still lists your subscriptions, with its actions turned off.
+
+The organization's staff also see a signal, while Notifying is on, when deliveries are waiting more than ten minutes (the sending job has stopped or fallen behind), when deliveries failed for good in the last seven days, or when a topic whose producer is on has no subscriber.
+
 ## Turning it on and off
 
 Notifying is off for an organization until an organization manager turns it on, because it makes MGM send mail in the organization's name on a schedule. It needs only [Organization directory](/plugins/organization-directory), and no plugin needs it: a plugin that produces notices works with Notifying off, and its events then show only inside MGM. See [Turn plugins on and off](/operate/plugins).
@@ -27,7 +38,7 @@ While it is off, no notice is stored or sent for the organization, and notices t
 
 ## What it keeps
 
-Three tables: subscriptions, notices (one per event a plugin hands over, holding numbers and codes and a few display names, never free text) and deliveries (one per notice and subscriber, with its status and attempts). A person reads only their own subscriptions; no signed-in user or API role reads the notices or deliveries, or writes any of the three tables directly. Every write goes through database functions that check the caller, their access to the organization and the plugin's state. Deleting an organization deletes all three; deleting a person deletes their subscriptions.
+Three tables: subscriptions, notices (one per event a plugin hands over, holding numbers and codes and a few display names, never free text) and deliveries (one per notice and subscriber, with its status and attempts); and a fourth, small one that counts each person's test notices for the day. A person reads only their own subscriptions; no signed-in user or API role reads the notices or deliveries, or writes any of the three tables directly. Every write goes through database functions that check the caller, their access to the organization and the plugin's state. Deleting an organization deletes all three; deleting a person deletes their subscriptions.
 
 ## Learn more
 
