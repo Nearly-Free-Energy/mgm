@@ -6,7 +6,8 @@ import {
 } from "../fixture-provider";
 import { generateDeviceEnergySeries } from "../fixture/meter-energy";
 import { generateSiteSamples } from "../fixture/site-samples";
-import type { DeviceEnergySeriesRequest, SiteSamplesRequest } from "../types";
+import { MeteringError } from "../errors";
+import type { DeviceEnergySeriesRequest, SiteNow, SiteNowRequest, SiteSamplesRequest } from "../types";
 
 const request = {
   microgridId: "microgrid-1",
@@ -187,5 +188,84 @@ describe("FixtureMeteringProvider.getDeviceEnergySeries", () => {
       statusCode: 400,
     });
     expect(generator).not.toHaveBeenCalled();
+  });
+});
+
+describe("FixtureMeteringProvider.readSiteNow", () => {
+  const AT = Date.UTC(2026, 0, 5, 9, 0);
+  const sources = {
+    gateways: [
+      { edgeId: "gw-1", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}1` },
+      { edgeId: "gw-2", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}2` },
+    ],
+    battery: { id: "battery-1", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}1`, componentId: "ess0" },
+    gridMeter: { id: "grid-1", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}1`, componentId: "meter0" },
+  };
+  const nowRequest = (overrides: Partial<SiteNowRequest["sources"]> = {}): SiteNowRequest => ({
+    microgridId: "microgrid-1",
+    sources: { ...sources, ...overrides },
+  });
+
+  it.each<[string, SiteNow]>([
+    [
+      "a site with every value",
+      {
+        readAt: AT,
+        gateways: [
+          { edgeId: "gw-1", state: "online", at: AT },
+          { edgeId: "gw-2", state: "online", at: AT },
+        ],
+        grid: { l1: { value: 230, at: AT }, l2: { value: 231, at: AT }, l3: { value: 229, at: AT } },
+        battery: {
+          socPct: { value: 70, at: AT },
+          voltageV: { value: 52, at: AT },
+          powerW: { value: 400, at: AT, direction: "discharging" },
+        },
+      },
+    ],
+    [
+      "a disabled battery, whose values are absent, not zero",
+      { readAt: AT, gateways: [{ edgeId: "gw-1", state: "online", at: AT }], grid: { l1: { value: 230, at: AT } }, battery: {} },
+    ],
+    [
+      "an offline gateway",
+      { readAt: AT, gateways: [{ edgeId: "gw-1", state: "offline", at: AT }], grid: {}, battery: {} },
+    ],
+  ])("gives %s as its generator gives it", async (_label, site) => {
+    const generator = vi.fn(() => site);
+    const provider = new FixtureMeteringProvider([], { siteNow: generator });
+    const now = await provider.readSiteNow(nowRequest());
+    expect(now).toEqual(site);
+    expect(generator).toHaveBeenCalledWith(nowRequest());
+  });
+
+  it("passes on a backend that cannot be read", async () => {
+    const provider = new FixtureMeteringProvider([], {
+      siteNow: () => {
+        throw new MeteringError("unreachable", "METERING_UNAVAILABLE", 503);
+      },
+    });
+    await expect(provider.readSiteNow(nowRequest())).rejects.toMatchObject({ code: "METERING_UNAVAILABLE" });
+  });
+
+  it.each([
+    ["a gateway", { gateways: [{ edgeId: "gw-real", edgeOpenemsId: "edge0" }] }],
+    ["a battery", { battery: { id: "battery-real", edgeOpenemsId: "edge0", componentId: "ess0" } }],
+    ["a grid meter", { gridMeter: { id: "grid-real", edgeOpenemsId: "edge0", componentId: "meter0" } }],
+  ])("refuses %s on a real edge, so it never stands in for a real site", async (_label, overrides) => {
+    const generator = vi.fn();
+    const provider = new FixtureMeteringProvider([], { siteNow: generator });
+    await expect(provider.readSiteNow(nowRequest(overrides))).rejects.toMatchObject({
+      code: "METERING_INVALID_DATA",
+      statusCode: 400,
+    });
+    expect(generator).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 without a generator", async () => {
+    await expect(new FixtureMeteringProvider([]).readSiteNow(nowRequest())).rejects.toMatchObject({
+      code: "METERING_CONFIGURATION",
+      statusCode: 503,
+    });
   });
 });

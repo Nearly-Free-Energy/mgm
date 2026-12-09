@@ -206,6 +206,8 @@ const reference: DefaultTheme.SidebarItem[] = [
       { text: "ADR-007 Agentic operation and the model data boundary", link: "/adr/ADR-007-agentic-operation-and-model-data-boundary" },
       { text: "ADR-008 Sign-in for clients that are not a browser", link: "/adr/ADR-008-sign-in-for-clients-that-are-not-a-browser" },
       { text: "ADR-009 Assistant harness, outbound data and run limits", link: "/adr/ADR-009-assistant-harness-outbound-data-and-run-limits" },
+      { text: "ADR-010 Unattended work and worker identity", link: "/adr/ADR-010-unattended-work-and-worker-identity" },
+      { text: "ADR-011 Monitoring and Notifying", link: "/adr/ADR-011-monitoring-and-notifying" },
     ],
   },
 ];
