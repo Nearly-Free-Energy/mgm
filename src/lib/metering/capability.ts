@@ -54,6 +54,7 @@ import type {
   DiscoveredMeter,
   MeteringProvider,
   OpeningRegisterInput,
+  SiteNowSources,
   SiteSamples,
   SiteSources,
 } from "./types";
@@ -201,6 +202,28 @@ export function pickSiteSources(
     pv: first("pv_meter"),
     houseMeters: linkedHouseMeters(sorted, houseMeterIds).filter(usableFor(filter)).map(config),
     houseMetersUnreadable: unreadableHouseMeters(devices, houseMeterIds, filter).length,
+  };
+}
+
+/**
+ * What a present read covers (MeteringProvider.readSiteNow): every gateway
+ * of the microgrid with a source id, and the battery and grid meter that
+ * pickSiteSources chooses for the daily operations view, so an alert and that
+ * day's chart read the same devices. If pickSiteSources comes to choose
+ * otherwise, or a site may hold a battery or grid meter it does not choose,
+ * revisit this.
+ */
+export function pickSiteNowSources(
+  devices: ManagedDevice[],
+  edges: readonly { id: string; openemsEdgeId: string }[]
+): SiteNowSources {
+  const { battery, gridMeter } = pickSiteSources(devices);
+  return {
+    gateways: edges
+      .filter((edge) => edge.openemsEdgeId)
+      .map((edge) => ({ edgeId: edge.id, edgeOpenemsId: edge.openemsEdgeId })),
+    battery,
+    gridMeter,
   };
 }
 

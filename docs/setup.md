@@ -267,6 +267,8 @@ browser bundle or the image. The decision is recorded in
 | `PAYMENTS_WORKER_SECRET` | for online payments | no | A strong random secret for the payment reconcile worker, `POST /api/payments/reconcile-worker`, which the database's scheduled job calls every five minutes. The route compares it with the request's `x-payments-worker-secret` header and answers 403 when they differ. No default: while it is unset or blank the route answers `503` and reconciles nothing. The same value is stored in Supabase Vault as `payments_worker_secret` ([Payments rollout](payments-rollout.md)) |
 | `MGM_SCHEDULER_SECRET` | once a release ships a worker job | no | A strong random secret for the scheduler: the database's scheduled jobs (pg_cron) send it to MGM's worker routes, `POST /api/workers/<job>`, in the `x-mgm-scheduler-secret` header, never as a bearer token, which middleware would read as an app's token and refuse (RFC #398 § 5). Each worker route compares it with the header in constant time before it does anything else, and answers `403 scheduler_refused` when they differ. No default: while it is unset or blank every worker route answers `503 scheduler_not_configured` and runs nothing. The same value is stored in Supabase Vault as `mgm_scheduler_secret`, which the jobs' cron entries read; keep an offline copy, as for the payment worker's secret ([backup and restore](runbooks/backup-and-restore.md)). It identifies the installation's scheduler, not a worker: each run is leased and recorded in the database. It is not `PAYMENTS_WORKER_SECRET`, which stays the payment worker's own. No release reads it yet: the first worker jobs, monitoring and notifying, bring their routes and cron entries with them |
 | `OPENEMS_KEYCLOAK_TOKEN_URLS` | for OpenEMS with Keycloak client credentials | no | The Keycloak token endpoints this installation approves: a comma-separated list of exact `https` URLs ([OpenEMS Keycloak token endpoints](#openems-keycloak-token-endpoints)). No default: while it is unset or empty no endpoint is approved and every Keycloak token request is refused. Read each time a token is needed (`src/lib/openems/keycloak.ts`) |
+| `MGM_MONITORING_HEARTBEAT_URL` | no | no | **Not read yet**: the `monitoring-evaluate` job that requests it is built by MON 5 (#472). An outside uptime check's URL, requested after each completed run of Monitoring's scheduled check ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
+| `MGM_NOTIFYING_HEARTBEAT_URL` | no | no | **Not read yet**: the `notifying-deliver` job that requests it is built by NTF 2 (#469). An outside uptime check's URL, requested after each completed run of Notifying's delivery job while deliveries are not stuck ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
 
 How it works: the root layout renders per request (it is never prerendered or
 served from a shared cache), validates the three `MGM_PUBLIC_*` values, and
@@ -322,6 +324,35 @@ made, an entry that is not `https` is refused, and a redirect from the
 endpoint is never followed. The setting holds URLs only, never client
 secrets: each microgrid's client id and encrypted client secret stay in its
 own configuration in MGM.
+
+### Heartbeats for Monitoring and Notifying
+
+**Not built yet.** The Monitoring and Notifying plugins (RFC #454, ADR-011)
+are being built; MON 5 (#472) and NTF 2 (#469) add the two jobs that read
+these settings. Until they merge, MGM reads neither variable.
+
+Monitoring checks each site on a schedule (`monitoring-evaluate`, every two
+minutes) and Notifying sends its notices on a schedule (`notifying-deliver`,
+every minute). Inside MGM, a job that stops or falls behind shows on the
+workers view and in each plugin's own signal, but only to someone who has
+MGM open. A heartbeat is the sign that still works when the scheduler, the
+application or the database is down.
+
+- `MGM_MONITORING_HEARTBEAT_URL`: the `monitoring-evaluate` route requests
+  this URL after each run that completed.
+- `MGM_NOTIFYING_HEARTBEAT_URL`: the `notifying-deliver` route requests this
+  URL after each run that completed, except while deliveries are stuck: a
+  due delivery more than ten minutes old, or a run that attempted sends and
+  sent none. So a check that alerts when the heartbeat stops also alerts
+  when every send fails.
+
+Point each at an outside uptime check of the "expect a request every N
+minutes" kind, set to alert after a few missed intervals, and check that
+each alerts while its job is paused. Both are optional, because MGM cannot
+require an outside service. Treat each URL as a secret if the check's
+service puts its token in the URL. The scheduler's own header secret, which
+both jobs' routes will check, is not documented yet: RFC #398's E8 (#464)
+adds it to this page with the worker routes.
 
 ### Supabase Auth settings
 
