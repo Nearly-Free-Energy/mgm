@@ -23,9 +23,11 @@ loads the platform plugins into it:
 | `pesapal` | registers the `pesapal` factory | `paymentProviderRegistry` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
-| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins, and empty until one registers (MON 5 adds `monitoring.incident`). A topic gives its id, producing plugin, title (a short noun phrase, fixed copy, 1 to 60 characters, that the subscriptions page and the `notifying.delivery` watcher show), audience, events, the shape of its facts and labels, and its renderer. It refuses a topic whose audience is not `staff`, whose id is not namespaced by its producer's alias or that has no title of 1 to 60 characters, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
+| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins; Monitoring's registers `monitoring.incident` (MON 5, `src/lib/monitoring/incident-topic.ts`). A topic gives its id, producing plugin, title (a short noun phrase, fixed copy, 1 to 60 characters, that the subscriptions page and the `notifying.delivery` watcher show), audience, events, the shape of its facts and labels, and its renderer. It refuses a topic whose audience is not `staff`, whose id is not namespaced by its producer's alias or that has no title of 1 to 60 characters, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
 | `notice-channels` | `noticeChannels` — registry of notice channels (`src/lib/notifying/channels.ts`, RFC #454 § 4.7); a root service. The same test compares its ids with the channel CHECKs | — |
 | `notifying-platform` | registers the `email` channel, which sends through core `sendNotice` with the root's `mailTransports` (`src/lib/notifying/email-channel.ts`); Notifying's surface contribution is `notifying-surface`'s (NTF 3, #470) | `noticeChannels`, `mailTransports` |
+| `monitoring-detectors` | `monitoringDetectors` — registry of Monitoring's detectors (`src/lib/monitoring/registry.ts`, RFC #454 § 4.2); a root service, not a request one | — |
+| `monitoring-platform` | registers the bundled detectors and the `monitoring.incident` topic (`src/lib/monitoring/platform-plugin.ts`) | `monitoringDetectors`, `noticeTopics` |
 | `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
 | `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable and `MGM_ANTHROPIC_MODEL` (default `claude-sonnet-5-5`) is a usable model name (`src/lib/assistant-models/anthropic-plugin.ts`); the provider carries its model and the run identity a run record names it by, the credential is held in an opaque `ModelCredential` that only the Messages API adapter reads, and registration makes no network call. The assisted step's harness is built from this registry (`src/lib/operations/assisted-model.ts`): the provider's while one is registered, the scripted double while none is | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
@@ -239,9 +241,11 @@ state before the write and holding a rule's params to the detector's own
 `composeOperations`: it runs `authorizeOrganization`, asks no gate, loads no
 scope, and hands out only `listIncidents` and `getIncident`
 (`MonitoringReaderContract`), so stored incidents stay readable while
-Monitoring is off; it is not in `COMPOSERS`. Monitoring's capability loads
-into no worker scope yet; MON 5 opts it in, by name, to the
-`monitoring-evaluate` job's.
+Monitoring is off; it is not in `COMPOSERS`. `MonitoringPlugin` also loads,
+by name, into the `monitoring-evaluate` job's worker scope (MON 5, #472),
+where it provides `monitoringWorker` (the job's two per-microgrid steps, in
+`REQUEST_SERVICES`) and not the capability, which needs a person. Both
+composers take the detectors from the root's `monitoringDetectors`.
 
 The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
 registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
