@@ -34,16 +34,20 @@ MGM's migrations and scheduled jobs read these Vault secrets:
 | `mgm_ems_dek` | The credential encryption key. At least 32 characters. You create it before the first migration runs: the migrations never generate one for a shared database, and a database without one stops at migration `00018` | [Create the key](/runbooks/dek#create-the-key-new-environment) |
 | `payments_worker_secret` | The same value as `PAYMENTS_WORKER_SECRET` in the application's environment | [Payments rollout](/payments-rollout) |
 | `payments_worker_url` | The `https` address of the application's `/api/payments/reconcile-worker` | [Payments rollout](/payments-rollout) |
-| `mgm_scheduler_secret` | The same value as `MGM_SCHEDULER_SECRET` in the application's environment. Needed only by an installation that turns Monitoring on | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
-| `mgm_monitoring_evaluate_url` | The `https` address of the application's `/api/workers/monitoring-evaluate`. Needed only by an installation that turns Monitoring on | The same section |
+| `mgm_scheduler_secret` | The same value as `MGM_SCHEDULER_SECRET` in the application's environment. Needed by every installation: Notifying's delivery job reads it every minute from migration `20261209130000` | [Notifying's delivery job](/setup#notifyings-delivery-job) |
+| `mgm_notifying_deliver_url` | The `https` address of the application's `/api/workers/notifying-deliver` | [Notifying's delivery job](/setup#notifyings-delivery-job) |
+| `mgm_monitoring_evaluate_url` | The `https` address of the application's `/api/workers/monitoring-evaluate`. Needed only by an installation that turns Monitoring on | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
 
 Losing the credential key makes every encrypted credential unrecoverable. Keep a copy outside the database as soon as you create it ([Back it up](/runbooks/dek#back-it-up)).
 
 ### The scheduled jobs
 
-A migration schedules one job, `mgm-payments-reconcile`, every five minutes. It asks the application's payment worker to check payment attempts. Without the two payment secrets in Vault the job's database runner reports a configuration error, and without `PAYMENTS_WORKER_SECRET` in the application's environment the worker's endpoint refuses every call ([Payments rollout](/payments-rollout)). An installation that takes no online payments still has the job.
+Migrations schedule three jobs:
 
-A second migration schedules `mgm-monitoring-evaluate`, every two minutes. It asks the application's `monitoring-evaluate` route to check the sites of every organization that has turned Monitoring on ([Monitoring](/plugins/monitoring)). It reads the two Monitoring secrets above, and `MGM_SCHEDULER_SECRET` in the application's environment must match. Without either Vault secret its database runner reports a configuration error and calls nothing, and without the environment value the route answers `503` and runs nothing. No organization has Monitoring on until a manager turns it on, so an installation that never does can leave all three unset. The route needs a function duration limit of at least 60 seconds ([Releasing and deploying](/releasing)).
+- `mgm-payments-reconcile`, every five minutes. It asks the application's payment worker to check payment attempts. Without the two payment secrets in Vault the job's database runner reports a configuration error, and without `PAYMENTS_WORKER_SECRET` in the application's environment the worker's endpoint refuses every call ([Payments rollout](/payments-rollout)). An installation that takes no online payments still has the job.
+- `mgm-notifying-deliver`, every minute. It asks the application to send Notifying's notices. Without `mgm_scheduler_secret` and `mgm_notifying_deliver_url` in Vault each run reports `notifying_deliver_not_configured`, and without `MGM_SCHEDULER_SECRET` in the application's environment the route refuses every call ([Notifying's delivery job](/setup#notifyings-delivery-job)). An installation where no organization has turned Notifying on still has the job.
+
+- `mgm-monitoring-evaluate`, every two minutes. It asks the application's `monitoring-evaluate` route to check the sites of every organization that has turned Monitoring on ([Monitoring](/plugins/monitoring)). It reads `mgm_monitoring_evaluate_url` and `mgm_scheduler_secret`, and `MGM_SCHEDULER_SECRET` in the application's environment must match. Without either Vault secret its database runner reports a configuration error and calls nothing, and without the environment value the route answers `503` and runs nothing. No organization has Monitoring on until a manager turns it on, so an installation that never does can leave `mgm_monitoring_evaluate_url` unset. The route needs a function duration limit of at least 60 seconds ([Releasing and deploying](/releasing)).
 
 ### Supabase Auth
 
@@ -98,7 +102,7 @@ Changing an installation's address is more than changing `MGM_APP_URL`. The repo
 |---|---|---|
 | The application's environment | `MGM_APP_URL`, then redeploy or restart: a running server keeps the environment it started with | [Runtime configuration](/setup#runtime-configuration) |
 | The payment provider | Each payment account's notification registration. Saving the account on the Payment accounts page tests it and registers the new address, since the address is part of what the save compares | [Payments rollout](/payments-rollout), [Pesapal](/plugins/pesapal) |
-| Supabase Vault | `payments_worker_url` | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002) |
+| Supabase Vault | `payments_worker_url` and `mgm_notifying_deliver_url` | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002), [Notifying's delivery job](/setup#notifyings-delivery-job) |
 | Supabase Auth | The project's site URL and redirect URLs | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002) |
 | Clients that are not a browser | Each client is registered with one return address, `MGM_APP_URL` plus `/oauth/code`, which Supabase Auth compares as an exact string, and the project's site URL must be MGM's address. The repository does not describe changing a registered client's address | [Clients that are not a browser](/setup#clients-that-are-not-a-browser) |
 
@@ -110,12 +114,13 @@ After the change, confirm a sign-in and a payment link, as the same section of t
 - **A function duration limit of 300 seconds**, for a release that includes the assistant's run route. On Vercel Hobby the limit is 300 seconds only with Fluid compute turned on for the project, and 60 seconds without it. Check the limit before deploying; [Deploying an asset](/releasing#deploying-an-asset) says what happens when it is lower.
 - **Counters are per server process.** The limit on a client's requests and the limit on first-organization attempts are counted in each server process, not across them ([First sign-in and first organization](/install/first-run)).
 
-The settings every installation reads are in [Runtime configuration](/setup#runtime-configuration). Five more are named elsewhere:
+The settings every installation reads are in [Runtime configuration](/setup#runtime-configuration). Six more are named elsewhere:
 
 | Variable | For | Source |
 |---|---|---|
 | `PAYMENTS_WORKER_SECRET` | The payment worker's endpoint | [Payments rollout](/payments-rollout) |
-| `MGM_SCHEDULER_SECRET` | The worker routes' scheduler, Monitoring's check first | [Setup and configuration](/setup#runtime-configuration) |
+| `MGM_SCHEDULER_SECRET` | The worker routes' scheduler: Notifying's delivery and Monitoring's check | [Setup and configuration](/setup#runtime-configuration) |
+| `MGM_NOTIFYING_HEARTBEAT_URL` | An outside uptime check that tells you when Notifying's delivery stops. Optional | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
 | `MGM_MONITORING_HEARTBEAT_URL` | An outside uptime check that tells you when Monitoring's check stops. Optional | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
 | `MGM_BOOTSTRAP_TOKEN` | Creating the first organization; remove it afterwards | [First sign-in and first organization](/install/first-run) |
 | `OPENEMS_KEYCLOAK_TOKEN_URLS` | OpenEMS with Keycloak client credentials | The [README](https://github.com/Nearly-Free-Energy/mgm/blob/main/README.md) |

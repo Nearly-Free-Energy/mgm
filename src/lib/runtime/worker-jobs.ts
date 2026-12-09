@@ -12,9 +12,10 @@
  * entry. `worker-jobs.test.ts` reads the newest migration's
  * `fn_worker_job_spec` and fails while any field differs from this list.
  *
- * The first job is #454's `monitoring-evaluate` (MON 5, #472; migration
- * 20261209140000); `notifying-deliver` (NTF 2, #469) and the retention duty
- * (E5, #461) follow, each re-issuing `fn_worker_job_spec` with every job.
+ * The first job is Notifying's `notifying-deliver` (#469, migration
+ * 20261209130000); Monitoring's `monitoring-evaluate` (MON 5, #472,
+ * migration 20261209140000) follows. The retention duty (E5, #461) brings
+ * its own. Each re-issues `fn_worker_job_spec` with every job before it.
  *
  * A job that keeps a bound by its schedule (the retention duty) reports the
  * age of the oldest row still eligible on each succeeded run, as a number of
@@ -75,6 +76,8 @@ export type WorkerJob = DatabaseWorkerJob | ApplicationWorkerJob;
 
 /** Monitoring's scheduled check (RFC #454 § 5.1). */
 export const MONITORING_EVALUATE_JOB = "monitoring-evaluate";
+/** The name of Notifying's delivery job. */
+export const NOTIFYING_DELIVER_JOB = "notifying-deliver";
 
 /**
  * Every job, by name. A name is lower-case words joined by hyphens, as
@@ -105,6 +108,32 @@ export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object
     whileOff: "skip",
     repeat: "safe",
     route: "/api/workers/monitoring-evaluate",
+    timeBound: "45s",
+  }),
+  /**
+   * Notifying's delivery (RFC #454 § 5.2; migration 20261209130000): every
+   * minute, a duty, through POST /api/workers/notifying-deliver. `skip`
+   * applies per organization to delivery only: a run takes no delivery of an
+   * organization where Notifying is off (composeWorker asks, and
+   * fn_notifying_claim asks again). Its retention pass, fn_notifying_prune,
+   * ignores `skip` on purpose and runs across every organization whatever
+   * its Notifying state, since it only deletes settled notices after 400
+   * days and drops deliveries left waiting where Notifying has been off 7
+   * days (decided on #454; notifying_deliver.test.ts shows a disabled
+   * organization's old rows are still pruned). The time bound, 45 seconds,
+   * ends a run before the next minute's request; its lease outlives it by
+   * fn_worker_lease's 60 seconds. Five failed runs in a row flag it on the
+   * workers view.
+   */
+  [NOTIFYING_DELIVER_JOB]: Object.freeze({
+    plugin: "notifying",
+    scope: "installation",
+    kind: "application",
+    schedule: "* * * * *",
+    failureLimit: 5,
+    whileOff: "skip",
+    repeat: "safe",
+    route: "/api/workers/notifying-deliver",
     timeBound: "45s",
   }),
 });

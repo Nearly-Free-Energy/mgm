@@ -142,7 +142,7 @@ describe("MGM bundled plugins", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("registers Notifying as a non-core plugin on the organization directory, with its tables, its action routes and its page", () => {
+  it("registers Notifying as a non-core plugin on the organization directory, with its tables, its routes and its page", () => {
     expect(NOTIFYING_PLUGIN).toMatchObject({
       alias: "notifying",
       core: false,
@@ -150,8 +150,8 @@ describe("MGM bundled plugins", () => {
       displayName: "Notifying",
       dependencies: [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
       provides: ["Notify Customers & Operators"],
-      // NTF 3 (#470): the action routes and the subscriptions page. NTF 2 (#469) adds the worker route.
-      routes: ["/api/organizations/[id]/notifying"],
+      // NTF 3 (#470): the action routes and the subscriptions page. NTF 2 (#469): the worker route.
+      routes: ["/api/organizations/[id]/notifying", "/api/workers/notifying-deliver"],
       pages: [{ path: "/organizations/[id]/notifications", params: { id: "organization" }, servedBy: "view" }],
       tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries", "notifying_test_sends"],
     });

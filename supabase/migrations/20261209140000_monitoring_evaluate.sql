@@ -5,8 +5,9 @@
 --  1. What this adds:
 --       - the job: fn_worker_job_spec re-issued with 'monitoring-evaluate'
 --         (an installation application job, a duty, of the monitoring
---         plugin), its worker row and that worker's 'created' event, and its
---         pg_cron entry, mgm-monitoring-evaluate, every two minutes, which
+--         plugin) beside 20261209130000's 'notifying-deliver', its
+--         worker row and that worker's 'created' event, and its pg_cron
+--         entry, mgm-monitoring-evaluate, every two minutes, which
 --         calls fn_monitoring_evaluate_tick (section 2);
 --       - the topic: 'monitoring.incident' added to the topic CHECKs on
 --         notifying_subscriptions and notifying_notices (section 3), in the
@@ -27,7 +28,8 @@
 --     changes.
 --     The views, watchers, action and pages are MON 6 (#473); the battery
 --     detectors' rules MON 7 (#474); notifying-deliver, which sends what
---     this hands over, NTF 2 (#469).
+--     this hands over, is NTF 2's (#469, 20261209130000, which this
+--     migration follows).
 --
 --  2. The job (RFC #398 § 4.1, § 4.6, § 5; RFC #454 § 5.1). WORKER_JOBS
 --     (src/lib/runtime/worker-jobs.ts) gains its entry in this commit, and
@@ -203,8 +205,9 @@
 --       DROP FUNCTION IF EXISTS public.fn_monitoring_turned_on_at(UUID);
 --       DROP TABLE IF EXISTS public.monitoring_microgrid_attempts;
 --       DELETE FROM public.mgm_workers WHERE job = 'monitoring-evaluate';
---     then re-issue fn_worker_job_spec and the two topic CHECKs as
---     20261208120000 and 20261208150000 wrote them, after deleting every
+--     then re-issue fn_worker_job_spec as 20261209130000 wrote it (with
+--     'notifying-deliver' only) and the two topic CHECKs as 20261208150000
+--     wrote them, after deleting every
 --     notice, delivery and subscription of 'monitoring.incident'; and remove
 --     the WORKER_JOBS and WORKER_ROUTES entries and the topic's registration.
 --
@@ -214,7 +217,9 @@
 
 -- ── 1. The job ──────────────────────────────────────────────────────────
 -- In the shape 20261208120000 gives at the function (worker-jobs.test.ts
--- parses it). A later job's migration re-issues it whole with every job.
+-- parses it), re-issued whole with every job: 20261209130000's
+-- 'notifying-deliver' and this migration's 'monitoring-evaluate'. A later
+-- job's migration re-issues it again with all of them.
 CREATE OR REPLACE FUNCTION public.fn_worker_job_spec(
   _job TEXT,
   OUT plugin TEXT,
@@ -230,6 +235,9 @@ SET search_path = public, pg_temp
 AS $$
 BEGIN
   CASE _job
+    WHEN 'notifying-deliver' THEN
+      plugin := 'notifying'; scope := 'installation'; kind := 'application';
+      failure_limit := 5; while_off := 'skip';
     WHEN 'monitoring-evaluate' THEN
       plugin := 'monitoring'; scope := 'installation'; kind := 'application';
       failure_limit := 5; while_off := 'skip';

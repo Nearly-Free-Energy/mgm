@@ -20,13 +20,14 @@ in your private operations records, not in this repository.
 | Input | Where it lives | In the database export | How to keep it |
 |---|---|---|---|
 | Schema and data, including Auth users and Storage object metadata | Postgres | Yes: `schema.sql`, `data.sql`. Auth sessions and refresh tokens, MFA factors and recovery codes, pending sign-in and OAuth authorization state, WebAuthn challenges, custom OAuth providers and SCIM tokens are left out ([Run an export](#run-an-export)). | Scheduled, encrypted exports |
-| Scheduled jobs (pg_cron) and queued outbound requests (pg_net) | Postgres, in schemas Supabase manages | No | MGM's payment reconciliation job and Monitoring's scheduled check are re-created at the [cutover](#keep-restore-targets-away-from-live-payments). Record any job you add yourself. |
+| Scheduled jobs (pg_cron) and queued outbound requests (pg_net) | Postgres, in schemas Supabase manages | No | MGM's payment reconciliation job, Notifying's delivery job and Monitoring's scheduled check are re-created at the [cutover](#keep-restore-targets-away-from-live-payments). Record any job you add yourself. |
 | MGM's triggers and policies on tables in `auth` and `storage` | Postgres, in schemas Supabase manages | No | Re-created from the release by [`supabase/scripts/restore-managed-schema-objects.sql`](../../supabase/scripts/restore-managed-schema-objects.sql) |
 | Database roles | Postgres cluster | Yes, without passwords: `roles.sql`. Grants to roles Supabase manages are left out; MGM's one, `mgm_agent` to `authenticator`, is re-made by [`supabase/scripts/restore-managed-schema-objects.sql`](../../supabase/scripts/restore-managed-schema-objects.sql) | Keep custom login role passwords offline |
 | Migration history | `supabase_migrations` schema | Yes: `history_schema.sql`, `history_data.sql` | Part of the export |
 | Credential encryption key | Vault secret `mgm_ems_dek` | No | An offline copy, required in addition to any password-manager entry ([dek.md](dek.md)) |
 | Payment worker URL and secret | Vault secrets `payments_worker_url`, `payments_worker_secret`; the application's `PAYMENTS_WORKER_SECRET` | No | An offline copy of the secret, in addition to any password-manager entry; the URL in your records ([payments rollout](../payments-rollout.md)) |
-| Scheduler secret, which the scheduled jobs send to MGM's worker routes (RFC #398 § 5) | Vault secret `mgm_scheduler_secret`; the application's `MGM_SCHEDULER_SECRET` | No | An offline copy, in addition to any password-manager entry ([setup](../setup.md#runtime-configuration)). Monitoring's scheduled check reads it from migration `20261209140000` on |
+| Scheduler secret, which the scheduled jobs send to MGM's worker routes (RFC #398 § 5) | Vault secret `mgm_scheduler_secret`; the application's `MGM_SCHEDULER_SECRET` | No | An offline copy, in addition to any password-manager entry ([setup](../setup.md#runtime-configuration)). Notifying's delivery job (migration `20261209130000`) reads it every minute; keep the copy from when you first set it |
+| Notifying's delivery job URL, which its scheduled job calls (RFC #454 § 5.2) | Vault secret `mgm_notifying_deliver_url`: the application's `https://…/api/workers/notifying-deliver` | No | In your records; it is the application's public URL and the route's path |
 | Monitoring's scheduled check's URL (RFC #454 § 5.1) | Vault secret `mgm_monitoring_evaluate_url`, the deployment's `/api/workers/monitoring-evaluate` | No | In your records with the deployment's other addresses ([setup](../setup.md#heartbeats-for-monitoring-and-notifying)) |
 | Uploaded files (invoice logos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
 | Auth settings: site URL, redirect URLs, SMTP, email templates, providers, including any custom OAuth provider | Supabase project settings, and Auth's `custom_oauth_providers` table | No | A private record, with the SMTP password and provider client secrets kept as secrets |
@@ -620,7 +621,7 @@ export holds no Vault secrets for the key to unlock.
    ```sql
    SELECT name FROM vault.secrets
    WHERE name IN ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-                  'mgm_scheduler_secret', 'mgm_monitoring_evaluate_url');
+                  'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
    ```
 
    The export carries no Vault entries, so this lists none unless someone
@@ -630,7 +631,7 @@ export holds no Vault secrets for the key to unlock.
    ```sql
    DELETE FROM vault.secrets WHERE name IN
      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-      'mgm_scheduler_secret', 'mgm_monitoring_evaluate_url');
+      'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
    ```
 
    Then create the key from its offline copy, as in step 2 of dek.md's
@@ -650,7 +651,8 @@ export holds no Vault secrets for the key to unlock.
    payments:
 
    - Leave `payments_worker_url`, `payments_worker_secret`,
-     `mgm_scheduler_secret` and `mgm_monitoring_evaluate_url` unset. A
+     `mgm_scheduler_secret`, `mgm_notifying_deliver_url` and
+     `mgm_monitoring_evaluate_url` unset. A
      production replacement creates them at the cutover, once it is
      verified, so no scheduled job of the target reaches an application
      before then.
@@ -706,10 +708,12 @@ restore to a new project also starts the reconciliation job straight away
 with the source's worker settings, which is why it is kept for production
 replacements. Until a target deliberately takes over production:
 
-- **Leave the reconciliation job and Monitoring's scheduled check
-  unscheduled.** A logical restore has neither, because the export carries
-  no pg_cron jobs. Check that `SELECT jobname, active FROM cron.job;` lists
-  neither `mgm-payments-reconcile` nor `mgm-monitoring-evaluate`.
+- **Leave the reconciliation job, Notifying's delivery job and Monitoring's
+  scheduled check unscheduled.** A logical restore has none of them, because
+  the export carries no pg_cron jobs. Check that `SELECT jobname, active FROM
+  cron.job;` lists none of `mgm-payments-reconcile`, `mgm-notifying-deliver`
+  and `mgm-monitoring-evaluate`: the delivery job would email the people
+  subscribed to notices in the restored data.
 - **Disable merchant accounts** so the target cannot start checkouts with live
   credentials. The logical restore does this inside the restore transaction
   and prints the IDs; keep them.
@@ -742,18 +746,27 @@ before workers and payment callbacks start:
    application's worker URL. Set `mgm_scheduler_secret` from your copy in
    the same way, with the statement that follows them there, and give the
    new application the same value as `MGM_SCHEDULER_SECRET`. Set
-   `mgm_monitoring_evaluate_url` to the new application's
+   `mgm_notifying_deliver_url` to the new application's
+   `https://…/api/workers/notifying-deliver`, with the last statement there,
+   and `mgm_monitoring_evaluate_url` to its
    `/api/workers/monitoring-evaluate` with the statement in
    [setup](../setup.md#heartbeats-for-monitoring-and-notifying). This
    completes the Vault recovery that step 7 of the logical restore began.
-2. Schedule the reconciliation job, with the statement from the release's
-   migrations:
+2. Schedule the reconciliation job and Notifying's delivery job, with the
+   statements from the release's migrations:
 
    ```sql
    SELECT cron.schedule('mgm-payments-reconcile', '*/5 * * * *', 'SELECT public.fn_payment_run_worker()');
+   SELECT cron.schedule('mgm-notifying-deliver', '* * * * *', 'SELECT public.fn_notifying_deliver_post()');
    ```
 
-   Check that `SELECT jobname, active FROM cron.job;` lists it as active.
+   Check that `SELECT jobname, active FROM cron.job;` lists both as active.
+   Notices still waiting in the export are sent on the delivery job's first
+   run. If they should not be (an export days old), have each organization
+   with Notifying on turn it off and on again in Settings → Plugins before
+   this step: the job drops, unsent, every delivery created before Notifying
+   was last turned on (RFC #454 § 4.9).
+
    Schedule Monitoring's check the same way, with the statement from its
    migration (`20261209140000`):
 
@@ -761,11 +774,11 @@ before workers and payment callbacks start:
    SELECT cron.schedule('mgm-monitoring-evaluate', '*/2 * * * *', 'SELECT public.fn_monitoring_evaluate_tick()');
    ```
 
-   Its worker row, `monitoring-evaluate`, comes with the data. If it was
-   paused when the export was taken and the pause has not lapsed, resume it
-   from the Workers page (`/workers`, as a super admin); a lapsed pause ends
-   at its first run by itself. Within a few minutes the Workers page shows a
-   recent run of it.
+   Its worker row, `monitoring-evaluate`, comes with the data, as the
+   delivery job's does. If either was paused when the export was taken and
+   the pause has not lapsed, resume it from the Workers page (`/workers`, as
+   a super admin); a lapsed pause ends at its first run by itself. Within a
+   few minutes the Workers page shows a recent run of each.
 3. Re-enable the merchant accounts whose IDs you recorded.
 4. If the public URL changed, update each merchant account's provider
    notification registration and Supabase Auth's site and redirect URLs,
@@ -1260,9 +1273,10 @@ starts only when every other item has passed.
   grant.
 
 - [ ] **Payments inactive.** `cron.job` lists neither
-  `mgm-payments-reconcile` nor `mgm-monitoring-evaluate`, every merchant
-  account is disabled, and the target's Vault holds no worker URL or secret,
-  no `mgm_scheduler_secret` and no `mgm_monitoring_evaluate_url`. On a
+  `mgm-payments-reconcile`, `mgm-notifying-deliver` nor `mgm-monitoring-evaluate`,
+  every merchant account is disabled, and the target's Vault holds no worker
+  URL or secret, no `mgm_scheduler_secret`, no `mgm_notifying_deliver_url` and
+  no `mgm_monitoring_evaluate_url`. On a
   production replacement this holds until the cutover.
 - [ ] **Dummy credential decrypts.** Keep a canary: a dummy credential with a
   known value, stored on a test microgrid, whose SHA-256 you recorded when

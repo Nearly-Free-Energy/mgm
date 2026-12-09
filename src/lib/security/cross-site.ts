@@ -67,6 +67,8 @@ export const OWN_PAGES_EXEMPT_WRITES: Readonly<Record<string, string>> = {
     "Pesapal's server-to-server payment notification, sent with no session; the route settles a payment only once Pesapal itself confirms it (handleNotification). Wrong once it reads a cookie session or settles a payment on the notification's word alone.",
   "POST /api/payments/reconcile-worker":
     "The scheduled payments worker, authenticated by its own header secret (x-payments-worker-secret) with no session. Wrong once it reads a cookie session or runs without that secret.",
+  "POST /api/workers/notifying-deliver":
+    "Notifying's delivery job, called by pg_cron and authenticated by the scheduler's own header secret (x-mgm-scheduler-secret, schedulerRefusal) with no session. Wrong once it reads a cookie session or runs without that secret.",
   "POST /api/workers/monitoring-evaluate":
     "Monitoring's scheduled check, called by pg_cron with the scheduler's header secret (x-mgm-scheduler-secret, checked first by schedulerRefusal) and no session; it takes no id from its request. Wrong once it reads a cookie session, acts for a signed-in person or runs without that secret.",
 };

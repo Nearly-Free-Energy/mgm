@@ -30,7 +30,7 @@ build the rest. The first application job, #454's `monitoring-evaluate`
 | E5 (#461) | Phase 2: the retention duty, the shared retention pass and the re-issued `fn_operation_create`. |
 | E6 (#462) | Phase 3: the workers view, with its flags, pause and resume. Built: `fn_worker_status`, `fn_worker_pause` and `fn_worker_resume` (migration `20261209100000`), the `org.workers` view at `/workers` and the `org.pause-worker` and `org.resume-worker` actions. |
 | E7 (#463) | This ADR, and the edits to #133, ADR-007 and CLAUDE.md. |
-| E8 (#464) | Phase 4: application jobs, `composeWorker`, `WORKER_ROUTES` and the scheduler's header secret. Built by #480. |
+| E8 (#464) | Phase 4: application jobs, `composeWorker`, `WORKER_ROUTES` and the scheduler's header secret. Built by #480. The first application job, Notifying's `notifying-deliver`, is built by #454's NTF 2 (#469, migration `20261209130000`); Monitoring's `monitoring-evaluate` is MON 5's (#472). |
 
 ## Context
 

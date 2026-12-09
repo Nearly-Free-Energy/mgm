@@ -60,15 +60,17 @@
  * mgm_plugin_enabled_for_org's default-off list changes, revisit.
  * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
  * super admin, and the routes that pause and resume a duty. They act on the
- * workers that exist: monitoring-evaluate (#472) is the first duty, which a
- * super admin can pause for at most 24 hours, so releasing these can pause
- * it. If a job's worker is added or removed, revisit this.
+ * workers that exist: notifying-deliver (#469) and monitoring-evaluate
+ * (#472), each a duty a super admin can pause for at most 24 hours, so
+ * releasing these can pause them. If a job's worker is added or removed,
+ * revisit this.
  * Worker routes (RFC #398 § 5): the routes pg_cron calls with the
  * scheduler's header secret, one per application job, each listed in
  * WORKER_ROUTES (src/lib/runtime/worker-routes.ts), which makes it a public
- * path in middleware. Monitoring's scheduled check (#472) is the first. A
- * run takes work only from organizations with Monitoring on, which is off
- * until a manager turns it on, so releasing it checks no site by itself.
+ * path in middleware. Notifying's delivery (#469) and Monitoring's
+ * scheduled check (#472) are the first two. A run takes work only from
+ * organizations with the plugin on, which is off until a manager turns it
+ * on, so releasing a route sends nothing and checks no site by itself.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -259,8 +261,10 @@ const WORKERS_PAGE_ROUTES = [/^\/workers$/];
 // Pause and resume a duty (org.pause-worker, org.resume-worker).
 const WORKERS_API_ROUTES = [/^\/api\/mgm\/workers\/(?:pause|resume)$/];
 
-// The application jobs' routes (WORKER_ROUTES), each POST only.
-const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/monitoring-evaluate$/];
+// The application jobs' routes (WORKER_ROUTES), each POST only: Notifying's
+// delivery (#469) and Monitoring's scheduled check (#472), which pg_cron
+// calls with the scheduler's header secret.
+const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/(?:notifying-deliver|monitoring-evaluate)$/];
 
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";

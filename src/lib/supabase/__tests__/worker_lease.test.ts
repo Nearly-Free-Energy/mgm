@@ -19,8 +19,9 @@
  *     person and an agent token refused all three, the service role refused
  *     the live check.
  *
- * fn_worker_job_spec answers only for WORKER_JOBS' jobs (monitoring-evaluate,
- * from 20261209140000), whose worker this suite leaves alone, so
+ * fn_worker_job_spec answers only for WORKER_JOBS' jobs (notifying-deliver
+ * and monitoring-evaluate, from 20261209130000 and 20261209140000), whose
+ * workers this suite leaves alone, so
  * fn_worker_lease refuses every other name and no other worker row can be
  * written. Every case that needs a worker therefore runs as the
  * database owner in one PL/pgSQL block that re-issues fn_worker_job_spec to

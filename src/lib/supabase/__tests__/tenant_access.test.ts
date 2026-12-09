@@ -652,6 +652,8 @@ desc("a tenant reads nothing staff-only", () => {
     staff_access_accounts: `user_id = '${manager.userId}'`,
     tenant_access_accounts: `user_id = '${tenantOfC.userId}'`,
     tenant_access_notices: `org_id = '${F.org}'`,
+    // The monitoring-evaluate duty (20261209140000), its events and the run beforeAll records;
+    // notifying-deliver's worker (20261209130000) is a second duty the sweep reads none of too.
     mgm_workers: `job = 'monitoring-evaluate'`,
     mgm_worker_events: `worker_id IN (SELECT id FROM public.mgm_workers WHERE job = 'monitoring-evaluate')`,
     mgm_worker_runs: `id = '${F.workerRun}'`,

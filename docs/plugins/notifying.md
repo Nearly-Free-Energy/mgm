@@ -8,7 +8,7 @@ summary: Sends staff, by email, the notices they subscribe to when another plugi
 
 <PluginFacts />
 
-This page is for an organization manager deciding whether to turn Notifying on, and for the operator of the installation. Notifying is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records, its email channel and its Notifications page, and the sending job arrives in a later release. Until another plugin produces notices (Monitoring, which reports a site's incidents), there is nothing to subscribe to, and the page says so.
+This page is for an organization manager deciding whether to turn Notifying on, and for the operator of the installation. Notifying is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records, its email channel, its Notifications page and the job that sends notices. The first notices come from Monitoring, which reports a site's incidents: a topic is listed on the page once the plugin that produces it is on for the organization, and until one is, there is nothing to subscribe to and the page says so.
 
 ## What it does
 
@@ -18,6 +18,12 @@ Notifying is general-purpose. It knows nothing of incidents or sites: a plugin t
 - **Checked on every send.** Whether each recipient is still staff of the organization is checked when a notice is sent, so a manager removed from the organization stops receiving at once.
 - **Email.** Notices go by email through the organization's own mail sender when it has one, and through the installation's otherwise, the same way invitations do. A later channel, such as SMS, would be a plugin of its own.
 - **Not moved here.** Invitations, tenant-access notices and sign-in mail stay where they are and do not depend on this switch.
+
+## Sending
+
+A scheduled job sends notices every minute, for every organization where Notifying is on, so a notice normally goes out within a minute or two of being handed over. Each notice is written when it is sent, from the producing plugin's fixed wording, with a link to the page it is about and a footer saying why you got it, with a link to your Notifications page. One person's notices about one thing (an incident's opening, then its end) arrive in the order they happened.
+
+A send that fails is tried again after 2, 4, 8, 16, 32, 60 and 60 minutes, and is recorded as failed for good after its eighth attempt. A notice is not sent, and is recorded as dropped, when its subscription was removed, when its recipient is no longer staff of the organization, or when it was waiting while Notifying was off. The installation's operator sees the job on the Workers page and can pause it for up to 24 hours ([Notifying's delivery job](/setup#notifyings-delivery-job)).
 
 ## The Notifications page
 
@@ -38,7 +44,7 @@ While it is off, no notice is stored or sent for the organization, and notices t
 
 ## What it keeps
 
-Three tables: subscriptions, notices (one per event a plugin hands over, holding numbers and codes and a few display names, never free text) and deliveries (one per notice and subscriber, with its status and attempts); and a fourth, small one that counts each person's test notices for the day. A person reads only their own subscriptions; no signed-in user or API role reads the notices or deliveries, or writes any of the three tables directly. Every write goes through database functions: a person's own changes check their access and the plugin's state, and a producer's hand-over checks its worker's lease and its plugin. Deleting an organization deletes its subscriptions, notices and deliveries; deleting a person deletes their subscriptions and their test-send count. Counts from earlier days are removed as new test sends are made.
+Three tables: subscriptions, notices (one per event a plugin hands over, holding numbers and codes and a few display names, never free text) and deliveries (one per notice and subscriber, with its status and attempts); and a fourth, small one that counts each person's test notices for the day. A person reads only their own subscriptions; no signed-in user or API role reads the notices or deliveries, or writes any of the three tables directly. Every write goes through database functions: a person's own changes check their access and the plugin's state, and a producer's hand-over and the delivery job's writes check their worker's lease and the plugin. Deleting an organization deletes its subscriptions, notices and deliveries; deleting a person deletes their subscriptions and their test-send count. Counts from earlier days are removed as new test sends are made. A notice whose deliveries have all ended is deleted, with them, 400 days after it was handed over, whatever the organization's Notifying state; deliveries still waiting in an organization where Notifying has been off for seven days are recorded as dropped.
 
 ## Learn more
 

@@ -89,6 +89,7 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `operations` | Investigations |
 | `notifyingScope` | Notifying |
 | `notifying` | Notifying |
+| `notifyingDelivery` | Notifying, in a worker scope of the `notifying-deliver` job only |
 | `monitoringScope` | Monitoring |
 | `monitoring` | Monitoring |
 | `monitoringWorker` | Monitoring, in the `monitoring-evaluate` job's worker scope only |

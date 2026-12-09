@@ -52,6 +52,7 @@ export const REQUEST_SERVICES = [
   "operations",
   "notifyingScope",
   "notifying",
+  "notifyingDelivery",
   "monitoringScope",
   "monitoring",
   // Monitoring's worker steps, provided into the monitoring-evaluate job's

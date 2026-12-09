@@ -88,6 +88,11 @@ export const UNGATED_WRITES: Record<string, string | PaymentExemption> = {
       "The provider's notification about money that already moved; verification stays available while Payments or Pesapal is off. Wrong once the rollout rule stops keeping verification available.",
     reaches: "handleNotification",
   },
+  // A worker route (src/lib/runtime/worker-routes.ts; RFC #398 § 5, RFC #454
+  // § 5.4): composeWorker asks the gate per organization for a `skip` job,
+  // but it is not in COMPOSERS, since a `run` job would pass it.
+  "POST /api/workers/notifying-deliver":
+    "Notifying's delivery job (a duty, notifying-deliver) has no single organization to gate: a run takes deliveries only from organizations where Notifying is on, through composeWorker, which asks mgm_plugin_enabled_for_org for each, and fn_notifying_claim asks again. Its retention pass ignores the plugin on purpose, since it only removes or ends rows. Wrong once it takes a delivery without asking each organization's plugin.",
   "POST /api/payments/reconcile-worker": {
     reason:
       "Retries stored provider notifications through the same verification as the IPN route. Wrong once the rollout rule stops keeping verification available.",
@@ -247,6 +252,11 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
     kind: "permanent",
     reason:
       "The payment provider's server-to-server notification, sent with no session; no person sends it. Wrong once it reads the caller's session or acts for a signed-in person.",
+  },
+  "POST /api/workers/notifying-deliver": {
+    kind: "permanent",
+    reason:
+      "Notifying's scheduled delivery job, called by pg_cron with the scheduler's header secret and no session; no person sends it. Wrong once a signed-in person can run it.",
   },
   "POST /api/payments/reconcile-worker": {
     kind: "permanent",
