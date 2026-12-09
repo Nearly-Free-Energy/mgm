@@ -66,6 +66,15 @@ The plugin gate answers with two codes. The prefix is the plugin's name with hyp
 | The reconciliation job's runs report a configuration error | `payments_worker_secret` or `payments_worker_url` is missing from Supabase Vault | Store both, and set the same secret as `PAYMENTS_WORKER_SECRET` in the server environment | [Payments rollout](/payments-rollout) |
 | Payment notifications end as `dead_letter` | Repeated failures to process a notification | Investigate the record. Do not start another checkout blindly | [Payments rollout](/payments-rollout) |
 
+## Monitoring
+
+| Symptom | Likely cause | What to do | Source |
+|---|---|---|---|
+| The monitoring job's runs report a configuration error | `mgm_scheduler_secret` or `mgm_monitoring_evaluate_url` is missing from Supabase Vault | Store both, and set the same secret as `MGM_SCHEDULER_SECRET` in the server environment | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
+| The check's route answers `503` (`scheduler_not_configured`) or `403` (`scheduler_refused`) | `MGM_SCHEDULER_SECRET` is unset in the server environment, or differs from the Vault value | Make the two the same, then redeploy or restart | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
+| The Workers page shows the monitoring job paused, or flagged after failed runs | A super admin paused it (at most 24 hours), or five runs in a row failed | Resume it once the release or restore is done; for failed runs read the run's error code | [Releasing and deploying](/releasing) |
+| Runs are killed at the function's limit, and the next run records them as failed (`lease_expired`) | The hosting plan's function duration limit is under 60 seconds | Raise the limit, or lower the route's `maxDuration` and the job's time bound together | [Releasing and deploying](/releasing) |
+
 ## Related
 
 - [Setup and configuration](/setup): the full local setup, every setting, and the tests.
