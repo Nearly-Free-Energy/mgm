@@ -3538,6 +3538,28 @@ export type Database = {
         Args: { _job: string }
         Returns: Record<string, unknown>
       }
+      fn_worker_lease: {
+        Args: { _job: string; _org_id?: string; _time_bound_seconds: number }
+        Returns: {
+          expires_at: string
+          run_id: string
+          status: string
+          worker_id: string
+        }[]
+      }
+      fn_worker_lease_live: {
+        Args: { _job: string; _run_id: string; _worker_id: string }
+        Returns: string
+      }
+      fn_worker_lease_settle: {
+        Args: {
+          _counts?: Json
+          _error_code?: string
+          _outcome: string
+          _run_id: string
+        }
+        Returns: string
+      }
       fn_worker_run_settle: {
         Args: {
           _counts?: Json

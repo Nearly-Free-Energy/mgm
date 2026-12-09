@@ -26,6 +26,7 @@ in your private operations records, not in this repository.
 | Migration history | `supabase_migrations` schema | Yes: `history_schema.sql`, `history_data.sql` | Part of the export |
 | Credential encryption key | Vault secret `mgm_ems_dek` | No | An offline copy, required in addition to any password-manager entry ([dek.md](dek.md)) |
 | Payment worker URL and secret | Vault secrets `payments_worker_url`, `payments_worker_secret`; the application's `PAYMENTS_WORKER_SECRET` | No | An offline copy of the secret, in addition to any password-manager entry; the URL in your records ([payments rollout](../payments-rollout.md)) |
+| Scheduler secret, which the scheduled jobs send to MGM's worker routes (RFC #398 § 5) | Vault secret `mgm_scheduler_secret`; the application's `MGM_SCHEDULER_SECRET` | No | An offline copy, in addition to any password-manager entry ([setup](../setup.md#runtime-configuration)). No migration reads it until a release ships a worker job; keep the copy from when you first set it |
 | Uploaded files (invoice logos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
 | Auth settings: site URL, redirect URLs, SMTP, email templates, providers, including any custom OAuth provider | Supabase project settings, and Auth's `custom_oauth_providers` table | No | A private record, with the SMTP password and provider client secrets kept as secrets |
 | Extensions MGM needs: Vault, pg_cron, pg_net | Supabase project | Do not rely on it | Enable them in the target before restoring |
@@ -617,7 +618,8 @@ export holds no Vault secrets for the key to unlock.
 
    ```sql
    SELECT name FROM vault.secrets
-   WHERE name IN ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret');
+   WHERE name IN ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
+                  'mgm_scheduler_secret');
    ```
 
    The export carries no Vault entries, so this lists none unless someone
@@ -626,7 +628,8 @@ export holds no Vault secrets for the key to unlock.
 
    ```sql
    DELETE FROM vault.secrets WHERE name IN
-     ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret');
+     ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
+      'mgm_scheduler_secret');
    ```
 
    Then create the key from its offline copy, as in step 2 of dek.md's
@@ -645,9 +648,10 @@ export holds no Vault secrets for the key to unlock.
    Two things differ from dek.md, to keep the target away from live
    payments:
 
-   - Leave `payments_worker_url` and `payments_worker_secret` unset. A
-     production replacement creates them at the cutover, once it is
-     verified.
+   - Leave `payments_worker_url`, `payments_worker_secret` and
+     `mgm_scheduler_secret` unset. A production replacement creates them at
+     the cutover, once it is verified, so no scheduled job of the target
+     reaches an application before then.
    - Check the key with the checklist's decryption checks, not with
      **Test connection**: **Save and test changes** on a payment account
      with anything changed registers a notification with the payment
@@ -717,9 +721,10 @@ replacements. Until a target deliberately takes over production:
 - **On a rehearsal target, consider replacing the stored provider
   credentials with placeholders** once the decryption checks have passed, so
   that nothing in the target can authenticate to a provider.
-- **Give the target application its own public URL** and no
-  `PAYMENTS_WORKER_SECRET`. Never give it the production domain or production
-  secrets.
+- **Give the target application its own public URL**, and neither
+  `PAYMENTS_WORKER_SECRET` nor `MGM_SCHEDULER_SECRET`, so its worker routes
+  answer `503` and run nothing. Never give it the production domain or
+  production secrets.
 - **Leave SMTP unconfigured** on rehearsal targets.
 - **Delete the target when the rehearsal ends.** It holds production personal
   data.
@@ -732,8 +737,10 @@ before workers and payment callbacks start:
 1. Set `payments_worker_url` and `payments_worker_secret` in Vault from your
    copies, with the two `vault.create_secret` statements that end the
    logical-restore recovery in [dek.md](dek.md#recover), and the new
-   application's worker URL. This completes the Vault recovery that step 7
-   of the logical restore began.
+   application's worker URL. Set `mgm_scheduler_secret` from your copy in
+   the same way, with the statement that follows them there, and give the
+   new application the same value as `MGM_SCHEDULER_SECRET`. This completes
+   the Vault recovery that step 7 of the logical restore began.
 2. Schedule the reconciliation job, with the statement from the release's
    migrations:
 
@@ -1237,8 +1244,9 @@ starts only when every other item has passed.
 
 - [ ] **Payments inactive.** `cron.job` does not list
   `mgm-payments-reconcile`, every merchant account is disabled, and the
-  target's Vault holds no worker URL or secret. On a production replacement
-  this holds until the cutover.
+  target's Vault holds no worker URL or secret and no
+  `mgm_scheduler_secret`. On a production replacement this holds until the
+  cutover.
 - [ ] **Dummy credential decrypts.** Keep a canary: a dummy credential with a
   known value, stored on a test microgrid, whose SHA-256 you recorded when
   you saved it. After restore, its hash matches:

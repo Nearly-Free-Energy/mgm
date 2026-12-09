@@ -178,9 +178,11 @@ SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'mgm_ems_dek';
 ```
 
 Keep copies of MGM's other Vault entries as well: `payments_worker_url`
-(the deployment's `/api/payments/reconcile-worker` URL) and
+(the deployment's `/api/payments/reconcile-worker` URL),
 `payments_worker_secret` (the application's `PAYMENTS_WORKER_SECRET`; see
-`docs/payments-rollout.md`).
+`docs/payments-rollout.md`) and, once you have set it,
+`mgm_scheduler_secret` (the application's `MGM_SCHEDULER_SECRET`, which
+the scheduled jobs send to MGM's worker routes; see `docs/setup.md`).
 
 Never paste the key into an issue, PR, chat, or log.
 
@@ -212,12 +214,14 @@ comes back:
 
     ```sql
     DELETE FROM vault.secrets WHERE name IN
-      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret');
+      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
+       'mgm_scheduler_secret');
     \prompt 'Credential key: ' dek
     SELECT vault.create_secret(:'dek', 'mgm_ems_dek', 'MGM credential encryption key');
     \unset dek
     SELECT vault.create_secret('<https://…/api/payments/reconcile-worker>', 'payments_worker_url');
     SELECT vault.create_secret('<PAYMENTS_WORKER_SECRET>', 'payments_worker_secret');
+    SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
     ```
 
   Then run **Test connection** on one microgrid, and **Save and test

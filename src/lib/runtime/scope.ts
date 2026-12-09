@@ -19,7 +19,7 @@ import type { TenantUnit } from "@/lib/tenant-app/types";
 import type { UserRoleRecord } from "@/lib/types/domain";
 import { callerOf } from "./caller";
 import { getMgmRuntime, requireActive, type MgmRuntime } from "./root";
-import type { MgmRequest, RequestAudience } from "./services";
+import type { MgmRequest, RequestAudience, WorkerIdentity } from "./services";
 
 export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -210,30 +210,62 @@ export type OrganizationScope = {
  * the organization, with only their tenant rows and `audience: "tenant"`.
  * Every capability plugin but the tenant app refuses to load into such a
  * scope (requireOrganizationAudience), and the tenant app into any other.
+ * composeWorker (./worker.ts) opens one for one run of an application job,
+ * with no user, no roles, the service client and `audience: "worker"`, and
+ * names the worker and run in `options.worker`; every capability plugin
+ * refuses that scope unless it opts in for the job by name.
  *
  * The caller (MgmRequest.caller) is read from `request.supabase`: who the
  * client createClient made on this request acts for.
  *
  * The audience comes from `options`, "organization" by default. A request
  * object that already carries a different one is refused rather than
- * relabelled, so a tenant's request never reopens as an organization's.
+ * relabelled, so a tenant's request never reopens as an organization's. The
+ * worker comes from `options.worker`, required for the "worker" audience
+ * and refused for any other, and a request object that already names
+ * another worker or run is refused in the same way.
  */
 export async function openOrganizationScope(
-  request: Omit<MgmRequest, "audience" | "caller"> & { audience?: RequestAudience },
+  request: Omit<MgmRequest, "audience" | "caller" | "worker"> & { audience?: RequestAudience; worker?: WorkerIdentity },
   options: {
     /** Extra request-level service names to isolate (tests, new plugins). */
     isolate?: readonly string[];
     /** Who the request acts for (MgmRequest.audience); "organization" when omitted. */
     audience?: RequestAudience;
+    /** The worker and run of a "worker" request (MgmRequest.worker); only with that audience. */
+    worker?: WorkerIdentity;
   } = {}
 ): Promise<OrganizationScope> {
   const audience = options.audience ?? "organization";
   if (request.audience !== undefined && request.audience !== audience) {
     throw new Error(`A request for the ${request.audience} audience cannot open as one for the ${audience} audience`);
   }
+  if ((audience === "worker") !== (options.worker !== undefined)) {
+    throw new Error("A worker request names its worker and run, and no other request does");
+  }
+  const worker = options.worker === undefined ? undefined : Object.freeze({ ...options.worker });
+  if (
+    request.worker !== undefined &&
+    (worker === undefined ||
+      request.worker.workerId !== worker.workerId ||
+      request.worker.job !== worker.job ||
+      request.worker.runId !== worker.runId)
+  ) {
+    throw new Error("A worker request cannot open for another worker or run");
+  }
   // The caller is always read from the client, never taken from the
-  // composer, so no composer can relabel a client's request.
-  const scoped: MgmRequest = { ...request, audience, caller: callerOf(request.supabase) };
+  // composer, so no composer can relabel a client's request. For a worker
+  // request the client is the service client createClient did not make, so
+  // the caller reads as a browser session (callerOf); nothing grants by it,
+  // and the audience, not the caller, is what tells a worker's request apart.
+  const { worker: _given, ...rest } = request;
+  void _given;
+  const scoped: MgmRequest = {
+    ...rest,
+    audience,
+    ...(worker === undefined ? {} : { worker }),
+    caller: callerOf(request.supabase),
+  };
   const runtime = await getMgmRuntime();
   let ctx = runtime.root;
   for (const name of [...REQUEST_SERVICES, ...(options.isolate ?? [])]) {
