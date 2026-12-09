@@ -31,6 +31,9 @@ import { BillingSurfacePlugin } from "@/lib/billing/surface-plugin";
 import { PaymentsSurfacePlugin } from "@/lib/payments/surface-plugin";
 import { TenantAppSurfacePlugin } from "@/lib/tenant-app/surface-plugin";
 import { OperationsSurfacePlugin } from "@/lib/operations/surface-plugin";
+import { NoticeTopicRegistry } from "@/lib/notifying/topics";
+import { NoticeChannelRegistry } from "@/lib/notifying/channels";
+import { NotifyingPlatformPlugin } from "@/lib/notifying/platform-plugin";
 import { MgmGate } from "./gate";
 import {
   MailTransportRegistry,
@@ -109,6 +112,30 @@ export const MailTransportsPlugin = {
 } satisfies Plugin.Object<void>;
 
 /**
+ * The registry of notice topics (RFC #454 § 4.6). A root service, never a
+ * request one: producers' platform plugins register their topics here, and
+ * it exists whatever any organization's switches say. No producer registers
+ * one yet (MON 5 adds monitoring.incident).
+ */
+export const NoticeTopicsPlugin = {
+  name: "notice-topics",
+  apply(ctx: Context) {
+    ctx.provide("noticeTopics", new NoticeTopicRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
+/**
+ * The registry of notice channels (RFC #454 § 4.7). A root service, never a
+ * request one; Notifying's platform plugin registers `email`.
+ */
+export const NoticeChannelsPlugin = {
+  name: "notice-channels",
+  apply(ctx: Context) {
+    ctx.provide("noticeChannels", new NoticeChannelRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
+/**
  * The registry of model providers (ADR-007 decision 5). A root service, never
  * a request one; it starts empty, and a provider is there only because its
  * plugin registered it.
@@ -140,6 +167,9 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   PesapalProviderPlugin,
   MailTransportsPlugin,
   SmtpTransportPlugin,
+  NoticeTopicsPlugin,
+  NoticeChannelsPlugin,
+  NotifyingPlatformPlugin,
   ModelProvidersPlugin,
   AnthropicModelPlugin,
 ];
@@ -153,6 +183,8 @@ export type MgmRuntime = {
   meteringProviders: MeteringProviderFactories;
   paymentProviders: PaymentProviderRegistry;
   mailTransports: MailTransportRegistry;
+  noticeTopics: NoticeTopicRegistry;
+  noticeChannels: NoticeChannelRegistry;
   modelProviders: ModelProviderRegistry;
   /** Platform plugin fibers, for diagnostics and tests. */
   fibers: readonly Fiber[];
@@ -206,6 +238,8 @@ async function createRuntime(): Promise<MgmRuntime> {
     meteringProviders: root.get("meteringProviders") as MeteringProviderFactories,
     paymentProviders: root.get("paymentProviderRegistry") as PaymentProviderRegistry,
     mailTransports: root.get("mailTransports") as MailTransportRegistry,
+    noticeTopics: root.get("noticeTopics") as NoticeTopicRegistry,
+    noticeChannels: root.get("noticeChannels") as NoticeChannelRegistry,
     modelProviders: root.get("modelProviders") as ModelProviderRegistry,
     fibers,
   };

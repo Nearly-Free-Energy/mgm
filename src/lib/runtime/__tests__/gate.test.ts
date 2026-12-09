@@ -242,6 +242,7 @@ describe("MgmGate", () => {
       "tenant-app": "tenant_app_disabled",
       operations: "operations_disabled",
       assistant: "assistant_disabled",
+      notifying: "notifying_disabled",
     });
   });
 

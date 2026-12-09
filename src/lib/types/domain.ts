@@ -65,6 +65,19 @@ export type OperationEvidence =
 /** The closed-column record of one assisted run of an operation (migration 20261130120000). */
 export type OperationAgentRun =
   Database["public"]["Tables"]["operation_agent_runs"]["Row"];
+/**
+ * A person's own subscription to one notice topic of an organization
+ * (migration 20261208150000; RFC #454 § 4.5). Written only by
+ * fn_notifying_subscribe and fn_notifying_unsubscribe.
+ */
+export type NotifyingSubscription =
+  Database["public"]["Tables"]["notifying_subscriptions"]["Row"];
+/** A row of fn_notifying_health: one topic's subscriber, pending and failed counts and times. */
+export type NotifyingHealthRow =
+  Database["public"]["Functions"]["fn_notifying_health"]["Returns"][number];
+/** A row of fn_notifying_source_counts: one event's notices and their deliveries by status. */
+export type NotifyingSourceCountsRow =
+  Database["public"]["Functions"]["fn_notifying_source_counts"]["Returns"][number];
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over

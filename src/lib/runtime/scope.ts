@@ -47,6 +47,8 @@ export const REQUEST_SERVICES = [
   "tenantApp",
   "operationsScope",
   "operations",
+  "notifyingScope",
+  "notifying",
 ] as const;
 
 export type OrganizationAccess =
