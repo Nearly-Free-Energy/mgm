@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { BUNDLED_DETECTORS, createDetectorRegistry } from "../registry";
+import { SET_RULE_DETECTORS } from "../schemas";
 
 /**
  * Registered detectors the database does not accept yet, with why. A battery
@@ -81,6 +82,10 @@ describe("the database's detector lists", () => {
     const { file, body } = functionBody("fn_monitoring_rule_params_error");
     const cases = [...body.matchAll(/WHEN\s+'([a-z-]+)'\s+THEN\s+ARRAY\[/g)].map((m) => m[1]).sort();
     expect(cases, file).toEqual(expected);
+  });
+
+  it("the monitoring.set-rule action's body offers exactly those detectors (#473)", () => {
+    expect([...SET_RULE_DETECTORS].sort()).toEqual(expected);
   });
 
   it("fn_monitoring_incident_facts_error knows exactly those detectors", () => {

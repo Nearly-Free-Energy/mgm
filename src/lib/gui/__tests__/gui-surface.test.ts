@@ -90,6 +90,7 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   payments: "@/lib/payments/schemas",
   operations: "@/lib/operations/schemas",
   notifying: "@/lib/notifying/schemas",
+  monitoring: "@/lib/monitoring/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -108,6 +109,7 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   "tenant-app": "@/lib/tenant-app/surface",
   operations: "@/lib/operations/surface",
   notifying: "@/lib/notifying/surface",
+  monitoring: "@/lib/monitoring/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */
@@ -151,10 +153,10 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // organization's delivery health through composeNotifyingReader, which asks no gate and hands out those two reads
   // alone (NotifyingReaderContract); nothing it holds that writes (subscribe, unsubscribe, claimTestSend) is listed.
   NotifyingCapabilityContract: ["listOwnSubscriptions", "health", "sourceCounts"],
-  // Monitoring contributes nothing yet; MON 6's views and watchers (#473) read a microgrid's incidents and rules and
-  // the organization's checking health. setRule writes and is not listed. composeMonitoringReader hands out the two
-  // incident reads alone (MonitoringReaderContract), so they run while the plugin is off.
-  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listRules", "health"],
+  // Monitoring's views and watchers (#473) read a microgrid's incidents and rules, the organization's open incidents
+  // and its checking health. setRule writes and is not listed. composeMonitoringReader hands out the incident reads and
+  // the checking health alone (MonitoringReaderContract), so they run while the plugin is off.
+  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listOpenIncidents", "listRules", "health"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

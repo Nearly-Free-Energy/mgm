@@ -14,6 +14,7 @@ import {
   ASSISTANT_PLUGIN_NAME,
   NOTIFYING_PLUGIN,
   NOTIFYING_PLUGIN_NAME,
+  MONITORING_INCIDENT_ENTITY_KIND,
   MONITORING_PLUGIN,
   MONITORING_PLUGIN_NAME,
   ORGANIZATION_DIRECTORY_PLUGIN_NAME,
@@ -102,7 +103,7 @@ describe("MGM bundled plugins", () => {
     ]);
   });
 
-  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables and no route or page yet", () => {
+  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables, its action route and its pages", () => {
     expect(MONITORING_PLUGIN).toMatchObject({
       alias: "monitoring",
       core: false,
@@ -110,9 +111,17 @@ describe("MGM bundled plugins", () => {
       displayName: "Monitoring",
       dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME, METERING_PLUGIN_NAME],
       provides: ["Detect Grid Outages", "Monitor Equipment Health"],
-      // MON 5 (#472) adds the worker route, MON 6 (#473) the pages and their action routes.
-      routes: [],
-      pages: [],
+      // MON 6 (#473): the rule's action route and the three pages. MON 5 (#472) adds the worker route.
+      routes: ["/api/microgrids/[id]/monitoring"],
+      pages: [
+        { path: "/microgrids/[id]/incidents", params: { id: "microgrid" }, servedBy: "view" },
+        {
+          path: "/microgrids/[id]/incidents/[incidentId]",
+          params: { id: "microgrid", incidentId: MONITORING_INCIDENT_ENTITY_KIND },
+          servedBy: "view",
+        },
+        { path: "/microgrids/[id]/setup/monitoring", params: { id: "microgrid" }, servedBy: "view" },
+      ],
       tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
     });
     const allOn = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));

@@ -58,6 +58,14 @@
  * these gives nobody a page or a write by itself — if Notifying's
  * defaultEnabled (src/lib/plugins/bundled.ts) or its place in
  * mgm_plugin_enabled_for_org's default-off list changes, revisit.
+ * Monitoring (RFC #454 § 7.1, #473): a microgrid's incidents, one incident
+ * and the microgrid's rules, served by Monitoring's views through the GUI
+ * host, and the route that sets one rule. The plugin is off for every
+ * organization until a manager turns it on, and its incident pages show
+ * only stored incidents, so releasing these gives nobody a write and shows
+ * no incident by itself — if Monitoring's defaultEnabled
+ * (src/lib/plugins/bundled.ts) or its place in mgm_plugin_enabled_for_org's
+ * default-off list changes, revisit.
  * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
  * super admin, and the routes that pause and resume a duty. No worker exists
  * until a job's release adds one, so releasing these pauses nothing by
@@ -235,6 +243,13 @@ const NOTIFYING_PAGE_ROUTES = [/^\/organizations\/[^/]+\/notifications$/];
 // Subscribe, unsubscribe and the test send, each a POST (#470).
 const NOTIFYING_API_ROUTES = [/^\/api\/organizations\/[^/]+\/notifying\/(?:subscribe|unsubscribe|test-send)$/];
 
+// A microgrid's incidents, one incident by its id, and the microgrid's rules,
+// served by Monitoring's views (#473).
+const MONITORING_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/(?:incidents(?:\/[^/]+)?|setup\/monitoring)$/];
+
+// Set one rule of a microgrid (PUT, #473).
+const MONITORING_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/monitoring\/rules$/];
+
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the
 // terminal its sign-in code, and Connected apps for everyone, staff and
@@ -265,6 +280,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...TENANT_APP_PAGE_ROUTES,
     ...INVESTIGATION_PAGE_ROUTES,
     ...NOTIFYING_PAGE_ROUTES,
+    ...MONITORING_PAGE_ROUTES,
     ...CLIENT_SIGN_IN_PAGE_ROUTES,
     ...WORKERS_PAGE_ROUTES,
     ...PUBLIC_METADATA_ROUTES,
@@ -278,6 +294,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...TENANT_ACCESS_API_ROUTES,
     ...INVESTIGATION_API_ROUTES,
     ...NOTIFYING_API_ROUTES,
+    ...MONITORING_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
     ...WORKERS_API_ROUTES,
   ].some((pattern) => pattern.test(path));

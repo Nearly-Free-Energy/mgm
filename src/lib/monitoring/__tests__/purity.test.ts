@@ -20,11 +20,25 @@ const ROOT = path.resolve(__dirname, "..");
 
 /**
  * The plugin's wiring (#471, MON 4): the capability, its reader and
- * repository interface, the composers and the Cordis declarations. They may
- * import outside the capability; a pure module may not import them.
+ * repository interface, the composers and the Cordis declarations; and its
+ * surface (#473, MON 6): the action's body schema, the route's answers, the
+ * contribution and its root plugin, and the views' and watchers' loaders,
+ * models and examples under surface/, which build GUI models and read
+ * through a person's client. They may import outside the capability; a pure
+ * module may not import them.
  */
-const PLUGIN_MODULES = new Set(["capability.ts", "compose.ts", "reader.ts", "repository.ts", "scope.ts"]);
-const PLUGIN_DIRECTORIES = new Set(["infrastructure"]);
+const PLUGIN_MODULES = new Set([
+  "capability.ts",
+  "compose.ts",
+  "reader.ts",
+  "repository.ts",
+  "scope.ts",
+  "schemas.ts",
+  "responses.ts",
+  "surface.ts",
+  "surface-plugin.ts",
+]);
+const PLUGIN_DIRECTORIES = new Set(["infrastructure", "surface"]);
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
