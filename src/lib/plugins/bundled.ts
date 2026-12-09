@@ -695,8 +695,9 @@ export const NOTIFYING_PLUGIN: BundledPlugin = {
     // test send, as the notifying.subscriptions view.
     { path: "/organizations/[id]/notifications", params: { id: "organization" }, servedBy: "view" },
   ],
-  // Migration 20261208150000 (#468, NTF 1).
-  tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries"],
+  // Migration 20261208150000 (#468, NTF 1) for the first three; migration
+  // 20261209120000 (#470, NTF 3) for the count of a person's test sends.
+  tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries", "notifying_test_sends"],
 };
 
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [

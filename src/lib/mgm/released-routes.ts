@@ -55,7 +55,9 @@
  * organization, served by Notifying's view through the GUI host, and the
  * routes that subscribe, unsubscribe and send a test notice. The plugin is
  * off for every organization until a manager turns it on, so releasing
- * these gives nobody a page or a write by itself.
+ * these gives nobody a page or a write by itself — if Notifying's
+ * defaultEnabled (src/lib/plugins/bundled.ts) or its place in
+ * mgm_plugin_enabled_for_org's default-off list changes, revisit.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,

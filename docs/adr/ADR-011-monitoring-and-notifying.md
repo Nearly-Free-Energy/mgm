@@ -139,8 +139,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
      send one for a rolled-back incident.
    - **Topics.** A producer registers a topic in the root registry
      `noticeTopics`: its id, namespaced by the producer's alias
-     (`monitoring.incident`); its producing plugin; its audience; its
-     events (`opened`, `escalated`, `resolved`); the closed shape of its
+     (`monitoring.incident`); its producing plugin; its title (a short
+     noun phrase, fixed copy, 1 to 60 characters, that the subscriptions
+     page and the `notifying.delivery` watcher show; added by NTF 3, #470);
+     its audience; its events (`opened`, `escalated`, `resolved`); the closed shape of its
      facts (numbers and codes) and labels (the few display names it
      declares); and its renderer, a pure function with fixed copy.
      Notifying renders at send time, after parsing the facts and labels;

@@ -108,7 +108,7 @@ describe("MGM bundled plugins", () => {
       // NTF 3 (#470): the action routes and the subscriptions page. NTF 2 (#469) adds the worker route.
       routes: ["/api/organizations/[id]/notifying"],
       pages: [{ path: "/organizations/[id]/notifications", params: { id: "organization" }, servedBy: "view" }],
-      tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries"],
+      tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries", "notifying_test_sends"],
     });
     // No plugin depends on it, so it turns off with every other non-core
     // plugin on (RFC #454 § 3.3: Monitoring does not depend on Notifying).
