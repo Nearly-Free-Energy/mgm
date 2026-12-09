@@ -2,8 +2,8 @@
  * A worker route's calls to the lease functions (../worker-lease.ts,
  * migration 20261208170000), with the database answered by a stub. The
  * functions themselves are tested against a database in
- * src/lib/supabase/__tests__/worker_lease.test.ts. No job exists yet, so
- * WORKER_JOBS is replaced with test jobs here.
+ * src/lib/supabase/__tests__/worker_lease.test.ts. WORKER_JOBS is replaced
+ * with test jobs here, so the cases do not move with the real jobs.
  */
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";

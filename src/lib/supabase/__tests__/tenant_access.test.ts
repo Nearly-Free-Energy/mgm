@@ -132,6 +132,10 @@ const F = {
   operation: "7e4a0000-0000-4000-800b-000000000001",
   unknown: "7e4a0000-0000-4000-80ff-000000000001",
   client: "7e4a0000-0000-4000-800a-000000000001",
+  subscription: "7e4a0000-0000-4000-800c-000000000001",
+  notice: "7e4a0000-0000-4000-800c-000000000002",
+  delivery: "7e4a0000-0000-4000-800c-000000000003",
+  workerRun: "7e4a0000-0000-4000-800d-000000000001",
 };
 /** The fixture's own keys in the staff tables that have no organization column. */
 const SIGN_IN_HASH = "7e4a".repeat(16);
@@ -297,6 +301,9 @@ async function removeFixture(): Promise<void> {
     const { error } = await run();
     if (error) throw new Error(`[cleanup] ${table}: ${error.message}`);
   }
+  // The duty's run the fixture wrote; the duty itself stays (its migration's).
+  const run = runAsDatabaseOwner(`DELETE FROM public.mgm_worker_runs WHERE id = '${F.workerRun}'`);
+  if (!run.ok) throw new Error(`[cleanup] mgm_worker_runs: ${run.output}`);
   await cleanupTestData({ orgIds: ORG_IDS, userEmails: ALL_EMAILS });
 }
 
@@ -498,6 +505,25 @@ beforeAll(async () => {
      VALUES ('${tenantOnly.userId}', (now() AT TIME ZONE 'UTC')::date, 1) ON CONFLICT DO NOTHING`,
   );
   if (!testSends.ok) throw new Error(`[fixture] notifying_test_sends: ${testSends.output}`);
+  // The manager's subscription to monitoring.incident, a notice and its
+  // delivery (Notifying's tables, which no API role writes, so the owner
+  // does; they go with the organization by cascade), and a run of the
+  // monitoring-evaluate duty its migration created (20261209140000), removed
+  // in removeFixture.
+  const notifying = runAsDatabaseOwner(
+    `DO $fixture$ BEGIN
+     INSERT INTO public.notifying_subscriptions (id, user_id, org_id, topic, channel, minimum_severity)
+       VALUES ('${F.subscription}', '${manager.userId}', '${F.org}', 'monitoring.incident', 'email', 'warn');
+     INSERT INTO public.notifying_notices (id, org_id, topic, event, severity, source_id, dedupe_key, facts, labels)
+       VALUES ('${F.notice}', '${F.org}', 'monitoring.incident', 'opened', 'critical', '${F.unknown}', 'tenant-access:opened', '{}', '{}');
+     INSERT INTO public.notifying_deliveries (id, notice_id, org_id, subscription_id, channel)
+       VALUES ('${F.delivery}', '${F.notice}', '${F.org}', '${F.subscription}', 'email');
+     INSERT INTO public.mgm_worker_runs (id, worker_id, started_at, ended_at, outcome, counts)
+       SELECT '${F.workerRun}', w.id, now() - interval '1 minute', now(), 'succeeded', '{"microgrids_checked": 0}'::jsonb
+         FROM public.mgm_workers w WHERE w.job = 'monitoring-evaluate' AND w.org_id IS NULL;
+     END $fixture$`,
+  );
+  if (!notifying.ok) throw new Error(`[fixture] notifying and worker rows: ${notifying.output}`);
 }, 90_000);
 
 afterAll(async () => {
@@ -623,6 +649,12 @@ desc("a tenant reads nothing staff-only", () => {
     staff_access_accounts: `user_id = '${manager.userId}'`,
     tenant_access_accounts: `user_id = '${tenantOfC.userId}'`,
     tenant_access_notices: `org_id = '${F.org}'`,
+    mgm_workers: `job = 'monitoring-evaluate'`,
+    mgm_worker_events: `worker_id IN (SELECT id FROM public.mgm_workers WHERE job = 'monitoring-evaluate')`,
+    mgm_worker_runs: `id = '${F.workerRun}'`,
+    notifying_subscriptions: `id = '${F.subscription}'`,
+    notifying_notices: `id = '${F.notice}'`,
+    notifying_deliveries: `id = '${F.delivery}'`,
     notifying_test_sends: `user_id = '${tenantOnly.userId}'`,
     tenant_devices: `tenant_id = '${F.tenantB}'`,
     tenants: `id = '${F.tenantB}'`,
@@ -630,34 +662,9 @@ desc("a tenant reads nothing staff-only", () => {
     user_roles: `user_id = '${manager.userId}'`,
   });
   // Relations that cannot hold a fixture row, each with its reason. Keep it
-  // short.
-  //
-  // The worker tables (20261208120000) accept no row until a job exists:
-  // mgm_workers' job CHECK asks fn_worker_job_spec, which knows no job while
-  // WORKER_JOBS is empty, and events and runs need a worker. A tenant reading
-  // none of them is shown with committed rows by worker_tables.test.ts ("a
-  // tenant-only person and a person with no role read nothing"). Wrong once
-  // the first job's migration lands (E5, #461, or #454's MON 5 / NTF 2): that
-  // pull request gives these three a fixture row here instead.
-  const NO_WORKER_JOB_YET = "no worker job exists yet, so no row can be written (see above)";
-  //
-  // Notifying's tables (20261208150000) accept no row until a topic exists:
-  // the topic CHECKs on notifying_subscriptions and notifying_notices list
-  // none while noticeTopics is empty, and a delivery needs a notice. A
-  // tenant reading none of them is shown by notifying_records.test.ts
-  // inside a transaction that adds a test topic ("a tenant-only person, a
-  // person with no role and another organization's manager read no
-  // subscription"). Wrong once a producer's migration adds a topic (MON 5,
-  // #472): that pull request gives these three a fixture row here instead.
-  const NO_NOTICE_TOPIC_YET = "no notice topic exists yet, so no row can be written (see above)";
-  const EMPTY_OK: Record<string, string> = {
-    mgm_worker_events: NO_WORKER_JOB_YET,
-    mgm_worker_runs: NO_WORKER_JOB_YET,
-    mgm_workers: NO_WORKER_JOB_YET,
-    notifying_deliveries: NO_NOTICE_TOPIC_YET,
-    notifying_notices: NO_NOTICE_TOPIC_YET,
-    notifying_subscriptions: NO_NOTICE_TOPIC_YET,
-  };
+  // short. None today: the worker tables hold the monitoring-evaluate duty
+  // and Notifying's tables accept monitoring.incident (20261209140000).
+  const EMPTY_OK: Record<string, string> = {};
 
   it("every other table and view in public returns no rows", async () => {
     const relations = ownerRows<{ name: string }>(

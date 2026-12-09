@@ -182,7 +182,10 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
       const checkedAt = now();
       let read: SiteNowRead;
       try {
-        read = await siteReader.readSiteNow(microgrid.microgridId, { signal: AbortSignal.timeout(remaining) });
+        // A timer holds at most about 24.8 days; the job's bound is seconds.
+        read = await siteReader.readSiteNow(microgrid.microgridId, {
+          signal: AbortSignal.timeout(Math.min(remaining, 2_147_483_647)),
+        });
       } catch (error) {
         // The reader answers its failures; a throw is a fault in MGM.
         logFailure("read", error);

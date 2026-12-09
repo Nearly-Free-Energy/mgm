@@ -1540,9 +1540,11 @@ Every capability plugin refuses a worker scope in `requireOrganizationAudience`
 unless it names the job in `workerJobs`, and the tenant app loads into no
 scope but a tenant's. The route disposes each scope in `finally`, and settles
 the run in `finally` too (`settleWorkerRun`, over `fn_worker_lease_settle`),
-which records it through `fn_worker_run_settle`. No job exists yet; the first
-two, `monitoring-evaluate` and `notifying-deliver` (RFC #454), bring their
-routes and their plugins' opt-ins.
+which records it through `fn_worker_run_settle`. The first job is
+`monitoring-evaluate` (RFC #454 § 5.1, #472): Metering opts in to provide
+`meteringSiteReader` and Monitoring to provide `monitoringWorker`, each by the
+job's name, and nothing else loads into its scopes. `notifying-deliver` (NTF 2,
+#469) brings its own route and opt-in.
 
 `/api/openems/*` is still outside the released-route allowlist
 (`src/lib/mgm/released-routes.ts`), so middleware answers 404 until a release

@@ -3,9 +3,13 @@
  * (org.pause-worker, org.resume-worker, #462) are sent to, for
  * ./organization-directory.ts.
  *
- * No job exists yet (WORKER_JOBS is empty), so fn_worker_job_spec answers
- * NULL for every name and the job CHECKs on mgm_workers refuse every row,
- * on every write of it (20261208120000 item 3), a pause's included. These
+ * The cases need one running and one paused duty, and pausing the one real
+ * duty (monitoring-evaluate, from 20261209140000) would stop Monitoring's
+ * checks, so they use test jobs. fn_worker_job_spec answers only for
+ * WORKER_JOBS' jobs, and the job CHECKs on mgm_workers refuse any other row
+ * on every write of it (20261208120000 item 3), a pause's included. While
+ * the test spec below is in place, monitoring-evaluate's worker is unknown
+ * to it too, and nothing here writes that worker's row. These
  * cases send their actions to the real routes, whose functions commit, so
  * the database must know their jobs for the whole test, not one rolled-back
  * block as worker_tables.test.ts and worker_pause_and_view.test.ts use:

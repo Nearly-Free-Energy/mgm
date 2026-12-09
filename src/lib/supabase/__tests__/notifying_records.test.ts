@@ -22,9 +22,9 @@
  *     its 'skipped' while Notifying is off, its fan-out by minimum severity
  *     and its repeated dedupe key, and the health and source counts.
  *
- * No topic exists yet (noticeTopics is empty, so both topic CHECKs list
- * none) and no worker job exists (WORKER_JOBS is empty), so no row of these
- * tables can be committed. Every case that needs one runs in an owner block
+ * The suite's own test topic and test jobs are not in the topic CHECKs or
+ * fn_worker_job_spec (which list monitoring.incident and monitoring-evaluate
+ * from 20261209140000), so no row of these tables is committed. Every case that needs one runs in an owner block
  * that re-issues the topic CHECKs with a test topic and fn_worker_job_spec
  * with this run's test jobs, acts as a signed-in person where it needs one
  * (request.jwt.claims and SET LOCAL ROLE authenticated, as PostgREST does),

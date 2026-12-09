@@ -7,8 +7,9 @@
  * refused the view (403) and the action (404); a person whose rows are all
  * tenant rows gets the answer a missing page gets.
  *
- * No job exists yet (WORKER_JOBS is empty), so the duties are written under
- * test jobs in one owner block that re-issues fn_worker_job_spec and puts
+ * The duties are written under test jobs (WORKER_JOBS has one job,
+ * monitoring-evaluate, whose worker this suite leaves alone) in one owner
+ * block that re-issues fn_worker_job_spec and puts
  * the migration's definition back before it commits, as
  * worker_tables.test.ts does: nothing here rewrites a worker row, so the
  * rows stay valid, and the view reads no failure limit for them

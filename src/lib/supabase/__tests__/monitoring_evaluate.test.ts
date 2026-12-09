@@ -154,8 +154,6 @@ function val(name: string, expr: string): string {
   return `  v_res := v_res || jsonb_build_object('${name}', to_jsonb((${expr})));`;
 }
 
-type ApplyRow = { disposition: string; opened: number; escalated: number; resolved: number; unchecked: number; notices: number };
-
 /**
  * PL/pgSQL that calls fn_monitoring_apply for `mg` with the leased worker and
  * run, and records its answer under `name`. `evaluations` may hold
@@ -189,7 +187,6 @@ function siteEvaluation(o: {
   incidentId?: string;
   facts?: Record<string, number>;
 }): Record<string, unknown> {
-  const opened = o.transition === "opened";
   const resolved = o.transition === "resolved";
   const evaluation: PlannedEvaluation = {
     detector: "gateway-offline",

@@ -784,8 +784,8 @@ describe("pages and routes that reach the service role or a stored credential", 
     expect([...called].filter((name) => SESSION_CHECKS.has(name))).not.toEqual([]);
   });
 
-  // Plain loops, not it.each: no worker route exists until the first job's
-  // (RFC #454 NTF 2, MON 5), and an empty table would run no test at all.
+  // Plain loops, not it.each, as when no worker route existed: an empty
+  // table would run no test at all.
   it("lists each worker entry's file at its WORKER_ROUTES path, checking the scheduler's secret", () => {
     for (const [file, entry] of Object.entries(ENTRIES)) {
       if (entry.kind !== "worker") continue;
