@@ -9,7 +9,8 @@
  *   - fn_notifying_test_send: SECURITY DEFINER, owned by postgres,
  *     executable by authenticated alone; refused to anon, the service role
  *     and an agent token; its refusals in order (not staff, then Notifying
- *     off) counting nothing; for staff, the caller's own address by email
+ *     off, then an account with no address) counting nothing; for staff,
+ *     the caller's own address by email
  *     and today's count; the sixth call of a day refused
  *     (notifying_test_limit) and writing nothing; earlier days' rows taken
  *     away; and its limit the one test-notice.ts states for copy.
@@ -206,6 +207,21 @@ desc("20261209120000_notifying_test_send.sql", { timeout: 120_000 }, () => {
     const off = await testSend(managerB.client, F.orgB);
     expect(off.error?.details).toBe("notifying_disabled");
     expect(sends(managerB.userId)).toEqual([]);
+  });
+
+  it("refuses an account with no address (notifying_test_no_address) before counting a send", async () => {
+    // The owner clears the address and puts it back; the caller's token still
+    // carries their id, so the call reaches the function's address check.
+    const cleared = runAsDatabaseOwner(`UPDATE auth.users SET email = NULL WHERE id = '${managerA.userId}'`);
+    if (!cleared.ok) throw new Error(`[notifying_test_send] clearing the address failed: ${cleared.output}`);
+    try {
+      const { error } = await testSend(managerA.client, F.orgA);
+      expect(error).toMatchObject({ code: "55000", details: "notifying_test_no_address" });
+      expect(sends(managerA.userId)).toEqual([]);
+    } finally {
+      const restored = runAsDatabaseOwner(`UPDATE auth.users SET email = '${EMAIL.managerA}' WHERE id = '${managerA.userId}'`);
+      if (!restored.ok) throw new Error(`[notifying_test_send] restoring the address failed: ${restored.output}`);
+    }
   });
 
   it("answers staff their own address by email and today's count, and refuses the sixth send of a day, writing nothing", async () => {
