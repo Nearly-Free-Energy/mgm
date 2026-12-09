@@ -89,6 +89,25 @@ describe("step at its limits", () => {
       expect(step(first, end + RULES.quietMs - 1, DOWN, RULES).transition).toBeNull();
       expect(step(first, end + RULES.quietMs, DOWN, RULES).transition?.kind).toBe("opened");
     });
+
+    it("counts a run held back by the quiet period no further than its confirmations", () => {
+      // The condition returns right after the resolve and stays for the
+      // whole quiet period, a reading every two minutes.
+      const rules: StepRules = { ...RULES, confirmations: 3 };
+      const end = T0 + 180_000;
+      let state = resolved();
+      let opened = null;
+      for (let at = end + 120_000; at <= end + rules.quietMs; at += 120_000) {
+        const result = step(state, at, DOWN, rules);
+        state = result.state;
+        if (result.transition) opened = result.transition;
+        else expect(state.run!.count).toBeLessThanOrEqual(rules.confirmations);
+      }
+      expect(opened?.kind).toBe("opened");
+      expect(opened?.at).toBe(end + rules.quietMs);
+      expect(opened?.since).toBe(end + 120_000);
+      expect(opened?.facts.readings).toBe(rules.confirmations);
+    });
   });
 });
 

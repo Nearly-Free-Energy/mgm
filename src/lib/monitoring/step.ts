@@ -109,9 +109,20 @@ export function step(
   if (observation === null) return { state, transition: null };
   state.lastUsableAt = at;
 
+  // A run counts up to its confirmations and no further: a condition held
+  // back by the quiet period keeps extending its run, and the count it
+  // carries is stored (`monitoring_detector_state.run_count`) and reported
+  // (`readings`), both bounded by the largest confirmations the parameter
+  // schema allows (params.ts); if that bound changes, revisit the migration's
+  // CHECKs with it.
   const extend = (toward: "open" | "escalate" | "resolve", depth: number) =>
     state.run?.toward === toward
-      ? { toward, count: state.run.count + 1, depth: Math.min(state.run.depth, depth), since: state.run.since }
+      ? {
+          toward,
+          count: Math.min(state.run.count + 1, rules.confirmations),
+          depth: Math.min(state.run.depth, depth),
+          since: state.run.since,
+        }
       : { toward, count: 1, depth, since: at };
 
   const open = state.open;

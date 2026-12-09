@@ -21,11 +21,13 @@
  *   - the check functions against the detectors' TypeScript: a table of
  *     params through checkParams and fn_monitoring_rule_params_error, and
  *     the facts each detector's transitions produce through
- *     fn_monitoring_incident_facts_error;
+ *     fn_monitoring_incident_facts_error, a condition back inside the quiet
+ *     period included;
  *   - inside an owner block that is never kept: the open-incident index
  *     (site-level conditions included), the subject and organization checks,
- *     the guards on all three tables, and the cascades from a deleted device,
- *     edge and person.
+ *     the guards on all three tables, every state a condition back inside
+ *     the quiet period passes through against the state's CHECKs, and the
+ *     cascades from a deleted device, edge and person.
  *
  * Self-fixturing; honors `SKIP_RLS_TESTS=1` for runs without local Supabase.
  */
@@ -37,7 +39,7 @@ import { composeMonitoring, composeMonitoringReader } from "@/lib/monitoring/com
 import { gatewayOffline } from "@/lib/monitoring/detectors/gateway-offline";
 import { gridOutage } from "@/lib/monitoring/detectors/grid-outage";
 import { BUNDLED_DETECTORS } from "@/lib/monitoring/registry";
-import type { Detector, Facts } from "@/lib/monitoring/types";
+import type { Detector, DetectorState, Facts, MonitoringReading, Transition } from "@/lib/monitoring/types";
 import { T0, TICK, answered, play, unreadable } from "@/lib/monitoring/__tests__/helpers";
 import {
   assertEnvironmentReady,
@@ -172,6 +174,47 @@ function incident(o: {
 }): string {
   const q = (v: string | null | undefined) => (v ? `'${v}'` : "NULL");
   return `INSERT INTO public.monitoring_incidents (${INCIDENT_COLUMNS}) VALUES ('${o.id}', '${o.org ?? F.orgA}', '${o.mg ?? F.mgA}', '${o.detector ?? "grid-outage"}', ${q(o.edge)}, ${q(o.device)}, '${o.severity ?? "warn"}', now() - interval '10 minutes', now() - interval '5 minutes', ${jsonb(o.facts ?? '{"voltageV": 0, "floorV": 50, "readings": 3}')})`;
+}
+
+/** Every state and transition `readings` produce, evaluated in order at the site. */
+function playEach<P>(detector: Detector<P>, params: P, readings: MonitoringReading[]) {
+  const states: DetectorState[] = [];
+  const transitions: Transition[] = [];
+  let state: DetectorState | null = null;
+  for (const reading of readings) {
+    const result = detector.evaluate({ reading, subject: { kind: "site" }, state, params });
+    state = result.state;
+    states.push(result.state);
+    if (result.transition) transitions.push(result.transition);
+  }
+  return { states, transitions };
+}
+
+/**
+ * A condition that returns right after it resolved and stays through the
+ * whole quiet period of 30 minutes, a reading every TICK, for each detector
+ * the database accepts: the run held back keeps extending until the quiet
+ * period ends, and what it stores and reports must stay inside both CHECKs.
+ */
+function quietReturn(confirmations: number) {
+  const at = (i: number) => T0 + i * TICK;
+  const quietReadings = (30 * 60_000) / TICK + 1;
+  const sequence = (down: (t: number) => MonitoringReading, up: (t: number) => MonitoringReading) => [
+    ...Array.from({ length: confirmations }, (_, i) => down(at(i))),
+    ...Array.from({ length: confirmations }, (_, i) => up(at(confirmations + i))),
+    ...Array.from({ length: quietReadings }, (_, i) => down(at(2 * confirmations + i))),
+  ];
+  const grid = (volts: number) => (t: number) => answered(t, { grid: { l1: { value: volts, at: t } } });
+  return [
+    {
+      detector: "gateway-offline",
+      ...playEach(gatewayOffline, { confirmations, quietMinutes: 30 }, sequence(unreadable, (t) => answered(t))),
+    },
+    {
+      detector: "grid-outage",
+      ...playEach(gridOutage, { floorV: 50, restoreV: 100, confirmations, quietMinutes: 30 }, sequence(grid(0), grid(230))),
+    },
+  ];
 }
 
 /** A state row as SQL, evaluated and attempted now. */
@@ -758,6 +801,15 @@ desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
       ];
       record("grid-outage", play(gridOutage, grid, outage));
     }
+    // A condition back inside the quiet period: it reopens once the quiet
+    // period ends, reporting no more readings than its confirmations.
+    for (const confirmations of [2, 3, 10]) {
+      for (const played of quietReturn(confirmations)) {
+        expect(played.transitions.map((t) => t.kind), `${played.detector} ${confirmations}`).toEqual(["opened", "resolved", "opened"]);
+        expect(played.transitions[2].facts.readings).toBe(confirmations);
+        played.transitions.forEach((t) => transitions.push([played.detector, t.kind, t.facts]));
+      }
+    }
     // A long outage: the duration grows with it.
     const days = 40;
     const long = [
@@ -905,6 +957,18 @@ desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
   it("a state row is single per microgrid, detector and subject, keeps its identity, never moves its times back, and holds whole groups", () => {
     const S = (n: number) => `a4710000-0000-4000-8009-${String(n).padStart(12, "0")}`;
     const upd = (set: string, id = S(1)) => `UPDATE public.monitoring_detector_state SET ${set} WHERE id = '${id}'`;
+    const ts = (ms: number | undefined) => (ms === undefined ? "NULL" : `to_timestamp(${ms} / 1000.0)`);
+    const lit = (v: string | number | undefined) => (v === undefined ? "NULL" : typeof v === "number" ? String(v) : `'${v}'`);
+    const quietStates = [2, 3, 10]
+      .flatMap((c) => quietReturn(c).flatMap((p) => p.states))
+      .map(({ open, run }) =>
+        [
+          `open_depth = ${lit(open?.depth)}, open_severity = ${lit(open?.severity)}`,
+          `open_opened_at = ${ts(open?.openedAt)}, open_since = ${ts(open?.since)}`,
+          `run_toward = ${lit(run?.toward)}, run_count = ${lit(run?.count)}, run_depth = ${lit(run?.depth)}, run_since = ${ts(run?.since)}`,
+        ].join(", "),
+      );
+    expect(quietStates.length).toBeGreaterThan(0);
     const r = ownerReport<Record<string, StepResult>>(
       [
         step("site", stateRow({ id: S(1) })),
@@ -923,6 +987,9 @@ desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
         step("run_half", upd("run_count = NULL")),
         step("run_too_long", upd("run_count = 11")),
         step("open_since_after", upd("open_since = open_opened_at + interval '1 second'")),
+        // Last, since each changes the row: every state a condition back
+        // inside the quiet period passes through, stored as MON 5 stores it.
+        ...quietStates.map((sql, i) => step(`quiet_${i}`, upd(sql))),
       ].join("\n"),
     );
     const guard = (detail: string) => ({ ok: false, sqlstate: "55000", detail });
@@ -942,6 +1009,8 @@ desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
     expect(r.run_half).toMatchObject({ ok: false, constraint: "monitoring_detector_state_run_whole" });
     expect(r.run_too_long).toMatchObject({ ok: false, constraint: "monitoring_detector_state_run_shape" });
     expect(r.open_since_after).toMatchObject({ ok: false, constraint: "monitoring_detector_state_open_shape" });
+    const refusedStates = quietStates.map((sql, i) => [sql, r[`quiet_${i}`]] as const).filter(([, result]) => !result.ok);
+    expect(refusedStates).toEqual([]);
   });
 
   it("a rule keeps its microgrid, detector and creation, and loses its author, not itself, when that person is deleted", () => {
