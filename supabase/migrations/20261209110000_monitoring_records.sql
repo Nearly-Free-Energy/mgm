@@ -169,8 +169,8 @@
 -- 13. Guards (SECURITY INVOKER, exempting no role, EXECUTE revoked from
 --     every API role, plain BEFORE UPDATE comparing each column literally
 --     with IS DISTINCT FROM; the 20261126190000 item 16 reasoning): a rule's
---     microgrid, detector and creation are fixed, and updated_by may only
---     become another person or NULL; a state row's microgrid, detector and
+--     microgrid, detector and creation are fixed, and its change time never
+--     goes back; a state row's microgrid, detector and
 --     subject are fixed, and its evaluation and attempt times never go back;
 --     an incident's identity, subject, start and opening are fixed, and it
 --     changes only by escalation (escalated_at moves forward, severity may

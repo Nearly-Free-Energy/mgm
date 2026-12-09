@@ -15,7 +15,7 @@
  * would. Before it calls the database it holds a rule's params to the
  * detector's own check (`checkParams`), so a person is told which field is
  * wrong in the detector's words; the database's check function, the SQL
- * mirror of the same rules (sql-mirror.test.ts), refuses again whatever
+ * mirror of the same rules (monitoring_records.test.ts), refuses again whatever
  * reaches it.
  */
 import type { MonitoringHealthRow, MonitoringRule } from "@/lib/types/domain";
