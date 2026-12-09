@@ -15845,7 +15845,8 @@
               "pesapal",
               "tenant-app",
               "operations",
-              "assistant"
+              "assistant",
+              "notifying"
             ]
           },
           "target": {

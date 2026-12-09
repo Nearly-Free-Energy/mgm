@@ -92,6 +92,9 @@ describe("MGM root runtime", () => {
       "pesapal",
       "mail-transports",
       "smtp",
+      "notice-topics",
+      "notice-channels",
+      "notifying-platform",
       "model-providers",
       "anthropic-model",
     ]);
@@ -99,6 +102,9 @@ describe("MGM root runtime", () => {
     expect(runtime.meteringProviders.names()).toEqual(["openems"]);
     expect(runtime.paymentProviders.names()).toEqual(["pesapal"]);
     expect(runtime.mailTransports.has("smtp")).toBe(true);
+    // No notice topic until a producer registers one (MON 5); email is built in (RFC #454 § 4.7).
+    expect(runtime.noticeTopics.ids()).toEqual([]);
+    expect(runtime.noticeChannels.ids()).toEqual(["email"]);
     // No model provider without the installation's credential (ADR-007 decision 5).
     expect(runtime.modelProviders.names()).toEqual([]);
     // Each contribution or compiled-in GUI added later shows up here.

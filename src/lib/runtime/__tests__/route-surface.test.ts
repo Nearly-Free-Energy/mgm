@@ -87,6 +87,7 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
   composeBilling: ["billing"],
   composeTenantApp: ["tenant-app"],
   composeOperations: ["operations"],
+  composeNotifying: ["notifying"],
 };
 // `composeOperationsReader` (#133 A2-13) is left out on purpose: it asks no
 // plugin gate, so that a stored investigation stays readable while the

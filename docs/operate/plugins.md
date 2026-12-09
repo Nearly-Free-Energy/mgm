@@ -31,12 +31,14 @@ An organization starts with no stored plugin state. A plugin with no stored stat
 | [Tenant app](/plugins/tenant-app) | Off until turned on | Metering and community management |
 | [Investigations](/plugins/operations) | Off until turned on | Community management |
 | [Assistant](/plugins/assistant) | Off until turned on | Nothing |
+| [Notifying](/plugins/notifying) | Off until turned on | Organization directory |
 
-Three plugins stay off until someone turns them on for the organization. The catalog gives a reason for each:
+Four plugins stay off until someone turns them on for the organization. The catalog gives a reason for each:
 
 - **Tenant app.** A missing setting must not give every organization's tenants an app that nobody switched on. An operator turns it on for the organizations whose tenants get the app.
 - **Investigations.** Investigations share one installation-wide evidence budget and retention pass across organizations, so each organization opts in.
 - **Assistant.** Sending an organization's data to a model provider is that organization's choice. The plugin's description in Settings says what is sent and to whom. Read it before you turn the plugin on: the switch is the organization's consent.
+- **Notifying.** It makes MGM send mail in the organization's name on a schedule, which a missing setting must not do for every organization.
 
 Because the other plugins are on by default, an organization that existed before a plugin was added needs no change to keep working.
 
@@ -57,7 +59,7 @@ MGM refuses a change that breaks these rules with `409` and one of these codes. 
 | `plugin_dependency_required` | Turning off a plugin while one that depends on it is on | "Metering cannot be disabled while Billing is enabled. Disable Billing first." |
 | `unknown_plugin` (`400`) | Naming a plugin the build does not bundle | "Unknown plugin: `name`. Only bundled MGM plugins can be changed." |
 
-A plugin with no stored state counts at its default when MGM checks dependents. So billing, which is on by default, blocks turning metering off until you turn billing off first. The tenant app and Investigations are off by default, so they block nothing until they have been turned on.
+A plugin with no stored state counts at its default when MGM checks dependents. So billing, which is on by default, blocks turning metering off until you turn billing off first. The tenant app, Investigations, the assistant and Notifying are off by default, so they block nothing until they have been turned on.
 
 A plugin whose dependency is off shows "Not ready" and "Waiting on" with the dependency's name.
 
@@ -80,6 +82,7 @@ Some plugins differ:
 | Tenant app | Reads are refused too. The organization's tenants cannot open the tenant app. The access they have been given is kept. |
 | Investigations | No investigation can be started, continued or cancelled, and the assistant cannot be asked about one. Stored investigations stay readable. Retention does not look at the plugin's state: the retention pass runs whenever an investigation is started anywhere in the installation, and it ends and deletes investigations past their 90 days in every organization. |
 | Assistant | No assistant can read the organization through MGM. |
+| Notifying | No notice is stored or sent for the organization, and notices that were waiting are not sent later. Subscriptions are kept. |
 | Payments, Pesapal | New checkouts are refused. Payment history, checking the status of attempts already submitted, and reconciliation keep working. Recording a payment by hand in billing does not depend on these plugins. Payment account setup and a community's account choice also stay available: they are configuration, done before Payments is turned on. |
 
 ## The core plugin
