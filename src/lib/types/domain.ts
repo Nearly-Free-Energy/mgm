@@ -78,6 +78,12 @@ export type NotifyingHealthRow =
 /** A row of fn_notifying_source_counts: one event's notices and their deliveries by status. */
 export type NotifyingSourceCountsRow =
   Database["public"]["Functions"]["fn_notifying_source_counts"]["Returns"][number];
+/**
+ * A row of fn_notifying_test_send (migration 20261209120000): one channel the
+ * caller is reached on, their own address there, and today's test sends.
+ */
+export type NotifyingTestSendRow =
+  Database["public"]["Functions"]["fn_notifying_test_send"]["Returns"][number];
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over
