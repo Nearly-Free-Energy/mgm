@@ -28,9 +28,25 @@ import type { MgmGate } from "./gate";
  * and the public payment surfaces, what that composer says they are).
  * "tenant": a tenant-app request (composeTenantApp), where the organization
  * is only the tenant's unit's and the roles only the tenant's rows, so
- * neither is access to the organization. openOrganizationScope sets it.
+ * neither is access to the organization. "worker": one run of an
+ * application job (composeWorker, ./worker.ts; RFC #398 § 5), for one
+ * worker and one organization, with no person, no roles and the service
+ * client, so neither is access a person was given. openOrganizationScope
+ * sets it.
  */
-export type RequestAudience = "organization" | "tenant";
+export type RequestAudience = "organization" | "tenant" | "worker";
+
+/**
+ * The run a worker request acts for (MgmRequest.worker): the worker, its
+ * job in WORKER_JOBS and the leased run (fn_worker_lease, migration
+ * 20261208170000). composeWorker takes it from the lease; nothing in a
+ * request supplies it.
+ */
+export type WorkerIdentity = {
+  workerId: string;
+  job: string;
+  runId: string;
+};
 
 /**
  * The caller and organization one request acts for. The community
@@ -51,6 +67,12 @@ export type MgmRequest = {
   supabase: SupabaseClient;
   /** Set by openOrganizationScope from its options; "organization" unless the composer says otherwise. */
   audience: RequestAudience;
+  /**
+   * The worker and run a "worker" request acts for, set by
+   * openOrganizationScope from its options for that audience only, and
+   * absent for every other.
+   */
+  worker?: WorkerIdentity;
   /**
    * Who is calling (RFC #259 § 2): the person's browser session, or a
    * client acting as them, the CLI (operator) or the assistant bridge
@@ -79,11 +101,30 @@ export type MgmRequest = {
  * never loads into a tenant-app request, whose organization the caller need
  * not be staff of. Anything but "organization" is refused, so a request
  * built without openOrganizationScope fails closed.
+ *
+ * A worker request (composeWorker) is refused too, unless the plugin opts
+ * in for the request's job by name in `options.workerJobs` (RFC #398 § 5).
+ * A worker request carries no person and no roles, so a plugin that opts in
+ * reads `request.audience` and provides into a worker scope only what that
+ * job needs and what does not rest on `userId` or `roles` (RFC #454 § 5.1:
+ * Metering provides only a narrow site reader into `monitoring-evaluate`'s
+ * scope). No plugin opts in yet; each job's work adds its plugins' opt-ins.
  */
-export function requireOrganizationAudience(request: MgmRequest, plugin: string): void {
-  if (request.audience !== "organization") {
-    throw new Error(`${plugin} loads only into an organization's request, not one for audience ${String(request.audience)}`);
+export function requireOrganizationAudience(
+  request: MgmRequest,
+  plugin: string,
+  options: { workerJobs?: readonly string[] } = {}
+): void {
+  if (request.audience === "organization") return;
+  if (
+    request.audience === "worker" &&
+    request.worker !== undefined &&
+    (options.workerJobs ?? []).includes(request.worker.job)
+  ) {
+    return;
   }
+  const job = request.audience === "worker" ? ` (job ${String(request.worker?.job)})` : "";
+  throw new Error(`${plugin} loads only into an organization's request, not one for audience ${String(request.audience)}${job}`);
 }
 
 export type MeteringProviderFactory = (supabase: SupabaseClient) => MeteringProvider;

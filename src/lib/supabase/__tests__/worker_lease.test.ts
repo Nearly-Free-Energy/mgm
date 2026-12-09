@@ -89,14 +89,6 @@ interface StepResult {
   message?: string;
 }
 
-interface LeaseRow {
-  status: string;
-  run: boolean;
-  worker: boolean;
-  /** Seconds from now() to the lease's end, or null. */
-  lease_seconds: number | null;
-}
-
 function ownerRows<T>(sql: string): T[] {
   const result = runAsDatabaseOwner(sql);
   if (!result.ok) throw new Error(`[worker_lease] owner query failed: ${result.output}`);
