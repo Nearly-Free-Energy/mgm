@@ -37,7 +37,7 @@ const EXPECTED: Record<StatusKind, string> = {
   investigationOutcome: "answered=success evidence_limited=warn escalation=alert*",
   evidenceOutcome: "read=success refused=warn",
   assistantRun: "running=warn* completed=success* stopped_budget=warn stopped_cancel=neutral error=alert* expired=neutral",
-  workerState: "running=success paused=warn* pause_lapsed=neutral ended=neutral",
+  workerState: "active=success paused=warn* pause_lapsed=neutral ended=neutral",
   workerRun: "succeeded=success failed=alert* skipped=neutral",
   workerCheck: "ok=success failing=alert* stopped=alert* behind=warn*",
 };

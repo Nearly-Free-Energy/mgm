@@ -17,9 +17,12 @@
  *     the worker was created. The schedule comes from WORKER_JOBS
  *     (src/lib/runtime/worker-jobs.ts), since the database holds none; a
  *     worker whose job is not there, or has ended, is not judged;
- *   - behind: the oldest eligible row more than a day old, as the newest
- *     succeeded run reported it (`oldest_eligible_seconds` in its counts;
- *     only a job that keeps a bound by its schedule reports one);
+ *   - behind: the oldest eligible row more than a day old at the time of
+ *     the check: the age the newest succeeded run reported
+ *     (`oldest_eligible_seconds` in its counts; only a job that keeps a
+ *     bound by its schedule reports one) plus the time since that run ended
+ *     (`checked_at` minus `oldest_eligible_at`), so a backlog that builds
+ *     while the worker is paused or skipping still raises it;
  *   - a pause, active or lapsed, shows in the worker's state and its flags'
  *     text.
  *
@@ -73,7 +76,7 @@ export interface WorkerStatusRow {
   checked_at: string;
 }
 
-export type WorkerState = "running" | "paused" | "pause_lapsed" | "ended";
+export type WorkerState = "active" | "paused" | "pause_lapsed" | "ended";
 export type WorkerFlag = "failing" | "stopped" | "behind";
 
 type Row = LoadedModel<"collection">["body"]["rows"][number];
@@ -97,7 +100,7 @@ export function workerState(row: WorkerStatusRow): WorkerState {
   if (row.ended_at !== null) return "ended";
   if (row.paused_until !== null && at(row.paused_until) > at(row.checked_at)) return "paused";
   if (row.paused_at !== null) return "pause_lapsed";
-  return "running";
+  return "active";
 }
 
 /** What the flags found, each with the figures its text names. */
@@ -108,7 +111,20 @@ export interface Flags {
   stopped: boolean;
   /** The schedule's interval in seconds, or null when the job is not in WORKER_JOBS or its schedule cannot be read. */
   interval: number | null;
+  /** The oldest eligible row's age in seconds at the check, or null when no succeeded run reported one. */
+  eligibleAge: number | null;
   behind: boolean;
+}
+
+/**
+ * The oldest eligible row's age at the check: the age the newest succeeded
+ * run reported, plus the seconds from that run's end to `checked_at`: no
+ * succeeded run has reported since, so the row is taken to be still waiting.
+ */
+export function eligibleAgeAtCheck(row: WorkerStatusRow): number | null {
+  if (row.oldest_eligible_seconds === null) return null;
+  const since = row.oldest_eligible_at === null ? 0 : Math.max(0, (at(row.checked_at) - at(row.oldest_eligible_at)) / 1000);
+  return row.oldest_eligible_seconds + since;
 }
 
 export function workerFlags(row: WorkerStatusRow, job: Pick<WorkerJob, "schedule"> | undefined): Flags {
@@ -117,8 +133,9 @@ export function workerFlags(row: WorkerStatusRow, job: Pick<WorkerJob, "schedule
   const judged = interval !== null && row.ended_at === null;
   const stoppedFor = judged ? (at(row.checked_at) - at(row.last_run_ended_at ?? row.created_at)) / 1000 : null;
   const stopped = stoppedFor !== null && stoppedFor > STOPPED_AFTER_INTERVALS * interval!;
-  const behind = row.oldest_eligible_seconds !== null && row.oldest_eligible_seconds > BEHIND_AFTER_SECONDS;
-  return { failing, stoppedFor, stopped, interval, behind };
+  const eligibleAge = eligibleAgeAtCheck(row);
+  const behind = eligibleAge !== null && eligibleAge > BEHIND_AFTER_SECONDS;
+  return { failing, stoppedFor, stopped, interval, eligibleAge, behind };
 }
 
 /** The most urgent flag raised, or "ok". */
@@ -136,7 +153,7 @@ function flagText(row: WorkerStatusRow, state: WorkerState, flags: Flags, fmt: F
     const since = row.last_run_ended_at === null ? "since it was created" : `in ${span(flags.stoppedFor!)}`;
     out.push(`No recorded run ${since}; it runs every ${span(flags.interval!)}.`);
   }
-  if (flags.behind) out.push(`Oldest eligible row ${span(row.oldest_eligible_seconds!)} old (limit ${span(BEHIND_AFTER_SECONDS)}).`);
+  if (flags.behind) out.push(`Oldest eligible row ${span(flags.eligibleAge!)} old (limit ${span(BEHIND_AFTER_SECONDS)}).`);
   if (state === "paused") out.push(`Paused until ${fmt.datetime(row.paused_until!, ZONE).text} UTC.`);
   if (state === "pause_lapsed") out.push(`Its pause ended at ${fmt.datetime(row.paused_until!, ZONE).text} UTC; its next run, or a pause or resume, records that.`);
   return out.join(" ");
