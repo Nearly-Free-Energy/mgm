@@ -32,7 +32,7 @@ that item merges the code does not do what this ADR says:
 | MON 6 (#473) | Monitoring's views, watchers, action and pages. |
 | MON 7 (#474) | The battery detectors' levels, and meter voltage. |
 | MON 8 (#475) | This ADR, `docs/setup.md` and CLAUDE.md. |
-| MON 9 (#476) | The parallel run, and retiring the separate service. |
+| MON 9 (#476) | The parallel run, the outside check of both heartbeats, and retiring the separate service. |
 
 Both jobs also need #398's phases 1a and 4 (E3, #459, and E8, #464), and
 its phase 3 (E6, #462) before either runs in production.
@@ -118,8 +118,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
      `fn_notifying_enqueue` itself, and only while
      `mgm_plugin_enabled_for_org(org, 'notifying')` is true. The dedupe
      key is the incident and the event.
-   - `fn_notifying_enqueue` refuses a call that does not name the worker
-     of a live lease, or whose worker's plugin is not the topic's producer
+   - `fn_notifying_enqueue` is granted to no role (decided on #454): its
+     only caller is `fn_monitoring_apply`, which calls it as its owner, so
+     the service role cannot call it directly. It still refuses a call
+     that does not name the worker of a live lease, or whose worker's plugin is not the topic's producer
      (the topic's namespace is that plugin's alias). It inserts the notice
      and its deliveries, or returns the notice already stored for that
      dedupe key.
@@ -195,14 +197,16 @@ device connectivity (Metering, unchanged), diagnosing device faults
      a microgrid's stored OpenEMS credential, and sending decrypts an
      organization's mail password. Another identity would be added
      without removing that one.
-   - The worker functions, `fn_monitoring_apply`,
-     `fn_monitoring_mark_attempt`, `fn_notifying_enqueue`,
-     `fn_notifying_claim` and `fn_notifying_settle`, are `SECURITY
-     DEFINER`, `REVOKE EXECUTE … FROM PUBLIC, anon, authenticated` and
-     grant `service_role` alone. Each refuses a call that does not name
-     the worker of a live lease, so no service-role call opens an
-     incident, stores a notice or claims a delivery outside a recorded
-     run. The key itself stays the boundary, as it is for payments.
+   - The worker functions the routes call, `fn_monitoring_apply`,
+     `fn_monitoring_mark_attempt`, `fn_notifying_claim` and
+     `fn_notifying_settle`, are `SECURITY DEFINER`, `REVOKE EXECUTE … FROM
+     PUBLIC, anon, authenticated` and grant `service_role` alone.
+     `fn_notifying_enqueue` is granted to no role (decision 2). Each
+     refuses a call that does not name the worker of a live lease, so
+     every incident, notice and claimed delivery belongs to a recorded
+     run. That records, it does not narrow: anyone holding the key can
+     open a lease and then write, so the key itself stays the boundary,
+     as it is for payments.
    - Each route is its job's only caller, and takes no id from its
      request: which microgrids to read and which deliveries to send come
      from the database. Each is owned by its plugin through the catalog's
@@ -216,7 +220,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
      each organization it takes work from.
    - Both declare `skip` in `WORKER_JOBS`, which for an installation job
      applies per organization. Their retention passes run across all
-     organizations whatever their state, since they only remove.
+     organizations whatever their state, since they only remove: each
+     entry's comment says its retention step ignores `skip`, and a test
+     shows a disabled organization's old rows are still pruned (decided on
+     #454).
    - Both declare `repeat: "safe"` in the sense ADR-010 allows for an
      outbox: a repeated evaluation opens no incident twice and hands over
      no notice twice, and a delivery may be sent again but always ends
@@ -302,7 +309,11 @@ device connectivity (Metering, unchanged), diagnosing device faults
   it opens again, and has thresholds that cannot fire refused when a rule
   is saved.
 - **Rules.** `monitoring_rules`, one row per microgrid and detector, with
-  `enabled` and `params` held to the detector's schema. `gateway-offline`
+  `enabled` and `params` held to the detector's schema. Staff read it
+  through one `FOR SELECT … TO authenticated` policy via
+  `user_can_access_microgrid`, as the operations tables are read, and
+  change it only through `fn_monitoring_set_rule`; no API role writes it
+  (decided on #454). `gateway-offline`
   and `grid-outage` have defaults and are on when the plugin is. The
   battery and meter detectors have no default levels, since they follow a
   site's equipment, and stay off for a microgrid until someone enters its
@@ -332,8 +343,8 @@ device connectivity (Metering, unchanged), diagnosing device faults
   newest `mgm_plugin_audit_log` row that turned the plugin on, never from
   `mgm_plugins.updated_at`.
 - **Person-facing functions.** `fn_monitoring_set_rule`,
-  `fn_notifying_subscribe`, `fn_notifying_unsubscribe`, the test send's
-  counter, and the surface reads `fn_monitoring_health`,
+  `fn_notifying_subscribe`, `fn_notifying_unsubscribe`, the test send,
+  and the surface reads `fn_monitoring_health`,
   `fn_notifying_health` and `fn_notifying_source_counts` decide their
   caller by `auth.uid()`, so, like the operations functions, they `REVOKE
   EXECUTE … FROM PUBLIC, anon, service_role` and grant `authenticated`
@@ -359,8 +370,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
   Notifying: the subscriptions page under an organization, the
   `notifying.delivery` watcher, and the `notifying.subscribe`,
   `notifying.unsubscribe` and `notifying.send-test` actions. The test send
-  goes straight through the channel and is limited per person per hour in
-  the database. No view or watcher carries `agent: "read"`.
+  goes straight through the channel and is limited per person per day in
+  the database: the test-send function counts each send in a small table
+  with no policy and no API grant, which it alone writes (decided on
+  #454; NTF 3 names both). No view or watcher carries `agent: "read"`.
 
 ## Open, with owners
 
@@ -388,13 +401,17 @@ Better:
 - Notifying is a delivery path later producers reuse: tenant notices, a
   digest, billing reminders.
 - The separate service, with its own copies of the backend credential and
-  mail password, can be retired (MON 9).
+  mail password, can be retired (MON 9), once both heartbeats are
+  configured against an outside check and each has been seen to alert
+  while its job is paused (RFC #454 § 9).
 
 Worse, or to watch:
 
 - Both jobs run on the service role. The lease check in each worker
-  function is what keeps that narrow; a worker function added without one
-  would open a write to any holder of the key.
+  function makes every write belong to a recorded run, but it does not
+  narrow the key: anyone holding the service-role key can open a lease and
+  then write. The key itself stays the boundary, as it is for payments, and
+  a worker function added without the check would not even record it.
 - The recipient re-check copies `user_can_access_org`'s test for another
   person. A change to that helper's meaning must change the re-check, which
   its test catches only for the fixture users.
