@@ -24,7 +24,7 @@ that item merges the code does not do what this ADR says:
 |---|---|
 | MON 2 (#466) | `readSiteNow` on `MeteringProvider`, with the OpenEMS and fixture providers. Built by #456. |
 | MON 3 (#467) | The detector registry and the first four detectors. Built by #456. |
-| NTF 1 (#468) | Notifying's catalog entry, tables, registries, topic CHECK, email channel and person-facing functions, and `fn_notifying_enqueue`. |
+| NTF 1 (#468) | Notifying's catalog entry, tables, registries, topic CHECK, email channel and person-facing functions, and `fn_notifying_enqueue`. Built by #481. |
 | NTF 2 (#469) | The `notifying-deliver` worker, its route, claim, settle, retries, retention and heartbeat. |
 | NTF 3 (#470) | The subscriptions page, the `notifying.delivery` watcher and Notifying's actions. |
 | MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. |
