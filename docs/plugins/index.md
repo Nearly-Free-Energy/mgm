@@ -20,12 +20,13 @@ A plugin can be turned on only while every plugin it needs is on, and it cannot 
 | [Investigations](/plugins/operations) | Community management |
 | [Assistant](/plugins/assistant) | No other plugin |
 | [Notifying](/plugins/notifying) | Organization directory |
+| [Monitoring](/plugins/monitoring) | Community management and metering |
 
 The main chain is therefore organization directory, then community management, metering, billing, payments and Pesapal, each needing the one before it.
 
 ## Turning a plugin on
 
-A person with access to an organization changes its plugins in Settings → Plugins. Most plugins are on for a new organization; the tenant app, Investigations, the assistant and Notifying stay off until someone turns them on for that organization. [Turn plugins on and off](/operate/plugins) has the procedure and what happens to data while a plugin is off.
+A person with access to an organization changes its plugins in Settings → Plugins. Most plugins are on for a new organization; the tenant app, Investigations, the assistant, Notifying and Monitoring stay off until someone turns them on for that organization. [Turn plugins on and off](/operate/plugins) has the procedure and what happens to data while a plugin is off.
 
 ## Community plugins
 

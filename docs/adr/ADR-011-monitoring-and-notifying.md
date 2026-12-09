@@ -16,7 +16,8 @@ open question 1 for those two jobs only.
 
 **Most of this ADR is not built yet.** Phase 1's pure code (`readSiteNow`
 and the first four detectors, MON 2 and MON 3) is built, by pull request
-#456 (`src/lib/monitoring/`); nothing else is. It records a
+#456 (`src/lib/monitoring/`), and so are Notifying's records (NTF 1) and
+Monitoring's (MON 4), as the table says; nothing else is. It records a
 decided design. Each part names the work item that builds it, and until
 that item merges the code does not do what this ADR says:
 
@@ -27,7 +28,7 @@ that item merges the code does not do what this ADR says:
 | NTF 1 (#468) | Notifying's catalog entry, tables, registries, topic CHECK, email channel and person-facing functions, and `fn_notifying_enqueue`. Built by #481. |
 | NTF 2 (#469) | The `notifying-deliver` worker, its route, claim, settle, retries, retention and heartbeat. |
 | NTF 3 (#470) | The subscriptions page, the `notifying.delivery` watcher and Notifying's actions. |
-| MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. |
+| MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. Built by migration 20261209110000; the database accepts the gateway-offline and grid-outage detectors, and MON 7 adds the battery ones. |
 | MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. |
 | MON 6 (#473) | Monitoring's views, watchers, action and pages. |
 | MON 7 (#474) | The battery detectors' levels, and meter voltage. |
