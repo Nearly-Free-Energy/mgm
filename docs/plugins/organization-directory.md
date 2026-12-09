@@ -20,6 +20,7 @@ With it an operator can:
 - Turn each of the organization's plugins on or off, on Settings → Plugins.
 - Give an organization its own mail sender for the notices MGM sends on its behalf.
 - Edit their own profile, and see and revoke the apps (such as the command line) connected to their account, on Settings → Connected apps.
+- See the installation's workers, the jobs MGM runs on a schedule with no one signed in, on Workers (`/workers`), and pause a duty for 1 to 24 hours or resume it sooner. Both are a super admin's only. Each worker shows its pause, its last run and its flags: failed runs in a row at its job's limit, no recorded run within three times its schedule's interval, and, for a job that keeps a limit, its oldest waiting row more than a day old ([ADR-010](/adr/ADR-010-unattended-work-and-worker-identity)). No job ships yet, so the page is empty until a release adds one.
 
 It also owns the home page (Today) and the GUI host's routes under `/api/gui`, which serve every plugin's views and actions to the signed-in person.
 
@@ -38,6 +39,7 @@ It owns five tables: the organizations, the role rows that say who may do what (
 - **Invitations are limited.** One person can make at most 20 invitation attempts an hour, resends included; past that the route answers `429 rate_limited`. The count is kept in memory per server process, so it stops a runaway client and is not a quota.
 - **A person can hold several role rows.** Tenant access is a role row too, granted from the tenant's record by [Community management](/plugins/community-management), not from Settings → Users. Removing someone on the Users page removes only their staff rows.
 - **Anyone with access to an organization can change its plugins.** That is a super admin or that organization's manager. A tenant cannot.
+- **A pause ends by itself.** A duty's pause lasts at most 24 hours and stops counting at its end, so a forgotten pause cannot switch a limit off. Pausing a duty that is already paused changes nothing: to change when a pause ends, resume it and pause it again. Every pause and resume is recorded with who made it.
 
 ## Learn more
 
