@@ -541,6 +541,14 @@ const ENTRIES: Record<string, Entry> = {
     reason: "The scheduled retry worker; it requires the worker secret header.",
   },
 
+  // ── Worker routes (RFC #398 § 5, WORKER_ROUTES) ──────────────────────────
+  "src/app/api/workers/monitoring-evaluate/route.ts": {
+    kind: "worker",
+    path: "/api/workers/monitoring-evaluate",
+    reason:
+      "Monitoring's scheduled check (RFC #454 § 5.1). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due microgrid's present values through Metering's site reader, which decrypts the microgrid's stored OpenEMS credential, and writes incidents through Monitoring's lease-checked worker functions. It takes no id from its request: the microgrids are those fn_monitoring_due names, of organizations with Monitoring on.",
+  },
+
   // ── Unreleased routes (404 in middleware) ────────────────────────────────
   "src/app/api/openems/status/route.ts": {
     kind: "unreleased",

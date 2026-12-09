@@ -1,0 +1,706 @@
+/**
+ * monitoring_evaluate.test.ts (migration 20261209140000)
+ *
+ * Monitoring's scheduled check (#472, MON 5; RFC #454 § 4.3, § 4.9, § 5.1,
+ * § 5.3, § 5.4, § 8), against a live local Supabase:
+ *   - definitions and privileges: the job (fn_worker_job_spec, its worker
+ *     and 'created' event, its cron entry); the four worker functions
+ *     SECURITY DEFINER, owned by postgres, search_path pinned, executable by
+ *     service_role alone; the tick and the turned-on helper by no API role;
+ *     the topic CHECKs naming monitoring.incident;
+ *   - through the database API: anon, a signed-in person and an agent token
+ *     refused every worker function; the service role refused without a
+ *     live lease (worker_lease_not_live), and its malformed arguments
+ *     refused before the lease is asked;
+ *   - inside owner blocks that are never kept, each holding a lease of the
+ *     job's worker: what fn_monitoring_due takes; an incident opened, with
+ *     its notice handed to Notifying only while Notifying is on; a repeated
+ *     evaluation opening nothing twice; the stale-state check (a state row,
+ *     the turned-on time and the labels); Monitoring off; a transition
+ *     rolled back with its notice; a resolution and its notice; incidents
+ *     left from before Monitoring was turned on again resolved as unchecked
+ *     with no notice; a settled run refused; fn_monitoring_mark_attempt; and
+ *     the retention pass, which deletes an organization's old incidents
+ *     while Monitoring is off there;
+ *   - end to end through the job's TypeScript (leaseWorkerRun,
+ *     createMonitoringWorkerRepository, planEvaluation), committed and
+ *     cleaned up: three checks of an unreadable backend open one
+ *     gateway-offline incident and hand its notice to a subscriber, and the
+ *     run settles.
+ *
+ * Self-fixturing; honors `SKIP_RLS_TESTS=1` for runs without local Supabase.
+ */
+
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
+import { planEvaluation, type PlannedEvaluation } from "@/lib/monitoring/evaluate";
+import { createMonitoringWorkerRepository, evaluationToJson } from "@/lib/monitoring/infrastructure/worker-repository";
+import { BUNDLED_DETECTORS } from "@/lib/monitoring/registry";
+import { IncidentNoticeFacts } from "@/lib/monitoring/incident-topic";
+import { leaseWorkerRun, settleWorkerRun } from "@/lib/runtime/worker-lease";
+import {
+  assertEnvironmentReady,
+  shouldSkip,
+  serviceClient,
+  cleanupTestData,
+  createTestUser,
+  runAsDatabaseOwner,
+  mintAgentJwt,
+  clientAs,
+  LOCAL_SUPABASE_URL,
+  testAnonKey,
+  type TestUser,
+} from "./rls.helpers";
+
+const skip = shouldSkip();
+const desc = skip ? describe.skip : describe;
+
+if (skip) {
+  console.log("[monitoring_evaluate] SKIP_RLS_TESTS=1 — skipping suite.");
+}
+
+const F = {
+  orgA: "a4720000-0000-4000-8000-00000000000a",
+  orgB: "a4720000-0000-4000-8000-00000000000b",
+  communityA: "a4720000-0000-4000-8001-00000000000a",
+  communityB: "a4720000-0000-4000-8001-00000000000b",
+  mgA: "a4720000-0000-4000-8002-00000000000a",
+  mgB: "a4720000-0000-4000-8002-00000000000b",
+  mgNoEdge: "a4720000-0000-4000-8002-0000000000ff",
+  edgeA: "a4720000-0000-4000-8003-00000000000a",
+  edgeB: "a4720000-0000-4000-8003-00000000000b",
+  incident1: "a4720000-0000-4000-8006-000000000001",
+  incident2: "a4720000-0000-4000-8006-000000000002",
+  incident3: "a4720000-0000-4000-8006-000000000003",
+  incident4: "a4720000-0000-4000-8006-000000000004",
+};
+
+const STAMP = Date.now();
+const EMAIL = {
+  managerA: `evaluate-mgr-a-${STAMP}@test.local`,
+};
+
+const LABELS_A = { microgridName: "Evaluate MG A", timeZone: "Africa/Kampala" };
+
+let managerA: TestUser;
+
+// ── Helpers ─────────────────────────────────────────────────────────────
+
+function ownerRows<T>(sql: string): T[] {
+  const result = runAsDatabaseOwner(sql);
+  if (!result.ok) throw new Error(`[monitoring_evaluate] owner query failed: ${result.output}`);
+  return JSON.parse(result.stdout) as T[];
+}
+
+function ownerExec(sql: string): void {
+  const result = runAsDatabaseOwner(sql);
+  if (!result.ok) throw new Error(`[monitoring_evaluate] owner statement failed: ${result.output}`);
+}
+
+/** A JSON value as an SQL jsonb literal, dollar-quoted so no character in it needs escaping. */
+const jsonb = (value: unknown) => `$j$${JSON.stringify(value)}$j$::jsonb`;
+
+/**
+ * Runs PL/pgSQL as the owner, holding a fresh lease of the job's worker
+ * (`v_w`, `v_run`) after closing any open run of it, in a block that always
+ * ends by raising its report, so nothing it did is kept. `body` adds to
+ * `v_res` through `step`, `val` and `apply`.
+ */
+function leased<T>(body: string): T {
+  const result = runAsDatabaseOwner(
+    [
+      "DO $report$",
+      "DECLARE v_res jsonb := '{}'; v_state text; v_detail text; v_msg text; v_w uuid; v_run uuid; v_row record; v_read text;",
+      "BEGIN",
+      "  SELECT id INTO v_w FROM public.mgm_workers WHERE job = 'monitoring-evaluate' AND org_id IS NULL;",
+      "  UPDATE public.mgm_worker_runs SET outcome = 'failed', ended_at = now(), error_code = 'test_cleared'",
+      "   WHERE worker_id = v_w AND outcome IS NULL;",
+      "  INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at)",
+      "  VALUES (v_w, now(), now() + interval '5 minutes') RETURNING id INTO v_run;",
+      body,
+      "  RAISE EXCEPTION 'REPORT|%', v_res;",
+      "END",
+      "$report$",
+    ].join("\n"),
+  );
+  const match = /REPORT\|(.*)/.exec(result.output);
+  if (!match) throw new Error(`[monitoring_evaluate] owner report failed: ${result.output}`);
+  return JSON.parse(match[1]) as T;
+}
+
+interface StepResult {
+  ok: boolean;
+  sqlstate?: string;
+  detail?: string | null;
+  message?: string;
+}
+
+/** PL/pgSQL that runs `sql` in a sub-transaction and records how it ended under `name`. */
+function step(name: string, sql: string): string {
+  return [
+    "  BEGIN",
+    `    ${sql};`,
+    `    v_res := v_res || jsonb_build_object('${name}', jsonb_build_object('ok', true));`,
+    "  EXCEPTION WHEN OTHERS THEN",
+    "    GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_detail = PG_EXCEPTION_DETAIL, v_msg = MESSAGE_TEXT;",
+    `    v_res := v_res || jsonb_build_object('${name}', jsonb_build_object('ok', false, 'sqlstate', v_state, 'detail', v_detail, 'message', v_msg));`,
+    "  END;",
+  ].join("\n");
+}
+
+/** PL/pgSQL that records the value of `expr` under `name`. */
+function val(name: string, expr: string): string {
+  return `  v_res := v_res || jsonb_build_object('${name}', to_jsonb((${expr})));`;
+}
+
+type ApplyRow = { disposition: string; opened: number; escalated: number; resolved: number; unchecked: number; notices: number };
+
+/**
+ * PL/pgSQL that calls fn_monitoring_apply for `mg` with the leased worker and
+ * run, and records its answer under `name`. `evaluations` may hold
+ * "__READ__", replaced by `v_read` (a last_evaluated_at read in the block).
+ */
+function apply(name: string, o: { mg?: string; turnedOn?: string; labels?: unknown; evaluations: unknown[] }): string {
+  const turnedOn = o.turnedOn ?? "NULL";
+  return [
+    "  BEGIN",
+    `    SELECT * INTO v_row FROM public.fn_monitoring_apply(v_w, v_run, '${o.mg ?? F.mgA}', ${turnedOn},`,
+    `      ${jsonb(o.labels ?? LABELS_A)}, replace($j$${JSON.stringify(o.evaluations)}$j$, '"__READ__"', COALESCE(to_jsonb(v_read)::text, 'null'))::jsonb);`,
+    `    v_res := v_res || jsonb_build_object('${name}', to_jsonb(v_row));`,
+    "  EXCEPTION WHEN OTHERS THEN",
+    "    GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_detail = PG_EXCEPTION_DETAIL, v_msg = MESSAGE_TEXT;",
+    `    v_res := v_res || jsonb_build_object('${name}', jsonb_build_object('ok', false, 'sqlstate', v_state, 'detail', v_detail, 'message', v_msg));`,
+    "  END;",
+  ].join("\n");
+}
+
+/** v_read := the last_evaluated_at of A's gateway-offline site row, as jsonb prints it. */
+const READ_SITE_ROW = `  v_read := (SELECT to_jsonb(s.last_evaluated_at) #>> '{}' FROM public.monitoring_detector_state s
+                WHERE s.microgrid_id = '${F.mgA}' AND s.detector = 'gateway-offline' AND s.subject_edge_id IS NULL);`;
+
+const T = Date.UTC(2026, 11, 9, 8, 0);
+const MIN = 60_000;
+
+/** A gateway-offline site evaluation of A, as the job's TypeScript writes it (evaluationToJson). */
+function siteEvaluation(o: {
+  read?: string | null;
+  transition?: "opened" | "resolved" | null;
+  incidentId?: string;
+  facts?: Record<string, number>;
+}): Record<string, unknown> {
+  const opened = o.transition === "opened";
+  const resolved = o.transition === "resolved";
+  const evaluation: PlannedEvaluation = {
+    detector: "gateway-offline",
+    subjectEdgeId: null,
+    subjectDeviceId: null,
+    readEvaluatedAt: o.read ?? null,
+    state: {
+      open: resolved ? null : { depth: 1, severity: "critical", openedAt: T + 4 * MIN, since: T },
+      run: null,
+      lastAt: T + (resolved ? 10 : 4) * MIN,
+      lastUsableAt: T + (resolved ? 10 : 4) * MIN,
+      resolvedAt: resolved ? T + 10 * MIN : null,
+    },
+    transition: o.transition
+      ? {
+          kind: o.transition,
+          severity: "critical",
+          at: T + (resolved ? 10 : 4) * MIN,
+          since: resolved ? T + 6 * MIN : T,
+          facts: o.facts ?? (resolved ? { readings: 3, durationMs: 6 * MIN } : { readings: 3 }),
+          incidentId: o.incidentId ?? F.incident1,
+          noticeFacts: {
+            microgridId: F.mgA,
+            incidentId: o.incidentId ?? F.incident1,
+            detector: "gateway-offline",
+            subject: "site",
+            startedAt: T,
+            at: T + (resolved ? 10 : 4) * MIN,
+            readings: 3,
+            ...(resolved ? { durationMs: 6 * MIN } : {}),
+          },
+        }
+      : null,
+  };
+  if (!o.transition) evaluation.state = { ...evaluation.state, open: null };
+  const json = evaluationToJson(evaluation);
+  if (o.read === "__READ__") json.read_evaluated_at = "__READ__";
+  return json;
+}
+
+const pluginRow = (org: string, plugin: string, enabled: boolean) =>
+  `INSERT INTO public.mgm_plugins (org_id, plugin_name, version, enabled) VALUES ('${org}', '${plugin}', '0.1.0', ${enabled})
+   ON CONFLICT (org_id, plugin_name) DO UPDATE SET enabled = EXCLUDED.enabled`;
+
+const counts = (name: string, where: string) => val(name, `SELECT count(*) FROM ${where}`);
+
+function anonClient(): SupabaseClient {
+  return createClient(LOCAL_SUPABASE_URL, testAnonKey()!, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+function expectApiRoleRefused(error: { code?: string; message?: string } | null, what: string): void {
+  expect(error, what).not.toBeNull();
+  expect(
+    error?.code === "42501" || error?.message?.toLowerCase().includes("permission denied") || error?.code === "PGRST202",
+    `${what}: ${error?.code} ${error?.message}`,
+  ).toBe(true);
+}
+
+async function insertOrThrow(client: SupabaseClient, table: string, rows: Record<string, unknown> | Record<string, unknown>[]) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await client.from(table).insert(rows as any);
+  if (error) throw new Error(`[monitoring_evaluate] fixture insert failed on ${table}: ${error.message}`);
+}
+
+async function cleanupFixtures(): Promise<void> {
+  await cleanupTestData({ orgIds: [F.orgA, F.orgB], userEmails: Object.values(EMAIL) });
+}
+
+const WORKER_FUNCTIONS = {
+  fn_monitoring_due: { _worker: F.orgA, _run: F.orgA, _limit: 1 },
+  fn_monitoring_apply: { _worker: F.orgA, _run: F.orgA, _microgrid: F.mgA, _turned_on_at: null, _labels: {}, _evaluations: [] },
+  fn_monitoring_mark_attempt: { _worker: F.orgA, _run: F.orgA, _microgrid: F.mgA },
+  fn_monitoring_retain: { _worker: F.orgA, _run: F.orgA, _limit: 1 },
+} as const;
+
+desc("monitoring-evaluate (20261209140000)", () => {
+  beforeAll(async () => {
+    if (skip) return;
+    await assertEnvironmentReady();
+    const svc = await serviceClient();
+    await cleanupFixtures();
+
+    await insertOrThrow(svc, "organizations", [
+      { id: F.orgA, name: "Evaluate Org A" },
+      { id: F.orgB, name: "Evaluate Org B" },
+    ]);
+    await insertOrThrow(svc, "communities", [
+      { id: F.communityA, org_id: F.orgA, name: "Evaluate Comm A" },
+      { id: F.communityB, org_id: F.orgB, name: "Evaluate Comm B" },
+    ]);
+    await insertOrThrow(svc, "microgrids", [
+      { id: F.mgA, community_id: F.communityA, name: LABELS_A.microgridName, currency: "UGX", timezone: LABELS_A.timeZone },
+      { id: F.mgNoEdge, community_id: F.communityA, name: "Evaluate MG without a gateway", currency: "UGX", timezone: "Africa/Kampala" },
+      { id: F.mgB, community_id: F.communityB, name: "Evaluate MG B", currency: "UGX", timezone: "Africa/Kampala" },
+    ]);
+    await insertOrThrow(svc, "edges", [
+      { id: F.edgeA, microgrid_id: F.mgA, name: "Evaluate edge A", openems_edge_id: "evaluate-edge-a" },
+      { id: F.edgeB, microgrid_id: F.mgB, name: "Evaluate edge B", openems_edge_id: "evaluate-edge-b" },
+    ]);
+    // Monitoring on for A; B has no row, so it is off (the plugin's default).
+    // Notifying is off for both until a case turns it on.
+    await insertOrThrow(svc, "mgm_plugins", { org_id: F.orgA, plugin_name: "monitoring", version: "0.1.0", enabled: true });
+
+    managerA = await createTestUser({ email: EMAIL.managerA, role: "org_manager", scopeId: F.orgA });
+  }, 120_000);
+
+  afterAll(async () => {
+    if (skip) return;
+    await cleanupFixtures();
+  }, 60_000);
+
+  // ── Definitions and privileges ─────────────────────────────────────────
+
+  it("creates the job: its spec, its one worker with a 'created' event and no actor, and its cron entry every two minutes", () => {
+    const [job] = ownerRows<{ plugin: string; scope: string; kind: string; failure_limit: number; while_off: string }>(
+      `SELECT * FROM public.fn_worker_job_spec('monitoring-evaluate')`,
+    );
+    expect(job).toEqual({ plugin: "monitoring", scope: "installation", kind: "application", failure_limit: 5, while_off: "skip" });
+    const workers = ownerRows<{ scope_type: string; org_id: string | null; ended_at: string | null; events: { action: string; actor: string | null }[] }>(
+      `SELECT w.scope_type, w.org_id, w.ended_at,
+              (SELECT jsonb_agg(jsonb_build_object('action', e.action, 'actor', e.actor_user_id))
+                 FROM public.mgm_worker_events e WHERE e.worker_id = w.id AND e.action = 'created') AS events
+         FROM public.mgm_workers w WHERE w.job = 'monitoring-evaluate'`,
+    );
+    expect(workers).toEqual([{ scope_type: "installation", org_id: null, ended_at: null, events: [{ action: "created", actor: null }] }]);
+    const cron = ownerRows<{ schedule: string; command: string; active: boolean }>(
+      `SELECT schedule, command, active FROM cron.job WHERE jobname = 'mgm-monitoring-evaluate'`,
+    );
+    expect(cron).toEqual([{ schedule: "*/2 * * * *", command: "SELECT public.fn_monitoring_evaluate_tick()", active: true }]);
+  });
+
+  it("the worker functions are SECURITY DEFINER and executable by service_role alone; the tick and the turned-on helper by no API role", () => {
+    const rows = ownerRows<{
+      fn: string;
+      definer: boolean;
+      owner: string;
+      config: string;
+      authenticated: boolean;
+      anon: boolean;
+      service_role: boolean;
+      mgm_agent: boolean;
+      public: boolean;
+    }>(
+      `SELECT p.proname AS fn, p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner, p.proconfig::text AS config,
+              has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
+              has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
+              has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role,
+              has_function_privilege('mgm_agent', p.oid, 'EXECUTE') AS mgm_agent,
+              COALESCE(p.proacl::text, '') ~ '(^|[{,])=X/' AS public
+         FROM pg_proc p
+        WHERE p.pronamespace = 'public'::regnamespace
+          AND p.proname IN ('fn_monitoring_due', 'fn_monitoring_apply', 'fn_monitoring_mark_attempt', 'fn_monitoring_retain',
+                            'fn_monitoring_evaluate_tick', 'fn_monitoring_turned_on_at')
+        ORDER BY 1`,
+    );
+    const worker = ["fn_monitoring_apply", "fn_monitoring_due", "fn_monitoring_mark_attempt", "fn_monitoring_retain"];
+    expect(rows.map((r) => r.fn)).toEqual([...worker, "fn_monitoring_evaluate_tick", "fn_monitoring_turned_on_at"].sort());
+    for (const row of rows) {
+      expect(row, row.fn).toEqual({
+        fn: row.fn,
+        definer: row.fn !== "fn_monitoring_turned_on_at",
+        owner: "postgres",
+        config: '{"search_path=public, pg_temp"}',
+        authenticated: false,
+        anon: false,
+        service_role: worker.includes(row.fn),
+        mgm_agent: false,
+        public: false,
+      });
+    }
+  });
+
+  it("fn_notifying_enqueue stays executable by no API role: fn_monitoring_apply calls it as its owner", () => {
+    const [row] = ownerRows<{ calls: boolean; service_role: boolean; authenticated: boolean; same_owner: boolean }>(
+      `SELECT pg_get_functiondef('public.fn_monitoring_apply(uuid, uuid, uuid, timestamptz, jsonb, jsonb)'::regprocedure) ~ 'public\\.fn_notifying_enqueue\\(' AS calls,
+              has_function_privilege('service_role', 'public.fn_notifying_enqueue(uuid, uuid, text, text, text, uuid, text, jsonb, jsonb)', 'EXECUTE') AS service_role,
+              has_function_privilege('authenticated', 'public.fn_notifying_enqueue(uuid, uuid, text, text, text, uuid, text, jsonb, jsonb)', 'EXECUTE') AS authenticated,
+              (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'public.fn_monitoring_apply(uuid, uuid, uuid, timestamptz, jsonb, jsonb)'::regprocedure)
+                = (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'public.fn_notifying_enqueue(uuid, uuid, text, text, text, uuid, text, jsonb, jsonb)'::regprocedure) AS same_owner`,
+    );
+    expect(row).toEqual({ calls: true, service_role: false, authenticated: false, same_owner: true });
+  });
+
+  // ── Through the database API ───────────────────────────────────────────
+
+  it("refuses anon, a signed-in person and an agent token every worker function", async () => {
+    const agent = clientAs(await mintAgentJwt(managerA.userId));
+    for (const [who, client] of [
+      ["anon", anonClient()],
+      ["org manager", managerA.client],
+      ["agent token", agent],
+    ] as const) {
+      for (const [fn, args] of Object.entries(WORKER_FUNCTIONS)) {
+        const { error } = await client.rpc(fn, args as never);
+        expectApiRoleRefused(error, `${who} ${fn}`);
+      }
+    }
+  });
+
+  it("refuses the service role without a live lease, after the arguments", async () => {
+    const svc = await serviceClient();
+    for (const [fn, args] of Object.entries(WORKER_FUNCTIONS)) {
+      const { error } = await svc.rpc(fn, args as never);
+      expect(error, fn).not.toBeNull();
+      expect({ code: error?.code, details: error?.details }, fn).toEqual({ code: "55000", details: "worker_lease_not_live" });
+    }
+    const { error } = await svc.rpc("fn_monitoring_due", { ...WORKER_FUNCTIONS.fn_monitoring_due, _limit: 0 } as never);
+    expect(error?.details).toBe("monitoring_due_arguments");
+    const bad = await svc.rpc("fn_monitoring_apply", { ...WORKER_FUNCTIONS.fn_monitoring_apply, _evaluations: [{ detector: 1 }] } as never);
+    expect(bad.error?.details).toBe("monitoring_apply_arguments");
+  });
+
+  // ── Inside owner blocks that are never kept ────────────────────────────
+
+  it("fn_monitoring_due takes microgrids with a gateway of organizations with Monitoring on, with their labels, state and rules", () => {
+    const r = leased<{ due: { microgrid_id: string; org_id: string; microgrid_name: string; timezone: string; states: unknown[]; rules: unknown[] }[] | null }>(
+      [
+        `  INSERT INTO public.monitoring_rules (microgrid_id, detector, enabled, params) VALUES ('${F.mgA}', 'grid-outage', false, '{"floorV": 40, "restoreV": 90, "confirmations": 2, "quietMinutes": 10}');`,
+        val(
+          "due",
+          `SELECT jsonb_agg(to_jsonb(d)) FROM public.fn_monitoring_due(v_w, v_run, 200) d
+            WHERE d.microgrid_id IN ('${F.mgA}', '${F.mgB}', '${F.mgNoEdge}')`,
+        ),
+      ].join("\n"),
+    );
+    expect(r.due).toEqual([
+      {
+        microgrid_id: F.mgA,
+        org_id: F.orgA,
+        microgrid_name: LABELS_A.microgridName,
+        timezone: LABELS_A.timeZone,
+        turned_on_at: null,
+        states: [],
+        rules: [{ detector: "grid-outage", enabled: false, params: { floorV: 40, restoreV: 90, confirmations: 2, quietMinutes: 10 } }],
+      },
+    ]);
+  });
+
+  it("opens an incident and hands its notice over only while Notifying is on; a repeated evaluation opens nothing twice", () => {
+    const opened = siteEvaluation({ transition: "opened" });
+    const r = leased<Record<string, unknown>>(
+      [
+        // Notifying off (no row): the incident, no notice.
+        apply("off", { evaluations: [opened] }),
+        counts("incidents_off", `public.monitoring_incidents WHERE microgrid_id = '${F.mgA}' AND resolved_at IS NULL`),
+        counts("notices_off", `public.notifying_notices WHERE org_id = '${F.orgA}'`),
+        val("incident", `SELECT jsonb_build_object('id', id, 'org', org_id, 'severity', severity, 'facts', facts,
+                           'started', started_at = '${new Date(T).toISOString()}'::timestamptz,
+                           'opened', opened_at = '${new Date(T + 4 * MIN).toISOString()}'::timestamptz)
+                           FROM public.monitoring_incidents WHERE id = '${F.incident1}'`),
+        val("state", `SELECT jsonb_build_object('open_depth', open_depth, 'open_severity', open_severity, 'evaluated', last_evaluated_at = now(), 'attempted', last_attempt_at = now())
+                        FROM public.monitoring_detector_state WHERE microgrid_id = '${F.mgA}' AND detector = 'gateway-offline'`),
+        // The same evaluation again: the row now exists where it read none.
+        apply("again", { evaluations: [opened] }),
+        // A repeated opening with the state as read now: the open incident stays single.
+        READ_SITE_ROW,
+        apply("reopen", { evaluations: [siteEvaluation({ read: "__READ__", transition: "opened", incidentId: F.incident2 })] }),
+        counts("incidents_again", `public.monitoring_incidents WHERE microgrid_id = '${F.mgA}'`),
+      ].join("\n"),
+    );
+    expect(r.off).toEqual({ disposition: "applied", opened: 1, escalated: 0, resolved: 0, unchecked: 0, notices: 0 });
+    expect(r.incidents_off).toBe(1);
+    expect(r.notices_off).toBe(0);
+    expect(r.incident).toEqual({ id: F.incident1, org: F.orgA, severity: "critical", facts: { readings: 3 }, started: true, opened: true });
+    expect(r.state).toEqual({ open_depth: 1, open_severity: "critical", evaluated: true, attempted: true });
+    expect(r.again).toMatchObject({ disposition: "stale", opened: 0 });
+    expect(r.reopen).toMatchObject({ disposition: "stale", opened: 0 });
+    expect(r.incidents_again).toBe(1);
+  });
+
+  it("with Notifying on, stores the notice with the incident's labels and dedupe key, one delivery per subscriber, and a repeated hand-over stores no second notice", () => {
+    const r = leased<Record<string, unknown>>(
+      [
+        `  ${pluginRow(F.orgA, "notifying", true)};`,
+        `  INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+           VALUES ('${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'warn');`,
+        apply("on", { evaluations: [siteEvaluation({ transition: "opened" })] }),
+        val("notice", `SELECT jsonb_build_object('event', event, 'severity', severity, 'source', source_id, 'dedupe', dedupe_key,
+                         'labels', labels, 'facts', facts) FROM public.notifying_notices WHERE org_id = '${F.orgA}'`),
+        counts("deliveries", `public.notifying_deliveries WHERE org_id = '${F.orgA}'`),
+        // The incident resolves: its notice carries the severity it had.
+        READ_SITE_ROW,
+        apply("resolved", { evaluations: [siteEvaluation({ read: "__READ__", transition: "resolved" })] }),
+        val("resolution", `SELECT jsonb_build_object('resolution', resolution, 'facts', facts) FROM public.monitoring_incidents WHERE id = '${F.incident1}'`),
+        val("events", `SELECT jsonb_agg(jsonb_build_object('event', event, 'severity', severity, 'dedupe', dedupe_key) ORDER BY created_at, event)
+                         FROM public.notifying_notices WHERE org_id = '${F.orgA}'`),
+        // The same hand-over again (a dedupe key already stored) answers the stored notice.
+        val("existing", `SELECT disposition FROM public.fn_notifying_enqueue(v_w, '${F.orgA}', 'monitoring.incident', 'opened', 'critical',
+                           '${F.incident1}', '${F.incident1}:opened', '{}'::jsonb, '{}'::jsonb)`),
+        counts("notices", `public.notifying_notices WHERE org_id = '${F.orgA}'`),
+      ].join("\n"),
+    );
+    expect(r.on).toEqual({ disposition: "applied", opened: 1, escalated: 0, resolved: 0, unchecked: 0, notices: 1 });
+    const notice = r.notice as { facts: unknown };
+    expect(r.notice).toMatchObject({
+      event: "opened",
+      severity: "critical",
+      source: F.incident1,
+      dedupe: `${F.incident1}:opened`,
+      labels: LABELS_A,
+    });
+    expect(IncidentNoticeFacts.safeParse(notice.facts).success).toBe(true);
+    expect(r.deliveries).toBe(1);
+    expect(r.resolved).toEqual({ disposition: "applied", opened: 0, escalated: 0, resolved: 1, unchecked: 0, notices: 1 });
+    expect(r.resolution).toEqual({ resolution: "recovered", facts: { readings: 3, durationMs: 6 * MIN } });
+    expect(r.events).toEqual([
+      { event: "opened", severity: "critical", dedupe: `${F.incident1}:opened` },
+      { event: "resolved", severity: "critical", dedupe: `${F.incident1}:resolved` },
+    ]);
+    expect(r.existing).toBe("existing");
+    expect(r.notices).toBe(2);
+  });
+
+  it("writes nothing, as stale, when a state row, the turned-on time or the labels differ from what the route read, and nothing while Monitoring is off", () => {
+    const r = leased<Record<string, unknown>>(
+      [
+        apply("first", { evaluations: [siteEvaluation({ transition: null })] }),
+        apply("state", { evaluations: [siteEvaluation({ read: "2026-01-01T00:00:00+00:00", transition: "opened" })] }),
+        READ_SITE_ROW,
+        apply("turned_on", { turnedOn: "'2026-01-01T00:00:00Z'", evaluations: [siteEvaluation({ read: "__READ__", transition: "opened" })] }),
+        apply("labels", { labels: { ...LABELS_A, microgridName: "Renamed" }, evaluations: [siteEvaluation({ read: "__READ__", transition: "opened" })] }),
+        apply("other_mg", { mg: F.mgB, labels: { microgridName: "Evaluate MG B", timeZone: "Africa/Kampala" }, evaluations: [] }),
+        counts("incidents", `public.monitoring_incidents WHERE microgrid_id IN ('${F.mgA}', '${F.mgB}')`),
+        `  ${pluginRow(F.orgA, "monitoring", false)};`,
+        apply("off", { evaluations: [siteEvaluation({ read: "__READ__", transition: "opened" })] }),
+        counts("incidents_off", `public.monitoring_incidents WHERE microgrid_id = '${F.mgA}'`),
+      ].join("\n"),
+    );
+    expect(r.first).toMatchObject({ disposition: "applied", opened: 0 });
+    for (const name of ["state", "turned_on", "labels"]) expect(r[name], name).toMatchObject({ disposition: "stale", opened: 0 });
+    expect(r.other_mg).toMatchObject({ disposition: "plugin_off" });
+    expect(r.incidents).toBe(0);
+    expect(r.off).toMatchObject({ disposition: "plugin_off", opened: 0 });
+    expect(r.incidents_off).toBe(0);
+  });
+
+  it("rolls a microgrid's transition back with its notice when a later write is refused", () => {
+    const bad = { ...siteEvaluation({ transition: "opened", incidentId: F.incident2, facts: { readings: 3, text: 1 } }) };
+    (bad as Record<string, unknown>).subject_edge_id = F.edgeA;
+    ((bad.transition as Record<string, unknown>).notice_facts as Record<string, unknown>).subject = "gateway";
+    const r = leased<Record<string, unknown>>(
+      [
+        `  ${pluginRow(F.orgA, "notifying", true)};`,
+        `  INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+           VALUES ('${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'info');`,
+        apply("both", { evaluations: [siteEvaluation({ transition: "opened" }), bad] }),
+        counts("incidents", `public.monitoring_incidents WHERE microgrid_id = '${F.mgA}'`),
+        counts("states", `public.monitoring_detector_state WHERE microgrid_id = '${F.mgA}'`),
+        counts("notices", `public.notifying_notices WHERE org_id = '${F.orgA}'`),
+      ].join("\n"),
+    );
+    expect(r.both).toMatchObject({ ok: false, sqlstate: "23514" });
+    expect(r.incidents).toBe(0);
+    expect(r.states).toBe(0);
+    expect(r.notices).toBe(0);
+  });
+
+  it("resolves an incident left open from before Monitoring was last turned on as unchecked, with no notice, and opens the condition afresh", () => {
+    const r = leased<Record<string, unknown>>(
+      [
+        `  ${pluginRow(F.orgA, "notifying", true)};`,
+        `  INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+           VALUES ('${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'info');`,
+        `  INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, severity, started_at, opened_at, facts)
+           VALUES ('${F.incident3}', '${F.orgA}', '${F.mgA}', 'gateway-offline', 'critical', now() - interval '2 hours', now() - interval '2 hours', '{"readings": 3}');`,
+        `  INSERT INTO public.monitoring_detector_state (microgrid_id, detector, open_depth, open_severity, open_opened_at, open_since, last_evaluated_at, last_attempt_at)
+           VALUES ('${F.mgA}', 'gateway-offline', 1, 'critical', now() - interval '2 hours', now() - interval '2 hours', now() - interval '90 minutes', now() - interval '90 minutes');`,
+        `  INSERT INTO public.mgm_plugin_audit_log (org_id, plugin_name, action, previous_enabled, new_enabled, created_at)
+           VALUES ('${F.orgA}', 'monitoring', 'disabled', true, false, now() - interval '80 minutes'),
+                  ('${F.orgA}', 'monitoring', 'enabled', false, true, now() - interval '10 minutes'),
+                  ('${F.orgA}', 'monitoring', 'enabled', true, true, now() - interval '5 minutes');`,
+        val("due", `SELECT jsonb_build_object('turned_on', d.turned_on_at = now() - interval '10 minutes',
+                        'open_incident', d.states -> 0 ->> 'open_incident_id')
+                      FROM public.fn_monitoring_due(v_w, v_run, 200) d WHERE d.microgrid_id = '${F.mgA}'`),
+        READ_SITE_ROW,
+        apply("reset", {
+          turnedOn: "now() - interval '10 minutes'",
+          evaluations: [siteEvaluation({ read: "__READ__", transition: "opened", incidentId: F.incident4 })],
+        }),
+        val("old", `SELECT jsonb_build_object('resolution', resolution, 'resolved', resolved_at IS NOT NULL) FROM public.monitoring_incidents WHERE id = '${F.incident3}'`),
+        val("new_open", `SELECT resolved_at IS NULL FROM public.monitoring_incidents WHERE id = '${F.incident4}'`),
+        val("events", `SELECT jsonb_agg(source_id::text || ':' || event) FROM public.notifying_notices WHERE org_id = '${F.orgA}'`),
+      ].join("\n"),
+    );
+    // The newest row that turned it on from off, not the re-save after it.
+    expect(r.due).toEqual({ turned_on: true, open_incident: F.incident3 });
+    expect(r.reset).toEqual({ disposition: "applied", opened: 1, escalated: 0, resolved: 0, unchecked: 1, notices: 1 });
+    expect(r.old).toEqual({ resolution: "unchecked", resolved: true });
+    expect(r.new_open).toBe(true);
+    expect(r.events).toEqual([`${F.incident4}:opened`]);
+  });
+
+  it("refuses a run that is no longer a live lease, and stamps only the microgrid's rows on an attempt", () => {
+    const r = leased<Record<string, StepResult | number | boolean>>(
+      [
+        `  INSERT INTO public.monitoring_detector_state (microgrid_id, detector, last_evaluated_at, last_attempt_at)
+           VALUES ('${F.mgA}', 'gateway-offline', now() - interval '1 hour', now() - interval '1 hour'),
+                  ('${F.mgB}', 'gateway-offline', now() - interval '1 hour', now() - interval '1 hour');`,
+        val("marked", `public.fn_monitoring_mark_attempt(v_w, v_run, '${F.mgA}')`),
+        val("a_now", `SELECT last_attempt_at = now() AND last_evaluated_at < now() FROM public.monitoring_detector_state WHERE microgrid_id = '${F.mgA}'`),
+        val("b_kept", `SELECT last_attempt_at < now() FROM public.monitoring_detector_state WHERE microgrid_id = '${F.mgB}'`),
+        "  PERFORM public.fn_worker_run_settle(v_w, 'succeeded', NULL, NULL, v_run);",
+        step("apply_settled", `PERFORM public.fn_monitoring_apply(v_w, v_run, '${F.mgA}', NULL, ${jsonb(LABELS_A)}, '[]'::jsonb)`),
+        step("mark_settled", `PERFORM public.fn_monitoring_mark_attempt(v_w, v_run, '${F.mgA}')`),
+        step("other_worker", `PERFORM public.fn_monitoring_retain(gen_random_uuid(), v_run, 1)`),
+      ].join("\n"),
+    );
+    expect(r.marked).toBe(1);
+    expect(r.a_now).toBe(true);
+    expect(r.b_kept).toBe(true);
+    for (const name of ["apply_settled", "mark_settled", "other_worker"]) {
+      expect(r[name], name).toMatchObject({ ok: false, sqlstate: "55000", detail: "worker_lease_not_live" });
+    }
+  });
+
+  it("deletes incidents resolved more than 400 days ago, whatever the organization's Monitoring state, a bounded number at a time", () => {
+    const r = leased<Record<string, unknown>>(
+      [
+        // B has Monitoring off; its old incidents go all the same.
+        `  INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, severity, started_at, opened_at, resolved_at, resolution, facts)
+           VALUES ('${F.incident1}', '${F.orgB}', '${F.mgB}', 'gateway-offline', 'critical', now() - interval '420 days', now() - interval '420 days', now() - interval '410 days', 'recovered', '{"readings": 3, "durationMs": 0}'),
+                  ('${F.incident2}', '${F.orgB}', '${F.mgB}', 'gateway-offline', 'critical', now() - interval '420 days', now() - interval '420 days', now() - interval '405 days', 'recovered', '{"readings": 3, "durationMs": 0}'),
+                  ('${F.incident3}', '${F.orgB}', '${F.mgB}', 'gateway-offline', 'critical', now() - interval '420 days', now() - interval '420 days', now() - interval '399 days', 'recovered', '{"readings": 3, "durationMs": 0}'),
+                  ('${F.incident4}', '${F.orgB}', '${F.mgB}', 'gateway-offline', 'critical', now() - interval '420 days', now() - interval '420 days', NULL, NULL, '{"readings": 3}');`,
+        val("b_monitoring", `public.mgm_plugin_enabled_for_org('${F.orgB}', 'monitoring')`),
+        val("first", `SELECT to_jsonb(x) FROM public.fn_monitoring_retain(v_w, v_run, 1) x`),
+        val("left_after_first", `SELECT jsonb_agg(id ORDER BY id) FROM public.monitoring_incidents WHERE microgrid_id = '${F.mgB}'`),
+        val("second", `SELECT to_jsonb(x) FROM public.fn_monitoring_retain(v_w, v_run, 1000) x`),
+        val("left", `SELECT jsonb_agg(id ORDER BY id) FROM public.monitoring_incidents WHERE microgrid_id = '${F.mgB}'`),
+      ].join("\n"),
+    );
+    expect(r.b_monitoring).toBe(false);
+    const first = r.first as { deleted: number; oldest_eligible_seconds: number };
+    expect(first.deleted).toBe(1);
+    // The one left eligible became so five days ago.
+    expect(first.oldest_eligible_seconds).toBeGreaterThan(5 * 86_400 - 60);
+    expect(first.oldest_eligible_seconds).toBeLessThan(5 * 86_400 + 60);
+    expect(r.left_after_first).toEqual([F.incident2, F.incident3, F.incident4]);
+    expect(r.second).toEqual({ deleted: 1, oldest_eligible_seconds: null });
+    expect(r.left).toEqual([F.incident3, F.incident4]);
+  });
+
+  // ── End to end through the job's TypeScript ────────────────────────────
+
+  it("three checks of an unreadable backend open one gateway-offline incident and hand its notice to a subscriber", async () => {
+    const svc = await serviceClient();
+    // Notifying on for A, and A's manager subscribed through their own client.
+    await insertOrThrow(svc, "mgm_plugins", { org_id: F.orgA, plugin_name: "notifying", version: "0.1.0", enabled: true });
+    const subscribed = await managerA.client.rpc("fn_notifying_subscribe", {
+      _org_id: F.orgA,
+      _topic: "monitoring.incident",
+      _channel: "email",
+      _minimum_severity: "warn",
+    });
+    expect(subscribed.error).toBeNull();
+
+    // A run of the real worker: close any open run first, as the next lease would once it expired.
+    ownerExec(
+      `UPDATE public.mgm_worker_runs r SET outcome = 'failed', ended_at = now(), error_code = 'test_cleared'
+         FROM public.mgm_workers w WHERE w.id = r.worker_id AND w.job = 'monitoring-evaluate' AND r.outcome IS NULL`,
+    );
+    const leased = await leaseWorkerRun(svc, "monitoring-evaluate");
+    expect(leased.status).toBe("leased");
+    if (leased.status !== "leased") return;
+    const repository = createMonitoringWorkerRepository(svc, leased.lease);
+    let ids = 0;
+    const answers: unknown[] = [];
+    try {
+      const start = Date.now();
+      for (let i = 0; i < 3; i++) {
+        const due = (await repository.due(200)).find((m) => m.microgridId === F.mgA);
+        expect(due, `check ${i}`).toBeDefined();
+        const plan = planEvaluation({
+          microgridId: F.mgA,
+          reading: { at: start + i * 2 * MIN, site: null },
+          gatewayEdgeIds: [F.edgeA],
+          conditions: due!.conditions,
+          rules: due!.rules,
+          detectors: [BUNDLED_DETECTORS["gateway-offline"], BUNDLED_DETECTORS["grid-outage"]],
+          newIncidentId: () => `a4720000-0000-4000-8007-00000000000${++ids}`,
+        });
+        answers.push(
+          await repository.apply({ microgridId: F.mgA, turnedOnAt: due!.turnedOnAt, labels: due!.labels, evaluations: plan.evaluations })
+        );
+      }
+    } finally {
+      await settleWorkerRun(svc, leased.lease, "succeeded", { counts: { test: 1 } });
+    }
+
+    expect(answers.map((a) => (a as { disposition: string }).disposition)).toEqual(["applied", "applied", "applied"]);
+    expect(answers.map((a) => (a as { opened: number }).opened)).toEqual([0, 0, 1]);
+    expect(answers[2]).toMatchObject({ notices: 1 });
+    const incidents = ownerRows<{ detector: string; subject_edge_id: string | null; severity: string; facts: unknown }>(
+      `SELECT detector, subject_edge_id, severity, facts FROM public.monitoring_incidents WHERE microgrid_id = '${F.mgA}'`,
+    );
+    expect(incidents).toEqual([{ detector: "gateway-offline", subject_edge_id: null, severity: "critical", facts: { readings: 3 } }]);
+    const notices = ownerRows<{ event: string; facts: unknown; labels: unknown; deliveries: number }>(
+      `SELECT n.event, n.facts, n.labels, (SELECT count(*) FROM public.notifying_deliveries d WHERE d.notice_id = n.id)::int AS deliveries
+         FROM public.notifying_notices n WHERE n.org_id = '${F.orgA}'`,
+    );
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ event: "opened", labels: LABELS_A, deliveries: 1 });
+    expect(IncidentNoticeFacts.parse(notices[0].facts)).toMatchObject({ microgridId: F.mgA, detector: "gateway-offline", subject: "site", readings: 3 });
+    // The gateway's own state is written too, judged as no data while the backend is unreadable.
+    const states = ownerRows<{ subject_edge_id: string | null; open: boolean }>(
+      `SELECT subject_edge_id, open_depth IS NOT NULL AS open FROM public.monitoring_detector_state
+        WHERE microgrid_id = '${F.mgA}' AND detector = 'gateway-offline' ORDER BY subject_edge_id NULLS FIRST`,
+    );
+    expect(states).toEqual([
+      { subject_edge_id: null, open: true },
+      { subject_edge_id: F.edgeA, open: false },
+    ]);
+  });
+});

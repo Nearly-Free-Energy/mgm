@@ -715,11 +715,8 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   alias: "monitoring",
   version: MONITORING_PLUGIN_VERSION,
   displayName: "Monitoring",
-  // The second sentence holds only until the scheduled check ships: MON 5
-  // (#472), which adds /api/workers/monitoring-evaluate, removes it, and
-  // docs/plugins/monitoring.md's "Until the scheduled check ships" with it.
   description:
-    "Checks this organization's sites on a schedule, with no one signed in, and records an incident when a site loses the grid or a gateway or the metering backend stops reporting, and when it recovers. The scheduled check arrives in a later release; until then it stores rules only and checks nothing. Its rules are set per microgrid. With Notifying on, staff who subscribe are also told by email. Off until an organization manager turns it on; stored incidents stay readable while it is off.",
+    "Checks this organization's sites every two minutes, with no one signed in, and records an incident when a site loses the grid or a gateway or the metering backend stops reporting, and when it recovers. Its rules are set per microgrid. With Notifying on, staff who subscribe are also told by email. Off until an organization manager turns it on; stored incidents stay readable while it is off.",
   // Community management and metering (RFC #454 § 3.1): it checks a
   // community's microgrids, and reads their present values through
   // Metering's provider registry. Not Notifying: an organization may turn
@@ -736,14 +733,14 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   // a dependent with no row at its default.
   defaultEnabled: false,
   provides: ["Detect Grid Outages", "Monitor Equipment Health"],
-  // None yet. The monitoring-evaluate worker's route
-  // (/api/workers/monitoring-evaluate) comes with MON 5 (#472), and the
-  // action routes under /api/microgrids/[id]/monitoring with the incidents,
-  // incident and rules pages (/microgrids/[id]/incidents,
+  // The monitoring-evaluate job's route (MON 5, #472; RFC #454 § 5.1),
+  // which pg_cron calls with the scheduler's secret. The action routes under
+  // /api/microgrids/[id]/monitoring come with the incidents, incident and
+  // rules pages (/microgrids/[id]/incidents,
   // /microgrids/[id]/incidents/[incidentId] and
-  // /microgrids/[id]/setup/monitoring) with MON 6 (#473), each added here in
-  // its own pull request (RFC #454 § 3.1, § 7.1).
-  routes: [],
+  // /microgrids/[id]/setup/monitoring) in MON 6 (#473) (RFC #454 § 3.1,
+  // § 7.1).
+  routes: ["/api/workers/monitoring-evaluate"],
   pages: [],
   // Migration 20261209110000 (#471, MON 4).
   tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],

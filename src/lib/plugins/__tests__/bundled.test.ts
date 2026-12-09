@@ -102,7 +102,7 @@ describe("MGM bundled plugins", () => {
     ]);
   });
 
-  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables and no route or page yet", () => {
+  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables, its job's route and no page yet", () => {
     expect(MONITORING_PLUGIN).toMatchObject({
       alias: "monitoring",
       core: false,
@@ -111,7 +111,7 @@ describe("MGM bundled plugins", () => {
       dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME, METERING_PLUGIN_NAME],
       provides: ["Detect Grid Outages", "Monitor Equipment Health"],
       // MON 5 (#472) adds the worker route, MON 6 (#473) the pages and their action routes.
-      routes: [],
+      routes: ["/api/workers/monitoring-evaluate"],
       pages: [],
       tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
     });

@@ -93,6 +93,10 @@ export const UNGATED_WRITES: Record<string, string | PaymentExemption> = {
       "Retries stored provider notifications through the same verification as the IPN route. Wrong once the rollout rule stops keeping verification available.",
     reaches: "handleNotification",
   },
+  // An application job's route (RFC #398 § 5): composeWorker is not in
+  // COMPOSERS, since it does not always ask the gate.
+  "POST /api/workers/monitoring-evaluate":
+    "Monitoring's scheduled check is an installation job with no single organization to gate: a run takes microgrids only from organizations with Monitoring on (fn_monitoring_due), composeWorker asks mgm_plugin_enabled_for_org again before each organization's scope, and fn_monitoring_apply asks once more; its retention step only deletes, across all organizations. Wrong once the job takes work from an organization without asking the plugin's state, or writes anything but incidents, their state and their notices.",
   // Payment configuration: docs/payments-rollout.md has a manager set up and
   // test a merchant account, and choose a community's account, before
   // Payments and Pesapal are turned on. Neither creates a checkout.
@@ -248,6 +252,11 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
     kind: "permanent",
     reason:
       "The scheduled worker that retries stored provider notifications, authenticated by its header secret with no session. Wrong once a signed-in person can run it.",
+  },
+  "POST /api/workers/monitoring-evaluate": {
+    kind: "permanent",
+    reason:
+      "Monitoring's scheduled check: no person sends it; pg_cron calls it with the scheduler's header secret and no session, and it acts for a leased run of its worker, not for a person. Wrong once a signed-in person or a client token can run it, or it takes an id from its request.",
   },
 
   // ── Deployment tools: for the people who run the deployment ──

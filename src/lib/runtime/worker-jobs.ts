@@ -12,8 +12,9 @@
  * entry. `worker-jobs.test.ts` reads the newest migration's
  * `fn_worker_job_spec` and fails while any field differs from this list.
  *
- * No job exists yet. The first come with the retention duty (E5, #461) and
- * #454's `monitoring-evaluate` and `notifying-deliver`.
+ * The first job is #454's `monitoring-evaluate` (MON 5, #472; migration
+ * 20261209140000); `notifying-deliver` (NTF 2, #469) and the retention duty
+ * (E5, #461) follow, each re-issuing `fn_worker_job_spec` with every job.
  *
  * A job that keeps a bound by its schedule (the retention duty) reports the
  * age of the oldest row still eligible on each succeeded run, as a number of
@@ -72,8 +73,38 @@ export interface ApplicationWorkerJob extends WorkerJobBase {
 
 export type WorkerJob = DatabaseWorkerJob | ApplicationWorkerJob;
 
+/** Monitoring's scheduled check (RFC #454 § 5.1). */
+export const MONITORING_EVALUATE_JOB = "monitoring-evaluate";
+
 /**
  * Every job, by name. A name is lower-case words joined by hyphens, as
- * `monitoring-evaluate`. Empty until the first job's migration.
+ * `monitoring-evaluate`.
  */
-export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object.freeze({});
+export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object.freeze({
+  /**
+   * Reads each site of an organization with Monitoring on, runs its
+   * detectors and records incidents, handing their notices to Notifying's
+   * outbox in the same transaction (RFC #454 § 5.1, § 5.3). Every two
+   * minutes, as decision 3 sets. Five failed runs in a row, ten minutes,
+   * flag it: the age at which `monitoring.checking` calls a microgrid
+   * unchecked (RFC § 6). `skip` applies per organization, to evaluation
+   * only: its retention step, fn_monitoring_retain, deletes resolved
+   * incidents across all organizations whatever their Monitoring state,
+   * since it only removes (RFC § 4.3, #398 § 4.5;
+   * monitoring_evaluate.test.ts shows a disabled organization's old
+   * incidents deleted). The time bound leaves the route its 60 seconds of
+   * maxDuration with room to settle; the lease outlives it by 60 seconds
+   * (fn_worker_lease), and both end before the next tick.
+   */
+  [MONITORING_EVALUATE_JOB]: Object.freeze({
+    plugin: "monitoring",
+    scope: "installation",
+    kind: "application",
+    schedule: "*/2 * * * *",
+    failureLimit: 5,
+    whileOff: "skip",
+    repeat: "safe",
+    route: "/api/workers/monitoring-evaluate",
+    timeBound: "45s",
+  }),
+});

@@ -691,7 +691,7 @@ async function getOpenEmsSiteSamples(
   };
 }
 
-/** The deadline of one present read: the status request and every gateway's values. */
+/** The deadline of one present read: its configuration read, the status request and every gateway's values. */
 export const SITE_NOW_TIMEOUT_MS = 10_000;
 
 /**
@@ -769,7 +769,14 @@ async function getOpenEmsSiteNow(
     return { readAt: Date.now(), gateways: [], grid: {}, battery: {} };
   }
 
-  const config = await resolveOpenEmsConfig(supabase, request.microgridId);
+  // One deadline for the whole read (#456 review note 4): the configuration
+  // read, with its decrypts and any Keycloak token request, as well as the
+  // backend's requests, so neither SITE_NOW_TIMEOUT_MS nor the caller's
+  // signal (the monitoring job's time bound) can be outrun by a step before
+  // the first backend request.
+  const deadline = AbortSignal.timeout(SITE_NOW_TIMEOUT_MS);
+  const signal = request.signal ? AbortSignal.any([request.signal, deadline]) : deadline;
+  const config = await resolveOpenEmsConfig(supabase, request.microgridId, { signal });
   if (!config) {
     throw new MeteringError(
       "Metering provider is not configured for this microgrid",
@@ -779,8 +786,6 @@ async function getOpenEmsSiteNow(
     );
   }
   const client = createOpenEmsClient(config);
-  const deadline = AbortSignal.timeout(SITE_NOW_TIMEOUT_MS);
-  const signal = request.signal ? AbortSignal.any([request.signal, deadline]) : deadline;
 
   const statuses = await client.getEdgesStatus(edgeIds, { signal });
   const statusAt = Date.now();
@@ -932,7 +937,8 @@ function hasPeriodBoundaries(
  */
 async function resolveOpenEmsConfig(
   supabase: SupabaseClient,
-  requestedMicrogridId: string
+  requestedMicrogridId: string,
+  options: { signal?: AbortSignal } = {}
 ): Promise<OpenEmsClientConfig | null> {
   const microgridId = process.env.MGM_OPENEMS_MICROGRID_ID;
   const url = process.env.MGM_OPENEMS_URL;
@@ -942,7 +948,9 @@ async function resolveOpenEmsConfig(
 
   if (!anyPilotConfig) {
     // Compatibility for the inherited legacy schema and its existing tests.
-    return getMicrogridEmsConfig(supabase, requestedMicrogridId);
+    return options.signal
+      ? getMicrogridEmsConfig(supabase, requestedMicrogridId, options)
+      : getMicrogridEmsConfig(supabase, requestedMicrogridId);
   }
 
   if (!microgridId || !url) {

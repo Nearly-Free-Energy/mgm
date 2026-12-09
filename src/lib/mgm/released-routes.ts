@@ -62,6 +62,12 @@
  * super admin, and the routes that pause and resume a duty. No worker exists
  * until a job's release adds one, so releasing these pauses nothing by
  * itself.
+ * Worker routes (RFC #398 § 5): the routes pg_cron calls with the
+ * scheduler's header secret, one per application job, each listed in
+ * WORKER_ROUTES (src/lib/runtime/worker-routes.ts), which makes it a public
+ * path in middleware. Monitoring's scheduled check (#472) is the first. A
+ * run takes work only from organizations with Monitoring on, which is off
+ * until a manager turns it on, so releasing it checks no site by itself.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -252,6 +258,9 @@ const WORKERS_PAGE_ROUTES = [/^\/workers$/];
 // Pause and resume a duty (org.pause-worker, org.resume-worker).
 const WORKERS_API_ROUTES = [/^\/api\/mgm\/workers\/(?:pause|resume)$/];
 
+// The application jobs' routes (WORKER_ROUTES), each POST only.
+const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/monitoring-evaluate$/];
+
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";
   return [
@@ -280,5 +289,6 @@ export function isReleasedRoute(pathname: string): boolean {
     ...NOTIFYING_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
     ...WORKERS_API_ROUTES,
+    ...WORKER_JOB_API_ROUTES,
   ].some((pattern) => pattern.test(path));
 }

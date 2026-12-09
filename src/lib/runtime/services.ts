@@ -20,6 +20,7 @@ import type { ProviderFactory } from "@/lib/payments/repository";
 import type { MailSenderSettings, MailTransport, MailTransportFactory } from "@/lib/email/types";
 import type { NoticeTopicRegistry } from "@/lib/notifying/topics";
 import type { NoticeChannelRegistry } from "@/lib/notifying/channels";
+import type { DetectorRegistry } from "@/lib/monitoring/registry";
 import type { UserRoleRecord } from "@/lib/types/domain";
 import type { Caller } from "./caller";
 import type { MgmGate } from "./gate";
@@ -110,7 +111,8 @@ export type MgmRequest = {
  * reads `request.audience` and provides into a worker scope only what that
  * job needs and what does not rest on `userId` or `roles` (RFC #454 § 5.1:
  * Metering provides only a narrow site reader into `monitoring-evaluate`'s
- * scope). No plugin opts in yet; each job's work adds its plugins' opt-ins.
+ * scope). Metering and Monitoring opt in for `monitoring-evaluate`; each
+ * later job's work adds its plugins' opt-ins.
  */
 export function requireOrganizationAudience(
   request: MgmRequest,
@@ -284,6 +286,8 @@ declare module "cordis" {
     /** Root services (RFC #454 § 4.6, § 4.7): no request data, so not in REQUEST_SERVICES. */
     noticeTopics: NoticeTopicRegistry;
     noticeChannels: NoticeChannelRegistry;
+    /** Root service (RFC #454 § 4.2): no request data, so not in REQUEST_SERVICES. */
+    monitoringDetectors: DetectorRegistry;
     /** A root service: no request data, so it is not in REQUEST_SERVICES. */
     modelProviders: ModelProviderRegistry;
     mgmRequest: MgmRequest;

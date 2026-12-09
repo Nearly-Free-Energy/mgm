@@ -4,10 +4,9 @@
  *
  *   - The topics the runtime root registers in noticeTopics are exactly the
  *     topics the newest migration lists in the topic CHECKs of
- *     notifying_subscriptions and notifying_notices. None is registered yet,
- *     and none is listed; a producer's migration adds its topic to both
- *     CHECKs in the same commit as its registration (MON 5 adds
- *     monitoring.incident).
+ *     notifying_subscriptions and notifying_notices. A producer's migration
+ *     adds its topic to both CHECKs in the same commit as its registration:
+ *     MON 5 added monitoring.incident (20261209140000).
  *   - The channels it registers in noticeChannels are exactly the channels
  *     the newest migration lists in the channel CHECKs of
  *     notifying_subscriptions and notifying_deliveries: email today.
@@ -70,8 +69,8 @@ describe("noticeTopics and the topic CHECKs", () => {
     }
   );
 
-  it("registers no topic yet (MON 5 adds monitoring.incident to both sides)", async () => {
-    expect((await getMgmRuntime()).noticeTopics.ids()).toEqual([]);
+  it("registers Monitoring's monitoring.incident, the one producer's topic so far (MON 5)", async () => {
+    expect((await getMgmRuntime()).noticeTopics.ids()).toEqual(["monitoring.incident"]);
   });
 
   it("every registered topic's producer has an alias equal to its name, which fn_notifying_enqueue's producer check compares", async () => {

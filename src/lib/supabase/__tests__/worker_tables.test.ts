@@ -18,9 +18,10 @@
  *     one, a lease closed once, the arguments it refuses, and the 90-day
  *     prune and its bound.
  *
- * No job exists yet (WORKER_JOBS is empty), so fn_worker_job_spec answers
- * NULL for every name and the job CHECK refuses every worker row. The suite
- * therefore re-issues fn_worker_job_spec as the owner, answering for any job
+ * fn_worker_job_spec answers only for the jobs WORKER_JOBS lists
+ * (monitoring-evaluate, from 20261209140000), and the job CHECK refuses a
+ * worker row for any other name. The suite therefore re-issues
+ * fn_worker_job_spec as the owner, answering for any job
  * named `test-worker-org-<stamp>…` (organization scope) or
  * `test-worker-duty-<stamp>…` (installation scope), inside the same
  * transaction as the statements that need it:
@@ -297,14 +298,16 @@ desc("20261208120000_worker_tables.sql", { timeout: 120_000 }, () => {
 
   // ── Definitions and privileges ─────────────────────────────────────────
 
-  it("the fixture put fn_worker_job_spec back as the migration wrote it, answering NULL for every name", () => {
-    const after = ownerRows<{ def: string; test_job: boolean; any_job: boolean }>(
+  it("the fixture put fn_worker_job_spec back as the migration wrote it, answering NULL for a name WORKER_JOBS does not list", () => {
+    const after = ownerRows<{ def: string; test_job: boolean; any_job: boolean; monitoring: string | null }>(
       `SELECT pg_get_functiondef('public.fn_worker_job_spec(text)'::regprocedure) AS def,
               public.fn_worker_job_spec('${orgJob("read")}') IS NULL AS test_job,
-              public.fn_worker_job_spec('operation-retention') IS NULL AS any_job`,
+              public.fn_worker_job_spec('operation-retention') IS NULL AS any_job,
+              (public.fn_worker_job_spec('monitoring-evaluate')).plugin AS monitoring`,
     )[0];
-    expect(after).toEqual({ def: specDefinition, test_job: true, any_job: true });
-    expect(specDefinition.replace(/--[^\n]*/g, "")).not.toMatch(/\bWHEN\b/);
+    expect(after).toEqual({ def: specDefinition, test_job: true, any_job: true, monitoring: "monitoring" });
+    // The newest migration's jobs only: the test jobs' names never reach it.
+    expect(specDefinition.replace(/--[^\n]*/g, "")).not.toMatch(/test-worker/);
   });
 
   it("pins each table's columns", () => {

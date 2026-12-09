@@ -27,7 +27,8 @@
  * src/app/api/workers is not listed; service-role-session-check.test.ts
  * fails while the session-check entry is missing.
  *
- * No job exists yet, so the list is empty.
+ * `monitoring-evaluate` (MON 5, #472) is the first; `notifying-deliver`
+ * (NTF 2, #469) follows.
  */
 export type WorkerRoute = Readonly<{
   method: "POST";
@@ -37,7 +38,9 @@ export type WorkerRoute = Readonly<{
   job: string;
 }>;
 
-export const WORKER_ROUTES: readonly WorkerRoute[] = Object.freeze([]);
+export const WORKER_ROUTES: readonly WorkerRoute[] = Object.freeze([
+  Object.freeze({ method: "POST", path: "/api/workers/monitoring-evaluate", job: "monitoring-evaluate" } as const),
+]);
 
 /**
  * True for a path on the list: middleware lets it through with no session,

@@ -315,6 +315,19 @@ const MAY_CHANGE: Record<(typeof TABLES)[number], string[]> = {
 };
 
 const PERSON_FUNCTIONS = ["fn_monitoring_health", "fn_monitoring_set_rule"];
+/**
+ * The monitoring-evaluate job's functions (20261209140000), which
+ * monitoring_evaluate.test.ts pins: left out here, since they are granted to
+ * service_role.
+ */
+const WORKER_FUNCTIONS = [
+  "fn_monitoring_apply",
+  "fn_monitoring_due",
+  "fn_monitoring_evaluate_tick",
+  "fn_monitoring_mark_attempt",
+  "fn_monitoring_retain",
+  "fn_monitoring_turned_on_at",
+];
 const CLOSED_FUNCTIONS = [
   "fn_monitoring_detector_state_guard_insert",
   "fn_monitoring_detector_state_guard_update",
@@ -515,6 +528,7 @@ desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
               COALESCE(p.proacl::text, '') ~ '(^|[{,])=X/' AS public
          FROM pg_proc p
         WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'fn_monitoring%'
+          AND p.proname <> ALL (ARRAY[${WORKER_FUNCTIONS.map((f) => `'${f}'`).join(", ")}])
         ORDER BY 1`,
     );
     expect(rows.map((r) => r.fn)).toEqual([...PERSON_FUNCTIONS, ...CLOSED_FUNCTIONS].sort());

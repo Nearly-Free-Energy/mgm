@@ -94,8 +94,7 @@ export const MONITORING_REFUSALS: Readonly<Record<string, Omit<MonitoringFailure
  * The codes of the guard triggers and the insert checks. No API role writes
  * the tables (20261209110000 header item 5), so no person meets one through
  * this capability; errors.test.ts lists them so that a new code in a
- * migration is placed in one list or the other. MON 5's worker functions add
- * a third list.
+ * migration is placed in one of the three lists.
  */
 export const MONITORING_GUARD_CODES = [
   "monitoring_rule_immutable",
@@ -108,6 +107,21 @@ export const MONITORING_GUARD_CODES = [
   "monitoring_incident_facts",
   "monitoring_subject_elsewhere",
   "monitoring_org_mismatch",
+] as const;
+
+/**
+ * The codes the monitoring-evaluate job's worker functions raise with
+ * (20261209140000 header item 4): arguments the job's route built wrongly.
+ * No person calls those functions, so none has a typed answer here; the
+ * route records the microgrid as failed and logs the code
+ * (src/lib/monitoring/run.ts). The lease's own refusal,
+ * worker_lease_not_live, is the lease functions' code, not Monitoring's.
+ */
+export const MONITORING_WORKER_CODES = [
+  "monitoring_due_arguments",
+  "monitoring_apply_arguments",
+  "monitoring_mark_attempt_arguments",
+  "monitoring_retain_arguments",
 ] as const;
 
 export function monitoringRefusal(error: MonitoringDatabaseError): MonitoringFailure {

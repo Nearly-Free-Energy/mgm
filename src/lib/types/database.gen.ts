@@ -2851,6 +2851,40 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_monitoring_apply: {
+        Args: {
+          _evaluations: Json
+          _labels: Json
+          _microgrid: string
+          _run: string
+          _turned_on_at: string
+          _worker: string
+        }
+        Returns: {
+          disposition: string
+          escalated: number
+          notices: number
+          opened: number
+          resolved: number
+          unchecked: number
+        }[]
+      }
+      fn_monitoring_due: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          microgrid_id: string
+          microgrid_name: string
+          org_id: string
+          rules: Json
+          states: Json
+          timezone: string
+          turned_on_at: string
+        }[]
+      }
+      fn_monitoring_evaluate_tick: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       fn_monitoring_health: {
         Args: { _org_id: string }
         Returns: {
@@ -2863,6 +2897,10 @@ export type Database = {
         Args: { _detector: string; _facts: Json }
         Returns: string
       }
+      fn_monitoring_mark_attempt: {
+        Args: { _microgrid: string; _run: string; _worker: string }
+        Returns: number
+      }
       fn_monitoring_number_problem: {
         Args: {
           _field: string
@@ -2872,6 +2910,13 @@ export type Database = {
           _object: Json
         }
         Returns: string
+      }
+      fn_monitoring_retain: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          deleted: number
+          oldest_eligible_seconds: number
+        }[]
       }
       fn_monitoring_rule_params_error: {
         Args: { _detector: string; _params: Json }
@@ -2905,6 +2950,7 @@ export type Database = {
         Args: { _device: string; _edge: string; _microgrid: string }
         Returns: boolean
       }
+      fn_monitoring_turned_on_at: { Args: { _org_id: string }; Returns: string }
       fn_next_invoice_number: {
         Args: { p_community_id: string; p_year: number }
         Returns: number

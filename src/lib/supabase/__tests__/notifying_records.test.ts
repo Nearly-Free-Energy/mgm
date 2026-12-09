@@ -462,7 +462,7 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
     }
   });
 
-  it("the topic CHECKs list no topic and the channel CHECKs list email", () => {
+  it("the topic CHECKs list the topics the root registers (monitoring.incident, 20261209140000) and the channel CHECKs list email", () => {
     const defs = ownerRows<{ name: string; def: string }>(
       `SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
         WHERE conname IN ('notifying_subscriptions_topic_known', 'notifying_notices_topic_known',
@@ -471,9 +471,9 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
     );
     expect(defs).toEqual([
       { name: "notifying_deliveries_channel_known", def: "CHECK ((channel = ANY (ARRAY['email'::text])))" },
-      { name: "notifying_notices_topic_known", def: "CHECK ((topic = ANY (ARRAY[]::text[])))" },
+      { name: "notifying_notices_topic_known", def: "CHECK ((topic = ANY (ARRAY['monitoring.incident'::text])))" },
       { name: "notifying_subscriptions_channel_known", def: "CHECK ((channel = ANY (ARRAY['email'::text])))" },
-      { name: "notifying_subscriptions_topic_known", def: "CHECK ((topic = ANY (ARRAY[]::text[])))" },
+      { name: "notifying_subscriptions_topic_known", def: "CHECK ((topic = ANY (ARRAY['monitoring.incident'::text])))" },
     ]);
   });
 

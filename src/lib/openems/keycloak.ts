@@ -49,7 +49,8 @@ function cacheKey(creds: KeycloakCredentials): string {
  */
 export async function obtainKeycloakToken(
   creds: KeycloakCredentials,
-  now: number = Date.now()
+  now: number = Date.now(),
+  options: { signal?: AbortSignal } = {}
 ): Promise<string> {
   // Operators select an endpoint approved by the deployment administrator.
   // Fetch uses the trusted configuration value, never the submitted URL.
@@ -99,6 +100,19 @@ export async function obtainKeycloakToken(
     return cached.accessToken;
   }
 
+  // The caller's deadline (#456 review note 4): a deadline already passed
+  // sends nothing, and one that passes while the endpoint is silent gives
+  // up the request, as the backend's own requests do (client.ts).
+  const { signal } = options;
+  const timedOut = (cause: unknown) =>
+    new OpenEmsError(
+      "The Keycloak token endpoint did not answer within the time allowed.",
+      "OPENEMS_UNREACHABLE",
+      503,
+      cause
+    );
+  if (signal?.aborted) throw timedOut(signal.reason);
+
   let response: Response;
   try {
     // `redirect: "manual"` — redirects are NOT followed. fetch defaults to
@@ -115,8 +129,12 @@ export async function obtainKeycloakToken(
         client_secret: creds.clientSecret,
       }).toString(),
       redirect: "manual",
+      ...(signal ? { signal } : {}),
     });
   } catch (err) {
+    if (signal?.aborted || (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"))) {
+      throw timedOut(err);
+    }
     throw new OpenEmsError(
       `Could not reach the Keycloak token endpoint: ${err instanceof Error ? err.message : String(err)}`,
       "OPENEMS_UNREACHABLE",
@@ -167,7 +185,9 @@ export async function obtainKeycloakToken(
   let body: unknown;
   try {
     body = await response.json();
-  } catch {
+  } catch (err) {
+    // The body arrives under the same signal as the headers.
+    if (signal?.aborted) throw timedOut(err);
     throw new OpenEmsError(
       "Keycloak token endpoint did not return JSON.",
       "OPENEMS_RPC_ERROR",
