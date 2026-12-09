@@ -14,9 +14,12 @@ import type {
   DeviceEnergySeriesRequest,
   MeteringProvider,
   MeteringReadRequest,
+  SiteNow,
+  SiteNowRequest,
   SiteSamples,
   SiteSamplesRequest,
   SiteSources,
+  SiteValue,
 } from "./types";
 
 /**
@@ -52,6 +55,25 @@ export class OpenEmsMeteringProvider implements MeteringProvider {
       if (error instanceof MeteringError) throw error;
       if (error instanceof OpenEmsError) throw historyReadError(error, "usage");
       console.error("Unexpected MGM energy series failure", {
+        name: error instanceof Error ? error.name : typeof error,
+        message: error instanceof Error ? error.message : "non-Error thrown",
+      });
+      throw new MeteringError(
+        "Metering provider failed unexpectedly",
+        "METERING_UNAVAILABLE",
+        503,
+        error
+      );
+    }
+  }
+
+  async readSiteNow(request: SiteNowRequest): Promise<SiteNow> {
+    try {
+      return await getOpenEmsSiteNow(this.supabase, request);
+    } catch (error) {
+      if (error instanceof MeteringError) throw error;
+      if (error instanceof OpenEmsError) throw historyReadError(error, "now");
+      console.error("Unexpected MGM site now failure", {
         name: error instanceof Error ? error.name : typeof error,
         message: error instanceof Error ? error.message : "non-Error thrown",
       });
@@ -669,6 +691,166 @@ async function getOpenEmsSiteSamples(
   };
 }
 
+/** The deadline of one present read: the status request and every gateway's values. */
+export const SITE_NOW_TIMEOUT_MS = 10_000;
+
+/**
+ * A battery power under this, either way, is idle: a resting pack's power
+ * reading wanders a few watts either side of zero, and a direction taken
+ * from its sign alone would call that charging or discharging (and resolve
+ * or count toward a low-voltage incident with nothing charging the pack).
+ * 50 W is well under any real charge or load on the sites MGM runs.
+ */
+export const BATTERY_IDLE_W = 50;
+
+/**
+ * Implements `MeteringProvider.readSiteNow` for OpenEMS: one getEdgesStatus
+ * for every gateway, then one getEdgesChannelsValues per online gateway that
+ * holds a device read, uncached. The edge-status watcher's cached reader
+ * (./infrastructure/openems-edge-status.ts) is a separate path and stays so:
+ * an alert must not rest on an answer another request cached.
+ *
+ * Which channels (RFC #454 phase 0 found these on the pilot):
+ * - Grid voltage: `VoltageL1`..`L3` of the grid meter, in mV, as
+ *   getSiteSamples reads them. On the pilot that is the inverter's grid
+ *   meter (meter0).
+ * - Charge and power: `Soc` (%) and `ActivePower` (W, + discharge) of the
+ *   battery device, as getSiteSamples reads them, so an alert and the day's
+ *   chart agree. If getSiteSamples moves to other channels (the edge's
+ *   `_sum/EssSoc` and `_sum/EssDischargePower`, say), move these with it.
+ * - Pack voltage: `BatteryVoltage` of the same battery device, read as V.
+ *   MGM's device model cannot say which component holds a pack voltage or
+ *   in what unit: OpenEMS defines no ESS channel for it, and the pilot has
+ *   one on its ESS (ess0) and on its battery inverter. This holds only while
+ *   the registered battery device is a component with that channel in V; if
+ *   a site registers one whose voltage is named otherwise (OpenEMS's Battery
+ *   nature calls it `Voltage`) or given in mV, this must change, and until
+ *   then its pack voltage is absent or out of range, which a detector counts
+ *   as no data, never as a low battery.
+ *
+ * Values are asked only of gateways the status answer calls online: the
+ * backend can keep an offline gateway's last values, which are not present
+ * values. If the source starts to give each value's own time, use it.
+ * Until then `at` is when its gateway's answer arrived, the only time it
+ * gives. A gateway whose values request fails gives no values; only a
+ * failed status request fails the read.
+ */
+async function getOpenEmsSiteNow(
+  supabase: SupabaseClient,
+  request: SiteNowRequest
+): Promise<SiteNow> {
+  const { gateways, battery, gridMeter } = request.sources;
+  const readable = (device: DeviceConfig | null) =>
+    device?.edgeOpenemsId && device.componentId ? device : null;
+  const grid = readable(gridMeter);
+  const ess = readable(battery);
+
+  // Channels per edge; component ids such as `meter0` repeat on every edge,
+  // so a channel is always looked up with its edge.
+  const channelsByEdge = new Map<string, string[]>();
+  const want = (device: DeviceConfig | null, suffixes: string[]) => {
+    if (!device) return;
+    const channels = channelsByEdge.get(device.edgeOpenemsId) ?? [];
+    for (const suffix of suffixes) {
+      const channel = `${device.componentId}/${suffix}`;
+      if (!channels.includes(channel)) channels.push(channel);
+    }
+    channelsByEdge.set(device.edgeOpenemsId, channels);
+  };
+  want(grid, ["VoltageL1", "VoltageL2", "VoltageL3"]);
+  want(ess, ["Soc", "BatteryVoltage", "ActivePower"]);
+
+  const edgeIds = [...new Set([
+    ...gateways.map((gateway) => gateway.edgeOpenemsId),
+    ...channelsByEdge.keys(),
+  ])];
+  if (edgeIds.length === 0) {
+    // Nothing to read: no configuration is resolved, no credential decrypted.
+    return { readAt: Date.now(), gateways: [], grid: {}, battery: {} };
+  }
+
+  const config = await resolveOpenEmsConfig(supabase, request.microgridId);
+  if (!config) {
+    throw new MeteringError(
+      "Metering provider is not configured for this microgrid",
+      "METERING_CONFIGURATION",
+      503,
+      { microgridId: request.microgridId }
+    );
+  }
+  const client = createOpenEmsClient(config);
+  const deadline = AbortSignal.timeout(SITE_NOW_TIMEOUT_MS);
+  const signal = request.signal ? AbortSignal.any([request.signal, deadline]) : deadline;
+
+  const statuses = await client.getEdgesStatus(edgeIds, { signal });
+  const statusAt = Date.now();
+  // An edge the answer leaves out counts as offline, as Discover and the
+  // edge-status watcher (infrastructure/openems-edge-status.ts) count it; if
+  // either starts counting a missing edge as unknown rather than offline,
+  // revisit this.
+  const online = new Set(
+    statuses.filter((status) => status.online === true).map((status) => status.edgeId)
+  );
+
+  const values = new Map<string, SiteValue>();
+  await Promise.all([...channelsByEdge]
+    .filter(([edgeId]) => online.has(edgeId))
+    .map(async ([edgeId, channels]) => {
+      let answer;
+      try {
+        answer = await client.getEdgesChannelsValues([edgeId], channels, { signal });
+      } catch (error) {
+        // The backend's text names its URL; only the code is logged.
+        console.warn("MGM site now: OpenEMS values failed", {
+          code: error instanceof OpenEmsError ? error.code : "other",
+        });
+        return;
+      }
+      const at = Date.now();
+      for (const { edgeId: answered, channelAddress, value } of answer) {
+        if (answered !== edgeId || !channels.includes(channelAddress)) continue;
+        if (typeof value === "number" && Number.isFinite(value)) {
+          values.set(`${edgeId}|${channelAddress}`, { value, at });
+        }
+      }
+    }));
+
+  const read = (device: DeviceConfig | null, suffix: string, divisor = 1) => {
+    const found = device && values.get(`${device.edgeOpenemsId}|${device.componentId}/${suffix}`);
+    return found ? { value: found.value / divisor, at: found.at } : undefined;
+  };
+  const power = read(ess, "ActivePower");
+  return {
+    readAt: Date.now(),
+    gateways: gateways.map((gateway) => ({
+      edgeId: gateway.edgeId,
+      state: online.has(gateway.edgeOpenemsId) ? "online" : "offline",
+      at: statusAt,
+    })),
+    grid: present({
+      l1: read(grid, "VoltageL1", 1000),
+      l2: read(grid, "VoltageL2", 1000),
+      l3: read(grid, "VoltageL3", 1000),
+    }),
+    battery: present({
+      socPct: read(ess, "Soc"),
+      voltageV: read(ess, "BatteryVoltage"),
+      powerW: power && {
+        ...power,
+        direction:
+          power.value >= BATTERY_IDLE_W ? "discharging" : power.value <= -BATTERY_IDLE_W ? "charging" : "idle",
+      },
+    }),
+  };
+}
+
+/** `object` without its undefined entries, so an absent value has no key. */
+function present<T extends Record<string, unknown>>(object: T): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(
+    Object.entries(object).filter(([, value]) => value !== undefined)
+  ) as { [K in keyof T]?: Exclude<T[K], undefined> };
+}
+
 export function isNoEnergyData(error: unknown): error is OpenEmsError {
   return error instanceof OpenEmsError &&
     error.code === "OPENEMS_HTTP_ERROR" &&
@@ -799,8 +981,8 @@ export function createOpenEmsMeteringProvider(
 }
 
 /**
- * The history reads whose failures get fixed copy: the operations page's
- * site read, and a meter energy series (a tenant's usage). `log` heads the
+ * The reads whose failures get fixed copy: the operations page's site read,
+ * a meter energy series (a tenant's usage), and a site's present values. `log` heads the
  * server log line; `fallback` is the sentence for a failure with no more
  * specific one.
  */
@@ -812,6 +994,10 @@ const HISTORY_READS = {
   usage: {
     log: "MGM energy series: OpenEMS failed",
     fallback: "OpenEMS could not provide this usage. Try again shortly.",
+  },
+  now: {
+    log: "MGM site now: OpenEMS failed",
+    fallback: "OpenEMS could not provide the site's present values. Try again shortly.",
   },
 } as const;
 
