@@ -96,7 +96,10 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
 // a route holding it has nothing to write with. A write route must compose
 // `composeOperations` (above) or gate itself. If the reader composer comes to
 // hand out a write step, it must not stay out of this map's reach: revisit
-// both.
+// both. `composeNotifyingReader` (#470) is left out for the same reasons: it
+// asks no gate, so a person still sees their subscriptions while Notifying is
+// off, and hands out only the two reads that ask no plugin
+// (NotifyingReaderContract).
 // Only composers that refuse a disabled plugin belong above, because a call
 // to one counts as gating the route. This is the rule in
 // docs/cordis-runtime.md. `composeBillingReview` opens a scope without

@@ -85,6 +85,7 @@ describe("MGM root runtime", () => {
       "payments-surface",
       "tenant-app-surface",
       "operations-surface",
+      "notifying-surface",
       "metering-providers",
       "openems-metering",
       "fixture-metering",
@@ -129,6 +130,7 @@ describe("MGM root runtime", () => {
       "operations operations.investigations",
       "operations operations.investigation",
       "operations operations.investigation-run",
+      "notifying notifying.subscriptions",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",
@@ -137,6 +139,7 @@ describe("MGM root runtime", () => {
       "billing",
       "payments",
       "tenant-app",
+      "notifying",
     ]);
     expect(runtime.mgmSurface.snapshot().guis).toEqual([GRIDTOP_META]);
   });

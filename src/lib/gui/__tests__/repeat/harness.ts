@@ -21,6 +21,7 @@ import type { MgmRuntime } from "@/lib/runtime/root";
 import { serviceClient, type TestUser } from "@/lib/supabase/__tests__/rls.helpers";
 import { MICROGRID_PUBLIC_COLUMNS } from "@/lib/types/microgrid-columns";
 import { appRows } from "./connected-apps";
+import { notifyingRows } from "./notifying-rows";
 
 /**
  * A route handler as Next.js calls it. Its params are typed `never` so that
@@ -230,6 +231,9 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   operations: ["id"],
   operation_evidence: ["id"],
   operation_agent_runs: ["id"],
+  // Not served to the service role: read as the database owner for the
+  // snapshot's organizations (notifyingRows in ./notifying-rows.ts).
+  notifying_subscriptions: ["id"],
   // Not served by the database API: read as the database owner for a
   // fixture's appUsers (appRows in ./connected-apps.ts).
   "auth.oauth_consents": ["id"],
@@ -304,7 +308,7 @@ async function rows(
  * their billing and payments rows, merchant accounts, their saved versions
  * and the communities' choices of account included, their communities'
  * stored invoice logos, and their microgrids' investigations and the
- * evidence they hold; the accounts, profiles and staff history of the
+ * evidence they hold, and their notice subscriptions; the accounts, profiles and staff history of the
  * fixture's `people`, whatever rows they hold; and the connected apps of
  * the fixture's `appUsers` (their consents, sessions and approval
  * records). A new "safe" action
@@ -366,6 +370,8 @@ export async function snapshot(
   out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
   out.operation_agent_runs = await rows(svc, "operation_agent_runs", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
+  // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
+  Object.assign(out, notifyingRows(orgIds));
   Object.assign(out, appRows(appUsers));
   return out;
 }

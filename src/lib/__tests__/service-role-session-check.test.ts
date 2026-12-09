@@ -157,6 +157,11 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
   },
+  "src/lib/notifying/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
   "src/lib/metering/compose.ts": {
     privilegedExports: ["MeteringPlugin"],
     reason:
@@ -291,6 +296,7 @@ const SESSION_CHECKS = new Set([
   "composeCommunityManagement",
   "composeMetering",
   "composeOperations",
+  "composeNotifying",
   "composePayments",
   "composeTenantApp",
   // src/lib/auth/access.ts: getUser() and the caller's role rows.
@@ -439,6 +445,11 @@ const ENTRIES: Record<string, Entry> = {
   "src/app/api/communities/[id]/invoice-preview/route.ts": {
     kind: "session",
     reason: "currentUserCanAccessOrg answers 403 before the service-role logo read.",
+  },
+  "src/app/api/organizations/[id]/notifying/test-send/route.ts": {
+    kind: "session",
+    reason:
+      "composeNotifying (authorizeOrganization, getUser) answers 401 or 403, and Notifying's gate 409 or 503, and fn_notifying_test_send, with the caller's own client, counts the send and answers the caller's own address (429 past the day's limit), before the service client is created for the channel's send, which decrypts the organization's mail sender inside sendNotice.",
   },
   "src/app/api/organizations/[id]/email-sender/route.ts": {
     kind: "session",

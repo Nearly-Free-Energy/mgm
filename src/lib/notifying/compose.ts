@@ -9,10 +9,12 @@
  * read, then one scope in which the capability loads. It refuses while the
  * plugin is off, reads included, so it is in COMPOSERS in
  * src/lib/runtime/__tests__/route-surface.test.ts: a call to it gates a
- * write route. A reader that must work while Notifying is off (Monitoring's
- * incident page reads the notice counts, MON 6) calls
- * fn_notifying_source_counts with the person's own client instead, which
- * asks no plugin. The caller disposes the composition in `finally`.
+ * write route. A reader that must work while Notifying is off composes
+ * `composeNotifyingReader` below (the subscriptions page and the
+ * notifying.delivery watcher, NTF 3), or, outside Notifying (Monitoring's
+ * incident page reads the notice counts, MON 6), calls
+ * fn_notifying_source_counts with the person's own client, which asks no
+ * plugin. The caller disposes the composition in `finally`.
  *
  * Notifying's capability loads only into an organization's request
  * (requireOrganizationAudience); it does not opt in to any worker scope
@@ -27,7 +29,11 @@ import { NOTIFYING_PLUGIN_NAME, NOTIFYING_PLUGIN_VERSION } from "@/lib/plugins/b
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
 import { requireOrganizationAudience } from "@/lib/runtime/services";
-import { NotifyingCapability, type NotifyingCapabilityContract } from "./capability";
+import {
+  NotifyingCapability,
+  type NotifyingCapabilityContract,
+  type NotifyingReaderContract,
+} from "./capability";
 import {
   notifyingDisabled,
   notifyingFailure,
@@ -44,6 +50,17 @@ export { NOTIFYING_PLUGIN_NAME, NOTIFYING_PLUGIN_VERSION };
 export type NotifyingComposition = {
   scope: NotifyingScope;
   notifying: NotifyingCapabilityContract;
+  dispose(): Promise<void>;
+};
+
+/**
+ * What `composeNotifyingReader` returns: the request's scope, the reads that
+ * ask no plugin (NotifyingReaderContract) and nothing that writes, and the
+ * dispose that ends the composition.
+ */
+export type NotifyingReaderComposition = {
+  scope: NotifyingScope;
+  notifying: NotifyingReaderContract;
   dispose(): Promise<void>;
 };
 
@@ -147,4 +164,62 @@ export async function composeNotifying(options: {
       message: "Could not compose Notifying.",
     });
   }
+}
+
+/**
+ * The read-only composer (NTF 3, #470), built as composeOperationsReader is:
+ * a person's subscriptions and an organization's delivery health stay
+ * readable while Notifying is off, as the own-rows policy and
+ * fn_notifying_health, which ask no plugin, let them (20261208150000 header
+ * items 3 and 5). It runs `authorizeOrganization` first, so a tenant-only
+ * account, another organization's manager and a missing session are refused
+ * exactly as `composeNotifying` refuses them, but it does NOT ask the plugin
+ * gate.
+ *
+ * What it hands out cannot write, by construction: the type has the
+ * capability's two reads that ask no plugin and no other member
+ * (NotifyingReaderContract), and the object is built from those two methods
+ * alone. It loads no scope and no plugin, since it provides no service and
+ * reads only through the caller's own client; it reaches no service role.
+ *
+ * It is kept out of `COMPOSERS` in src/lib/runtime/__tests__/route-surface.test.ts
+ * on purpose: that map lists the composers whose call gates a write route,
+ * and this one offers no write and asks no gate. A write route must never
+ * compose it. If a write is ever added to NotifyingReaderContract, revisit
+ * that test's comment and every loader that calls this.
+ */
+export async function composeNotifyingReader(options: {
+  supabase: SupabaseClient;
+  organizationId: string;
+}): Promise<NotifyingResult<NotifyingReaderComposition>> {
+  const access = await authorizeOrganization(options.supabase, options.organizationId);
+  if (!access.ok) return accessFailure(access.reason);
+
+  const scope: NotifyingScope = {
+    organizationId: options.organizationId,
+    userId: access.user.id,
+    roles: access.roles,
+  };
+  let active = true;
+  const capability = new NotifyingCapability(
+    createSupabaseNotifyingRepository(options.supabase),
+    scope,
+    () => active
+  );
+  // The read members, written out, so a method added to the capability is
+  // not handed on by accident.
+  const notifying: NotifyingReaderContract = {
+    listOwnSubscriptions: () => capability.listOwnSubscriptions(),
+    health: () => capability.health(),
+  };
+  return {
+    ok: true,
+    data: {
+      scope,
+      notifying,
+      dispose: async () => {
+        active = false;
+      },
+    },
+  };
 }

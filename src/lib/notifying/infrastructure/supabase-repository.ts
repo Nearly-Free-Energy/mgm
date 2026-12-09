@@ -84,5 +84,9 @@ export function createSupabaseNotifyingRepository(supabase: SupabaseClient): Not
         })
       );
     },
+
+    async claimTestSend(organizationId) {
+      return outcome(await supabase.rpc("fn_notifying_test_send", { _org_id: organizationId }));
+    },
   };
 }
