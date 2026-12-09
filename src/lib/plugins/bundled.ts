@@ -695,10 +695,10 @@ export const NOTIFYING_PLUGIN: BundledPlugin = {
   provides: ["Notify Customers & Operators"],
   // Its action routes, subscribe, unsubscribe and the test send (POST, under
   // this prefix; NTF 3, #470), are the actions of its view
-  // (src/lib/notifying/surface.ts). The notifying-deliver worker's route
-  // (/api/workers/notifying-deliver) comes with NTF 2 (#469), added here in
-  // its own pull request (RFC #454 § 3.2, § 7.2).
-  routes: ["/api/organizations/[id]/notifying"],
+  // (src/lib/notifying/surface.ts). The second is the notifying-deliver
+  // job's worker route (NTF 2, #469; RFC #454 § 5.2), on WORKER_ROUTES
+  // (src/lib/runtime/worker-routes.ts), which pg_cron calls.
+  routes: ["/api/organizations/[id]/notifying", "/api/workers/notifying-deliver"],
   pages: [
     // The caller's own subscriptions in the organization, by topic, with the
     // test send, as the notifying.subscriptions view.

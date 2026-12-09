@@ -498,6 +498,17 @@ beforeAll(async () => {
      VALUES ('${tenantOnly.userId}', (now() AT TIME ZONE 'UTC')::date, 1) ON CONFLICT DO NOTHING`,
   );
   if (!testSends.ok) throw new Error(`[fixture] notifying_test_sends: ${testSends.output}`);
+  // The worker tables: notifying-deliver's worker and its 'created' event
+  // come with its migration (20261209130000); a run, recorded as its route
+  // records one, gives mgm_worker_runs a row. A run already open (a lease
+  // still live) is a row too.
+  const leased = await svc.rpc("fn_worker_lease", { _job: "notifying-deliver", _time_bound_seconds: 30 });
+  if (leased.error) throw new Error(`[fixture] worker lease: ${leased.error.message}`);
+  const lease = (leased.data as { status: string; run_id: string | null }[])[0];
+  if (lease.status === "leased" && lease.run_id) {
+    const settled = await svc.rpc("fn_worker_lease_settle", { _run_id: lease.run_id, _outcome: "succeeded" });
+    if (settled.error) throw new Error(`[fixture] worker settle: ${settled.error.message}`);
+  }
 }, 90_000);
 
 afterAll(async () => {
@@ -600,6 +611,10 @@ desc("a tenant reads nothing staff-only", () => {
     mgm_clients: `client_id = '${F.client}'`,
     mgm_plugin_audit_log: `org_id = '${F.org}'`,
     mgm_plugins: `org_id = '${F.org}'`,
+    // notifying-deliver's worker (20261209130000), its events and the run beforeAll records.
+    mgm_worker_events: `worker_id IN (SELECT id FROM public.mgm_workers WHERE job = 'notifying-deliver')`,
+    mgm_worker_runs: `worker_id IN (SELECT id FROM public.mgm_workers WHERE job = 'notifying-deliver')`,
+    mgm_workers: `job = 'notifying-deliver'`,
     microgrid_recent_activity: `microgrid_id = '${F.microgrid}'`,
     microgrid_savings_settings: `microgrid_id = '${F.microgrid}'`,
     microgrid_shared_devices: `microgrid_id = '${F.microgrid}'`,
@@ -632,15 +647,6 @@ desc("a tenant reads nothing staff-only", () => {
   // Relations that cannot hold a fixture row, each with its reason. Keep it
   // short.
   //
-  // The worker tables (20261208120000) accept no row until a job exists:
-  // mgm_workers' job CHECK asks fn_worker_job_spec, which knows no job while
-  // WORKER_JOBS is empty, and events and runs need a worker. A tenant reading
-  // none of them is shown with committed rows by worker_tables.test.ts ("a
-  // tenant-only person and a person with no role read nothing"). Wrong once
-  // the first job's migration lands (E5, #461, or #454's MON 5 / NTF 2): that
-  // pull request gives these three a fixture row here instead.
-  const NO_WORKER_JOB_YET = "no worker job exists yet, so no row can be written (see above)";
-  //
   // Notifying's tables (20261208150000) accept no row until a topic exists:
   // the topic CHECKs on notifying_subscriptions and notifying_notices list
   // none while noticeTopics is empty, and a delivery needs a notice. A
@@ -651,9 +657,6 @@ desc("a tenant reads nothing staff-only", () => {
   // #472): that pull request gives these three a fixture row here instead.
   const NO_NOTICE_TOPIC_YET = "no notice topic exists yet, so no row can be written (see above)";
   const EMPTY_OK: Record<string, string> = {
-    mgm_worker_events: NO_WORKER_JOB_YET,
-    mgm_worker_runs: NO_WORKER_JOB_YET,
-    mgm_workers: NO_WORKER_JOB_YET,
     notifying_deliveries: NO_NOTICE_TOPIC_YET,
     notifying_notices: NO_NOTICE_TOPIC_YET,
     notifying_subscriptions: NO_NOTICE_TOPIC_YET,

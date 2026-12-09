@@ -49,6 +49,7 @@ export const REQUEST_SERVICES = [
   "operations",
   "notifyingScope",
   "notifying",
+  "notifyingDelivery",
   "monitoringScope",
   "monitoring",
 ] as const;
