@@ -109,6 +109,13 @@ export class MonitoringCapability extends MonitoringReader implements Monitoring
     return { ok: true, data: answer.data };
   }
 
+  /**
+   * Each microgrid's last evaluation and attempt. fn_monitoring_health asks no
+   * plugin, but here it is reached only through composeMonitoring, which
+   * refuses while Monitoring is off, so the checking watcher is gated with the
+   * plugin until MON 6 (#473) moves this read to MonitoringReader and
+   * composeMonitoringReader. If MON 6 does not, say here that it stays gated.
+   */
   async health(): Promise<MonitoringResult<MonitoringHealthRow[]>> {
     const ended = this.inactive();
     if (ended) return ended;

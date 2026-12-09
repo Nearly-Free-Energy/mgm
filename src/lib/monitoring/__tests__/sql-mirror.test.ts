@@ -23,7 +23,8 @@ import { BUNDLED_DETECTORS, createDetectorRegistry } from "../registry";
  */
 const PENDING_SQL_DETECTORS: Readonly<Record<string, string>> = {
   "battery-charge": "MON 7 (#474) settles its rule's levels and its incident's facts",
-  "battery-voltage": "MON 7 (#474) settles its rule's levels and its incident's facts",
+  "battery-voltage":
+    "MON 7 (#474) settles its rule's levels and its incident's facts, and makes saving a battery-voltage rule refuse or warn when the site gives no plausible voltageV (#456 note 2)",
 };
 
 const MIGRATIONS_DIR = join(process.cwd(), "supabase", "migrations");
