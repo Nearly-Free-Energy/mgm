@@ -10,9 +10,10 @@ command there is tested as written, and removing one fails the test.
 
 It then checks the target against the export and the source: every table in
 data.sql holds the export's number of rows, a closed billing period (its line
-items, audit trail, payments and tariff) is identical, Auth's sessions, refresh
-tokens and MFA factors are absent, merchant accounts are disabled, and schema
-public with its privileges, the triggers and policies on Supabase-managed
+items, audit trail, payments and tariff) and an investigation (its operation,
+evidence record and assisted run) are identical, Auth's sessions,
+refresh tokens and MFA factors are absent, merchant accounts are disabled, and
+schema public with its privileges, the triggers and policies on Supabase-managed
 tables, and the migration history all match the source. It checks that the
 runbook's preflight and row-count check fail when they should, the preflight
 on the source included, that its drop of the migration history refuses one
@@ -312,6 +313,7 @@ DECLARE
   v_session uuid := gen_random_uuid();
   v_community uuid; v_microgrid uuid; v_tenant uuid; v_neighbour uuid; v_tariff uuid;
   v_closed uuid; v_open uuid; v_item billing_line_items%ROWTYPE;
+  v_operation uuid := gen_random_uuid();
 BEGIN
   INSERT INTO organizations(id, name) VALUES (v_org, 'Export and restore test');
   INSERT INTO auth.users(instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -367,6 +369,25 @@ BEGIN
     '[{{"label": "T1", "kwh": 3, "amount": 300}}]', 800, 'edge', NULL, NULL, v_user, '{{}}', v_tariff, 'human', NULL);
   RESET ROLE;
 
+  -- An investigation with one evidence record and one assisted run, so the
+  -- operations plugin's three tables are exported and restored with rows in
+  -- them. Written directly as the tables' owner: the write functions need the
+  -- plugin on for the organization, a window they accept and a complete
+  -- site-day-evidence/1 document, and the restore's load checks only CHECK
+  -- constraints and unique indexes (backup-and-restore.md, "What a restore
+  -- does to them"). The evidence goes in while its operation is running, as
+  -- trg_operation_evidence_while_running requires, and its size is its
+  -- content's byte length, as the runbook's check 2 expects. If one of these
+  -- tables gains an INSERT trigger or a CHECK these rows do not meet, write
+  -- them through the functions instead.
+  INSERT INTO operations(id, microgrid_id, org_id, window_date, window_tz, window_zone, created_by)
+  VALUES (v_operation, v_microgrid, v_org, '2026-08-15', 'Etc/UTC', 'microgrid', v_user);
+  INSERT INTO operation_evidence(operation_id, microgrid_id, org_id, attempt_key, schema_name, outcome, content, size, captured_by)
+  SELECT v_operation, v_microgrid, v_org, gen_random_uuid(), 'site-day-evidence/1', 'refused', c, octet_length(c::text), v_user
+  FROM (SELECT '{{"schema": "site-day-evidence/1"}}'::jsonb AS c) d;
+  INSERT INTO operation_agent_runs(operation_id, microgrid_id, org_id, harness_id, harness_version, model_config_id, started_by)
+  VALUES (v_operation, v_microgrid, v_org, 'e2e-harness', '1', 'e2e-model', v_user);
+
   INSERT INTO payment_merchant_accounts(org_id, consumer_key, secret_encrypted, base_url, ipn_id, last_test_status, is_default)
   VALUES (v_org, 'test-consumer-key', '\\x00', 'https://merchant.example.invalid', 'ipn-test', 'success', true);
   INSERT INTO storage.objects(bucket_id, name, owner_id, metadata)
@@ -389,6 +410,22 @@ SELECT jsonb_build_object(
                      WHERE li.billing_period_id = '{period}'),
   'tariff', (SELECT to_jsonb(r) FROM rate_schedules r
              WHERE r.id = (SELECT rate_schedule_id FROM billing_periods WHERE id = '{period}'))
+)
+"""
+
+# The fixture's investigation as the target must hold it: its operation,
+# evidence and assisted run, each row whole, and the byte length of the
+# evidence's content as text, which the runbook's check 2 compares with its
+# stored size.
+INVESTIGATION = """
+SELECT jsonb_build_object(
+  'operations', (SELECT coalesce(jsonb_agg(to_jsonb(o) ORDER BY o.id), '[]')
+                 FROM operations o WHERE o.org_id = '{org}'),
+  'evidence', (SELECT coalesce(jsonb_agg(to_jsonb(e) || jsonb_build_object('content_bytes', octet_length(e.content::text))
+                                         ORDER BY e.id), '[]')
+               FROM operation_evidence e WHERE e.org_id = '{org}'),
+  'runs', (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]')
+           FROM operation_agent_runs r WHERE r.org_id = '{org}')
 )
 """
 
@@ -719,6 +756,8 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
     def test_every_exported_table_has_its_rows_in_the_target(self):
         expected = self.export_tables()
         self.assertGreater(expected['"public"."billing_line_items"'], 0)
+        for table in ('"public"."operations"', '"public"."operation_evidence"', '"public"."operation_agent_runs"'):
+            self.assertGreater(expected.get(table, 0), 0, table)
         self.assertEqual(row_counts(self.target, expected), expected)
 
     def test_closed_billing_period_is_identical(self):
@@ -729,6 +768,17 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
         self.assertTrue(source["payment_events"])
         self.assertTrue(source["audit"])
         self.assertIsNotNone(source["tariff"])
+        self.assertEqual(target, source)
+
+    def test_investigation_is_identical(self):
+        # Filtered to the fixture's organization: in CI the source has run the
+        # database-backed suites first, so other organizations' rows would
+        # satisfy a count of the whole table.
+        query = INVESTIGATION.format(org=self.org)
+        source, target = psql_json(self.source, query), psql_json(self.target, query)
+        for key in ("operations", "evidence", "runs"):
+            self.assertEqual(len(source[key]), 1, key)
+        self.assertEqual(source["evidence"][0]["content_bytes"], source["evidence"][0]["size"])
         self.assertEqual(target, source)
 
     def test_sessions_refresh_tokens_and_mfa_factors_stay_out(self):
