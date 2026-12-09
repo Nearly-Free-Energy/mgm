@@ -1190,7 +1190,7 @@ reports the suite as skipped unless you ask for it:
 RUN_DEK_BOOTSTRAP_TEST=1 npm test -- dek-bootstrap.test.ts
 ```
 
-CI runs it in its own step after `npm test`.
+CI runs it in the `Test` job's last step, after `npm run test:except-rls`.
 
 ### How JWT impersonation works
 

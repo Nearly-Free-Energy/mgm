@@ -50,8 +50,9 @@ jobs:
     # grew until main's run 48343145732 (9 December 2026) took 45 minutes, of
     # which `npm test` took 37 and the rls project about 29 of them, after the
     # other projects had finished in about 7.5. The rls project now runs in the
-    # `Database tests` job below, which leaves this job at about 16 minutes
-    # (about 8 for the steps other than the tests, 7.5 for the tests), so 30
+    # `Database tests` job below, which leaves this job at an estimated 16
+    # minutes (about 4 before the tests, 7.5 for the tests, about 4 after; a
+    # projection from that run, to be replaced by a measured one), so 30
     # keeps room for a cold image pull. If it nears 25, find what grew before
     # raising this.
     timeout-minutes: 30
@@ -390,8 +391,9 @@ jobs:
     # the rls project took about 29 minutes summed over its 99 files (the
     # operations suites the most: operation_result 4.6, operation_capture
     # 3.3, operation_records 2.6, operations.db 2.5 minutes), and the steps
-    # before it about 3.5 with the image cache warm. So this job takes about
-    # 33 minutes, and a cold image pull adds a few. If it nears 40 minutes,
+    # before it about 3.5 with the image cache warm. So this job takes an
+    # estimated 33 minutes (a projection, to be replaced by a measured run),
+    # and a cold image pull adds a few. If it nears 40 minutes,
     # shard the rls files across two jobs, each with a Supabase of its own
     # (`vitest run --project rls --shard=1/2` and `--shard=2/2`, a new job name
     # in the merge-control docs), rather than raising this.
