@@ -599,9 +599,22 @@ desc("a tenant reads nothing staff-only", () => {
     user_profiles: `user_id = '${manager.userId}'`,
     user_roles: `user_id = '${manager.userId}'`,
   });
-  // Relations that cannot hold a fixture row, each with its reason. Empty
-  // today; keep it short.
-  const EMPTY_OK: Record<string, string> = {};
+  // Relations that cannot hold a fixture row, each with its reason. Keep it
+  // short.
+  //
+  // The worker tables (20261208120000) accept no row until a job exists:
+  // mgm_workers' job CHECK asks fn_worker_job_spec, which knows no job while
+  // WORKER_JOBS is empty, and events and runs need a worker. A tenant reading
+  // none of them is shown with committed rows by worker_tables.test.ts ("a
+  // tenant-only person and a person with no role read nothing"). Wrong once
+  // the first job's migration lands (E5, #461, or #454's MON 5 / NTF 2): that
+  // pull request gives these three a fixture row here instead.
+  const NO_WORKER_JOB_YET = "no worker job exists yet, so no row can be written (see above)";
+  const EMPTY_OK: Record<string, string> = {
+    mgm_worker_events: NO_WORKER_JOB_YET,
+    mgm_worker_runs: NO_WORKER_JOB_YET,
+    mgm_workers: NO_WORKER_JOB_YET,
+  };
 
   it("every other table and view in public returns no rows", async () => {
     const relations = ownerRows<{ name: string }>(

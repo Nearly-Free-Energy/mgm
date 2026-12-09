@@ -14,16 +14,16 @@ It builds on RFC #398 (ADR-010): Monitoring's and Notifying's jobs are the
 first application jobs that ADR-010 describes, and this ADR answers #398's
 open question 1 for those two jobs only.
 
-**Nothing in this ADR is built yet.** Phase 1's pure code (`readSiteNow`
-and the first four detectors, MON 2 and MON 3) is in pull request #456,
-which has not merged. It records a
+**Most of this ADR is not built yet.** Phase 1's pure code (`readSiteNow`
+and the first four detectors, MON 2 and MON 3) is built, by pull request
+#456 (`src/lib/monitoring/`); nothing else is. It records a
 decided design. Each part names the work item that builds it, and until
 that item merges the code does not do what this ADR says:
 
 | Item | What it builds |
 |---|---|
-| MON 2 (#466) | `readSiteNow` on `MeteringProvider`, with the OpenEMS and fixture providers. |
-| MON 3 (#467) | The detector registry and the first four detectors. |
+| MON 2 (#466) | `readSiteNow` on `MeteringProvider`, with the OpenEMS and fixture providers. Built by #456. |
+| MON 3 (#467) | The detector registry and the first four detectors. Built by #456. |
 | NTF 1 (#468) | Notifying's catalog entry, tables, registries, topic CHECK, email channel and person-facing functions, and `fn_notifying_enqueue`. |
 | NTF 2 (#469) | The `notifying-deliver` worker, its route, claim, settle, retries, retention and heartbeat. |
 | NTF 3 (#470) | The subscriptions page, the `notifying.delivery` watcher and Notifying's actions. |

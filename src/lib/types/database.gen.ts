@@ -729,6 +729,144 @@ export type Database = {
           },
         ]
       }
+      mgm_worker_events: {
+        Row: {
+          action: string
+          actor_user_id: string | null
+          at: string
+          id: string
+          paused_until: string | null
+          worker_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_user_id?: string | null
+          at?: string
+          id?: string
+          paused_until?: string | null
+          worker_id: string
+        }
+        Update: {
+          action?: string
+          actor_user_id?: string | null
+          at?: string
+          id?: string
+          paused_until?: string | null
+          worker_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mgm_worker_events_worker_id_fkey"
+            columns: ["worker_id"]
+            isOneToOne: false
+            referencedRelation: "mgm_workers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mgm_worker_runs: {
+        Row: {
+          counts: Json | null
+          ended_at: string | null
+          error_code: string | null
+          id: string
+          lease_expires_at: string | null
+          outcome: string | null
+          started_at: string
+          worker_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          counts?: Json | null
+          ended_at?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          outcome?: string | null
+          started_at?: string
+          worker_id: string
+        }
+        Update: {
+          counts?: Json | null
+          ended_at?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          outcome?: string | null
+          started_at?: string
+          worker_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mgm_worker_runs_worker_id_fkey"
+            columns: ["worker_id"]
+            isOneToOne: false
+            referencedRelation: "mgm_workers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mgm_workers: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          cron_settled_runid: number
+          ended_at: string | null
+          ended_by: string | null
+          failures_in_a_row: number
+          id: string
+          job: string
+          label: string
+          org_id: string | null
+          paused_at: string | null
+          paused_by: string | null
+          paused_until: string | null
+          scope_type: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          cron_settled_runid?: number
+          ended_at?: string | null
+          ended_by?: string | null
+          failures_in_a_row?: number
+          id?: string
+          job: string
+          label: string
+          org_id?: string | null
+          paused_at?: string | null
+          paused_by?: string | null
+          paused_until?: string | null
+          scope_type: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          cron_settled_runid?: number
+          ended_at?: string | null
+          ended_by?: string | null
+          failures_in_a_row?: number
+          id?: string
+          job?: string
+          label?: string
+          org_id?: string | null
+          paused_at?: string | null
+          paused_by?: string | null
+          paused_until?: string | null
+          scope_type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mgm_workers_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       microgrid_savings_settings: {
         Row: {
           arbitrage_from: string | null
@@ -2902,6 +3040,21 @@ export type Database = {
           effective_from: string
           effective_to: string
         }[]
+      }
+      fn_worker_job_spec: {
+        Args: { _job: string }
+        Returns: Record<string, unknown>
+      }
+      fn_worker_run_settle: {
+        Args: {
+          _counts?: Json
+          _error_code?: string
+          _outcome: string
+          _run_id?: string
+          _started_at?: string
+          _worker_id: string
+        }
+        Returns: string
       }
       is_super_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
       mgm_plugin_enabled_for_org: {
