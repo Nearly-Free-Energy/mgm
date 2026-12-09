@@ -59,9 +59,10 @@
  * defaultEnabled (src/lib/plugins/bundled.ts) or its place in
  * mgm_plugin_enabled_for_org's default-off list changes, revisit.
  * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
- * super admin, and the routes that pause and resume a duty. No worker exists
- * until a job's release adds one, so releasing these pauses nothing by
- * itself.
+ * super admin, and the routes that pause and resume a duty. They act on the
+ * workers that exist: monitoring-evaluate (#472) is the first duty, which a
+ * super admin can pause for at most 24 hours, so releasing these can pause
+ * it. If a job's worker is added or removed, revisit this.
  * Worker routes (RFC #398 § 5): the routes pg_cron calls with the
  * scheduler's header secret, one per application job, each listed in
  * WORKER_ROUTES (src/lib/runtime/worker-routes.ts), which makes it a public

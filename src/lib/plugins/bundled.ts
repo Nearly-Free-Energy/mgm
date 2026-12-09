@@ -742,8 +742,9 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   // § 7.1).
   routes: ["/api/workers/monitoring-evaluate"],
   pages: [],
-  // Migration 20261209110000 (#471, MON 4).
-  tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
+  // Migration 20261209110000 (#471, MON 4), and monitoring_microgrid_attempts
+  // from 20261209140000 (#472, MON 5).
+  tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents", "monitoring_microgrid_attempts"],
 };
 
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [

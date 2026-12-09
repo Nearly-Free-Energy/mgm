@@ -113,7 +113,7 @@ describe("MGM bundled plugins", () => {
       // MON 5 (#472) adds the worker route, MON 6 (#473) the pages and their action routes.
       routes: ["/api/workers/monitoring-evaluate"],
       pages: [],
-      tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
+      tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents", "monitoring_microgrid_attempts"],
     });
     const allOn = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));
     // Notifying turns off while Monitoring is on (RFC #454 § 3.3).

@@ -130,8 +130,9 @@ device connectivity (Metering, unchanged), diagnosing device faults
    - It answers `skipped`, writing nothing, when Notifying is off, rather
      than raising, so turning Notifying off never rolls an incident back.
      Any other refusal raises and rolls that microgrid's transition back;
-     the run records the microgrid as failed, stamps its state's last
-     attempt time (`fn_monitoring_mark_attempt`) and goes on.
+     the run records the microgrid as failed, stamps its last attempt time
+     (`fn_monitoring_mark_attempt`, on a row of its own that exists before
+     the first evaluation) and goes on.
    - The route parses each notice's facts and labels against its topic's
      shape before calling `fn_monitoring_apply`, so a malformed notice
      fails its microgrid there rather than reaching the outbox.
@@ -330,7 +331,8 @@ device connectivity (Metering, unchanged), diagnosing device faults
   keeps one open incident per condition, site-level ones included. An
   incident is never closed by hand: it resolves as `recovered`, or as
   `unchecked` when checking stopped. `monitoring_detector_state` has no
-  policy and no API grant.
+  policy and no API grant, and neither has `monitoring_microgrid_attempts`,
+  which holds when each microgrid was last attempted.
 - **Outbox.** `notifying_notices` (unique on organization, topic and
   dedupe key) and `notifying_deliveries` (one per notice and subscription
   whose minimum severity the notice meets) have no policy and no API

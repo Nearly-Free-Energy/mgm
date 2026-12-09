@@ -1189,6 +1189,30 @@ export type Database = {
           },
         ]
       }
+      monitoring_microgrid_attempts: {
+        Row: {
+          last_attempt_at: string
+          microgrid_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          last_attempt_at: string
+          microgrid_id: string
+        }
+        Update: {
+          last_attempt_at?: string
+          microgrid_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_microgrid_attempts_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: true
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       monitoring_rules: {
         Row: {
           created_at: string

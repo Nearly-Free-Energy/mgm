@@ -401,7 +401,7 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
   );
   if (!operation.ok) throw new Error(`[fixture] operations: ${operation.output}`);
   // No API role writes Monitoring's tables (20261209110000), so the owner
-  // does: a rule, a state row and an incident on the tenant's own microgrid,
+  // does: a rule, a state row, an attempt and an incident on the tenant's own microgrid,
   // the incident about the tenant's own meter. They go with the microgrid by
   // cascade.
   const monitoring = runAsDatabaseOwner(
@@ -410,6 +410,8 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
        VALUES ('${F.microgrid}', 'grid-outage', true, '{"floorV": 50, "restoreV": 100, "confirmations": 3, "quietMinutes": 30}');
        INSERT INTO public.monitoring_detector_state (microgrid_id, detector, subject_edge_id, last_evaluated_at, last_attempt_at)
        VALUES ('${F.microgrid}', 'gateway-offline', '${F.edge}', now(), now());
+       INSERT INTO public.monitoring_microgrid_attempts (microgrid_id, last_attempt_at)
+       VALUES ('${F.microgrid}', now());
        INSERT INTO public.monitoring_incidents
          (org_id, microgrid_id, detector, subject_device_id, severity, started_at, opened_at, facts)
        VALUES ('${F.org}', '${F.microgrid}', 'gateway-offline', '${F.deviceA}', 'critical', now(), now(), '{"readings": 3}');
@@ -632,6 +634,7 @@ desc("a tenant reads nothing staff-only", () => {
     microgrids: `id = '${F.microgrid}'`,
     monitoring_detector_state: `microgrid_id = '${F.microgrid}'`,
     monitoring_incidents: `microgrid_id = '${F.microgrid}'`,
+    monitoring_microgrid_attempts: `microgrid_id = '${F.microgrid}'`,
     monitoring_rules: `microgrid_id = '${F.microgrid}'`,
     operation_agent_runs: `operation_id = '${F.operation}'`,
     operation_evidence: `operation_id = '${F.operation}'`,

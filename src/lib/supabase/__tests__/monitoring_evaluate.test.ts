@@ -19,7 +19,11 @@
  *     the turned-on time and the labels); Monitoring off; a transition
  *     rolled back with its notice; a resolution and its notice; incidents
  *     left from before Monitoring was turned on again resolved as unchecked
- *     with no notice; a settled run refused; fn_monitoring_mark_attempt; and
+ *     with no notice; a settled run refused; fn_monitoring_mark_attempt;
+ *     microgrids attempted but never evaluated (no state row) moving to the
+ *     back of the order, so 50 of them cannot keep a healthy one out of a
+ *     run, and an organization with Metering off left out of the due list;
+ *     monitoring_microgrid_attempts closed to every API role; and
  *     the retention pass, which deletes an organization's old incidents
  *     while Monitoring is off there;
  *   - end to end through the job's TypeScript (leaseWorkerRun,
@@ -423,6 +427,69 @@ desc("monitoring-evaluate (20261209140000)", () => {
         rules: [{ detector: "grid-outage", enabled: false, params: { floorV: 40, restoreV: 90, confirmations: 2, quietMinutes: 10 } }],
       },
     ]);
+  });
+
+  it("fn_monitoring_due leaves out an organization with Metering off, which would only hold a slot of the run's cap", () => {
+    const r = leased<{ on: unknown[] | null; off: unknown[] | null; back_on: unknown[] | null }>(
+      [
+        val("on", `SELECT jsonb_agg(d.microgrid_id) FROM public.fn_monitoring_due(v_w, v_run, 200) d WHERE d.microgrid_id = '${F.mgA}'`),
+        `  INSERT INTO public.mgm_plugins (org_id, plugin_name, version, enabled) VALUES ('${F.orgA}', 'metering', '0.1.0', false);`,
+        val("off", `SELECT jsonb_agg(d.microgrid_id) FROM public.fn_monitoring_due(v_w, v_run, 200) d WHERE d.microgrid_id = '${F.mgA}'`),
+        `  UPDATE public.mgm_plugins SET enabled = true WHERE org_id = '${F.orgA}' AND plugin_name = 'metering';`,
+        val("back_on", `SELECT jsonb_agg(d.microgrid_id) FROM public.fn_monitoring_due(v_w, v_run, 200) d WHERE d.microgrid_id = '${F.mgA}'`),
+      ].join("\n"),
+    );
+    expect(r.on).toEqual([F.mgA]);
+    expect(r.off).toBeNull();
+    expect(r.back_on).toEqual([F.mgA]);
+  });
+
+  it("microgrids that were attempted but never evaluated move to the back, so fifty of them cannot keep a healthy one out of every run", () => {
+    const r = leased<Record<string, unknown>>(
+      [
+        // 51 microgrids with a gateway and no state row, all sorting before mgA by id.
+        `  INSERT INTO public.microgrids (id, community_id, name, currency, timezone)
+           SELECT ('a4720000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, '${F.communityA}', 'Evaluate starved ' || n, 'UGX', 'Africa/Kampala'
+             FROM generate_series(1, 51) n;`,
+        `  INSERT INTO public.edges (microgrid_id, name, openems_edge_id)
+           SELECT id, 'Evaluate starved edge', 'evaluate-starved-' || id FROM public.microgrids WHERE name LIKE 'Evaluate starved %';`,
+        val("first", `SELECT jsonb_build_object('count', count(*), 'has_a', COALESCE(bool_or(d.microgrid_id = '${F.mgA}'), false)) FROM public.fn_monitoring_due(v_w, v_run, 50) d`),
+        // A run that skipped or failed every one of them marks each attempted.
+        `  FOR v_row IN SELECT d.microgrid_id FROM public.fn_monitoring_due(v_w, v_run, 50) d LOOP
+             PERFORM public.fn_monitoring_mark_attempt(v_w, v_run, v_row.microgrid_id);
+           END LOOP;`,
+        val("recorded", `SELECT count(*) FROM public.monitoring_microgrid_attempts a JOIN public.microgrids m ON m.id = a.microgrid_id WHERE m.name LIKE 'Evaluate starved %'`),
+        val("states", `SELECT count(*) FROM public.monitoring_detector_state s JOIN public.microgrids m ON m.id = s.microgrid_id WHERE m.name LIKE 'Evaluate starved %'`),
+        val("second", `SELECT jsonb_build_object('count', count(*), 'has_a', COALESCE(bool_or(d.microgrid_id = '${F.mgA}'), false)) FROM public.fn_monitoring_due(v_w, v_run, 50) d`),
+        // A microgrid that no longer exists is not recorded, and nothing raises.
+        val("gone", `public.fn_monitoring_mark_attempt(v_w, v_run, gen_random_uuid())`),
+        // Deleting a microgrid takes its attempt with it.
+        `  DELETE FROM public.microgrids WHERE name = 'Evaluate starved 1';`,
+        val("after_delete", `SELECT count(*) FROM public.monitoring_microgrid_attempts a JOIN public.microgrids m ON m.id = a.microgrid_id WHERE m.name LIKE 'Evaluate starved %'`),
+        val("orphans", `SELECT count(*) FROM public.monitoring_microgrid_attempts a WHERE NOT EXISTS (SELECT 1 FROM public.microgrids m WHERE m.id = a.microgrid_id)`),
+      ].join("\n"),
+    );
+    expect(r.first).toEqual({ count: 50, has_a: false });
+    expect(r.recorded).toBe(50);
+    expect(r.states).toBe(0);
+    // The 51st (never attempted) and mgA (never attempted) now lead the 50 attempted ones.
+    expect(r.second).toEqual({ count: 50, has_a: true });
+    expect(r.gone).toBe(0);
+    expect(r.after_delete).toBe(49);
+    expect(r.orphans).toBe(0);
+  });
+
+  it("monitoring_microgrid_attempts has row security on, no policy and no privilege for any API role", () => {
+    const [table] = ownerRows<{ rls: boolean; policies: number }>(
+      `SELECT c.relrowsecurity AS rls, (SELECT count(*)::int FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname) AS policies
+         FROM pg_class c WHERE c.oid = 'public.monitoring_microgrid_attempts'::regclass`,
+    );
+    expect(table).toEqual({ rls: true, policies: 0 });
+    const [{ g: grants }] = ownerRows<{ g: Record<string, boolean> }>(
+      `SELECT jsonb_object_agg(r, has_table_privilege(r, 'public.monitoring_microgrid_attempts', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')) AS g
+         FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'mgm_agent']) r`,
+    );
+    expect(grants).toEqual({ anon: false, authenticated: false, service_role: false, mgm_agent: false });
   });
 
   it("opens an incident and hands its notice over only while Notifying is on; a repeated evaluation opens nothing twice", () => {

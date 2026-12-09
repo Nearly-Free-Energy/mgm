@@ -2,10 +2,11 @@
  * The worker routes (RFC #398 § 5, ADR-010 decision 7), pinned. Each listed
  * route is a public path in middleware, so the scheduler's secret is its
  * only gate; a route is listed with everything its job's work must add with
- * it (./worker-routes.ts). No job exists yet, so the list is empty and the
- * per-route checks below hold vacuously until the first job's route
- * (RFC #454 NTF 2 or MON 5) is listed; the checks of the matching itself use
- * a list of their own.
+ * it (./worker-routes.ts). The list holds monitoring-evaluate (MON 5, #472)
+ * and the per-route checks below run on it; notifying-deliver (RFC #454
+ * NTF 2) is listed with its own job and gets the same checks. If the list
+ * is ever emptied again, those checks hold vacuously, so revisit this
+ * comment then. The checks of the matching itself use a list of their own.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as path from "node:path";

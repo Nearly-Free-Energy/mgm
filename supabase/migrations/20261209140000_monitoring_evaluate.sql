@@ -12,6 +12,10 @@
 --         notifying_subscriptions and notifying_notices (section 3), in the
 --         same commit as the topic's registration in noticeTopics
 --         (src/lib/monitoring/incident-topic.ts);
+--       - one table, monitoring_microgrid_attempts (section 3a): when a
+--         run last attempted each microgrid, which exists before the first
+--         evaluation writes a state row, so a microgrid that is skipped or
+--         fails before then still moves to the back of the order;
 --       - four worker functions, each checking a live lease of the job's
 --         worker first (section 4): fn_monitoring_due (what a run takes),
 --         fn_monitoring_apply (one microgrid's evaluation, its incidents and
@@ -19,7 +23,8 @@
 --         fn_monitoring_mark_attempt (a microgrid that was not evaluated
 --         moves to the back of the order) and fn_monitoring_retain (resolved
 --         incidents deleted after 400 days).
---     Nothing else: no table, column, policy or grant on a table changes.
+--     Nothing else: no other table, column, policy or grant on a table
+--     changes.
 --     The views, watchers, action and pages are MON 6 (#473); the battery
 --     detectors' rules MON 7 (#474); notifying-deliver, which sends what
 --     this hands over, NTF 2 (#469).
@@ -64,13 +69,20 @@
 --     a. fn_monitoring_due(_worker, _run, _limit): the microgrids a run
 --        takes, at most _limit (1 to 200): every microgrid with at least
 --        one gateway (an edges row), of an organization where
---        mgm_plugin_enabled_for_org(org, 'monitoring') is true, those
---        attempted longest ago first (the newest last_attempt_at of the
---        microgrid's state rows; never attempted first). A gateway is what
---        the job checks, so a microgrid with none is not taken; whether its
---        metering backend is configured is Metering's to answer, which the
---        route's read does (a source with no configuration is counted as
---        skipped, not as an outage). Each row carries what the route needs
+--        mgm_plugin_enabled_for_org(org, 'monitoring') and
+--        mgm_plugin_enabled_for_org(org, 'metering') are both true, those
+--        attempted longest ago first (the newest of the microgrid's
+--        monitoring_microgrid_attempts row and its state rows'
+--        last_attempt_at; never attempted first). A gateway is what the job
+--        checks, so a microgrid with none is not taken, and an organization
+--        with Metering off is not taken either: the job could only read
+--        nothing from it, so it must not hold a slot of the run's cap
+--        (MICROGRIDS_PER_RUN). Whether a microgrid's metering backend is
+--        configured is Metering's to answer, which the route's read does (a
+--        source with no configuration is counted as skipped, not as an
+--        outage), and the attempt is stamped on the attempts row whether or
+--        not a state row exists, so fifty or more such microgrids cannot
+--        keep the healthy ones out of every run. Each row carries what the route needs
 --        and nothing a person did not enter: the organization, the
 --        microgrid's name and time zone (the topic's labels, RFC § 4.6),
 --        when Monitoring was last turned on for the organization (section
@@ -115,10 +127,15 @@
 --        the whole microgrid back with it, notices included, so a transition
 --        and its notice commit together or not at all (RFC § 5.3).
 --     c. fn_monitoring_mark_attempt(_worker, _run, _microgrid): stamps
---        last_attempt_at = now() (never back) on the microgrid's state rows,
---        so a microgrid that failed or was skipped moves to the back of the
---        order (RFC § 5.3). Answers the rows stamped; a microgrid never
---        evaluated has none and keeps its place.
+--        last_attempt_at = now() (never back) on the microgrid's
+--        monitoring_microgrid_attempts row (inserted if there is none) and
+--        on its state rows, so a microgrid that failed or was skipped moves
+--        to the back of the order whether or not it was ever evaluated
+--        (RFC § 5.3). Answers the state rows stamped, which is 0 for a
+--        microgrid never evaluated; it is still stamped. fn_monitoring_apply
+--        stamps the attempts row too when it applies, so a microgrid whose
+--        evaluation wrote no state row (every detector off) moves back
+--        as well. A microgrid that no longer exists is not recorded.
 --     d. fn_monitoring_retain(_worker, _run, _limit): deletes at most
 --        _limit (1 to 1000) incidents resolved more than 400 days ago
 --        (decision 11), oldest first, FOR UPDATE SKIP LOCKED, across all
@@ -165,7 +182,8 @@
 --     without a lock and takes KEY SHARE on subscriptions. The retention
 --     pass takes no advisory lock and skips locked rows.
 --
---  7. Realtime: no table changes, and none joins supabase_realtime.
+--  7. Realtime: monitoring_microgrid_attempts does not join supabase_realtime
+--     (agent_role.test.ts fails otherwise), and no other table changes.
 --
 --  8. Running release: the release before this one has no route at
 --     /api/workers/monitoring-evaluate, so until the application ships, a
@@ -183,6 +201,7 @@
 --       DROP FUNCTION IF EXISTS public.fn_monitoring_apply(UUID, UUID, UUID, TIMESTAMPTZ, JSONB, JSONB);
 --       DROP FUNCTION IF EXISTS public.fn_monitoring_due(UUID, UUID, INTEGER);
 --       DROP FUNCTION IF EXISTS public.fn_monitoring_turned_on_at(UUID);
+--       DROP TABLE IF EXISTS public.monitoring_microgrid_attempts;
 --       DELETE FROM public.mgm_workers WHERE job = 'monitoring-evaluate';
 --     then re-issue fn_worker_job_spec and the two topic CHECKs as
 --     20261208120000 and 20261208150000 wrote them, after deleting every
@@ -274,6 +293,25 @@ ALTER TABLE public.notifying_notices
 ALTER TABLE public.notifying_notices
   ADD CONSTRAINT notifying_notices_topic_known CHECK (topic = ANY (ARRAY['monitoring.incident']::TEXT[]));
 
+-- ── 3a. public.monitoring_microgrid_attempts ────────────────────────────
+-- Header item 1 and 4a. One row per microgrid a run has attempted: the
+-- order fn_monitoring_due takes microgrids in must not depend on a state
+-- row, which a microgrid gets only once an evaluation is applied. It goes
+-- with its microgrid (the cascade), so nothing prunes it, and it is
+-- bounded by the number of microgrids. Written by fn_monitoring_apply and
+-- fn_monitoring_mark_attempt only; no API role reads or writes it
+-- (service_role included: the worker functions are SECURITY DEFINER and its
+-- owner writes), and mgm_agent holds nothing on it. If a view ever needs
+-- when a microgrid was last checked, it reads the state rows' last_evaluated_at
+-- or a function of its own, not this table's grants.
+CREATE TABLE IF NOT EXISTS public.monitoring_microgrid_attempts (
+  microgrid_id     UUID PRIMARY KEY REFERENCES public.microgrids(id) ON DELETE CASCADE,
+  last_attempt_at  TIMESTAMPTZ NOT NULL
+);
+
+ALTER TABLE public.monitoring_microgrid_attempts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.monitoring_microgrid_attempts FROM PUBLIC, anon, authenticated, service_role;
+
 -- ── 4. The worker functions ─────────────────────────────────────────────
 
 -- Header item 4e: when Monitoring was last turned on for an organization.
@@ -332,9 +370,13 @@ BEGIN
       JOIN public.communities c ON c.id = m.community_id
      WHERE EXISTS (SELECT 1 FROM public.edges e WHERE e.microgrid_id = m.id)
        AND public.mgm_plugin_enabled_for_org(c.org_id, 'monitoring')
+       AND public.mgm_plugin_enabled_for_org(c.org_id, 'metering')
   ),
   ordered AS (
-    SELECT k.*, (SELECT max(s.last_attempt_at) FROM public.monitoring_detector_state s WHERE s.microgrid_id = k.id) AS attempted
+    SELECT k.*,
+           GREATEST(
+             (SELECT a.last_attempt_at FROM public.monitoring_microgrid_attempts a WHERE a.microgrid_id = k.id),
+             (SELECT max(s.last_attempt_at) FROM public.monitoring_detector_state s WHERE s.microgrid_id = k.id)) AS attempted
       FROM candidates k
      ORDER BY attempted NULLS FIRST, k.id
      LIMIT _limit
@@ -647,6 +689,11 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- Header item 4c: this microgrid was attempted now, state rows or not.
+  INSERT INTO public.monitoring_microgrid_attempts AS a (microgrid_id, last_attempt_at)
+  VALUES (_microgrid, now())
+  ON CONFLICT (microgrid_id) DO UPDATE SET last_attempt_at = GREATEST(now(), a.last_attempt_at);
+
   RETURN QUERY SELECT 'applied'::TEXT, v_opened, v_escalated, v_resolved, v_unchecked, v_notices;
 END;
 $$;
@@ -674,6 +721,11 @@ BEGIN
   END IF;
 
   PERFORM public.fn_worker_lease_live(_worker, 'monitoring-evaluate', _run);
+
+  -- A microgrid that is gone is not recorded (and answers 0), as before.
+  INSERT INTO public.monitoring_microgrid_attempts AS a (microgrid_id, last_attempt_at)
+  SELECT m.id, now() FROM public.microgrids m WHERE m.id = _microgrid
+  ON CONFLICT (microgrid_id) DO UPDATE SET last_attempt_at = GREATEST(now(), a.last_attempt_at);
 
   UPDATE public.monitoring_detector_state s
      SET last_attempt_at = GREATEST(now(), s.last_attempt_at)
