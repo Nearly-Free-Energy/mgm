@@ -42,6 +42,7 @@ An architecture decision record (ADR) states one decision, its context and its c
 | [ADR-008](/adr/ADR-008-sign-in-for-clients-that-are-not-a-browser) | Sign-in for clients that are not a browser: the command line and the assistant bridge. | Accepted |
 | [ADR-009](/adr/ADR-009-assistant-harness-outbound-data-and-run-limits) | The assistant harness, what leaves the installation, and the limits on a run. | Proposed |
 | [ADR-010](/adr/ADR-010-unattended-work-and-worker-identity) | Unattended work: the worker role `mgm_worker`, database and application jobs, and the retention duty that puts a maximum on investigation evidence. Not yet built. | Accepted |
+| [ADR-011](/adr/ADR-011-monitoring-and-notifying) | Monitoring and Notifying: detecting a site's conditions and emailing its operators, as two plugins with unattended jobs. Not yet built. | Accepted |
 
 ## Elsewhere on this site
 
