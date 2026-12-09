@@ -257,9 +257,11 @@ export const STATUS_MAPS = {
   },
   // A worker's pause on the workers view (org.workers, #462; RFC #398
   // § 4.8): a pause counts only while its end is ahead (`paused_until >
-  // now()`); one whose end has passed is cleared by the worker's next run,
-  // and shows as ended until then. A paused worker asks a person to resume
-  // it, so it carries a dot. An organization job's worker may also end.
+  // now()`); one whose end has passed shows as "Pause ended" until the
+  // worker's next run, or a pause or resume, clears it (fn_worker_run_settle,
+  // fn_worker_pause, fn_worker_resume; if another path comes to clear it,
+  // revisit). A paused worker asks a person to resume it, so it carries a
+  // dot. An organization job's worker may also end.
   workerState: {
     running:      { label: "Running",     tone: "success"            },
     paused:       { label: "Paused",      tone: "warning", dot: true },

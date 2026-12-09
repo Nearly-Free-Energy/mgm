@@ -497,7 +497,7 @@ desc("20261209100000_worker_pause_and_view.sql", { timeout: 120_000 }, () => {
     expect(r.after_resume_again).toEqual(r.after_resume);
   });
 
-  it("a lapsed pause is recorded as resumed with no actor, at its end, by a pause or a resume", () => {
+  it("a lapsed pause is recorded as resumed with no actor, when it is cleared, by a pause or a resume", () => {
     const lapse = `UPDATE public.mgm_workers SET paused_at = now() - interval '3 hours', paused_by = '${superAdmin.userId}',
                      paused_until = now() - interval '1 hour' WHERE id = '${F.duty}';`;
     const r = ownerReport<Record<string, StepResult>>(
@@ -513,19 +513,22 @@ desc("20261209100000_worker_pause_and_view.sql", { timeout: 120_000 }, () => {
         record("now", "SELECT to_jsonb(now())"),
       ].join("\n"),
     );
+    // now() is the transaction's start, so every event the block writes is
+    // stamped with it, as fn_worker_run_settle stamps a lapsed pause's event;
+    // workerState orders equal stamps by action, so 'paused' lists first.
     const now = new Date(r.now as unknown as string).getTime();
-    const lapsedAt = new Date(now - 3_600_000).toISOString();
+    const clearedAt = new Date(now).toISOString();
     expect(r.pause).toMatchObject({ ok: true, out: { outcome: "paused" } });
     const paused = r.after_pause as unknown as { paused_at: string; events: { action: string; actor: string | null; at: string }[] };
     expect(new Date(paused.paused_at).getTime()).toBe(now);
     expect(paused.events.map((e) => [e.action, e.actor, new Date(e.at).toISOString()])).toEqual([
-      ["resumed", null, lapsedAt],
-      ["paused", superAdmin.userId, new Date(now).toISOString()],
+      ["paused", superAdmin.userId, clearedAt],
+      ["resumed", null, clearedAt],
     ]);
     expect(r.resume).toEqual({ ok: true, out: { outcome: "not_paused" } });
     const resumed = r.after_resume as unknown as { paused_at: null; events: { action: string; actor: string | null; at: string }[] };
     expect(resumed.paused_at).toBeNull();
-    expect(resumed.events.map((e) => [e.action, e.actor, new Date(e.at).toISOString()])).toEqual([["resumed", null, lapsedAt]]);
+    expect(resumed.events.map((e) => [e.action, e.actor, new Date(e.at).toISOString()])).toEqual([["resumed", null, clearedAt]]);
   });
 
   it("a pause lasts 1 to 24 hours, and 24 keeps a duty within its bound", () => {

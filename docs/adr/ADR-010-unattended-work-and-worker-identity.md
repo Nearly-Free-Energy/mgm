@@ -17,8 +17,9 @@ exact edits.
 decision names a table, role, function or route, the work item that builds
 it is named beside it. Until that item merges, the code does not do what
 this ADR says. E2 was a spike and built nothing; E3 is built (#479, migration
-`20261208120000`), and so is E6 (#462, migration `20261209100000`); E4, E5,
-E7 and E8 build the rest. The work items are #398's E2 to E8:
+`20261208120000`), and so is E6 (#462, migration `20261209100000`); E7 is
+this ADR (#477); E4, E5 and E8 build the rest. The work items are #398's E2
+to E8:
 
 | Item | What it builds |
 |---|---|
@@ -231,7 +232,8 @@ appears where people are counted.
      creates its worker row and its `created` event; code-owner review of
      that migration is the approval. A super admin may pause a duty for at
      most 24 hours and resume it sooner. A lapsed pause is recorded as
-     `resumed`, with no actor, by the next run's settlement. Nobody may
+     `resumed`, with no actor, by the next run's settlement, or by a pause
+     or resume that finds it (E6, migration `20261209100000`). Nobody may
      end a duty: a limit that can be switched off is not a limit.
      `docs/releasing.md` and the restore runbook resume each duty at the
      end of their steps.
@@ -429,7 +431,9 @@ appears where people are counted.
      to change a pause's end, a person resumes and pauses again, so every
      change of a pause is a `paused` event with its actor. A lapsed pause
      either function finds is recorded as settle records one: `resumed`
-     with no actor, stamped at the pause's end.
+     with no actor, stamped when it is cleared (the column's default), so
+     the event is stamped the same way whichever of the three finds it; the
+     pause's own end stays in its `paused` event.
 
 10. **Edits to ADR-007 and #133.** (RFC #398 decisions 1, 2, 7 and 8.)
     - ADR-007 decision 1, its unattended-work bullet: "a new role value"

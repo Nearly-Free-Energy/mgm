@@ -48,11 +48,16 @@
 --     answers 'not_paused'.
 --
 --  5. A lapsed pause (paused_at set, paused_until <= now()) is cleared by
---     either function as fn_worker_run_settle clears it: paused_at,
---     paused_by and paused_until set to NULL, and a 'resumed' event with no
---     actor, stamped at the pause's end, since that is when it ended and no
---     person ended it. A pause after it then records its own 'paused'
---     event; a resume answers 'not_paused', as the worker was not paused.
+--     either function as fn_worker_run_settle (20261208120000) clears it:
+--     paused_at, paused_by and paused_until set to NULL, and a 'resumed'
+--     event with no actor, since no person ended it, stamped when it is
+--     cleared (the column's default, now()), as settle stamps it. So the
+--     event log stamps a lapsed pause the same way whichever of the three
+--     finds it; the pause's own end stays in its 'paused' event's
+--     paused_until. If settle is re-issued to stamp the event otherwise,
+--     change both functions here with it. A pause after it then records its
+--     own 'paused' event; a resume answers 'not_paused', as the worker was
+--     not paused.
 --
 --  6. Every change is a mgm_worker_events row in the same transaction, with
 --     the caller as its actor (§ 2, § 4.7); a call that changes nothing
@@ -270,8 +275,8 @@ BEGIN
 
   -- A lapsed pause is recorded as settle records it (header item 5).
   IF v_worker.paused_at IS NOT NULL THEN
-    INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id, at)
-    VALUES (v_worker.id, 'resumed', NULL, v_worker.paused_until);
+    INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id)
+    VALUES (v_worker.id, 'resumed', NULL);
   END IF;
 
   v_until := now() + make_interval(hours => _hours);
@@ -347,8 +352,8 @@ BEGIN
 
   -- A lapsed pause ended by itself (header item 5); an active one ends now, by the caller.
   IF v_worker.paused_until <= now() THEN
-    INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id, at)
-    VALUES (v_worker.id, 'resumed', NULL, v_worker.paused_until);
+    INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id)
+    VALUES (v_worker.id, 'resumed', NULL);
     RETURN QUERY SELECT 'not_paused'::TEXT;
     RETURN;
   END IF;

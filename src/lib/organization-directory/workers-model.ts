@@ -138,7 +138,7 @@ function flagText(row: WorkerStatusRow, state: WorkerState, flags: Flags, fmt: F
   }
   if (flags.behind) out.push(`Oldest eligible row ${span(row.oldest_eligible_seconds!)} old (limit ${span(BEHIND_AFTER_SECONDS)}).`);
   if (state === "paused") out.push(`Paused until ${fmt.datetime(row.paused_until!, ZONE).text} UTC.`);
-  if (state === "pause_lapsed") out.push(`Its pause ended at ${fmt.datetime(row.paused_until!, ZONE).text} UTC; its next run records that.`);
+  if (state === "pause_lapsed") out.push(`Its pause ended at ${fmt.datetime(row.paused_until!, ZONE).text} UTC; its next run, or a pause or resume, records that.`);
   return out.join(" ");
 }
 
