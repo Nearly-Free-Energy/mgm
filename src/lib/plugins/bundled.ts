@@ -5,8 +5,8 @@
  * so Settings, navigation, and mutation gates cannot drift from each other.
  * Database state lives in `mgm_plugins`. A missing row means the plugin's
  * `defaultEnabled`, which is "enabled" for every plugin but the tenant app,
- * the operations plugin and the assistant, so existing deployments keep
- * working without a backfill.
+ * the operations plugin, the assistant and Notifying, so existing
+ * deployments keep working without a backfill.
  */
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_NAME =
@@ -20,6 +20,7 @@ export const PESAPAL_PLUGIN_NAME = "pesapal" as const;
 export const TENANT_APP_PLUGIN_NAME = "tenant-app" as const;
 export const OPERATIONS_PLUGIN_NAME = "operations" as const;
 export const ASSISTANT_PLUGIN_NAME = "assistant" as const;
+export const NOTIFYING_PLUGIN_NAME = "notifying" as const;
 
 export type MgmPluginName =
   | typeof ORGANIZATION_DIRECTORY_PLUGIN_NAME
@@ -30,7 +31,8 @@ export type MgmPluginName =
   | typeof PESAPAL_PLUGIN_NAME
   | typeof TENANT_APP_PLUGIN_NAME
   | typeof OPERATIONS_PLUGIN_NAME
-  | typeof ASSISTANT_PLUGIN_NAME;
+  | typeof ASSISTANT_PLUGIN_NAME
+  | typeof NOTIFYING_PLUGIN_NAME;
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_VERSION = "0.1.0";
 export const COMMUNITY_MANAGEMENT_PLUGIN_VERSION = "0.1.0";
@@ -41,6 +43,7 @@ export const PESAPAL_PLUGIN_VERSION = "0.1.0";
 export const TENANT_APP_PLUGIN_VERSION = "0.1.0";
 export const OPERATIONS_PLUGIN_VERSION = "0.1.0";
 export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
+export const NOTIFYING_PLUGIN_VERSION = "0.1.0";
 
 /**
  * The capabilities a catalog entry may list in `provides`. Each is named as a
@@ -191,8 +194,8 @@ export interface BundledPlugin {
    * Whether the plugin is on for an organization that has no `mgm_plugins`
    * row for it. Absent means true. `false` makes the plugin off until an
    * operator turns it on for each organization (the tenant app, RFC
-   * mgm#197 § 3, the operations plugin, #133, and the assistant, ADR-007
-   * decision 5). The database answers the
+   * mgm#197 § 3, the operations plugin, #133, the assistant, ADR-007
+   * decision 5, and Notifying, RFC #454 § 3.3). The database answers the
    * same question in `mgm_plugin_enabled_for_org`, which lists these plugins
    * by name; the gate, the GUI host and the composers read plugin state
    * there, Settings → Plugins reads it here (resolvePluginStatuses). If a
@@ -661,6 +664,37 @@ export const ASSISTANT_PLUGIN: BundledPlugin = {
   tables: [],
 };
 
+export const NOTIFYING_PLUGIN: BundledPlugin = {
+  name: NOTIFYING_PLUGIN_NAME,
+  // Its gate code is notifying_disabled (RFC #454 § 1).
+  alias: "notifying",
+  version: NOTIFYING_PLUGIN_VERSION,
+  displayName: "Notifying",
+  description:
+    "Sends this organization's staff, by email, the notices they subscribe to: what another plugin hands over when something happens, such as a site's incident. Each person subscribes themself, and only staff of the organization receive a notice. Off until an organization manager turns it on.",
+  // The organization directory only, as community management (RFC #454 §
+  // 3.2): Notifying knows no producer, and a producer does not depend on it
+  // either, so an organization can turn Notifying off while a producer is
+  // on (§ 3.3). If it comes to read a plugin's records itself, list that
+  // plugin here.
+  dependencies: [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
+  core: false,
+  // Off without a state row (RFC #454 § 3.3): it makes MGM send mail in the
+  // organization's name on a schedule, which a missing row must not do for
+  // every organization.
+  defaultEnabled: false,
+  provides: ["Notify Customers & Operators"],
+  // None yet. The notifying-deliver worker's route (/api/workers/notifying-
+  // deliver) comes with NTF 2 (#469), and the subscriptions page
+  // (/organizations/[id]/notifications) and its action routes under
+  // /api/organizations/[id]/notifying with NTF 3 (#470), each added here in
+  // its own pull request (RFC #454 § 3.2, § 7.2).
+  routes: [],
+  pages: [],
+  // Migration 20261208150000 (#468, NTF 1).
+  tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries"],
+};
+
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   ORGANIZATION_DIRECTORY_PLUGIN,
   COMMUNITY_MANAGEMENT_PLUGIN,
@@ -671,6 +705,7 @@ export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   TENANT_APP_PLUGIN,
   OPERATIONS_PLUGIN,
   ASSISTANT_PLUGIN,
+  NOTIFYING_PLUGIN,
 ] as const;
 
 /** Whether `plugin` is on for an organization with no `mgm_plugins` row for it. */

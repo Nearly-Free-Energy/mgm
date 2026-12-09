@@ -394,6 +394,12 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // It contributes no views or watchers: it is the switch every agent
   // client's step asks (assistantGate in ./agent.ts), not a source of data.
   assistant: "refused",
+  // It contributes no views or watchers yet (NTF 3, #470, adds the
+  // subscriptions view and the notifying.delivery watcher, neither marked
+  // for an assistant; RFC #454 § 7.2). Its records are people's own
+  // subscriptions and the outbox of mail sent to them, so refused until a
+  // pull request decides otherwise against ADR-007 decisions 6 and 7.
+  notifying: "refused",
 };
 
 /**

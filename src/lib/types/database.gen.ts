@@ -1011,6 +1011,157 @@ export type Database = {
           },
         ]
       }
+      notifying_deliveries: {
+        Row: {
+          attempt_count: number
+          channel: string
+          created_at: string
+          id: string
+          last_error_code: string | null
+          lease_expires_at: string | null
+          next_retry_at: string
+          notice_id: string
+          org_id: string
+          settled_at: string | null
+          status: string
+          subscription_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_count?: number
+          channel: string
+          created_at?: string
+          id?: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          next_retry_at?: string
+          notice_id: string
+          org_id: string
+          settled_at?: string | null
+          status?: string
+          subscription_id?: string | null
+        }
+        Update: {
+          attempt_count?: number
+          channel?: string
+          created_at?: string
+          id?: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          next_retry_at?: string
+          notice_id?: string
+          org_id?: string
+          settled_at?: string | null
+          status?: string
+          subscription_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifying_deliveries_notice_fk"
+            columns: ["notice_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "notifying_notices"
+            referencedColumns: ["id", "org_id"]
+          },
+          {
+            foreignKeyName: "notifying_deliveries_subscription_fk"
+            columns: ["subscription_id", "org_id", "channel"]
+            isOneToOne: false
+            referencedRelation: "notifying_subscriptions"
+            referencedColumns: ["id", "org_id", "channel"]
+          },
+        ]
+      }
+      notifying_notices: {
+        Row: {
+          created_at: string
+          dedupe_key: string
+          event: string
+          facts: NonNullable<Json>
+          id: string
+          labels: NonNullable<Json>
+          org_id: string
+          severity: string
+          source_id: string
+          topic: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          dedupe_key: string
+          event: string
+          facts: NonNullable<Json>
+          id?: string
+          labels: NonNullable<Json>
+          org_id: string
+          severity: string
+          source_id: string
+          topic: string
+        }
+        Update: {
+          created_at?: string
+          dedupe_key?: string
+          event?: string
+          facts?: NonNullable<Json>
+          id?: string
+          labels?: NonNullable<Json>
+          org_id?: string
+          severity?: string
+          source_id?: string
+          topic?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifying_notices_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notifying_subscriptions: {
+        Row: {
+          channel: string
+          created_at: string
+          id: string
+          minimum_severity: string
+          org_id: string
+          topic: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          channel: string
+          created_at?: string
+          id?: string
+          minimum_severity: string
+          org_id: string
+          topic: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          channel?: string
+          created_at?: string
+          id?: string
+          minimum_severity?: string
+          org_id?: string
+          topic?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifying_subscriptions_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       operation_agent_runs: {
         Row: {
           cost_micro: number
@@ -2464,6 +2615,74 @@ export type Database = {
       fn_next_invoice_number: {
         Args: { p_community_id: string; p_year: number }
         Returns: number
+      }
+      fn_notifying_enqueue: {
+        Args: {
+          _dedupe_key: string
+          _event: string
+          _facts: Json
+          _labels: Json
+          _org: string
+          _severity: string
+          _source_id: string
+          _topic: string
+          _worker: string
+        }
+        Returns: Record<string, unknown>
+      }
+      fn_notifying_health: {
+        Args: { _org_id: string }
+        Returns: {
+          failed_last_7_days: number
+          last_sent_at: string
+          oldest_pending_at: string
+          pending: number
+          subscribers: number
+          topic: string
+        }[]
+      }
+      fn_notifying_recipient_is_staff: {
+        Args: { _org_id: string; _user_id: string }
+        Returns: boolean
+      }
+      fn_notifying_source_counts: {
+        Args: { _org_id: string; _source_id: string; _topic: string }
+        Returns: {
+          dropped: number
+          event: string
+          failed: number
+          notices: number
+          pending: number
+          sent: number
+        }[]
+      }
+      fn_notifying_subscribe: {
+        Args: {
+          _channel: string
+          _minimum_severity: string
+          _org_id: string
+          _topic: string
+        }
+        Returns: {
+          channel: string
+          created_at: string
+          id: string
+          minimum_severity: string
+          org_id: string
+          topic: string
+          updated_at: string
+          user_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "notifying_subscriptions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_notifying_unsubscribe: {
+        Args: { _channel: string; _org_id: string; _topic: string }
+        Returns: boolean
       }
       fn_operation_agent_run_finish: {
         Args: {

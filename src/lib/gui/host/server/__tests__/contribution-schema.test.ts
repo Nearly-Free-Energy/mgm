@@ -1187,15 +1187,16 @@ describe("assistant reading", () => {
     // marked one by one, each on the list. Billing, payments and Pesapal carry
     // bills, payments and tenants and stay refused; the tenant app is "per
     // view" for tenant views only (#259 D2); the assistant plugin contributes
-    // nothing to read. If a plugin moves between
-    // these, this changes with the decision that moves it.
+    // nothing to read; Notifying holds people's own subscriptions and the
+    // mail sent to them, and contributes nothing yet (#468). If a plugin moves
+    // between these, this changes with the decision that moves it.
     expect(ASSISTANT_READING.operations).toBe("per view");
     expect(
       Object.entries(ASSISTANT_READING)
         .filter(([, reading]) => reading === "refused")
         .map(([plugin]) => plugin)
         .sort(),
-    ).toEqual(["assistant", "billing", "payments", "pesapal"]);
+    ).toEqual(["assistant", "billing", "notifying", "payments", "pesapal"]);
   });
 });
 

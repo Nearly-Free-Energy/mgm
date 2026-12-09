@@ -1,7 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import {
+  ASSISTANT_PLUGIN_NAME,
+  NOTIFYING_PLUGIN_NAME,
+  OPERATIONS_PLUGIN_NAME,
+  TENANT_APP_PLUGIN_NAME,
+} from "@/lib/plugins/bundled";
 
 type PluginView = {
   name: string;
@@ -49,6 +54,14 @@ function offNote(name: string): string {
     // src/lib/gui/host/server/agent.ts). The switch holds at MGM's routes,
     // not at the database (ADR-007 decision 5), so this says "through MGM".
     return "While it is off, no assistant can read this organization through MGM.";
+  }
+  if (name === NOTIFYING_PLUGIN_NAME) {
+    // fn_notifying_enqueue answers 'skipped' while it is off, so no notice
+    // is stored (20261208150000), and NTF 2's notifying-deliver job takes no
+    // delivery of an organization with it off and drops what was queued
+    // before it was turned on again (RFC #454 § 4.9). If either stops
+    // holding, revisit this note.
+    return "While it is off, no notice is stored or sent for this organization, and notices waiting to be sent are not sent later. Subscriptions are kept.";
   }
   return "Disabled plugins keep existing records; community, microgrid, and tenant writes fail closed until the plugin is re-enabled.";
 }

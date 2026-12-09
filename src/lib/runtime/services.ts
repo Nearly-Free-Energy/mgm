@@ -18,6 +18,8 @@ import { MeteringError } from "@/lib/metering/errors";
 import type { MeteringProviderName } from "@/lib/metering/registry";
 import type { ProviderFactory } from "@/lib/payments/repository";
 import type { MailSenderSettings, MailTransport, MailTransportFactory } from "@/lib/email/types";
+import type { NoticeTopicRegistry } from "@/lib/notifying/topics";
+import type { NoticeChannelRegistry } from "@/lib/notifying/channels";
 import type { UserRoleRecord } from "@/lib/types/domain";
 import type { Caller } from "./caller";
 import type { MgmGate } from "./gate";
@@ -279,6 +281,9 @@ declare module "cordis" {
     meteringProviders: MeteringProviderFactories;
     paymentProviderRegistry: PaymentProviderRegistry;
     mailTransports: MailTransportRegistry;
+    /** Root services (RFC #454 § 4.6, § 4.7): no request data, so not in REQUEST_SERVICES. */
+    noticeTopics: NoticeTopicRegistry;
+    noticeChannels: NoticeChannelRegistry;
     /** A root service: no request data, so it is not in REQUEST_SERVICES. */
     modelProviders: ModelProviderRegistry;
     mgmRequest: MgmRequest;

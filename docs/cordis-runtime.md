@@ -23,6 +23,9 @@ loads the platform plugins into it:
 | `pesapal` | registers the `pesapal` factory | `paymentProviderRegistry` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
+| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins, and empty until one registers (MON 5 adds `monitoring.incident`). It refuses a topic whose audience is not `staff` or whose id is not namespaced by its producer's alias, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
+| `notice-channels` | `noticeChannels` — registry of notice channels (`src/lib/notifying/channels.ts`, RFC #454 § 4.7); a root service. The same test compares its ids with the channel CHECKs | — |
+| `notifying-platform` | registers the `email` channel, which sends through core `sendNotice` with the root's `mailTransports` (`src/lib/notifying/email-channel.ts`); Notifying's surface contribution joins it with NTF 3 | `noticeChannels`, `mailTransports` |
 | `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
 | `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable and `MGM_ANTHROPIC_MODEL` (default `claude-sonnet-5-5`) is a usable model name (`src/lib/assistant-models/anthropic-plugin.ts`); the provider carries its model and the run identity a run record names it by, the credential is held in an opaque `ModelCredential` that only the Messages API adapter reads, and registration makes no network call. The assisted step's harness is built from this registry (`src/lib/operations/assisted-model.ts`): the provider's while one is registered, the scripted double while none is | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
@@ -194,6 +197,22 @@ out of `COMPOSERS` in `route-surface.test.ts` on purpose, since that map lists
 the composers whose call gates a write route, and a write route never composes
 it. The investigation views' loaders use it and nothing else
 (`surface/__tests__/loaders.test.ts` mocks the module with that one export).
+
+`composeNotifying` (`src/lib/notifying/compose.ts`, #468, RFC #454 § 3.2) is
+built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
+(`409 notifying_disabled`, `503 notifying_gate_unavailable`), then one scope
+in which `NotifyingPlugin` loads after `requireOrganizationAudience` and
+provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`). It is
+in `COMPOSERS`. The capability reads the caller's own subscriptions under
+their own-rows policy and calls `fn_notifying_subscribe`,
+`fn_notifying_unsubscribe`, `fn_notifying_health` and
+`fn_notifying_source_counts` with the caller's own client, re-reading the
+plugin's state before each write; none of those functions is granted to the
+service role. The two reads ask no plugin in the database, so a reader that
+must work while Notifying is off (Monitoring's incident page, MON 6) calls
+`fn_notifying_source_counts` with the person's own client rather than
+composing. Notifying's capability loads into no worker scope yet; NTF 2 opts
+it in, by name, to the `notifying-deliver` job's.
 
 The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
 registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
@@ -1309,12 +1328,14 @@ composer's check, not the gate's.
 
 A missing `mgm_plugins` row means enabled, so existing organizations need no
 backfill, except for a plugin the catalog marks `defaultEnabled: false`, as
-it marks the tenant app, the operations plugin and the assistant: that
-plugin is off for an organization until an operator turns it on there, so no
-organization's tenants get an app nobody switched on (RFC mgm#197 § 3), no
-organization's investigations share the installation-wide evidence budget
-without opting in (#133), and no organization's data goes to an assistant's
-model provider without its choice (ADR-007 decision 5). `mgm_plugin_enabled_for_org` names those
+it marks the tenant app, the operations plugin, the assistant and Notifying:
+that plugin is off for an organization until an operator turns it on there,
+so no organization's tenants get an app nobody switched on (RFC mgm#197 §
+3), no organization's investigations share the installation-wide evidence
+budget without opting in (#133), no organization's data goes to an
+assistant's model provider without its choice (ADR-007 decision 5), and no
+organization's mail is sent on a schedule nobody switched on (RFC #454 §
+3.3). `mgm_plugin_enabled_for_org` names those
 plugins in SQL, while Settings → Plugins reads `defaultEnabled`
 (`resolvePluginStatuses`, and `validatePluginToggle` for a plugin's
 dependents). `src/lib/plugins/__tests__/default-off-plugins.test.ts` reads
