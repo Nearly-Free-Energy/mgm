@@ -10,9 +10,10 @@
 --         which the route calls last: it ends that run through
 --         fn_worker_run_settle, so an application job's run is recorded, and
 --         its failure count kept, exactly as a database job's (§ 4.8);
---       - fn_worker_lease_live(_worker_id, _job), the check a job's own
---         worker functions call first, as their owner, to refuse a call that
---         does not name the worker of a live lease (RFC #454 § 5.4).
+--       - fn_worker_lease_live(_worker_id, _job, _run_id), the check a job's
+--         own worker functions call first, as their owner, to refuse a call
+--         that does not name the worker of a live lease and that lease's own
+--         run (RFC #454 § 5.4).
 --     No job, worker row, route or cron entry: each job brings its own (RFC
 --     #454 NTF 2 and MON 5). WORKER_JOBS is still empty, so until a job's
 --     migration names one, fn_worker_lease refuses every name.
@@ -83,9 +84,15 @@
 --     DETAIL worker_run_not_open, and a bad outcome with 22023 and DETAIL
 --     worker_run_arguments, both from fn_worker_run_settle.
 --
---  5. fn_worker_lease_live(_worker_id, _job) returns the live run's id, or
+--  5. fn_worker_lease_live(_worker_id, _job, _run_id) returns _run_id while
+--     that run is the worker's open run and its lease has not expired, or
 --     raises 55000 with DETAIL worker_lease_not_live when the worker is not
---     the job's or holds no open run whose lease has not expired. It takes
+--     the job's, the run is not the worker's, or the run is settled or its
+--     lease has expired. It names the run, not only the worker, so a route
+--     still working after its lease ran out is refused even once the next
+--     lease has opened a new run of the same worker: its writes are never
+--     recorded against a run it does not hold. The route passes the run id
+--     it leased (request.worker.runId, src/lib/runtime/worker.ts). It takes
 --     the worker row FOR SHARE, so a settle or a new lease of that worker
 --     (FOR UPDATE) waits until the calling job function's transaction ends:
 --     a write that passed the check is recorded inside its run. A job
@@ -98,7 +105,7 @@
 --     ships, and no worker row exists until a job's migration, so no cutover.
 --
 --  7. Rollback:
---       DROP FUNCTION IF EXISTS public.fn_worker_lease_live(UUID, TEXT);
+--       DROP FUNCTION IF EXISTS public.fn_worker_lease_live(UUID, TEXT, UUID);
 --       DROP FUNCTION IF EXISTS public.fn_worker_lease_settle(UUID, TEXT, JSONB, TEXT);
 --       DROP FUNCTION IF EXISTS public.fn_worker_lease(TEXT, INTEGER, UUID);
 --     and remove src/lib/runtime/worker-lease.ts's callers first.
@@ -230,7 +237,8 @@ GRANT EXECUTE ON FUNCTION public.fn_worker_lease_settle(UUID, TEXT, JSONB, TEXT)
 -- it as their owner.
 CREATE OR REPLACE FUNCTION public.fn_worker_lease_live(
   _worker_id UUID,
-  _job TEXT
+  _job TEXT,
+  _run_id UUID
 )
 RETURNS UUID
 LANGUAGE plpgsql
@@ -244,10 +252,11 @@ BEGIN
   IF FOUND THEN
     SELECT r.id INTO v_run
       FROM public.mgm_worker_runs r
-     WHERE r.worker_id = _worker_id AND r.outcome IS NULL AND r.lease_expires_at > now();
+     WHERE r.id = _run_id AND r.worker_id = _worker_id
+       AND r.outcome IS NULL AND r.lease_expires_at > now();
   END IF;
   IF v_run IS NULL THEN
-    RAISE EXCEPTION 'worker_lease_not_live: worker % holds no live lease of job %', _worker_id, _job
+    RAISE EXCEPTION 'worker_lease_not_live: run % is not a live lease of worker % for job %', _run_id, _worker_id, _job
       USING ERRCODE = '55000', DETAIL = 'worker_lease_not_live';
   END IF;
   RETURN v_run;
@@ -255,4 +264,4 @@ END;
 $$;
 
 -- No GRANT, on purpose (header item 2): executable by its owner alone.
-REVOKE EXECUTE ON FUNCTION public.fn_worker_lease_live(UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.fn_worker_lease_live(UUID, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role;

@@ -9,8 +9,9 @@
  *     run and no lease, a lapsed pause leased, and the arguments it refuses;
  *   - fn_worker_lease_settle: ends the run it names once, through
  *     fn_worker_run_settle (the failure count, a lapsed pause's event);
- *   - fn_worker_lease_live: the live run of the named worker and job, or a
- *     refusal;
+ *   - fn_worker_lease_live: the named run while it is the named worker's
+ *     live lease of the job, or a refusal, a run whose lease expired after
+ *     the next lease opened a new run included;
  *   - definitions and privileges: all three SECURITY DEFINER, owned by
  *     postgres, search_path pinned; the lease and its settle executable by
  *     service_role alone, the live check by no role; the worker row locked
@@ -372,19 +373,22 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
 
   // ── fn_worker_lease_live ───────────────────────────────────────────────
 
-  it("answers the live run of the named worker and job, and refuses anything else", () => {
+  it("answers the named run while it is the named worker's live lease, and refuses anything else", () => {
+    const live = (worker: string, job: string, run: string) => `public.fn_worker_lease_live(${worker}, '${job}', ${run})`;
     const r = ownerReport<Record<string, StepResult | boolean>>(
       [
         newDuty(dutyJob("live")),
-        step("before_lease", `PERFORM public.fn_worker_lease_live(v_w, '${dutyJob("live")}')`),
+        step("before_lease", `PERFORM ${live("v_w", dutyJob("live"), "gen_random_uuid()")}`),
         `SELECT l.run_id INTO v_run FROM public.fn_worker_lease('${dutyJob("live")}', 30) l;`,
-        `v_res := v_res || jsonb_build_object('live', public.fn_worker_lease_live(v_w, '${dutyJob("live")}') = v_run);`,
-        step("other_job", `PERFORM public.fn_worker_lease_live(v_w, '${dutyJob("other")}')`),
-        step("other_worker", `PERFORM public.fn_worker_lease_live(gen_random_uuid(), '${dutyJob("live")}')`),
+        `v_res := v_res || jsonb_build_object('live', ${live("v_w", dutyJob("live"), "v_run")} = v_run);`,
+        step("other_job", `PERFORM ${live("v_w", dutyJob("other"), "v_run")}`),
+        step("other_worker", `PERFORM ${live("gen_random_uuid()", dutyJob("live"), "v_run")}`),
+        step("other_run", `PERFORM ${live("v_w", dutyJob("live"), "gen_random_uuid()")}`),
+        step("no_run", `PERFORM ${live("v_w", dutyJob("live"), "NULL")}`),
         "PERFORM public.fn_worker_lease_settle(v_run, 'succeeded');",
-        step("after_settle", `PERFORM public.fn_worker_lease_live(v_w, '${dutyJob("live")}')`),
-        "INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at) VALUES (v_w, now() - interval '10 minutes', now() - interval '1 minute');",
-        step("expired", `PERFORM public.fn_worker_lease_live(v_w, '${dutyJob("live")}')`),
+        step("after_settle", `PERFORM ${live("v_w", dutyJob("live"), "v_run")}`),
+        "INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at) VALUES (v_w, now() - interval '10 minutes', now() - interval '1 minute') RETURNING id INTO v_run;",
+        step("expired", `PERFORM ${live("v_w", dutyJob("live"), "v_run")}`),
       ].join("\n"),
       "v_w uuid; v_run uuid;",
     );
@@ -393,8 +397,32 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
     expect(r.live).toBe(true);
     expect(r.other_job).toMatchObject(notLive);
     expect(r.other_worker).toMatchObject(notLive);
+    expect(r.other_run).toMatchObject(notLive);
+    expect(r.no_run).toMatchObject(notLive);
     expect(r.after_settle).toMatchObject(notLive);
     expect(r.expired).toMatchObject(notLive);
+  });
+
+  it("refuses a run whose lease expired after the next lease opened a new run of the worker, and answers the new run", () => {
+    const live = (run: string) => `public.fn_worker_lease_live(v_w, '${dutyJob("late-live")}', ${run})`;
+    const r = ownerReport<Record<string, StepResult | boolean>>(
+      [
+        newDuty(dutyJob("late-live")),
+        // R1, leased by a route that then runs past its lease.
+        "v_r1 := gen_random_uuid();",
+        "INSERT INTO public.mgm_worker_runs (id, worker_id, started_at, lease_expires_at) VALUES (v_r1, v_w, now() - interval '10 minutes', now() - interval '1 minute');",
+        // The next tick settles R1 as expired and leases R2.
+        `SELECT l.run_id INTO v_r2 FROM public.fn_worker_lease('${dutyJob("late-live")}', 30) l;`,
+        step("r1", `PERFORM ${live("v_r1")}`),
+        `v_res := v_res || jsonb_build_object('r2', ${live("v_r2")} = v_r2, 'distinct', v_r1 <> v_r2);`,
+        step("r1_settle", "PERFORM public.fn_worker_lease_settle(v_r1, 'succeeded')"),
+      ].join("\n"),
+      "v_w uuid; v_r1 uuid; v_r2 uuid;",
+    );
+    expect(r.r1).toMatchObject({ ok: false, sqlstate: "55000", detail: "worker_lease_not_live" });
+    expect(r.r2).toBe(true);
+    expect(r.distinct).toBe(true);
+    expect(r.r1_settle).toMatchObject({ ok: false, sqlstate: "55000", detail: "worker_run_not_open" });
   });
 
   // ── Definitions and privileges ─────────────────────────────────────────
@@ -428,7 +456,7 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
     const pinned = { definer: true, owner: "postgres", config: '{"search_path=public, pg_temp"}', authenticated: false, anon: false, mgm_agent: false, public_role: false };
     expect(rows).toEqual([
       { fn: "fn_worker_lease", args: "_job text, _time_bound_seconds integer, _org_id uuid", service_role: true, ...pinned },
-      { fn: "fn_worker_lease_live", args: "_worker_id uuid, _job text", service_role: false, ...pinned },
+      { fn: "fn_worker_lease_live", args: "_worker_id uuid, _job text, _run_id uuid", service_role: false, ...pinned },
       { fn: "fn_worker_lease_settle", args: "_run_id uuid, _outcome text, _counts jsonb, _error_code text", service_role: true, ...pinned },
     ]);
   });
@@ -458,7 +486,7 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
       expectApiRoleRefused(l.error, `${who} fn_worker_lease`);
       const s = await client.rpc("fn_worker_lease_settle", { _run_id: crypto.randomUUID(), _outcome: "succeeded" });
       expectApiRoleRefused(s.error, `${who} fn_worker_lease_settle`);
-      const live = await client.rpc("fn_worker_lease_live", { _worker_id: crypto.randomUUID(), _job: "no-such-job" });
+      const live = await client.rpc("fn_worker_lease_live", { _worker_id: crypto.randomUUID(), _job: "no-such-job", _run_id: crypto.randomUUID() });
       expectApiRoleRefused(live.error, `${who} fn_worker_lease_live`);
     }
 
@@ -468,7 +496,7 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
     expect(l.error?.details, l.error?.message).toBe("worker_job_not_leasable");
     const s = await svc.rpc("fn_worker_lease_settle", { _run_id: crypto.randomUUID(), _outcome: "succeeded" });
     expect(s.error?.details, s.error?.message).toBe("worker_run_not_open");
-    const live = await svc.rpc("fn_worker_lease_live", { _worker_id: crypto.randomUUID(), _job: "no-such-job" });
+    const live = await svc.rpc("fn_worker_lease_live", { _worker_id: crypto.randomUUID(), _job: "no-such-job", _run_id: crypto.randomUUID() });
     expectApiRoleRefused(live.error, "service_role fn_worker_lease_live");
   });
 

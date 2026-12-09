@@ -3055,7 +3055,7 @@ export type Database = {
         }[]
       }
       fn_worker_lease_live: {
-        Args: { _job: string; _worker_id: string }
+        Args: { _job: string; _run_id: string; _worker_id: string }
         Returns: string
       }
       fn_worker_lease_settle: {
