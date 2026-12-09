@@ -27,7 +27,7 @@ While it is off, no notice is stored or sent for the organization, and notices t
 
 ## What it keeps
 
-Three tables: subscriptions, notices (one per event a plugin hands over, holding numbers and codes and a few display names, never free text) and deliveries (one per notice and subscriber, with its status and attempts). A person reads only their own subscriptions; no signed-in user or API role reads the notices or deliveries, or writes any of the three tables directly. Every write goes through database functions that check the caller, their access to the organization and the plugin's state. Deleting an organization deletes all three; deleting a person deletes their subscriptions.
+Three tables: subscriptions, notices (one per event a plugin hands over, holding numbers and codes and a few display names, never free text) and deliveries (one per notice and subscriber, with its status and attempts). A person reads only their own subscriptions; no signed-in user or API role reads the notices or deliveries, or writes any of the three tables directly. Every write goes through database functions: a person's own changes check their access and the plugin's state, and a producer's hand-over checks its worker's lease and its plugin. Deleting an organization deletes all three; deleting a person deletes their subscriptions.
 
 ## Learn more
 
