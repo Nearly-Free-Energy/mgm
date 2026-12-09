@@ -705,8 +705,11 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   alias: "monitoring",
   version: MONITORING_PLUGIN_VERSION,
   displayName: "Monitoring",
+  // The second sentence holds only until the scheduled check ships: MON 5
+  // (#472), which adds /api/workers/monitoring-evaluate, removes it, and
+  // docs/plugins/monitoring.md's "Until the scheduled check ships" with it.
   description:
-    "Checks this organization's sites on a schedule, with no one signed in, and records an incident when a site loses the grid or a gateway or the metering backend stops reporting, and when it recovers. Its rules are set per microgrid. With Notifying on, staff who subscribe are also told by email. Off until an organization manager turns it on; stored incidents stay readable while it is off.",
+    "Checks this organization's sites on a schedule, with no one signed in, and records an incident when a site loses the grid or a gateway or the metering backend stops reporting, and when it recovers. The scheduled check arrives in a later release; until then it stores rules only and checks nothing. Its rules are set per microgrid. With Notifying on, staff who subscribe are also told by email. Off until an organization manager turns it on; stored incidents stay readable while it is off.",
   // Community management and metering (RFC #454 § 3.1): it checks a
   // community's microgrids, and reads their present values through
   // Metering's provider registry. Not Notifying: an organization may turn

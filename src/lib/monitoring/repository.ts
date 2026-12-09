@@ -44,7 +44,10 @@ export interface MonitoringCapabilityContract {
   ): Promise<MonitoringResult<MonitoringIncident[]>>;
   /** One incident of this request's organization. */
   getIncident(incidentId: string): Promise<MonitoringResult<MonitoringIncident>>;
-  /** A microgrid's stored rules, by detector; a detector with none runs on its defaults, if it has any. */
+  /**
+   * A microgrid's stored rules, by detector. Stored rows only: MON 5's job
+   * (#472) runs a detector with none on its defaults, if it has any.
+   */
   listRules(microgridId: string): Promise<MonitoringResult<MonitoringRule[]>>;
   /** Sets one detector's rule for a microgrid: `{ detector, enabled, params }`. */
   setRule(microgridId: string, input: unknown): Promise<MonitoringResult<MonitoringRule>>;
