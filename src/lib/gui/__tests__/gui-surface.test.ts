@@ -145,6 +145,10 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // (evidence § 10). No other member is listed: a loader, prepare or available() step that creates, captures, writes a
   // result or cancels is refused here, whatever composer it holds.
   OperationsCapabilityContract: ["getInvestigation", "listInvestigations", "getAssistantRunHistory"],
+  // Notifying contributes nothing yet; NTF 3's subscriptions view and notifying.delivery watcher (#470) read the
+  // caller's own subscriptions and the organization's delivery health, and nothing it holds that writes (subscribe,
+  // unsubscribe) is listed.
+  NotifyingCapabilityContract: ["listOwnSubscriptions", "health", "sourceCounts"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

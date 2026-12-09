@@ -4,9 +4,9 @@ import type { MgmPluginName } from "@/lib/plugins/bundled";
  * Copy shown when a plugin is off. It is repeated, with the 409/503 policy
  * and the 503 wording in `MgmGate.check` (./gate.ts), by code that refuses without calling
  * the gate: the composers (`composeBilling`, `composeMetering`,
- * `composeCommunityManagement`, `composeOperations`), the capabilities'
- * re-checks before a write (`requirePlugin` in billing/, metering/ and
- * operations/capability.ts, `requireCommunityPlugin` in
+ * `composeCommunityManagement`, `composeOperations`, `composeNotifying`),
+ * the capabilities' re-checks before a write (`requirePlugin` in billing/,
+ * metering/, operations/ and notifying/capability.ts, `requireCommunityPlugin` in
  * community-management/operations/shared.ts) and
  * the Payments checkout (`requirePlugins` in payments/capability.ts). If the
  * copy or the policy changes, change each of them too; the refusals are
@@ -36,4 +36,8 @@ export const DISABLED_MESSAGES: Readonly<Partial<Record<MgmPluginName, string>>>
   // OPERATIONS_DISABLED_MESSAGE in src/lib/operations/errors.ts repeats it.
   operations:
     "Investigations are turned off for this organization. An organization manager turns them on in Settings → Plugins; stored investigations are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // NOTIFYING_DISABLED_MESSAGE in src/lib/notifying/errors.ts repeats it.
+  notifying:
+    "Notifying is turned off for this organization. An organization manager turns it on in Settings → Plugins; subscriptions are preserved.",
 };

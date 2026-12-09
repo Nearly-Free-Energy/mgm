@@ -12,6 +12,8 @@ import {
   OPERATIONS_PLUGIN_NAME,
   ASSISTANT_PLUGIN,
   ASSISTANT_PLUGIN_NAME,
+  NOTIFYING_PLUGIN,
+  NOTIFYING_PLUGIN_NAME,
   ORGANIZATION_DIRECTORY_PLUGIN_NAME,
   PAYMENTS_PLUGIN_NAME,
   PESAPAL_PLUGIN_NAME,
@@ -50,6 +52,7 @@ describe("MGM bundled plugins", () => {
       [TENANT_APP_PLUGIN_NAME]: [],
       [OPERATIONS_PLUGIN_NAME]: ["Diagnose Device Faults"],
       [ASSISTANT_PLUGIN_NAME]: [],
+      [NOTIFYING_PLUGIN_NAME]: ["Notify Customers & Operators"],
     });
   });
 
@@ -67,7 +70,7 @@ describe("MGM bundled plugins", () => {
     }
   });
 
-  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's and the assistant's", () => {
+  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's, the assistant's and Notifying's", () => {
     const statuses = resolvePluginStatuses();
     expect(
       statuses.map((status) => [status.plugin.name, status.enabled, status.ready])
@@ -81,11 +84,51 @@ describe("MGM bundled plugins", () => {
       [TENANT_APP_PLUGIN_NAME, false, true],
       [OPERATIONS_PLUGIN_NAME, false, true],
       [ASSISTANT_PLUGIN_NAME, false, true],
+      [NOTIFYING_PLUGIN_NAME, false, true],
     ]);
   });
 
-  it("lists the tenant app, the operations plugin and the assistant as the plugins off by default", () => {
-    expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([TENANT_APP_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, ASSISTANT_PLUGIN_NAME]);
+  it("lists the tenant app, the operations plugin, the assistant and Notifying as the plugins off by default", () => {
+    expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([
+      TENANT_APP_PLUGIN_NAME,
+      OPERATIONS_PLUGIN_NAME,
+      ASSISTANT_PLUGIN_NAME,
+      NOTIFYING_PLUGIN_NAME,
+    ]);
+  });
+
+  it("registers Notifying as a non-core plugin on the organization directory, with its tables and no route or page yet", () => {
+    expect(NOTIFYING_PLUGIN).toMatchObject({
+      alias: "notifying",
+      core: false,
+      defaultEnabled: false,
+      displayName: "Notifying",
+      dependencies: [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
+      provides: ["Notify Customers & Operators"],
+      // NTF 2 (#469) adds the worker route, NTF 3 (#470) the page and its action routes.
+      routes: [],
+      pages: [],
+      tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries"],
+    });
+    // No plugin depends on it, so it turns off with every other non-core
+    // plugin on (RFC #454 § 3.3: Monitoring does not depend on Notifying).
+    expect(
+      validatePluginToggle({
+        pluginName: NOTIFYING_PLUGIN_NAME,
+        enabled: false,
+        states: Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }])),
+      })
+    ).toEqual({ ok: true });
+    // And it turns on with every other non-core plugin off.
+    expect(
+      validatePluginToggle({
+        pluginName: NOTIFYING_PLUGIN_NAME,
+        enabled: true,
+        states: Object.fromEntries(
+          MGM_BUNDLED_PLUGINS.filter((plugin) => !plugin.core).map((plugin) => [plugin.name, { enabled: false }])
+        ),
+      })
+    ).toEqual({ ok: true });
   });
 
   it("registers the assistant as a non-core plugin that depends on nothing and owns nothing", () => {
@@ -546,6 +589,7 @@ describe("plugin aliases", () => {
       [TENANT_APP_PLUGIN_NAME, "tenant"],
       [OPERATIONS_PLUGIN_NAME, "operations"],
       [ASSISTANT_PLUGIN_NAME, "assistant"],
+      [NOTIFYING_PLUGIN_NAME, "notifying"],
     ]);
   });
 

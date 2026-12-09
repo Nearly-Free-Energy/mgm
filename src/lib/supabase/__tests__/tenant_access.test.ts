@@ -95,6 +95,7 @@ import { countEntityDescendants } from "@/lib/entity-descendants";
 import {
   MGM_BUNDLED_PLUGINS,
   ASSISTANT_PLUGIN_NAME,
+  NOTIFYING_PLUGIN_NAME,
   BILLING_PLUGIN_NAME,
   BILLING_PLUGIN_VERSION,
   OPERATIONS_PLUGIN_NAME,
@@ -610,10 +611,23 @@ desc("a tenant reads nothing staff-only", () => {
   // the first job's migration lands (E5, #461, or #454's MON 5 / NTF 2): that
   // pull request gives these three a fixture row here instead.
   const NO_WORKER_JOB_YET = "no worker job exists yet, so no row can be written (see above)";
+  //
+  // Notifying's tables (20261208150000) accept no row until a topic exists:
+  // the topic CHECKs on notifying_subscriptions and notifying_notices list
+  // none while noticeTopics is empty, and a delivery needs a notice. A
+  // tenant reading none of them is shown by notifying_records.test.ts
+  // inside a transaction that adds a test topic ("a tenant-only person, a
+  // person with no role and another organization's manager read no
+  // subscription"). Wrong once a producer's migration adds a topic (MON 5,
+  // #472): that pull request gives these three a fixture row here instead.
+  const NO_NOTICE_TOPIC_YET = "no notice topic exists yet, so no row can be written (see above)";
   const EMPTY_OK: Record<string, string> = {
     mgm_worker_events: NO_WORKER_JOB_YET,
     mgm_worker_runs: NO_WORKER_JOB_YET,
     mgm_workers: NO_WORKER_JOB_YET,
+    notifying_deliveries: NO_NOTICE_TOPIC_YET,
+    notifying_notices: NO_NOTICE_TOPIC_YET,
+    notifying_subscriptions: NO_NOTICE_TOPIC_YET,
   };
 
   it("every other table and view in public returns no rows", async () => {
@@ -1152,7 +1166,7 @@ desc("the tenant-app plugin's state", () => {
 
   // default-off-plugins.test.ts compares the migration text with the
   // catalog; this asks the database itself.
-  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations and assistant off, the rest on", async () => {
+  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant and notifying off, the rest on", async () => {
     const svc = await serviceClient();
     const rows = await svc.from("mgm_plugins").select("plugin_name").eq("org_id", F.otherOrg);
     expect(rows.data).toEqual([]);
@@ -1164,7 +1178,8 @@ desc("the tenant-app plugin's state", () => {
     expect(answers[TENANT_APP_PLUGIN_NAME]).toBe(false);
     expect(answers[OPERATIONS_PLUGIN_NAME]).toBe(false);
     expect(answers[ASSISTANT_PLUGIN_NAME]).toBe(false);
-    expect(Object.values(answers).filter((on) => !on)).toHaveLength(3);
+    expect(answers[NOTIFYING_PLUGIN_NAME]).toBe(false);
+    expect(Object.values(answers).filter((on) => !on)).toHaveLength(4);
   });
 
   it("is off for the tenant's organization until its manager turns it on; the tenant cannot", async () => {

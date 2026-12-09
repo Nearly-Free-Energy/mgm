@@ -151,6 +151,7 @@ const plugins: DefaultTheme.SidebarItem[] = [
       { text: "Tenant app", link: "/plugins/tenant-app" },
       { text: "Investigations", link: "/plugins/operations" },
       { text: "Assistant", link: "/plugins/assistant" },
+      { text: "Notifying", link: "/plugins/notifying" },
     ],
   },
 ];
