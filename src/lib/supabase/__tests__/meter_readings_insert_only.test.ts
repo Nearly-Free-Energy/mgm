@@ -15,7 +15,8 @@
  *   MGR — org_manager @ ORG
  *
  * Opt-out: SKIP_RLS_TESTS=1, for running without a local Supabase. The
- * `Test` gate starts its own Supabase and runs this file on every PR.
+ * `Database tests` job (the `rls` project) starts its own Supabase and runs
+ * this file on every PR.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";

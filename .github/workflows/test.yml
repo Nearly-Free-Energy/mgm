@@ -1,22 +1,26 @@
 name: Test
 
-# Test gate. Runs on every PR + push to main. The merger checks that `Test`
-# is green before merging (a maintainer social contract; see #30). The job's
-# name below is the check name that checklist refers to: rename it only
+# Test gate. Runs on every PR + push to main, as two jobs that run side by
+# side: `Test` and `Database tests`. The merger checks that both are green
+# before merging (a maintainer social contract; see #30). The jobs' names
+# below are the check names that checklist refers to: rename one only
 # together with the docs, and do NOT add a matrix-suffix. Node.js comes from
 # .nvmrc (24), the same file Build reads.
 #
-# The database-backed suites (vitest project "rls") now run here — see
-# #241. A local Supabase is started on the runner; the suites are
-# self-fixturing and need neither the generated seed nor a repository
-# secret. Measured cold on ubuntu-latest: `supabase start` ~81-85s, the
-# 13-file rls project ~14-16s.
+# `Database tests` runs the vitest project "rls" (the database-backed suites
+# that run one file at a time) against a local Supabase of its own; `Test`
+# runs every other project (`npm run test:except-rls`), and the rehearsals,
+# browser smoke, export-and-restore test and fresh-install key check that
+# need its own Supabase. The split is the two scripts in package.json, and
+# src/lib/__tests__/ci-test-split.test.ts fails while a vitest project is
+# run by neither job or by both. The suites are self-fixturing and need
+# neither the generated seed nor a repository secret.
 #
-# `supabase start` runs with MGM_ALLOW_DEV_CREDENTIAL_KEY=1, so migration
-# 00018 gives this throwaway database a generated credential encryption key;
-# without it the migrations stop (docs/runbooks/dek.md). The last step resets
-# the database without and then with that opt-in, so it runs after everything
-# else that uses the database.
+# `supabase start` runs with MGM_ALLOW_DEV_CREDENTIAL_KEY=1 in both jobs, so
+# migration 00018 gives each throwaway database a generated credential
+# encryption key; without it the migrations stop (docs/runbooks/dek.md). The
+# last step of `Test` resets its database without and then with that
+# opt-in, so it runs after everything else there that uses the database.
 
 on:
   workflow_dispatch:
@@ -41,13 +45,16 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     # Raised from 10: the Supabase start adds ~85s to the job, and a cold run may
-    # spend minutes retrying throttled image pulls. Raised again from 25 to 45:
-    # the database-backed operations suites (#133 A2) took `npm test` from about
-    # 14 to 17 minutes and a whole run to about 24, and each of those suites
-    # starts the Supabase CLI for its owner queries, so the next one passes 25.
-    # If the job nears 40 minutes, split the rls project into its own job
-    # rather than raising this again.
-    timeout-minutes: 45
+    # spend minutes retrying throttled image pulls. Raised from 25 to 45 when the
+    # operations suites (#133 A2) joined the rls project; that project then
+    # grew until main's run 48343145732 (9 December 2026) took 45 minutes, of
+    # which `npm test` took 37 and the rls project about 29 of them, after the
+    # other projects had finished in about 7.5. The rls project now runs in the
+    # `Database tests` job below. This job then took 14.5 minutes on its
+    # first run (PR #486, 9 December 2026), so 30
+    # keeps room for a cold image pull. If it nears 25, find what grew before
+    # raising this.
+    timeout-minutes: 30
     # Pull the Supabase service images from GHCR, not the CLI default
     # (public.ecr.aws), which rejects anonymous pulls from shared runner
     # IPs with "toomanyrequests: Data limit exceeded". The CLI reads
@@ -137,7 +144,9 @@ jobs:
           echo "complete=$complete" >> "$GITHUB_OUTPUT"
 
       # Save the cache only from a complete set (the cache action saves the file
-      # at job end when this job succeeds and there was no cache hit).
+      # at job end when this job succeeds and there was no cache hit). Only this
+      # job archives and saves the images; `Database tests` restores the same
+      # key and never saves it, so the two jobs never write one cache entry.
       - name: Archive Supabase images for the cache
         if: steps.image-cache.outputs.cache-hit != 'true' && steps.prepull.outputs.complete == 'true'
         run: |
@@ -213,7 +222,11 @@ jobs:
         if: failure()
         run: docker logs --tail 200 supabase_db_mgm
 
-      - name: npm test
+      # Every vitest project but "rls", which the `Database tests` job runs.
+      # The "lib" project still holds a few database-backed suites (those that
+      # import rls.helpers.ts and run in parallel), so this step needs the
+      # database and its variables too.
+      - name: npm test (every project but rls)
         run: |
           # These two are the only variables the suites read
           # (rls.helpers.ts assertEnvironmentReady, testAnonKey). The Supabase
@@ -224,7 +237,7 @@ jobs:
           eval "$(npx supabase status -o env | grep -E '^(ANON_KEY|JWT_SECRET)=')"
           export SUPABASE_JWT_SECRET="$JWT_SECRET"
           export MGM_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
-          npm test
+          npm run test:except-rls
 
       # The browser smoke (e2e/, playwright.config.ts): sign-in, home, a
       # tenants list, a tenant record's app access, the invoice page's logo
@@ -311,8 +324,9 @@ jobs:
           exit 1
 
       # These run after npm test because the export-and-restore test commits
-      # fixture rows to the database the suites use. The export script's
-      # tests encrypt with the real age and lint the script with shellcheck.
+      # fixture rows to the database the suites of this job use. The export
+      # script's tests encrypt with the real age and lint the script with
+      # shellcheck.
       # MGM_TEST_REQUIRE_TOOLS makes those tests fail, rather than skip, if
       # either program is missing; MGM_TEST_REQUIRE_DATABASE does the same
       # for the export-and-restore test's databases and programs.
@@ -357,3 +371,104 @@ jobs:
           npm test -- src/lib/supabase/__tests__/dek-bootstrap.test.ts
         env:
           RUN_DEK_BOOTSTRAP_TEST: '1'
+
+  # The vitest project "rls": the database-backed suites that share one
+  # database and so run one file at a time (fileParallelism: false in
+  # vitest.config.ts). They need only what this job prepares: a database built
+  # from the migrations with MGM_ALLOW_DEV_CREDENTIAL_KEY=1, its JWT secret
+  # and anon key, and the pinned Supabase CLI on PATH (npm run puts
+  # node_modules/.bin there), which rls.helpers.ts calls for owner queries.
+  # They do not depend on `Test`'s rehearsals, each of which rolls back, nor
+  # on its database types check, browser smoke or export-and-restore test,
+  # so the two jobs run side by side with no `needs`. dek-bootstrap.test.ts
+  # is in this project but skips here (no RUN_DEK_BOOTSTRAP_TEST); `Test`
+  # runs it last, since it resets the database.
+  database-tests:
+    name: Database tests
+    runs-on: ubuntu-latest
+    # Measured on main's run 48343145732 (9 December 2026), inside one job:
+    # the rls project took about 29 minutes summed over its 99 files (the
+    # operations suites the most: operation_result 4.6, operation_capture
+    # 3.3, operation_records 2.6, operations.db 2.5 minutes), and the steps
+    # before it about 3.5 with the image cache warm. This job took
+    # 29.7 minutes on its first run (PR #486, 9 December 2026), and a cold
+    # image pull adds a few. If it nears 40 minutes,
+    # shard the rls files across two jobs, each with a Supabase of its own
+    # (`vitest run --project rls --shard=1/2` and `--shard=2/2`, a new job name
+    # in the merge-control docs), rather than raising this.
+    timeout-minutes: 45
+    # Same image source as `Test` (docs/adr/ADR-004-ci-supabase-image-source.md).
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Log in to GHCR for authenticated image pulls
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+
+      # Restore only: `Test` alone archives and saves this cache entry.
+      - name: Restore Supabase images from cache
+        id: image-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/supabase-images.tar.gz
+          key: supabase-images-${{ hashFiles('.github/supabase-ci-images.txt') }}
+
+      - name: Load cached Supabase images
+        if: steps.image-cache.outputs.cache-hit == 'true'
+        run: gunzip -c "$RUNNER_TEMP/supabase-images.tar.gz" | docker load
+
+      # The same pre-pull as `Test`'s: keep the two in step.
+      - name: Pre-pull Supabase images one at a time
+        run: |
+          while read -r image; do
+            case "$image" in ''|'#'*) continue ;; esac
+            if docker image inspect "$image" >/dev/null 2>&1; then continue; fi
+            ok=false
+            for attempt in $(seq 1 12); do
+              if docker pull --quiet "$image"; then ok=true; break; fi
+              mirror="public.ecr.aws/supabase/${image#ghcr.io/supabase/}"
+              if docker pull --quiet "$mirror" && docker tag "$mirror" "$image"; then ok=true; break; fi
+              echo "pull of $image failed (attempt $attempt)"
+              sleep $((attempt < 5 ? attempt * 3 : 15))
+            done
+            if [ "$ok" != true ]; then
+              echo "::warning::could not pre-pull $image; supabase start will retry it"
+            fi
+          done < .github/supabase-ci-images.txt
+
+      - name: Start local Supabase (with retries)
+        run: |
+          for attempt in 1 2 3; do
+            if npx supabase start; then exit 0; fi
+            echo "supabase start failed (attempt $attempt); retrying"
+            npx supabase stop --no-backup || true
+            sleep $((attempt * 30))
+          done
+          exit 1
+        env:
+          MGM_ALLOW_DEV_CREDENTIAL_KEY: '1'
+
+      - name: npm test (rls project)
+        id: rls
+        run: |
+          # The same two variables `Test` exports for its suites; see there.
+          eval "$(npx supabase status -o env | grep -E '^(ANON_KEY|JWT_SECRET)=')"
+          export SUPABASE_JWT_SECRET="$JWT_SECRET"
+          export MGM_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
+          npm run test:rls
+
+      - name: Database diagnostics on test failure
+        if: failure() && steps.rls.outcome == 'failure'
+        run: docker logs --tail 200 supabase_db_mgm
