@@ -12,6 +12,10 @@
  *   - fn_worker_lease_live: the named run while it is the named worker's
  *     live lease of the job, or a refusal, a run whose lease expired after
  *     the next lease opened a new run included;
+ *   - the clock: the lease and the live check judge expiry by
+ *     clock_timestamp(), not by now(), the transaction's start, so a call in
+ *     a transaction that began before a lease ended is judged at the moment
+ *     it runs, and a lease opened late in a transaction is stamped from then;
  *   - definitions and privileges: all three SECURITY DEFINER, owned by
  *     postgres, search_path pinned; the lease and its settle executable by
  *     service_role alone, the live check by no role; the worker row locked
@@ -142,7 +146,8 @@ const newDuty = (job: string, pause = "NULL, NULL") =>
 const lease = (name: string, args: string) =>
   `SELECT l.* INTO v_row FROM public.fn_worker_lease(${args}) l;
    v_res := v_res || jsonb_build_object('${name}', jsonb_build_object('status', v_row.status, 'run', v_row.run_id IS NOT NULL,
-     'worker', v_row.worker_id = v_w, 'lease_seconds', EXTRACT(EPOCH FROM v_row.expires_at - now())));`;
+     'worker', v_row.worker_id = v_w,
+     'lease_seconds', EXTRACT(EPOCH FROM v_row.expires_at - (SELECT r.started_at FROM public.mgm_worker_runs r WHERE r.id = v_row.run_id))));`;
 
 /** The runs of worker `v_w`, oldest first, as v_res[name]. */
 const runsOf = (name: string) =>
@@ -179,7 +184,7 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
         newDuty(dutyJob("one")),
         lease("first", `'${dutyJob("one")}', 30`),
         "v_first := v_row.run_id;",
-        "v_res := v_res || jsonb_build_object('first_run', (SELECT jsonb_build_object('worker', r.worker_id = v_w, 'open', r.outcome IS NULL, 'started_now', r.started_at = now(), 'lease_seconds', EXTRACT(EPOCH FROM r.lease_expires_at - r.started_at)) FROM public.mgm_worker_runs r WHERE r.id = v_first));",
+        "v_res := v_res || jsonb_build_object('first_run', (SELECT jsonb_build_object('worker', r.worker_id = v_w, 'open', r.outcome IS NULL, 'started_in_call', r.started_at >= now() AND r.started_at <= clock_timestamp(), 'lease_seconds', EXTRACT(EPOCH FROM r.lease_expires_at - r.started_at)) FROM public.mgm_worker_runs r WHERE r.id = v_first));",
         lease("second", `'${dutyJob("one")}', 30`),
         lease("third", `'${dutyJob("one")}', 600`),
         runsOf("runs"),
@@ -188,7 +193,7 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
       "v_w uuid; v_row record; v_first uuid;",
     );
     expect(r.first).toEqual({ status: "leased", run: true, worker: true, lease_seconds: 90 });
-    expect(r.first_run).toEqual({ worker: true, open: true, started_now: true, lease_seconds: 90 });
+    expect(r.first_run).toEqual({ worker: true, open: true, started_in_call: true, lease_seconds: 90 });
     const busy = { status: "busy", run: false, worker: true, lease_seconds: null };
     expect(r.second).toEqual(busy);
     expect(r.third).toEqual(busy);
@@ -423,6 +428,51 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
     expect(r.r2).toBe(true);
     expect(r.distinct).toBe(true);
     expect(r.r1_settle).toMatchObject({ ok: false, sqlstate: "55000", detail: "worker_run_not_open" });
+  });
+
+  // ── The clock (header item 6) ──────────────────────────────────────────
+  // Each case waits inside one transaction until a lease has ended, so now(),
+  // the transaction's start, is still before the lease's end while the clock
+  // is past it: judged by now(), each would pass a lease that has ended.
+
+  it("refuses a write whose transaction began while the lease was live but which runs after it ended", () => {
+    const live = `public.fn_worker_lease_live(v_w, '${dutyJob("clock-live")}', v_run)`;
+    const r = ownerReport<Record<string, StepResult | boolean>>(
+      [
+        newDuty(dutyJob("clock-live")),
+        "v_run := gen_random_uuid();",
+        "INSERT INTO public.mgm_worker_runs (id, worker_id, started_at, lease_expires_at) VALUES (v_run, v_w, now(), clock_timestamp() + interval '0.5 seconds');",
+        step("before_end", `PERFORM ${live}`),
+        "PERFORM pg_sleep(1);",
+        "v_res := v_res || jsonb_build_object('now_before_end', (SELECT lease_expires_at > now() FROM public.mgm_worker_runs WHERE id = v_run));",
+        step("after_end", `PERFORM ${live}`),
+      ].join("\n"),
+      "v_w uuid; v_run uuid;",
+    );
+    expect(r.before_end).toEqual({ ok: true });
+    expect(r.now_before_end).toBe(true);
+    expect(r.after_end).toMatchObject({ ok: false, sqlstate: "55000", detail: "worker_lease_not_live" });
+  });
+
+  it("settles a lease that ended while its transaction waited, instead of answering busy, and stamps the new run from the clock", () => {
+    const r = ownerReport<Record<string, unknown>>(
+      [
+        newDuty(dutyJob("clock-lease")),
+        "INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at) VALUES (v_w, now(), clock_timestamp() + interval '0.5 seconds');",
+        "PERFORM pg_sleep(1);",
+        `SELECT l.* INTO v_row FROM public.fn_worker_lease('${dutyJob("clock-lease")}', 30) l;`,
+        "v_res := v_res || jsonb_build_object('status', v_row.status);",
+        runsOf("runs"),
+        "v_res := v_res || jsonb_build_object('new_run', (SELECT jsonb_build_object('started_after_wait', r.started_at >= now() + interval '1 second', 'lease_seconds', EXTRACT(EPOCH FROM r.lease_expires_at - r.started_at)) FROM public.mgm_worker_runs r WHERE r.id = v_row.run_id));",
+      ].join("\n"),
+      "v_w uuid; v_row record;",
+    );
+    expect(r.status).toBe("leased");
+    expect(r.runs).toEqual([
+      { outcome: "failed", error_code: "lease_expired", counts: null, open: false, leased: true },
+      { outcome: null, error_code: null, counts: null, open: true, leased: true },
+    ]);
+    expect(r.new_run).toEqual({ started_after_wait: true, lease_seconds: 90 });
   });
 
   // ── Definitions and privileges ─────────────────────────────────────────
