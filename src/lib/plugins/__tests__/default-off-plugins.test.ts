@@ -14,8 +14,9 @@
  *     it through, or the reverse.
  *
  * Each list is read from the newest migration that defines it, so the test
- * needs no database and runs in every CI job. A migration that redefines one
- * of them in another shape fails here until the parser below learns it.
+ * needs no database and runs wherever the tests run, with or without a
+ * Supabase. A migration that redefines one of them in another shape fails
+ * here until the parser below learns it.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";

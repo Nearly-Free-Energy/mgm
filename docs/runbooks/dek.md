@@ -148,7 +148,8 @@ build a shadow database from the migrations, such as `supabase db diff`:
 MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset
 ```
 
-`./setup.sh` (local mode) and the CI `Test` job set it for you. The Supabase
+`./setup.sh` (local mode) and the CI `Test` and `Database tests` jobs set it
+for you. The Supabase
 CLI then adds the `mgm_allow_dev_credential_key` entry from
 `supabase/config.toml` to Vault before running the migrations, and migration
 `00018` generates a key and raises a warning (not every CLI version prints
