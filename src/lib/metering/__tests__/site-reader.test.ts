@@ -145,4 +145,43 @@ describe("the site reader", () => {
     expect(await slow.siteReader.readSiteNow(MG, { signal: controller.signal })).toEqual({ status: "failed", reason: "time_bound" });
     expect(await slow.siteReader.readSiteNow(MG, { signal: controller.signal })).toEqual({ status: "failed", reason: "time_bound" });
   });
+
+  it("answers a configuration MGM could not read (its database or a secret's decryption) as failed, not as a site with no connection", async () => {
+    enabled.mockResolvedValue(true);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const unreadable = reader({
+      provider: {
+        readSiteNow: async () => {
+          throw new MeteringError("The OpenEMS connection for this microgrid is not set up correctly.", "METERING_CONFIGURATION", 500, {
+            openemsCode: "OPENEMS_INVALID_CONFIG",
+          });
+        },
+      },
+    });
+    expect(await unreadable.siteReader.readSiteNow(MG)).toEqual({ status: "failed", reason: "unavailable" });
+    const badUrl = reader({
+      provider: {
+        readSiteNow: async () => {
+          throw new MeteringError("not set up correctly", "METERING_CONFIGURATION", 400, { openemsCode: "OPENEMS_INVALID_BACKEND_URL" });
+        },
+      },
+    });
+    expect(await badUrl.siteReader.readSiteNow(MG)).toEqual({ status: "skipped", reason: "not_configured" });
+  });
+
+  it("answers time_bound when the signal ends during a step before the provider's read, without waiting for it", async () => {
+    const hung = () => new Promise<never>(() => {});
+    for (const stall of ["gate", "devices", "select"] as const) {
+      enabled.mockReset();
+      enabled.mockImplementation(stall === "gate" ? hung : async () => true);
+      const { siteReader, readSiteNow, repository } = reader(stall === "select" ? { select: hung } : {});
+      if (stall === "devices") repository.getManagedDevices.mockImplementation(hung);
+      const controller = new AbortController();
+      const answer = siteReader.readSiteNow(MG, { signal: controller.signal });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      expect(await answer, stall).toEqual({ status: "failed", reason: "time_bound" });
+      expect(readSiteNow, stall).not.toHaveBeenCalled();
+    }
+  });
 });

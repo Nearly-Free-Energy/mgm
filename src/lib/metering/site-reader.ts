@@ -42,6 +42,23 @@
  *     or the microgrid is not one the run took;
  *   - `failed`: MGM's own reads failed, or the caller's signal (the job's
  *     time bound) ended the read, so nothing about the site is known.
+ *
+ * "Not configured" is only a microgrid with no connection set up. The
+ * OpenEMS configuration read reports its own failed database read, a failed
+ * secret authorization or decryption as OPENEMS_INVALID_CONFIG, which the
+ * provider passes on as METERING_CONFIGURATION with that code as
+ * `openemsCode` (historyReadError in ./openems-provider.ts); that is MGM's
+ * own failure, so it is `failed`, never a skipped site. The other shapes that
+ * code names (a stored connection missing its URL or AWS fields) are refused
+ * by the microgrids table's CHECKs. If the configuration read comes to tell
+ * its failures apart by code, or a provider other than OpenEMS reports one,
+ * revisit isMissingConfiguration.
+ *
+ * Every step before the provider's read (Metering's state, the devices, the
+ * edges, provider selection) runs against the caller's signal too: none of
+ * them takes a signal, so each is raced against it, and an expired signal
+ * answers `time_bound` without waiting for the step. The request left behind
+ * finishes or fails on its own and changes nothing: the reader has answered.
  */
 import "server-only";
 
@@ -65,6 +82,39 @@ export interface MeteringSiteReader {
 }
 
 type EdgeRow = { id: string; openems_edge_id: string | null };
+
+/** What a step raced against an expired signal rejects with. */
+const TIME_BOUND = Symbol("time_bound");
+
+/** `work`, or a rejection with TIME_BOUND as soon as `signal` ends, whichever comes first. */
+function bySignal<T>(work: PromiseLike<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return Promise.resolve(work);
+  if (signal.aborted) return Promise.reject(TIME_BOUND);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(TIME_BOUND);
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(work).then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+/**
+ * A provider's answer that the microgrid has no connection set up, as against
+ * MGM failing to read the one it has (see the header).
+ */
+function isMissingConfiguration(error: unknown): boolean {
+  if (!(error instanceof MeteringError) || error.code !== "METERING_CONFIGURATION") return false;
+  const details = error.details as { openemsCode?: unknown } | undefined;
+  return details?.openemsCode !== "OPENEMS_INVALID_CONFIG";
+}
 
 /** A failure logged by name and code only: a backend's or database's text can name its URL. */
 function logFailure(step: string, error: unknown): void {
@@ -97,8 +147,9 @@ export function createMeteringSiteReader(options: {
 
       let enabled: boolean;
       try {
-        enabled = await isPluginEnabledForOrg(client, organizationId, "metering");
+        enabled = await bySignal(isPluginEnabledForOrg(client, organizationId, "metering"), signal);
       } catch (error) {
+        if (error === TIME_BOUND) return { status: "failed", reason: "time_bound" };
         logFailure("gate", error);
         return { status: "failed", reason: "unavailable" };
       }
@@ -107,22 +158,21 @@ export function createMeteringSiteReader(options: {
       let gatewayEdgeIds: string[];
       let read: (signal: AbortSignal | undefined) => Promise<SiteNow>;
       try {
-        const devices = await repository.getManagedDevices(microgridId);
-        const edges = await client.from("edges").select("id, openems_edge_id").eq("microgrid_id", microgridId);
+        const devices = await bySignal(repository.getManagedDevices(microgridId), signal);
+        const edges = await bySignal(client.from("edges").select("id, openems_edge_id").eq("microgrid_id", microgridId), signal);
         if (edges.error) throw new MeteringError("edges read failed", "METERING_UNAVAILABLE", 503);
         const sources = pickSiteNowSources(
           devices,
           ((edges.data ?? []) as EdgeRow[]).map((row) => ({ id: row.id, openemsEdgeId: row.openems_edge_id ?? "" }))
         );
         gatewayEdgeIds = sources.gateways.map((gateway) => gateway.edgeId);
-        const name = await providers.select(client, microgridId);
+        const name = await bySignal(providers.select(client, microgridId), signal);
         const provider = providers.create(name, client);
         if (!provider.readSiteNow) return { status: "skipped", reason: "unsupported" };
         read = (s) => provider.readSiteNow!({ microgridId, sources, ...(s ? { signal: s } : {}) });
       } catch (error) {
-        if (error instanceof MeteringError && error.code === "METERING_CONFIGURATION") {
-          return { status: "skipped", reason: "not_configured" };
-        }
+        if (error === TIME_BOUND) return { status: "failed", reason: "time_bound" };
+        if (isMissingConfiguration(error)) return { status: "skipped", reason: "not_configured" };
         logFailure("sources", error);
         return { status: "failed", reason: "unavailable" };
       }
@@ -131,8 +181,10 @@ export function createMeteringSiteReader(options: {
         return { status: "read", gatewayEdgeIds, site: await read(signal) };
       } catch (error) {
         if (signal?.aborted) return { status: "failed", reason: "time_bound" };
+        if (isMissingConfiguration(error)) return { status: "skipped", reason: "not_configured" };
         if (error instanceof MeteringError && error.code === "METERING_CONFIGURATION") {
-          return { status: "skipped", reason: "not_configured" };
+          logFailure("configuration", error);
+          return { status: "failed", reason: "unavailable" };
         }
         logFailure("read", error);
         return { status: "unreadable", gatewayEdgeIds };
