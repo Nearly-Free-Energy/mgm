@@ -127,3 +127,20 @@ when this ADR was accepted.
 application-URL settings are read at request time (ADR-003, amendment item 7),
 so `next build` runs with none. Decision 1 describes the job when this ADR was
 accepted.
+
+### Amendment (9 Dec 2026): `Database tests` is a required check
+
+The test workflow (`.github/workflows/test.yml`) now runs as two jobs side by
+side, and both are required: `Test`, as before, and `Database tests`. The
+vitest project `rls`, whose database-backed suites share one database and run
+one file at a time, had grown until `Test` reached its 45-minute limit and
+was cancelled on `main` (on 9 December 2026 `npm test` took 37 minutes, about
+29 of them in that project). `Database tests` runs that project
+(`npm run test:rls`) against a local Supabase of its own; `Test` keeps every
+other step and runs every other project (`npm run test:except-rls`), and
+`src/lib/__tests__/ci-test-split.test.ts` fails while a project is run by
+neither job or by both. What the checks prove together is unchanged. The
+merger checklist's item 2 now reads: `Test`, `Database tests`, `CodeQL` (both
+entries) and `Build` are green. Where another ADR or document says a
+database-backed suite of the `rls` project runs in the `Test` gate, read it
+as the `Database tests` job.

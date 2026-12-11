@@ -623,11 +623,11 @@ CREATE TABLE IF NOT EXISTS public.monitoring_detector_state (
   CONSTRAINT monitoring_detector_state_open_whole CHECK (
     num_nulls(open_depth, open_severity, open_opened_at, open_since) IN (0, 4)),
   CONSTRAINT monitoring_detector_state_open_shape CHECK (
-    open_depth IS NULL OR (open_depth BETWEEN 1 AND 32 AND open_severity IN ('warn', 'critical') AND open_since <= open_opened_at)),
+    open_depth IS NULL OR (open_depth >= 1 AND open_depth <= 32 AND open_severity IN ('warn', 'critical') AND open_since <= open_opened_at)),
   CONSTRAINT monitoring_detector_state_run_whole CHECK (
     num_nulls(run_toward, run_count, run_depth, run_since) IN (0, 4)),
   CONSTRAINT monitoring_detector_state_run_shape CHECK (
-    run_toward IS NULL OR (run_toward IN ('open', 'escalate', 'resolve') AND run_count BETWEEN 1 AND 10 AND run_depth BETWEEN 0 AND 32))
+    run_toward IS NULL OR (run_toward IN ('open', 'escalate', 'resolve') AND run_count >= 1 AND run_count <= 10 AND run_depth >= 0 AND run_depth <= 32))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS monitoring_detector_state_subject_key

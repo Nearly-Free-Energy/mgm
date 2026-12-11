@@ -20,7 +20,7 @@ With it an operator can:
 - Turn each of the organization's plugins on or off, on Settings → Plugins.
 - Give an organization its own mail sender for the notices MGM sends on its behalf.
 - Edit their own profile, and see and revoke the apps (such as the command line) connected to their account, on Settings → Connected apps.
-- See the installation's workers, the jobs MGM runs on a schedule with no one signed in, on Workers (`/workers`), and pause a duty for 1 to 24 hours or resume it sooner. Both are a super admin's only. Each worker shows its pause, its last run and its flags: failed runs in a row at its job's limit, no recorded run within three times its schedule's interval, and, for a job that keeps a limit, its oldest waiting row more than a day old ([ADR-010](/adr/ADR-010-unattended-work-and-worker-identity)). No job ships yet, so the page is empty until a release adds one.
+- See the installation's workers, the jobs MGM runs on a schedule with no one signed in, on Workers (`/workers`), and pause a duty for 1 to 24 hours or resume it sooner. Both are a super admin's only. Each worker shows its pause, its last run and its flags: failed runs in a row at its job's limit, no recorded run within three times its schedule's interval, and, for a job that keeps a limit, its oldest waiting row more than a day old, counting the time since its last successful run reported it ([ADR-010](/adr/ADR-010-unattended-work-and-worker-identity)). No job ships yet, so the page is empty until a release adds one.
 
 It also owns the home page (Today) and the GUI host's routes under `/api/gui`, which serve every plugin's views and actions to the signed-in person.
 

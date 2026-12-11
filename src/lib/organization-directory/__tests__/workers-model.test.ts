@@ -11,6 +11,7 @@ import type { UserRoleRecord } from "@/lib/types/domain";
 import { loadWorkers, WORKERS_REFUSED, workerInInstallation, workerOrganization } from "../surface/workers";
 import {
   buildWorkersModel,
+  eligibleAgeAtCheck,
   PAUSE_WORKER_ACTION,
   RESUME_WORKER_ACTION,
   span,
@@ -51,7 +52,7 @@ const EVERY_FIVE = { schedule: "*/5 * * * *" };
 
 describe("workerState", () => {
   it("counts a pause only while its end is ahead of the database's now", () => {
-    expect(workerState(row())).toBe("running");
+    expect(workerState(row())).toBe("active");
     expect(workerState(row({ paused_at: before(60), paused_until: after(1) }))).toBe("paused");
     expect(workerState(row({ paused_at: before(60), paused_until: NOW }))).toBe("pause_lapsed");
     expect(workerState(row({ ended_at: before(10), scope_type: "org" }))).toBe("ended");
@@ -79,14 +80,25 @@ describe("workerFlags", () => {
     expect(workerFlags(row({ ...old, ended_at: before(10) }), EVERY_FIVE)).toMatchObject({ stopped: false, stoppedFor: null });
   });
 
-  it("flags the oldest eligible row over a day old, not at a day", () => {
-    expect(workerFlags(row({ oldest_eligible_seconds: 86_400 }), EVERY_FIVE).behind).toBe(false);
-    expect(workerFlags(row({ oldest_eligible_seconds: 86_401 }), EVERY_FIVE).behind).toBe(true);
-    expect(workerFlags(row(), EVERY_FIVE).behind).toBe(false);
+  it("flags the oldest eligible row over a day old at the check, not at a day", () => {
+    const reported = (seconds: number, endedAgo: number) =>
+      row({ oldest_eligible_seconds: seconds, oldest_eligible_at: before(endedAgo) });
+    expect(workerFlags(reported(86_400, 0), EVERY_FIVE)).toMatchObject({ behind: false, eligibleAge: 86_400 });
+    expect(workerFlags(reported(86_401, 0), EVERY_FIVE)).toMatchObject({ behind: true, eligibleAge: 86_401 });
+    expect(workerFlags(row(), EVERY_FIVE)).toMatchObject({ behind: false, eligibleAge: null });
+  });
+
+  it("ages the reported row by the time since its run ended, so a backlog that builds while the worker is paused or skipping is flagged", () => {
+    // 23 hours old when the last succeeded run ended; every run since skipped.
+    const skipping = (endedAgo: number) =>
+      row({ oldest_eligible_seconds: 82_800, oldest_eligible_at: before(endedAgo), last_run_outcome: "skipped" });
+    expect(workerFlags(skipping(3_600), EVERY_FIVE)).toMatchObject({ behind: false, eligibleAge: 86_400 });
+    expect(workerFlags(skipping(3_601), EVERY_FIVE)).toMatchObject({ behind: true, eligibleAge: 86_401 });
+    expect(eligibleAgeAtCheck(row({ oldest_eligible_seconds: 82_800, oldest_eligible_at: before(7_200) }))).toBe(90_000);
   });
 
   it("names the most urgent flag", () => {
-    const flags = { failing: false, stopped: false, behind: false, stoppedFor: null, interval: null };
+    const flags = { failing: false, stopped: false, behind: false, stoppedFor: null, interval: null, eligibleAge: null };
     expect(workerCheck(flags)).toBe("ok");
     expect(workerCheck({ ...flags, behind: true })).toBe("behind");
     expect(workerCheck({ ...flags, behind: true, stopped: true })).toBe("stopped");
@@ -111,7 +123,7 @@ describe("buildWorkersModel", () => {
   const JOBS = { "a-duty": EVERY_FIVE, "an-org-job": EVERY_FIVE };
   const build = (workers: WorkerStatusRow[]) => buildWorkersModel({ workers, jobs: JOBS, fmt });
 
-  it("offers Pause on a running duty and Resume on a paused one, each with its job, and nothing on an organization worker", () => {
+  it("offers Pause on an active duty and Resume on a paused one, each with its job, and nothing on an organization worker", () => {
     const model = build([
       row(),
       row({ worker_id: "e6e6e6e6-0000-4000-8000-000000000002", paused_at: before(60), paused_until: after(3_600) }),
@@ -124,7 +136,7 @@ describe("buildWorkersModel", () => {
       [{ action: PAUSE_WORKER_ACTION, params: {}, prefill: { job: "a-duty", hours: 1 } }],
       [],
     ]);
-    expect(model.body.rows.map((r) => r.cells.state.text)).toEqual(["Running", "Paused", "Pause ended", "Running"]);
+    expect(model.body.rows.map((r) => r.cells.state.text)).toEqual(["Active", "Paused", "Pause ended", "Active"]);
   });
 
   it("emits only its declared keys, and every flag in words", () => {
@@ -134,7 +146,9 @@ describe("buildWorkersModel", () => {
         last_run_outcome: "failed",
         last_run_error_code: "statement_timeout",
         last_run_ended_at: before(3_600),
-        oldest_eligible_seconds: 90_000,
+        // A day old when its run ended an hour before the check.
+        oldest_eligible_seconds: 86_400,
+        oldest_eligible_at: before(3_600),
         paused_at: before(60),
         paused_until: "2026-12-09T12:00:00.000Z",
       }),

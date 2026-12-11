@@ -1228,7 +1228,7 @@ reports the suite as skipped unless you ask for it:
 RUN_DEK_BOOTSTRAP_TEST=1 npm test -- dek-bootstrap.test.ts
 ```
 
-CI runs it in its own step after `npm test`.
+CI runs it in the `Test` job's last step, after `npm run test:except-rls`.
 
 ### How JWT impersonation works
 
@@ -1238,7 +1238,7 @@ policies. No password round-trips to GoTrue — the impersonation is purely loca
 
 ## Browser smoke test (local Supabase only)
 
-`e2e/` holds a Playwright smoke test that `Test` runs after `npm test`. In
+`e2e/` holds a Playwright smoke test that `Test` runs after its unit and database tests (`npm run test:except-rls`). In
 Chromium at 360 × 800 with touch as the pointer, it signs in by email link
 (RFC #186), reading the link from the local Supabase's mail catcher, opens the home
 page, a microgrid's tenants list and a tenant record with its App access

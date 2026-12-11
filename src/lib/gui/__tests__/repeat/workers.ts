@@ -11,7 +11,7 @@
  * block as worker_tables.test.ts and worker_pause_and_view.test.ts use:
  *   - seedWorkers re-issues fn_worker_job_spec, committed, answering for
  *     the two test jobs below and nothing else, and writes their duties,
- *     one running and one paused;
+ *     one active and one paused;
  *   - removeWorkers deletes every worker of a test job (deleting judges no
  *     CHECK) and puts back the newest migration's fn_worker_job_spec, read
  *     from supabase/migrations, so a run that stopped half way is repaired
@@ -62,7 +62,7 @@ BEGIN
 END;
 $$`;
 
-/** Makes the two test jobs known, committed, and writes their duties: one running, one paused for two hours. */
+/** Makes the two test jobs known, committed, and writes their duties: one active, one paused for two hours. */
 export function seedWorkers(): void {
   owner(TEST_SPEC, "re-issue fn_worker_job_spec");
   owner(

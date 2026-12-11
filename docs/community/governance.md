@@ -49,7 +49,7 @@ The [operating model](/operating-model#how-work-moves) sets out seven steps:
 1. **Issue.** Work starts as a GitHub issue describing the outcome.
 2. **Branch.** One branch per change.
 3. **Change.** Code, tests and docs ship together.
-4. **Pull request.** Signed, signed-off commits, with the `Test`, `CodeQL` and `Build` checks passing.
+4. **Pull request.** Signed, signed-off commits, with the `Test`, `Database tests`, `CodeQL` and `Build` checks passing.
 5. **Review.** The author, or a code owner for owned areas, reads the diff against the project's [invariants](/operating-model#invariants).
 6. **Release.** A maintainer publishes a versioned deployment asset from a commit on `main`. Publishing deploys nothing.
 7. **Deploy.** Separately, an operator deploys a verified release with their own credentials. Merging to `main` deploys nothing.
@@ -93,7 +93,7 @@ New issues and discussions are triaged once a week, by `@tushabe`. Triage means 
 Merge control on `main` is a maintainer social contract, not an enforced ruleset. GitHub does not block a merge that breaks it; enforcement through branch protection or a ruleset is deferred. The person who merges checks each item and declines to merge until it holds:
 
 1. A pull request exists. Nothing goes to `main` directly.
-2. `Test`, `CodeQL` (both entries) and `Build` are green.
+2. `Test`, `Database tests`, `CodeQL` (both entries) and `Build` are green.
 3. Every commit is Verified, meaning cryptographically signed.
 4. Every commit is signed off with a `Signed-off-by:` trailer. No automated check reports this, so the merger reads the commits.
 5. Owned paths have a code owner's approval on the final head commit, asked for again after any push, from someone other than the person who pushed the change. Reviewers suggest changes rather than pushing to the author's branch.

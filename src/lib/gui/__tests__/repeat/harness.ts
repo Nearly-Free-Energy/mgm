@@ -236,11 +236,11 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   operations: ["id"],
   operation_evidence: ["id"],
   operation_agent_runs: ["id"],
+  mgm_workers: ["id"],
+  mgm_worker_events: ["id"],
   // Not served to the service role: read as the database owner for the
   // snapshot's organizations (notifyingRows in ./notifying-rows.ts).
   notifying_subscriptions: ["id"],
-  mgm_workers: ["id"],
-  mgm_worker_events: ["id"],
   // Not served by the database API: read as the database owner for a
   // fixture's appUsers (appRows in ./connected-apps.ts).
   "auth.oauth_consents": ["id"],
@@ -378,12 +378,12 @@ export async function snapshot(
   out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
   out.operation_agent_runs = await rows(svc, "operation_agent_runs", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
-  // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
-  Object.assign(out, notifyingRows(orgIds));
   // The workers a case pauses or resumes, and their events: the routes write
   // both through definer functions (the service role reads them).
   out.mgm_workers = await rows(svc, "mgm_workers", [["id", workers]]);
   out.mgm_worker_events = await rows(svc, "mgm_worker_events", [["worker_id", workers]]);
+  // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
+  Object.assign(out, notifyingRows(orgIds));
   Object.assign(out, appRows(appUsers));
   return out;
 }

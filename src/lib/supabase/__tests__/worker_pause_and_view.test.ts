@@ -13,8 +13,9 @@
  *   - as a signed-in person, inside an owner block: what fn_worker_status
  *     answers (the job's failure limit, the newest finished run, the
  *     oldest eligible row's age, now()); a pause and a resume with their
- *     events and actors, a second identical send changing nothing, a lapsed
- *     pause recorded with no actor, the bounds on hours and the refusals.
+ *     events and actors in order of time, a second identical send changing
+ *     nothing, a lapsed pause recorded with no actor before the pause that
+ *     clears it, the bounds on hours and the refusals.
  *
  * fn_worker_job_spec answers only WORKER_JOBS' jobs, so a test worker row can
  * be written, or rewritten, only while it answers for the test job (the job
@@ -177,11 +178,11 @@ const resume = (job: string, org: string | null = null) =>
   `SELECT jsonb_build_object('outcome', p.outcome) FROM public.fn_worker_resume('${job}', ${org ? `'${org}'` : "NULL"}) p`;
 const status = `SELECT COALESCE(jsonb_agg(to_jsonb(s)), '[]'::jsonb) FROM public.fn_worker_status() s`;
 
-/** The worker's pause, failure count and events, as the owner sees them. */
+/** The worker's pause, failure count and events, as the owner sees them, the events in order of their time alone. */
 const workerState = (id: string) => `SELECT jsonb_build_object(
     'paused_at', w.paused_at, 'paused_by', w.paused_by, 'paused_until', w.paused_until,
     'events', (SELECT COALESCE(jsonb_agg(jsonb_build_object('action', e.action, 'actor', e.actor_user_id,
-                 'paused_until', e.paused_until, 'at', e.at) ORDER BY e.at, e.action), '[]'::jsonb)
+                 'paused_until', e.paused_until, 'at', e.at) ORDER BY e.at), '[]'::jsonb)
                  FROM public.mgm_worker_events e WHERE e.worker_id = w.id))
   FROM public.mgm_workers w WHERE w.id = '${id}'`;
 
@@ -497,7 +498,7 @@ desc("20261209100000_worker_pause_and_view.sql", { timeout: 120_000 }, () => {
     expect(r.after_resume_again).toEqual(r.after_resume);
   });
 
-  it("a lapsed pause is recorded as resumed with no actor, when it is cleared, by a pause or a resume", () => {
+  it("a lapsed pause is recorded as resumed with no actor, when it is cleared, by a pause or a resume, and before the pause that clears it", () => {
     const lapse = `UPDATE public.mgm_workers SET paused_at = now() - interval '3 hours', paused_by = '${superAdmin.userId}',
                      paused_until = now() - interval '1 hour' WHERE id = '${F.duty}';`;
     const r = ownerReport<Record<string, StepResult>>(
@@ -506,6 +507,14 @@ desc("20261209100000_worker_pause_and_view.sql", { timeout: 120_000 }, () => {
         newWorkers("lapse", lapse),
         as("pause", superAdmin.userId, pause(dutyJob("lapse"), 1)),
         record("after_pause", workerState(F.duty)),
+        // Compared in the database, to the microsecond: the stamps differ by
+        // less than the millisecond a JavaScript Date keeps.
+        record(
+          "paused_after_cleared",
+          `SELECT to_jsonb(p.at > r.at) FROM public.mgm_worker_events p JOIN public.mgm_worker_events r
+              ON r.worker_id = p.worker_id AND r.action = 'resumed'
+            WHERE p.worker_id = '${F.duty}' AND p.action = 'paused'`,
+        ),
         lapse,
         `DELETE FROM public.mgm_worker_events WHERE worker_id = '${F.duty}';`,
         as("resume", superAdmin.userId, resume(dutyJob("lapse"))),
@@ -513,18 +522,21 @@ desc("20261209100000_worker_pause_and_view.sql", { timeout: 120_000 }, () => {
         record("now", "SELECT to_jsonb(now())"),
       ].join("\n"),
     );
-    // now() is the transaction's start, so every event the block writes is
-    // stamped with it, as fn_worker_run_settle stamps a lapsed pause's event;
-    // workerState orders equal stamps by action, so 'paused' lists first.
+    // now() is the transaction's start: the lapsed pause's event is stamped
+    // with it, as fn_worker_run_settle stamps one, and the caller's 'paused'
+    // event at the call (clock_timestamp()), after it, so the log read in
+    // order of time alone ends paused, as the worker is (header item 6).
     const now = new Date(r.now as unknown as string).getTime();
     const clearedAt = new Date(now).toISOString();
     expect(r.pause).toMatchObject({ ok: true, out: { outcome: "paused" } });
     const paused = r.after_pause as unknown as { paused_at: string; events: { action: string; actor: string | null; at: string }[] };
     expect(new Date(paused.paused_at).getTime()).toBe(now);
-    expect(paused.events.map((e) => [e.action, e.actor, new Date(e.at).toISOString()])).toEqual([
-      ["paused", superAdmin.userId, clearedAt],
-      ["resumed", null, clearedAt],
+    expect(paused.events.map((e) => [e.action, e.actor])).toEqual([
+      ["resumed", null],
+      ["paused", superAdmin.userId],
     ]);
+    expect(new Date(paused.events[0].at).toISOString()).toBe(clearedAt);
+    expect(r.paused_after_cleared).toBe(true);
     expect(r.resume).toEqual({ ok: true, out: { outcome: "not_paused" } });
     const resumed = r.after_resume as unknown as { paused_at: null; events: { action: string; actor: string | null; at: string }[] };
     expect(resumed.paused_at).toBeNull();
