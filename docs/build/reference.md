@@ -88,6 +88,8 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `operations` | Investigations |
 | `notifyingScope` | Notifying |
 | `notifying` | Notifying |
+| `monitoringScope` | Monitoring |
+| `monitoring` | Monitoring |
 
 `mgmSurface` and the provider registries are root services and stay out of this list: a request scope that isolated one of them would see it empty.
 
@@ -99,13 +101,13 @@ These are in [`src/lib/runtime/scope.ts`](https://github.com/Nearly-Free-Energy/
 |---|---|
 | `authorizeOrganization(supabase, organizationId)` | The access step of an organization's request: the id is a UUID, a person is signed in, and they are a super admin or a manager of that organization. It answers the user and their roles, or one of `invalid_org`, `unauthenticated`, `forbidden`. |
 | `authorizeTenant(supabase, tenantId)` | The access step of a tenant's request about one unit they rent. Staff rows do not count. |
-| `openOrganizationScope(request, options)` | Creates the isolated child of the root and provides `mgmRequest` in it. It does not authenticate or authorize: the caller has done that. `options.isolate` adds service names to isolate, for tests and new plugins. `options.audience` is `"organization"` unless the composer says `"tenant"`. |
+| `openOrganizationScope(request, options)` | Creates the isolated child of the root and provides `mgmRequest` in it. It does not authenticate or authorize: the caller has done that. `options.isolate` adds service names to isolate, for tests and new plugins. `options.audience` is `"organization"` unless the composer says `"tenant"` or, with `options.worker`, `"worker"`. |
 | `scope.load(plugin, config)` | Loads a capability plugin into the request and waits until it is active. |
 | `scope.dispose()` | Unloads everything loaded for the request, newest first. Calling it again does nothing. |
 
-What `mgmRequest` carries: `organizationId`, `userId`, `roles`, the caller's `supabase` client, the `audience`, and the `caller` (a browser session, or a client acting for the person).
+What `mgmRequest` carries: `organizationId`, `userId`, `roles`, the caller's `supabase` client, the `audience`, the `caller` (a browser session, or a client acting for the person) and, for a worker's request only, the `worker` (the worker, its job and the leased run).
 
-A capability plugin that trusts `organizationId` or `roles` calls `requireOrganizationAudience(request, name)` first in `apply`. It throws unless the request's audience is `"organization"`, so the plugin never loads into a tenant's request.
+A capability plugin that trusts `organizationId` or `roles` calls `requireOrganizationAudience(request, name)` first in `apply`. It throws unless the request's audience is `"organization"`, so the plugin never loads into a tenant's request, or a worker's unless it passes the job's name in `{ workerJobs }`.
 
 Only a composer may call `openOrganizationScope`, and only from a module listed in `COMPOSER_MODULES` in [`scope-dispose.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/runtime/__tests__/scope-dispose.test.ts). See [Lifetime notes](/cordis-runtime#lifetime-notes).
 
@@ -126,6 +128,7 @@ A composer is the function a route calls. It checks access, decides on the plugi
 | `composePayments` | Yes | New checkouts only, inside the capability |
 | `composePaymentsPublic` | No: the caller has no user session | New checkouts only, inside the capability |
 | `composeBillingReview` | No | No |
+| `composeWorker` | No: one leased run of an application job, called by a worker route after the scheduler's secret | For a job that skips while its plugin is off: `plugin_off`, so the run takes no work from that organization. Not for a job that runs while it is off |
 
 A composer that refuses a disabled plugin checks access first, so a caller without access gets `401` or `403` and learns nothing about the plugin. A call to a composer counts as gating a write route only when the composer is in the `COMPOSERS` map of [`route-surface.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/runtime/__tests__/route-surface.test.ts). The table in [Two lifetimes](/cordis-runtime#two-lifetimes) is the source of this one.
 

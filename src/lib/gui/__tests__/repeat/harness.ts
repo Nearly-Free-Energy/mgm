@@ -143,6 +143,11 @@ export interface Fixture {
    * case that names another address, adds it here.
    */
   people: readonly string[];
+  /**
+   * Workers whose rows and events the snapshot also reads (mgm_workers,
+   * mgm_worker_events), for a case that pauses or resumes one, by id.
+   */
+  workers?: readonly string[];
 }
 
 export interface CaseModule {
@@ -231,6 +236,8 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   operations: ["id"],
   operation_evidence: ["id"],
   operation_agent_runs: ["id"],
+  mgm_workers: ["id"],
+  mgm_worker_events: ["id"],
   // Not served to the service role: read as the database owner for the
   // snapshot's organizations (notifyingRows in ./notifying-rows.ts).
   notifying_subscriptions: ["id"],
@@ -311,7 +318,7 @@ async function rows(
  * evidence they hold, and their notice subscriptions; the accounts, profiles and staff history of the
  * fixture's `people`, whatever rows they hold; and the connected apps of
  * the fixture's `appUsers` (their consents, sessions and approval
- * records). A new "safe" action
+ * records); and the fixture's `workers` and their events. A new "safe" action
  * whose route writes another table adds that table here, or the test cannot
  * see its writes.
  */
@@ -319,6 +326,7 @@ export async function snapshot(
   orgIds: readonly string[],
   appUsers: readonly string[] = [],
   people: readonly string[] = [],
+  workers: readonly string[] = [],
 ): Promise<Snapshot> {
   const svc = await serviceClient();
   const ids = (list: Row[], column = "id") => list.map((r) => String(r[column]));
@@ -370,6 +378,10 @@ export async function snapshot(
   out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
   out.operation_agent_runs = await rows(svc, "operation_agent_runs", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
+  // The workers a case pauses or resumes, and their events: the routes write
+  // both through definer functions (the service role reads them).
+  out.mgm_workers = await rows(svc, "mgm_workers", [["id", workers]]);
+  out.mgm_worker_events = await rows(svc, "mgm_worker_events", [["worker_id", workers]]);
   // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
   Object.assign(out, notifyingRows(orgIds));
   Object.assign(out, appRows(appUsers));

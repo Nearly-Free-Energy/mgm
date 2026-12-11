@@ -16,8 +16,8 @@ One disposable installation with `MGM_METERING_FIXTURES` on (docs/setup.md, "Syn
 |---|---|
 | `SITE_FIXTURE_SEED` | `mgm-fixture-site-v1` |
 | Resolution | 5 minutes |
-| Organization A | `00000000-0000-4000-8000-0000000c00a0`. On: community management, metering, billing, payments, Pesapal, and the operations plugin once A2 adds it (turned on if it ships off by default). Off: the tenant app, the assistant and Notifying; A3's agent arm turns the assistant on here |
-| Organization B | `00000000-0000-4000-8000-0000000c00b0`, for case C14. On: community management and the operations plugin. Off: metering and every plugin that depends on it (billing, payments, Pesapal, the tenant app), since Settings → Plugins refuses to turn metering off while a dependent is on (`validatePluginToggle`), and the assistant and Notifying |
+| Organization A | `00000000-0000-4000-8000-0000000c00a0`. On: community management, metering, billing, payments, Pesapal, and the operations plugin once A2 adds it (turned on if it ships off by default). Off: the tenant app, the assistant, Notifying and Monitoring; A3's agent arm turns the assistant on here |
+| Organization B | `00000000-0000-4000-8000-0000000c00b0`, for case C14. On: community management and the operations plugin. Off: metering and every plugin that depends on it (billing, payments, Pesapal, the tenant app, Monitoring), since Settings → Plugins refuses to turn metering off while a dependent is on (`validatePluginToggle`), and the assistant and Notifying |
 | One community per organization | `…0000000c00a1` and `…0000000c00b1` |
 | Microgrid *nn* (01 to 14, hexadecimal) | `00000000-0000-4000-8000-0000000c00nn`; microgrid 0a is organization B's, all others organization A's |
 | Time zone | `Africa/Kampala`, except microgrid 02 (`Europe/London`) and microgrid 06 (`Not/AZone`, stored as text; `openSiteQuery` falls back to UTC for a zone it cannot use) |

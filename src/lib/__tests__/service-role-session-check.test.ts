@@ -15,6 +15,13 @@
  *   - "unreleased": middleware answers 404 before any session check
  *     (src/lib/mgm/released-routes.ts). Releasing it means moving it to
  *     "session" or "public" first.
+ *   - "worker": an application job's route (RFC #398 § 5), on WORKER_ROUTES
+ *     (src/lib/runtime/worker-routes.ts), which middleware lets through with
+ *     no session; it calls schedulerRefusal (the scheduler's header secret)
+ *     before anything privileged, then leases one run and acts for that
+ *     run's worker. Its reason says what it reaches and why. A route on
+ *     WORKER_ROUTES is listed with this kind and no other, and an entry of
+ *     this kind is on WORKER_ROUTES.
  *
  * "Reaches" follows the whole import graph of src/: `@/` and relative
  * imports, re-exports and import() are resolved, and type-only imports are
@@ -41,6 +48,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import ts from "typescript";
 import { NextRequest } from "next/server";
+import { WORKER_ROUTES, isWorkerRoute } from "@/lib/runtime/worker-routes";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const SRC = path.join(REPO_ROOT, "src");
@@ -315,7 +323,8 @@ const SESSION_CHECKS = new Set([
 type Entry =
   | { kind: "session"; reason: string }
   | { kind: "public"; path: string; reason: string }
-  | { kind: "unreleased"; path: string; reason: string };
+  | { kind: "unreleased"; path: string; reason: string }
+  | { kind: "worker"; path: string; reason: string };
 
 const ENTRIES: Record<string, Entry> = {
   // ── Pages and layouts ────────────────────────────────────────────────────
@@ -766,6 +775,24 @@ describe("pages and routes that reach the service role or a stored credential", 
     const called = calls(parse(path.join(REPO_ROOT, file)));
     expect([...called].filter((name) => SESSION_CHECKS.has(name))).not.toEqual([]);
   });
+
+  // Plain loops, not it.each: no worker route exists until the first job's
+  // (RFC #454 NTF 2, MON 5), and an empty table would run no test at all.
+  it("lists each worker entry's file at its WORKER_ROUTES path, checking the scheduler's secret", () => {
+    for (const [file, entry] of Object.entries(ENTRIES)) {
+      if (entry.kind !== "worker") continue;
+      expect(isWorkerRoute(entry.path), `${file}: ${entry.path} is on WORKER_ROUTES`).toBe(true);
+      expect(file, entry.path).toBe(`src/app${entry.path}/route.ts`);
+      expect(calls(parse(path.join(REPO_ROOT, file))).has("schedulerRefusal"), `${file} calls schedulerRefusal`).toBe(true);
+    }
+  });
+
+  it("lists a route on WORKER_ROUTES with the worker kind, and no other route with it", () => {
+    for (const route of WORKER_ROUTES) {
+      const file = `src/app${route.path}/route.ts`;
+      expect(ENTRIES[file], file).toMatchObject({ kind: "worker", path: route.path });
+    }
+  });
 });
 
 // The middleware half: public entries get through with no session, and
@@ -807,5 +834,12 @@ describe("middleware treatment of the listed paths", () => {
     )
   )("%s (%s) is not released", async (_file, pathname) => {
     expect((await middlewareStatus(pathname)).status).toBe(404);
+  });
+
+  it("lets each worker entry's path through without a session", async () => {
+    for (const [file, entry] of Object.entries(ENTRIES)) {
+      if (entry.kind !== "worker") continue;
+      expect(await middlewareStatus(entry.path), file).toEqual({ status: 200, location: null });
+    }
   });
 });

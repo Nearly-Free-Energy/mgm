@@ -16,6 +16,7 @@ import "server-only";
  */
 import { z } from "zod";
 import type { MgmPluginName } from "@/lib/plugins/bundled";
+import { rolesIncludeSuperAdmin } from "@/lib/auth/access";
 import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import type { ActionRef, EntityKind, Id, Json, ViewKind } from "../../contract";
 import type { ActionDef, ActionLink, ActionRequest, LoadedModel } from "../../surface";
@@ -316,12 +317,18 @@ export async function resolveActions<K extends ViewKind>(
       if (state) gate.set(plugin, state);
     }),
   );
+  // An installation view shown to a super admin may link its own plugin's
+  // installation actions (MergeInput.installation); prepare offers them to
+  // no one else.
+  const installation =
+    m.organizationId === null && m.view.def.scope === "installation" && rolesIncludeSuperAdmin([...m.ctx.access.roles]);
   const input: MergeInput = {
     plugin: m.view.plugin,
     actions: [...m.actions.values()],
     scope: m.scope,
     gate,
     isReleased: isReleasedRoute,
+    ...(installation ? { installation: true as const } : {}),
   };
   const { model: merged, dropped } = resolveOwnAndTargeted(model, input, m.actions);
   for (const d of dropped) {

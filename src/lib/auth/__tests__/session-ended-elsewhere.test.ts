@@ -39,6 +39,7 @@ import { composeBillingReview } from "@/lib/cordis/billing-review";
 import { composeMetering } from "@/lib/metering/compose";
 import { composeOperations } from "@/lib/operations/compose";
 import { composeNotifying, composeNotifyingReader } from "@/lib/notifying/compose";
+import { composeMonitoring, composeMonitoringReader } from "@/lib/monitoring/compose";
 import { composePayments } from "@/lib/payments/compose";
 import { composeTenantApp } from "@/lib/tenant-app/compose";
 
@@ -171,6 +172,11 @@ describe("the composers that check the session themselves", () => {
     ["composeOperations", () => composeOperations({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID })],
     ["composeNotifying", () => composeNotifying({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID })],
     ["composeNotifyingReader", () => composeNotifyingReader({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID })],
+    ["composeMonitoring", () => composeMonitoring({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID })],
+    [
+      "composeMonitoringReader",
+      () => composeMonitoringReader({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID }),
+    ],
     [
       "composeCommunityManagement",
       () => composeCommunityManagement({ supabase: sessionEndedElsewhere(), organizationId: ORG_ID }),

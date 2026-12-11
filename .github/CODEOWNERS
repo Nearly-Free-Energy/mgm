@@ -71,6 +71,13 @@
 # The content security policy middleware sets on every page.
 /src/lib/mgm/content-security-policy.ts @tushabe @arindahills @dismasfriday
 
+# The guard that keeps every vitest project in exactly one CI job (#486).
+# The two package.json scripts it reads (test:rls, test:except-rls) are not
+# listed: owning package.json would make every dependency change code-owned,
+# and the guard fails while either script stops covering its projects. If the
+# guard stops reading those scripts, revisit.
+/src/lib/__tests__/ci-test-split.test.ts @tushabe @arindahills @dismasfriday
+
 # CI workflows, and this file.
 /.github/workflows/                    @tushabe @arindahills @dismasfriday
 /.github/CODEOWNERS                    @tushabe @arindahills @dismasfriday

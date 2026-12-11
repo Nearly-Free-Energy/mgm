@@ -1,0 +1,80 @@
+/**
+ * repository.ts — persistence boundary for the Monitoring capability (#471).
+ *
+ * The capability and its reader consume ONLY this interface; the Supabase
+ * implementation lives in `infrastructure/`. Every call is made with the
+ * caller's own client: the rules and incidents are read under their `FOR
+ * SELECT` policies (user_can_access_microgrid), and the one write and the
+ * health read are the person-facing functions, which decide their caller by
+ * auth.uid() and are granted to authenticated alone (20261209110000 header
+ * item 6), so nothing here uses the service role. MON 5's worker reads and
+ * writes through its own functions, not this interface.
+ */
+import type { MonitoringHealthRow, MonitoringIncident, MonitoringRule, UserRoleRecord } from "@/lib/types/domain";
+import type { MonitoringDatabaseError, MonitoringResult } from "./errors";
+
+export type MonitoringScope = {
+  organizationId: string;
+  userId: string;
+  roles: UserRoleRecord[];
+};
+
+/** A read's or function's answer: its value, or the refusal it raised. */
+export type MonitoringOutcome<T> =
+  | { data: T; error: null }
+  | { data: null; error: MonitoringDatabaseError };
+
+export type SetRuleInput = {
+  microgridId: string;
+  detector: string;
+  enabled: boolean;
+  params: Record<string, unknown>;
+};
+
+/**
+ * What a staff member does with Monitoring in one request (./capability.ts).
+ * Every member is declared here, so gui-surface.test.ts's LOADER_READS
+ * names each one a contribution may call; setRule is the only write.
+ */
+export interface MonitoringCapabilityContract {
+  /** A microgrid's incidents, open first, then newest first; `openOnly` leaves out resolved ones. */
+  listIncidents(
+    microgridId: string,
+    options?: { openOnly?: boolean; limit?: number }
+  ): Promise<MonitoringResult<MonitoringIncident[]>>;
+  /** One incident of this request's organization. */
+  getIncident(incidentId: string): Promise<MonitoringResult<MonitoringIncident>>;
+  /**
+   * A microgrid's stored rules, by detector. Stored rows only: MON 5's job
+   * (#472) runs a detector with none on its defaults, if it has any.
+   */
+  listRules(microgridId: string): Promise<MonitoringResult<MonitoringRule[]>>;
+  /** Sets one detector's rule for a microgrid: `{ detector, enabled, params }`. */
+  setRule(microgridId: string, input: unknown): Promise<MonitoringResult<MonitoringRule>>;
+  /** Each microgrid's last evaluation and attempt, times only. */
+  health(): Promise<MonitoringResult<MonitoringHealthRow[]>>;
+}
+
+/**
+ * The read of stored incidents, and nothing that writes: what
+ * composeMonitoringReader hands out (./compose.ts), with no gate.
+ */
+export type MonitoringReaderContract = Pick<MonitoringCapabilityContract, "listIncidents" | "getIncident">;
+
+export interface MonitoringRepository {
+  /** Monitoring's plugin state for the organization; throws when it cannot be read. */
+  isPluginEnabled(organizationId: string): Promise<boolean>;
+  /** The microgrid's organization, or null when the caller cannot see it; throws when it cannot be read. */
+  getMicrogridOrganization(microgridId: string): Promise<{ microgridId: string; orgId: string } | null>;
+  /** A microgrid's rules, by detector. */
+  listRules(microgridId: string): Promise<MonitoringOutcome<MonitoringRule[]>>;
+  /** A microgrid's incidents, open first, then newest first. */
+  listIncidents(
+    microgridId: string,
+    options: { openOnly: boolean; limit: number }
+  ): Promise<MonitoringOutcome<MonitoringIncident[]>>;
+  /** One incident, or null when there is none the caller can see. */
+  getIncident(incidentId: string): Promise<MonitoringOutcome<MonitoringIncident | null>>;
+  setRule(input: SetRuleInput): Promise<MonitoringOutcome<MonitoringRule>>;
+  health(organizationId: string): Promise<MonitoringOutcome<MonitoringHealthRow[]>>;
+}

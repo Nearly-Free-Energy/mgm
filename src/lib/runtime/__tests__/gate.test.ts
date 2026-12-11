@@ -243,6 +243,7 @@ describe("MgmGate", () => {
       operations: "operations_disabled",
       assistant: "assistant_disabled",
       notifying: "notifying_disabled",
+      monitoring: "monitoring_disabled",
     });
   });
 

@@ -14,6 +14,8 @@ import {
   ASSISTANT_PLUGIN_NAME,
   NOTIFYING_PLUGIN,
   NOTIFYING_PLUGIN_NAME,
+  MONITORING_PLUGIN,
+  MONITORING_PLUGIN_NAME,
   ORGANIZATION_DIRECTORY_PLUGIN_NAME,
   PAYMENTS_PLUGIN_NAME,
   PESAPAL_PLUGIN_NAME,
@@ -53,6 +55,7 @@ describe("MGM bundled plugins", () => {
       [OPERATIONS_PLUGIN_NAME]: ["Diagnose Device Faults"],
       [ASSISTANT_PLUGIN_NAME]: [],
       [NOTIFYING_PLUGIN_NAME]: ["Notify Customers & Operators"],
+      [MONITORING_PLUGIN_NAME]: ["Detect Grid Outages", "Monitor Equipment Health"],
     });
   });
 
@@ -70,7 +73,7 @@ describe("MGM bundled plugins", () => {
     }
   });
 
-  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's, the assistant's and Notifying's", () => {
+  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's, the assistant's, Notifying's and Monitoring's", () => {
     const statuses = resolvePluginStatuses();
     expect(
       statuses.map((status) => [status.plugin.name, status.enabled, status.ready])
@@ -85,16 +88,58 @@ describe("MGM bundled plugins", () => {
       [OPERATIONS_PLUGIN_NAME, false, true],
       [ASSISTANT_PLUGIN_NAME, false, true],
       [NOTIFYING_PLUGIN_NAME, false, true],
+      [MONITORING_PLUGIN_NAME, false, true],
     ]);
   });
 
-  it("lists the tenant app, the operations plugin, the assistant and Notifying as the plugins off by default", () => {
+  it("lists the tenant app, the operations plugin, the assistant, Notifying and Monitoring as the plugins off by default", () => {
     expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([
       TENANT_APP_PLUGIN_NAME,
       OPERATIONS_PLUGIN_NAME,
       ASSISTANT_PLUGIN_NAME,
       NOTIFYING_PLUGIN_NAME,
+      MONITORING_PLUGIN_NAME,
     ]);
+  });
+
+  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables and no route or page yet", () => {
+    expect(MONITORING_PLUGIN).toMatchObject({
+      alias: "monitoring",
+      core: false,
+      defaultEnabled: false,
+      displayName: "Monitoring",
+      dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME, METERING_PLUGIN_NAME],
+      provides: ["Detect Grid Outages", "Monitor Equipment Health"],
+      // MON 5 (#472) adds the worker route, MON 6 (#473) the pages and their action routes.
+      routes: [],
+      pages: [],
+      tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
+    });
+    const allOn = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));
+    // Notifying turns off while Monitoring is on (RFC #454 § 3.3).
+    expect(validatePluginToggle({ pluginName: NOTIFYING_PLUGIN_NAME, enabled: false, states: allOn })).toEqual({ ok: true });
+    // Metering and community management do not, while Monitoring is on.
+    for (const needed of [METERING_PLUGIN_NAME, COMMUNITY_MANAGEMENT_PLUGIN_NAME]) {
+      const onlyMonitoringDependsOn = Object.fromEntries(
+        MGM_BUNDLED_PLUGINS.map((plugin) => [
+          plugin.name,
+          { enabled: plugin.core || plugin.name === MONITORING_PLUGIN_NAME || MONITORING_PLUGIN.dependencies.includes(plugin.name) },
+        ])
+      );
+      expect(validatePluginToggle({ pluginName: needed, enabled: false, states: onlyMonitoringDependsOn }), needed).toMatchObject({
+        ok: false,
+      });
+    }
+    // It turns on with Notifying off, and not with metering off.
+    const withoutNotifying = { ...allOn, [NOTIFYING_PLUGIN_NAME]: { enabled: false } };
+    expect(validatePluginToggle({ pluginName: MONITORING_PLUGIN_NAME, enabled: true, states: withoutNotifying })).toEqual({ ok: true });
+    expect(
+      validatePluginToggle({
+        pluginName: MONITORING_PLUGIN_NAME,
+        enabled: true,
+        states: { ...allOn, [METERING_PLUGIN_NAME]: { enabled: false } },
+      })
+    ).toMatchObject({ ok: false });
   });
 
   it("registers Notifying as a non-core plugin on the organization directory, with its tables, its action routes and its page", () => {
@@ -590,6 +635,7 @@ describe("plugin aliases", () => {
       [OPERATIONS_PLUGIN_NAME, "operations"],
       [ASSISTANT_PLUGIN_NAME, "assistant"],
       [NOTIFYING_PLUGIN_NAME, "notifying"],
+      [MONITORING_PLUGIN_NAME, "monitoring"],
     ]);
   });
 
