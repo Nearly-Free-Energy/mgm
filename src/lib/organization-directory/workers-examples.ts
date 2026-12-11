@@ -2,7 +2,7 @@ import "server-only";
 
 /**
  * Examples of the `org.workers` view (../workers-model.ts), so every GUI can
- * be tested against it: duties that are running, paused, failing, not
+ * be tested against it: duties that are active, paused, failing, not
  * running and behind, an organization job's worker, and the empty state of
  * an installation with no worker. Built the way the loader builds them, with
  * a fixed clock and a job list of the examples' own (WORKER_JOBS is empty

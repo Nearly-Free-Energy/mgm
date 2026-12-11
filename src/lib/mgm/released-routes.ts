@@ -51,6 +51,10 @@
  * tenant's apps and links to /oauth/apps. An administrator ends another
  * person's app from the Users page (/api/users/<id>/apps/end) or from a
  * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
+ * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
+ * super admin, and the routes that pause and resume a duty. No worker exists
+ * until a job's release adds one, so releasing these pauses nothing by
+ * itself.
  * Notifying (RFC #454 § 7.2, #470): a person's own subscriptions in an
  * organization, served by Notifying's view through the GUI host, and the
  * routes that subscribe, unsubscribe and send a test notice. The plugin is
@@ -66,10 +70,6 @@
  * no incident by itself — if Monitoring's defaultEnabled
  * (src/lib/plugins/bundled.ts) or its place in mgm_plugin_enabled_for_org's
  * default-off list changes, revisit.
- * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
- * super admin, and the routes that pause and resume a duty. No worker exists
- * until a job's release adds one, so releasing these pauses nothing by
- * itself.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,

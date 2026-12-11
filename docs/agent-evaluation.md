@@ -121,7 +121,7 @@ Synthetic data only. The evidence packet holds no prompt, model text or credenti
 
 ## 10. What runs outside CI, and why
 
-CI never runs arms 1 or 3. The `Test` gate holds no model credential and adds none: its database-backed suites are self-fixturing and use no repository secret (CLAUDE.md, "Required Merge Controls"), and the key is a person's own (ADR-009 decision 5). CI runs the harness only against its scripted double, which is deterministic and costs nothing, and runs arm 2's own tests (`docs/investigation-cases.md` §1). The three-arm comparison is run by hand by the maintainers named in §6, on a disposable installation, at a commit they record.
+CI never runs arms 1 or 3. Neither the `Test` nor the `Database tests` job holds a model credential or adds one: the database-backed suites are self-fixturing and use no repository secret (CLAUDE.md, "Required Merge Controls"), and the key is a person's own (ADR-009 decision 5). CI runs the harness only against its scripted double, which is deterministic and costs nothing, and runs arm 2's own tests (`docs/investigation-cases.md` §1). The three-arm comparison is run by hand by the maintainers named in §6, on a disposable installation, at a commit they record.
 
 **How the runner executes** (`scripts/evaluation/`, A3-13). On the installation of §2, with the app running against it (`npm run dev`, `MGM_METERING_FIXTURES` on), from a checkout at the commit under evaluation with no uncommitted changes:
 

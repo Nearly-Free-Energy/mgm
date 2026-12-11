@@ -61,7 +61,14 @@
 --
 --  6. Every change is a mgm_worker_events row in the same transaction, with
 --     the caller as its actor (§ 2, § 4.7); a call that changes nothing
---     writes no row.
+--     writes no row. An event with an actor (the caller's 'paused' or
+--     'resumed') is stamped clock_timestamp(), the time of the call, not
+--     the transaction's start: a pause that clears a lapsed pause writes the
+--     lapsed pause's 'resumed' event at now() (item 5) and its own 'paused'
+--     event after it, so the log, read in order of `at`, ends paused, as the
+--     worker is. The worker's paused_at and paused_until still count from
+--     now(), the time every other check in the call uses, so a 'paused'
+--     event's `at` may be a moment after the worker's paused_at.
 --
 --  7. Lock order (20261208120000 item 10): the pause and resume functions
 --     lock the worker row (FOR UPDATE) and touch no run, so a settle or a
@@ -86,7 +93,11 @@
 --     key 'oldest_eligible_seconds', a number of seconds, which a job that
 --     keeps a bound by its schedule writes on every succeeded run (RFC #398
 --     § 4.11: the retention duty, E5 #461). A job that writes no such key
---     shows none. The view flags an age over one day (§ 4.11). If a job
+--     shows none. The function answers the age as reported and the run's
+--     end (oldest_eligible_at); the view judges the age at the check, the
+--     reported age plus checked_at minus oldest_eligible_at, so a backlog
+--     that builds while the worker is paused or skipping still shows, and
+--     flags an age over one day (§ 4.11; workers-model.ts). If a job
 --     comes to write the age under another key, or needs another limit,
 --     change this function and WORKER_JOBS' comment together.
 --
@@ -283,8 +294,9 @@ BEGIN
   UPDATE public.mgm_workers
      SET paused_at = now(), paused_by = auth.uid(), paused_until = v_until
    WHERE id = v_worker.id;
-  INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id, paused_until)
-  VALUES (v_worker.id, 'paused', auth.uid(), v_until);
+  -- After any lapsed pause's 'resumed' event, stamped now() (header item 6).
+  INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id, paused_until, at)
+  VALUES (v_worker.id, 'paused', auth.uid(), v_until, clock_timestamp());
 
   RETURN QUERY SELECT 'paused'::TEXT, v_until;
 END;
@@ -358,8 +370,9 @@ BEGIN
     RETURN;
   END IF;
 
-  INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id)
-  VALUES (v_worker.id, 'resumed', auth.uid());
+  -- The caller's event, stamped at the call (header item 6).
+  INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id, at)
+  VALUES (v_worker.id, 'resumed', auth.uid(), clock_timestamp());
   RETURN QUERY SELECT 'resumed'::TEXT;
 END;
 $$;

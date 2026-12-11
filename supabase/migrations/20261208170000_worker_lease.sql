@@ -51,7 +51,8 @@
 --          fn_worker_run_settle keeps too, so two leases, or a lease and a
 --          settle, of one worker take turns and never deadlock;
 --       c. answers 'busy', recording nothing, while the worker's open run
---          has a lease_expires_at still in the future;
+--          has a lease_expires_at still in the future (judged by
+--          clock_timestamp(), item 6);
 --       d. settles an open run whose lease has expired as 'failed' with the
 --          error code lease_expired, through fn_worker_run_settle, before
 --          anything else: its route stopped, or was stopped, without settling
@@ -64,12 +65,12 @@
 --          so the workers view's "no recorded run" flag is not raised by a
 --          pause. A lapsed pause is not a pause: the run is leased, and its
 --          settle records the 'resumed' event;
---       f. otherwise inserts the open run, started now, with a lease that
---          ends the time bound plus 60 seconds later, and answers 'leased'
---          with its id. The lease outlives the run's time bound (§ 5) by the
---          margin a route needs to settle after its last step; a route still
---          working past it finds its run settled as expired and its settle
---          refused (worker_run_not_open).
+--       f. otherwise inserts the open run, started at clock_timestamp() (item
+--          6), with a lease that ends the time bound plus 60 seconds later,
+--          and answers 'leased' with its id. The lease outlives the run's
+--          time bound (§ 5) by the margin a route needs to settle after its
+--          last step; a route still working past it finds its run settled as
+--          expired and its settle refused (worker_run_not_open).
 --     The time bound comes from the caller, from WORKER_JOBS
 --     (src/lib/runtime/worker-jobs.ts), since fn_worker_job_spec does not
 --     carry it (20261208120000, at that function). The bound of 900 seconds
@@ -85,12 +86,13 @@
 --     worker_run_arguments, both from fn_worker_run_settle.
 --
 --  5. fn_worker_lease_live(_worker_id, _job, _run_id) returns _run_id while
---     that run is the worker's open run and its lease has not expired, or
---     raises 55000 with DETAIL worker_lease_not_live when the worker is not
---     the job's, the run is not the worker's, or the run is settled or its
---     lease has expired. It names the run, not only the worker, so a route
---     still working after its lease ran out is refused even once the next
---     lease has opened a new run of the same worker: its writes are never
+--     that run is the worker's open run and its lease has not expired (judged
+--     by clock_timestamp(), item 6), or raises 55000 with DETAIL
+--     worker_lease_not_live when the worker is not the job's, the run is not
+--     the worker's, or the run is settled or its lease has expired. It names
+--     the run, not only the worker, so a route still working after its lease
+--     ran out is refused even once the next lease has opened a new run of
+--     the same worker: its writes are never
 --     recorded against a run it does not hold. The route passes the run id
 --     it leased (request.worker.runId, src/lib/runtime/worker.ts). It takes
 --     the worker row FOR SHARE, so a settle or a new lease of that worker
@@ -101,10 +103,35 @@
 --     next run (ADR-010 decision 5), and a run already leased finishes within
 --     its time bound.
 --
---  6. Running release: nothing calls these functions until a job's route
+--  6. Which clock judges a lease. now() is the start of the transaction, so a
+--     call that waited on the worker row's lock (a lease behind a settle, a
+--     live check behind a new lease), or that comes late in a long
+--     transaction, would judge a lease as of a moment earlier than the one it
+--     runs at, and a live check could pass a write made after the lease
+--     ended. Both functions therefore judge expiry by
+--     clock_timestamp(), read after they hold the worker row: the live check
+--     refuses a lease that has ended by the time it runs, and fn_worker_lease
+--     agrees with it at every moment, so a lease it answers 'busy' for is one
+--     the live check still passes and one it settles as expired is one the
+--     live check refuses. fn_worker_lease also stamps the run it opens by
+--     clock_timestamp(), so a lease granted after a wait still runs its whole
+--     time bound and margin. The pause stays judged by now(), as
+--     20261208120000 item 7 defines it and as fn_worker_run_settle judges it
+--     in the same transaction (item 3e's skipped run, the 'resumed' event at
+--     a settle), so a lease and the settle it calls agree on it; a pause
+--     takes effect per run, not per write (item 5). If fn_worker_run_settle's
+--     pause judgement moves to clock_timestamp(), move item 3e's with it.
+--     fn_notifying_enqueue (20261208150000 item 6) keeps its own live-lease
+--     check by now(), and a merged migration is not edited; its one caller
+--     will be MON 5's fn_monitoring_apply, which calls fn_worker_lease_live
+--     first in the same transaction (item 1, RFC #454 § 5.4), so the clock's
+--     judgement governs. If fn_notifying_enqueue gains a caller that does
+--     not, re-issue its check by clock_timestamp() in a new migration.
+--
+--  7. Running release: nothing calls these functions until a job's route
 --     ships, and no worker row exists until a job's migration, so no cutover.
 --
---  7. Rollback:
+--  8. Rollback:
 --       DROP FUNCTION IF EXISTS public.fn_worker_lease_live(UUID, TEXT, UUID);
 --       DROP FUNCTION IF EXISTS public.fn_worker_lease_settle(UUID, TEXT, JSONB, TEXT);
 --       DROP FUNCTION IF EXISTS public.fn_worker_lease(TEXT, INTEGER, UUID);
@@ -131,6 +158,7 @@ DECLARE
   v_worker  public.mgm_workers%ROWTYPE;
   v_open    public.mgm_worker_runs%ROWTYPE;
   v_run     UUID;
+  v_start   TIMESTAMPTZ;
   v_expires TIMESTAMPTZ;
 BEGIN
   IF _job IS NULL OR _time_bound_seconds IS NULL OR _time_bound_seconds NOT BETWEEN 1 AND 900 THEN
@@ -162,8 +190,8 @@ BEGIN
     FROM public.mgm_worker_runs r
    WHERE r.worker_id = v_worker.id AND r.outcome IS NULL;
   IF FOUND THEN
-    IF v_open.lease_expires_at > now() THEN
-      -- Header item 3c.
+    -- Header items 3c and 6: the clock, read now that the worker row is held.
+    IF v_open.lease_expires_at > clock_timestamp() THEN
       RETURN QUERY SELECT 'busy'::TEXT, NULL::UUID, v_worker.id, NULL::TIMESTAMPTZ;
       RETURN;
     END IF;
@@ -172,7 +200,7 @@ BEGIN
     SELECT * INTO v_worker FROM public.mgm_workers w WHERE w.id = v_worker.id;
   END IF;
 
-  -- Header item 3e.
+  -- Header item 3e; the pause is judged by now() (header item 6).
   IF v_worker.ended_at IS NOT NULL OR v_worker.paused_until > now() THEN
     v_run := public.fn_worker_run_settle(v_worker.id, 'skipped');
     RETURN QUERY SELECT CASE WHEN v_worker.ended_at IS NOT NULL THEN 'ended' ELSE 'paused' END::TEXT,
@@ -180,9 +208,10 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Header item 3f.
+  -- Header items 3f and 6.
+  v_start := clock_timestamp();
   INSERT INTO public.mgm_worker_runs (worker_id, started_at, lease_expires_at)
-  VALUES (v_worker.id, now(), now() + make_interval(secs => _time_bound_seconds + 60))
+  VALUES (v_worker.id, v_start, v_start + make_interval(secs => _time_bound_seconds + 60))
   RETURNING id, lease_expires_at INTO v_run, v_expires;
 
   RETURN QUERY SELECT 'leased'::TEXT, v_run, v_worker.id, v_expires;
@@ -253,7 +282,7 @@ BEGIN
     SELECT r.id INTO v_run
       FROM public.mgm_worker_runs r
      WHERE r.id = _run_id AND r.worker_id = _worker_id
-       AND r.outcome IS NULL AND r.lease_expires_at > now();
+       AND r.outcome IS NULL AND r.lease_expires_at > clock_timestamp();  -- header item 6
   END IF;
   IF v_run IS NULL THEN
     RAISE EXCEPTION 'worker_lease_not_live: run % is not a live lease of worker % for job %', _run_id, _worker_id, _job

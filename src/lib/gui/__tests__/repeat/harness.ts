@@ -383,14 +383,14 @@ export async function snapshot(
   out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
   out.operation_agent_runs = await rows(svc, "operation_agent_runs", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
-  // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
-  Object.assign(out, notifyingRows(orgIds));
   // The microgrids' monitoring rules: Monitoring's route writes them, only through a database function.
   Object.assign(out, monitoringRows(mg));
   // The workers a case pauses or resumes, and their events: the routes write
   // both through definer functions (the service role reads them).
   out.mgm_workers = await rows(svc, "mgm_workers", [["id", workers]]);
   out.mgm_worker_events = await rows(svc, "mgm_worker_events", [["worker_id", workers]]);
+  // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
+  Object.assign(out, notifyingRows(orgIds));
   Object.assign(out, appRows(appUsers));
   return out;
 }

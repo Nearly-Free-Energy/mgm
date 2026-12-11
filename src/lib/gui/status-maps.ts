@@ -295,9 +295,11 @@ export const STATUS_MAPS = {
   // worker's next run, or a pause or resume, clears it (fn_worker_run_settle,
   // fn_worker_pause, fn_worker_resume; if another path comes to clear it,
   // revisit). A paused worker asks a person to resume it, so it carries a
-  // dot. An organization job's worker may also end.
+  // dot. An organization job's worker may also end. "Active" says only that
+  // no pause holds the worker; whether it is actually running is the
+  // workerCheck below ("Not running").
   workerState: {
-    running:      { label: "Running",     tone: "success"            },
+    active:       { label: "Active",      tone: "success"            },
     paused:       { label: "Paused",      tone: "warning", dot: true },
     pause_lapsed: { label: "Pause ended", tone: "neutral"            },
     ended:        { label: "Ended",       tone: "neutral"            },
