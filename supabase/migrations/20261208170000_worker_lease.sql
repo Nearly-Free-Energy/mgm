@@ -105,9 +105,10 @@
 --
 --  6. Which clock judges a lease. now() is the start of the transaction, so a
 --     call that waited on the worker row's lock (a lease behind a settle, a
---     live check behind a new lease) would judge a lease as of a moment
---     earlier than the one it runs at, and a live check could pass a write
---     made after the lease ended. Both functions therefore judge expiry by
+--     live check behind a new lease), or that comes late in a long
+--     transaction, would judge a lease as of a moment earlier than the one it
+--     runs at, and a live check could pass a write made after the lease
+--     ended. Both functions therefore judge expiry by
 --     clock_timestamp(), read after they hold the worker row: the live check
 --     refuses a lease that has ended by the time it runs, and fn_worker_lease
 --     agrees with it at every moment, so a lease it answers 'busy' for is one
@@ -120,6 +121,12 @@
 --     a settle), so a lease and the settle it calls agree on it; a pause
 --     takes effect per run, not per write (item 5). If fn_worker_run_settle's
 --     pause judgement moves to clock_timestamp(), move item 3e's with it.
+--     fn_notifying_enqueue (20261208150000 item 6) keeps its own live-lease
+--     check by now(), and a merged migration is not edited; its one caller
+--     will be MON 5's fn_monitoring_apply, which calls fn_worker_lease_live
+--     first in the same transaction (item 1, RFC #454 § 5.4), so the clock's
+--     judgement governs. If fn_notifying_enqueue gains a caller that does
+--     not, re-issue its check by clock_timestamp() in a new migration.
 --
 --  7. Running release: nothing calls these functions until a job's route
 --     ships, and no worker row exists until a job's migration, so no cutover.

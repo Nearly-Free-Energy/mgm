@@ -41,10 +41,11 @@ export type WorkerLease = WorkerIdentity & {
    * The deadline only stops new work: a step already in flight at it must
    * finish within the lease's margin (fn_worker_lease ends the lease the time
    * bound plus 60 seconds after it began, migration 20261208170000), or its
-   * write is refused by fn_worker_lease_live and the run ends as failed
-   * (`lease_expired`, when the next lease settles it), so each backend read,
-   * token fetch and mail send in a job gets a timeout below that margin; if
-   * fn_worker_lease's margin changes, revisit those timeouts.
+   * write is refused by fn_worker_lease_live and the run fails (settled by
+   * the route, or as `lease_expired` by the next lease if that comes first),
+   * so each backend read, token fetch and mail send in a job gets a timeout
+   * below that margin; if fn_worker_lease's margin changes, revisit those
+   * timeouts.
    */
   deadline: number;
 };
