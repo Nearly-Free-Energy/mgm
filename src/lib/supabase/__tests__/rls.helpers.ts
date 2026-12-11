@@ -376,7 +376,7 @@ export function runAsDatabaseOwner(sql: string): {
 type OwnerQueryResult = ReturnType<typeof runAsDatabaseOwner>;
 
 /** `runAsDatabaseOwner` in a connection of its own, without waiting for it. */
-function runAsDatabaseOwnerInBackground(sql: string): {
+export function runAsDatabaseOwnerInBackground(sql: string): {
   done: Promise<OwnerQueryResult>;
   finished: () => boolean;
 } {

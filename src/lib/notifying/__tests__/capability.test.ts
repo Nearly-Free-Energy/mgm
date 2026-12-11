@@ -33,6 +33,10 @@ function repo(overrides: Partial<NotifyingRepository> = {}): NotifyingRepository
     unsubscribe: vi.fn(async () => ({ data: true, error: null })),
     health: vi.fn(async () => ({ data: [], error: null })),
     sourceCounts: vi.fn(async () => ({ data: [], error: null })),
+    claimTestSend: vi.fn(async () => ({
+      data: [{ channel: "email", address: "me@example.test", sends_today: 1, sends_per_day: 5 }],
+      error: null,
+    })),
     ...overrides,
   };
 }
@@ -117,9 +121,37 @@ describe("NotifyingCapability", () => {
       await capability.unsubscribe({ topic: "x.y", channel: "email" }),
       await capability.health(),
       await capability.sourceCounts("x.y", SOURCE),
+      await capability.claimTestSend(),
     ]) {
       expect(result).toMatchObject({ ok: false, code: "notifying_scope_disposed" });
     }
     expect(r.isPluginEnabled).not.toHaveBeenCalled();
+  });
+
+  it("claims a test send after checking the plugin, and hands out where to send it with today's count", async () => {
+    const r = repo();
+    expect(await new NotifyingCapability(r, scope, () => true).claimTestSend()).toEqual({
+      ok: true,
+      data: { recipients: [{ channel: "email", address: "me@example.test" }], sendsToday: 1, sendsPerDay: 5 },
+    });
+    expect(r.isPluginEnabled).toHaveBeenCalledWith(ORG);
+    expect(r.claimTestSend).toHaveBeenCalledWith(ORG);
+  });
+
+  it("claims no test send while the plugin is off, and answers the daily limit as 429", async () => {
+    const off = repo({ isPluginEnabled: vi.fn(async () => false) });
+    expect(await new NotifyingCapability(off, scope, () => true).claimTestSend()).toMatchObject({ status: 409, code: "notifying_disabled" });
+    expect(off.claimTestSend).not.toHaveBeenCalled();
+    const spent = repo({
+      claimTestSend: vi.fn(async () => ({
+        data: null,
+        error: { code: "54000", details: "notifying_test_limit", message: "notifying_test_limit: spent" },
+      })),
+    });
+    expect(await new NotifyingCapability(spent, scope, () => true).claimTestSend()).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "notifying_test_limit",
+    });
   });
 });

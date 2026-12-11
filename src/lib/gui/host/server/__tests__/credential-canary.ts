@@ -13,7 +13,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { vi } from "vitest";
 import { runAsDatabaseOwner } from "@/lib/supabase/__tests__/rls.helpers";
 import { SYNTHETIC_EDGE_ID_PREFIX } from "@/lib/metering/fixture-provider";
-import { OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSION, TENANT_APP_PLUGIN_NAME, TENANT_APP_PLUGIN_VERSION } from "@/lib/plugins/bundled";
+import {
+  NOTIFYING_PLUGIN_NAME,
+  NOTIFYING_PLUGIN_VERSION,
+  OPERATIONS_PLUGIN_NAME,
+  OPERATIONS_PLUGIN_VERSION,
+  TENANT_APP_PLUGIN_NAME,
+  TENANT_APP_PLUGIN_VERSION,
+} from "@/lib/plugins/bundled";
 import type { EntityKind } from "../../../contract";
 import { fillPath } from "../../shared/merge-actions";
 import type { HostContext } from "../access";
@@ -401,6 +408,8 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
   site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: TENANT_APP_PLUGIN_NAME, version: TENANT_APP_PLUGIN_VERSION, enabled: true }]);
   // Investigations is off without a row too, and its assist action has an available() the canary must reach (#133 A3-8).
   site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: OPERATIONS_PLUGIN_NAME, version: OPERATIONS_PLUGIN_VERSION, enabled: true }]);
+  // Notifying is off without a row too: its watcher runs, and its test send's prepare is reached, only while it is on (#470).
+  site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: NOTIFYING_PLUGIN_NAME, version: NOTIFYING_PLUGIN_VERSION, enabled: true }]);
   for (const [table, row] of [...rows, ...site]) {
     const { error } = await svc.from(table).insert(row);
     if (error) throw new Error(`[canary] ${table}: ${error.message}`);

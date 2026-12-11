@@ -60,6 +60,8 @@ const VIEW_ROWS: Record<string, [title: string, group: NavGroup, icon: Icon, ord
   "tenant.home": ["My home", "operate", "tenants", 80, "tenant.home"],
   "tenant.usage": ["My usage", "operate", "readings", 81, "tenant.usage-month"],
   "tenant.apps": ["Connected apps", "operate", "accounts", 82, "tenant.connected-apps"],
+  // A person's own notice subscriptions in the organization (#470), beside Profile and Connected apps.
+  "notifying.notifications": ["Notifications", "system", "alert", 32, "notifying.subscriptions"],
   // The installation's workers, for super admins (#462).
   "org.workers": ["Workers", "system", "live", 50, "org.workers"],
 };

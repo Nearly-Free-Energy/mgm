@@ -248,6 +248,23 @@ export const STATUS_MAPS = {
     read:    { label: "Read",    tone: "success" },
     refused: { label: "Refused", tone: "warning" },
   },
+  // A person's own subscription to one notice topic on one channel
+  // (notifying.subscriptions, #470): held, not held, or held for a topic
+  // whose producing plugin is off for the organization, so nothing is sent
+  // on it now (RFC #454 § 4.9).
+  noticeSubscription: {
+    subscribed:     { label: "Subscribed",     tone: "success", dot: true },
+    not_subscribed: { label: "Not subscribed", tone: "neutral"            },
+    paused:         { label: "Paused",         tone: "warning"            },
+  },
+  // A subscription's minimum severity, on the one ladder signals and notices
+  // share (RFC #454 § 4.6; NOTICE_SEVERITIES in src/lib/notifying/topics.ts
+  // and the CHECK on notifying_subscriptions.minimum_severity).
+  noticeSeverity: {
+    info:     { label: "Everything",            tone: "neutral" },
+    warn:     { label: "Warnings and critical", tone: "warning" },
+    critical: { label: "Critical only",         tone: "danger"  },
+  },
   // Operations day tile statuses: a grid cut, the battery at its discharge
   // floor, houses without power.
   siteDay: {

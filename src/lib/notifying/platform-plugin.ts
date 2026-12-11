@@ -1,7 +1,8 @@
 /**
  * Notifying's platform plugin (RFC #454 § 3.2): registers the built-in
- * `email` channel into the root `noticeChannels` registry. NTF 3 (#470) adds
- * Notifying's surface contribution here. A root plugin, never a request one:
+ * `email` channel into the root `noticeChannels` registry. Notifying's surface
+ * contribution (NTF 3, #470) is registered by its own root plugin,
+ * ./surface-plugin.ts. A root plugin, never a request one:
  * it holds no request data and loads whatever any organization's switches
  * say, as the registries do.
  */

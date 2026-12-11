@@ -275,7 +275,14 @@ const MAY_CHANGE: Record<(typeof TABLES)[number], string[]> = {
   notifying_deliveries: [],
 };
 
-const PERSON_FUNCTIONS = ["fn_notifying_health", "fn_notifying_source_counts", "fn_notifying_subscribe", "fn_notifying_unsubscribe"];
+// fn_notifying_test_send is 20261209120000's (#470), held to the same grant; notifying_test_send.test.ts pins the rest of it.
+const PERSON_FUNCTIONS = [
+  "fn_notifying_health",
+  "fn_notifying_source_counts",
+  "fn_notifying_subscribe",
+  "fn_notifying_test_send",
+  "fn_notifying_unsubscribe",
+];
 const CLOSED_FUNCTIONS = [
   "fn_notifying_deliveries_guard_update",
   "fn_notifying_enqueue",

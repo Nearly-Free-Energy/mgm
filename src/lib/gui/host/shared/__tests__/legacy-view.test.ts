@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BILLING_SURFACE } from "@/lib/billing/surface";
 import { COMMUNITY_MANAGEMENT_SURFACE } from "@/lib/community-management/surface";
 import { METERING_SURFACE } from "@/lib/metering/surface";
+import { NOTIFYING_SURFACE } from "@/lib/notifying/surface";
 import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
 import { PAYMENTS_SURFACE } from "@/lib/payments/surface";
 import { MGM_BUNDLED_PLUGINS, type BundledPlugin } from "@/lib/plugins/bundled";
@@ -23,6 +24,7 @@ const SURFACES = [
   METERING_SURFACE,
   BILLING_SURFACE,
   PAYMENTS_SURFACE,
+  NOTIFYING_SURFACE,
 ];
 
 function manifest(superAdmin = true): Manifest {
@@ -170,6 +172,8 @@ describe("legacyView on every catalog page", () => {
       "/microgrids/[id]/investigations": ["operations.investigations", "community.microgrids"],
       "/microgrids/[id]/investigations/[operationId]": ["operations.investigation", "community.microgrids"],
       "/microgrids/[id]/investigations/[operationId]/run": ["operations.investigation-run", "community.microgrids"],
+      // A person's own notice subscriptions, under its own entry in the system group (#470).
+      "/organizations/[id]/notifications": ["notifying.subscriptions", "notifying.notifications"],
     };
     const served = ALL_PAGES.filter((p) => p.servedBy === "view");
     expect(served.map((p) => p.path).sort()).toEqual(Object.keys(SERVED).sort());

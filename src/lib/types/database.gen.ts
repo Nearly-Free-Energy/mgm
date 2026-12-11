@@ -1382,6 +1382,25 @@ export type Database = {
           },
         ]
       }
+      notifying_test_sends: {
+        Row: {
+          day: string
+          sends: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          day: string
+          sends: number
+          user_id: string
+        }
+        Update: {
+          day?: string
+          sends?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
       operation_agent_runs: {
         Row: {
           cost_micro: number
@@ -2953,6 +2972,15 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      fn_notifying_test_send: {
+        Args: { _org_id: string }
+        Returns: {
+          address: string
+          channel: string
+          sends_per_day: number
+          sends_today: number
+        }[]
       }
       fn_notifying_unsubscribe: {
         Args: { _channel: string; _org_id: string; _topic: string }

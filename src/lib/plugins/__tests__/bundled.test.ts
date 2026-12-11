@@ -142,7 +142,7 @@ describe("MGM bundled plugins", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("registers Notifying as a non-core plugin on the organization directory, with its tables and no route or page yet", () => {
+  it("registers Notifying as a non-core plugin on the organization directory, with its tables, its action routes and its page", () => {
     expect(NOTIFYING_PLUGIN).toMatchObject({
       alias: "notifying",
       core: false,
@@ -150,10 +150,10 @@ describe("MGM bundled plugins", () => {
       displayName: "Notifying",
       dependencies: [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
       provides: ["Notify Customers & Operators"],
-      // NTF 2 (#469) adds the worker route, NTF 3 (#470) the page and its action routes.
-      routes: [],
-      pages: [],
-      tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries"],
+      // NTF 3 (#470): the action routes and the subscriptions page. NTF 2 (#469) adds the worker route.
+      routes: ["/api/organizations/[id]/notifying"],
+      pages: [{ path: "/organizations/[id]/notifications", params: { id: "organization" }, servedBy: "view" }],
+      tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries", "notifying_test_sends"],
     });
     // No plugin depends on it, so it turns off with every other non-core
     // plugin on (RFC #454 § 3.3: Monitoring does not depend on Notifying).
