@@ -1021,8 +1021,11 @@ organization holds (#324, ADR-006 decision 13). An action declares
 action's `available()` and `prepare` an `InstallationRequest`
 (`installationActionRequest`). Only a core plugin's action may declare
 `installation`, since the gate needs an organization; the registration
-check refuses it elsewhere. No view offers an action no organization
-holds.
+check refuses it elsewhere. An action no organization holds is offered
+by no view but an installation view of its own plugin shown to a super
+admin, whose loader may link it with a prefill (`MergeInput.installation`
+in `src/lib/gui/host/shared/merge-actions.ts`): the workers view
+(`org.workers`, #462) links pausing and resuming a duty that way.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler

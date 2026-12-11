@@ -51,6 +51,10 @@
  * tenant's apps and links to /oauth/apps. An administrator ends another
  * person's app from the Users page (/api/users/<id>/apps/end) or from a
  * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
+ * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
+ * super admin, and the routes that pause and resume a duty. No worker exists
+ * until a job's release adds one, so releasing these pauses nothing by
+ * itself.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -228,6 +232,12 @@ const CLIENT_SIGN_IN_PAGE_ROUTES = [/^\/oauth\/(?:consent|code|apps)$/];
 // route Connected apps revokes one app through (DELETE, by the client's id).
 const CLIENT_SIGN_IN_API_ROUTES = [/^\/api\/auth\/(?:discovery|logout|oauth\/approvals|connected-apps\/[^/]+)$/];
 
+// The workers view (org.workers), served through the GUI host.
+const WORKERS_PAGE_ROUTES = [/^\/workers$/];
+
+// Pause and resume a duty (org.pause-worker, org.resume-worker).
+const WORKERS_API_ROUTES = [/^\/api\/mgm\/workers\/(?:pause|resume)$/];
+
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";
   return [
@@ -241,6 +251,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...TENANT_APP_PAGE_ROUTES,
     ...INVESTIGATION_PAGE_ROUTES,
     ...CLIENT_SIGN_IN_PAGE_ROUTES,
+    ...WORKERS_PAGE_ROUTES,
     ...PUBLIC_METADATA_ROUTES,
     ...RELEASE_1_API_ROUTES,
     ...RELEASE_2_API_ROUTES,
@@ -252,5 +263,6 @@ export function isReleasedRoute(pathname: string): boolean {
     ...TENANT_ACCESS_API_ROUTES,
     ...INVESTIGATION_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
+    ...WORKERS_API_ROUTES,
   ].some((pattern) => pattern.test(path));
 }
