@@ -18,7 +18,7 @@
  *    surface, and inventing one for a test would be a worse idea than reading
  *    the migration text — so it lives in
  *    `src/lib/__tests__/ems-guard-enumeration.test.ts`, needs no database, and
- *    runs in every CI job rather than only where a Supabase is up.
+ *    runs wherever the tests run, with or without a Supabase.
  *
  *    This file covers the behaviour that enumeration produces.
  *
