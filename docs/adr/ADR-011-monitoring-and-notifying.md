@@ -363,8 +363,9 @@ device connectivity (Metering, unchanged), diagnosing device faults
   microgrid not checked for ten minutes, or whose provider cannot read
   present values, or whose read was skipped because Metering is off. The
   `notifying.delivery` watcher signals a topic with no subscriber, a
-  delivery failed for good in the last seven days, or a pending delivery
-  more than ten minutes old. The workers view flags each job's failures.
+  delivery failed for good in the last seven days, or a delivery due for
+  more than ten minutes, by the heartbeat's rule below (one waiting for its
+  next retry is not due). The workers view flags each job's failures.
   And two optional heartbeats leave MGM: `MGM_MONITORING_HEARTBEAT_URL`,
   requested by `monitoring-evaluate` after each completed run, and
   `MGM_NOTIFYING_HEARTBEAT_URL`, requested by `notifying-deliver` after

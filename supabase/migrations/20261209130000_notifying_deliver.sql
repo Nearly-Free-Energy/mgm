@@ -27,7 +27,14 @@
 --                                                    one organization;
 --           fn_notifying_settle(_worker, _run, _delivery, _outcome, _error_code)
 --                                                    ends or retries one;
---           fn_notifying_prune(_worker, _run)        the retention pass.
+--           fn_notifying_prune(_worker, _run)        the retention pass;
+--       - two helpers those functions and fn_notifying_health share, so that
+--         what is claimable and what is overdue are written once (item 12):
+--         fn_notifying_delivery_claimable(_d, _n) and
+--         fn_notifying_overdue(_due_at);
+--       - fn_notifying_health (20261208150000) re-issued with the same
+--         signature, so the notifying.delivery watcher judges a pending
+--         delivery by when it is due, as the heartbeat does (item 12).
 --     No table, column, policy or table grant changes.
 --
 --  2. Grants (RFC #454 § 5.4, decision 5; RFC #398 open question 1, option
@@ -45,18 +52,21 @@
 --     That records, it does not narrow: anyone holding the service-role key
 --     can open a lease and then call them, so the key stays the boundary, as
 --     for the payments worker. fn_notifying_deliver_post is executable by no
---     role: pg_cron runs it as the owner who scheduled it. No grant to
---     mgm_agent (ADR-008 decision 7), and no table joins supabase_realtime.
+--     role: pg_cron runs it as the owner who scheduled it, and the two
+--     helpers of item 12 by no API role: they are SECURITY INVOKER, and
+--     their callers are definer functions, which run them as the owner. No
+--     grant to mgm_agent (ADR-008 decision 7), and no table joins
+--     supabase_realtime.
 --
 --  3. fn_notifying_due(_worker, _run): one row per organization where
 --     Notifying is on (mgm_plugin_enabled_for_org) that has a claimable
---     delivery (item 4's predicate) or a failing one, oldest first by the
---     earliest time a claimable one became due (next_retry_at; an
---     organization with none last), with the count of claimable ones (0 for
---     an organization with only failing ones), that time (NULL then),
---     `overdue`, true when it is more than ten minutes before now(), and
---     `failing`, true when the organization has a delivery still pending
---     whose last attempt failed (last_error_code is set, which a settle as
+--     delivery (item 4d's predicate, fn_notifying_delivery_claimable) or a
+--     failing one, oldest first by the earliest time a claimable one became
+--     due (next_retry_at; an organization with none last), with the count of
+--     claimable ones (0 for an organization with only failing ones), that
+--     time (NULL then), `overdue`, true when it is more than ten minutes
+--     before now() (fn_notifying_overdue, item 12), and `failing`, true when
+--     the organization has a delivery still pending whose last attempt failed (last_error_code is set, which a settle as
 --     sent clears and a retry sets), that was created more than ten
 --     minutes ago, while no delivery of the organization was sent in the
 --     last ten minutes. A delivery in its backoff is neither claimable nor
@@ -92,7 +102,9 @@
 --          id). So one person's notices about one source arrive in the order
 --          they happened; a delivery settled sent, failed or dropped releases
 --          the next. They are taken in the notice's created_at order, FOR
---          UPDATE SKIP LOCKED;
+--          UPDATE SKIP LOCKED. fn_notifying_delivery_claimable writes this
+--          predicate once, for the claim, fn_notifying_due and
+--          fn_notifying_health (item 12);
 --       e. for each: no subscription any more (ON DELETE SET NULL) is
 --          settled 'dropped' with 'subscription_gone'; a recipient who fails
 --          the staff re-check (fn_notifying_recipient_is_staff, 20261208150000
@@ -193,7 +205,34 @@
 --     one. Deliveries wait, pending, and are sent once it is promoted. No
 --     cutover.
 --
--- 12. Rollback:
+-- 12. Stuck is defined once (RFC § 5.2, § 6; the review of #483).
+--     fn_notifying_delivery_claimable(_d, _n) is item 4d's predicate for one
+--     delivery and its own notice (the caller joins them). fn_notifying_overdue
+--     (_due_at) is the ten-minute line: true when _due_at is more than ten
+--     minutes before now(), so a delivery due exactly ten minutes ago is not
+--     overdue yet. The claim takes what the first allows; fn_notifying_due's
+--     `overdue` is the second applied to the earliest claimable delivery's
+--     next_retry_at; and fn_notifying_health answers oldest_pending_at as the
+--     created_at of the oldest pending delivery that is claimable and
+--     overdue, and NULL when there is none. So a delivery waiting out its
+--     retry backoff, held back behind an earlier one, or under a live
+--     delivery lease is pending but not stuck, for the heartbeat and the
+--     watcher alike; health's `pending` still counts every pending delivery.
+--     The notifying.delivery watcher's `behind` signal
+--     (src/lib/notifying/surface/delivery-signals-model.ts) is raised exactly
+--     when a row has an oldest_pending_at and reads no clock of its own, so
+--     the signal and the route's stuck rule cannot disagree about which
+--     delivery is overdue. Two differences stay, on purpose: the heartbeat
+--     is also withheld while an organization is `failing` (item 3), which
+--     the signal does not show until a delivery fails for good; and
+--     fn_notifying_due leaves out an organization with Notifying off, while
+--     health does not, which shows nobody anything only because the host
+--     runs the watcher only while Notifying is on (src/lib/notifying/
+--     surface.ts); if it ever runs it while Notifying is off, revisit. fn_notifying_health keeps
+--     20261208150000's signature, checks, grant (authenticated alone, item 5
+--     there) and every other column.
+--
+-- 13. Rollback:
 --       SELECT cron.unschedule('mgm-notifying-deliver');
 --       DROP FUNCTION IF EXISTS public.fn_notifying_deliver_post();
 --       DROP FUNCTION IF EXISTS public.fn_notifying_prune(UUID, UUID);
@@ -201,6 +240,10 @@
 --       DROP FUNCTION IF EXISTS public.fn_notifying_claim(UUID, UUID, UUID, INTEGER);
 --       DROP FUNCTION IF EXISTS public.fn_notifying_due(UUID, UUID);
 --       DELETE FROM public.mgm_workers WHERE job = 'notifying-deliver';
+--     then re-issue fn_notifying_health as 20261208150000 has it, and only
+--     then
+--       DROP FUNCTION IF EXISTS public.fn_notifying_overdue(TIMESTAMPTZ);
+--       DROP FUNCTION IF EXISTS public.fn_notifying_delivery_claimable(public.notifying_deliveries, public.notifying_notices);
 --     then re-issue fn_worker_job_spec without the job (its rows go first,
 --     20261208120000 item 3), and remove the WORKER_JOBS and WORKER_ROUTES
 --     entries and the route.
@@ -250,6 +293,58 @@ WITH created AS (
 INSERT INTO public.mgm_worker_events (worker_id, action, actor_user_id)
 SELECT id, 'created', NULL FROM created;
 
+-- ── fn_notifying_delivery_claimable, fn_notifying_overdue ───────────────
+-- Header items 4d and 12. SECURITY INVOKER and executable by no API role:
+-- their callers are the definer functions below and fn_notifying_health,
+-- which run them as the owner.
+
+-- Header item 4d: whether one pending delivery may be claimed now. _n must be
+-- _d's own notice. The status is repeated by the callers only so that the
+-- partial index notifying_deliveries_due_idx serves them; this decides.
+CREATE OR REPLACE FUNCTION public.fn_notifying_delivery_claimable(
+  _d public.notifying_deliveries,
+  _n public.notifying_notices
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+  SELECT _d.status = 'pending'
+     AND _d.next_retry_at <= now()
+     AND (_d.lease_expires_at IS NULL OR _d.lease_expires_at <= now())
+     AND NOT EXISTS (
+       SELECT 1
+         FROM public.notifying_deliveries e
+         JOIN public.notifying_notices m ON m.id = e.notice_id AND m.org_id = e.org_id
+        WHERE e.subscription_id = _d.subscription_id
+          AND e.status = 'pending'
+          AND m.topic = _n.topic
+          AND m.source_id = _n.source_id
+          AND (m.created_at, m.id) < (_n.created_at, _n.id));
+$$;
+
+-- No GRANT, on purpose (header item 2).
+REVOKE EXECUTE ON FUNCTION public.fn_notifying_delivery_claimable(public.notifying_deliveries, public.notifying_notices)
+  FROM PUBLIC, anon, authenticated, service_role;
+
+-- Header item 12: a claimable delivery due since _due_at is overdue, the job
+-- stopped or behind, once that is more than ten minutes ago (RFC § 5.2, § 6).
+-- NULL for a NULL time.
+CREATE OR REPLACE FUNCTION public.fn_notifying_overdue(_due_at TIMESTAMPTZ)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+  SELECT _due_at < now() - interval '10 minutes';
+$$;
+
+-- No GRANT, on purpose (header item 2).
+REVOKE EXECUTE ON FUNCTION public.fn_notifying_overdue(TIMESTAMPTZ) FROM PUBLIC, anon, authenticated, service_role;
+
 -- ── fn_notifying_due ────────────────────────────────────────────────────
 -- Header item 3. Granted to service_role alone (header item 2).
 CREATE OR REPLACE FUNCTION public.fn_notifying_due(_worker UUID, _run UUID)
@@ -266,8 +361,9 @@ BEGIN
   END IF;
   PERFORM public.fn_worker_lease_live(_worker, 'notifying-deliver', _run);
 
-  -- The claimable predicate is header item 4d's, as fn_notifying_claim
-  -- writes it; change the two together. The failing one is item 3's: a
+  -- The claimable predicate and the ten-minute line are header item 12's
+  -- functions, which fn_notifying_claim and fn_notifying_health call too.
+  -- The failing one is item 3's: a
   -- retry is settled with its error code and a sent clears it
   -- (fn_notifying_settle), so a pending delivery with one has failed its
   -- last attempt; if settle stops setting last_error_code on a retry,
@@ -276,24 +372,14 @@ BEGIN
   SELECT COALESCE(g.org_id, f.org_id),
          COALESCE(g.due, 0),
          g.oldest_due_at,
-         COALESCE(g.oldest_due_at <= now() - interval '10 minutes', false),
+         COALESCE(public.fn_notifying_overdue(g.oldest_due_at), false),
          f.org_id IS NOT NULL
     FROM (
       SELECT d.org_id, count(*)::INTEGER AS due, min(d.next_retry_at) AS oldest_due_at
         FROM public.notifying_deliveries d
         JOIN public.notifying_notices n ON n.id = d.notice_id AND n.org_id = d.org_id
        WHERE d.status = 'pending'
-         AND d.next_retry_at <= now()
-         AND (d.lease_expires_at IS NULL OR d.lease_expires_at <= now())
-         AND NOT EXISTS (
-           SELECT 1
-             FROM public.notifying_deliveries e
-             JOIN public.notifying_notices m ON m.id = e.notice_id AND m.org_id = e.org_id
-            WHERE e.subscription_id = d.subscription_id
-              AND e.status = 'pending'
-              AND m.topic = n.topic
-              AND m.source_id = n.source_id
-              AND (m.created_at, m.id) < (n.created_at, n.id))
+         AND public.fn_notifying_delivery_claimable(d, n)
        GROUP BY d.org_id
     ) g
     FULL JOIN (
@@ -398,8 +484,8 @@ BEGIN
       FROM dropped dr;
   END IF;
 
-  -- Header item 4d. The claimable predicate, as fn_notifying_due writes it;
-  -- change the two together.
+  -- Header item 4d. The claimable predicate (header item 12's function,
+  -- which fn_notifying_due and fn_notifying_health call too).
   FOR v_row IN
     SELECT d.id AS delivery_id, d.subscription_id, d.channel, d.attempt_count,
            n.id AS notice_id, n.topic, n.event, n.severity, n.source_id, n.facts, n.labels,
@@ -408,17 +494,7 @@ BEGIN
       JOIN public.notifying_notices n ON n.id = d.notice_id AND n.org_id = d.org_id
      WHERE d.org_id = _org
        AND d.status = 'pending'
-       AND d.next_retry_at <= now()
-       AND (d.lease_expires_at IS NULL OR d.lease_expires_at <= now())
-       AND NOT EXISTS (
-         SELECT 1
-           FROM public.notifying_deliveries e
-           JOIN public.notifying_notices m ON m.id = e.notice_id AND m.org_id = e.org_id
-          WHERE e.subscription_id = d.subscription_id
-            AND e.status = 'pending'
-            AND m.topic = n.topic
-            AND m.source_id = n.source_id
-            AND (m.created_at, m.id) < (n.created_at, n.id))
+       AND public.fn_notifying_delivery_claimable(d, n)
      ORDER BY n.created_at, n.id, d.id
      LIMIT _limit
        FOR UPDATE OF d SKIP LOCKED
@@ -607,6 +683,89 @@ $$;
 -- person or client runs the retention pass.
 REVOKE EXECUTE ON FUNCTION public.fn_notifying_prune(UUID, UUID) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.fn_notifying_prune(UUID, UUID) TO service_role;
+
+-- ── fn_notifying_health ─────────────────────────────────────────────────
+-- 20261208150000's function, re-issued with the same signature, checks and
+-- grant (header item 12): oldest_pending_at is now the created_at of the
+-- oldest pending delivery that is claimable and overdue, NULL when none is,
+-- so the watcher's `behind` signal agrees with the heartbeat. Every other
+-- column is as it was.
+CREATE OR REPLACE FUNCTION public.fn_notifying_health(_org_id UUID)
+RETURNS TABLE (
+  topic TEXT,
+  subscribers INTEGER,
+  pending INTEGER,
+  oldest_pending_at TIMESTAMPTZ,
+  failed_last_7_days INTEGER,
+  last_sent_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'notifying_unauthenticated: sign in to read notice health'
+      USING ERRCODE = '42501', DETAIL = 'notifying_unauthenticated';
+  END IF;
+
+  IF _org_id IS NULL THEN
+    RAISE EXCEPTION 'notifying_arguments: an organization'
+      USING ERRCODE = '22023', DETAIL = 'notifying_arguments';
+  END IF;
+
+  IF NOT user_can_access_org(_org_id) THEN
+    RAISE EXCEPTION 'notifying_forbidden: not staff of this organization'
+      USING ERRCODE = '42501', DETAIL = 'notifying_forbidden';
+  END IF;
+
+  RETURN QUERY
+  WITH subs AS (
+    SELECT s.topic, count(DISTINCT s.user_id)::INTEGER AS n
+      FROM public.notifying_subscriptions s
+     WHERE s.org_id = _org_id
+       AND public.fn_notifying_recipient_is_staff(s.user_id, _org_id)
+     GROUP BY s.topic
+  ),
+  dels AS (
+    SELECT n.topic,
+           count(*) FILTER (WHERE d.status = 'pending')::INTEGER AS pending,
+           min(d.created_at) FILTER (
+             WHERE d.status = 'pending'
+               AND public.fn_notifying_delivery_claimable(d, n)
+               AND public.fn_notifying_overdue(d.next_retry_at)
+           ) AS oldest_pending_at,
+           count(*) FILTER (WHERE d.status = 'failed' AND d.settled_at > now() - interval '7 days')::INTEGER AS failed_7d,
+           max(d.settled_at) FILTER (WHERE d.status = 'sent') AS last_sent_at
+      FROM public.notifying_deliveries d
+      JOIN public.notifying_notices n ON n.id = d.notice_id AND n.org_id = d.org_id
+     WHERE d.org_id = _org_id
+     GROUP BY n.topic
+  ),
+  topics AS (
+    SELECT s2.topic FROM public.notifying_subscriptions s2 WHERE s2.org_id = _org_id
+    UNION
+    SELECT d2.topic FROM dels d2
+  )
+  SELECT t.topic,
+         COALESCE(subs.n, 0),
+         COALESCE(dels.pending, 0),
+         dels.oldest_pending_at,
+         COALESCE(dels.failed_7d, 0),
+         dels.last_sent_at
+    FROM topics t
+    LEFT JOIN subs ON subs.topic = t.topic
+    LEFT JOIN dels ON dels.topic = t.topic
+   ORDER BY t.topic;
+END;
+$$;
+
+-- 20261208150000 header item 5: decided by auth.uid(), which the service role
+-- does not carry, so authenticated alone (the operations functions' exception
+-- to the definer convention).
+REVOKE EXECUTE ON FUNCTION public.fn_notifying_health(UUID) FROM PUBLIC, anon, service_role;
+GRANT  EXECUTE ON FUNCTION public.fn_notifying_health(UUID) TO authenticated;
 
 -- ── The cron entry ──────────────────────────────────────────────────────
 -- Header item 9. Executable by no role: pg_cron runs it as its owner.

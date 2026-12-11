@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { createFmt } from "@/lib/gui/fmt";
 import type { NotifyingHealthRow } from "@/lib/types/domain";
-import { buildDeliverySignals, PENDING_TOO_LONG_MS } from "../delivery-signals-model";
+import { buildDeliverySignals } from "../delivery-signals-model";
 
 const fmt = createFmt({ locale: "en-GB" });
 const ORG = "0e700000-0000-4000-8000-000000000001";
@@ -59,10 +59,12 @@ describe("buildDeliverySignals", () => {
     ]);
   });
 
-  it("reports a pending delivery older than ten minutes as critical, and not one younger", () => {
-    const old = new Date(NOW.getTime() - PENDING_TOO_LONG_MS - 1000).toISOString();
-    const young = new Date(NOW.getTime() - PENDING_TOO_LONG_MS + 1000).toISOString();
-    expect(build([health({ pending: 2, oldest_pending_at: young })])).toEqual([]);
+  // fn_notifying_health answers oldest_pending_at only for a delivery due for more than ten minutes
+  // (20261209130000 item 12; notifying_deliver.test.ts pins that rule), so the model reads no clock.
+  it("reports deliveries as stuck, critical, exactly when health names an overdue one, and not for pending deliveries none of which is overdue", () => {
+    const old = new Date(NOW.getTime() - 3 * 3_600_000).toISOString();
+    // Pending, waiting out a backoff or not due yet: health gives no time.
+    expect(build([health({ pending: 2 })])).toEqual([]);
     const [behind] = build([health({ pending: 2, oldest_pending_at: old })]);
     expect(behind).toMatchObject({
       id: "behind",
@@ -76,7 +78,7 @@ describe("buildDeliverySignals", () => {
   });
 
   it("orders what is stuck before what failed before what nobody receives", () => {
-    const old = new Date(NOW.getTime() - 2 * PENDING_TOO_LONG_MS).toISOString();
+    const old = new Date(NOW.getTime() - 20 * 60_000).toISOString();
     expect(build([health({ subscribers: 0, pending: 1, oldest_pending_at: old, failed_last_7_days: 3 })]).map((s) => s.id)).toEqual([
       "behind",
       "failed:monitoring.incident",

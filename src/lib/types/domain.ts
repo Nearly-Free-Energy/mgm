@@ -72,7 +72,7 @@ export type OperationAgentRun =
  */
 export type NotifyingSubscription =
   Database["public"]["Tables"]["notifying_subscriptions"]["Row"];
-/** A row of fn_notifying_health: one topic's subscriber, pending and failed counts and times. */
+/** A row of fn_notifying_health: one topic's subscriber, pending and failed counts and times; `oldest_pending_at` is set only for a delivery due for more than ten minutes (20261209130000 header item 12). */
 export type NotifyingHealthRow =
   Database["public"]["Functions"]["fn_notifying_health"]["Returns"][number];
 /** A row of fn_notifying_source_counts: one event's notices and their deliveries by status. */

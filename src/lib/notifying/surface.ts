@@ -19,7 +19,7 @@ import "server-only";
  * for the organization.
  *
  * The watcher reads stored rows only (fn_notifying_health, counts and
- * times): deliveries waiting too long, deliveries failed for good in the
+ * times): deliveries due for too long, deliveries failed for good in the
  * last seven days, and topics whose producer is on that nobody subscribes
  * to. The host runs it only while Notifying is on.
  *
