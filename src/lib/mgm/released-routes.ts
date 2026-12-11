@@ -52,9 +52,10 @@
  * person's app from the Users page (/api/users/<id>/apps/end) or from a
  * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
  * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
- * super admin, and the routes that pause and resume a duty. No worker exists
- * until a job's release adds one, so releasing these pauses nothing by
- * itself.
+ * super admin, and the routes that pause and resume a duty. They act on the
+ * worker that exists: notifying-deliver (#469), a duty a super admin can
+ * pause for at most 24 hours, so releasing these can pause it. If a job's
+ * worker is added or removed, revisit this.
  * Notifying (RFC #454 § 7.2, #470): a person's own subscriptions in an
  * organization, served by Notifying's view through the GUI host, and the
  * routes that subscribe, unsubscribe and send a test notice. The plugin is
@@ -62,6 +63,12 @@
  * these gives nobody a page or a write by itself — if Notifying's
  * defaultEnabled (src/lib/plugins/bundled.ts) or its place in
  * mgm_plugin_enabled_for_org's default-off list changes, revisit.
+ * Worker routes (RFC #398 § 5): the routes pg_cron calls with the
+ * scheduler's header secret, one per application job, each listed in
+ * WORKER_ROUTES (src/lib/runtime/worker-routes.ts), which makes it a public
+ * path in middleware. Notifying's delivery (#469) is the first. A run takes
+ * work only from organizations with the plugin on, which is off until a
+ * manager turns it on, so releasing the route sends nothing by itself.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
