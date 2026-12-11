@@ -343,16 +343,17 @@ export function apiRouteFiles(dir = path.join(APP, "api")): RouteFile[] {
 }
 
 /**
- * The write methods a route file exports, read with the TypeScript AST so
+ * The value names a route file exports, read with the TypeScript AST so
  * that every export form counts: `export [async] function M`,
  * `export const M =` with any initializer (a named function, an arrow
  * function, a factory call), a destructured `export const { M } =`, and
  * `export { h as M }` with or without `from`. `handlerSources` below finds
  * only the first form and `export const M = name;` (HANDLER_RE);
- * described-writes.test.ts checks that it finds every method this does.
- * Throws on `export * from`, which hides what the file exports.
+ * described-writes.test.ts checks that it finds every method
+ * exportedWriteMethods does. Type-only exports are left out. Throws on
+ * `export * from`, which hides what the file exports.
  */
-export function exportedWriteMethods(text: string): Set<string> {
+export function exportedNames(text: string): Set<string> {
   const file = ts.createSourceFile("route.ts", text, ts.ScriptTarget.Latest, true);
   const names: string[] = [];
   const bind = (name: ts.BindingName): void => {
@@ -374,7 +375,12 @@ export function exportedWriteMethods(text: string): Set<string> {
       }
     }
   }
-  return new Set(names.filter((name) => WRITE_METHODS.has(name)));
+  return new Set(names);
+}
+
+/** The write methods a route file exports, in any form exportedNames reads. */
+export function exportedWriteMethods(text: string): Set<string> {
+  return new Set([...exportedNames(text)].filter((name) => WRITE_METHODS.has(name)));
 }
 
 /** Top-level declarations: `name → source text` (functions and arrow consts). */

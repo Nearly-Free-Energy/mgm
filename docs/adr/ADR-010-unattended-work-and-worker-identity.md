@@ -16,10 +16,10 @@ exact edits.
 **Most of this ADR is not built yet.** It records a decided design. Where a
 decision names a table, role, function or route, the work item that builds
 it is named beside it. Until that item merges, the code does not do what
-this ADR says. E2 was a spike and built nothing; E3 is built (#479, migration
-`20261208120000`), and so is E6 (#462, migration `20261209100000`); E7 is
-this ADR (#477); E4, E5 and E8 build the rest. The work items are #398's E2
-to E8:
+this ADR says. E2 was a spike and built nothing; E3 and E8 are built (#479
+and #480, migrations `20261208120000` and `20261208170000`), and so is E6
+(#462, migration `20261209100000`); E7 is this ADR (#477); E4 and E5
+build the rest. The work items are #398's E2 to E8:
 
 | Item | What it builds |
 |---|---|
@@ -29,7 +29,7 @@ to E8:
 | E5 (#461) | Phase 2: the retention duty, the shared retention pass and the re-issued `fn_operation_create`. |
 | E6 (#462) | Phase 3: the workers view, with its flags, pause and resume. Built: `fn_worker_status`, `fn_worker_pause` and `fn_worker_resume` (migration `20261209100000`), the `org.workers` view at `/workers` and the `org.pause-worker` and `org.resume-worker` actions. |
 | E7 (#463) | This ADR, and the edits to #133, ADR-007 and CLAUDE.md. |
-| E8 (#464) | Phase 4: application jobs, `composeWorker`, `WORKER_ROUTES` and the scheduler's header secret. |
+| E8 (#464) | Phase 4: application jobs, `composeWorker`, `WORKER_ROUTES` and the scheduler's header secret. Built by #480. |
 
 ## Context
 
