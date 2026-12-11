@@ -45,7 +45,7 @@ this list with it.
 
 Leave unticked; the merger ticks these.
 
-- [ ] `Test`, all `CodeQL` entries and `Build` are green
+- [ ] `Test`, `Database tests`, all `CodeQL` entries and `Build` are green
 - [ ] Every commit shows **Verified** and ends with `Signed-off-by:` (`git commit -s`); a merge that only brings in `main` needs no sign-off
 - [ ] If this PR changes a path listed in `.github/CODEOWNERS`: approved on the final head commit by a code owner who did not push that change
 - [ ] Merged by squash or merge commit, never by rebase

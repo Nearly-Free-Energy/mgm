@@ -57,7 +57,8 @@ Merging is a maintainer social contract. GitHub does not block a merge that brea
 
 | Item | What it proves |
 |---|---|
-| `Test` | Type check, lint, database rehearsals, the full test suite, and a browser smoke test at 360 px |
+| `Test` | Type check, lint, database rehearsals, the test suite except the database suites below, and a browser smoke test at 360 px |
+| `Database tests` | The database-backed suites that run one file at a time (the `rls` project), against a database of their own |
 | `CodeQL` (both entries) | Static security analysis |
 | `Build` | The production build succeeds with no hosting provider and no secrets, and stays within its first-load size budgets |
 | Verified signatures | Every commit is cryptographically signed |

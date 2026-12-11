@@ -13,7 +13,7 @@
  *   3. Follow the answer only to this site's code page.
  *
  * Its own module, with the network calls passed in, so the page's tests and
- * the sign-in test in the Test gate run exactly this sequence.
+ * the sign-in test in the `Database tests` job run exactly this sequence.
  */
 import type { AuthOAuthServerApi } from "@supabase/supabase-js";
 import { APPROVALS_ROUTE, isCodePageUrl } from "@/lib/auth/client-consent";
