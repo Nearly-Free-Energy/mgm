@@ -3003,6 +3003,19 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: number
       }
+      fn_notifying_delivery_claimable: {
+        Args: {
+          _d: Omit<
+            Database["public"]["Tables"]["notifying_deliveries"]["Row"],
+            Database["public"]["Tables"]["notifying_deliveries"]["ComputedFields"]
+          >
+          _n: Omit<
+            Database["public"]["Tables"]["notifying_notices"]["Row"],
+            Database["public"]["Tables"]["notifying_notices"]["ComputedFields"]
+          >
+        }
+        Returns: boolean
+      }
       fn_notifying_due: {
         Args: { _run: string; _worker: string }
         Returns: {
@@ -3038,6 +3051,7 @@ export type Database = {
           topic: string
         }[]
       }
+      fn_notifying_overdue: { Args: { _due_at: string }; Returns: boolean }
       fn_notifying_prune: {
         Args: { _run: string; _worker: string }
         Returns: Record<string, unknown>

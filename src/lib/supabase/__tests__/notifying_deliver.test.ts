@@ -23,7 +23,10 @@
  *   - fn_notifying_settle: sent, the retry backoff, failed for good after
  *     the 8th attempt, failed, dropped, and its refusals in order;
  *   - fn_notifying_due: organizations where Notifying is on, oldest first,
- *     held-back deliveries not counted, `overdue` past ten minutes, and
+ *     held-back deliveries not counted, `overdue` past ten minutes (and
+ *     fn_notifying_health's oldest_pending_at agreeing with it for a delivery
+ *     in its backoff, due ten minutes exactly or more, held back, or leased),
+ *     and
  *     `failing` for an organization whose pending delivery's last attempt
  *     failed more than ten minutes after its creation, with nothing sent
  *     there lately, though nothing is claimable;
@@ -758,6 +761,58 @@ desc("20261209130000_notifying_deliver.sql", { timeout: 120_000 }, () => {
         failed([notice(12, { source: "a4690000-0000-4000-8009-000000000003", age: "2 minutes" }), delivery(23, 12, 2, { age: "2 minutes" })]),
       ),
     ).toEqual([{ org: F.orgA, due: 1, oldest: false, overdue: false, failing: true }]);
+  });
+
+  it("calls a delivery stuck only once it is claimable and has been due for more than ten minutes, alike for fn_notifying_due's overdue and fn_notifying_health's oldest_pending_at", () => {
+    // One case per block, since both answers are per organization or topic.
+    // The block is one transaction, so now() is fixed and ten minutes exactly is ten minutes.
+    const stuck = (lines: string[]) =>
+      ownerReport<{ overdue: boolean; oldest: string | null; created: string | null; pending: number }>(
+        [
+          sub(1, managerA.userId),
+          ...lines,
+          val("overdue", `COALESCE((SELECT bool_or(d.overdue) FROM public.fn_notifying_due(v_w, v_run) d WHERE d.org_id = '${F.orgA}'), false)`),
+          val("created", `(SELECT min(created_at) FROM public.notifying_deliveries WHERE org_id = '${F.orgA}' AND id = '${id(21)}')`),
+          // Health, read as the manager of A, as the watcher reads it.
+          `  PERFORM set_config('request.jwt.claims', '${JSON.stringify({ sub: managerA.userId, role: "authenticated" })}', true);`,
+          "  SET LOCAL ROLE authenticated;",
+          val("oldest", `(SELECT h.oldest_pending_at FROM public.fn_notifying_health('${F.orgA}') h WHERE h.topic = '${TOPIC}')`),
+          val("pending", `(SELECT h.pending FROM public.fn_notifying_health('${F.orgA}') h WHERE h.topic = '${TOPIC}')`),
+          "  RESET ROLE;",
+        ].join("\n"),
+      );
+    const behind = (r: { overdue: boolean; oldest: string | null; created: string | null }) => {
+      // The two agree, and health names the stuck delivery's creation.
+      expect(r.oldest === null, "health and fn_notifying_due agree").toBe(!r.overdue);
+      if (r.oldest !== null) expect(Date.parse(r.oldest)).toBe(Date.parse(r.created!));
+      return r.overdue;
+    };
+
+    // Waiting out its backoff after two failed attempts: created two hours ago, due in five minutes.
+    const backoff = stuck([notice(10, { age: "2 hours" }), delivery(21, 10, 1, { age: "2 hours", due: "-5 minutes", attempts: 2, error: "email_unreachable" })]);
+    expect(behind(backoff)).toBe(false);
+    expect(backoff.pending).toBe(1);
+    // Due for eleven minutes: stuck.
+    expect(behind(stuck([notice(10, { age: "2 hours" }), delivery(21, 10, 1, { age: "2 hours", due: "11 minutes", attempts: 2, error: "email_unreachable" })]))).toBe(true);
+    // Due ten minutes ago exactly: not yet.
+    expect(behind(stuck([notice(10, { age: "2 hours" }), delivery(21, 10, 1, { age: "2 hours", due: "10 minutes" })]))).toBe(false);
+    // Ten minutes and a second: stuck.
+    expect(behind(stuck([notice(10, { age: "2 hours" }), delivery(21, 10, 1, { age: "2 hours", due: "10 minutes 1 second" })]))).toBe(true);
+    // Due for an hour but held back behind the same subscriber's earlier notice about the source, itself in its backoff: not stuck.
+    expect(
+      behind(
+        stuck([
+          notice(9, { age: "3 hours" }),
+          delivery(20, 9, 1, { age: "3 hours", due: "-5 minutes", attempts: 3, error: "email_unreachable" }),
+          notice(10, { event: "resolved", age: "1 hour" }),
+          delivery(21, 10, 1, { age: "1 hour" }),
+        ]),
+      ),
+    ).toBe(false);
+    // Due for an hour and being sent under a live delivery lease: not stuck.
+    expect(behind(stuck([notice(10, { age: "1 hour" }), delivery(21, 10, 1, { age: "1 hour", lease: "1 minute" })]))).toBe(false);
+    // Due for an hour under a lease that has run out: stuck again.
+    expect(behind(stuck([notice(10, { age: "1 hour" }), delivery(21, 10, 1, { age: "1 hour", lease: "-1 minute" })]))).toBe(true);
   });
 
   // ── fn_notifying_prune ─────────────────────────────────────────────────

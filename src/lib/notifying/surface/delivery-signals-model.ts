@@ -4,9 +4,17 @@
  * only (fn_notifying_health, counts and times, read with the person's own
  * client).
  *
- *   - `behind`: the oldest pending delivery is more than ten minutes old,
- *     which means the notifying-deliver job has stopped or fallen behind.
- *     Critical: someone must act, or nobody is told of anything.
+ *   - `behind`: a delivery has been due for more than ten minutes, which
+ *     means the notifying-deliver job has stopped or fallen behind. Critical:
+ *     someone must act, or nobody is told of anything. The database decides
+ *     it: fn_notifying_health answers `oldest_pending_at` only for a pending
+ *     delivery that is claimable and overdue, by the same two functions that
+ *     decide the route's heartbeat (fn_notifying_delivery_claimable and
+ *     fn_notifying_overdue, 20261209130000 header item 12), and NULL
+ *     otherwise. So a delivery waiting out its retry backoff, held behind an
+ *     earlier one or being sent is pending without being behind, and this
+ *     model reads no clock for it: if health stops answering NULL for those,
+ *     revisit.
  *   - `failed:<topic>`: deliveries of a topic failed for good in the last
  *     seven days. Warn: notices are being lost, while others still arrive.
  *   - `unsubscribed:<topic>`: a topic whose producer is on and that nobody
@@ -23,9 +31,6 @@
 import { MAX_SIGNALS_PER_SOURCE, type Fmt, type SignalOut } from "@/lib/gui/surface";
 import type { NotifyingHealthRow } from "@/lib/types/domain";
 import { subscriptionsHref } from "./names";
-
-/** A pending delivery older than this means the delivery job has stopped or fallen behind (RFC § 6). */
-export const PENDING_TOO_LONG_MS = 10 * 60_000;
 
 export type WatchedTopic = { id: string; title: string; producerOn: boolean };
 
@@ -52,11 +57,12 @@ export function buildDeliverySignals({
   const byTopic = new Map(health.map((h) => [h.topic, h]));
   const signals: SignalOut[] = [];
 
+  // Set only for a delivery overdue by the heartbeat's rule (the comment at the top).
   const oldest = health
     .map((h) => h.oldest_pending_at)
     .filter((at): at is string => typeof at === "string")
     .sort()[0];
-  if (oldest && now.getTime() - Date.parse(oldest) > PENDING_TOO_LONG_MS) {
+  if (oldest) {
     const pending = health.reduce((n, h) => n + h.pending, 0);
     signals.push({
       id: "behind",

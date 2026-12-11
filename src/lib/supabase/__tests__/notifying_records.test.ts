@@ -291,8 +291,11 @@ const CLOSED_FUNCTIONS = [
   "fn_notifying_deliveries_guard_update",
   // The job's cron entry's function (20261209130000), run by pg_cron as its owner.
   "fn_notifying_deliver_post",
+  // 20261209130000's helpers (header item 12), run as the owner by the worker functions and health.
+  "fn_notifying_delivery_claimable",
   "fn_notifying_enqueue",
   "fn_notifying_notices_guard_update",
+  "fn_notifying_overdue",
   "fn_notifying_recipient_is_staff",
   "fn_notifying_subscriptions_guard_update",
 ];
@@ -805,7 +808,9 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
         // Health and counts, read as the manager of A.
         asUser(managerA.userId),
         val("health", `SELECT jsonb_agg(to_jsonb(h) - 'oldest_pending_at') FROM public.fn_notifying_health('${F.orgA}') h`),
-        val("health_has_oldest", `SELECT bool_and(oldest_pending_at IS NOT NULL) FROM public.fn_notifying_health('${F.orgA}')`),
+        // Just handed over, so due now and not overdue: no time (20261209130000 header item 12;
+        // notifying_deliver.test.ts pins when one is overdue).
+        val("health_has_oldest", `SELECT bool_or(oldest_pending_at IS NOT NULL) FROM public.fn_notifying_health('${F.orgA}')`),
         val("counts", `SELECT jsonb_agg(to_jsonb(c)) FROM public.fn_notifying_source_counts('${F.orgA}', '${TOPIC}', '${F.source}') c`),
         // Another organization's source is not found through one's own.
         asUser(managerB.userId),
@@ -847,7 +852,7 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
     expect(r.health).toEqual([
       { topic: TOPIC, subscribers: 2, pending: 3, failed_last_7_days: 0, last_sent_at: null },
     ]);
-    expect(r.health_has_oldest).toBe(true);
+    expect(r.health_has_oldest).toBe(false);
     expect(r.counts).toEqual([
       { event: "escalated", notices: 1, pending: 2, sent: 0, failed: 0, dropped: 0 },
       { event: "opened", notices: 1, pending: 1, sent: 0, failed: 0, dropped: 0 },

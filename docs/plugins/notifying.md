@@ -34,7 +34,7 @@ Each person has their own Notifications page in each organization they are staff
 
 Nobody else sees your subscriptions or your address, and nobody can subscribe you. While Notifying is off the page still lists your subscriptions, with its actions turned off.
 
-The organization's staff also see a signal, while Notifying is on, when deliveries are waiting more than ten minutes (the sending job has stopped or fallen behind), when deliveries failed for good in the last seven days, or when a topic whose producer is on has no subscriber.
+The organization's staff also see a signal, while Notifying is on, when a delivery has been due for more than ten minutes (the sending job has stopped or fallen behind; a delivery waiting for its next retry after a failed attempt is not due yet), when deliveries failed for good in the last seven days, or when a topic whose producer is on has no subscriber.
 
 ## Turning it on and off
 
