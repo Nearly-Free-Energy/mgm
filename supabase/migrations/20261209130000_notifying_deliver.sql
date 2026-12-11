@@ -94,7 +94,9 @@
 --          'notifying' with new_enabled true and previous_enabled not true
 --          (§ 4.9; mgm_plugins.updated_at moves on every re-save and is not
 --          used). Nothing queued is carried across an off period, and nothing
---          is sent late;
+--          is sent late: step d never claims a delivery created before that
+--          time either, so one left over past the 500 waits, unsent, for a
+--          later call to drop it;
 --       d. the claimable deliveries: pending, due (next_retry_at <= now()),
 --          not held by a live delivery lease, and with no earlier pending
 --          delivery of the same subscription about a notice of the same
@@ -494,6 +496,7 @@ BEGIN
       JOIN public.notifying_notices n ON n.id = d.notice_id AND n.org_id = d.org_id
      WHERE d.org_id = _org
        AND d.status = 'pending'
+       AND (v_on_since IS NULL OR d.created_at >= v_on_since)
        AND public.fn_notifying_delivery_claimable(d, n)
      ORDER BY n.created_at, n.id, d.id
      LIMIT _limit
