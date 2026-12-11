@@ -16,6 +16,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:rls": "vitest run --project rls",
+    "test:except-rls": "vitest run --project !rls",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "mgm": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON packages/mgm-cli/src/mgm.ts",

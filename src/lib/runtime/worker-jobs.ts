@@ -20,9 +20,10 @@
  * A job that keeps a bound by its schedule (the retention duty) reports the
  * age of the oldest row still eligible on each succeeded run, as a number of
  * seconds under `oldest_eligible_seconds` in the run's counts: the workers
- * view flags it over a day (RFC #398 § 4.11; fn_worker_status, migration
- * 20261209100000, reads that key). If the key or the day changes, change
- * that function and src/lib/organization-directory/workers-model.ts with it.
+ * view adds the time since that run ended and flags the sum over a day
+ * (RFC #398 § 4.11; fn_worker_status, migration 20261209100000, reads that
+ * key). If the key or the day changes, change that function and
+ * src/lib/organization-directory/workers-model.ts with it.
  */
 import type { MgmPluginName } from "@/lib/plugins/bundled";
 

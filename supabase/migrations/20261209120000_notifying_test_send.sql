@@ -65,7 +65,13 @@
 --
 --  7. Old rows: each call deletes at most 100 rows of earlier days, of any
 --     person, so the table holds about one row per person who sent a test
---     today. A person's rows go with their account (ON DELETE CASCADE).
+--     today. It takes them FOR UPDATE SKIP LOCKED, as the operations
+--     retention pass does (20261126210000 header item 9c), so two people
+--     sending tests at once neither wait on nor deadlock over the same old
+--     rows: a row another call holds is left for a later call. The pass
+--     waits for no lock, so the only wait in this function is on the
+--     caller's own row for today, which no other person's call takes. A
+--     person's rows go with their account (ON DELETE CASCADE).
 --
 --  8. Restore: the replica-mode load of data.sql fires no trigger, and this
 --     table has none; the counts restored are a day's at most.
@@ -145,13 +151,15 @@ BEGIN
       USING ERRCODE = '55000', DETAIL = 'notifying_test_no_address';
   END IF;
 
-  -- Header item 7: earlier days go, a bounded number per call.
+  -- Header item 7: earlier days go, a bounded number per call, skipping
+  -- any row another call holds.
   DELETE FROM public.notifying_test_sends t
    WHERE (t.user_id, t.day) IN (
      SELECT o.user_id, o.day FROM public.notifying_test_sends o
       WHERE o.day < v_day
       ORDER BY o.day
       LIMIT 100
+        FOR UPDATE SKIP LOCKED
    );
 
   -- One statement, so two calls at once cannot both take the last send.

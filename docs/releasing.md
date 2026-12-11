@@ -169,7 +169,8 @@ shows.
 
 ## Publish a version
 
-1. Choose a commit on `main` whose `Test`, `CodeQL` and `Build` checks passed:
+1. Choose a commit on `main` whose `Test`, `Database tests`, `CodeQL` and
+   `Build` checks passed:
 
    ```bash
    gh api repos/Nearly-Free-Energy/mgm/commits/<commit>/check-runs \

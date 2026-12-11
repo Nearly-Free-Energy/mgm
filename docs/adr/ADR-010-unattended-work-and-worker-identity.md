@@ -425,7 +425,11 @@ appears where people are counted.
      schedule the view cannot read an interval from); and the oldest
      eligible row's age from the newest succeeded run's counts, under the
      key `oldest_eligible_seconds`, which a job that keeps a bound by its
-     schedule (the retention duty, E5) writes on each succeeded run.
+     schedule (the retention duty, E5) writes on each succeeded run. The
+     view judges that age at the time of the check: the reported age plus
+     the time since that run ended (`checked_at` minus
+     `oldest_eligible_at`), so a backlog that builds while the worker is
+     paused or skipping is flagged.
    - A worker is named by its job and organization in `fn_worker_pause`
      and `fn_worker_resume` (`_org_id` NULL for a duty). Pausing a worker
      whose pause is active changes nothing and answers `already_paused`;
@@ -434,7 +438,10 @@ appears where people are counted.
      either function finds is recorded as settle records one: `resumed`
      with no actor, stamped when it is cleared (the column's default), so
      the event is stamped the same way whichever of the three finds it; the
-     pause's own end stays in its `paused` event.
+     pause's own end stays in its `paused` event. The caller's own `paused`
+     or `resumed` event is stamped at the call (`clock_timestamp()`), so a
+     pause that clears a lapsed pause is recorded after that pause's
+     `resumed` event and the log, read in order of time, ends paused.
 
 10. **Edits to ADR-007 and #133.** (RFC #398 decisions 1, 2, 7 and 8.)
     - ADR-007 decision 1, its unattended-work bullet: "a new role value"
