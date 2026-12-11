@@ -95,6 +95,7 @@ import { countEntityDescendants } from "@/lib/entity-descendants";
 import {
   MGM_BUNDLED_PLUGINS,
   ASSISTANT_PLUGIN_NAME,
+  MONITORING_PLUGIN_NAME,
   NOTIFYING_PLUGIN_NAME,
   BILLING_PLUGIN_NAME,
   BILLING_PLUGIN_VERSION,
@@ -392,6 +393,22 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
      END $$`,
   );
   if (!operation.ok) throw new Error(`[fixture] operations: ${operation.output}`);
+  // No API role writes Monitoring's tables (20261209110000), so the owner
+  // does: a rule, a state row and an incident on the tenant's own microgrid,
+  // the incident about the tenant's own meter. They go with the microgrid by
+  // cascade.
+  const monitoring = runAsDatabaseOwner(
+    `DO $$ BEGIN
+       INSERT INTO public.monitoring_rules (microgrid_id, detector, enabled, params)
+       VALUES ('${F.microgrid}', 'grid-outage', true, '{"floorV": 50, "restoreV": 100, "confirmations": 3, "quietMinutes": 30}');
+       INSERT INTO public.monitoring_detector_state (microgrid_id, detector, subject_edge_id, last_evaluated_at, last_attempt_at)
+       VALUES ('${F.microgrid}', 'gateway-offline', '${F.edge}', now(), now());
+       INSERT INTO public.monitoring_incidents
+         (org_id, microgrid_id, detector, subject_device_id, severity, started_at, opened_at, facts)
+       VALUES ('${F.org}', '${F.microgrid}', 'gateway-offline', '${F.deviceA}', 'critical', now(), now(), '{"readings": 3}');
+     END $$`,
+  );
+  if (!monitoring.ok) throw new Error(`[fixture] monitoring: ${monitoring.output}`);
 }
 
 beforeAll(async () => {
@@ -579,6 +596,9 @@ desc("a tenant reads nothing staff-only", () => {
     microgrid_savings_settings: `microgrid_id = '${F.microgrid}'`,
     microgrid_shared_devices: `microgrid_id = '${F.microgrid}'`,
     microgrids: `id = '${F.microgrid}'`,
+    monitoring_detector_state: `microgrid_id = '${F.microgrid}'`,
+    monitoring_incidents: `microgrid_id = '${F.microgrid}'`,
+    monitoring_rules: `microgrid_id = '${F.microgrid}'`,
     operation_agent_runs: `operation_id = '${F.operation}'`,
     operation_evidence: `operation_id = '${F.operation}'`,
     operations: `id = '${F.operation}'`,
@@ -1166,7 +1186,7 @@ desc("the tenant-app plugin's state", () => {
 
   // default-off-plugins.test.ts compares the migration text with the
   // catalog; this asks the database itself.
-  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant and notifying off, the rest on", async () => {
+  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant, notifying and monitoring off, the rest on", async () => {
     const svc = await serviceClient();
     const rows = await svc.from("mgm_plugins").select("plugin_name").eq("org_id", F.otherOrg);
     expect(rows.data).toEqual([]);
@@ -1179,7 +1199,8 @@ desc("the tenant-app plugin's state", () => {
     expect(answers[OPERATIONS_PLUGIN_NAME]).toBe(false);
     expect(answers[ASSISTANT_PLUGIN_NAME]).toBe(false);
     expect(answers[NOTIFYING_PLUGIN_NAME]).toBe(false);
-    expect(Object.values(answers).filter((on) => !on)).toHaveLength(4);
+    expect(answers[MONITORING_PLUGIN_NAME]).toBe(false);
+    expect(Object.values(answers).filter((on) => !on)).toHaveLength(5);
   });
 
   it("is off for the tenant's organization until its manager turns it on; the tenant cannot", async () => {

@@ -214,6 +214,25 @@ must work while Notifying is off (Monitoring's incident page, MON 6) calls
 composing. Notifying's capability loads into no worker scope yet; NTF 2 opts
 it in, by name, to the `notifying-deliver` job's.
 
+`composeMonitoring` (`src/lib/monitoring/compose.ts`, #471, RFC #454 § 3.1)
+is built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
+(`409 monitoring_disabled`, `503 monitoring_gate_unavailable`), then one
+scope in which `MonitoringPlugin` loads after `requireOrganizationAudience`
+and provides `monitoringScope` and `monitoring` (both in `REQUEST_SERVICES`).
+It is in `COMPOSERS`. The capability reads a microgrid's rules and incidents
+under their `FOR SELECT` policies, checks each microgrid or incident against
+the request's organization, and calls `fn_monitoring_set_rule` and
+`fn_monitoring_health` with the caller's own client, re-reading the plugin's
+state before the write and holding a rule's params to the detector's own
+`checkParams` first; neither function is granted to the service role.
+`composeMonitoringReader` is to it what `composeOperationsReader` is to
+`composeOperations`: it runs `authorizeOrganization`, asks no gate, loads no
+scope, and hands out only `listIncidents` and `getIncident`
+(`MonitoringReaderContract`), so stored incidents stay readable while
+Monitoring is off; it is not in `COMPOSERS`. Monitoring's capability loads
+into no worker scope yet; MON 5 opts it in, by name, to the
+`monitoring-evaluate` job's.
+
 The operations plugin's GUI contribution (`src/lib/operations/surface.ts`,
 registered by `OperationsSurfacePlugin`, #133 A2-13) is the first consumer: the
 `operations.investigations` list, attached to a microgrid as a tab, and the
@@ -1331,13 +1350,15 @@ composer's check, not the gate's.
 
 A missing `mgm_plugins` row means enabled, so existing organizations need no
 backfill, except for a plugin the catalog marks `defaultEnabled: false`, as
-it marks the tenant app, the operations plugin, the assistant and Notifying:
+it marks the tenant app, the operations plugin, the assistant, Notifying and
+Monitoring:
 that plugin is off for an organization until an operator turns it on there,
 so no organization's tenants get an app nobody switched on (RFC mgm#197 §
 3), no organization's investigations share the installation-wide evidence
 budget without opting in (#133), no organization's data goes to an
 assistant's model provider without its choice (ADR-007 decision 5), and no
-organization's mail is sent on a schedule nobody switched on (RFC #454 §
+organization's mail is sent on a schedule nobody switched on, and no
+organization's backend is read on a schedule nobody switched on (RFC #454 §
 3.3). `mgm_plugin_enabled_for_org` names those
 plugins in SQL, while Settings → Plugins reads `defaultEnabled`
 (`resolvePluginStatuses`, and `validatePluginToggle` for a plugin's

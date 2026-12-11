@@ -88,6 +88,7 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
   composeTenantApp: ["tenant-app"],
   composeOperations: ["operations"],
   composeNotifying: ["notifying"],
+  composeMonitoring: ["monitoring"],
 };
 // `composeOperationsReader` (#133 A2-13) is left out on purpose: it asks no
 // plugin gate, so that a stored investigation stays readable while the
@@ -96,7 +97,10 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
 // a route holding it has nothing to write with. A write route must compose
 // `composeOperations` (above) or gate itself. If the reader composer comes to
 // hand out a write step, it must not stay out of this map's reach: revisit
-// both.
+// both. `composeMonitoringReader` (#471) is left out for the same reason:
+// it asks no gate, so that stored incidents stay readable while Monitoring
+// is off (RFC #454 § 4.9), and hands out only the read of stored incidents
+// (MonitoringReaderContract).
 // `composeWorker` (src/lib/runtime/worker.ts, RFC #398 § 5) is left out on
 // purpose too: it is generic, and for a job that declares `whileOff: "run"`
 // it opens a scope without asking the plugin's state, so a call to it does

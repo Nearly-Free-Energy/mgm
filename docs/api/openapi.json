@@ -16150,7 +16150,8 @@
               "tenant-app",
               "operations",
               "assistant",
-              "notifying"
+              "notifying",
+              "monitoring"
             ]
           },
           "target": {

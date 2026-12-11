@@ -1,14 +1,30 @@
 /**
  * The detectors are pure (RFC #454 § 4.2): no clock but the reading's own
- * time, no database, no network, and no OpenEMS type. Every module of the
- * capability may import only its own modules at run time, and, as a type
- * only, Metering's provider-neutral shape.
+ * time, no database, no network, and no OpenEMS type. Every pure module of
+ * the capability may import only other pure modules of it at run time, and,
+ * as a type only, Metering's provider-neutral shape.
+ *
+ * Which modules are pure: every module under src/lib/monitoring but the
+ * plugin's wiring, which is listed by name below (PLUGIN_MODULES, and
+ * everything under infrastructure/). So a new module is held to the pure
+ * rule until it is listed there, and a pure module cannot reach the plugin's
+ * wiring, the database client or anything outside src/lib/monitoring through
+ * a relative path: each relative specifier is resolved to the file it names
+ * and must stay under src/lib/monitoring and be pure (#456's review note 5).
  */
 import { describe, expect, it } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import * as path from "node:path";
 
 const ROOT = path.resolve(__dirname, "..");
+
+/**
+ * The plugin's wiring (#471, MON 4): the capability, its reader and
+ * repository interface, the composers and the Cordis declarations. They may
+ * import outside the capability; a pure module may not import them.
+ */
+const PLUGIN_MODULES = new Set(["capability.ts", "compose.ts", "reader.ts", "repository.ts", "scope.ts"]);
+const PLUGIN_DIRECTORIES = new Set(["infrastructure"]);
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -17,6 +33,12 @@ function sources(dir: string): string[] {
     return entry.name.endsWith(".ts") ? [full] : [];
   });
 }
+
+const isPure = (file: string) => {
+  const relative = path.relative(ROOT, file);
+  const [first] = relative.split(path.sep);
+  return !PLUGIN_MODULES.has(relative) && !PLUGIN_DIRECTORIES.has(first);
+};
 
 /** What `import … from` and `export … from` statements name, run-time or type-only. */
 const specifiers = (text: string, typeOnly: boolean) =>
@@ -27,17 +49,48 @@ const specifiers = (text: string, typeOnly: boolean) =>
 /** A side-effect import, a dynamic import or a require: none is allowed at all. */
 const OTHER_LOADS = /^\s*import\s+["']|\bimport\s*\(|\brequire\s*\(/m;
 
-describe("monitoring purity", () => {
-  const files = sources(ROOT);
+/**
+ * The file a relative specifier names, as TypeScript resolves it here
+ * (`./x` to x.ts or x/index.ts), or the bare path when no file is found, so
+ * a specifier that names nothing is still judged by where it points.
+ */
+function resolveRelative(from: string, specifier: string): string {
+  const base = path.resolve(path.dirname(from), specifier);
+  for (const candidate of [base, `${base}.ts`, path.join(base, "index.ts")]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return base;
+}
 
-  it("finds the capability's modules", () => {
-    expect(files.length).toBeGreaterThanOrEqual(7);
+/** Why a pure module's relative specifier is refused, or null when it names a pure module of the capability. */
+function relativeProblem(from: string, specifier: string): string | null {
+  const target = resolveRelative(from, specifier);
+  const inside = path.relative(ROOT, target);
+  if (inside.startsWith("..") || path.isAbsolute(inside)) return `${specifier} leaves src/lib/monitoring`;
+  if (!existsSync(target)) return `${specifier} names no module`;
+  if (!isPure(target)) return `${specifier} reaches the plugin's wiring (${inside})`;
+  return null;
+}
+
+describe("monitoring purity", () => {
+  const files = sources(ROOT).filter(isPure);
+
+  it("finds the capability's pure modules, and every listed plugin module exists", () => {
+    expect(files.length).toBeGreaterThanOrEqual(8);
+    for (const name of PLUGIN_MODULES) expect(existsSync(path.join(ROOT, name)), name).toBe(true);
   });
 
-  it.each(files.map((file) => [path.relative(ROOT, file), file]))("%s imports only its own modules", (_name, file) => {
+  it.each(files.map((file) => [path.relative(ROOT, file), file]))("%s imports only pure modules of its own", (_name, file) => {
     const text = readFileSync(file, "utf8");
-    expect(specifiers(text, false).filter((s) => !s.startsWith("."))).toEqual([]);
-    expect(specifiers(text, true).filter((s) => !s.startsWith(".") && s !== "@/lib/metering/types")).toEqual([]);
+    const runTime = specifiers(text, false);
+    const typeOnly = specifiers(text, true);
+    expect(runTime.filter((s) => !s.startsWith("."))).toEqual([]);
+    expect(typeOnly.filter((s) => !s.startsWith(".") && s !== "@/lib/metering/types")).toEqual([]);
+    const problems = [...runTime, ...typeOnly]
+      .filter((s) => s.startsWith("."))
+      .map((s) => relativeProblem(file, s))
+      .filter((problem): problem is string => problem !== null);
+    expect(problems).toEqual([]);
     expect(text).not.toMatch(OTHER_LOADS);
   });
 
@@ -55,6 +108,19 @@ describe("monitoring purity", () => {
       expect(line).toMatch(OTHER_LOADS);
     }
   );
+
+  it("would refuse a relative specifier that leaves the capability, names nothing, or reaches its wiring", () => {
+    const step = path.join(ROOT, "step.ts");
+    const detector = path.join(ROOT, "detectors", "grid-outage.ts");
+    expect(relativeProblem(step, "../metering/types")).toMatch(/leaves src\/lib\/monitoring/);
+    expect(relativeProblem(detector, "../../supabase/server")).toMatch(/leaves src\/lib\/monitoring/);
+    expect(relativeProblem(step, "./no-such-module")).toMatch(/names no module/);
+    expect(relativeProblem(step, "./compose")).toMatch(/reaches the plugin's wiring/);
+    expect(relativeProblem(detector, "../infrastructure/supabase-repository")).toMatch(/reaches the plugin's wiring/);
+    // And lets one pure module name another.
+    expect(relativeProblem(detector, "../step")).toBeNull();
+    expect(relativeProblem(step, "./types")).toBeNull();
+  });
 
   it.each(files.map((file) => [path.relative(ROOT, file), file]))("%s reads no clock and no randomness", (_name, file) => {
     const text = readFileSync(file, "utf8");

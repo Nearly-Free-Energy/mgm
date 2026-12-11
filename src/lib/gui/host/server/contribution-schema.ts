@@ -400,6 +400,14 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // subscriptions and the outbox of mail sent to them, so refused until a
   // pull request decides otherwise against ADR-007 decisions 6 and 7.
   notifying: "refused",
+  // It contributes no views or watchers yet (MON 6, #473, adds the
+  // incidents, incident and rules views and the monitoring.incidents and
+  // monitoring.checking watchers, none marked for an assistant; RFC #454
+  // § 7.1). An incident is not read by an assistant until its view and
+  // watcher are listed in assistant-reads.ts by their own pull request (RFC
+  // #454 non-goals), which moves this to "per view" against ADR-007
+  // decisions 6 and 7; until then, refused.
+  monitoring: "refused",
 };
 
 /**

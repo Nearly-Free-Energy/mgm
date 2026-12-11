@@ -88,6 +88,8 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `operations` | Investigations |
 | `notifyingScope` | Notifying |
 | `notifying` | Notifying |
+| `monitoringScope` | Monitoring |
+| `monitoring` | Monitoring |
 
 `mgmSurface` and the provider registries are root services and stay out of this list: a request scope that isolated one of them would see it empty.
 

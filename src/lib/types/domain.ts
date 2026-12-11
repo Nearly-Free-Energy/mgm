@@ -78,6 +78,22 @@ export type NotifyingHealthRow =
 /** A row of fn_notifying_source_counts: one event's notices and their deliveries by status. */
 export type NotifyingSourceCountsRow =
   Database["public"]["Functions"]["fn_notifying_source_counts"]["Returns"][number];
+/**
+ * One detector's rule for one microgrid (migration 20261209110000; RFC #454
+ * § 4.4). Written only by fn_monitoring_set_rule.
+ */
+export type MonitoringRule =
+  Database["public"]["Tables"]["monitoring_rules"]["Row"];
+/**
+ * One condition a detector confirmed on a microgrid (migration
+ * 20261209110000; RFC #454 § 4.3). Written only by Monitoring's worker
+ * functions (MON 5).
+ */
+export type MonitoringIncident =
+  Database["public"]["Tables"]["monitoring_incidents"]["Row"];
+/** A row of fn_monitoring_health: one microgrid's last evaluation and attempt, times only. */
+export type MonitoringHealthRow =
+  Database["public"]["Functions"]["fn_monitoring_health"]["Returns"][number];
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over
