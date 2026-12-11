@@ -572,6 +572,34 @@ desc("20261209130000_notifying_deliver.sql", { timeout: 120_000 }, () => {
     expect(r.dropped).toMatchObject({ status: "dropped", code: "notifying_turned_on_since", settled: true });
   });
 
+  it("claims none of more than 500 deliveries from before the turn-on, though one call drops only 500", () => {
+    const r = ownerReport<Record<string, unknown>>(
+      [
+        sub(1, managerA.userId),
+        // 501 deliveries from before the turn-on, each of its own notice and source.
+        `  INSERT INTO public.notifying_notices (id, org_id, topic, event, severity, source_id, dedupe_key, facts, labels, created_at)
+     SELECT gen_random_uuid(), '${F.orgA}', '${TOPIC}', 'opened', 'warn', gen_random_uuid(), 'old' || g,
+            '{"level": 1}', '{"name": "Site"}', now() - interval '3 hours'
+       FROM generate_series(1, 501) g;`,
+        `  INSERT INTO public.notifying_deliveries (notice_id, org_id, subscription_id, channel, status, attempt_count, next_retry_at, created_at)
+     SELECT n.id, n.org_id, '${id(1)}', 'email', 'pending', 0, n.created_at, n.created_at
+       FROM public.notifying_notices n WHERE n.org_id = '${F.orgA}' AND n.dedupe_key LIKE 'old%';`,
+        notice(11, { age: "10 minutes", source: F.source2 }),
+        delivery(22, 11, 1, { age: "10 minutes" }),
+        audit(F.orgA, "NULL", true, "4 hours"),
+        audit(F.orgA, "true", false, "2 hours"),
+        audit(F.orgA, "false", true, "1 hour"),
+        `  v_res := v_res || jsonb_build_object('claim', (SELECT jsonb_build_object(
+       'dropped', count(*) FILTER (WHERE c.disposition = 'dropped'),
+       'claimed', COALESCE(jsonb_agg(right(c.delivery_id::text, 2)) FILTER (WHERE c.disposition = 'claimed'), '[]'::jsonb))
+     FROM public.fn_notifying_claim(v_w, v_run, '${F.orgA}', 10) c));`,
+        val("old_pending", `SELECT count(*) FROM public.notifying_deliveries WHERE org_id = '${F.orgA}' AND status = 'pending' AND created_at < now() - interval '2 hours'`),
+      ].join("\n"),
+    );
+    expect(r.claim).toEqual({ dropped: 500, claimed: ["22"] });
+    expect(r.old_pending).toBe(1);
+  });
+
   it("fails a delivery whose 8 attempts are used up when its last claim's lease ran out", () => {
     const r = ownerReport<Record<string, unknown>>(
       [sub(1, managerA.userId), notice(10), delivery(21, 10, 1, { attempts: 8 }), claim("claim"), state("after", 21)].join("\n"),
