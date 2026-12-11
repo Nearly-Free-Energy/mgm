@@ -3538,6 +3538,41 @@ export type Database = {
         Args: { _job: string }
         Returns: Record<string, unknown>
       }
+      fn_worker_lease: {
+        Args: { _job: string; _org_id?: string; _time_bound_seconds: number }
+        Returns: {
+          expires_at: string
+          run_id: string
+          status: string
+          worker_id: string
+        }[]
+      }
+      fn_worker_lease_live: {
+        Args: { _job: string; _run_id: string; _worker_id: string }
+        Returns: string
+      }
+      fn_worker_lease_settle: {
+        Args: {
+          _counts?: Json
+          _error_code?: string
+          _outcome: string
+          _run_id: string
+        }
+        Returns: string
+      }
+      fn_worker_pause: {
+        Args: { _hours: number; _job: string; _org_id?: string }
+        Returns: {
+          outcome: string
+          paused_until: string
+        }[]
+      }
+      fn_worker_resume: {
+        Args: { _job: string; _org_id?: string }
+        Returns: {
+          outcome: string
+        }[]
+      }
       fn_worker_run_settle: {
         Args: {
           _counts?: Json
@@ -3548,6 +3583,29 @@ export type Database = {
           _worker_id: string
         }
         Returns: string
+      }
+      fn_worker_status: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          checked_at: string
+          created_at: string
+          ended_at: string
+          failure_limit: number
+          failures_in_a_row: number
+          job: string
+          label: string
+          last_run_ended_at: string
+          last_run_error_code: string
+          last_run_outcome: string
+          last_run_started_at: string
+          oldest_eligible_at: string
+          oldest_eligible_seconds: number
+          org_id: string
+          paused_at: string
+          paused_until: string
+          scope_type: string
+          worker_id: string
+        }[]
       }
       is_super_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
       mgm_plugin_enabled_for_org: {

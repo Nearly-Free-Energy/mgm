@@ -101,6 +101,13 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
 // it asks no gate, so that stored incidents stay readable while Monitoring
 // is off (RFC #454 § 4.9), and hands out only the read of stored incidents
 // (MonitoringReaderContract).
+// `composeWorker` (src/lib/runtime/worker.ts, RFC #398 § 5) is left out on
+// purpose too: it is generic, and for a job that declares `whileOff: "run"`
+// it opens a scope without asking the plugin's state, so a call to it does
+// not always gate. Each worker route is an UNGATED_WRITES entry with its
+// reason instead (an installation job has no single organization to gate,
+// and asks for each organization it takes work from). If composeWorker comes
+// to refuse a disabled plugin for every job, revisit.
 // Only composers that refuse a disabled plugin belong above, because a call
 // to one counts as gating the route. This is the rule in
 // docs/cordis-runtime.md. `composeBillingReview` opens a scope without
@@ -686,6 +693,10 @@ describe("MGM runtime route surface", () => {
       .toBe(false);
     // A route check 4 of payments-route-boundary.test.ts does not hold.
     expect(gated(COMPOSE + post(CHECKOUT), "billing")).toBe(false);
+  });
+
+  it("does not count composeWorker as gating a route", () => {
+    expect(Object.keys(COMPOSERS)).not.toContain("composeWorker");
   });
 
   it("finds the API routes", () => {

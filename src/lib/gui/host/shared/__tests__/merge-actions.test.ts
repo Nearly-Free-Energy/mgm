@@ -333,6 +333,21 @@ describe("actionRef", () => {
     expect(onView("payments", OK, { installation: "only" })).toEqual({ ok: false, reason: "unbound" });
     expect(onView("payments", OK, { installation: "also" })).toMatchObject({ ok: true, ref: { enabled: true } });
   });
+
+  it("lets an installation view shown to a super admin link its own plugin's installation action, and no other plugin's (#462)", () => {
+    const only = (plugin: MergeAction["plugin"], installation?: true) =>
+      actionRef(
+        { plugin: "organization-directory", def: def("org.pause-worker", { installation: "only", bind: {}, path: "/api/mgm/workers/pause" }) },
+        {},
+        input([], { plugin, gate: new Map([["organization-directory", OK]]), ...(installation ? { installation } : {}) }),
+      );
+    expect(only("organization-directory", true)).toEqual({
+      ok: true,
+      ref: { action: "org.pause-worker", params: {}, label: "org.pause-worker", enabled: true },
+    });
+    expect(only("organization-directory")).toEqual({ ok: false, reason: "unbound" });
+    expect(only("payments", true)).toEqual({ ok: false, reason: "unbound" });
+  });
 });
 
 describe("mapActionSlots", () => {

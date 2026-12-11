@@ -1040,8 +1040,11 @@ organization holds (#324, ADR-006 decision 13). An action declares
 action's `available()` and `prepare` an `InstallationRequest`
 (`installationActionRequest`). Only a core plugin's action may declare
 `installation`, since the gate needs an organization; the registration
-check refuses it elsewhere. No view offers an action no organization
-holds.
+check refuses it elsewhere. An action no organization holds is offered
+by no view but an installation view of its own plugin shown to a super
+admin, whose loader may link it with a prefill (`MergeInput.installation`
+in `src/lib/gui/host/shared/merge-actions.ts`): the workers view
+(`org.workers`, #462) links pausing and resuming a duty that way.
 
 The reverse direction is checked by
 `src/lib/runtime/__tests__/described-writes.test.ts`: every write handler
@@ -1507,6 +1510,29 @@ the runtime. They compose through `composePaymentsPublic` and verify through
 The OpenEMS proxy routes (`/api/openems/*`) call the vendor with stored
 credentials, so they are gated like writes (`access: "write"`) even when
 the HTTP method is `GET`.
+
+**Worker runs** (RFC #398 § 5, ADR-010 decision 7, #464). An application
+job's route, `POST /api/workers/<job>` on `WORKER_ROUTES`
+(`src/lib/runtime/worker-routes.ts`), runs with no user too. pg_cron calls it
+with the scheduler's header secret, which the route checks first
+(`schedulerRefusal`, `src/lib/runtime/scheduler.ts`); middleware lets the
+listed paths through with no session. The route leases one run
+(`leaseWorkerRun`, `src/lib/runtime/worker-lease.ts`, over
+`fn_worker_lease`) and, for each organization it takes work from, opens a
+scope with `composeWorker` (`src/lib/runtime/worker.ts`): one worker, one
+run, one organization, `audience: "worker"`, `userId: null`, no roles and
+the route's service client, the leased worker and run in
+`mgmRequest.worker`. For a job that declares `whileOff: "skip"` it first
+asks `isPluginEnabledForOrg` for the organization and the job's plugin, and
+takes no work there while it is off; a `run` job is not asked, so
+`composeWorker` does not count as gating a route (`route-surface.test.ts`).
+Every capability plugin refuses a worker scope in `requireOrganizationAudience`
+unless it names the job in `workerJobs`, and the tenant app loads into no
+scope but a tenant's. The route disposes each scope in `finally`, and settles
+the run in `finally` too (`settleWorkerRun`, over `fn_worker_lease_settle`),
+which records it through `fn_worker_run_settle`. No job exists yet; the first
+two, `monitoring-evaluate` and `notifying-deliver` (RFC #454), bring their
+routes and their plugins' opt-ins.
 
 `/api/openems/*` is still outside the released-route allowlist
 (`src/lib/mgm/released-routes.ts`), so middleware answers 404 until a release

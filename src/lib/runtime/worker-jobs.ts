@@ -14,6 +14,14 @@
  *
  * No job exists yet. The first come with the retention duty (E5, #461) and
  * #454's `monitoring-evaluate` and `notifying-deliver`.
+ *
+ * A job that keeps a bound by its schedule (the retention duty) reports the
+ * age of the oldest row still eligible on each succeeded run, as a number of
+ * seconds under `oldest_eligible_seconds` in the run's counts: the workers
+ * view adds the time since that run ended and flags the sum over a day
+ * (RFC #398 § 4.11; fn_worker_status, migration 20261209100000, reads that
+ * key). If the key or the day changes, change that function and
+ * src/lib/organization-directory/workers-model.ts with it.
  */
 import type { MgmPluginName } from "@/lib/plugins/bundled";
 
@@ -25,7 +33,13 @@ interface WorkerJobBase {
   plugin: MgmPluginName;
   /** `installation` for a duty (one worker, created by the job's migration), `org` for one worker per organization. */
   scope: "org" | "installation";
-  /** The pg_cron schedule of the job's cron entry, in cron syntax. */
+  /**
+   * The pg_cron schedule of the job's cron entry, in cron syntax. The
+   * workers view reads its interval from here (./worker-schedule.ts), since
+   * the database holds no schedule, and flags a worker with no recorded run
+   * within three of them (#462); worker-jobs.test.ts fails for a schedule
+   * whose interval it cannot read.
+   */
   schedule: string;
   /** Failed runs in a row at which the workers view flags the worker (§ 4.8). A positive integer. */
   failureLimit: number;

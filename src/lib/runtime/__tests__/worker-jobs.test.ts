@@ -18,6 +18,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { MGM_BUNDLED_PLUGINS } from "@/lib/plugins/bundled";
 import { WORKER_JOBS } from "../worker-jobs";
+import { scheduleIntervalSeconds } from "../worker-schedule";
 
 const MIGRATIONS_DIR = join(process.cwd(), "supabase", "migrations");
 
@@ -165,6 +166,9 @@ describe("WORKER_JOBS", () => {
       // pg_cron's syntax: five cron fields, or an interval of 1 to 59 seconds.
       const schedule = job.schedule.trim();
       expect(schedule.split(/\s+/).length === 5 || /^[1-9]\d? seconds$/.test(schedule), `${name}: schedule`).toBe(true);
+      // The workers view flags a worker with no recorded run within three of
+      // its schedule's intervals (RFC #398 § 4.8), read from this schedule.
+      expect(scheduleIntervalSeconds(schedule), `${name}: the workers view cannot read the schedule's interval`).not.toBeNull();
       const bound = job.kind === "database" ? job.statementTimeout : job.timeBound;
       expect(bound, `${name}: time bound`).toMatch(/^[1-9]\d*s$/);
       if (job.kind === "database") expect(job.function, name).toMatch(/^fn_worker_[a-z0-9_]+$/);

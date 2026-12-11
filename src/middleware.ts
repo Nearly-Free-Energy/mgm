@@ -16,6 +16,7 @@ import {
   safeReturnPath,
 } from "@/lib/auth/return-path";
 import { isAgentRoute } from "@/lib/runtime/agent-routes";
+import { isWorkerRoute } from "@/lib/runtime/worker-routes";
 import { verifyBearer } from "@/lib/runtime/bearer";
 import { callerFromClaims } from "@/lib/runtime/caller";
 import { checkClientRequest } from "@/lib/runtime/client-limits";
@@ -317,9 +318,15 @@ export async function middleware(request: NextRequest) {
   }
   const signedIn = typeof subject === "string" && subject !== "";
 
+  // The worker routes (RFC #398 § 5) are public paths read from
+  // WORKER_ROUTES, so a route is listed once: pg_cron calls them with no
+  // session, and each checks the scheduler's header secret first
+  // (schedulerRefusal, src/lib/runtime/scheduler.ts), which
+  // worker-routes.test.ts pins.
   const isPublicPath =
     PUBLIC_PATHS.some((p) => request.nextUrl.pathname === p) ||
-    isPublicPaymentRoute(request.nextUrl.pathname);
+    isPublicPaymentRoute(request.nextUrl.pathname) ||
+    isWorkerRoute(request.nextUrl.pathname);
 
   if (!signedIn && !isPublicPath) {
     // API routes return 401 JSON instead of redirecting to login
