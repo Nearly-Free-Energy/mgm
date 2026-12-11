@@ -25,6 +25,14 @@ const UNIT = "550e8400-e29b-41d4-a716-4466554400a1";
 
 const request = () => ({ organizationId: ORG, userId: "user-1", roles: [], supabase: {} as never });
 
+/** A worker request's run (composeWorker opens it so; RFC #398 § 5). */
+const RUN = {
+  workerId: "550e8400-e29b-41d4-a716-4466554400b1",
+  job: "example-job",
+  runId: "550e8400-e29b-41d4-a716-4466554400b2",
+};
+const workerRequest = () => ({ ...request(), userId: null });
+
 const unit: TenantUnit = {
   tenantId: UNIT,
   displayName: "Unit A tenant",
@@ -86,6 +94,76 @@ describe("openOrganizationScope's audience", () => {
   });
 });
 
+describe("openOrganizationScope's worker", () => {
+  it("opens a worker's request with the worker and run it is given, frozen", async () => {
+    const scope = await openOrganizationScope(workerRequest(), { audience: "worker", worker: { ...RUN } });
+    try {
+      expect(scope.request.audience).toBe("worker");
+      expect(scope.request.worker).toEqual(RUN);
+      expect(Object.isFrozen(scope.request.worker)).toBe(true);
+    } finally {
+      await scope.dispose();
+    }
+  });
+
+  it("names a worker for the worker audience only", async () => {
+    await expect(openOrganizationScope(workerRequest(), { audience: "worker" })).rejects.toThrow(
+      "A worker request names its worker and run, and no other request does"
+    );
+    for (const audience of [undefined, "organization", "tenant"] as const) {
+      await expect(openOrganizationScope(request(), { audience, worker: RUN }), String(audience)).rejects.toThrow(
+        "A worker request names its worker and run, and no other request does"
+      );
+    }
+  });
+
+  it("gives no other request a worker, and never reopens one for another worker or run", async () => {
+    const scope = await openOrganizationScope(request());
+    try {
+      expect(scope.request).not.toHaveProperty("worker");
+    } finally {
+      await scope.dispose();
+    }
+    const workerScope = await openOrganizationScope(workerRequest(), { audience: "worker", worker: RUN });
+    try {
+      await expect(openOrganizationScope(workerScope.request)).rejects.toThrow(
+        "A request for the worker audience cannot open as one for the organization audience"
+      );
+      await expect(
+        openOrganizationScope(workerScope.request, { audience: "worker", worker: { ...RUN, runId: "550e8400-e29b-41d4-a716-4466554400b3" } })
+      ).rejects.toThrow("A worker request cannot open for another worker or run");
+      const again = await openOrganizationScope(workerScope.request, { audience: "worker", worker: { ...RUN } });
+      await again.dispose();
+    } finally {
+      await workerScope.dispose();
+    }
+  });
+});
+
+describe("capability plugins in a worker's scope", () => {
+  it.each(ORGANIZATION_PLUGINS)("refuses to load %s into it, since none opts in for a job", async (_name, plugin, config) => {
+    const scope = await openOrganizationScope(workerRequest(), { audience: "worker", worker: RUN });
+    try {
+      await expect(scope.load(plugin, config as never)).rejects.toThrow(
+        "loads only into an organization's request, not one for audience worker (job example-job)"
+      );
+    } finally {
+      await scope.dispose();
+    }
+  });
+
+  it("refuses the tenant app too", async () => {
+    const scope = await openOrganizationScope(workerRequest(), { audience: "worker", worker: RUN });
+    try {
+      await expect(scope.load(TenantAppPlugin, { repository: {} as never, unit })).rejects.toThrow(
+        "The tenant app acts only for a tenant's request"
+      );
+    } finally {
+      await scope.dispose();
+    }
+  });
+});
+
 describe("capability plugins in a tenant's scope", () => {
   it.each(ORGANIZATION_PLUGINS)("refuses to load %s into it", async (_name, plugin, config) => {
     const scope = await openOrganizationScope(request(), { audience: "tenant" });
@@ -133,5 +211,22 @@ describe("requireOrganizationAudience", () => {
       "Billing loads only into an organization's request, not one for audience undefined"
     );
     expect(() => requireOrganizationAudience({ ...built, audience: "organization" }, "Billing")).not.toThrow();
+  });
+
+  it("admits a worker request only for a job the plugin names", () => {
+    const worker = { ...request(), userId: null, audience: "worker", worker: RUN } as unknown as MgmRequest;
+    expect(() => requireOrganizationAudience(worker, "Billing")).toThrow(
+      "Billing loads only into an organization's request, not one for audience worker (job example-job)"
+    );
+    expect(() => requireOrganizationAudience(worker, "Billing", { workerJobs: ["other-job"] })).toThrow(/audience worker/);
+    expect(() => requireOrganizationAudience(worker, "Billing", { workerJobs: ["other-job", "example-job"] })).not.toThrow();
+    const unnamed = { ...worker, worker: undefined } as MgmRequest;
+    expect(() => requireOrganizationAudience(unnamed, "Billing", { workerJobs: ["example-job"] })).toThrow(
+      "Billing loads only into an organization's request, not one for audience worker (job undefined)"
+    );
+    // An opt-in for a job does not admit a tenant's request.
+    expect(() => requireOrganizationAudience({ ...worker, audience: "tenant" } as MgmRequest, "Billing", { workerJobs: ["example-job"] })).toThrow(
+      /audience tenant/
+    );
   });
 });

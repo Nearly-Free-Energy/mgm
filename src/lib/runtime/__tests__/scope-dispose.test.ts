@@ -51,6 +51,7 @@ const COMPOSER_MODULES = new Map<string, readonly string[]>([
   [inSrc("lib/tenant-app/compose.ts"), ["composeTenantApp"]],
   [inSrc("lib/operations/compose.ts"), ["composeOperations", "composeOperationsReader"]],
   [inSrc("lib/notifying/compose.ts"), ["composeNotifying"]],
+  [inSrc("lib/runtime/worker.ts"), ["composeWorker"]],
 ]);
 
 const OPENER = "openOrganizationScope";
