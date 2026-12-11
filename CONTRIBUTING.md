@@ -94,7 +94,8 @@ breaks these rules, so the maintainer who merges checks each one by hand
 
 | Item | What it proves |
 |---|---|
-| `Test` | type check, lint, database rehearsals, the full test suite, and a browser smoke test at 360 px |
+| `Test` | type check, lint, database rehearsals, the test suite except the `rls` project, a browser smoke test at 360 px, and the export-and-restore and fresh-install key checks |
+| `Database tests` | the `rls` project: the database-backed suites that run one file at a time, against a local Supabase of their own |
 | `CodeQL` (both entries) | static security analysis |
 | `Build` | the production build succeeds with no hosting provider and no secrets, and its first-load JavaScript, stylesheet and fonts stay within `scripts/budgets/limits.json` |
 | Verified signatures | every commit is cryptographically signed |
