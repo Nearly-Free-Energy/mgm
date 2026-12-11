@@ -62,7 +62,7 @@ BEGIN
 END;
 $$`;
 
-/** Makes the two test jobs known, committed, and writes their duties: one running, one paused for two hours. */
+/** Makes the two test jobs known, committed, and writes their duties: one active, one paused for two hours. */
 export function seedWorkers(): void {
   owner(TEST_SPEC, "re-issue fn_worker_job_spec");
   owner(
