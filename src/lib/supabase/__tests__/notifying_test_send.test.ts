@@ -13,7 +13,8 @@
  *     the caller's own address by email
  *     and today's count; the sixth call of a day refused
  *     (notifying_test_limit) and writing nothing; earlier days' rows taken
- *     away; and its limit the one test-notice.ts states for copy.
+ *     away, skipping (not waiting for) a row another transaction holds; and
+ *     its limit the one test-notice.ts states for copy.
  *
  * The subscribe function's re-issue (header item 3) is shown by the
  * twice-sent case of notifying.subscribe (src/lib/gui/__tests__/repeat/
@@ -34,6 +35,7 @@ import {
   LOCAL_SUPABASE_URL,
   mintAgentJwt,
   runAsDatabaseOwner,
+  runAsDatabaseOwnerInBackground,
   serviceClient,
   shouldSkip,
   testAnonKey,
@@ -251,5 +253,61 @@ desc("20261209120000_notifying_test_send.sql", { timeout: 120_000 }, () => {
     expect(error).toBeNull();
     // The earlier day is gone; today's count went on from the send above.
     expect(sends(superAdmin.userId).map((r) => r.sends)).toEqual([2]);
+  });
+
+  it("skips an earlier day's row another transaction holds, without waiting for it", async () => {
+    // Two rows of an earlier day: a second connection holds the first, as
+    // another person's test send in the middle of its pass would. The pass
+    // takes its rows FOR UPDATE SKIP LOCKED, so the send deletes the other
+    // row and commits while the first is still held. The holder ends once
+    // that delete is visible; if the send waited for the held row instead,
+    // the delete would never commit while the holder runs, and the holder
+    // fails after 30 seconds.
+    const day = "2001-01-01";
+    const held = tenantUser.userId;
+    const free = managerB.userId;
+    const seeded = runAsDatabaseOwner(
+      `INSERT INTO public.notifying_test_sends (user_id, day, sends) VALUES ('${held}', '${day}', 1), ('${free}', '${day}', 1)`,
+    );
+    if (!seeded.ok) throw new Error(`[notifying_test_send] seeding earlier rows failed: ${seeded.output}`);
+    const key = 974_700;
+    const holder = runAsDatabaseOwnerInBackground(
+      [
+        "DO $hold$",
+        "DECLARE",
+        "  deadline timestamptz := clock_timestamp() + interval '30 seconds';",
+        "BEGIN",
+        `  PERFORM 1 FROM public.notifying_test_sends WHERE user_id = '${held}' AND day = '${day}' FOR UPDATE;`,
+        `  PERFORM pg_advisory_xact_lock(${key});`,
+        "  LOOP",
+        `    EXIT WHEN NOT EXISTS (SELECT 1 FROM public.notifying_test_sends WHERE user_id = '${free}' AND day = '${day}');`,
+        "    IF clock_timestamp() > deadline THEN",
+        "      RAISE EXCEPTION 'holder: the test send did not delete the row nobody held';",
+        "    END IF;",
+        "    PERFORM pg_sleep(0.05);",
+        "  END LOOP;",
+        "END",
+        "$hold$",
+      ].join("\n"),
+    );
+    const started = Date.now();
+    for (;;) {
+      const probe = runAsDatabaseOwner(
+        `SELECT count(*)::int AS held FROM pg_locks WHERE locktype = 'advisory' AND objid = ${key} AND objsubid = 1 AND granted`,
+      );
+      if (probe.ok && (JSON.parse(probe.stdout) as { held: number }[])[0]?.held === 1) break;
+      if (holder.finished()) throw new Error(`[notifying_test_send] holder ended early:\n${(await holder.done).output}`);
+      if (Date.now() - started > 20_000) throw new Error("[notifying_test_send] holder did not take its lock within 20 seconds");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    const sent = await testSend(superAdmin.client, F.orgA);
+    expect(sent.error).toBeNull();
+    const holderResult = await holder.done;
+    expect(holderResult.ok, holderResult.output).toBe(true);
+    // The held row stays for a later call; the other one went.
+    expect(sends(held)).toEqual([{ day, sends: 1 }]);
+    expect(sends(free)).toEqual([]);
+    runAsDatabaseOwner(`DELETE FROM public.notifying_test_sends WHERE user_id = '${held}'`);
   });
 });
