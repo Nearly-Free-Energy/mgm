@@ -507,6 +507,14 @@ desc("20261209100000_worker_pause_and_view.sql", { timeout: 120_000 }, () => {
         newWorkers("lapse", lapse),
         as("pause", superAdmin.userId, pause(dutyJob("lapse"), 1)),
         record("after_pause", workerState(F.duty)),
+        // Compared in the database, to the microsecond: the stamps differ by
+        // less than the millisecond a JavaScript Date keeps.
+        record(
+          "paused_after_cleared",
+          `SELECT to_jsonb(p.at > r.at) FROM public.mgm_worker_events p JOIN public.mgm_worker_events r
+              ON r.worker_id = p.worker_id AND r.action = 'resumed'
+            WHERE p.worker_id = '${F.duty}' AND p.action = 'paused'`,
+        ),
         lapse,
         `DELETE FROM public.mgm_worker_events WHERE worker_id = '${F.duty}';`,
         as("resume", superAdmin.userId, resume(dutyJob("lapse"))),
@@ -528,7 +536,7 @@ desc("20261209100000_worker_pause_and_view.sql", { timeout: 120_000 }, () => {
       ["paused", superAdmin.userId],
     ]);
     expect(new Date(paused.events[0].at).toISOString()).toBe(clearedAt);
-    expect(new Date(paused.events[1].at).getTime()).toBeGreaterThan(now);
+    expect(r.paused_after_cleared).toBe(true);
     expect(r.resume).toEqual({ ok: true, out: { outcome: "not_paused" } });
     const resumed = r.after_resume as unknown as { paused_at: null; events: { action: string; actor: string | null; at: string }[] };
     expect(resumed.paused_at).toBeNull();
