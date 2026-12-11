@@ -944,7 +944,11 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
     }
   });
 
-  it.todo(
-    "MON 5 (#472): fn_monitoring_apply hands an incident's notice to fn_notifying_enqueue as its owner, under a lease opened by E8's lease function, with monitoring.incident in both topic CHECKs: stored with Notifying on, skipped and no error with it off, nothing left behind by a rolled-back transition, refused from a worker whose plugin is not Monitoring",
-  );
+  // MON 5's hand-over (fn_monitoring_apply calling fn_notifying_enqueue as its
+  // owner, under a live lease, with monitoring.incident in both topic CHECKs)
+  // is tested in monitoring_evaluate.test.ts: stored with Notifying on and
+  // skipped with it off, rolled back with a refused transition, and refused
+  // without a live lease. A worker of another job is refused by
+  // fn_worker_lease_live's job check (worker_lease.test.ts). If the hand-over
+  // moves out of fn_monitoring_apply, test it here again.
 });
