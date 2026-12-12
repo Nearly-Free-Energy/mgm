@@ -46,10 +46,13 @@
  * voltage, never a meter's id or name; a meter's own incident hands none
  * over (fn_monitoring_apply refuses one that carries notice facts,
  * 20261213110000). The copy says how many meters are low and that the
- * incident's page lists them; that page names them to staff only. On a
- * microgrid with one meter the count and the lowest voltage still point at
- * one tenant for anyone who knows the site (ADR-011's amendment for MON
- * 7 accepts it).
+ * incident's page lists them; that page names them to staff only. The
+ * count is of the meters at the level named (at critical, the meters below
+ * the critical level). Its resolution says how many low meters stopped
+ * reporting rather than recovered (`metersSilent`), and claims the restore
+ * level only when none did. On a microgrid with one meter the count and the
+ * lowest voltage still point at one tenant for anyone who knows the site
+ * (ADR-011's amendment for MON 7 accepts it).
  */
 import { z } from "zod";
 import { MONITORING_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -97,6 +100,13 @@ export const IncidentNoticeFacts = z.strictObject({
    * never which.
    */
   meters: z.number().int().min(1).max(SITE_NOW_METERS_MAX).optional(),
+  /**
+   * How many meters that were low stopped reporting before they recovered
+   * (meter-voltage, resolved): open meters the summary no longer counts,
+   * whose own incidents stay open; 0 to SITE_NOW_METERS_MAX. A count, never
+   * which.
+   */
+  metersSilent: z.number().int().min(0).max(SITE_NOW_METERS_MAX).optional(),
   /** From when the condition began to when its recovery began (resolved). */
   durationMs: z.number().int().min(0).max(1_000_000_000_000).optional(),
 });
@@ -213,6 +223,9 @@ function copy(facts: IncidentNoticeFacts, labels: IncidentNoticeLabels): {
     const count = meterCount(facts.meters);
     const are = facts.meters === 1 ? "is" : "are";
     const have = facts.meters === 1 ? "has" : "have";
+    const silent = facts.metersSilent ?? 0;
+    const silentCount = meterCount(silent);
+    const [silentWas, silentIt, silentIts, silentThem] = silent === 1 ? ["was", "it", "its", "it"] : ["were", "they", "their", "them"];
     return {
       condition: "the low meter voltage",
       opened: [
@@ -223,10 +236,17 @@ function copy(facts: IncidentNoticeFacts, labels: IncidentNoticeLabels): {
         `${name}: meter voltage is critical`,
         `${count} at ${name} ${are} below the critical level of ${volts(facts.levelV)}, on ${facts.readings} readings in a row. The lowest voltage read was ${volts(facts.voltageV)}. The low voltage began ${since}. The incident's page lists the meters.`,
       ],
-      resolved: [
-        `${name}: meter voltages are back`,
-        `Every meter at ${name} that was low has read at or above ${volts(facts.restoreV)} on ${facts.readings} readings in a row (${count.toLowerCase()} read).${lasted}`,
-      ],
+      // The summary also resolves when its last low meters stop reporting
+      // (meter-voltage.ts): then it says so, and does not say they are back.
+      resolved: silent
+        ? [
+            `${name}: no meter that reports is low`,
+            `No meter at ${name} that MGM can still read is low (${count.toLowerCase()} read). ${silentCount} that ${silentWas} low stopped reporting before ${silentIt} recovered; ${silentIts} own incident${silent === 1 ? " stays" : "s stay"} open, and the incident's page lists ${silentThem}.${lasted}`,
+          ]
+        : [
+            `${name}: meter voltages are back`,
+            `Every meter at ${name} that was low has read at or above ${volts(facts.restoreV)} on ${facts.readings} readings in a row (${count.toLowerCase()} read).${lasted}`,
+          ],
     };
   }
   if (facts.subject === "gateway") {

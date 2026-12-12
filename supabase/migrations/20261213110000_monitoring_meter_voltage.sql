@@ -42,13 +42,16 @@
 --                resolved           durationMs, readings, restoreV, voltageV
 --       facts, the summary (the site subject, the one that mails):
 --                opened, escalated  levelV, meters, readings, voltageV
---                resolved           durationMs, meters, readings, restoreV
+--                resolved           durationMs, meters, metersSilent,
+--                                   readings, restoreV
 --       voltageV 0 to 500 (a meter's voltage read, the lowest open one's for
 --       the summary; the detector reads 20 to 500 V only), levelV 2 to 1000
 --       (warnV or criticalV, which checkParams keeps above 20), restoreV 1 to
---       400, meters whole, 1 to 200 (SITE_NOW_METERS_MAX: the meters low,
---       or, on the summary's resolution, the meters read on the reading
---       that resolved it).
+--       400, meters whole, 1 to 200 (SITE_NOW_METERS_MAX: the meters low at
+--       the level reported, or, on the summary's resolution, the meters read
+--       on the reading that resolved it), metersSilent whole, 0 to 200 (on
+--       the summary's resolution, the low meters that stopped reporting
+--       before they recovered, whose own incidents stay open).
 --     monitoring_records.test.ts runs a table of params through both sides
 --     and plays the detector's transitions through the facts function.
 --
@@ -253,8 +256,8 @@ $$;
 --   meter-voltage    a meter   opened    levelV, readings, voltageV (escalated alike)
 --                              resolved  durationMs, readings, restoreV, voltageV
 --                    summary   opened    levelV, meters, readings, voltageV (escalated alike)
---                              resolved  durationMs, meters, readings, restoreV
--- meters is whole, 1 to 200. If a detector's facts change, change this with
+--                              resolved  durationMs, meters, metersSilent, readings, restoreV
+-- meters is whole, 1 to 200, and metersSilent whole, 0 to 200. If a detector's facts change, change this with
 -- it; monitoring_records.test.ts fails until both agree.
 CREATE OR REPLACE FUNCTION public.fn_monitoring_incident_facts_error(_detector TEXT, _facts JSONB)
 RETURNS TEXT
@@ -290,7 +293,7 @@ BEGIN
     OR (_detector = 'meter-voltage' AND v_keys IN (ARRAY['levelV', 'readings', 'voltageV'],
                                                    ARRAY['durationMs', 'readings', 'restoreV', 'voltageV'],
                                                    ARRAY['levelV', 'meters', 'readings', 'voltageV'],
-                                                   ARRAY['durationMs', 'meters', 'readings', 'restoreV']))
+                                                   ARRAY['durationMs', 'meters', 'metersSilent', 'readings', 'restoreV']))
   ) THEN
     RETURN 'facts:shape';
   END IF;
@@ -308,6 +311,7 @@ BEGIN
       WHEN 'packV'      THEN public.fn_monitoring_number_problem(_facts, v_field, 1, 1500, FALSE)
       WHEN 'levelV'     THEN public.fn_monitoring_number_problem(_facts, v_field, 2, 1000, FALSE)
       WHEN 'meters'     THEN public.fn_monitoring_number_problem(_facts, v_field, 1, 200, TRUE)
+      WHEN 'metersSilent' THEN public.fn_monitoring_number_problem(_facts, v_field, 0, 200, TRUE)
     END;
     IF v_problem IS NOT NULL THEN
       RETURN v_field || ':' || v_problem;
@@ -593,9 +597,9 @@ BEGIN
     -- The dedupe key '<incident>:<event>' is used at most once per event of
     -- an incident: an escalation is handed over only when it raises the
     -- severity, which happens at most once (20261213100000 header item 4;
-    -- key it by its
-    -- severity if a third severity, or a falling one, ever comes), and a
-    -- meter's transition is never handed over (this header item 4).
+    -- key it by its severity if a third severity, or a falling one, ever
+    -- comes), and a meter's transition is never handed over (this header
+    -- item 4).
     IF v_notifying AND v_hand_over THEN
       SELECT * INTO v_enqueued
         FROM public.fn_notifying_enqueue(

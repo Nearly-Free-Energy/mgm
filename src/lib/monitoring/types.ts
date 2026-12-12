@@ -88,7 +88,12 @@ export type SummaryInput<P> = {
   reading: MonitoringReading;
   params: P;
   state: DetectorState | null;
-  meters: readonly { deviceId: string; state: DetectorState; transition: Transition | null }[];
+  /**
+   * Each meter judged on this reading: its state after it (`state`), the
+   * state stored before it (`previous`, null when none was), and its
+   * transition.
+   */
+  meters: readonly { deviceId: string; state: DetectorState; previous: DetectorState | null; transition: Transition | null }[];
 };
 
 export type DetectorInput<P> = {

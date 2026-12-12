@@ -31,28 +31,40 @@
  *     as for any detector: it changes nothing and breaks nothing. So while
  *     the gateway is offline, or the backend unreadable, the summary holds.
  *   - A meter that has given no usable voltage for MAX_GAP_MS is not
- *     counted, whatever its own condition holds: a meter that went silent,
- *     left coverage (past the cap, its tenant link ended, its type
- *     changed) or was left out of a full evaluation cannot keep the summary
- *     open for ever. Its own incident stays open, judged as no data, until
- *     #493 decides what ends an incident nothing evaluates any more; the
- *     summary's page lists it while it overlaps.
- *   - Its facts give a count and never a meter: `meters` is the number of
- *     counted meters open (opened, escalated) or the number of meters read
- *     on the resolving reading (resolved), 1 to METER_SUBJECTS_MAX;
- *     `voltageV` the lowest voltage read on the reading among the counted
- *     open meters (or, when none of them gave one, among the meters read);
- *     `levelV` the level crossed; `readings` the rule's confirmations, the
- *     run that confirmed the meters. `since` is the earliest counted open
+ *     counted, whatever its own condition holds: a meter that went silent
+ *     (its voltage fell under METER_PLAUSIBLE_V's floor, its gateway went
+ *     offline), left coverage (past the cap, its tenant link ended, its
+ *     type changed) or was left out of a full evaluation cannot keep the
+ *     summary open for ever. Its own incident stays open, judged as no
+ *     data, until #493 decides what ends an incident nothing evaluates any
+ *     more; the summary's page lists it while it overlaps. So the summary
+ *     can resolve while such a meter is still open: its resolution facts
+ *     say how many (`metersSilent`), and the copy says they stopped
+ *     reporting rather than that they recovered.
+ *   - Its facts give a count and never a meter. Opened and escalated:
+ *     `meters` the number of counted open meters at the level reported or
+ *     deeper (so at critical, the meters below the critical level, not
+ *     every low one), `voltageV` the lowest voltage read on the reading
+ *     among them (or, when none of them gave one, among the counted open
+ *     meters read, or among the meters read), `levelV` the level.
+ *     Resolved: `meters` the number of meters read on the resolving
+ *     reading, `metersSilent` the open meters not counted (0 when every low
+ *     meter recovered), `restoreV`. Counts are 1 (0 for metersSilent) to
+ *     METER_SUBJECTS_MAX; `readings` is the rule's confirmations, the run
+ *     that confirmed the meters. `since` is the earliest counted open
  *     meter's.
  *   - It escalates to critical when the first counted meter is critical
  *     (step's rise in severity, mailed), and records a same-severity
- *     escalation, with the new count, on a reading on which another meter
- *     opens while it is already open. fn_monitoring_apply hands only a rise
- *     in severity over (20261213100000 header item 4), so the count change
- *     updates the incident in MGM and mails nothing (decided on #454, 12
- *     December 2026, for battery charge levels); the incident page labels
- *     its escalated_at "Last level change".
+ *     escalation, with the new count, on a reading on which more counted
+ *     meters are open at its level than on the previous reading (judged
+ *     from the meters' stored states, counted at the summary's last
+ *     evaluation); a count that holds or falls records nothing, and a
+ *     recovery does not update the count. fn_monitoring_apply hands only a
+ *     rise in severity over (20261213100000 header item 4), so the count
+ *     change updates the incident in MGM and mails nothing (decided on
+ *     #454, 12 December 2026, for battery charge levels); the incident page
+ *     labels its escalated_at "Last change of level or count" and its count
+ *     "at last change".
  *
  *   So a sag across every meter of a site mails at most three notices per
  *   subscriber per quiet period: opened, critical, resolved.
@@ -72,7 +84,7 @@
  */
 import { COMMON_FIELDS, readFields } from "../params";
 import { MAX_GAP_MS, isFresh, step, type Observation } from "../step";
-import type { Detector, DetectorResult, DetectorState, Facts, MonitoringReading, ParamsCheck, ParamsProblem } from "../types";
+import type { Detector, DetectorResult, DetectorState, Facts, MonitoringReading, ParamsCheck, ParamsProblem, SummaryInput } from "../types";
 
 export type MeterVoltageParams = {
   warnV: number;
@@ -121,9 +133,13 @@ const depthOf = (volts: number, params: MeterVoltageParams) => (volts < params.c
 const severityOf = (depth: number) => (depth >= 2 ? ("critical" as const) : ("warn" as const));
 const levelOf = (depth: number, params: MeterVoltageParams) => (depth >= 2 ? params.criticalV : params.warnV);
 
-/** Whether a meter has given a usable voltage within MAX_GAP_MS of this reading. */
-const counted = (state: DetectorState, reading: MonitoringReading) =>
-  state.lastUsableAt !== null && state.lastUsableAt <= reading.at && reading.at - state.lastUsableAt <= MAX_GAP_MS;
+/** Whether a meter has given a usable voltage within MAX_GAP_MS of the instant `at`. */
+const counted = (state: DetectorState, at: number) =>
+  state.lastUsableAt !== null && state.lastUsableAt <= at && at - state.lastUsableAt <= MAX_GAP_MS;
+
+/** The counted open meters at `level` or deeper, judged at `at`. */
+const lowAt = (states: readonly (DetectorState | null)[], at: number, level: number) =>
+  states.filter((s) => s?.open && s.open.depth >= level && counted(s, at)).length;
 
 function summarize({
   reading,
@@ -134,23 +150,34 @@ function summarize({
   reading: MonitoringReading;
   params: MeterVoltageParams;
   state: DetectorState | null;
-  meters: readonly { deviceId: string; state: DetectorState; transition: { kind: string } | null }[];
+  meters: SummaryInput<MeterVoltageParams>["meters"];
 }): DetectorResult {
   const read = meters.flatMap((m) => {
     const volts = meterVolts(reading, m.deviceId);
     return volts === null ? [] : [{ ...m, volts }];
   });
-  const open = meters.filter((m) => m.state.open && counted(m.state, reading));
+  const open = meters.filter((m) => m.state.open && counted(m.state, reading.at));
+  // Open meters that are not counted: silent for longer than MAX_GAP_MS, or
+  // no longer covered. Their own incidents stay open (#493).
+  const silent = meters.filter((m) => m.state.open && !counted(m.state, reading.at)).length;
   const depth = open.reduce((deepest, m) => Math.max(deepest, m.state.open!.depth), 0);
   const observation: Observation = read.length === 0 ? null : { depth, recovered: open.length === 0 };
-  const openRead = read.filter((m) => open.some((o) => o.deviceId === m.deviceId));
-  const lowest = Math.min(...(openRead.length ? openRead : read).map((m) => m.volts));
   const since = open.reduce((earliest, m) => Math.min(earliest, m.state.open!.since), reading.at);
-  const lowFacts = (level: number): Facts => ({
-    meters: Math.min(open.length, METER_SUBJECTS_MAX),
-    voltageV: lowest,
-    levelV: levelOf(level, params),
-  });
+  // The facts of a level: the counted open meters at that level or deeper,
+  // never every open meter, so the count matches the level the copy names
+  // ("N meters are below the critical level"); the lowest voltage read among
+  // them, or, when none of them gave one on this reading, among the open
+  // meters read, or among the meters read.
+  const lowFacts = (level: number): Facts => {
+    const atLevel = open.filter((m) => m.state.open!.depth >= level);
+    const among = (list: readonly { deviceId: string }[]) => read.filter((m) => list.some((o) => o.deviceId === m.deviceId));
+    const pool = [among(atLevel), among(open), read].find((list) => list.length > 0) ?? read;
+    return {
+      meters: Math.min(atLevel.length, METER_SUBJECTS_MAX),
+      voltageV: Math.min(...pool.map((m) => m.volts)),
+      levelV: levelOf(level, params),
+    };
+  };
 
   const result = step(state, reading.at, observation, {
     confirmations: 1,
@@ -158,7 +185,7 @@ function summarize({
     severityOf,
     facts: (kind, level): Facts =>
       kind === "resolved"
-        ? { meters: Math.min(read.length, METER_SUBJECTS_MAX), restoreV: params.restoreV }
+        ? { meters: Math.min(read.length, METER_SUBJECTS_MAX), metersSilent: Math.min(silent, METER_SUBJECTS_MAX), restoreV: params.restoreV }
         : lowFacts(level),
   });
 
@@ -180,21 +207,27 @@ function summarize({
     return { state: result.state, transition: { ...t, facts } };
   }
 
-  // More meters low under an open summary: a same-severity escalation with
-  // the new count, which apply records and does not mail.
+  // More meters at the summary's level than on the previous reading: a
+  // same-severity escalation with the new count, which apply records and
+  // does not mail. The previous count is the one the previous reading
+  // judged: the meters' states before this reading, counted at the
+  // summary's last evaluation. A count that holds or falls records nothing.
   const held = result.state.open;
-  const more = open.some((m) => m.transition?.kind === "opened");
-  if (state?.open && held && more && observation !== null) {
-    return {
-      state: result.state,
-      transition: {
-        kind: "escalated",
-        severity: held.severity,
-        at: reading.at,
-        since: reading.at,
-        facts: { ...lowFacts(held.depth), readings: params.confirmations },
-      },
-    };
+  if (state?.open && held && observation !== null) {
+    const before = state.lastAt === null ? 0 : lowAt(meters.map((m) => m.previous), state.lastAt, held.depth);
+    const now = lowAt(meters.map((m) => m.state), reading.at, held.depth);
+    if (now > before) {
+      return {
+        state: result.state,
+        transition: {
+          kind: "escalated",
+          severity: held.severity,
+          at: reading.at,
+          since: reading.at,
+          facts: { ...lowFacts(held.depth), readings: params.confirmations },
+        },
+      };
+    }
   }
   return result;
 }

@@ -1196,7 +1196,7 @@ desc("monitoring-evaluate (20261209140000)", () => {
     );
     expect(summary).toHaveLength(1);
     expect(summary[0]).toMatchObject({ severity: "critical", resolution: "recovered" });
-    expect(summary[0].facts).toMatchObject({ meters: 40, restoreV: 216, readings: 2 });
+    expect(summary[0].facts).toMatchObject({ meters: 40, metersSilent: 0, restoreV: 216, readings: 2 });
     const notices = ownerRows<{ event: string; severity: string; facts: Record<string, unknown>; deliveries: number }>(
       `SELECT n.event, n.severity, n.facts, (SELECT count(*) FROM public.notifying_deliveries d WHERE d.notice_id = n.id)::int AS deliveries
          FROM public.notifying_notices n

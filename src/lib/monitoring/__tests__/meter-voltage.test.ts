@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { SITE_NOW_METERS_MAX } from "@/lib/metering/types";
 import { METER_PLAUSIBLE_V, METER_SUBJECTS_MAX, meterVoltage, type MeterVoltageParams } from "../detectors/meter-voltage";
-import { IncidentNoticeFacts } from "../incident-topic";
+import { IncidentNoticeFacts, renderIncidentNotice } from "../incident-topic";
 import { MAX_GAP_MS } from "../step";
 import type { MonitoringReading } from "../types";
 import { T0, TICK, meterVolts as volts, play, playMeters, unreadable } from "./helpers";
@@ -16,6 +16,7 @@ import { T0, TICK, meterVolts as volts, play, playMeters, unreadable } from "./h
 const meter = (n: number) => `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`;
 const PARAMS: MeterVoltageParams = { warnV: 207, criticalV: 196, restoreV: 216, confirmations: 2, quietMinutes: 10 };
 const simulate = (checks: Parameters<typeof playMeters>[0], params: MeterVoltageParams = PARAMS) => playMeters(checks, params);
+const LABELS = { microgridName: "Site A", timeZone: "Africa/Kampala" };
 
 
 const all = (count: number, value: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [meter(i + 1), value]));
@@ -121,10 +122,12 @@ describe("meter-voltage: the summary", () => {
     expect(run.summary.map((e) => [e.kind, e.severity, e.check, e.facts.meters])).toEqual([
       ["opened", "warn", 1, 1],
       ["escalated", "warn", 3, 2],
-      ["escalated", "critical", 4, 3],
+      // At critical it counts the meters below the critical level: meter 3 alone.
+      ["escalated", "critical", 4, 1],
       ["resolved", "critical", 7, 3],
     ]);
-    expect(run.summary[3].facts).toEqual({ meters: 3, restoreV: 216, readings: 2, durationMs: at(7) - at(0) });
+    expect(run.summary[2].facts).toEqual({ meters: 1, voltageV: 190, levelV: 196, readings: 2 });
+    expect(run.summary[3].facts).toEqual({ meters: 3, metersSilent: 0, restoreV: 216, readings: 2, durationMs: at(7) - at(0) });
     // At most three of these are mailed: the opening, the rise to critical, the resolution.
     const mailed = run.summary.filter((e, i) => e.kind !== "escalated" || e.severity !== run.summary[i - 1]?.severity);
     expect(mailed.map((e) => e.kind)).toEqual(["opened", "escalated", "resolved"]);
@@ -172,6 +175,12 @@ describe("meter-voltage: the summary", () => {
     expect(at(10) - at(1)).toBeGreaterThan(MAX_GAP_MS);
     expect(run.meters.map((e) => [e.kind, e.subjectDeviceId])).toEqual([["opened", meter(1)]]);
     expect(run.conditions.get(meter(1))!.state!.open).not.toBeNull();
+    // The resolution counts the low meter that stopped reporting, and its mail says so, not that it is back.
+    expect(run.summary[1].facts).toMatchObject({ meters: 1, metersSilent: 1 });
+    const back = renderIncidentNotice({ event: "resolved", severity: "warn", facts: IncidentNoticeFacts.parse(run.summary[1].noticeFacts), labels: LABELS });
+    expect(back.subject).toBe("Resolved: Site A: no meter that reports is low");
+    expect(back.body).toContain("No meter at Site A that MGM can still read is low (1 meter read). 1 meter that was low stopped reporting before it recovered; its own incident stays open, and the incident's page lists it.");
+    expect(back.body).not.toContain("Every meter");
   });
 
   it("judges a stored meter no longer covered as no data while it is open, and lets the summary resolve without it", () => {
@@ -185,6 +194,63 @@ describe("meter-voltage: the summary", () => {
     expect(run.summary[1].check).toBe(7);
     expect(run.conditions.get(meter(1))!.openIncidentId).not.toBeNull();
     expect(run.summary[1].facts.meters).toBe(1);
+    expect(run.summary[1].facts.metersSilent).toBe(1);
+  });
+
+  it("mails at critical the count of meters below the critical level, not of every low meter", () => {
+    // Four meters low at 200 V and one at 230 V; then one of them falls to 190 V.
+    const first = { ...all(4, 200), [meter(5)]: 230 };
+    const run = simulate(
+      [first, first, { ...first, [meter(1)]: 190 }, { ...first, [meter(1)]: 190 }].map((v, i) => ({ reading: volts(at(i), v), covered: ids(5) }))
+    );
+    expect(run.summary.map((e) => [e.kind, e.severity, e.check, e.facts.meters, e.facts.voltageV, e.facts.levelV])).toEqual([
+      ["opened", "warn", 1, 4, 200, 207],
+      ["escalated", "critical", 3, 1, 190, 196],
+    ]);
+    const mail = renderIncidentNotice({ event: "escalated", severity: "critical", facts: IncidentNoticeFacts.parse(run.summary[1].noticeFacts), labels: LABELS });
+    expect(mail.body).toContain("1 meter at Site A is below the critical level of 196 V");
+    // Opening straight at critical counts only the critical meters too.
+    const low = { [meter(1)]: 190, [meter(2)]: 200, [meter(3)]: 200 };
+    const straight = simulate([0, 1].map((i) => ({ reading: volts(at(i), low), covered: ids(3) })));
+    expect(straight.summary.map((e) => [e.kind, e.severity, e.facts.meters, e.facts.voltageV])).toEqual([["opened", "critical", 1, 190]]);
+    const opened = renderIncidentNotice({ event: "opened", severity: "critical", facts: IncidentNoticeFacts.parse(straight.summary[0].noticeFacts), labels: LABELS });
+    expect(opened.body).toContain("1 meter at Site A has read below 196 V");
+  });
+
+  it("records a same-severity escalation only when the count at its level grows, not when one meter opens as another recovers", () => {
+    const quiet = { ...PARAMS, quietMinutes: 5 };
+    const three = (a: number, b: number, c: number) => ({ [meter(1)]: a, [meter(2)]: b, [meter(3)]: c });
+    const values = [
+      three(200, 200, 230),
+      three(200, 200, 230),
+      // Meter 1 recovers as meter 3 goes low: still two low, nothing recorded.
+      three(220, 200, 200),
+      three(220, 200, 200),
+      // Meter 2 recovers: one low; the count falls and nothing is recorded.
+      three(220, 220, 200),
+      // Meter 1 goes low again, after its quiet period: two low, more than on the previous check.
+      three(200, 220, 200),
+      three(200, 220, 200),
+      // Meter 1 goes critical: the rise in severity, counting the one critical meter.
+      three(190, 220, 200),
+      three(190, 220, 200),
+      // Meter 2 goes low again under the critical summary: no more critical meters, nothing recorded.
+      three(190, 200, 200),
+      three(190, 200, 200),
+    ];
+    const run = simulate(values.map((v, i) => ({ reading: volts(at(i), v), covered: ids(3) })), quiet);
+    expect(run.meters.filter((e) => e.kind === "opened").map((e) => [e.subjectDeviceId, e.check])).toEqual([
+      [meter(1), 1],
+      [meter(2), 1],
+      [meter(3), 3],
+      [meter(1), 6],
+      [meter(2), 10],
+    ]);
+    expect(run.summary.map((e) => [e.kind, e.severity, e.check, e.facts.meters])).toEqual([
+      ["opened", "warn", 1, 2],
+      ["escalated", "warn", 6, 2],
+      ["escalated", "critical", 8, 1],
+    ]);
   });
 
   it("reads 200 meters and never names one in a notice", () => {

@@ -258,6 +258,7 @@ export function planEvaluation(input: EvaluationInput): EvaluationPlan {
         meters: judged.map(({ subject: meter, result: r }) => ({
           deviceId: (meter as Extract<Subject, { kind: "meter" }>).deviceId,
           state: r.state,
+          previous: conditionFor(stored, meter)?.state ?? null,
           transition: r.transition,
         })),
       });

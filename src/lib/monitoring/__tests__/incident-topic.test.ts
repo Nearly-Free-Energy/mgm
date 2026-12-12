@@ -192,9 +192,14 @@ describe("monitoring.incident", () => {
     const critical = renderIncidentNotice({ event: "escalated", severity: "critical", facts: { ...summary, meters: 12, voltageV: 190, levelV: 196 }, labels: LABELS });
     expect(critical.subject).toBe("Critical: Kasana East: meter voltage is critical");
     expect(critical.body).toContain("12 meters at Kasana East are below the critical level of 196 V");
-    const back = renderIncidentNotice({ event: "resolved", severity: "critical", facts: { ...summary, meters: 40, restoreV: 216, durationMs: 3_600_000 }, labels: LABELS });
+    const back = renderIncidentNotice({ event: "resolved", severity: "critical", facts: { ...summary, meters: 40, metersSilent: 0, restoreV: 216, durationMs: 3_600_000 }, labels: LABELS });
     expect(back.subject).toBe("Resolved: Kasana East: meter voltages are back");
     expect(back.body).toContain("Every meter at Kasana East that was low has read at or above 216 V on 3 readings in a row (40 meters read). It lasted about 1 hour");
+    // Ended because its last low meters stopped reporting: it says so, and never that they are back.
+    const dark = renderIncidentNotice({ event: "resolved", severity: "critical", facts: { ...summary, meters: 30, metersSilent: 10, restoreV: 216, durationMs: 600_000 }, labels: LABELS });
+    expect(dark.subject).toBe("Resolved: Kasana East: no meter that reports is low");
+    expect(dark.body).toContain("No meter at Kasana East that MGM can still read is low (30 meters read). 10 meters that were low stopped reporting before they recovered; their own incidents stay open, and the incident's page lists them.");
+    expect(dark.body).not.toContain("216 V");
     // The facts hold no string a meter could be named by.
     const meterId = "88888888-8888-4888-8888-000000000001";
     for (const bad of [
@@ -204,10 +209,13 @@ describe("monitoring.incident", () => {
       { ...summary, meters: 0 },
       { ...summary, meters: 201 },
       { ...summary, meters: 1.5 },
+      { ...summary, meters: 1, metersSilent: -1 },
+      { ...summary, meters: 1, metersSilent: 201 },
+      { ...summary, meters: 1, metersSilent: 0.5 },
     ]) {
       expect(IncidentNoticeFacts.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
-    for (const rendered of [opened, critical, back]) expect(`${rendered.subject}${rendered.body}`).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    for (const rendered of [opened, critical, back, dark]) expect(`${rendered.subject}${rendered.body}`).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
   });
 
   it("formats times in the zone given, UTC for an unknown one, and durations in words", () => {
