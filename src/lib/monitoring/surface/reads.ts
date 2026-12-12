@@ -20,23 +20,38 @@ import { microgridPublicColumns } from "@/lib/types/microgrid-columns";
 import type { NoticesShown, NoticeCounts } from "./incident-model";
 import { INCIDENT_TOPIC } from "./names";
 
-export type MicrogridRead = { id: string; name: string; timezone: string | null; backendConfigured: boolean; createdAt: string };
+export type MicrogridRead = { id: string; name: string; timezone: string | null; hasGateway: boolean; createdAt: string };
 
-type MicrogridRow = { id: string; name: string; timezone: string | null; ems_type: string | null; created_at: string };
+type MicrogridRow = { id: string; name: string; timezone: string | null; created_at: string; edges: { id: string }[] | null };
 
+/**
+ * Whether the microgrid has a gateway: at least one edges row, the test
+ * fn_monitoring_due (20261209140000, MON 5) takes a microgrid by ("EXISTS
+ * (SELECT 1 FROM public.edges e WHERE e.microgrid_id = m.id)"), so a
+ * microgrid is never both due and shown as having nothing to check. Read
+ * with the person's own client, under the edges policy, which shows staff
+ * every edge of a microgrid they can access, as the definer function sees
+ * them. If fn_monitoring_due's test changes, revisit.
+ */
 const shape = (row: MicrogridRow): MicrogridRead => ({
   id: row.id,
   name: row.name,
   timezone: row.timezone,
-  backendConfigured: row.ems_type !== null,
+  hasGateway: (row.edges ?? []).length > 0,
   createdAt: row.created_at,
 });
 
-const MICROGRID_COLUMNS = microgridPublicColumns("id", "name", "timezone", "ems_type", "created_at");
+/** The microgrid's columns, and one of its gateways at most: whether it has one is all that is read. */
+const MICROGRID_COLUMNS = `${microgridPublicColumns("id", "name", "timezone", "created_at")}, edges(id)`;
 
 /** One microgrid, or null when the caller cannot see it. Throws when it cannot be read. */
 export async function readMicrogrid(supabase: SupabaseClient, microgridId: string): Promise<MicrogridRead | null> {
-  const { data, error } = await supabase.from("microgrids").select(MICROGRID_COLUMNS).eq("id", microgridId).maybeSingle<MicrogridRow>();
+  const { data, error } = await supabase
+    .from("microgrids")
+    .select(MICROGRID_COLUMNS)
+    .eq("id", microgridId)
+    .limit(1, { referencedTable: "edges" })
+    .maybeSingle<MicrogridRow>();
   if (error) throw new Error("monitoring: the microgrid could not be read");
   return data ? shape(data) : null;
 }
@@ -47,6 +62,7 @@ export async function readOrganizationMicrogrids(supabase: SupabaseClient, organ
     .from("microgrids")
     .select(`${MICROGRID_COLUMNS}, communities!inner(org_id)`)
     .eq("communities.org_id", organizationId)
+    .limit(1, { referencedTable: "edges" })
     .order("name", { ascending: true })
     .order("id", { ascending: true });
   if (error) throw new Error("monitoring: the microgrids could not be read");

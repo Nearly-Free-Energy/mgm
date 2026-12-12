@@ -13,7 +13,7 @@ import { conditionOf, durationText } from "../copy";
 import { buildIncidentModel, INCIDENT_KEYS, NO_NOTICES_TEXT, NOTICES_UNREADABLE_TEXT, noticeLine, NOTIFYING_OFF_TEXT } from "../incident-model";
 import { buildIncidentsModel, INCIDENTS_KEYS, incidentState, lengthMs } from "../incidents-model";
 import { buildIncidentSignals } from "../incidents-signals-model";
-import { buildRulesModel, NO_BACKEND_NOTICE, NOTIFYING_OFF_NOTICE, RULES_KEYS, settingsText } from "../rules-model";
+import { buildRulesModel, NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE, RULES_KEYS, settingsText } from "../rules-model";
 
 const fmt = createFmt({ locale: "en-GB" });
 const ORG = "0e730000-0000-4000-8000-0000000000aa";
@@ -185,7 +185,7 @@ describe("monitoring.rules", () => {
       rules: [],
       defaultsOf,
       notifyingOn: true,
-      backendConfigured: true,
+      hasGateway: true,
       lastCheckedAt: null,
       fmt,
       ...over,
@@ -218,11 +218,11 @@ describe("monitoring.rules", () => {
     expect(model.actions[1].prefill).toEqual({ detector: "grid-outage", enabled: false, confirmations: 4, quiet_minutes: 45, floor_v: 60, restore_v: 120 });
   });
 
-  it("says incidents show only in MGM while Notifying is off, and that a microgrid with no backend cannot be checked", () => {
-    const model = build({ notifyingOn: false, backendConfigured: false });
-    expect(model.notice).toEqual({ tone: "warning", text: `${NO_BACKEND_NOTICE} ${NOTIFYING_OFF_NOTICE}` });
+  it("says incidents show only in MGM while Notifying is off, and that a microgrid with no gateway has nothing to check", () => {
+    const model = build({ notifyingOn: false, hasGateway: false });
+    expect(model.notice).toEqual({ tone: "warning", text: `${NO_GATEWAY_NOTICE} ${NOTIFYING_OFF_NOTICE}` });
     expect(fieldOf(model, "told")?.text).toMatch(/show only in MGM/);
-    expect(fieldOf(model, "backend")).toMatchObject({ ref: { href: `/microgrids/${MG}/setup/openems-backend` } });
+    expect(fieldOf(model, "gateways")).toMatchObject({ ref: { href: `/microgrids/${MG}/setup/openems-backend` } });
   });
 
   it("writes a rule's settings in a sentence", () => {
@@ -258,15 +258,15 @@ describe("monitoring.checking watcher", () => {
     name: id,
     timezone: "Africa/Kampala",
     createdAt: "2026-11-01T08:00:00Z",
-    backendConfigured: true,
+    hasGateway: true,
     ...over,
   });
   const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 
-  it("judges Metering off first, then no backend, then the last evaluation and attempt", () => {
+  it("judges Metering off first, then no gateway, then the last evaluation and attempt", () => {
     const fresh = { last_evaluated_at: ago(60_000), last_attempt_at: ago(60_000) };
     expect(checkingReason(mg("a"), fresh, false, NOW)).toBe("metering_off");
-    expect(checkingReason(mg("a", { backendConfigured: false }), fresh, true, NOW)).toBe("no_backend");
+    expect(checkingReason(mg("a", { hasGateway: false }), fresh, true, NOW)).toBe("no_gateway");
     expect(checkingReason(mg("a"), fresh, true, NOW)).toBeNull();
     expect(checkingReason(mg("a"), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS - 1), last_attempt_at: null }, true, NOW)).toBeNull();
     expect(checkingReason(mg("a"), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(60_000) }, true, NOW)).toBe("failing");
@@ -278,7 +278,7 @@ describe("monitoring.checking watcher", () => {
 
   it("gives one signal per microgrid not being checked, critical first, each leading to its rules page with a time that does not move", () => {
     const signals = buildCheckingSignals({
-      microgrids: [mg("a-never"), mg("b-ok"), mg("c-stale"), mg("d-nobackend", { backendConfigured: false }), mg("e-failing")],
+      microgrids: [mg("a-never"), mg("b-ok"), mg("c-stale"), mg("d-nogateway", { hasGateway: false }), mg("e-failing")],
       health: [
         { microgrid_id: "a-never", last_evaluated_at: null, last_attempt_at: null },
         { microgrid_id: "b-ok", last_evaluated_at: ago(60_000), last_attempt_at: ago(60_000) },
@@ -293,7 +293,7 @@ describe("monitoring.checking watcher", () => {
       ["c-stale", "critical", "alarm", "c-stale: not checked for over ten minutes", "2026-12-09T11:00:00.000Z"],
       ["e-failing", "critical", "alarm", "e-failing: checks are not completing", "2026-12-09T10:00:00.000Z"],
       ["a-never", "warn", "alarm", "a-never: not checked yet", "2026-11-01T08:00:00.000Z"],
-      ["d-nobackend", "warn", "your-move", "d-nobackend: cannot be checked until its metering backend is set up", "2026-11-01T08:00:00.000Z"],
+      ["d-nogateway", "warn", "your-move", "d-nogateway: cannot be checked until it has a gateway", "2026-11-01T08:00:00.000Z"],
     ]);
     for (const s of signals) expect(s.href).toBe(`/microgrids/${s.id}/setup/monitoring`);
   });

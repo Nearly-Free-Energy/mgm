@@ -11,7 +11,7 @@ import "server-only";
  * rules table's `FOR SELECT` policy (the capability's listRules), and a
  * detector with no stored rule is shown with its defaults from the detector
  * registry, as the scheduled check reads a missing rule (20261209110000
- * header item 7). The microgrid (its zone and whether a backend is set up)
+ * header item 7). The microgrid (its zone and whether it has a gateway)
  * and Notifying's state are read with the person's own client (./reads.ts),
  * and when the microgrid was last checked through the capability's health.
  */
@@ -54,7 +54,7 @@ export async function loadRules(req: SurfaceRequest): Promise<Loaded<LoadedModel
         // A state that cannot be read is shown as off: the page then says
         // incidents may show only in MGM, which errs toward telling.
         notifyingOn: (await pluginOn(req.supabase, req.organizationId, NOTIFYING_PLUGIN_NAME)) === true,
-        backendConfigured: microgrid.backendConfigured,
+        hasGateway: microgrid.hasGateway,
         lastCheckedAt: checked?.last_evaluated_at ?? null,
         fmt: req.fmt,
       }),

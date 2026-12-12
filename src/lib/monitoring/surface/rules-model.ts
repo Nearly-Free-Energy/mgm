@@ -12,14 +12,15 @@
  * The view offers `monitoring.set-rule` once per detector, its form
  * starting at what that section shows.
  *
- * A last section says when the microgrid was last checked, where its
- * metering backend is set up, and who is told: while Notifying is on, a
- * reference to the person's own subscriptions, where they choose to be
- * told; while it is off, that incidents show only in MGM (RFC § 4.9, § 7.1),
- * which the page's notice says too. While the microgrid has no metering
- * backend, the notice says Monitoring cannot check it. Other plugins' pages
- * are references with an href, as on the incident page: a LinkRef goes only
- * to Monitoring's own pages (gui-surface.test.ts check 7).
+ * A last section says when the microgrid was last checked, whether it has a
+ * gateway in MGM, and who is told: while Notifying is on, a reference to the
+ * person's own subscriptions, where they choose to be told; while it is off,
+ * that incidents show only in MGM (RFC § 4.9, § 7.1), which the page's
+ * notice says too. A microgrid with no gateway is one the scheduled check
+ * never takes (fn_monitoring_due, MON 5), and the notice says Monitoring has
+ * nothing to check there. Other plugins' pages are references with an href,
+ * as on the incident page: a LinkRef goes only to Monitoring's own pages
+ * (gui-surface.test.ts check 7).
  */
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import type { MonitoringRule } from "@/lib/types/domain";
@@ -35,7 +36,7 @@ const keyOf = (detector: SetRuleDetector, field: "checked" | "settings" | "chang
 export const RULES_KEYS = [
   ...SET_RULE_DETECTORS.flatMap((d) => [keyOf(d, "checked"), keyOf(d, "settings"), keyOf(d, "changed")]),
   "last_checked",
-  "backend",
+  "gateways",
   "told",
 ] as const;
 
@@ -43,7 +44,8 @@ export const RULES_TITLE = "Monitoring rules";
 
 export const NOTIFYING_OFF_TEXT = "Notifying is off for this organization, so incidents show only in MGM and nobody is told by email.";
 export const NOTIFYING_OFF_NOTICE = `${NOTIFYING_OFF_TEXT} An organization manager turns it on in Settings → Plugins.`;
-export const NO_BACKEND_NOTICE = "This microgrid has no metering backend set up, so Monitoring cannot check it. Set up its backend first.";
+export const NO_GATEWAY_NOTICE =
+  "This microgrid has no gateway in MGM, so Monitoring has nothing to check. Set up its metering backend and add its gateways first.";
 
 type Field = LoadedModel<"record">["body"]["sections"][number]["fields"][number];
 
@@ -69,7 +71,7 @@ export function buildRulesModel({
   rules,
   defaultsOf,
   notifyingOn,
-  backendConfigured,
+  hasGateway,
   lastCheckedAt,
   fmt,
 }: {
@@ -80,8 +82,8 @@ export function buildRulesModel({
   rules: readonly MonitoringRule[];
   defaultsOf: DefaultsLookup;
   notifyingOn: boolean;
-  /** Whether the microgrid has a metering backend set up (microgrids.ems_type). */
-  backendConfigured: boolean;
+  /** Whether the microgrid has a gateway (an edges row), the test fn_monitoring_due takes it by (./reads.ts). */
+  hasGateway: boolean;
   /** The microgrid's last evaluation (fn_monitoring_health), or null when it has none. */
   lastCheckedAt: string | null;
   fmt: Fmt;
@@ -107,12 +109,12 @@ export function buildRulesModel({
   const checking: Field[] = [
     { key: "last_checked", label: "Last checked", value: lastCheckedAt ? fmt.datetime(lastCheckedAt, zone) : fmt.text("Not checked yet") },
     {
-      key: "backend",
-      label: "Metering backend",
+      key: "gateways",
+      label: "Gateways",
       value: fmt.ref({
         kind: "microgrid",
         id: microgridId,
-        label: backendConfigured ? "Set up" : "Not set up: Monitoring cannot check this microgrid",
+        label: hasGateway ? "Added" : "None: Monitoring has nothing to check on this microgrid",
         href: backendHref(microgridId),
       }),
     },
@@ -125,7 +127,7 @@ export function buildRulesModel({
     },
   ];
 
-  const notices = [...(backendConfigured ? [] : [NO_BACKEND_NOTICE]), ...(notifyingOn ? [] : [NOTIFYING_OFF_NOTICE])];
+  const notices = [...(hasGateway ? [] : [NO_GATEWAY_NOTICE]), ...(notifyingOn ? [] : [NOTIFYING_OFF_NOTICE])];
   return {
     title: RULES_TITLE,
     subtitle:

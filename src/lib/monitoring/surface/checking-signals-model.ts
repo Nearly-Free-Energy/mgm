@@ -9,12 +9,12 @@
  * first that holds is the one shown):
  *
  *   - `metering_off`: Metering is off for the organization, so the
- *     scheduled check's read is refused and the microgrid skipped (§ 4.9).
+ *     scheduled check does not take the microgrid (§ 4.9).
  *     Warn: someone turned it off.
- *   - `no_backend`: the microgrid has no metering backend set up
- *     (`microgrids.ems_type` is null), so there is nothing to read present
- *     values from and the scheduled check does not take it (§ 5.1). Your
- *     move: setting up its backend resolves it.
+ *   - `no_gateway`: the microgrid has no gateway (no edges row), the test
+ *     fn_monitoring_due (MON 5) takes a microgrid by, so the scheduled check
+ *     does not take it (§ 5.1; ./reads.ts). Your move: adding its gateways
+ *     resolves it.
  *   - nothing to report: its last evaluation is under ten minutes old.
  *   - `failing`: an attempt is under ten minutes old but no evaluation is,
  *     so checks are being made and not completing: its provider cannot read
@@ -30,8 +30,8 @@
  * client). Ten minutes is five missed checks on the two-minute schedule
  * (RFC § 5.1) and MAX_GAP_MS in ../step.ts; if the schedule changes,
  * revisit both. Each signal leads to the microgrid's rules page, Monitoring's
- * own page about that microgrid, which says when it was last checked and,
- * without a backend, links to the backend's setup.
+ * own page about that microgrid, which says when it was last checked and
+ * links to the metering backend's setup, where its gateways are added.
  *
  * Pure: no server-only import, no I/O; the clock is passed in.
  */
@@ -49,8 +49,8 @@ export type CheckedMicrogrid = {
   timezone: string | null;
   /** When the microgrid was created: a time that does not move between polls, for a signal with no check time. */
   createdAt: string;
-  /** Whether it has a metering backend set up (microgrids.ems_type). */
-  backendConfigured: boolean;
+  /** Whether it has a gateway (an edges row), the test fn_monitoring_due takes it by (./reads.ts). */
+  hasGateway: boolean;
 };
 
 /**
@@ -60,17 +60,17 @@ export type CheckedMicrogrid = {
  */
 export type HealthTimes = { [K in keyof MonitoringHealthRow]: K extends "microgrid_id" ? string : string | null };
 
-export type CheckingReason = "metering_off" | "no_backend" | "failing" | "never" | "stale";
+export type CheckingReason = "metering_off" | "no_gateway" | "failing" | "never" | "stale";
 
 /** Why a microgrid is not being checked, or null when it is. */
 export function checkingReason(
-  microgrid: Pick<CheckedMicrogrid, "backendConfigured">,
+  microgrid: Pick<CheckedMicrogrid, "hasGateway">,
   health: Pick<HealthTimes, "last_evaluated_at" | "last_attempt_at"> | undefined,
   meteringOn: boolean,
   now: Date,
 ): CheckingReason | null {
   if (!meteringOn) return "metering_off";
-  if (!microgrid.backendConfigured) return "no_backend";
+  if (!microgrid.hasGateway) return "no_gateway";
   const age = (at: string | null | undefined) => (at ? now.getTime() - Date.parse(at) : Number.POSITIVE_INFINITY);
   const evaluated = age(health?.last_evaluated_at);
   const attempted = age(health?.last_attempt_at);
@@ -82,7 +82,7 @@ export function checkingReason(
 
 const SEVERITY: Readonly<Record<CheckingReason, "warn" | "critical">> = {
   metering_off: "warn",
-  no_backend: "warn",
+  no_gateway: "warn",
   failing: "critical",
   never: "warn",
   stale: "critical",
@@ -123,8 +123,8 @@ export function buildCheckingSignals({
       switch (reason) {
         case "metering_off":
           return { ...base, kind: "alarm", title: `${m.name}: not being checked, because Metering is off`, at: iso(m.createdAt) };
-        case "no_backend":
-          return { ...base, kind: "your-move", title: `${m.name}: cannot be checked until its metering backend is set up`, at: iso(m.createdAt) };
+        case "no_gateway":
+          return { ...base, kind: "your-move", title: `${m.name}: cannot be checked until it has a gateway`, at: iso(m.createdAt) };
         case "failing":
           return {
             ...base,

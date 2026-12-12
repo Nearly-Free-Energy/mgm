@@ -15,12 +15,14 @@
  *   - both stay readable while Monitoring is off, with the gate's notice,
  *     where the rules page answers the gate's 409;
  *   - the rules page offers monitoring.set-rule for the gateway check and
- *     the grid outage only, and says incidents show only in MGM while
- *     Notifying is off;
+ *     the grid outage only, says incidents show only in MGM while
+ *     Notifying is off, and counts the microgrid's gateway (an edges row,
+ *     the test MON 5's fn_monitoring_due takes a microgrid by);
  *   - another organization's manager and a tenant-only person get a plain
  *     404, and an incident is not found under another microgrid's path;
  *   - while Monitoring is on, monitoring.incidents reports the open incident
- *     and monitoring.checking the microgrid as not checked yet.
+ *     and monitoring.checking the microgrid with a gateway as not checked
+ *     yet and the one without as having none.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -46,7 +48,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { MONITORING_DISABLED_MESSAGE } from "@/lib/monitoring/errors";
 import { NOTIFYING_OFF_TEXT } from "@/lib/monitoring/surface/incident-model";
-import { NOTIFYING_OFF_NOTICE } from "@/lib/monitoring/surface/rules-model";
+import { NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE } from "@/lib/monitoring/surface/rules-model";
 import { GET as signalsRoute } from "../../signals/route";
 import { GET } from "../route";
 
@@ -195,9 +197,13 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
       ["monitoring.set-rule", true, "gateway-offline"],
       ["monitoring.set-rule", true, "grid-outage"],
     ]);
-    // The microgrid has no metering backend set up, and Notifying is off.
-    expect(model.notice?.text).toContain(NOTIFYING_OFF_NOTICE);
-    expect(model.notice?.text).toContain("no metering backend");
+    // The microgrid has a gateway (pi2), its rules are their defaults, and Notifying is off.
+    expect(model.notice?.text).toBe(NOTIFYING_OFF_NOTICE);
+    expect(fields(model).get("gateways")?.ref?.href).toBe(`/microgrids/${MG}/setup/openems-backend`);
+    expect(fields(model).get("gateways")?.text).toBe("Added");
+    // The other microgrid has none, so Monitoring has nothing to check there.
+    const other = (await (await view(manager, `/microgrids/${OTHER_MG}/setup/monitoring`)).json()) as Model;
+    expect(other.notice?.text).toContain(NO_GATEWAY_NOTICE);
   });
 
   it("keeps the incident pages readable while Monitoring is off, with the gate's notice, and refuses the rules page", async () => {
@@ -220,7 +226,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect((await view(manager, `/microgrids/${OTHER_MG}/incidents/${OPEN}`)).status).toBe(404);
   });
 
-  it("runs both watchers while Monitoring is on: the open incident, and each microgrid not checked yet or with no backend", async () => {
+  it("runs both watchers while Monitoring is on: the open incident, and each microgrid not checked yet or with no gateway", async () => {
     await setPlugin("monitoring", true);
     caller = manager;
     const res = await signalsRoute(new NextRequest(`http://localhost/api/gui/signals?org=${ORG}`, { headers }));
@@ -232,9 +238,17 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(signals.top.filter((s) => s.source === "monitoring.incidents").map((s) => [s.title, s.href])).toEqual([
       ["Monitoring GUI Site: Gateway pi2 offline", `/microgrids/${MG}/incidents/${OPEN}`],
     ]);
-    // Neither microgrid has a metering backend set up, so neither can be checked.
-    expect(signals.top.filter((s) => s.source === "monitoring.checking").map((s) => s.href).sort()).toEqual(
-      [`/microgrids/${MG}/setup/monitoring`, `/microgrids/${OTHER_MG}/setup/monitoring`].sort(),
+    // The microgrid with a gateway has not been checked yet; the other has no gateway, so the check never takes it.
+    expect(
+      signals.top
+        .filter((s) => s.source === "monitoring.checking")
+        .map((s) => [s.title, s.href])
+        .sort(),
+    ).toEqual(
+      [
+        ["Monitoring GUI Site: not checked yet", `/microgrids/${MG}/setup/monitoring`],
+        ["Monitoring GUI Other Site: cannot be checked until it has a gateway", `/microgrids/${OTHER_MG}/setup/monitoring`],
+      ].sort(),
     );
   });
 });

@@ -236,7 +236,7 @@ export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[1], incidentEntity(RECOVERED.id, "Grid outage"), true),
 ];
 
-/** The rules as the loader returns them: a stored grid outage rule beside the gateway check on its defaults; and every rule off, with no backend and Notifying off. */
+/** The rules as the loader returns them: a stored grid outage rule beside the gateway check on its defaults; and every rule off, with no gateway and Notifying off. */
 export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
   buildRulesModel({
     organizationId: ORG,
@@ -245,7 +245,7 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     rules: [rule("grid-outage", true, { floorV: 60, restoreV: 120, confirmations: 4, quietMinutes: 45 })],
     defaultsOf,
     notifyingOn: true,
-    backendConfigured: true,
+    hasGateway: true,
     lastCheckedAt: "2026-12-09T11:58:00Z",
     fmt,
   }),
@@ -259,7 +259,7 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     ],
     defaultsOf,
     notifyingOn: false,
-    backendConfigured: false,
+    hasGateway: false,
     lastCheckedAt: null,
     fmt,
   }),
@@ -275,11 +275,11 @@ export const INCIDENTS_SIGNAL_EXAMPLES: readonly SignalOut[] = buildIncidentSign
   fmt,
 });
 
-/** A microgrid whose checking stopped, and one with no backend. */
+/** A microgrid whose checking stopped, and one with no gateway. */
 export const CHECKING_SIGNAL_EXAMPLES: readonly SignalOut[] = buildCheckingSignals({
   microgrids: [
-    { ...MG, createdAt: "2026-11-01T08:00:00Z", backendConfigured: true },
-    { ...OTHER_MG, createdAt: "2026-11-02T08:00:00Z", backendConfigured: false },
+    { ...MG, createdAt: "2026-11-01T08:00:00Z", hasGateway: true },
+    { ...OTHER_MG, createdAt: "2026-11-02T08:00:00Z", hasGateway: false },
   ],
   health: [
     { microgrid_id: MG.id, last_evaluated_at: "2026-12-09T11:30:00Z", last_attempt_at: "2026-12-09T11:30:00Z" },
