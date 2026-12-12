@@ -269,7 +269,7 @@ export function buildIncidentModel({
     const volts = number(facts, "voltageV");
     const parts = [
       `${own.resolved_at ? (own.resolution === "unchecked" ? "Ended unchecked" : "Back") : "Low"}, ${own.severity}`,
-      ...(volts !== null ? [`${Math.round(volts)} V read`] : []),
+      ...(volts !== null ? [`${fmt.number(volts, "V").text} read`] : []),
       `began ${fmt.datetime(own.started_at, zone).text}`,
       ...(own.resolved_at ? [`ended ${fmt.datetime(own.resolved_at, zone).text}`] : []),
     ];

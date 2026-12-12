@@ -180,7 +180,7 @@ describe("monitoring.incident", () => {
     // Keyed by each meter's own incident, so a meter's two incidents are two keys.
     expect(section.fields.map((f) => [f.key, f.label, f.value.text])).toEqual([
       [`meter_${meter(1, {}).id}`, "Unit 1", "Low, warn; 200 V read; began 9 Dec 2026, 12:40"],
-      [`meter_${meter(2, {}).id}`, "(removed)", "Low, critical; 190 V read; began 9 Dec 2026, 12:54"],
+      [`meter_${meter(2, {}).id}`, "(removed)", "Low, critical; 190.4 V read; began 9 Dec 2026, 12:54"],
       [`meter_${meter(3, {}).id}`, "Unit 3", "Back, warn; 221 V read; began 9 Dec 2026, 12:54; ended 9 Dec 2026, 14:00"],
       [`meter_${meter(4, {}).id}`, "Unit 3", "Low, warn; 200 V read; began 9 Dec 2026, 14:20"],
     ]);
