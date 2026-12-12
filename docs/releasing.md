@@ -333,6 +333,21 @@ margin together before releasing (migration `20261130120000`, item 6a), and reco
 release notes. The project's settings are not readable through the Vercel API tools used for status checks
 (2026-12-01), so this is a dashboard check: Settings, Functions.
 
+A release that includes Notifying's delivery job
+(`POST /api/workers/notifying-deliver`) needs a function duration limit of
+at least 90 seconds, the `maxDuration` the route sets. Its run takes no new
+send after its time bound, 45 seconds (`WORKER_JOBS` in
+`src/lib/runtime/worker-jobs.ts`), but a send already in flight finishes
+first, and one notice may try two mail servers of up to 10 seconds each. On
+Vercel Hobby the limit is 60 seconds without Fluid compute, as for the assist
+route above, and a function stopped there can be stopped after a send went
+out and before it was marked sent, so that notice is sent again. Check the
+limit in the dashboard (Settings, Functions) before deploying. If it is
+lower, lower the route's `maxDuration` and the job's time bound together,
+keeping `maxDuration` above the time bound plus 20 seconds and below the
+lease, the time bound plus 60 seconds (`route.test.ts` beside the route pins
+both).
+
 A release that includes Monitoring's scheduled check
 (`POST /api/workers/monitoring-evaluate`, migration `20261209140000`) needs a
 function duration limit of at least 60 seconds, the route's `maxDuration`:

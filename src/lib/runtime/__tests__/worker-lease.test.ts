@@ -19,6 +19,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import {
   MAX_APPLICATION_TIME_BOUND_SECONDS,
+  WORKER_LEASE_MARGIN_SECONDS,
   WorkerLeaseError,
   applicationJob,
   leaseWorkerRun,
@@ -51,16 +52,26 @@ describe("applicationJob", () => {
     expect(() => timeBoundSeconds(applicationJob("example-too-long"))).toThrow(WorkerLeaseError);
   });
 
-  it("holds the cap the newest migration that defines fn_worker_lease refuses past", () => {
-    const newest = readdirSync(MIGRATIONS)
+  const newestLeaseMigration = () =>
+    readdirSync(MIGRATIONS)
       .filter((file) => file.endsWith(".sql"))
       .sort()
       .map((file) => readFileSync(path.join(MIGRATIONS, file), "utf8"))
       .filter((text) => /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.fn_worker_lease\s*\(/.test(text))
       .at(-1);
+
+  it("holds the cap the newest migration that defines fn_worker_lease refuses past", () => {
+    const newest = newestLeaseMigration();
     expect(newest, "a migration defines fn_worker_lease").toBeDefined();
     const caps = [...(newest ?? "").matchAll(/_time_bound_seconds\s+NOT\s+BETWEEN\s+1\s+AND\s+(\d+)/g)].map((m) => Number(m[1]));
     expect(caps).toEqual([MAX_APPLICATION_TIME_BOUND_SECONDS]);
+  });
+
+  it("holds the margin by which the newest fn_worker_lease's lease outlives the time bound", () => {
+    const newest = newestLeaseMigration();
+    expect(newest, "a migration defines fn_worker_lease").toBeDefined();
+    const margins = [...(newest ?? "").matchAll(/make_interval\(\s*secs\s*=>\s*_time_bound_seconds\s*\+\s*(\d+)\s*\)/g)].map((m) => Number(m[1]));
+    expect(margins).toEqual([WORKER_LEASE_MARGIN_SECONDS]);
   });
 });
 

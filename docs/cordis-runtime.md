@@ -278,8 +278,9 @@ gate first (409 `assistant_disabled`, nothing created) and stops after the
 capture (`stopAfterCapture`): the day is kept, no result is written and the
 investigation runs, for the assist route. The assist route is human only: an
 agent client is refused (403 `operations_agent_refused`, and by middleware, since
-`AGENT_ROUTES` stays four GETs). It is the one route with `maxDuration` set (300 s,
-the host's limit the run record's stale margin is built on); the loop's own limit
+`AGENT_ROUTES` stays four GETs). It sets a `maxDuration` of 300 s,
+the host's limit the run record's stale margin is built on (the pay route and
+the two worker routes set their own); the loop's own limit
 is 120 s. Its order is the access and the operations gate (`composeOperations`),
 then the assistant plugin's gate (`assistedStep`,
 `src/lib/operations/assisted-compose.ts`), the investigation checked against the

@@ -31,7 +31,8 @@ vi.mock("@/lib/monitoring/run", () => ({ runMonitoringEvaluate: mocks.run }));
 vi.mock("@/lib/monitoring/heartbeat", () => ({ requestMonitoringHeartbeat: mocks.heartbeat }));
 
 import { POST, maxDuration } from "../route";
-import { WorkerLeaseError } from "@/lib/runtime/worker-lease";
+import { WORKER_LEASE_MARGIN_SECONDS, WorkerLeaseError, applicationJob, timeBoundSeconds } from "@/lib/runtime/worker-lease";
+import { SITE_NOW_TIMEOUT_MS } from "@/lib/metering/openems-provider";
 import { WORKER_JOBS } from "@/lib/runtime/worker-jobs";
 import { MeteringPlugin } from "@/lib/metering/compose";
 import { MonitoringPlugin } from "@/lib/monitoring/compose";
@@ -174,9 +175,14 @@ describe("POST /api/workers/monitoring-evaluate", () => {
   it("stops its work within the host's limit: the time bound and the lease fit maxDuration and the schedule", () => {
     const job = WORKER_JOBS["monitoring-evaluate"];
     expect(job.kind).toBe("application");
-    const bound = job.kind === "application" ? Number(job.timeBound.replace("s", "")) : 0;
-    expect(bound).toBeLessThan(maxDuration);
-    // The lease outlives the bound by 60 seconds (fn_worker_lease) and ends before the next tick, two minutes on.
-    expect(bound + 60).toBeLessThan(120);
+    const bound = timeBoundSeconds(applicationJob("monitoring-evaluate"));
+    // A site read in flight at the time bound ends at its own deadline
+    // (SITE_NOW_TIMEOUT_MS, which also bounds its configuration read) before
+    // the run settles; the heartbeat follows the settle and is not counted.
+    expect(bound + SITE_NOW_TIMEOUT_MS / 1000).toBeLessThan(maxDuration);
+    // The host stops a stalled call before the lease ends, so no second run leases while it runs.
+    expect(maxDuration).toBeLessThan(bound + WORKER_LEASE_MARGIN_SECONDS);
+    // The lease ends before the next tick, two minutes on.
+    expect(bound + WORKER_LEASE_MARGIN_SECONDS).toBeLessThan(120);
   });
 });

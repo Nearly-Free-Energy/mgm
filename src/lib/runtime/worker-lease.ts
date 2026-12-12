@@ -81,6 +81,18 @@ export function applicationJob(job: string): ApplicationWorkerJob {
 }
 
 /**
+ * How long a lease outlives its run's time bound, in seconds: fn_worker_lease
+ * ends the lease the time bound plus this after it began (migration
+ * 20261208170000). A worker route's `maxDuration` lies between its time
+ * bound plus the longest step it may have in flight at the deadline, and the
+ * time bound plus this margin, so the run settles before the host stops it
+ * and the host stops it before its lease ends (the routes' tests pin both).
+ * worker-lease.test.ts reads the margin out of the newest migration that
+ * defines fn_worker_lease and fails while the two differ.
+ */
+export const WORKER_LEASE_MARGIN_SECONDS = 60;
+
+/**
  * The longest time bound fn_worker_lease accepts, in seconds: it refuses a
  * `_time_bound_seconds` outside 1 to 900 with worker_lease_arguments
  * (migration 20261208170000). worker-lease.test.ts reads the bound out of the

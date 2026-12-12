@@ -123,8 +123,21 @@ export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object
    * days (decided on #454; notifying_deliver.test.ts shows a disabled
    * organization's old rows are still pruned). The time bound, 45 seconds,
    * ends a run before the next minute's request; its lease outlives it by
-   * fn_worker_lease's 60 seconds. Five failed runs in a row flag it on the
-   * workers view.
+   * fn_worker_lease's 60 seconds, and the route's maxDuration, 90 seconds,
+   * lies between the bound plus a send in flight and the lease's end. Five
+   * failed runs in a row flag it on the workers view.
+   *
+   * A run's outcome says whether the job ran, not whether mail went out: a
+   * send that fails is the delivery's failure, settled `retry` or `failed` on
+   * the delivery (src/lib/notifying/deliver.ts), so a run in which every
+   * send failed still settles `succeeded`. Only a failed retention pass, a
+   * failed read of what is due, or an organization whose part threw (a
+   * refused worker function among them) fails the run. A green run is not
+   * "notices are going out": that is for the `notifying.delivery` watcher
+   * and the heartbeat to say, and the heartbeat is withheld after a run that
+   * handed sends to a channel and sent none (`stuck`,
+   * src/lib/notifying/deliver-run.ts). If a failed send comes to fail the
+   * run, revisit this.
    */
   [NOTIFYING_DELIVER_JOB]: Object.freeze({
     plugin: "notifying",

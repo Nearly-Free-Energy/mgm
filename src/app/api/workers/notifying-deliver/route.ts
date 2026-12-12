@@ -45,6 +45,23 @@ function origin(): string | null {
  * 500 when the lease or the settle could not be recorded or the run stopped
  * on an error (recorded as a failed run).
  */
+/**
+ * The host's limit for one call, in seconds. The run takes no new send after
+ * the job's time bound (45 seconds, WORKER_JOBS), but a send already in
+ * flight then finishes first: sendNotice may try the organization's server
+ * and then the deployment's, each bounded by SEND_TIMEOUT_MS
+ * (src/lib/email/smtp/transport.ts), before the route settles the run. So
+ * the limit lies above the time bound plus two sends, so the run is recorded
+ * before the host stops it, and below the lease (the time bound plus
+ * WORKER_LEASE_MARGIN_SECONDS), so the host stops a stalled call before
+ * another run can lease; route.test.ts pins both. A platform default (60
+ * seconds on Vercel Hobby without Fluid compute) could stop the function
+ * after a send went out and before it was marked sent, and the notice would
+ * be sent again. If the installation's limit is lower, lower the time bound
+ * with it (docs/releasing.md).
+ */
+export const maxDuration = 90;
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const refused = schedulerRefusal(request);
   if (refused) return refused;
