@@ -177,7 +177,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
      one `composeWorker` scope per organization. In it, it reads present
      values through `meteringSiteReader`, runs the microgrid's enabled
      detectors and calls `fn_monitoring_apply` once per microgrid. A read
-     that fails is a `gateway-offline` input, not a failed run.
+     that fails is a `gateway-offline` input, not a failed run. A
+     microgrid on which no detector runs (every rule off) is skipped
+     before its backend is read and moved to the back of the order; its
+     open incidents stay open until #493.
    - `notifying-deliver` first runs its retention pass, across every
      organization, then takes the organizations with deliveries due,
      where Notifying is on, one scope per organization. It claims

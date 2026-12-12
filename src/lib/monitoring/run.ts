@@ -18,10 +18,11 @@
  *     transaction. A microgrid that cannot be evaluated (MGM's own read
  *     failed, a notice does not parse, apply raises) is counted as failed
  *     and marked attempted (fn_monitoring_mark_attempt) so it moves to the
- *     back of the order, and the run goes on with the next; a microgrid the
- *     reader skips (Metering off, no present read, no configured source) is
- *     counted as skipped and marked too. What does not fit the time bound
- *     waits for the next tick, counted as deferred.
+ *     back of the order, and the run goes on with the next; a microgrid on
+ *     which no detector runs (every rule off), checked before the read, and
+ *     one the reader skips (Metering off, no present read, no configured
+ *     source) are counted as skipped and marked too. What does not fit the
+ *     time bound waits for the next tick, counted as deferred.
  *
  * A failed read of the site is not a failed run: it is the reading of an
  * unreadable backend, which `gateway-offline` judges (RFC § 5.1). A run with
@@ -35,6 +36,7 @@ import type { SiteNowRead } from "@/lib/metering/site-reader";
 import type { NoticeTopic } from "@/lib/notifying/topics";
 import { planEvaluation, type PlannedEvaluation } from "./evaluate";
 import type { DueMicrogrid, MonitoringWorkerRepository } from "./infrastructure/worker-repository";
+import { anyDetectorRuns } from "./rules-on";
 import type { Detector, MonitoringReading } from "./types";
 import type { MonitoringWorkerContract } from "./worker";
 
@@ -177,6 +179,22 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
       const remaining = deps.deadline - now();
       if (remaining <= 0) {
         counts.microgrids_deferred += 1;
+        continue;
+      }
+      // A microgrid on which no detector runs (every rule a person can set
+      // turned off, the battery detectors given no levels) is skipped before
+      // its backend is read: no read, no stored credential decrypted, and a
+      // backend that cannot be read does not fail the run. fn_monitoring_due
+      // takes every microgrid with a gateway (20261209140000 header item
+      // 4a); this narrows it, by the decision planEvaluation and MON 6's
+      // rules page use (./rules-on.ts). Marked attempted, it moves to the
+      // back of the order as other skips do. It is never applied, so an
+      // incident left open from before Monitoring was last turned on (header
+      // item 4e), or open when its rules were turned off, stays open until
+      // #493 resolves incidents nothing evaluates any more.
+      if (!anyDetectorRuns(microgrid.rules, deps.detectors)) {
+        counts.microgrids_skipped += 1;
+        await markAttempt(microgrid.microgridId);
         continue;
       }
       const checkedAt = now();

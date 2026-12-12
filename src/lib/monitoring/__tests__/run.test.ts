@@ -194,6 +194,29 @@ describe("runMonitoringEvaluate", () => {
     expect(result.outcome).toBe("failed");
   });
 
+  it("skips a microgrid on which no detector runs before reading it, marks it attempted, and still reads one with a rule on", async () => {
+    const gatewayOff = { detector: "gateway-offline", enabled: false, params: { confirmations: 3, quietMinutes: 30 } };
+    const gridOff = { detector: "grid-outage", enabled: false, params: { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 } };
+    const { deps, calls } = harness({
+      due: [due(1, ORG_A, { rules: [gatewayOff, gridOff] }), due(2, ORG_A, { rules: [gatewayOff] })],
+      // Its read would have failed MGM's own way, which fails a run.
+      reads: { [mg(1)]: { status: "failed", reason: "unavailable" } },
+    });
+    const result = await runMonitoringEvaluate(deps);
+    expect(calls.filter((c) => !c.startsWith("retain") && c !== "due")).toEqual([
+      "open a 2",
+      `mark ${mg(1)} (a)`,
+      `read ${mg(2)}`,
+      // grid-outage on its defaults: one evaluation, for the site.
+      `apply ${mg(2)} 1`,
+      "dispose a",
+    ]);
+    expect(result).toMatchObject({
+      outcome: "succeeded",
+      counts: { microgrids_skipped: 1, microgrids_checked: 1, microgrids_failed: 0 },
+    });
+  });
+
   it("takes no work from an organization whose plugin is off, and defers what does not fit the time bound", async () => {
     let clock = T;
     const { deps } = harness({
