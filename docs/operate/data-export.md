@@ -57,7 +57,7 @@ The export is built by [`csv-export.ts`](https://github.com/Nearly-Free-Energy/m
 Each bill on a period's review has a PDF download: one page for one bill.
 
 - **Address.** `GET /api/billing-line-items/<bill id>/pdf`, for a signed-in person who can open the bill's microgrid.
-- **Invoice number.** The first download gives the bill its invoice number, and later downloads show the same number. The file is named after it.
+- **Invoice number.** Closing a period gives each of its bills an issue date and an invoice number, numbered in the year of the issue date. A bill downloaded before its period is closed is issued by that download, and one closed while its community had no invoice prefix gets its number on its first download after a prefix is set. Later downloads show the same number, and the file is named after it.
 - **Payment link.** The PDF carries the bill's payment link only while the community's payment readiness is ready or sandbox. Rendering a PDF never starts a checkout.
 - **Branding.** The community's invoice settings supply the names and the logo.
 

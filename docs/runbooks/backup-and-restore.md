@@ -815,8 +815,9 @@ Never close a period with SQL, and never as part of the cutover.
 ## Invoice numbers issued after the export
 
 Each community numbers its bills per year, `<prefix>-<year>-<number>`, from a
-counter in `public.invoice_counters`. A bill gets its number the first time it
-is rendered, and the counter then records the highest number issued. Numbers
+counter in `public.invoice_counters`. A bill gets its number when its period
+is closed, or the first time it is rendered if that comes first, and the
+counter then records the highest number issued. Numbers
 the source issued after the export started are missing from the restored
 copy, so its counters are behind the numbers already sent, and the
 application would issue those numbers again. A bill that existed at the
@@ -895,7 +896,10 @@ and before anyone renders a bill in the target (logical restore, step 11):
      --command 'UPDATE public.billing_line_items li SET invoice_number = s.invoice_number FROM source_invoice_numbers s WHERE li.id = s.id AND li.invoice_number IS NULL RETURNING li.id, li.invoice_number'
    ```
 
-   It prints the bills it numbered; check they are the ones listed. A listed
+   It prints the bills it numbered; check they are the ones listed. A bill
+   numbered here that had no issue date gets today's (from `20261212100000`);
+   if you know the day the source issued it, set `issue_date` in the same
+   statement. A listed
    bill holds what it held at the export. If the source changed it after
    that, bring it up to date in the application before anyone renders it,
    as for [billing periods closed after the export](#billing-periods-closed-after-the-export).

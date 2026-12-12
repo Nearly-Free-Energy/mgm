@@ -10,10 +10,9 @@
  *   - Payments ready → 200 PDF embedding the stable MGM pay link, with no
  *     checkout and no slug mutation.
  *   - Payments not ready → 200 PDF, paymentRedirectUrl=null.
- *   - Invoice number first-render branch → fn_next_invoice_number called +
- *     persisted via UPDATE.
- *   - Invoice number stability → second call uses persisted value, RPC
- *     NOT called again.
+ *   - A bill with no number → fn_billing_line_item_issue called, and the
+ *     bill rendered as re-read under the number it gave.
+ *   - A bill that has its number → rendered as read, not issued again.
  *   - Idempotency: two consecutive calls submit no provider order and embed
  *     the same link.
  *
@@ -103,19 +102,21 @@ const fromState: FromState = {
 };
 const rateScheduleFilters: Array<[string, unknown]> = [];
 
-// Captured updates to billing_line_items so tests can assert the persist.
-const capturedUpdates: { invoice_number?: string }[] = [];
-let updateError: { code?: string; message: string } | null = null;
 /**
- * The bill the invoice-number UPDATE returns, before the number is added:
- * by default the bill as first read. `null` when the UPDATE matches no row
- * (another download numbered the bill first).
+ * What fn_billing_line_item_issue answers. By default it numbers the bill
+ * NFE-2026-00001, issued on 2 May 2026.
  */
-let storedBill: Record<string, unknown> | null | undefined;
-/** What a re-read of the bill (no joins) returns. */
+let issueResult: { data: unknown; error: unknown };
+/**
+ * What the re-read of the bill (no joins) returns after it is issued. By
+ * default the bill as first read, with the number and date the function gave.
+ */
 let rereadBill: { data: unknown; error: unknown } | undefined;
 let rpcCalls: { fn: string; args: unknown }[] = [];
-let rpcCounter = 1;
+
+function issueCalls() {
+  return rpcCalls.filter((c) => c.fn === "fn_billing_line_item_issue");
+}
 
 const mockGetUser = vi.fn().mockResolvedValue({
   data: { user: { id: "actor-user-1" } },
@@ -127,27 +128,16 @@ function makeFromImpl(table: string) {
     return {
       select: (columns: string) => ({
         eq: () => ({
-          // The first read joins the period and tenant; a re-read does not.
-          maybeSingle: () =>
-            Promise.resolve(columns.includes("billing_periods!inner") || !rereadBill ? fromState.lineItem : rereadBill),
-        }),
-      }),
-      update: (payload: Record<string, unknown>) => ({
-        eq: () => ({
-          is: () => ({
-            select: () => ({
-              maybeSingle: () => {
-                capturedUpdates.push(payload as { invoice_number: string });
-                if (updateError) {
-                  const err = updateError;
-                  updateError = null; // surface only once
-                  return Promise.resolve({ data: null, error: err });
-                }
-                const base = storedBill === undefined ? (fromState.lineItem.data as Record<string, unknown>) : storedBill;
-                return Promise.resolve({ data: base === null ? null : { ...base, ...payload }, error: null });
-              },
-            }),
-          }),
+          // The first read joins the period and tenant; the re-read does not.
+          maybeSingle: () => {
+            if (columns.includes("billing_periods!inner")) return Promise.resolve(fromState.lineItem);
+            if (rereadBill) return Promise.resolve(rereadBill);
+            const issued = (issueResult.data as { invoice_number: string; issue_date: string }[] | null)?.[0];
+            return Promise.resolve({
+              data: { ...(fromState.lineItem.data as Record<string, unknown>), ...issued },
+              error: null,
+            });
+          },
         }),
       }),
     };
@@ -194,9 +184,7 @@ vi.mock("@/lib/supabase/server", () => ({
     auth: { getUser: mockGetUser },
     rpc: vi.fn(async (fn: string, args: unknown) => {
       rpcCalls.push({ fn, args });
-      if (fn === "fn_next_invoice_number") {
-        return { data: rpcCounter++, error: null };
-      }
+      if (fn === "fn_billing_line_item_issue") return issueResult;
       if (fn === "fn_list_visible_users") {
         // #269: actor lookup. Returns whatever the test sets up (default []).
         return fromState.fnListVisibleUsers;
@@ -225,6 +213,7 @@ function lineItemRow(overrides: Record<string, unknown> = {}) {
     entered_by_user_id: null,
     tenant_id: "hh-1",
     invoice_number: null,
+    issue_date: null,
     manual_reason: null,
     paid_at: null,
     paid_by_user_id: null,
@@ -333,11 +322,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   rateScheduleFilters.length = 0;
   callerRoles = ORG_MANAGER_ROWS;
-  capturedUpdates.length = 0;
   rpcCalls = [];
-  rpcCounter = 1;
-  updateError = null;
-  storedBill = undefined;
+  issueResult = { data: [{ invoice_number: "NFE-2026-00001", issue_date: "2026-05-02" }], error: null };
   rereadBill = undefined;
   // Default: row visible, helper succeeds with mint result, renderer returns
   // a tiny PDF buffer.
@@ -473,22 +459,26 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
     expect(checkoutMock).not.toHaveBeenCalled();
   });
 
-  it("invoice number first-render → fn_next_invoice_number called, persisted via UPDATE", async () => {
+  it("a bill with no number is issued by fn_billing_line_item_issue and rendered with what it gave", async () => {
     const { GET } = await import("../route");
     const res = await GET(makeReq(), {
       params: Promise.resolve({ lineItemId: LINE_ITEM_ID }),
     });
     expect(res.status).toBe(200);
-    expect(rpcCalls).toContainEqual(
-      expect.objectContaining({ fn: "fn_next_invoice_number" }),
-    );
-    // The route persists the formatted number.
-    expect(capturedUpdates).toHaveLength(1);
-    expect(capturedUpdates[0].invoice_number).toMatch(/^NFE-\d{4}-\d{5}$/);
+    expect(issueCalls()).toEqual([
+      { fn: "fn_billing_line_item_issue", args: { _line_item_id: LINE_ITEM_ID, _require_number: true } },
+    ]);
+    // The route no longer numbers a bill itself.
+    expect(rpcCalls.filter((c) => c.fn === "fn_next_invoice_number")).toHaveLength(0);
+    expect(res.headers.get("Content-Disposition")).toContain("NFE-2026-00001.pdf");
+    expect(renderInvoicePdfMock.mock.calls[0][0]).toMatchObject({
+      invoiceNumber: "NFE-2026-00001",
+      lineItem: { invoice_number: "NFE-2026-00001", issue_date: "2026-05-02" },
+    });
   });
 
-  it("invoice number stability → second call reuses persisted value, RPC NOT called", async () => {
-    const persisted = lineItemRow({ invoice_number: "NFE-2026-00001" });
+  it("a bill that has its number is rendered as read: it is not issued again", async () => {
+    const persisted = lineItemRow({ invoice_number: "NFE-2026-00001", issue_date: "2026-05-01" });
     fromState.lineItem = { data: persisted, error: null };
 
     const { GET } = await import("../route");
@@ -496,15 +486,11 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
       params: Promise.resolve({ lineItemId: LINE_ITEM_ID }),
     });
     expect(res.status).toBe(200);
-    // Stability invariant: no fn_next_invoice_number call AND no UPDATE.
-    expect(
-      rpcCalls.filter((c) => c.fn === "fn_next_invoice_number"),
-    ).toHaveLength(0);
-    expect(capturedUpdates).toHaveLength(0);
-    // Filename uses the persisted value.
+    expect(issueCalls()).toHaveLength(0);
     expect(res.headers.get("Content-Disposition")).toContain(
       "NFE-2026-00001.pdf",
     );
+    expect(renderInvoicePdfMock.mock.calls[0][0].lineItem.issue_date).toBe("2026-05-01");
   });
 
   it("repeated invoice downloads do not submit provider orders", async () => {
@@ -515,40 +501,52 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
     expect(renderInvoicePdfMock.mock.calls[0][0].paymentRedirectUrl).toBe(renderInvoicePdfMock.mock.calls[1][0].paymentRedirectUrl);
   });
 
-  it("invoice number race: 23505 unique violation → reload + use persisted value", async () => {
-    // The route allocates via fn_next_invoice_number, then UPDATE…IS NULL,
-    // which fails with 23505 (a concurrent winner reached the same number);
-    // the re-read returns the number that download stored.
-    updateError = { code: "23505", message: "unique_violation" };
-    rereadBill = { data: lineItemRow({ invoice_number: "NFE-2026-99999" }), error: null };
-
+  it("422 missing_invoice_prefix when the function finds the prefix gone since the bill was read", async () => {
+    issueResult = {
+      data: null,
+      error: { code: "23514", details: "missing_invoice_prefix", message: "missing_invoice_prefix: the community has no invoice prefix" },
+    };
     const { GET } = await import("../route");
-    const res = await GET(makeReq(), {
-      params: Promise.resolve({ lineItemId: LINE_ITEM_ID }),
-    });
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Disposition")).toContain(
-      "NFE-2026-99999.pdf",
-    );
-    expect(renderInvoicePdfMock.mock.calls[0][0].lineItem.invoice_number).toBe("NFE-2026-99999");
+    const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
+    expect(res.status).toBe(422);
+    expect((await res.json()).reason).toBe("missing_invoice_prefix");
+    expect(renderInvoicePdfMock).not.toHaveBeenCalled();
   });
 
-  it("renders the bill as stored with its new number, not as first read, when a regeneration wrote it in between", async () => {
+  it.each([
+    ["the function fails", { data: null, error: { code: "23514", details: "invoice_counter_exhausted", message: "invoice_counter_exhausted: none left" } }],
+    ["the function answers no row", { data: [], error: null }],
+    ["the function answers no number", { data: [{ invoice_number: null, issue_date: "2026-05-02" }], error: null }],
+  ])("500 invoice_number_allocation_failed, and renders nothing, when %s", async (_label, result) => {
+    issueResult = result;
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
+    expect(res.status).toBe(500);
+    expect((await res.json()).reason).toBe("invoice_number_allocation_failed");
+    expect(renderInvoicePdfMock).not.toHaveBeenCalled();
+  });
+
+  it("renders the bill as it stands under its new number, not as first read, when a regeneration wrote it in between", async () => {
     // The bill was read at 50,000; a regeneration committed 60,000 before the
-    // UPDATE stored the number, so the UPDATE returns the regenerated bill.
-    storedBill = lineItemRow({
-      total_amount: 60000,
-      usage_kwh: 120,
-      end_kwh: 120,
-      tier_breakdown: [{ label: "Tier 1", kwh: 120, amount: 60000 }],
-    });
+    // function numbered it, so the re-read returns the regenerated bill.
+    rereadBill = {
+      data: lineItemRow({
+        invoice_number: "NFE-2026-00001",
+        issue_date: "2026-05-02",
+        total_amount: 60000,
+        usage_kwh: 120,
+        end_kwh: 120,
+        tier_breakdown: [{ label: "Tier 1", kwh: 120, amount: 60000 }],
+      }),
+      error: null,
+    };
     const { GET } = await import("../route");
     const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
     expect(res.status).toBe(200);
     const input = renderInvoicePdfMock.mock.calls[0][0];
-    expect(input.invoiceNumber).toBe(capturedUpdates[0].invoice_number);
+    expect(input.invoiceNumber).toBe("NFE-2026-00001");
     expect(input.lineItem).toMatchObject({
-      invoice_number: capturedUpdates[0].invoice_number,
+      invoice_number: "NFE-2026-00001",
       total_amount: 60000,
       usage_kwh: 120,
       end_kwh: 120,
@@ -556,19 +554,16 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
     });
   });
 
-  it("renders the bill as re-read, with the number it has, when another download numbered it first", async () => {
-    // The UPDATE matches no row: its number was never stored, so it is never shown.
-    storedBill = null;
-    rereadBill = { data: lineItemRow({ invoice_number: "NFE-2026-00007", total_amount: 60000 }), error: null };
+  it("renders the number the bill has when another download issued it first", async () => {
+    // The function waited for the other download and answered its number.
+    issueResult = { data: [{ invoice_number: "NFE-2026-00007", issue_date: "2026-05-02" }], error: null };
     const { GET } = await import("../route");
     const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
     expect(res.status).toBe(200);
-    expect(capturedUpdates).toHaveLength(1);
-    expect(capturedUpdates[0].invoice_number).not.toBe("NFE-2026-00007");
     expect(res.headers.get("Content-Disposition")).toContain("NFE-2026-00007.pdf");
     expect(renderInvoicePdfMock.mock.calls[0][0]).toMatchObject({
       invoiceNumber: "NFE-2026-00007",
-      lineItem: { invoice_number: "NFE-2026-00007", total_amount: 60000 },
+      lineItem: { invoice_number: "NFE-2026-00007" },
     });
   });
 
@@ -576,8 +571,7 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
     ["the re-read finds no number", { data: lineItemRow(), error: null }],
     ["the re-read finds no bill", { data: null, error: null }],
     ["the re-read fails", { data: null, error: { message: "read failed" } }],
-  ])("500, and renders nothing, when the UPDATE matches no row and %s", async (_label, reread) => {
-    storedBill = null;
+  ])("500, and renders nothing, when the bill is issued and %s", async (_label, reread) => {
     rereadBill = reread;
     const { GET } = await import("../route");
     const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
@@ -591,7 +585,15 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
       data: lineItemRow({ reading_source: "manual", entered_by_user_id: "aaaaaaaa-1111-4111-8111-000000000001" }),
       error: null,
     };
-    storedBill = lineItemRow({ reading_source: "manual", entered_by_user_id: "aaaaaaaa-1111-4111-8111-000000000002" });
+    rereadBill = {
+      data: lineItemRow({
+        invoice_number: "NFE-2026-00001",
+        issue_date: "2026-05-02",
+        reading_source: "manual",
+        entered_by_user_id: "aaaaaaaa-1111-4111-8111-000000000002",
+      }),
+      error: null,
+    };
     const { GET } = await import("../route");
     const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
     expect(res.status).toBe(200);
@@ -625,7 +627,7 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
     expect(getCurrentUserRolesMock).toHaveBeenCalledWith(expect.anything(), { id: "actor-user-1" });
   });
 
-  it("starts the meter, tariff and logo reads before the payment link resolves, and allocates the invoice number after it", async () => {
+  it("starts the meter, tariff and logo reads before the payment link resolves, and issues the bill after it", async () => {
     fromState.lineItem = { data: lineItemRowWithLogo(), error: null };
     let releaseReadiness: (value: unknown) => void = () => {};
     readinessMock.mockReturnValue(new Promise((resolve) => { releaseReadiness = resolve; }));
@@ -638,24 +640,21 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
       expect(rateScheduleFilters).toContainEqual(["id", SCHEDULE_ID]);
       expect(serviceDownloadMock).toHaveBeenCalledWith(LOGO_PATH);
     });
-    expect(rpcCalls.filter((c) => c.fn === "fn_next_invoice_number")).toHaveLength(0);
-    expect(capturedUpdates).toHaveLength(0);
+    expect(issueCalls()).toHaveLength(0);
 
     releaseReadiness({ ok: true, data: { state: "sandbox" } });
     const res = await response;
     expect(res.status).toBe(200);
-    expect(rpcCalls.filter((c) => c.fn === "fn_next_invoice_number")).toHaveLength(1);
-    expect(capturedUpdates).toHaveLength(1);
+    expect(issueCalls()).toHaveLength(1);
   });
 
-  it("allocates no invoice number when the payment link step fails", async () => {
+  it("does not issue the bill when the payment link step fails", async () => {
     readinessMock.mockRejectedValue(new Error("Could not load payment account"));
     const { GET } = await import("../route");
     await expect(
       GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) }),
     ).rejects.toThrow("Could not load payment account");
-    expect(rpcCalls.filter((c) => c.fn === "fn_next_invoice_number")).toHaveLength(0);
-    expect(capturedUpdates).toHaveLength(0);
+    expect(issueCalls()).toHaveLength(0);
   });
 
   it("leaves no unhandled rejection when the payment link step fails and the early reads fail too", async () => {

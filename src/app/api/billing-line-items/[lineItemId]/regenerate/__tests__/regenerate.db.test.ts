@@ -69,7 +69,9 @@ vi.mock("@/lib/supabase/server", () => ({
               beforeWrite = null;
               await hook();
             }
-            if (name === "fn_next_invoice_number" && beforeInvoiceNumber) {
+            // The PDF route issues a bill that has no number through this
+            // function (20261212100000).
+            if (name === "fn_billing_line_item_issue" && beforeInvoiceNumber) {
               const hook = beforeInvoiceNumber;
               beforeInvoiceNumber = null;
               await hook();
@@ -526,7 +528,7 @@ describe.skipIf(shouldSkip())("a first PDF download that a regeneration overtake
     renderInvoicePdf.mockClear();
     // The download reads the bill at 30,000 with no number; a regeneration
     // then finds no number, writes 60,000 and commits; only then does the
-    // download store its number.
+    // download issue the bill, which numbers the regenerated one.
     beforeInvoiceNumber = async () => {
       const res = await regenerate(bill(12), { readings: "manual", start_kwh: 100, end_kwh: 190, reason: "re-read" });
       expect(res.status).toBe(200);
