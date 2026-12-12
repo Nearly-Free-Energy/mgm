@@ -503,16 +503,21 @@ device connectivity (Metering, unchanged), diagnosing device faults
     mails: level-triggered, open while any meter that gave a usable
     voltage within ten minutes (`MAX_GAP_MS`) is open, critical once any
     such meter is critical, ended when none is. Its facts give how many
-    meters and the lowest voltage, never a meter; more meters going low is
-    a same-severity escalation, recorded and not mailed (decision 2 as
-    amended), and its page calls `escalated_at` "Last change of level or
-    count". So a sag across a site mails at most opened, critical and
-    resolved per subscriber per quiet period. A meter that goes silent or
-    leaves coverage stops counting toward the summary, and its own
-    incident stays open, as no data, until #493 decides what ends an
-    incident nothing evaluates any more.
+    meters are at the level it names (at critical, the meters below the
+    critical level) and the lowest voltage, never a meter; more meters at
+    its level than on the previous check is a same-severity escalation,
+    recorded and not mailed (decision 2 as amended), and its page calls
+    `escalated_at` "Last change of level or count". So a sag across a site
+    mails at most opened, critical and resolved per subscriber per quiet
+    period. A meter that goes silent (its voltage under 20 V, its gateway
+    offline) or leaves coverage stops counting toward the summary, and its
+    own incident stays open, as no data, until #493 decides what ends an
+    incident nothing evaluates any more. So the summary can end while such
+    a meter is still low: its resolution counts them (`metersSilent`), and
+    its mail then says that many low meters stopped reporting, not that
+    every low meter is back.
   - The summary's page lists its meters' incidents by overlapping open
-    spans (no parent column), named from `devices.name` with the person's
+    spans (no parent column), one line per incident, open ones first, named from `devices.name` with the person's
     own client; the view declares a `meter_` key prefix, so no assistant
     mark can be added to it, and nothing is granted to `mgm_agent`.
   - Residual, accepted with decision 10: on a microgrid with one meter, a

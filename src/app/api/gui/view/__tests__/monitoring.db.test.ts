@@ -382,6 +382,16 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
               facts = '{"voltageV": 220, "restoreV": 216, "readings": 2, "durationMs": 3600000}'
         WHERE id = '${meterIncident(3)}'`,
     );
+    // Meter 2 recovers inside the summary and goes low again: two incidents of one meter in one summary.
+    owner(
+      `UPDATE public.monitoring_incidents SET resolved_at = '2026-12-09T10:20:00Z', resolution = 'recovered',
+              facts = '{"voltageV": 220, "restoreV": 216, "readings": 2, "durationMs": 1440000}'
+        WHERE id = '${meterIncident(2)}'`,
+    );
+    owner(
+      `INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, subject_device_id, severity, started_at, opened_at, facts) VALUES
+         ('${meterIncident(4)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(2)}', 'warn', '2026-12-09T10:36:00Z', '2026-12-09T10:40:00Z', '{"voltageV": 203, "levelV": 207, "readings": 2}')`,
+    );
     // The list: the summary alone.
     const list = (await (await view(manager, `/microgrids/${METER_MG}/incidents`)).json()) as Model;
     expect(list.body.rows?.map((r) => [r.id, r.cells.condition.text])).toEqual([[SUMMARY, "Low meter voltage"]]);
@@ -389,14 +399,16 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     const signals = await checkingSignals(manager);
     const ids = signals.top.filter((s) => s.source === "monitoring.incidents").map((s) => s.href);
     expect(ids).toContain(`/microgrids/${METER_MG}/incidents/${SUMMARY}`);
-    for (const n of [1, 2, 3]) expect(ids.join(" ")).not.toContain(meterIncident(n));
-    // The summary's page: its two overlapping meters, by name, read with the person's own client.
+    for (const n of [1, 2, 3, 4]) expect(ids.join(" ")).not.toContain(meterIncident(n));
+    // The summary's page: its overlapping meter incidents, by name, read with the person's own client,
+    // keyed by incident (meter 2 has two), open ones first, then the newest.
     const page = (await (await view(manager, `/microgrids/${METER_MG}/incidents/${SUMMARY}`)).json()) as Model;
     expect(page.title).toBe("Low meter voltage");
     const meters = page.body.sections?.find((s) => s.title === "Meters")?.fields ?? [];
     expect(meters.map((f) => [f.key, (f as unknown as { label: string }).label])).toEqual([
-      [`meter_${device(1)}`, "House meter 1"],
-      [`meter_${device(2)}`, "House meter 2"],
+      [`meter_${meterIncident(4)}`, "House meter 2"],
+      [`meter_${meterIncident(1)}`, "House meter 1"],
+      [`meter_${meterIncident(2)}`, "House meter 2"],
     ]);
     expect(fields(page).get("meters_low")?.text).toBe("2");
     // A meter's own incident, reached by its URL, names its meter.

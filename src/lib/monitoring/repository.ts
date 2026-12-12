@@ -123,8 +123,8 @@ export interface MonitoringRepository {
   getIncident(incidentId: string): Promise<MonitoringOutcome<MonitoringIncident | null>>;
   /**
    * The meters' own meter voltage incidents of a microgrid whose open span
-   * overlaps [openedAt, resolvedAt] (resolvedAt null: still open), oldest
-   * first, at most `limit`.
+   * overlaps [openedAt, resolvedAt] (resolvedAt null: still open), open
+   * ones first, then the newest, at most `limit`.
    */
   listMeterIncidents(
     microgridId: string,

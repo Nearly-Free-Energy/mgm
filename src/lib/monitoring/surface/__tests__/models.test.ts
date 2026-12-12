@@ -171,19 +171,34 @@ describe("monitoring.incident", () => {
         { incident: meter(1, { started_at: "2026-12-09T09:40:00Z", opened_at: "2026-12-09T09:44:00Z" }), name: "Unit 1" },
         { incident: meter(2, { severity: "critical", facts: { voltageV: 190.4, levelV: 196, readings: 2 } }), name: null },
         { incident: meter(3, { resolved_at: "2026-12-09T11:00:00Z", resolution: "recovered", facts: { voltageV: 221, restoreV: 216, readings: 2, durationMs: 0 } }), name: "Unit 3" },
+        // Meter 3 again: it went low a second time while the summary stayed open.
+        { incident: meter(4, { subject_device_id: device(3), started_at: "2026-12-09T11:20:00Z", opened_at: "2026-12-09T11:24:00Z" }), name: "Unit 3" },
       ],
     });
     expect(model.title).toBe("Low meter voltage");
     const section = model.body.sections.find((s) => s.title === "Meters")!;
+    // Keyed by each meter's own incident, so a meter's two incidents are two keys.
     expect(section.fields.map((f) => [f.key, f.label, f.value.text])).toEqual([
-      [`meter_${device(1)}`, "Unit 1", "Low, warn; 200 V read; began 9 Dec 2026, 12:40"],
-      [`meter_${device(2)}`, "(removed)", "Low, critical; 190 V read; began 9 Dec 2026, 12:54"],
-      [`meter_${device(3)}`, "Unit 3", "Back, warn; 221 V read; began 9 Dec 2026, 12:54; ended 9 Dec 2026, 14:00"],
+      [`meter_${meter(1, {}).id}`, "Unit 1", "Low, warn; 200 V read; began 9 Dec 2026, 12:40"],
+      [`meter_${meter(2, {}).id}`, "(removed)", "Low, critical; 190 V read; began 9 Dec 2026, 12:54"],
+      [`meter_${meter(3, {}).id}`, "Unit 3", "Back, warn; 221 V read; began 9 Dec 2026, 12:54; ended 9 Dec 2026, 14:00"],
+      [`meter_${meter(4, {}).id}`, "Unit 3", "Low, warn; 200 V read; began 9 Dec 2026, 14:20"],
     ]);
+    expect(new Set(section.fields.map((f) => f.key)).size).toBe(4);
     // Every key is declared: by name, or by the view's meter_ prefix.
     expect(keysOf(model).every((k) => (INCIDENT_KEYS as readonly string[]).includes(k) || k.startsWith("meter_"))).toBe(true);
     expect(model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "escalated")?.label).toBe("Last change of level or count");
     expect(fieldOf(model, "meters_low")?.text).toBe("3");
+    expect(model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "meters_low")?.label).toBe("Meters below the level, at last change");
+    expect(keysOf(model)).not.toContain("meters_silent");
+    // Ended with low meters that stopped reporting: the page counts them.
+    const ended = build({
+      incident: { ...summary, resolved_at: "2026-12-09T12:00:00Z", resolution: "recovered", facts: { meters: 2, metersSilent: 1, restoreV: 216, readings: 2, durationMs: 0 } },
+      meters: [],
+    });
+    expect(fieldOf(ended, "meters_low")?.text).toBe("2");
+    expect(ended.body.sections.flatMap((s) => s.fields).find((f) => f.key === "meters_silent")).toMatchObject({ label: "Low meters that stopped reporting", value: { text: "1" } });
+    expect(keysOf(ended).every((k) => (INCIDENT_KEYS as readonly string[]).includes(k))).toBe(true);
     expect(model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "voltage")?.label).toBe("Lowest meter voltage");
     // No meter's name is in the title, the condition or the fields above its own section.
     expect(model.body.sections[0].fields.map((f) => f.value.text).join(" ")).not.toMatch(/Unit/);

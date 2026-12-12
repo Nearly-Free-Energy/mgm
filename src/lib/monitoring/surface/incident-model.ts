@@ -17,9 +17,10 @@
  * says so instead (RFC § 7.1), whatever was sent before.
  *
  * A meter voltage summary (MON 7, #474; decision 10) lists its meters in a
- * section of its own, one field per meter keyed `meter_<device id>` (the
- * view declares the prefix, which also keeps any assistant mark off this
- * view): each meter by its MGM name, read by the loader with the person's
+ * section of its own, one field per meter incident keyed `meter_<incident
+ * id>` (a meter that went low twice while the summary stayed open has two;
+ * the view declares the prefix, which also keeps any assistant mark off
+ * this view), open ones first, then the newest: each meter by its MGM name, read by the loader with the person's
  * own client under the devices staff policy ("(removed)" when it cannot be
  * read), with its own incident's state, severity, voltage and times. A
  * meter's own incident, reached by its URL, names its meter the same way.
@@ -70,6 +71,7 @@ export const INCIDENT_KEYS = [
   "last_checked",
   "voltage",
   "meters_low",
+  "meters_silent",
   "meters",
   "floor",
   "restore",
@@ -148,7 +150,14 @@ function factFields(incident: MonitoringIncident, fmt: Fmt): Field[] {
   const meters = incident.detector === "meter-voltage";
   const count = number(facts, "meters");
   if (count !== null) {
-    fields.push({ key: "meters_low", label: incident.resolved_at ? "Meters read at the end" : "Meters low", value: fmt.number(count) });
+    // While open, the count of the last change (an opening or escalation)
+    // at the level crossed: a recovery does not update it (meter-voltage.ts).
+    const label = incident.resolved_at ? "Meters read at the end" : "Meters below the level, at last change";
+    fields.push({ key: "meters_low", label, value: fmt.number(count) });
+  }
+  const silent = number(facts, "metersSilent");
+  if (silent !== null && silent > 0) {
+    fields.push({ key: "meters_silent", label: "Low meters that stopped reporting", value: fmt.number(silent) });
   }
   const voltage = number(facts, "voltageV");
   const voltageLabel = !meters ? "Highest grid phase" : count !== null ? "Lowest meter voltage" : "Voltage read";
@@ -266,8 +275,10 @@ export function buildIncidentModel({
     ];
     return parts.join("; ");
   };
+  // Keyed by the meter's own incident, not its device: a meter that went low
+  // again while the summary stayed open has two incidents in it.
   const meterFields: Field[] = meters.map((m) => ({
-    key: `meter_${m.incident.subject_device_id}`,
+    key: `meter_${m.incident.id}`,
     label: meterName(m.name),
     value: fmt.text(meterLine(m.incident)),
   }));
