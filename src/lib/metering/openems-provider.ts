@@ -961,7 +961,10 @@ async function resolveOpenEmsConfig(
     throw new MeteringError(
       "Pilot OpenEMS is not configured for this microgrid",
       "METERING_CONFIGURATION",
-      403
+      403,
+      // The environment's connection is another microgrid's, and this one
+      // has none: the database path is never read while it is set.
+      { microgridId: requestedMicrogridId, reason: "no_connection" satisfies MeteringErrorReason }
     );
   }
   if (Boolean(username) !== Boolean(password)) {

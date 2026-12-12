@@ -19,6 +19,29 @@ function origin(): string | null {
 }
 
 /**
+ * The host's limit for one call, in seconds. The run takes no new send after
+ * the job's time bound (45 seconds, WORKER_JOBS), but a send already in
+ * flight then finishes first: sendNotice may try the organization's server
+ * and then the deployment's, each bounded by SEND_TIMEOUT_MS
+ * (src/lib/email/smtp/transport.ts), before the route settles the run. So
+ * the limit lies above the time bound plus two sends, so the run is recorded
+ * before the host stops it, and below the lease (the time bound plus
+ * WORKER_LEASE_MARGIN_SECONDS), so the host stops a stalled call before
+ * another run can lease; route.test.ts pins both. A platform default (60
+ * seconds on Vercel Hobby without Fluid compute) could stop the function
+ * after a send went out and before it was marked sent, and the notice would
+ * be sent again. If the installation's limit is lower, lower the time bound
+ * with it (docs/releasing.md). pg_net gives up waiting for the answer
+ * after 55 seconds (fn_notifying_deliver_post, 20261209130000), sooner than
+ * this limit; that ends only the wait, not the call, since this route does
+ * not stop when its caller goes, and nothing reads the answer: the run is
+ * recorded by the route itself (step 4 below). If the route comes to stop
+ * on a dropped request, or something comes to read pg_net's answer, raise
+ * that timeout above this limit in a new migration.
+ */
+export const maxDuration = 90;
+
+/**
  * POST /api/workers/notifying-deliver — Notifying's delivery job (NTF 2,
  * #469; RFC #454 § 5.2, § 5.4, § 6; RFC #398 § 5), called every minute by
  * pg_cron (mgm-notifying-deliver, migration 20261209130000) with the
@@ -45,22 +68,6 @@ function origin(): string | null {
  * 500 when the lease or the settle could not be recorded or the run stopped
  * on an error (recorded as a failed run).
  */
-/**
- * The host's limit for one call, in seconds. The run takes no new send after
- * the job's time bound (45 seconds, WORKER_JOBS), but a send already in
- * flight then finishes first: sendNotice may try the organization's server
- * and then the deployment's, each bounded by SEND_TIMEOUT_MS
- * (src/lib/email/smtp/transport.ts), before the route settles the run. So
- * the limit lies above the time bound plus two sends, so the run is recorded
- * before the host stops it, and below the lease (the time bound plus
- * WORKER_LEASE_MARGIN_SECONDS), so the host stops a stalled call before
- * another run can lease; route.test.ts pins both. A platform default (60
- * seconds on Vercel Hobby without Fluid compute) could stop the function
- * after a send went out and before it was marked sent, and the notice would
- * be sent again. If the installation's limit is lower, lower the time bound
- * with it (docs/releasing.md).
- */
-export const maxDuration = 90;
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const refused = schedulerRefusal(request);

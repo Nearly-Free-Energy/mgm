@@ -131,8 +131,9 @@ export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object
    * send that fails is the delivery's failure, settled `retry` or `failed` on
    * the delivery (src/lib/notifying/deliver.ts), so a run in which every
    * send failed still settles `succeeded`. Only a failed retention pass, a
-   * failed read of what is due, or an organization whose part threw (a
-   * refused worker function among them) fails the run. A green run is not
+   * failed read of what is due, an organization whose part threw (a
+   * refused worker function among them), or a run that stopped on an error
+   * (`run_error`) fails it. A green run is not
    * "notices are going out": that is for the `notifying.delivery` watcher
    * and the heartbeat to say, and the heartbeat is withheld after a run that
    * handed sends to a channel and sent none (`stuck`,

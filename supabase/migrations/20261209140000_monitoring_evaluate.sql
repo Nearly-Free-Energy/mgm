@@ -741,12 +741,16 @@ BEGIN
   -- The microgrid's state rows are locked second, after its attempts row
   -- above: the opposite order to fn_monitoring_apply, which locks the state
   -- rows (FOR UPDATE, then its writes) and the attempts row last. Two calls
-  -- for one microgrid could deadlock only if they ran at once, and they do
-  -- not: both are the job's alone, each checks its run's lease first
-  -- (fn_worker_lease_live, which holds the worker row FOR SHARE to the end
-  -- of the transaction), a run calls them one after the other, and the lease
-  -- allows one run of the worker at a time (a new lease waits for that row
-  -- FOR UPDATE). If either comes to be called outside that lease, or
+  -- for one microgrid could deadlock only if they ran at once. Both are the
+  -- job's alone and check their run's lease first (fn_worker_lease_live),
+  -- and the lease allows one run of the worker at a time: a new lease needs
+  -- the worker row FOR UPDATE, which waits for the FOR SHARE each call holds
+  -- to the end of its transaction. Within a run, the job (src/lib/monitoring/
+  -- run.ts) calls this one only after fn_monitoring_apply has answered for
+  -- the microgrid. If apply's request fails while apply is still running in
+  -- the database, the two can meet; Postgres then ends one of them as a
+  -- deadlock rather than leaving both waiting, and the run, which has
+  -- already counted the microgrid failed for apply's request, logs it. If either comes to be called outside that lease, or
   -- another function writes both tables, take the locks in one order.
   UPDATE public.monitoring_detector_state s
      SET last_attempt_at = GREATEST(now(), s.last_attempt_at)

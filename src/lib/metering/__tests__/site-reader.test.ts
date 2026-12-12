@@ -180,6 +180,16 @@ describe("the site reader", () => {
       });
     });
 
+    it("skips a microgrid the deployment's OpenEMS settings are not for, and fails one while those settings are incomplete", async () => {
+      vi.stubEnv("MGM_OPENEMS_MICROGRID_ID", "44444444-4444-4444-8444-444444444444");
+      vi.stubEnv("MGM_OPENEMS_URL", "https://openems.example.test");
+      expect(await reader({ registry: openEmsRegistry() }).siteReader.readSiteNow(MG)).toEqual({ status: "skipped", reason: "not_configured" });
+      expect(getMicrogridEmsConfig).not.toHaveBeenCalled();
+
+      vi.stubEnv("MGM_OPENEMS_MICROGRID_ID", "");
+      expect(await reader({ registry: openEmsRegistry() }).siteReader.readSiteNow(MG)).toEqual({ status: "failed", reason: "unavailable" });
+    });
+
     it("fails a microgrid whose stored backend URL MGM refuses, and contacts no backend", async () => {
       getMicrogridEmsConfig.mockResolvedValue({ type: "direct_url", url: "http://192.168.1.10:8079" });
       const fetchSpy = vi.spyOn(globalThis, "fetch");
