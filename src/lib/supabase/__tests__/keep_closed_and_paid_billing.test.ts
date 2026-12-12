@@ -16,10 +16,10 @@
  *   - a bill in a closed period, a paid bill, and a tenant with a bill in
  *     a closed period cannot be deleted, while an unpaid bill in a draft can;
  *   - a closed period cannot be reopened, by service_role either, while a
- *     resend of its status and a post-close bill regeneration
- *     (fn_record_line_item_with_audit) still work;
+ *     resend of its status still works;
  *   - a bill cannot be moved into or out of a closed period, and a bill in
- *     one keeps its tenant and changes amount only by regeneration;
+ *     one keeps its tenant, its amount and its lines, the audited
+ *     regeneration included (20261212120000);
  *   - a bill's payment_status and paid_at cannot be written directly, by
  *     service_role either, while fn_apply_payment_event still records,
  *     undoes and refunds a manual payment, and the bill stays kept;
@@ -637,20 +637,34 @@ desc("20261103160000_keep_closed_and_paid_billing.sql", () => {
     expect(await exists("billing_line_items", FIXTURE.billClosed)).toBe(true);
   });
 
-  it("a bill in a closed period changes amount only when it is regenerated, for service_role too", async () => {
+  it("a bill in a closed period keeps its amount and its lines, for service_role too, and a resend of them is accepted", async () => {
     const svc = await serviceClient();
-    for (const client of [manager.client, svc]) {
-      const { error } = await client
+    const read = async () => {
+      const { data } = await svc
         .from("billing_line_items")
-        .update({ total_amount: 1 })
-        .eq("id", FIXTURE.billClosed);
-      expectKept(error, "closed", "billing_period_closed: a bill in a closed billing period changes amount");
+        .select("total_amount, tier_breakdown, usage_kwh, start_kwh, end_kwh")
+        .eq("id", FIXTURE.billClosed)
+        .single();
+      return data as Record<string, unknown>;
+    };
+    const before = await read();
+    expect(before.total_amount).toBe(5000);
+    for (const client of [manager.client, svc]) {
+      for (const patch of [
+        { total_amount: 1 },
+        { tier_breakdown: [{ label: "T1", kwh: 1, amount: 1 }] },
+        { usage_kwh: 999 },
+        { start_kwh: 999 },
+        { end_kwh: 999 },
+      ]) {
+        const { error } = await client.from("billing_line_items").update(patch).eq("id", FIXTURE.billClosed);
+        expectKept(error, "closed", "billing_period_closed: a bill in a closed billing period keeps its amount and its lines");
+      }
+      // The stored values again: a PATCH that resends them changes nothing.
+      const resend = await client.from("billing_line_items").update(before).eq("id", FIXTURE.billClosed);
+      expect(resend.error).toBeNull();
     }
-    const { data } = await svc
-      .from("billing_line_items")
-      .select("total_amount")
-      .eq("id", FIXTURE.billClosed);
-    expect(data).toEqual([{ total_amount: 5000 }]);
+    expect(await read()).toEqual(before);
   });
 
   it("a paid bill cannot be reset to unpaid directly, by service_role either", async () => {
@@ -795,7 +809,9 @@ desc("20261103160000_keep_closed_and_paid_billing.sql", () => {
     expect(await periodStatus(FIXTURE.periodClosed)).toBe("closed");
   });
 
-  it("a bill in a closed period can still be regenerated, and the period stays closed", async () => {
+  it("a bill in a closed period cannot be regenerated: the audited write is refused too, and nothing is recorded", async () => {
+    // Until 20261212120000 this write changed the bill and recorded
+    // period_was_closed. A bill is now issued at close and does not change.
     const { error } = await manager.client.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodClosed,
       _rate_schedule_id: FIXTURE.rateClosed,
@@ -812,22 +828,21 @@ desc("20261103160000_keep_closed_and_paid_billing.sql", () => {
       _actor_user_id: manager.userId,
       _audit_details: { tenant_name: "KB closed" },
     });
-    expect(error).toBeNull();
+    // The function upserts, so the insert guard answers first.
+    expectKept(error, "closed", "billing_period_closed: a bill cannot be added to a closed billing period");
 
     const svc = await serviceClient();
     const { data: bills } = await svc
       .from("billing_line_items")
       .select("id, total_amount")
       .eq("billing_period_id", FIXTURE.periodClosed);
-    expect(bills).toEqual([{ id: FIXTURE.billClosed, total_amount: 6000 }]);
+    expect(bills).toEqual([{ id: FIXTURE.billClosed, total_amount: 5000 }]);
 
     const { data: audit } = await svc
       .from("billing_audit_log")
-      .select("event_type, details")
+      .select("event_type")
       .eq("billing_line_item_id", FIXTURE.billClosed);
-    expect(audit).toHaveLength(1);
-    expect(audit?.[0]?.event_type).toBe("line_item_regenerated");
-    expect((audit?.[0]?.details as Record<string, unknown>).period_was_closed).toBe(true);
+    expect(audit).toEqual([]);
     expect(await periodStatus(FIXTURE.periodClosed)).toBe("closed");
   });
 
