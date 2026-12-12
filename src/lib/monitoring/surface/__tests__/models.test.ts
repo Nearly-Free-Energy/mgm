@@ -245,8 +245,8 @@ describe("monitoring.rules", () => {
         label: "Change: Grid outage",
         prefill: { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 },
       },
-      { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery charge", prefill: { detector: "battery-charge", enabled: true } },
-      { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery voltage", prefill: { detector: "battery-voltage", enabled: true } },
+      { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery charge", prefill: { detector: "battery-charge", enabled: true, confirmations: 3, quiet_minutes: 30 } },
+      { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery voltage", prefill: { detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30 } },
     ]);
     expect(model.notice).toBeUndefined();
     expect(fieldOf(model, "told")).toMatchObject({ ref: { href: `/organizations/${ORG}/notifications` } });
