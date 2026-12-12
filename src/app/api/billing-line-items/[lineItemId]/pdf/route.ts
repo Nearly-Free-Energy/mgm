@@ -20,19 +20,17 @@
  *     the provider order is submitted when the customer follows the link.
  *     Otherwise proceed with `paymentRedirectUrl = null` (renderer omits the
  *     card).
- *   - Generate `invoice_number` on first render via `fn_next_invoice_number`
- *     + `formatInvoiceNumber`; persist to `billing_line_items.invoice_number`
- *     with an UPDATE that only matches while the bill has no number, and
- *     render the bill as that UPDATE returns it, not as first read: a
- *     regeneration that committed in between leaves its figures under the
- *     number. When the UPDATE matches no row (another download numbered the
- *     bill first) or fails with 23505 (UNIQUE violation), re-read the bill
- *     and render it with the number it has; never a number that was not
- *     stored.
+ *   - A bill of a closed period that has no `invoice_number` (closed
+ *     before bills were issued at close, or while its community had no
+ *     invoice prefix) is issued on its first render by
+ *     `fn_billing_line_item_issue`, then re-read and rendered as it stands
+ *     under that number. A bill of an open period is never issued here: it
+ *     is rendered as a draft, with no number, and named `draft-<id>.pdf`.
  *   - Logo bytes via service-role `storage.from('invoice-logos').download(path)`
  *     (direct download, NOT signed URLs — service-role bypasses RLS).
  *   - Response: `application/pdf`, `Content-Disposition: attachment;
- *     filename="<invoiceNumber>.pdf"`, `Cache-Control: no-store`.
+ *     filename="<invoiceNumber>.pdf"` (`draft-<id>.pdf` for a draft),
+ *     `Cache-Control: no-store`.
  *
  * Idempotency contract (AC4): two consecutive calls for the same lineItemId
  * return the same `invoice_number`, the same `pesapal_redirect_url`, and do
@@ -55,7 +53,6 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { logoInCommunity } from "@/lib/billing/invoice-logo";
 import { scrubSecretValues } from "@/lib/logging/scrub-secrets";
 
-import { formatInvoiceNumber } from "@/lib/invoices/invoice-number";
 import { renderInvoicePdf } from "@/lib/invoices/render";
 import type {
   BillingLineItem,
@@ -69,9 +66,21 @@ import type {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Postgres "unique_violation" — fires when two concurrent first-renders
-// both pass the IS NULL guard on `invoice_number`.
-const PG_UNIQUE_VIOLATION = "23505";
+function missingInvoicePrefix(): NextResponse {
+  return NextResponse.json(
+    {
+      error:
+        "Cannot generate bill — community has no invoice prefix configured.",
+      reason: "missing_invoice_prefix",
+    },
+    { status: 422 },
+  );
+}
+
+/** The token fn_billing_line_item_issue raises with, sent as DETAIL. */
+function issueErrorCode(error: { details?: string | null; message?: string }): string {
+  return error.details ?? (error.message ?? "").split(":")[0];
+}
 
 /**
  * The bill's own columns the renderer takes. Read with the joins below, and
@@ -87,6 +96,7 @@ const BILL_COLUMNS = `
       entered_by_user_id,
       tenant_id,
       invoice_number,
+      issue_date,
       manual_reason,
       paid_at,
       paid_by_user_id,
@@ -145,6 +155,7 @@ export async function GET(
         microgrid_id,
         start_date,
         end_date,
+        status,
         timezone,
         rate_schedule_id,
         microgrids!inner (
@@ -298,87 +309,63 @@ export async function GET(
   //    with the number this request or a concurrent one gave it.
   let bill: Record<string, unknown> = scoped;
   let invoiceNumber = (scoped.invoice_number as string | null) ?? null;
-  if (!invoiceNumber) {
+  // A bill of an open period is not issued: it can still be regenerated, so
+  // a numbered PDF sent now could disagree with the bill that is closed. It
+  // is drawn as a draft, with no number and no issue date, and closing its
+  // period issues it (fn_close_billing_period). The function below refuses
+  // an open period's bill too, so this is not the only thing that holds it.
+  const draft = !invoiceNumber && period.status !== "closed";
+  if (!invoiceNumber && !draft) {
     const prefix = community.invoice_prefix as string | null;
-    if (!prefix) {
-      return NextResponse.json(
-        {
-          error:
-            "Cannot generate bill — community has no invoice prefix configured.",
-          reason: "missing_invoice_prefix",
-        },
-        { status: 422 },
-      );
-    }
-    const year = new Date().getUTCFullYear();
-    const { data: counter, error: counterErr } = await supabase.rpc(
-      "fn_next_invoice_number",
-      { p_community_id: communityId, p_year: year },
+    if (!prefix) return missingInvoicePrefix();
+    // fn_billing_line_item_issue gives the bill its issue date and its
+    // number, numbered in the year of the issue date, under the bill's row
+    // lock (20261212100000_issue_bills_at_close.sql). A per-bill regeneration
+    // (fn_regenerate_bill_with_audit) refuses a bill that has a number, so
+    // one that commits first leaves its figures on the row and the function,
+    // which waited for it, numbers those. Two downloads at once are told the
+    // same number: the second waits for the first and finds the bill issued.
+    const { data: issued, error: issueErr } = await supabase.rpc(
+      "fn_billing_line_item_issue",
+      { _line_item_id: lineItemId, _require_number: true },
     );
-    if (counterErr || counter == null) {
+    if (issueErr && issueErrorCode(issueErr) === "missing_invoice_prefix") {
+      return missingInvoicePrefix();
+    }
+    const issuedNumber =
+      (Array.isArray(issued) ? issued[0]?.invoice_number : null) ?? null;
+    if (issueErr || !issuedNumber) {
       return NextResponse.json(
         {
           error:
             "Failed to allocate invoice number. Please try again or contact support.",
           reason: "invoice_number_allocation_failed",
-          details: counterErr?.message ?? null,
+          details: issueErr?.message ?? null,
         },
         { status: 500 },
       );
     }
-    const allocated = formatInvoiceNumber(prefix, year, counter as number);
 
-    // The UPDATE takes the bill's row lock. A per-bill regeneration
-    // (fn_regenerate_bill_with_audit) refuses a bill that has a number, so
-    // one that commits first leaves its figures here, and this UPDATE, which
-    // waited for it, stores the number on them. The row it returns is that
-    // bill, which is the one the PDF shows; the bill read in step 2 can have
-    // another total (20261119090000_regenerate_bill_expected_state.sql).
-    const { data: stored, error: updateErr } = await supabase
+    // The bill the PDF shows is the bill as it stands under that number,
+    // which can have another total than the one read in step 2.
+    const { data: refreshed, error: refreshErr } = await supabase
       .from("billing_line_items")
-      .update({ invoice_number: allocated })
-      .eq("id", lineItemId)
-      .is("invoice_number", null)
       .select(BILL_COLUMNS)
+      .eq("id", lineItemId)
       .maybeSingle();
-
-    if (updateErr && updateErr.code !== PG_UNIQUE_VIOLATION) {
+    const refreshedRow = refreshed as unknown as Record<string, unknown> | null;
+    const refreshedNumber = (refreshedRow?.invoice_number as string | null | undefined) ?? null;
+    if (refreshErr || !refreshedRow || !refreshedNumber) {
       return NextResponse.json(
         {
-          error: `Failed to persist invoice number: ${updateErr.message}`,
-          reason: "invoice_number_persist_failed",
+          error: "Failed to read the bill after it was numbered.",
+          reason: "invoice_number_race_unresolved",
         },
         { status: 500 },
       );
     }
-    if (!updateErr && stored) {
-      bill = stored as unknown as Record<string, unknown>;
-      invoiceNumber = allocated;
-    } else {
-      // Another download numbered the bill first: the UPDATE matched no row,
-      // or 23505 when both reached the same number. Show the bill as it is
-      // under the number it has. The orphaned counter increment is
-      // acceptable per AC4's race note.
-      const { data: refreshed, error: refreshErr } = await supabase
-        .from("billing_line_items")
-        .select(BILL_COLUMNS)
-        .eq("id", lineItemId)
-        .maybeSingle();
-      const refreshedRow = refreshed as unknown as Record<string, unknown> | null;
-      const refreshedNumber = (refreshedRow?.invoice_number as string | null | undefined) ?? null;
-      if (refreshErr || !refreshedRow || !refreshedNumber) {
-        return NextResponse.json(
-          {
-            error:
-              "Failed to persist invoice number after concurrent race.",
-            reason: "invoice_number_race_unresolved",
-          },
-          { status: 500 },
-        );
-      }
-      bill = refreshedRow;
-      invoiceNumber = refreshedNumber;
-    }
+    bill = refreshedRow;
+    invoiceNumber = refreshedNumber;
   }
 
   // 6. Resolve meter device (first consumption_meter by created_at, ASC).
@@ -467,6 +454,7 @@ export async function GET(
     entered_by_user_id: bill.entered_by_user_id as string | null,
     tenant_id: bill.tenant_id as string,
     invoice_number: invoiceNumber,
+    issue_date: (bill.issue_date as string | null) ?? null,
     manual_reason: bill.manual_reason as string | null,
     paid_at: bill.paid_at as string | null,
     paid_by_user_id: bill.paid_by_user_id as string | null,
@@ -484,11 +472,11 @@ export async function GET(
     usage_kwh: bill.usage_kwh as number | null,
   };
 
-  // By this point invoiceNumber is guaranteed non-null (we either read a
-  // pre-existing one OR generated + persisted a new one above). The TS
+  // By this point invoiceNumber is non-null unless the bill is a draft (we
+  // either read a pre-existing one OR the bill was issued above). The TS
   // narrowing is lost across the various refinement branches, so we
   // re-assert here for the renderer's input bag.
-  if (!invoiceNumber) {
+  if (!invoiceNumber && !draft) {
     return NextResponse.json(
       {
         error:
@@ -498,7 +486,7 @@ export async function GET(
       { status: 500 },
     );
   }
-  const finalInvoiceNumber: string = invoiceNumber;
+  const finalInvoiceNumber: string = invoiceNumber ?? "";
 
   let pdfBuf: Buffer;
   try {
@@ -510,6 +498,7 @@ export async function GET(
       ratesSchedule: rateScheduleRow as unknown as RateSchedule,
       paymentRedirectUrl,
       invoiceNumber: finalInvoiceNumber,
+      draft,
       logoBytes,
       meterDevice,
       enteredByUserName,
@@ -557,7 +546,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${finalInvoiceNumber}.pdf"`,
+      "Content-Disposition": `attachment; filename="${draft ? `draft-${lineItemId}` : finalInvoiceNumber}.pdf"`,
       "Cache-Control": "no-store",
     },
   });

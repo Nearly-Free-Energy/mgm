@@ -120,6 +120,11 @@ export interface RenderInvoiceInput {
   paymentRedirectUrl: string | null;
   /** Pre-formatted via formatInvoiceNumber() (PDF1a's helper). */
   invoiceNumber: string;
+  /**
+   * The bill is not issued yet (its period is open): the document says it is
+   * a draft and shows no invoice number and no issue or due date.
+   */
+  draft?: boolean;
   /** Pre-fetched logo bytes (route uses service-role download). */
   logoBytes: Buffer | null;
   /** Single meter device for the tenant (route picks first by created_at). */
@@ -728,7 +733,7 @@ function InvoiceDocument(props: RenderProps): React.ReactElement {
 
   return (
     <Document
-      title={`${props.documentTitle} ${input.invoiceNumber}`}
+      title={input.draft ? `${props.documentTitle} (draft)` : `${props.documentTitle} ${input.invoiceNumber}`}
       author={props.legalName}
       creator="Metering & Billing Engine"
       producer="@react-pdf/renderer"
@@ -795,18 +800,18 @@ function InvoiceDocument(props: RenderProps): React.ReactElement {
             <View style={styles.headerRight}>
               <View style={styles.invoiceBox}>
                 <Text style={[styles.invoiceTitle, { color: primary }]}>
-                  {props.documentTitle}
+                  {input.draft ? `${props.documentTitle} (draft)` : props.documentTitle}
                 </Text>
                 <View style={styles.metaGrid}>
-                  <MetaItem label="Invoice No." value={input.invoiceNumber} />
+                  <MetaItem label="Invoice No." value={input.draft ? DRAFT_NOT_ISSUED : input.invoiceNumber} />
                   <MetaItem
                     label="Issue Date"
-                    value={formatLocalDate(props.issueDate, props.locale)}
+                    value={input.draft ? DRAFT_NOT_ISSUED : formatLocalDate(props.issueDate, props.locale)}
                   />
                   <MetaItem label="Billing Period" value={billingPeriodCell} />
                   <MetaItem
                     label="Due Date"
-                    value={formatLocalDate(props.dueDate, props.locale)}
+                    value={input.draft ? DRAFT_NOT_ISSUED : formatLocalDate(props.dueDate, props.locale)}
                   />
                   <MetaItem label="Tariff Plan" value={tariffPlan} />
                   <MetaItem label="Currency" value={props.currency} />
@@ -1210,6 +1215,25 @@ function MetaItem({
 
 // ── Public render API ────────────────────────────────────────────────────────
 
+/** What a draft shows where an issued bill shows its number and dates. */
+const DRAFT_NOT_ISSUED = "Not issued";
+
+/**
+ * The date an invoice shows as its issue date: the bill's stored
+ * `issue_date`, a calendar day, taken at noon UTC so it stays that day when
+ * the date formatter runs in any zone from UTC-12 to just short of UTC+12
+ * (the server's is UTC). A bill drawn before it is issued
+ * (the settings preview) has none and shows the day its row was made.
+ */
+export function invoiceIssueDate(lineItem: {
+  issue_date?: string | null;
+  created_at: string;
+}): Date {
+  return lineItem.issue_date
+    ? new Date(`${lineItem.issue_date}T12:00:00Z`)
+    : new Date(lineItem.created_at);
+}
+
 /**
  * Render a billing line item as a one-page consumer-facing PDF invoice.
  *
@@ -1278,7 +1302,7 @@ export async function renderInvoicePdf(
     : 0;
 
   // Issue + due dates.
-  const issueDate = new Date(input.lineItem.created_at);
+  const issueDate = invoiceIssueDate(input.lineItem);
   const dueDays = payment.due_days_after_issue ?? DEFAULTS.dueDaysAfterIssue;
   const dueDate = new Date(issueDate);
   dueDate.setUTCDate(dueDate.getUTCDate() + dueDays);
