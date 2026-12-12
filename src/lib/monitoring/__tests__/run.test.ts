@@ -194,7 +194,7 @@ describe("runMonitoringEvaluate", () => {
     expect(result.outcome).toBe("failed");
   });
 
-  it("skips a microgrid on which no detector runs before reading it, marks it attempted, and still reads one with a rule on", async () => {
+  it("does not read a microgrid on which no detector runs, applies it with no evaluation, and still reads one with a rule on", async () => {
     const gatewayOff = { detector: "gateway-offline", enabled: false, params: { confirmations: 3, quietMinutes: 30 } };
     const gridOff = { detector: "grid-outage", enabled: false, params: { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 } };
     const { deps, calls } = harness({
@@ -205,7 +205,8 @@ describe("runMonitoringEvaluate", () => {
     const result = await runMonitoringEvaluate(deps);
     expect(calls.filter((c) => !c.startsWith("retain") && c !== "due")).toEqual([
       "open a 2",
-      `mark ${mg(1)} (a)`,
+      // No read; applied with nothing to evaluate, which moves it to the back.
+      `apply ${mg(1)} 0`,
       `read ${mg(2)}`,
       // grid-outage on its defaults: one evaluation, for the site.
       `apply ${mg(2)} 1`,
@@ -214,6 +215,24 @@ describe("runMonitoringEvaluate", () => {
     expect(result).toMatchObject({
       outcome: "succeeded",
       counts: { microgrids_skipped: 1, microgrids_checked: 1, microgrids_failed: 0 },
+    });
+  });
+
+  it("closes the incidents a microgrid with every rule off left open from before Monitoring was turned on, without reading it", async () => {
+    const gatewayOff = { detector: "gateway-offline", enabled: false, params: { confirmations: 3, quietMinutes: 30 } };
+    const gridOff = { detector: "grid-outage", enabled: false, params: { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 } };
+    const turnedOnAt = new Date(T - 60_000).toISOString();
+    const { deps, calls } = harness({
+      due: [due(1, ORG_A, { turnedOnAt, rules: [gatewayOff, gridOff] })],
+      // fn_monitoring_apply's header item 4e: the held-over incident ends as unchecked.
+      applies: { [mg(1)]: applied({ unchecked: 1 }) },
+    });
+    const result = await runMonitoringEvaluate(deps);
+    expect(calls.filter((c) => !c.startsWith("retain") && c !== "due")).toEqual(["open a 1", `apply ${mg(1)} 0`, "dispose a"]);
+    expect(deps.withOrganization).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      outcome: "succeeded",
+      counts: { microgrids_skipped: 1, microgrids_checked: 0, incidents_unchecked: 1 },
     });
   });
 

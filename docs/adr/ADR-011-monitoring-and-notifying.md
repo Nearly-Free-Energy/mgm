@@ -178,9 +178,11 @@ device connectivity (Metering, unchanged), diagnosing device faults
      values through `meteringSiteReader`, runs the microgrid's enabled
      detectors and calls `fn_monitoring_apply` once per microgrid. A read
      that fails is a `gateway-offline` input, not a failed run. A
-     microgrid on which no detector runs (every rule off) is skipped
-     before its backend is read and moved to the back of the order; its
-     open incidents stay open until #493.
+     microgrid on which no detector runs (every rule off) is not read; it
+     is applied with no evaluation, which closes as `unchecked` an
+     incident left open from before Monitoring was last turned on and
+     moves it to the back of the order. An incident open when its rules
+     were turned off stays open until #493.
    - `notifying-deliver` first runs its retention pass, across every
      organization, then takes the organizations with deliveries due,
      where Notifying is on, one scope per organization. It claims

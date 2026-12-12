@@ -18,7 +18,7 @@
  *     refuses (a detector changed since they were saved) turn it off for
  *     the microgrid too, rather than running it on values it would refuse.
  *     That decision is detectorRuns (./rules-on.ts), shared with the job's
- *     skip of a microgrid on which no detector runs (./run.ts).
+ *     choice not to read a microgrid on which no detector runs (./run.ts).
  *   - The subjects judged are the detector's, for the gateways the source
  *     covers, and every subject a state row is stored for, so a gateway no
  *     longer covered still has its readings judged (as no data) and its

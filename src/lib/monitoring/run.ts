@@ -18,11 +18,13 @@
  *     transaction. A microgrid that cannot be evaluated (MGM's own read
  *     failed, a notice does not parse, apply raises) is counted as failed
  *     and marked attempted (fn_monitoring_mark_attempt) so it moves to the
- *     back of the order, and the run goes on with the next; a microgrid on
- *     which no detector runs (every rule off), checked before the read, and
- *     one the reader skips (Metering off, no present read, no configured
- *     source) are counted as skipped and marked too. What does not fit the
- *     time bound waits for the next tick, counted as deferred.
+ *     back of the order, and the run goes on with the next; one the reader
+ *     skips (Metering off, no present read, no configured source) is
+ *     counted as skipped and marked too. A microgrid on which no detector
+ *     runs (every rule off) is not read but applied with no evaluation, so
+ *     apply still closes incidents left open from before Monitoring was
+ *     last turned on, and counted as skipped. What does not fit the time
+ *     bound waits for the next tick, counted as deferred.
  *
  * A failed read of the site is not a failed run: it is the reading of an
  * unreadable backend, which `gateway-offline` judges (RFC § 5.1). A run with
@@ -182,65 +184,69 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
         continue;
       }
       // A microgrid on which no detector runs (every rule a person can set
-      // turned off, the battery detectors given no levels) is skipped before
-      // its backend is read: no read, no stored credential decrypted, and a
-      // backend that cannot be read does not fail the run. fn_monitoring_due
-      // takes every microgrid with a gateway (20261209140000 header item
-      // 4a); this narrows it, by the decision planEvaluation and MON 6's
-      // rules page use (./rules-on.ts). Marked attempted, it moves to the
-      // back of the order as other skips do. It is never applied, so an
-      // incident left open from before Monitoring was last turned on (header
-      // item 4e), or open when its rules were turned off, stays open until
-      // #493 resolves incidents nothing evaluates any more.
-      if (!anyDetectorRuns(microgrid.rules, deps.detectors)) {
-        counts.microgrids_skipped += 1;
-        await markAttempt(microgrid.microgridId);
-        continue;
-      }
-      const checkedAt = now();
-      let read: SiteNowRead;
-      try {
-        // A timer holds at most about 24.8 days; the job's bound is seconds.
-        read = await siteReader.readSiteNow(microgrid.microgridId, {
-          signal: AbortSignal.timeout(Math.min(remaining, 2_147_483_647)),
+      // turned off, the battery detectors given no levels) is not read: no
+      // read, no stored credential decrypted, and a backend that cannot be
+      // read does not fail the run. fn_monitoring_due takes every microgrid
+      // with a gateway (20261209140000 header item 4a); this narrows it, by
+      // the decision planEvaluation and MON 6's rules page use
+      // (./rules-on.ts). It is still applied, with no evaluation, which is
+      // what planEvaluation would plan for it whatever the reading: apply
+      // closes as unchecked an incident left open from before Monitoring
+      // was last turned on (header items 4b and 4e) and moves the microgrid
+      // to the back of the order (4c). It is counted as skipped. An incident
+      // open when its rules were turned off stays open until #493 resolves
+      // incidents nothing evaluates any more.
+      const runsAny = anyDetectorRuns(microgrid.rules, deps.detectors);
+      let evaluations: readonly PlannedEvaluation[] = [];
+      let unreadable = false;
+      if (runsAny) {
+        const checkedAt = now();
+        let read: SiteNowRead;
+        try {
+          // A timer holds at most about 24.8 days; the job's bound is seconds.
+          read = await siteReader.readSiteNow(microgrid.microgridId, {
+            signal: AbortSignal.timeout(Math.min(remaining, 2_147_483_647)),
+          });
+        } catch (error) {
+          // The reader answers its failures; a throw is a fault in MGM.
+          logFailure("read", error);
+          read = { status: "failed", reason: "unavailable" };
+        }
+        if (read.status === "skipped") {
+          counts.microgrids_skipped += 1;
+          await markAttempt(microgrid.microgridId);
+          continue;
+        }
+        if (read.status === "failed") {
+          if (read.reason === "time_bound") {
+            counts.microgrids_deferred += 1;
+          } else {
+            counts.microgrids_failed += 1;
+            fail("microgrid_failed");
+            await markAttempt(microgrid.microgridId);
+          }
+          continue;
+        }
+
+        const reading: MonitoringReading = { at: checkedAt, site: read.status === "read" ? read.site : null };
+        const plan = planEvaluation({
+          microgridId: microgrid.microgridId,
+          reading,
+          gatewayEdgeIds: read.gatewayEdgeIds,
+          conditions: microgrid.conditions,
+          rules: microgrid.rules,
+          detectors: deps.detectors,
+          newIncidentId,
         });
-      } catch (error) {
-        // The reader answers its failures; a throw is a fault in MGM.
-        logFailure("read", error);
-        read = { status: "failed", reason: "unavailable" };
-      }
-      if (read.status === "skipped") {
-        counts.microgrids_skipped += 1;
-        await markAttempt(microgrid.microgridId);
-        continue;
-      }
-      if (read.status === "failed") {
-        if (read.reason === "time_bound") {
-          counts.microgrids_deferred += 1;
-        } else {
+        if (!noticesParse(plan.evaluations, microgrid.labels, deps.topic)) {
           counts.microgrids_failed += 1;
           fail("microgrid_failed");
+          console.error("[monitoring] a notice does not parse against monitoring.incident's shape");
           await markAttempt(microgrid.microgridId);
+          continue;
         }
-        continue;
-      }
-
-      const reading: MonitoringReading = { at: checkedAt, site: read.status === "read" ? read.site : null };
-      const plan = planEvaluation({
-        microgridId: microgrid.microgridId,
-        reading,
-        gatewayEdgeIds: read.gatewayEdgeIds,
-        conditions: microgrid.conditions,
-        rules: microgrid.rules,
-        detectors: deps.detectors,
-        newIncidentId,
-      });
-      if (!noticesParse(plan.evaluations, microgrid.labels, deps.topic)) {
-        counts.microgrids_failed += 1;
-        fail("microgrid_failed");
-        console.error("[monitoring] a notice does not parse against monitoring.incident's shape");
-        await markAttempt(microgrid.microgridId);
-        continue;
+        evaluations = plan.evaluations;
+        unreadable = read.status === "unreadable";
       }
 
       let answer;
@@ -249,7 +255,7 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
           microgridId: microgrid.microgridId,
           turnedOnAt: microgrid.turnedOnAt,
           labels: microgrid.labels,
-          evaluations: plan.evaluations,
+          evaluations,
         });
       } catch (error) {
         logFailure("apply", error);
@@ -266,8 +272,9 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
         counts.microgrids_skipped += 1;
         continue;
       }
-      counts.microgrids_checked += 1;
-      if (read.status === "unreadable") counts.microgrids_unreadable += 1;
+      if (runsAny) counts.microgrids_checked += 1;
+      else counts.microgrids_skipped += 1;
+      if (unreadable) counts.microgrids_unreadable += 1;
       counts.incidents_opened += answer.opened;
       counts.incidents_escalated += answer.escalated;
       counts.incidents_resolved += answer.resolved;
