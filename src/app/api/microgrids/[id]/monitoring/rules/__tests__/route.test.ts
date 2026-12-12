@@ -49,6 +49,16 @@ const ORG = "660e8400-e29b-41d4-a716-446655440099";
 const TENANT = "660e8400-e29b-41d4-a716-446655440077";
 const GRID = { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 };
 const GATEWAY = { detector: "gateway-offline", enabled: false, confirmations: 3, quiet_minutes: 30 };
+const CHARGE = {
+  detector: "battery-charge",
+  enabled: true,
+  confirmations: 2,
+  quiet_minutes: 30,
+  warn_levels: [{ level_pct: 60 }, { level_pct: 40 }],
+  reserve_pct: 20,
+  cutoff_pct: 10,
+  margin_pct: 5,
+};
 
 const put = (body: unknown, id = MG) =>
   PUT(
@@ -86,7 +96,7 @@ describe("PUT /api/microgrids/[id]/monitoring/rules", () => {
     expect((await put(GRID, "nope")).status).toBe(400);
     expect(await (await put({ ...GRID, threshold: 1 })).json()).toMatchObject({ code: "invalid_body" });
     expect((await put({ ...GRID, confirmations: 1 })).status).toBe(400);
-    expect((await put({ ...GRID, detector: "battery-charge" })).status).toBe(400);
+    expect((await put({ ...GRID, detector: "no-such-detector" })).status).toBe(400);
     expect(mocks.getUser).not.toHaveBeenCalled();
     expect(mocks.compose).not.toHaveBeenCalled();
   });
@@ -100,6 +110,27 @@ describe("PUT /api/microgrids/[id]/monitoring/rules", () => {
     const extra = await put({ ...GATEWAY, floor_v: 50 });
     expect(await extra.json()).toMatchObject({ code: "monitoring_params_invalid", field: "floor_v" });
     expect(mocks.compose).not.toHaveBeenCalled();
+  });
+
+  it("requires battery charge's levels and refuses them for another detector, by field, and sets its warn levels as a list", async () => {
+    const { reserve_pct: _r, ...noReserve } = CHARGE;
+    void _r;
+    expect(await (await put(noReserve)).json()).toMatchObject({ code: "monitoring_params_invalid", field: "reserve_pct" });
+    expect(await (await put({ ...GRID, warn_levels: [{ level_pct: 40 }] })).json()).toMatchObject({ code: "monitoring_params_invalid", field: "warn_levels" });
+    expect(mocks.compose).not.toHaveBeenCalled();
+
+    mocks.setRule.mockResolvedValueOnce({ ok: true, data: stored({ detector: "battery-charge" }) });
+    const res = await put(CHARGE);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ detector: "battery-charge", message: expect.stringContaining("low battery charge") });
+    expect(mocks.setRule).toHaveBeenCalledWith(MG, {
+      detector: "battery-charge",
+      enabled: true,
+      params: { confirmations: 2, quietMinutes: 30, levelsPct: [60, 40], reservePct: 20, cutoffPct: 10, marginPct: 5 },
+    });
+    // A refusal of the list names the body's field.
+    mocks.setRule.mockResolvedValueOnce({ ok: false, status: 400, code: "monitoring_params_invalid", message: "bad", field: "params.levelsPct" });
+    expect(await (await put({ ...CHARGE, warn_levels: [{ level_pct: 40 }, { level_pct: 60 }] })).json()).toMatchObject({ field: "warn_levels" });
   });
 
   it("answers 401 without a session, and 404 or 503 for a microgrid it cannot see or read, before composing", async () => {

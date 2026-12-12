@@ -218,7 +218,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(on.has("last_checked")).toBe(false);
   });
 
-  it("offers the rule action for the gateway check and the grid outage only, and says when incidents show only in MGM", async () => {
+  it("offers the rule action for each detector the database accepts, battery charge off with no levels, and says when incidents show only in MGM", async () => {
     await setPlugin("notifying", null);
     const res = await view(manager, `/microgrids/${MG}/setup/monitoring`);
     expect(res.status).toBe(200);
@@ -227,7 +227,9 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(model.actions.map((a) => [a.action, a.enabled, a.prefill?.detector])).toEqual([
       ["monitoring.set-rule", true, "gateway-offline"],
       ["monitoring.set-rule", true, "grid-outage"],
+      ["monitoring.set-rule", true, "battery-charge"],
     ]);
+    expect(fields(model).get("battery_charge_checked")?.text).toBe("Off: no levels entered");
     // The microgrid has a gateway (pi2), its rules are their defaults, and Notifying is off.
     expect(model.notice?.text).toBe(NOTIFYING_OFF_NOTICE);
     expect(fields(model).get("gateways")?.ref?.href).toBe(`/microgrids/${MG}/setup/openems-backend`);

@@ -72,10 +72,19 @@ const UNCHECKED = incident(4, {
   severity: "critical",
   facts: { readings: 3 },
 });
+const LOW_CHARGE = incident(5, {
+  detector: "battery-charge",
+  severity: "critical",
+  started_at: "2026-12-09T02:10:00Z",
+  opened_at: "2026-12-09T02:16:00Z",
+  escalated_at: "2026-12-09T05:40:00Z",
+  facts: { socPct: 19, levelPct: 20, readings: 3 },
+});
 const GATEWAYS = new Map([[EDGE, "pi2"]]);
 
-const rule = (detector: string, enabled: boolean, params: Record<string, number>): MonitoringRule => ({
-  id: `0e730000-0000-4000-8006-${detector === "grid-outage" ? "000000000001" : "000000000002"}`,
+const RULE_IDS: Readonly<Record<string, string>> = { "grid-outage": "000000000001", "gateway-offline": "000000000002", "battery-charge": "000000000003" };
+const rule = (detector: string, enabled: boolean, params: Record<string, number | number[]>): MonitoringRule => ({
+  id: `0e730000-0000-4000-8006-${RULE_IDS[detector]}`,
   microgrid_id: MG.id,
   detector,
   enabled,
@@ -172,7 +181,12 @@ export const INCIDENTS_EXAMPLES: readonly ModelOf<"collection">[] = [
   collectionReceived(INCIDENTS_VIEW, INCIDENTS_LOADED_EXAMPLES[0], true),
 ];
 
-/** One incident as the loader returns it: open with its notices, ended with its length, ended unchecked with Notifying off, and counts that could not be read. */
+/**
+ * One incident as the loader returns it: open with its notices, ended with
+ * its length, ended unchecked with Notifying off, counts that could not be
+ * read, and a battery charge incident at its reserve, whose escalation time
+ * is its last level change.
+ */
 export const INCIDENT_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
   buildIncidentModel({
     organizationId: ORG,
@@ -224,6 +238,23 @@ export const INCIDENT_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     notifyingOn: true,
     fmt,
   }),
+  buildIncidentModel({
+    organizationId: ORG,
+    microgridId: MG.id,
+    timezone: MG.timezone,
+    incident: LOW_CHARGE,
+    gatewayName: null,
+    lastCheckedAt: "2026-12-09T11:58:00Z",
+    notices: {
+      kind: "counts",
+      rows: [
+        { event: "opened", notices: 1, pending: 0, sent: 2, failed: 0, dropped: 0 },
+        { event: "escalated", notices: 1, pending: 0, sent: 2, failed: 0, dropped: 0 },
+      ],
+    },
+    notifyingOn: true,
+    fmt,
+  }),
 ];
 
 export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
@@ -231,15 +262,17 @@ export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[1], incidentEntity(RECOVERED.id, "Grid outage")),
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[2], incidentEntity(UNCHECKED.id, "Metering backend unreadable")),
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[3], incidentEntity(OPEN_OUTAGE.id, "Grid outage")),
+  recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[4], incidentEntity(LOW_CHARGE.id, "Low battery charge")),
   // While Monitoring is off: a stored incident is still shown, with the gate's notice.
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[1], incidentEntity(RECOVERED.id, "Grid outage"), true),
 ];
 
 /**
  * The rules as the loader returns them: a stored grid outage rule beside the
- * gateway check on its defaults; every rule off, with no gateway and
- * Notifying off; and a grid outage whose restore level is above what a
- * site's supply may reach, with its warning.
+ * gateway check on its defaults and the battery rules with no levels
+ * entered; every rule off, with no gateway and Notifying off; a grid outage
+ * whose restore level is above what a site's supply may reach, with its
+ * warning; and a stored battery charge rule.
  */
 export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
   buildRulesModel({
@@ -278,13 +311,24 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     lastCheckedAt: "2026-12-09T11:58:00Z",
     fmt,
   }),
+  buildRulesModel({
+    organizationId: ORG,
+    microgridId: MG.id,
+    timezone: MG.timezone,
+    rules: [rule("battery-charge", true, { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 3, quietMinutes: 30 })],
+    detectors,
+    notifyingOn: true,
+    hasGateway: true,
+    lastCheckedAt: "2026-12-09T11:58:00Z",
+    fmt,
+  }),
 ];
 
 export const RULES_EXAMPLES: readonly ModelOf<"record">[] = RULES_LOADED_EXAMPLES.map((loaded) => recordReceived(RULES_VIEW, loaded, MICROGRID_ENTITY));
 
-/** Two open incidents, critical first. */
+/** Three open incidents, critical first. */
 export const INCIDENTS_SIGNAL_EXAMPLES: readonly SignalOut[] = buildIncidentSignals({
-  incidents: [OPEN_OUTAGE, OPEN_GATEWAY],
+  incidents: [OPEN_OUTAGE, OPEN_GATEWAY, LOW_CHARGE],
   microgrids: new Map([[MG.id, MG]]),
   gatewayNames: GATEWAYS,
   fmt,

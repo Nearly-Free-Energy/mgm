@@ -24,10 +24,13 @@ const reply = (answer: RouteAnswer) => NextResponse.json(answer.body, { status: 
  * § 7.1).
  *
  * The body is SetRuleBody (`@/lib/monitoring/schemas`):
- * `{ detector, enabled, confirmations, quiet_minutes, floor_v?, restore_v? }`,
- * the grid outage's two voltages required for it and refused for the
- * gateway check (400 `monitoring_params_invalid`, with `field`). A body of
- * another shape answers 400 `invalid_body`.
+ * `{ detector, enabled, confirmations, quiet_minutes, ... }` with each
+ * detector's own fields: the grid outage's `floor_v` and `restore_v`;
+ * battery charge's `reserve_pct`, `cutoff_pct`, `margin_pct` and
+ * `warn_levels` (rows of `{ level_pct }`, which may be left out for none).
+ * A detector's own fields are required for it and refused for the others
+ * (400 `monitoring_params_invalid`, with `field`). A body of another shape
+ * answers 400 `invalid_body`.
  *
  * The microgrid's organization is read with the caller's own client, then
  * composeMonitoring checks the session, the caller's access to that

@@ -14,6 +14,7 @@ import {
   renderIncidentNotice,
   type IncidentNoticeFacts as Facts,
 } from "../incident-topic";
+import { batteryCharge } from "../detectors/battery-charge";
 import { gatewayOffline } from "../detectors/gateway-offline";
 import { gridOutage } from "../detectors/grid-outage";
 import { T0, TICK, answered, play, ticks, unreadable } from "./helpers";
@@ -51,8 +52,11 @@ describe("monitoring.incident", () => {
     expect(IncidentNoticeFacts.safeParse(base).success).toBe(true);
     for (const bad of [
       { ...base, note: "the inverter said hello" },
-      { ...base, detector: "battery-charge" },
+      { ...base, detector: "battery-voltage" },
       { ...base, subject: "device" },
+      { ...base, socPct: 101 },
+      { ...base, levelPct: 40.5 },
+      { ...base, restorePct: 1 },
       { ...base, readings: 0 },
       { ...base, voltageV: 501 },
       { ...base, incidentId: "not-an-id" },
@@ -67,6 +71,14 @@ describe("monitoring.incident", () => {
 
   it("parses the facts of every transition the database's detectors produce", () => {
     const grid = (volts: number) => (at: number) => answered(at, { grid: { l1: { value: volts, at } } });
+    const soc = (pct: number) => (at: number) => answered(at, { battery: { socPct: { value: pct, at } } });
+    const drain = [55, 35, 25, 15, 70].flatMap((pct, i) => ticks(3, soc(pct), T0 + i * 3 * TICK));
+    const charge = play(batteryCharge, { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 3, quietMinutes: 5 }, drain);
+    expect(charge.transitions.map((t) => t.kind)).toEqual(["opened", "escalated", "escalated", "escalated", "resolved"]);
+    for (const t of charge.transitions) {
+      const facts = { ...t.facts, microgridId: MG, incidentId: INCIDENT, detector: "battery-charge", subject: "site", startedAt: T0, at: t.at };
+      expect(IncidentNoticeFacts.safeParse(facts).success, `battery-charge ${t.kind}`).toBe(true);
+    }
     const played = [
       { detector: "grid-outage" as const, ...play(gridOutage, gridOutage.defaults!, [...ticks(3, grid(0)), ...ticks(3, grid(230), T0 + 3 * TICK)]) },
       { detector: "gateway-offline" as const, ...play(gatewayOffline, gatewayOffline.defaults!, [...ticks(3, unreadable), ...ticks(3, (at) => answered(at), T0 + 3 * TICK)]) },
@@ -121,6 +133,25 @@ describe("monitoring.incident", () => {
       expect(notice.body).not.toMatch(/https?:\/\//);
       expect(notice.linkPath).toBe(`/microgrids/${MG}/incidents/${INCIDENT}`);
     }
+  });
+
+  it("says a low battery charge, its reserve and its recovery in its own words, with the levels and the charge read", () => {
+    const charge: Facts = { microgridId: MG, incidentId: INCIDENT, detector: "battery-charge", subject: "site", startedAt: base.startedAt, at: base.at, readings: 3 };
+    const opened = renderIncidentNotice({ event: "opened", severity: "warn", facts: { ...charge, socPct: 58.6, levelPct: 60 }, labels: LABELS });
+    expect(opened.subject).toBe("Warning: Kasana East: the battery charge is low");
+    expect(opened.body).toContain("at or under 60% charge on 3 readings in a row, since 9 Dec 2026, 14:00 (Africa/Kampala). The last charge read was 59%.");
+    // The one escalation handed over is the one to the reserve (critical).
+    const reserve = renderIncidentNotice({ event: "escalated", severity: "critical", facts: { ...charge, socPct: 19, levelPct: 20 }, labels: LABELS });
+    expect(reserve.subject).toBe("Critical: Kasana East: the battery is at its reserve");
+    expect(reserve.body).toContain("at or under its reserve of 20% on 3 readings in a row. The last charge read was 19%.");
+    const resolved = renderIncidentNotice({
+      event: "resolved",
+      severity: "critical",
+      facts: { ...charge, socPct: 70, restorePct: 65, durationMs: 4 * 3_600_000 },
+      labels: LABELS,
+    });
+    expect(resolved.subject).toBe("Resolved: Kasana East: the battery has charged again");
+    expect(resolved.body).toContain("back above 65%, at 70%, on 3 readings in a row. It lasted about 4 hours");
   });
 
   it("formats times in the zone given, UTC for an unknown one, and durations in words", () => {

@@ -4,13 +4,22 @@
  * § 7.1).
  *
  * Pure: no server-only import, no clock, no I/O. A section per detector a
- * rule may be set for (SET_RULE_DETECTORS in ../schemas.ts, the two whose
- * rules suit any site; the battery and meter detectors are MON 7's): whether
- * it is checked, its settings and when they were last changed, from its
- * stored rule or, where none is stored, its defaults, which the scheduled
- * check uses for a microgrid with no rule (20261209110000 header item 7).
- * The view offers `monitoring.set-rule` once per detector, its form
- * starting at what that section shows.
+ * rule may be set for (SET_RULE_DETECTORS in ../schemas.ts): whether it is
+ * checked, its settings and when they were last changed, from its stored
+ * rule or, where none is stored, its defaults, which the scheduled check
+ * uses for a microgrid with no rule (20261209110000 header item 7). A
+ * detector with no defaults (the battery detectors) and no rule is shown
+ * off, "no levels entered" (RFC § 4.4: nothing runs until someone saves),
+ * and its form starts with no levels, never suggested ones. The view offers
+ * `monitoring.set-rule` once per detector, its form starting at what that
+ * section shows.
+ *
+ * While the battery charge rule is on with its reserve less than
+ * RESERVE_CUTOFF_CAUTION_PCT points above the inverter's cut-off, the
+ * warning notice says the site may shut down before the critical incident
+ * is confirmed, which takes the rule's confirmations of checks; a warning,
+ * never a refusal (checkParams refuses only a reserve at or under the
+ * cut-off).
  *
  * While the grid outage rule is on (as the page shows it: stored on, or on
  * its defaults) and its restore level is above RESTORE_V_WARN_ABOVE, the
@@ -68,6 +77,20 @@ export const RULES_KEYS = [
 export const restoreVWarning = (restoreV: number) =>
   `The grid outage rule counts the grid as back only at ${restoreV} V or above. If the site's supply never reaches that, an outage won't end on its own.`;
 
+/**
+ * A battery charge reserve fewer points than this above the cut-off gets a
+ * caution: the critical incident is confirmed only after the rule's
+ * confirmations of checks (two minutes apart), and the gateway goes silent
+ * when the inverter cuts the site off, so a reserve close to the cut-off
+ * may never be confirmed. Ten points is a round margin chosen for MON 7
+ * (#474), not a measured drain; if a site's charge falls faster, raise it.
+ */
+export const RESERVE_CUTOFF_CAUTION_PCT = 10;
+
+/** The notice for a battery charge rule that is on with its reserve close to the cut-off. */
+export const reserveCloseWarning = (reservePct: number, cutoffPct: number) =>
+  `The battery charge rule's reserve (${reservePct}%) is less than ${RESERVE_CUTOFF_CAUTION_PCT} points above the inverter's cut-off (${cutoffPct}%). The critical incident is confirmed only after several checks in a row, so the site may shut down before it is.`;
+
 export const RULES_TITLE = "Monitoring rules";
 
 export const NOTIFYING_OFF_TEXT = "Notifying is off for this organization, so incidents show only in MGM and nobody is told by email.";
@@ -79,6 +102,9 @@ export const ALL_RULES_OFF_NOTICE =
 
 type Field = LoadedModel<"record">["body"]["sections"][number]["fields"][number];
 
+/** What a detector with no defaults and no rule shows as its settings. */
+export const UNSET_SETTINGS_TEXT = "No levels entered: not checked until this site's levels are saved";
+
 /** A rule's settings in a sentence: its levels, how many checks confirm a change, and the quiet period. */
 export function settingsText(detector: string, params: Readonly<Record<string, unknown>>): string {
   const f = bodyFieldsOf(params);
@@ -86,9 +112,23 @@ export function settingsText(detector: string, params: Readonly<Record<string, u
   if (detector === "grid-outage" && f.floor_v !== undefined && f.restore_v !== undefined) {
     parts.push(`Outage below ${f.floor_v} V, back at ${f.restore_v} V`);
   }
+  if (detector === "battery-charge" && f.reserve_pct !== undefined && f.cutoff_pct !== undefined && f.margin_pct !== undefined) {
+    const levels = (f.warn_levels ?? []).map((row) => row.level_pct);
+    if (levels.length) parts.push(`Warn at ${levels.map((level) => `${level}%`).join(", ")}`);
+    parts.push(`${levels.length ? "critical" : "Critical"} at the ${f.reserve_pct}% reserve`);
+    parts.push(`inverter cut-off ${f.cutoff_pct}%`);
+    parts.push(`ends above ${(levels[0] ?? f.reserve_pct) + f.margin_pct}%`);
+  }
   if (f.confirmations !== undefined) parts.push(`${f.confirmations} checks in a row`);
   if (f.quiet_minutes !== undefined) parts.push(`${f.quiet_minutes} min quiet after an incident`);
   return parts.join("; ");
+}
+
+/** A battery charge rule's reserve and cut-off when they are fewer than RESERVE_CUTOFF_CAUTION_PCT points apart, else null. */
+export function reserveTooClose(detector: string, params: Readonly<Record<string, unknown>>): { reservePct: number; cutoffPct: number } | null {
+  const f = bodyFieldsOf(params);
+  if (detector !== "battery-charge" || f.reserve_pct === undefined || f.cutoff_pct === undefined) return null;
+  return f.reserve_pct - f.cutoff_pct < RESERVE_CUTOFF_CAUTION_PCT ? { reservePct: f.reserve_pct, cutoffPct: f.cutoff_pct } : null;
 }
 
 /** A grid outage rule's restore level when it is above RESTORE_V_WARN_ABOVE, else null. */
@@ -130,20 +170,37 @@ export function buildRulesModel({
 
   const perDetector = SET_RULE_DETECTORS.map((detector) => {
     const rule = stored.get(detector);
-    const values = (rule?.params as Record<string, unknown> | undefined) ?? defaultsOf(detector) ?? {};
-    const enabled = rule ? rule.enabled : true;
-    const prefill: Partial<SetRuleInput> = { detector, enabled, ...bodyFieldsOf(values) };
+    const defaults = defaultsOf(detector);
+    const values = (rule?.params as Record<string, unknown> | undefined) ?? defaults ?? {};
+    // A detector with no rule runs on its defaults, and one with none stays
+    // off (20261209110000 header item 7); its form then starts on, with no
+    // levels, so saving it is what turns it on.
+    const enabled = rule ? rule.enabled : defaults !== null;
+    const prefill: Partial<SetRuleInput> = { detector, enabled: rule ? rule.enabled : true, ...bodyFieldsOf(values) };
     const title = detectorTitle(detector);
     const tooHigh = enabled ? restoreTooHigh(detector, values) : null;
+    const tooClose = enabled ? reserveTooClose(detector, values) : null;
+    const status = rule ? (rule.enabled ? "on" : "off") : defaults !== null ? "default" : "unset";
     const fields: Field[] = [
-      { key: keyOf(detector, "checked"), label: "Checked", value: fmt.status("monitoringRule", rule ? (rule.enabled ? "on" : "off") : "default") },
-      { key: keyOf(detector, "settings"), label: "Settings", value: fmt.text(settingsText(detector, values)) },
-      { key: keyOf(detector, "changed"), label: "Last changed", value: rule ? fmt.datetime(rule.updated_at, zone) : fmt.text("Never: the defaults") },
+      { key: keyOf(detector, "checked"), label: "Checked", value: fmt.status("monitoringRule", status) },
+      {
+        key: keyOf(detector, "settings"),
+        label: "Settings",
+        value: fmt.text(status === "unset" ? UNSET_SETTINGS_TEXT : settingsText(detector, values)),
+      },
+      {
+        key: keyOf(detector, "changed"),
+        label: "Last changed",
+        value: rule ? fmt.datetime(rule.updated_at, zone) : fmt.text(status === "unset" ? "Never" : "Never: the defaults"),
+      },
     ];
     return {
       section: { title, fields },
       action: { action: SET_RULE_ACTION.id, params, prefill, label: `Change: ${title}` },
-      warning: tooHigh === null ? null : restoreVWarning(tooHigh),
+      warnings: [
+        ...(tooHigh === null ? [] : [restoreVWarning(tooHigh)]),
+        ...(tooClose === null ? [] : [reserveCloseWarning(tooClose.reservePct, tooClose.cutoffPct)]),
+      ],
     };
   });
 
@@ -170,14 +227,14 @@ export function buildRulesModel({
 
   const notices = [
     ...(anyDetectorRuns(rules, detectors) ? [] : [ALL_RULES_OFF_NOTICE]),
-    ...perDetector.flatMap((d) => (d.warning ? [d.warning] : [])),
+    ...perDetector.flatMap((d) => d.warnings),
     ...(hasGateway ? [] : [NO_GATEWAY_NOTICE]),
     ...(notifyingOn ? [] : [NOTIFYING_OFF_NOTICE]),
   ];
   return {
     title: RULES_TITLE,
     subtitle:
-      "What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site.",
+      "What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site. The battery rules have no defaults: they stay off until this site's levels are entered.",
     actions: perDetector.map((d) => d.action),
     links: monitoringLinks({ microgridId, incidents: true, rules: false }),
     ...(notices.length ? { notice: { tone: "warning" as const, text: notices.join("\n") } } : {}),

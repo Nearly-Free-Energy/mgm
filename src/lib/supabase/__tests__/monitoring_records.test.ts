@@ -1,5 +1,5 @@
 /**
- * monitoring_records.test.ts (migrations 20261209110000 and 20261212180000)
+ * monitoring_records.test.ts (migrations 20261209110000, 20261212180000 and 20261213100000)
  *
  * Monitoring's records (#471, MON 4; RFC #454 § 4.3, § 4.4, § 4.9, § 8),
  * against a live local Supabase:
@@ -36,6 +36,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@supabase/supabase-js";
 import { composeMonitoring, composeMonitoringReader } from "@/lib/monitoring/compose";
+import { batteryCharge } from "@/lib/monitoring/detectors/battery-charge";
 import { gatewayOffline } from "@/lib/monitoring/detectors/gateway-offline";
 import { gridOutage } from "@/lib/monitoring/detectors/grid-outage";
 import { BUNDLED_DETECTORS } from "@/lib/monitoring/registry";
@@ -88,6 +89,7 @@ const EMAIL = {
 
 const GRID = { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 };
 const GATEWAY = { confirmations: 3, quietMinutes: 30 };
+const CHARGE = { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 2, quietMinutes: 30 };
 
 let managerA: TestUser;
 let managerB: TestUser;
@@ -205,6 +207,7 @@ function quietReturn(confirmations: number) {
     ...Array.from({ length: quietReadings }, (_, i) => down(at(2 * confirmations + i))),
   ];
   const grid = (volts: number) => (t: number) => answered(t, { grid: { l1: { value: volts, at: t } } });
+  const soc = (pct: number) => (t: number) => answered(t, { battery: { socPct: { value: pct, at: t } } });
   return [
     {
       detector: "gateway-offline",
@@ -213,6 +216,10 @@ function quietReturn(confirmations: number) {
     {
       detector: "grid-outage",
       ...playEach(gridOutage, { floorV: 50, restoreV: 100, confirmations, quietMinutes: 30 }, sequence(grid(0), grid(230))),
+    },
+    {
+      detector: "battery-charge",
+      ...playEach(batteryCharge, { levelsPct: [40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations, quietMinutes: 30 }, sequence(soc(15), soc(80))),
     },
   ];
 }
@@ -637,12 +644,15 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     // Staff of B, where Monitoring is off, whatever the detector or params.
     expect((await detail(setRule(managerB.client, F.mgB, "battery-charge", { x: 1 })))?.details).toBe("monitoring_disabled");
     expect((await detail(setRule(superAdmin.client, F.mgB, "grid-outage", GRID)))?.details).toBe("monitoring_disabled");
-    // Staff of A: the battery detectors are not accepted yet, and a detector no registry holds is not either.
-    for (const detector of ["battery-charge", "battery-voltage", "meter-voltage"]) {
+    // Staff of A: battery-voltage is not accepted yet (MON 7 #474), and a detector no registry holds is not either.
+    for (const detector of ["battery-voltage", "no-such-detector"]) {
       expect((await detail(setRule(managerA.client, F.mgA, detector, GRID)))?.details, detector).toBe("monitoring_detector_unknown");
     }
     const params = await detail(setRule(managerA.client, F.mgA, "grid-outage", { ...GRID, restoreV: 50 }));
     expect(params).toMatchObject({ details: "monitoring_params_invalid", hint: "restoreV:order" });
+    // battery-charge is accepted (20261213100000), its levels judged in its own words.
+    const levels = await detail(setRule(managerA.client, F.mgA, "battery-charge", { ...CHARGE, levelsPct: [30, 40] }));
+    expect(levels).toMatchObject({ details: "monitoring_params_invalid", hint: "levelsPct:order" });
     expect(ownerRows(`SELECT 1 FROM public.monitoring_rules WHERE microgrid_id IN ('${F.mgA}', '${F.mgB}')`)).toEqual([]);
   });
 
@@ -656,11 +666,14 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     expect(again.data.updated_at >= first.data.updated_at).toBe(true);
     expect(again.data.created_at).toBe(first.data.created_at);
     expect((await setRule(managerA.client, F.mgA, "gateway-offline", GATEWAY)).error).toBeNull();
+    const charge = await setRule(managerA.client, F.mgA, "battery-charge", CHARGE);
+    expect(charge.error).toBeNull();
+    expect(charge.data).toMatchObject({ detector: "battery-charge", enabled: true, params: CHARGE });
 
     const read = async (client: SupabaseClient) =>
       (await client.from("monitoring_rules").select("detector").eq("microgrid_id", F.mgA).order("detector")).data?.map((r) => r.detector);
-    expect(await read(managerA.client)).toEqual(["gateway-offline", "grid-outage"]);
-    expect(await read(superAdmin.client)).toEqual(["gateway-offline", "grid-outage"]);
+    expect(await read(managerA.client)).toEqual(["battery-charge", "gateway-offline", "grid-outage"]);
+    expect(await read(superAdmin.client)).toEqual(["battery-charge", "gateway-offline", "grid-outage"]);
     for (const user of [managerB, tenantUser, noRole]) expect(await read(user.client), user.userId).toEqual([]);
     const agent = await clientAs(await mintAgentJwt(managerA.userId)).from("monitoring_rules").select("id");
     expectApiRoleRefused(agent.error, "agent reads monitoring_rules");
@@ -798,7 +811,7 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
         code: "monitoring_scope_mismatch",
       });
       const rules = await composed.data.monitoring.listRules(F.mgA);
-      expect(rules.ok && rules.data.map((r) => r.detector)).toEqual(["gateway-offline", "grid-outage"]);
+      expect(rules.ok && rules.data.map((r) => r.detector)).toEqual(["battery-charge", "gateway-offline", "grid-outage"]);
       const health = await composed.data.monitoring.health();
       expect(health).toMatchObject({ ok: true, data: [{ microgrid_id: F.mgA }] });
     } finally {
@@ -841,6 +854,49 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["grid-outage", '{"floorV": 50, "restoreV": 100, "confirmations": 3, "quietMinutes": 30, "levelsPct": [40]}'],
       ["grid-outage", '{"confirmations": 3, "quietMinutes": 30}'],
       ["grid-outage", '{"floorV": 50, "restoreV": 100, "confirmations": 0, "quietMinutes": 30}'],
+      // battery-charge (20261213100000): each number at its edges and one past them.
+      ["battery-charge", '{"levelsPct": [60, 40, 30], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 2, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [99, 98, 97, 96, 2], "reservePct": 1, "cutoffPct": 0, "marginPct": 1, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [79], "reservePct": 78, "cutoffPct": 77, "marginPct": 20, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40.0], "reservePct": 2e1, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 0, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 100, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 20.5, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": -1, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 99, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 0, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 21, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": "20", "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      // Its list: empty (the reserve alone), its length, its items' type and range.
+      ["battery-charge", '{"levelsPct": [], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [], "reservePct": 94, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [], "reservePct": 95, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [90, 80, 70, 60, 50, 40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": 40, "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": {"0": 40}, "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": null, "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40.5], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": ["40"], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [null], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [[40]], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [0], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [100], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40, 100], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      // Every ordering problem, alone and together.
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 10, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 5, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [30, 40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40, 40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [60, 40, 50], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40, 20], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40, 15], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [95], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [94], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [95, 96], "reservePct": 97, "cutoffPct": 98, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30, "floorV": 50}'],
+      ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 1, "quietMinutes": 30}'],
     ];
     const sql = ownerRows<{ i: number; problem: string | null }>(
       `SELECT i, public.fn_monitoring_rule_params_error(d, p) AS problem
@@ -864,18 +920,19 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     }
   });
 
-  it("fn_monitoring_rule_params_error refuses the battery detectors as unknown, and params over 1 KiB, which checkParams does not judge", () => {
+  it("fn_monitoring_rule_params_error accepts battery-charge (20261213100000), refuses battery-voltage and a detector no registry holds as unknown, and params over 1 KiB, which checkParams does not judge", () => {
     const battery = '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}';
     expect(BUNDLED_DETECTORS["battery-charge"].checkParams(JSON.parse(battery)).ok).toBe(true);
     const long = `{"floorV": 50.${"0".repeat(1100)}1, "restoreV": 100, "confirmations": 3, "quietMinutes": 30}`;
     expect(gridOutage.checkParams(JSON.parse(long)).ok).toBe(true);
     expect(
-      ownerRows<{ battery: string; voltage: string; long: string }>(
+      ownerRows<{ battery: string | null; voltage: string; unknown: string; long: string }>(
         `SELECT public.fn_monitoring_rule_params_error('battery-charge', ${jsonb(battery)}) AS battery,
                 public.fn_monitoring_rule_params_error('battery-voltage', ${jsonb("{}")}) AS voltage,
+                public.fn_monitoring_rule_params_error('no-such-detector', ${jsonb("{}")}) AS unknown,
                 public.fn_monitoring_rule_params_error('grid-outage', ${jsonb(long)}) AS long`,
       ),
-    ).toEqual([{ battery: "detector:unknown", voltage: "detector:unknown", long: "params:too_large" }]);
+    ).toEqual([{ battery: null, voltage: "detector:unknown", unknown: "detector:unknown", long: "params:too_large" }]);
   });
 
   it("fn_monitoring_incident_facts_error accepts the facts every transition of each detector produces, and nothing else", () => {
@@ -907,6 +964,16 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
         ...Array.from({ length: confirmations }, (_, i) => phases(231.0000000001 + i)(at(confirmations + i))),
       ];
       record("grid-outage", play(gridOutage, grid, outage));
+      // The charge falling through every level to the reserve, then back, with fractions read.
+      const charge = { levelsPct: [98, 60, 40, 30, 21], reservePct: 20, cutoffPct: 0, marginPct: 1, confirmations, quietMinutes: 5 };
+      const soc = (pct: number) => (t: number) => answered(t, { battery: { socPct: { value: pct, at: t } } });
+      const drain = [55.5, 35.25, 25, 20.999, 0, 100].flatMap((pct, step) =>
+        Array.from({ length: confirmations }, (_, i) => soc(pct)(at(step * confirmations + i))),
+      );
+      record("battery-charge", play(batteryCharge, charge, drain));
+      // Reserve alone, no warn levels.
+      const reserveOnly = { levelsPct: [], reservePct: 30, cutoffPct: 5, marginPct: 20, confirmations, quietMinutes: 5 };
+      record("battery-charge", play(batteryCharge, reserveOnly, [30, 51].flatMap((pct, step) => Array.from({ length: confirmations }, (_, i) => soc(pct)(at(step * confirmations + i))))));
     }
     // A condition back inside the quiet period: it reopens once the quiet
     // period ends, reporting no more readings than its confirmations.
@@ -932,7 +999,15 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     record("grid-outage", play(gridOutage, gridOutage.defaults!, long));
 
     const kinds = new Set(transitions.map(([d, k]) => `${d}:${k}`));
-    expect([...kinds].sort()).toEqual(["gateway-offline:opened", "gateway-offline:resolved", "grid-outage:opened", "grid-outage:resolved"]);
+    expect([...kinds].sort()).toEqual([
+      "battery-charge:escalated",
+      "battery-charge:opened",
+      "battery-charge:resolved",
+      "gateway-offline:opened",
+      "gateway-offline:resolved",
+      "grid-outage:opened",
+      "grid-outage:resolved",
+    ]);
     expect(Math.max(...transitions.map(([, , f]) => f.durationMs ?? 0))).toBeGreaterThan(days * 24 * 3_600_000 - 3_600_000);
 
     const sql = ownerRows<{ i: number; problem: string | null }>(
@@ -942,7 +1017,7 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     const refused = sql.filter((r) => r.problem !== null).map((r) => `${transitions[r.i][0]} ${JSON.stringify(transitions[r.i][2])}: ${r.problem}`);
     expect(refused).toEqual([]);
 
-    const wrong: [string, string, string][] = [
+    const wrong: [string, string, string | null][] = [
       ["gateway-offline", '{"readings": 3, "note": "down"}', "facts:shape"],
       ["gateway-offline", '{"readings": "3"}', "readings:not_a_number"],
       ["gateway-offline", '{"readings": 0}', "readings:out_of_range"],
@@ -956,7 +1031,22 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["grid-outage", '{"voltageV": 0, "floorV": 0, "readings": 3}', "floorV:out_of_range"],
       ["grid-outage", '{"voltageV": 0, "restoreV": 100, "readings": 3}', "facts:shape"],
       ["grid-outage", `{"voltageV": 0.${"1".repeat(600)}, "floorV": 50, "readings": 3}`, "facts:too_large"],
-      ["battery-charge", '{"socPct": 30, "levelPct": 40, "readings": 3}', "detector:unknown"],
+      ["battery-charge", '{"socPct": 30, "levelPct": 40}', "facts:shape"],
+      ["battery-charge", '{"socPct": 30, "levelPct": 40, "readings": 3, "restorePct": 45}', "facts:shape"],
+      ["battery-charge", '{"socPct": 30, "restorePct": 45, "readings": 3}', "facts:shape"],
+      ["battery-charge", '{"voltageV": 0, "floorV": 50, "readings": 3}', "facts:shape"],
+      ["battery-charge", '{"socPct": 101, "levelPct": 40, "readings": 3}', "socPct:out_of_range"],
+      ["battery-charge", '{"socPct": -0.5, "levelPct": 40, "readings": 3}', "socPct:out_of_range"],
+      ["battery-charge", '{"socPct": "30", "levelPct": 40, "readings": 3}', "socPct:not_a_number"],
+      ["battery-charge", '{"socPct": 30, "levelPct": 40.5, "readings": 3}', "levelPct:not_a_number"],
+      ["battery-charge", '{"socPct": 30, "levelPct": 0, "readings": 3}', "levelPct:out_of_range"],
+      ["battery-charge", '{"socPct": 30, "levelPct": 100, "readings": 3}', "levelPct:out_of_range"],
+      ["battery-charge", '{"socPct": 30, "restorePct": 1, "readings": 3, "durationMs": 0}', "restorePct:out_of_range"],
+      ["battery-charge", '{"socPct": 30, "restorePct": 100, "readings": 3, "durationMs": 0}', "restorePct:out_of_range"],
+      ["battery-charge", '{"socPct": 0, "levelPct": 1, "readings": 1}', null],
+      ["battery-charge", '{"socPct": 100, "restorePct": 99, "readings": 10, "durationMs": 0}', null],
+      ["battery-voltage", '{"voltageV": 48, "levelV": 46, "readings": 3}', "detector:unknown"],
+      ["no-such-detector", '{"readings": 3}', "detector:unknown"],
     ];
     const answers = ownerRows<{ i: number; problem: string | null }>(
       `SELECT i, public.fn_monitoring_incident_facts_error(d, f) AS problem
@@ -985,7 +1075,7 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
         step("org_mismatch", incident({ id: I(10), org: F.orgB })),
         step("bad_facts", incident({ id: I(11), mg: F.mgB, org: F.orgB, facts: '{"voltageV": 0, "floorV": 50, "readings": 3, "text": "x"}' })),
         step("info_severity", incident({ id: I(12), mg: F.mgB, org: F.orgB, severity: "info" })),
-        step("unknown_detector", incident({ id: I(13), mg: F.mgB, org: F.orgB, detector: "battery-charge" })),
+        step("unknown_detector", incident({ id: I(13), mg: F.mgB, org: F.orgB, detector: "no-such-detector" })),
         step("opened_before_started", `INSERT INTO public.monitoring_incidents (${INCIDENT_COLUMNS}) VALUES ('${I(14)}', '${F.orgB}', '${F.mgB}', 'grid-outage', NULL, NULL, 'warn', now(), now() - interval '1 minute', '{"voltageV": 0, "floorV": 50, "readings": 3}')`),
       ].join("\n"),
     );
@@ -1084,7 +1174,7 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
         step("edge_again", stateRow({ id: S(4), edge: F.edgeA })),
         step("edge_elsewhere", stateRow({ id: S(5), edge: F.edgeB })),
         step("both_subjects", stateRow({ id: S(6), edge: F.edgeA, device: F.deviceA })),
-        step("unknown_detector", stateRow({ id: S(7), detector: "battery-voltage" })),
+        step("unknown_detector", stateRow({ id: S(7), detector: "no-such-detector" })),
         step("evaluate", upd("last_evaluated_at = now() + interval '1 minute', last_attempt_at = now() + interval '1 minute', open_depth = 1, open_severity = 'critical', open_opened_at = now(), open_since = now() - interval '4 minutes', run_toward = 'resolve', run_count = 1, run_depth = 0, run_since = now(), last_reading_at = now(), last_usable_at = now(), resolved_at = NULL")),
         step("evaluated_back", upd("last_evaluated_at = now()")),
         step("attempt_back", upd("last_attempt_at = now()")),
@@ -1134,7 +1224,7 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
         step("time_back", upd("updated_at = created_at - interval '1 second'")),
         step("change", upd(`enabled = false, params = '{"confirmations": 5, "quietMinutes": 60}', updated_at = now(), updated_by = '${managerA.userId}'`)),
         step("bad_params", upd(`params = '{"confirmations": 1, "quietMinutes": 60}'`)),
-        step("unknown_detector", `INSERT INTO public.monitoring_rules (microgrid_id, detector, enabled, params) VALUES ('${F.mgB}', 'battery-charge', true, '{}')`),
+        step("unknown_detector", `INSERT INTO public.monitoring_rules (microgrid_id, detector, enabled, params) VALUES ('${F.mgB}', 'no-such-detector', true, '{}')`),
         step("second_rule", `INSERT INTO public.monitoring_rules (microgrid_id, detector, enabled, params) VALUES ('${F.mgB}', 'gateway-offline', true, '{"confirmations": 3, "quietMinutes": 30}')`),
         `  DELETE FROM auth.users WHERE id = '${managerA.userId}';`,
         val("after_delete", `SELECT jsonb_build_object('updated_by', updated_by, 'enabled', enabled) FROM public.monitoring_rules WHERE id = '${R}'`),
