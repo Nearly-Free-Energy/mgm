@@ -31,7 +31,7 @@ const rule: MonitoringRule = {
   updated_by: "user-1",
 };
 
-const COVERAGE = { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T10:40:00Z", last_usable_at: null as unknown as string };
+const COVERAGE = { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T10:40:00Z", last_usable_at: null };
 
 const incident = (over: Partial<MonitoringIncident> = {}): MonitoringIncident => ({
   id: INCIDENT,

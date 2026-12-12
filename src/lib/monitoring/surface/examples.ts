@@ -333,7 +333,7 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     batterySource: true,
     coverage: [
       { detector: "battery-charge", subjects: 1, usable: 1, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: "2026-12-09T11:58:00Z" },
-      { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: null as unknown as string },
+      { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: null },
     ],
     fmt,
   }),
