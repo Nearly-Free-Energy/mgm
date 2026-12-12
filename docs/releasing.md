@@ -486,7 +486,7 @@ for a day, for inspection.
 - The CLI pins some of its dependencies to exact versions that have security
   advisories against them. `overrides` in that `package.json` moves each one
   to a patched release in the same major version, keyed by major
-  (`"tar@7": "7.5.23"`) so it never crosses one. After a CLI upgrade, run
+  (`"tar@7": "7.5.24"`) so it never crosses one. After a CLI upgrade, run
   `npm audit` in that directory: drop an override the new CLI already
   satisfies, and add one only where the patched release keeps the major
   version. A fix that needs a new major version waits for the CLI to adopt
