@@ -16,10 +16,14 @@
  * fn_notifying_source_counts with the person's own client, which asks no
  * plugin. The caller disposes the composition in `finally`.
  *
- * Notifying's capability loads only into an organization's request
- * (requireOrganizationAudience); it does not opt in to any worker scope
- * here. NTF 2 (#469) opts it in, by name, to the notifying-deliver job's
- * worker scope only (RFC § 5.2), and Monitoring's job never gets it (§ 5.1).
+ * Notifying's plugin loads into an organization's request
+ * (requireOrganizationAudience) and, by name, into a worker scope of the
+ * notifying-deliver job (NTF 2, #469; RFC § 5.2) and no other job's, so
+ * Monitoring's job never gets it (§ 5.1). In that worker scope it provides
+ * only `notifyingDelivery` (./delivery.ts), the job's claim and settle bound
+ * to the scope's organization and the leased run, and not `notifying` or
+ * `notifyingScope`, which rest on a person (userId, roles) a worker scope
+ * does not carry.
  */
 import "server-only";
 
@@ -29,6 +33,7 @@ import { NOTIFYING_PLUGIN_NAME, NOTIFYING_PLUGIN_VERSION } from "@/lib/plugins/b
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
 import { requireOrganizationAudience } from "@/lib/runtime/services";
+import { NOTIFYING_DELIVER_JOB } from "@/lib/runtime/worker-jobs";
 import {
   NotifyingCapability,
   type NotifyingCapabilityContract,
@@ -41,6 +46,7 @@ import {
   type NotifyingFailure,
   type NotifyingResult,
 } from "./errors";
+import { NotifyingDelivery, type NotifyingDeliveryRepository } from "./delivery";
 import { createSupabaseNotifyingRepository } from "./infrastructure/supabase-repository";
 import type { NotifyingRepository, NotifyingScope } from "./repository";
 import "./scope";
@@ -64,22 +70,48 @@ export type NotifyingReaderComposition = {
   dispose(): Promise<void>;
 };
 
-export type NotifyingPluginConfig = {
-  repository: NotifyingRepository;
-};
+/**
+ * An organization's request takes the person-facing repository; a worker
+ * scope of the notifying-deliver job takes the job's delivery repository,
+ * on the route's service client.
+ */
+export type NotifyingPluginConfig =
+  | { repository: NotifyingRepository }
+  | { deliveryRepository: NotifyingDeliveryRepository };
 
 /**
  * The Notifying capability plugin. Loaded into a request scope; unloads (and
  * deactivates the capability) when the request's `mgmRequest` goes away. It
  * trusts `organizationId` and `roles` as organization access its composer
- * authorized, so it refuses any other audience first.
+ * authorized, so it refuses any other audience first, except a worker scope
+ * of the notifying-deliver job, which it opts in to by name.
  */
 export const NotifyingPlugin = {
   name: NOTIFYING_PLUGIN_NAME,
   inject: ["mgmRequest"],
   apply(ctx: Context, config: NotifyingPluginConfig) {
     const request = ctx.mgmRequest;
-    requireOrganizationAudience(request, "Notifying");
+    requireOrganizationAudience(request, "Notifying", { workerJobs: [NOTIFYING_DELIVER_JOB] });
+    if (request.audience === "worker") {
+      // requireOrganizationAudience let a worker through for this job only.
+      if (!request.worker || !("deliveryRepository" in config)) {
+        throw new Error("Notifying needs its delivery repository and a leased run in a worker's request");
+      }
+      let deliveryActive = true;
+      ctx.provide(
+        "notifyingDelivery",
+        new NotifyingDelivery(
+          config.deliveryRepository,
+          { organizationId: request.organizationId, worker: request.worker },
+          () => deliveryActive
+        )
+      );
+      ctx.effect(() => () => {
+        deliveryActive = false;
+      });
+      return;
+    }
+    if (!("repository" in config)) throw new Error("Notifying needs its repository in an organization's request");
     if (!request.userId) throw new Error("Notifying requires an authenticated user");
     const scope: NotifyingScope = {
       organizationId: request.organizationId,

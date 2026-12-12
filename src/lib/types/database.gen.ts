@@ -1189,6 +1189,30 @@ export type Database = {
           },
         ]
       }
+      monitoring_microgrid_attempts: {
+        Row: {
+          last_attempt_at: string
+          microgrid_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          last_attempt_at: string
+          microgrid_id: string
+        }
+        Update: {
+          last_attempt_at?: string
+          microgrid_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "monitoring_microgrid_attempts_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: true
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       monitoring_rules: {
         Row: {
           created_at: string
@@ -2851,6 +2875,40 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_monitoring_apply: {
+        Args: {
+          _evaluations: Json
+          _labels: Json
+          _microgrid: string
+          _run: string
+          _turned_on_at: string
+          _worker: string
+        }
+        Returns: {
+          disposition: string
+          escalated: number
+          notices: number
+          opened: number
+          resolved: number
+          unchecked: number
+        }[]
+      }
+      fn_monitoring_due: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          microgrid_id: string
+          microgrid_name: string
+          org_id: string
+          rules: Json
+          states: Json
+          timezone: string
+          turned_on_at: string
+        }[]
+      }
+      fn_monitoring_evaluate_tick: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       fn_monitoring_health: {
         Args: { _org_id: string }
         Returns: {
@@ -2863,6 +2921,10 @@ export type Database = {
         Args: { _detector: string; _facts: Json }
         Returns: string
       }
+      fn_monitoring_mark_attempt: {
+        Args: { _microgrid: string; _run: string; _worker: string }
+        Returns: number
+      }
       fn_monitoring_number_problem: {
         Args: {
           _field: string
@@ -2872,6 +2934,13 @@ export type Database = {
           _object: Json
         }
         Returns: string
+      }
+      fn_monitoring_retain: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          deleted: number
+          oldest_eligible_seconds: number
+        }[]
       }
       fn_monitoring_rule_params_error: {
         Args: { _detector: string; _params: Json }
@@ -2905,9 +2974,57 @@ export type Database = {
         Args: { _device: string; _edge: string; _microgrid: string }
         Returns: boolean
       }
+      fn_monitoring_turned_on_at: { Args: { _org_id: string }; Returns: string }
       fn_next_invoice_number: {
         Args: { p_community_id: string; p_year: number }
         Returns: number
+      }
+      fn_notifying_claim: {
+        Args: { _limit: number; _org: string; _run: string; _worker: string }
+        Returns: {
+          address: string
+          attempt_count: number
+          channel: string
+          delivery_id: string
+          disposition: string
+          error_code: string
+          event: string
+          facts: Json
+          labels: Json
+          notice_created_at: string
+          notice_id: string
+          organization_name: string
+          severity: string
+          source_id: string
+          topic: string
+        }[]
+      }
+      fn_notifying_deliver_post: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_notifying_delivery_claimable: {
+        Args: {
+          _d: Omit<
+            Database["public"]["Tables"]["notifying_deliveries"]["Row"],
+            Database["public"]["Tables"]["notifying_deliveries"]["ComputedFields"]
+          >
+          _n: Omit<
+            Database["public"]["Tables"]["notifying_notices"]["Row"],
+            Database["public"]["Tables"]["notifying_notices"]["ComputedFields"]
+          >
+        }
+        Returns: boolean
+      }
+      fn_notifying_due: {
+        Args: { _run: string; _worker: string }
+        Returns: {
+          due: number
+          failing: boolean
+          oldest_due_at: string
+          org_id: string
+          overdue: boolean
+        }[]
       }
       fn_notifying_enqueue: {
         Args: {
@@ -2934,9 +3051,24 @@ export type Database = {
           topic: string
         }[]
       }
+      fn_notifying_overdue: { Args: { _due_at: string }; Returns: boolean }
+      fn_notifying_prune: {
+        Args: { _run: string; _worker: string }
+        Returns: Record<string, unknown>
+      }
       fn_notifying_recipient_is_staff: {
         Args: { _org_id: string; _user_id: string }
         Returns: boolean
+      }
+      fn_notifying_settle: {
+        Args: {
+          _delivery: string
+          _error_code?: string
+          _outcome: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
       }
       fn_notifying_source_counts: {
         Args: { _org_id: string; _source_id: string; _topic: string }

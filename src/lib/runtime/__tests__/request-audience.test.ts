@@ -20,6 +20,7 @@ import type { TenantUnit } from "@/lib/tenant-app/types";
 import { getMgmRuntime, resetMgmRuntimeForTests } from "../root";
 import { openOrganizationScope } from "../scope";
 import { requireOrganizationAudience, type MgmRequest } from "../services";
+import { MONITORING_EVALUATE_JOB } from "../worker-jobs";
 
 const ORG = "550e8400-e29b-41d4-a716-44665544000a";
 const UNIT = "550e8400-e29b-41d4-a716-4466554400a1";
@@ -153,6 +154,51 @@ describe("capability plugins in a worker's scope", () => {
       await scope.dispose();
     }
   });
+
+  it("loads Metering and Monitoring into the monitoring-evaluate job's scope, each with its one narrow service and no capability", async () => {
+    const scope = await openOrganizationScope(workerRequest(), {
+      audience: "worker",
+      worker: { ...RUN, job: MONITORING_EVALUATE_JOB },
+    });
+    try {
+      await scope.load(MeteringPlugin, { repository: {} as never, siteReaderMicrogrids: [] });
+      await scope.load(MonitoringPlugin, {
+        detectors: { resolve: () => undefined },
+        worker: { repository: { apply: async () => ({}) as never, markAttempt: async () => 0 }, microgridIds: [] },
+      });
+      expect(scope.ctx.get("meteringSiteReader")).toBeDefined();
+      expect(scope.ctx.get("monitoringWorker")).toBeDefined();
+      // Neither capability: each needs a person (RFC #454 § 5.1).
+      for (const name of ["metering", "meteringScope", "meteringRegistry", "monitoring", "monitoringScope"] as const) {
+        expect(scope.ctx.get(name), name).toBeUndefined();
+      }
+      // A microgrid the run did not take is not read, and not written.
+      await expect(scope.ctx.get("meteringSiteReader")!.readSiteNow("550e8400-e29b-41d4-a716-4466554400c1")).resolves.toEqual({
+        status: "skipped",
+        reason: "not_in_run",
+      });
+      await expect(scope.ctx.get("monitoringWorker")!.markAttempt("550e8400-e29b-41d4-a716-4466554400c1")).rejects.toThrow(
+        "not one this run took"
+      );
+    } finally {
+      await scope.dispose();
+    }
+  });
+
+  it.each(ORGANIZATION_PLUGINS.filter(([name]) => name !== "metering" && name !== "monitoring"))(
+    "refuses %s in the monitoring-evaluate job's scope, Notifying included",
+    async (_name, plugin, config) => {
+      const scope = await openOrganizationScope(workerRequest(), {
+        audience: "worker",
+        worker: { ...RUN, job: MONITORING_EVALUATE_JOB },
+      });
+      try {
+        await expect(scope.load(plugin, config as never)).rejects.toThrow("not one for audience worker (job monitoring-evaluate)");
+      } finally {
+        await scope.dispose();
+      }
+    }
+  );
 
   it("refuses the tenant app too", async () => {
     const scope = await openOrganizationScope(workerRequest(), { audience: "worker", worker: RUN });

@@ -309,6 +309,18 @@ Each operator decides when to deploy which version. On Vercel, in outline:
 Apply any database migrations the release notes list before deploying the
 application, as `docs/operating-model.md` describes.
 
+A release that includes Notifying's delivery job (migration
+`20261209130000`, `notifying-deliver`) needs `MGM_SCHEDULER_SECRET` in the
+application's environment and `mgm_scheduler_secret` and
+`mgm_notifying_deliver_url` in Vault (`docs/setup.md`, "Notifying's delivery
+job"). Between applying the migration and promoting the release, the job's
+requests reach the running release, which has no such route: nothing is
+sent and no run is recorded, and notices wait to be sent after the
+promotion. To stop the job's sending at another time, for example while
+looking into a mail problem, a super admin pauses `notifying-deliver` on the
+**Workers** page for up to 24 hours and resumes it there; the pause ends by
+itself. An organization stops its own sending by turning Notifying off.
+
 A release that includes the assist route (`POST /api/microgrids/[id]/investigations/[operationId]/assist`) needs a function duration limit of 300 seconds,
 the `maxDuration` the route sets. Before deploying, check the limit where the installation runs: on Vercel
 Hobby it is 300 seconds only with Fluid compute turned on for the project, and 60 seconds without it, and a
@@ -320,6 +332,50 @@ limit is lower, lower the route's `maxDuration`, the loop's 120 second limit and
 margin together before releasing (migration `20261130120000`, item 6a), and record the limit you found in the
 release notes. The project's settings are not readable through the Vercel API tools used for status checks
 (2026-12-01), so this is a dashboard check: Settings, Functions.
+
+A release that includes Notifying's delivery job
+(`POST /api/workers/notifying-deliver`) needs a function duration limit of
+at least 90 seconds, the `maxDuration` the route sets. Its run takes no new
+send after its time bound, 45 seconds (`WORKER_JOBS` in
+`src/lib/runtime/worker-jobs.ts`), but a send already in flight finishes
+first, and one notice may try two mail servers of up to 10 seconds each. On
+Vercel Hobby the limit is 60 seconds without Fluid compute, as for the assist
+route above, and a function stopped there can be stopped after a send went
+out and before it was marked sent, so that notice is sent again. Check the
+limit in the dashboard (Settings, Functions) before deploying. If it is
+lower, lower the route's `maxDuration` and the job's time bound together,
+keeping `maxDuration` above the time bound plus 20 seconds and below the
+lease, the time bound plus 60 seconds (`route.test.ts` beside the route pins
+both).
+
+A release that includes Monitoring's scheduled check
+(`POST /api/workers/monitoring-evaluate`, migration `20261209140000`) needs a
+function duration limit of at least 60 seconds, the route's `maxDuration`:
+its run stops taking work after its time bound, 45 seconds (`WORKER_JOBS` in
+`src/lib/runtime/worker-jobs.ts`), and records itself before the limit. If
+the limit where the installation runs is lower, lower the route's
+`maxDuration` and the job's time bound together before releasing; a run
+killed at the limit is not recorded until the next run's lease settles it as
+failed (`lease_expired`), and five of those in a row flag the worker. How long
+a run and pg_cron's call to it take from the hosting region (RFC #454
+decision 3) is measured at the first deployment and recorded in its release
+notes. Before the job's first run, set its Vault entry
+`mgm_monitoring_evaluate_url` and the scheduler's secret, in Vault and as
+`MGM_SCHEDULER_SECRET`, as `docs/setup.md` describes ("Heartbeats for
+Monitoring and Notifying"); until then its cron entry calls nothing.
+
+**Pausing Monitoring's check for a release.** `monitoring-evaluate` is a duty
+(RFC #398 § 4.1): nobody ends it, and a super admin may pause it for at most
+24 hours. Pause it before applying a release's migrations when they change
+Monitoring's or Notifying's tables or functions, or when the release needs a
+cutover (below), so no check writes incidents across the change; resume it
+once the new deployment is promoted. Pause and resume it on the Workers page
+(`/workers`, as a super admin), or from the command line with the
+`org.pause-worker` and `org.resume-worker` actions (`job`
+`monitoring-evaluate`). A pause that is not resumed lapses by itself at its
+end, and its first run after that records the resume. While paused, each
+tick records a skipped run and sends no heartbeat, so an outside check on
+`MGM_MONITORING_HEARTBEAT_URL` alerts if the pause outlasts its window.
 
 Before promoting, check that `MGM_GUI` is unset or names a GUI the release
 includes (`src/gui/meta.ts` lists them). A name the release does not include
@@ -345,7 +401,15 @@ billing, payment links and checkout failed. Keep that gap short:
    SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'mgm-payments-reconcile'), active := false);
    ```
 
+   Pause Notifying's delivery job too, so the old release sends no notice
+   from a database it was not built for: as a super admin, on the
+   **Workers** page, **Pause** `notifying-deliver` for one hour. Its cron
+   entry keeps running, and each run is recorded as skipped, so the page
+   does not report the job as stopped (`docs/setup.md`, "Notifying's
+   delivery job").
+
    From here until step 5, record no payments by hand and start no checkout.
+   Pause Monitoring's check too, for an hour, as above.
 3. Apply the migrations (`supabase db push --remote=<project ref>`: since
    Supabase CLI 3 a bare `db push` targets the local database, naming the
    ref keeps the target from depending on which project the checkout is
@@ -360,6 +424,10 @@ billing, payment links and checkout failed. Keep that gap short:
    SELECT public.fn_payment_run_worker();
    ```
 
+   Then **Resume** `notifying-deliver` and Monitoring's check on the
+   **Workers** page. Notices handed over in the gap are sent on its next run,
+   within a minute; a pause you forget ends by itself after the hour.
+
 6. Open a tenant's page, a payment link and a billing period.
 
 **Expected downtime** is the time between steps 3 and 4, about a minute. The
@@ -369,7 +437,7 @@ tab opened before the cutover calls the old API paths and gets "not
 available" until it is reloaded.
 
 To roll back after step 4, run the reverse script and promote the previous
-deployment, with the worker paused as in step 2, then record the migration as
+deployment, with both workers paused as in step 2, then record the migration as
 reverted (`supabase migration repair --remote=<project ref> --status reverted <version>`).
 
 A reverse script holds only until a later migration changes an object it
@@ -433,7 +501,7 @@ for a day, for inspection.
 - The CLI pins some of its dependencies to exact versions that have security
   advisories against them. `overrides` in that `package.json` moves each one
   to a patched release in the same major version, keyed by major
-  (`"tar@7": "7.5.23"`) so it never crosses one. After a CLI upgrade, run
+  (`"tar@7": "7.5.24"`) so it never crosses one. After a CLI upgrade, run
   `npm audit` in that directory: drop an override the new CLI already
   satisfies, and add one only where the patched release keeps the major
   version. A fix that needs a new major version waits for the CLI to adopt

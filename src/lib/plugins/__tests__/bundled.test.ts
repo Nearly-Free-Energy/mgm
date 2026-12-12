@@ -103,7 +103,7 @@ describe("MGM bundled plugins", () => {
     ]);
   });
 
-  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables, its action route and its pages", () => {
+  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables, its action and job routes and its pages", () => {
     expect(MONITORING_PLUGIN).toMatchObject({
       alias: "monitoring",
       core: false,
@@ -111,8 +111,8 @@ describe("MGM bundled plugins", () => {
       displayName: "Monitoring",
       dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME, METERING_PLUGIN_NAME],
       provides: ["Detect Grid Outages", "Monitor Equipment Health"],
-      // MON 6 (#473): the rule's action route and the three pages. MON 5 (#472) adds the worker route.
-      routes: ["/api/microgrids/[id]/monitoring"],
+      // MON 6 (#473): the rule's action route and the three pages; MON 5 (#472): the worker route.
+      routes: ["/api/microgrids/[id]/monitoring", "/api/workers/monitoring-evaluate"],
       pages: [
         { path: "/microgrids/[id]/incidents", params: { id: "microgrid" }, servedBy: "view" },
         {
@@ -122,7 +122,7 @@ describe("MGM bundled plugins", () => {
         },
         { path: "/microgrids/[id]/setup/monitoring", params: { id: "microgrid" }, servedBy: "view" },
       ],
-      tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
+      tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents", "monitoring_microgrid_attempts"],
     });
     const allOn = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));
     // Notifying turns off while Monitoring is on (RFC #454 § 3.3).
@@ -151,7 +151,7 @@ describe("MGM bundled plugins", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("registers Notifying as a non-core plugin on the organization directory, with its tables, its action routes and its page", () => {
+  it("registers Notifying as a non-core plugin on the organization directory, with its tables, its routes and its page", () => {
     expect(NOTIFYING_PLUGIN).toMatchObject({
       alias: "notifying",
       core: false,
@@ -159,8 +159,8 @@ describe("MGM bundled plugins", () => {
       displayName: "Notifying",
       dependencies: [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
       provides: ["Notify Customers & Operators"],
-      // NTF 3 (#470): the action routes and the subscriptions page. NTF 2 (#469) adds the worker route.
-      routes: ["/api/organizations/[id]/notifying"],
+      // NTF 3 (#470): the action routes and the subscriptions page. NTF 2 (#469): the worker route.
+      routes: ["/api/organizations/[id]/notifying", "/api/workers/notifying-deliver"],
       pages: [{ path: "/organizations/[id]/notifications", params: { id: "organization" }, servedBy: "view" }],
       tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries", "notifying_test_sends"],
     });

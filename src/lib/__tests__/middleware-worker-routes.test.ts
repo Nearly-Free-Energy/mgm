@@ -4,8 +4,8 @@
  * secret is checked; a bearer header on it is read as a client token and
  * refused, as on any path, which is why the scheduler sends its own header.
  *
- * No job exists yet, so the list is replaced with one test route, released
- * here too, as a job's route will be.
+ * The list is replaced with one test route, released here too, as a job's
+ * route is, so the cases do not move with the real jobs' routes.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";

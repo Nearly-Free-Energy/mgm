@@ -177,4 +177,23 @@ describe("obtainKeycloakToken", () => {
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
+  it("gives up a token request when the caller's signal ends, and sends none once it has (#456 review note 4)", async () => {
+    const controller = new AbortController();
+    fetchSpy.mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+          setTimeout(() => controller.abort(), 0);
+        })
+    );
+    await expect(obtainKeycloakToken(CREDS, Date.now(), { signal: controller.signal })).rejects.toMatchObject({
+      code: "OPENEMS_UNREACHABLE",
+      message: "The Keycloak token endpoint did not answer within the time allowed.",
+    });
+    expect((fetchSpy.mock.calls[0][1] as RequestInit).signal).toBe(controller.signal);
+
+    fetchSpy.mockClear();
+    await expect(obtainKeycloakToken(CREDS, Date.now(), { signal: controller.signal })).rejects.toBeInstanceOf(OpenEmsError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

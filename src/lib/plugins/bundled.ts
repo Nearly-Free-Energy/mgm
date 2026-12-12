@@ -703,10 +703,10 @@ export const NOTIFYING_PLUGIN: BundledPlugin = {
   provides: ["Notify Customers & Operators"],
   // Its action routes, subscribe, unsubscribe and the test send (POST, under
   // this prefix; NTF 3, #470), are the actions of its view
-  // (src/lib/notifying/surface.ts). The notifying-deliver worker's route
-  // (/api/workers/notifying-deliver) comes with NTF 2 (#469), added here in
-  // its own pull request (RFC #454 § 3.2, § 7.2).
-  routes: ["/api/organizations/[id]/notifying"],
+  // (src/lib/notifying/surface.ts). The second is the notifying-deliver
+  // job's worker route (NTF 2, #469; RFC #454 § 5.2), on WORKER_ROUTES
+  // (src/lib/runtime/worker-routes.ts), which pg_cron calls.
+  routes: ["/api/organizations/[id]/notifying", "/api/workers/notifying-deliver"],
   pages: [
     // The caller's own subscriptions in the organization, by topic, with the
     // test send, as the notifying.subscriptions view.
@@ -723,11 +723,8 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   alias: "monitoring",
   version: MONITORING_PLUGIN_VERSION,
   displayName: "Monitoring",
-  // The second sentence holds only until the scheduled check ships: MON 5
-  // (#472), which adds /api/workers/monitoring-evaluate, removes it, and
-  // docs/plugins/monitoring.md's "Until the scheduled check ships" with it.
   description:
-    "Checks this organization's sites on a schedule, with no one signed in, and records an incident when a site loses the grid or a gateway or the metering backend stops reporting, and when it recovers. The scheduled check arrives in a later release; until then it stores rules only and checks nothing. Its rules are set per microgrid. With Notifying on, staff who subscribe are also told by email. Off until an organization manager turns it on; stored incidents stay readable while it is off.",
+    "Checks this organization's sites every two minutes, with no one signed in, and records an incident when a site loses the grid or a gateway or the metering backend stops reporting, and when it recovers. Its rules are set per microgrid. With Notifying on, staff who subscribe are also told by email. Off until an organization manager turns it on; stored incidents stay readable while it is off.",
   // Community management and metering (RFC #454 § 3.1): it checks a
   // community's microgrids, and reads their present values through
   // Metering's provider registry. Not Notifying: an organization may turn
@@ -747,10 +744,9 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   // The monitoring.set-rule action's route (PUT
   // /api/microgrids/[id]/monitoring/rules, under this prefix; MON 6, #473)
   // is the action of its rules view (src/lib/monitoring/surface.ts). The
-  // monitoring-evaluate worker's route (/api/workers/monitoring-evaluate)
-  // comes with MON 5 (#472), added here in its own pull request (RFC #454
-  // § 3.1, § 5.1).
-  routes: ["/api/microgrids/[id]/monitoring"],
+  // monitoring-evaluate job's route (MON 5, #472; RFC #454 § 5.1) is the one
+  // pg_cron calls with the scheduler's secret (RFC #454 § 3.1).
+  routes: ["/api/microgrids/[id]/monitoring", "/api/workers/monitoring-evaluate"],
   // Each served by a view (MON 6, #473; RFC #454 § 7.1). The incident's
   // `incidentId` is the plugin's own kind, resolved through the
   // `organizationOf` it contributes, as the operations plugin's is.
@@ -766,8 +762,9 @@ export const MONITORING_PLUGIN: BundledPlugin = {
     // The microgrid's rules, as the monitoring.rules view.
     { path: "/microgrids/[id]/setup/monitoring", params: { id: "microgrid" }, servedBy: "view" },
   ],
-  // Migration 20261209110000 (#471, MON 4).
-  tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
+  // Migration 20261209110000 (#471, MON 4), and monitoring_microgrid_attempts
+  // from 20261209140000 (#472, MON 5).
+  tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents", "monitoring_microgrid_attempts"],
 };
 
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [

@@ -23,9 +23,11 @@ loads the platform plugins into it:
 | `pesapal` | registers the `pesapal` factory | `paymentProviderRegistry` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
 | `smtp` | registers the `smtp` factory (`src/lib/email/smtp/`) | `mailTransports` |
-| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins, and empty until one registers (MON 5 adds `monitoring.incident`). A topic gives its id, producing plugin, title (a short noun phrase, fixed copy, 1 to 60 characters, that the subscriptions page and the `notifying.delivery` watcher show), audience, events, the shape of its facts and labels, and its renderer. It refuses a topic whose audience is not `staff`, whose id is not namespaced by its producer's alias or that has no title of 1 to 60 characters, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
+| `notice-topics` | `noticeTopics` — registry of notice topics (`src/lib/notifying/topics.ts`, RFC #454 § 4.6); a root service, filled by producers' platform plugins; Monitoring's registers `monitoring.incident` (MON 5, `src/lib/monitoring/incident-topic.ts`). A topic gives its id, producing plugin, title (a short noun phrase, fixed copy, 1 to 60 characters, that the subscriptions page and the `notifying.delivery` watcher show), audience, events, the shape of its facts and labels, and its renderer. It refuses a topic whose audience is not `staff`, whose id is not namespaced by its producer's alias or that has no title of 1 to 60 characters, which stops the root build. `src/lib/notifying/__tests__/registries.test.ts` fails while its ids and the topic CHECKs of the newest migration differ | — |
 | `notice-channels` | `noticeChannels` — registry of notice channels (`src/lib/notifying/channels.ts`, RFC #454 § 4.7); a root service. The same test compares its ids with the channel CHECKs | — |
 | `notifying-platform` | registers the `email` channel, which sends through core `sendNotice` with the root's `mailTransports` (`src/lib/notifying/email-channel.ts`); Notifying's surface contribution is `notifying-surface`'s (NTF 3, #470) | `noticeChannels`, `mailTransports` |
+| `monitoring-detectors` | `monitoringDetectors` — registry of Monitoring's detectors (`src/lib/monitoring/registry.ts`, RFC #454 § 4.2); a root service, not a request one | — |
+| `monitoring-platform` | registers the bundled detectors and the `monitoring.incident` topic (`src/lib/monitoring/platform-plugin.ts`) | `monitoringDetectors`, `noticeTopics` |
 | `model-providers` | `modelProviders` — registry of model providers (`src/lib/assistant/model/providers.ts`); a root service, not a request one, and empty until a provider registers | — |
 | `anthropic-model` | registers the `anthropic` provider only while `MGM_ANTHROPIC_API_KEY` is set and usable and `MGM_ANTHROPIC_MODEL` (default `claude-sonnet-5-5`) is a usable model name (`src/lib/assistant-models/anthropic-plugin.ts`); the provider carries its model and the run identity a run record names it by, the credential is held in an opaque `ModelCredential` that only the Messages API adapter reads, and registration makes no network call. The assisted step's harness is built from this registry (`src/lib/operations/assisted-model.ts`): the provider's while one is registered, the scripted double while none is | `modelProviders` |
 | `community-management`, `metering`, `billing`, `billing-review`, `payments`, `tenant-app` | capability *plugins* (loaded per request, see below) | `mgmRequest` + the platform services they need |
@@ -202,7 +204,9 @@ it. The investigation views' loaders use it and nothing else
 built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
 (`409 notifying_disabled`, `503 notifying_gate_unavailable`), then one scope
 in which `NotifyingPlugin` loads after `requireOrganizationAudience` and
-provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`). It is
+provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`; in a
+worker scope of the `notifying-deliver` job it provides `notifyingDelivery`
+instead, also in that list). It is
 in `COMPOSERS`. The capability reads the caller's own subscriptions under
 their own-rows policy and calls `fn_notifying_subscribe`,
 `fn_notifying_unsubscribe`, `fn_notifying_health` and
@@ -220,9 +224,9 @@ the `notifying.delivery` watcher reads delivery health; it is kept out of
 `COMPOSERS` for the same reason. The test send's route composes
 `composeNotifying` and claims the send through the capability
 (`claimTestSend`, `fn_notifying_test_send`) before it creates the service
-client the email channel sends with. Notifying's capability loads into no
-worker scope yet; NTF 2 opts it in, by name, to the `notifying-deliver`
-job's.
+client the email channel sends with. Notifying's plugin loads into one
+worker scope, the `notifying-deliver` job's (NTF 2, #469), by name, and
+provides there only `notifyingDelivery`.
 
 `composeMonitoring` (`src/lib/monitoring/compose.ts`, #471, RFC #454 § 3.1)
 is built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
@@ -242,8 +246,11 @@ scope, and hands out only `listIncidents`, `getIncident`, `listOpenIncidents`
 (`fn_monitoring_health`'s times, which ask no plugin)
 (`MonitoringReaderContract`), so stored incidents, and when each microgrid
 was last checked, stay readable while Monitoring is off; it is not in
-`COMPOSERS`. Monitoring's capability loads into no worker scope yet; MON 5
-opts it in, by name, to the `monitoring-evaluate` job's.
+`COMPOSERS`. `MonitoringPlugin` also loads, by name, into the
+`monitoring-evaluate` job's worker scope (MON 5, #472), where it provides
+`monitoringWorker` (the job's two per-microgrid steps, in
+`REQUEST_SERVICES`) and not the capability, which needs a person. Both
+composers take the detectors from the root's `monitoringDetectors`.
 
 Monitoring's GUI contribution (`src/lib/monitoring/surface.ts`, registered by
 `MonitoringSurfacePlugin`, MON 6, #473) is the `monitoring.incidents` list,
@@ -288,8 +295,9 @@ gate first (409 `assistant_disabled`, nothing created) and stops after the
 capture (`stopAfterCapture`): the day is kept, no result is written and the
 investigation runs, for the assist route. The assist route is human only: an
 agent client is refused (403 `operations_agent_refused`, and by middleware, since
-`AGENT_ROUTES` stays four GETs). It is the one route with `maxDuration` set (300 s,
-the host's limit the run record's stale margin is built on); the loop's own limit
+`AGENT_ROUTES` stays four GETs). It sets a `maxDuration` of 300 s,
+the host's limit the run record's stale margin is built on (the pay route and
+the two worker routes set their own); the loop's own limit
 is 120 s. Its order is the access and the operations gate (`composeOperations`),
 then the assistant plugin's gate (`assistedStep`,
 `src/lib/operations/assisted-compose.ts`), the investigation checked against the
@@ -1556,9 +1564,16 @@ Every capability plugin refuses a worker scope in `requireOrganizationAudience`
 unless it names the job in `workerJobs`, and the tenant app loads into no
 scope but a tenant's. The route disposes each scope in `finally`, and settles
 the run in `finally` too (`settleWorkerRun`, over `fn_worker_lease_settle`),
-which records it through `fn_worker_run_settle`. No job exists yet; the first
-two, `monitoring-evaluate` and `notifying-deliver` (RFC #454), bring their
-routes and their plugins' opt-ins.
+which records it through `fn_worker_run_settle`. The first job is
+`notifying-deliver` (RFC #454, NTF 2 #469, migration `20261209130000`):
+`POST /api/workers/notifying-deliver` leases a run, prunes Notifying's
+outbox across every organization, and opens one scope per organization with
+deliveries due, into which Notifying's plugin loads for that job by name and
+provides `notifyingDelivery` (claim and settle, bound to the scope's
+organization and the leased run) and nothing that rests on a person.
+`monitoring-evaluate` (RFC #454 § 5.1, #472): Metering opts in to provide
+`meteringSiteReader` and Monitoring to provide `monitoringWorker`, each by the
+job's name, and nothing else loads into its scopes.
 
 `/api/openems/*` is still outside the released-route allowlist
 (`src/lib/mgm/released-routes.ts`), so middleware answers 404 until a release
