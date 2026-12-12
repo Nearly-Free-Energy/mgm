@@ -13047,6 +13047,18 @@
                     ],
                     "title": "Account number"
                   },
+                  "tax_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 40
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Tax number"
+                  },
                   "meter_serial": {
                     "anyOf": [
                       {
@@ -13288,6 +13300,18 @@
                   ],
                   "title": "Account number"
                 },
+                "tax_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Tax number"
+                },
                 "meter_serial": {
                   "anyOf": [
                     {
@@ -13322,7 +13346,7 @@
               },
               "additionalProperties": false
             },
-            "inputVersion": 1,
+            "inputVersion": 2,
             "risk": "write",
             "confirm": "none",
             "humanOnly": true,

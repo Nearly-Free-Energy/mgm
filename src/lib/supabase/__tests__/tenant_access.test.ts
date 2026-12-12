@@ -857,7 +857,8 @@ desc("columns readable by a tenant", () => {
       "account_number", "address_city", "address_country", "address_line1", "address_line2",
       "address_postal_code", "address_region", "created_at", "customer_type", "display_name",
       "geography_notes", "id", "meter_serial", "meter_type", "microgrid_id", "primary_email",
-      "primary_phone", "unit_label",
+      // tax_id (20261212200000): a tenant may read their own tax number.
+      "primary_phone", "tax_id", "unit_label",
     ],
     tenant_devices: ["created_at", "device_id", "effective_from", "effective_to", "id", "role", "tenant_id"],
     devices: ["config", "created_at", "device_type", "edge_id", "id", "name", "openems_component_id"],

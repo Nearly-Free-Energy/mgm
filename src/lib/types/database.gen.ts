@@ -2359,6 +2359,7 @@ export type Database = {
           microgrid_id: string
           primary_email: string | null
           primary_phone: string
+          tax_id: string | null
           unit_label: string | null
         }
         ComputedFields: never
@@ -2380,6 +2381,7 @@ export type Database = {
           microgrid_id: string
           primary_email?: string | null
           primary_phone: string
+          tax_id?: string | null
           unit_label?: string | null
         }
         Update: {
@@ -2400,6 +2402,7 @@ export type Database = {
           microgrid_id?: string
           primary_email?: string | null
           primary_phone?: string
+          tax_id?: string | null
           unit_label?: string | null
         }
         Relationships: [
