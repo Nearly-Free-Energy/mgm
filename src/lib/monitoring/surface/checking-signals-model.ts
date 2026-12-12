@@ -5,8 +5,14 @@
  * silently is worse than none (§ 6), so this is how a person learns that
  * the incidents page may be missing something.
  *
- * Why a microgrid is not being checked, in the order they are judged (the
- * first that holds is the one shown):
+ * A microgrid the scheduled check runs no detector on (every rule off, as
+ * ../rules-on.ts decides it, the way the check itself does) gets no signal
+ * at all: Monitoring is off for it, so its last check only gets older, and
+ * that is not checking that stopped. Its rules page says Monitoring is off
+ * for it (./rules-model.ts).
+ *
+ * Otherwise, why a microgrid is not being checked, in the order they are
+ * judged (the first that holds is the one shown):
  *
  *   - `metering_off`: Metering is off for the organization, so the
  *     scheduled check does not take the microgrid (§ 4.9).
@@ -37,6 +43,8 @@
  */
 import { MAX_SIGNALS_PER_SOURCE, type Fmt, type SignalOut } from "@/lib/gui/surface";
 import type { MonitoringHealthRow } from "@/lib/types/domain";
+import { anyDetectorRuns, type RuleOnInput } from "../rules-on";
+import type { Detector } from "../types";
 import { zoneOf } from "./incidents-model";
 import { rulesHref } from "./names";
 
@@ -62,13 +70,17 @@ export type HealthTimes = { [K in keyof MonitoringHealthRow]: K extends "microgr
 
 export type CheckingReason = "metering_off" | "no_gateway" | "failing" | "never" | "stale";
 
-/** Why a microgrid is not being checked, or null when it is. */
+/**
+ * Why a microgrid is not being checked, or null when it is, or when the
+ * scheduled check runs no detector on it (`anyRuleOn` false).
+ */
 export function checkingReason(
-  microgrid: Pick<CheckedMicrogrid, "hasGateway">,
+  microgrid: Pick<CheckedMicrogrid, "hasGateway"> & { anyRuleOn: boolean },
   health: Pick<HealthTimes, "last_evaluated_at" | "last_attempt_at"> | undefined,
   meteringOn: boolean,
   now: Date,
 ): CheckingReason | null {
+  if (!microgrid.anyRuleOn) return null;
   if (!meteringOn) return "metering_off";
   if (!microgrid.hasGateway) return "no_gateway";
   const age = (at: string | null | undefined) => (at ? now.getTime() - Date.parse(at) : Number.POSITIVE_INFINITY);
@@ -93,6 +105,8 @@ const rank = (reason: CheckingReason) => (SEVERITY[reason] === "critical" ? 0 : 
 export function buildCheckingSignals({
   microgrids,
   health,
+  rules,
+  detectors,
   meteringOn,
   now,
   fmt,
@@ -101,16 +115,23 @@ export function buildCheckingSignals({
   microgrids: readonly CheckedMicrogrid[];
   /** fn_monitoring_health's rows for the organization. */
   health: readonly HealthTimes[];
+  /** The organization's stored rules, each with its microgrid. */
+  rules: readonly (RuleOnInput & { microgrid_id: string })[];
+  /** The registered detectors, which decide with the rules whether the check runs any on a microgrid. */
+  detectors: readonly Detector<unknown>[];
   /** Whether Metering is on for the organization. */
   meteringOn: boolean;
   now: Date;
   fmt: Fmt;
 }): SignalOut[] {
   const byMicrogrid = new Map(health.map((row) => [row.microgrid_id, row]));
+  const rulesOf = new Map<string, RuleOnInput[]>();
+  for (const rule of rules) rulesOf.set(rule.microgrid_id, [...(rulesOf.get(rule.microgrid_id) ?? []), rule]);
   return microgrids
     .flatMap((m) => {
       const row = byMicrogrid.get(m.id);
-      const reason = checkingReason(m, row, meteringOn, now);
+      const anyRuleOn = anyDetectorRuns(rulesOf.get(m.id) ?? [], detectors);
+      const reason = checkingReason({ hasGateway: m.hasGateway, anyRuleOn }, row, meteringOn, now);
       return reason ? [{ m, row, reason }] : [];
     })
     .sort((a, b) => rank(a.reason) - rank(b.reason) || a.m.name.localeCompare(b.m.name) || a.m.id.localeCompare(b.m.id))

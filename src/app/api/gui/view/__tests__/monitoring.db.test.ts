@@ -22,7 +22,10 @@
  *     404, and an incident is not found under another microgrid's path;
  *   - while Monitoring is on, monitoring.incidents reports the open incident
  *     and monitoring.checking the microgrid with a gateway as not checked
- *     yet and the one without as having none.
+ *     yet and the one without as having none;
+ *   - with both of a microgrid's rules turned off, the rules page says
+ *     Monitoring is off for it and monitoring.checking reports nothing for
+ *     it.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -46,9 +49,10 @@ vi.mock("@/lib/supabase/server", () => ({
   },
 }));
 
+import { PUT as setRuleRoute } from "@/app/api/microgrids/[id]/monitoring/rules/route";
 import { MONITORING_DISABLED_MESSAGE } from "@/lib/monitoring/errors";
 import { NOTIFYING_OFF_TEXT } from "@/lib/monitoring/surface/incident-model";
-import { NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE } from "@/lib/monitoring/surface/rules-model";
+import { ALL_RULES_OFF_NOTICE, NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE } from "@/lib/monitoring/surface/rules-model";
 import { GET as signalsRoute } from "../../signals/route";
 import { GET } from "../route";
 
@@ -106,6 +110,25 @@ function owner(sql: string) {
   const result = runAsDatabaseOwner(sql);
   if (!result.ok) throw new Error(`[monitoring.db] owner SQL: ${result.output}`);
 }
+
+const putRule = async (user: TestUser, microgridId: string, body: Record<string, unknown>) => {
+  caller = user;
+  return setRuleRoute(
+    new NextRequest(`http://localhost/api/microgrids/${microgridId}/monitoring/rules`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json", origin: "http://localhost" },
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ id: microgridId }) },
+  );
+};
+
+const checkingSignals = async (user: TestUser) => {
+  caller = user;
+  const res = await signalsRoute(new NextRequest(`http://localhost/api/gui/signals?org=${ORG}`, { headers }));
+  expect(res.status).toBe(200);
+  return (await res.json()) as { checked: string[]; unchecked: string[]; top: { id: string; source: string; title: string; href: string }[] };
+};
 
 describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live database)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
@@ -228,10 +251,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
 
   it("runs both watchers while Monitoring is on: the open incident, and each microgrid not checked yet or with no gateway", async () => {
     await setPlugin("monitoring", true);
-    caller = manager;
-    const res = await signalsRoute(new NextRequest(`http://localhost/api/gui/signals?org=${ORG}`, { headers }));
-    expect(res.status).toBe(200);
-    const signals = (await res.json()) as { checked: string[]; unchecked: string[]; top: { id: string; source: string; title: string; href: string }[] };
+    const signals = await checkingSignals(manager);
     expect(signals.checked).toEqual(expect.arrayContaining(["monitoring.incidents", "monitoring.checking"]));
     expect(signals.unchecked).not.toContain("monitoring.incidents");
     expect(signals.unchecked).not.toContain("monitoring.checking");
@@ -249,6 +269,27 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
         ["Monitoring GUI Site: not checked yet", `/microgrids/${MG}/setup/monitoring`],
         ["Monitoring GUI Other Site: cannot be checked until it has a gateway", `/microgrids/${OTHER_MG}/setup/monitoring`],
       ].sort(),
+    );
+  });
+
+  it("says Monitoring is off for a microgrid with both rules off, and reports nothing about its checking", async () => {
+    await setPlugin("monitoring", true);
+    for (const body of [
+      { detector: "gateway-offline", enabled: false, confirmations: 3, quiet_minutes: 30 },
+      { detector: "grid-outage", enabled: false, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 },
+    ]) {
+      expect((await putRule(manager, MG, body)).status, body.detector).toBe(200);
+    }
+    const rules = (await (await view(manager, `/microgrids/${MG}/setup/monitoring`)).json()) as Model;
+    expect(rules.notice?.text).toContain(ALL_RULES_OFF_NOTICE);
+    const signals = await checkingSignals(manager);
+    expect(signals.top.filter((s) => s.source === "monitoring.checking").map((s) => s.href)).toEqual([`/microgrids/${OTHER_MG}/setup/monitoring`]);
+
+    // One rule on again: the microgrid is reported as not checked yet.
+    expect((await putRule(manager, MG, { detector: "gateway-offline", enabled: true, confirmations: 3, quiet_minutes: 30 })).status).toBe(200);
+    const again = await checkingSignals(manager);
+    expect(again.top.filter((s) => s.source === "monitoring.checking").map((s) => s.href).sort()).toEqual(
+      [`/microgrids/${MG}/setup/monitoring`, `/microgrids/${OTHER_MG}/setup/monitoring`].sort(),
     );
   });
 });

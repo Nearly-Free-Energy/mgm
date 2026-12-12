@@ -12,6 +12,11 @@
  * The view offers `monitoring.set-rule` once per detector, its form
  * starting at what that section shows.
  *
+ * While the scheduled check would run no detector on the microgrid (every
+ * rule off, as ../rules-on.ts decides it), the notice says Monitoring is off
+ * for it, and the monitoring.checking watcher reports nothing for it
+ * (./checking-signals-model.ts).
+ *
  * A last section says when the microgrid was last checked, whether it has a
  * gateway in MGM, and who is told: while Notifying is on, a reference to the
  * person's own subscriptions, where they choose to be told; while it is off,
@@ -24,7 +29,9 @@
  */
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import type { MonitoringRule } from "@/lib/types/domain";
+import { anyDetectorRuns } from "../rules-on";
 import { bodyFieldsOf, SET_RULE_DETECTORS, type SetRuleDetector, type SetRuleInput } from "../schemas";
+import type { Detector } from "../types";
 import { detectorTitle } from "./copy";
 import { monitoringLinks, zoneOf } from "./incidents-model";
 import { SET_RULE_ACTION, backendHref, subscriptionsHref } from "./names";
@@ -46,11 +53,10 @@ export const NOTIFYING_OFF_TEXT = "Notifying is off for this organization, so in
 export const NOTIFYING_OFF_NOTICE = `${NOTIFYING_OFF_TEXT} An organization manager turns it on in Settings → Plugins.`;
 export const NO_GATEWAY_NOTICE =
   "This microgrid has no gateway in MGM, so Monitoring has nothing to check. Set up its metering backend and add its gateways first.";
+export const ALL_RULES_OFF_NOTICE =
+  "Monitoring is off for this microgrid: every condition is turned off, so it is not checked and no incident opens. Turn a condition on to check it again.";
 
 type Field = LoadedModel<"record">["body"]["sections"][number]["fields"][number];
-
-/** A detector's default params, in the detector's own names, or null when it has none. */
-export type DefaultsLookup = (detector: string) => Readonly<Record<string, number>> | null;
 
 /** A rule's settings in a sentence: its levels, how many checks confirm a change, and the quiet period. */
 export function settingsText(detector: string, params: Readonly<Record<string, unknown>>): string {
@@ -69,7 +75,7 @@ export function buildRulesModel({
   microgridId,
   timezone,
   rules,
-  defaultsOf,
+  detectors,
   notifyingOn,
   hasGateway,
   lastCheckedAt,
@@ -80,7 +86,8 @@ export function buildRulesModel({
   timezone: string | null;
   /** The microgrid's stored rules. */
   rules: readonly MonitoringRule[];
-  defaultsOf: DefaultsLookup;
+  /** The registered detectors: their defaults, and whether the scheduled check runs any of them here. */
+  detectors: readonly Detector<unknown>[];
   notifyingOn: boolean;
   /** Whether the microgrid has a gateway (an edges row), the test fn_monitoring_due takes it by (./reads.ts). */
   hasGateway: boolean;
@@ -90,6 +97,8 @@ export function buildRulesModel({
 }): LoadedModel<"record"> {
   const zone = zoneOf(timezone);
   const stored = new Map(rules.map((rule) => [rule.detector, rule]));
+  const defaultsOf = (detector: string) =>
+    (detectors.find((d) => d.name === detector)?.defaults as Readonly<Record<string, number>> | null | undefined) ?? null;
   const params = { id: microgridId };
 
   const perDetector = SET_RULE_DETECTORS.map((detector) => {
@@ -127,7 +136,11 @@ export function buildRulesModel({
     },
   ];
 
-  const notices = [...(hasGateway ? [] : [NO_GATEWAY_NOTICE]), ...(notifyingOn ? [] : [NOTIFYING_OFF_NOTICE])];
+  const notices = [
+    ...(anyDetectorRuns(rules, detectors) ? [] : [ALL_RULES_OFF_NOTICE]),
+    ...(hasGateway ? [] : [NO_GATEWAY_NOTICE]),
+    ...(notifyingOn ? [] : [NOTIFYING_OFF_NOTICE]),
+  ];
   return {
     title: RULES_TITLE,
     subtitle:

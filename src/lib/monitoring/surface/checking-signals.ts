@@ -5,8 +5,11 @@ import "server-only";
  * host runs it only for staff of the organization and only while Monitoring
  * is on for it. It reads stored rows only: each microgrid's last evaluation
  * and attempt through `composeMonitoringReader` (fn_monitoring_health,
- * times only, with the person's own client), the organization's microgrids
- * (./reads.ts) and Metering's state for the organization. A read that fails
+ * times only, with the person's own client), and the organization's stored
+ * rules through the same reader, the organization's microgrids and whether
+ * each has a gateway (./reads.ts) and Metering's state for the
+ * organization. The bundled detectors decide, with the rules, whether the
+ * scheduled check runs any detector on a microgrid (../rules-on.ts). A read that fails
  * throws, so the host lists the watcher as unchecked rather than as nothing
  * to do.
  */
@@ -14,9 +17,12 @@ import type { SignalOut, SurfaceRequest } from "@/lib/gui/surface";
 import { METERING_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { composeMonitoringReader } from "../compose";
+import { createDetectorRegistry } from "../registry";
 import { buildCheckingSignals } from "./checking-signals-model";
 import { CHECKING_SIGNAL } from "./names";
 import { readOrganizationMicrogrids } from "./reads";
+
+const detectors = createDetectorRegistry().list();
 
 export async function loadCheckingSignals(req: SurfaceRequest): Promise<SignalOut[]> {
   const composed = await composeMonitoringReader({ supabase: req.supabase, organizationId: req.organizationId });
@@ -26,9 +32,13 @@ export async function loadCheckingSignals(req: SurfaceRequest): Promise<SignalOu
     if (!health.ok) throw new Error(`${CHECKING_SIGNAL}: ${health.code}`);
     const microgrids = await readOrganizationMicrogrids(req.supabase, req.organizationId);
     if (!microgrids.length) return [];
+    const rules = await composed.data.monitoring.listOrganizationRules();
+    if (!rules.ok) throw new Error(`${CHECKING_SIGNAL}: ${rules.code}`);
     return buildCheckingSignals({
       microgrids,
       health: health.data,
+      rules: rules.data,
+      detectors,
       // Throws when it cannot be read: a guess either way would be a wrong signal.
       meteringOn: await isPluginEnabledForOrg(req.supabase, req.organizationId, METERING_PLUGIN_NAME),
       now: req.now,

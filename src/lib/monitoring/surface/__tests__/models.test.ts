@@ -13,7 +13,7 @@ import { conditionOf, durationText } from "../copy";
 import { buildIncidentModel, INCIDENT_KEYS, NO_NOTICES_TEXT, NOTICES_UNREADABLE_TEXT, noticeLine, NOTIFYING_OFF_TEXT } from "../incident-model";
 import { buildIncidentsModel, INCIDENTS_KEYS, incidentState, lengthMs } from "../incidents-model";
 import { buildIncidentSignals } from "../incidents-signals-model";
-import { buildRulesModel, NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE, RULES_KEYS, settingsText } from "../rules-model";
+import { ALL_RULES_OFF_NOTICE, buildRulesModel, NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE, RULES_KEYS, settingsText } from "../rules-model";
 
 const fmt = createFmt({ locale: "en-GB" });
 const ORG = "0e730000-0000-4000-8000-0000000000aa";
@@ -164,9 +164,9 @@ describe("monitoring.incident", () => {
   });
 });
 
+const detectors = createDetectorRegistry().list();
+
 describe("monitoring.rules", () => {
-  const registry = createDetectorRegistry();
-  const defaultsOf = (d: string) => (registry.resolve(d)?.defaults as Record<string, number> | null) ?? null;
   const rule = (detector: string, enabled: boolean, params: Record<string, number>): MonitoringRule => ({
     id: detector,
     microgrid_id: MG,
@@ -183,7 +183,7 @@ describe("monitoring.rules", () => {
       microgridId: MG,
       timezone: "Africa/Kampala",
       rules: [],
-      defaultsOf,
+      detectors,
       notifyingOn: true,
       hasGateway: true,
       lastCheckedAt: null,
@@ -225,6 +225,18 @@ describe("monitoring.rules", () => {
     expect(fieldOf(model, "gateways")).toMatchObject({ ref: { href: `/microgrids/${MG}/setup/openems-backend` } });
   });
 
+  it("says plainly that Monitoring is off for a microgrid with both rules off, and not while either is on", () => {
+    const bothOff = build({
+      rules: [
+        rule("gateway-offline", false, { confirmations: 3, quietMinutes: 30 }),
+        rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 }),
+      ],
+    });
+    expect(bothOff.notice).toEqual({ tone: "warning", text: ALL_RULES_OFF_NOTICE });
+    // One off and the other on its defaults: the check still runs the other.
+    expect(build({ rules: [rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 })] }).notice).toBeUndefined();
+  });
+
   it("writes a rule's settings in a sentence", () => {
     expect(settingsText("gateway-offline", { confirmations: 3, quietMinutes: 30 })).toBe("3 checks in a row; 30 min quiet after an incident");
   });
@@ -262,18 +274,21 @@ describe("monitoring.checking watcher", () => {
     ...over,
   });
   const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+  const on = (over: Partial<Pick<CheckedMicrogrid, "hasGateway"> & { anyRuleOn: boolean }> = {}) => ({ hasGateway: true, anyRuleOn: true, ...over });
+  const rule = (microgrid: string, detector: string, enabled: boolean) => ({ microgrid_id: microgrid, detector, enabled, params: {} });
+  const bothOff = (microgrid: string) => [rule(microgrid, "gateway-offline", false), rule(microgrid, "grid-outage", false)];
 
   it("judges Metering off first, then no gateway, then the last evaluation and attempt", () => {
     const fresh = { last_evaluated_at: ago(60_000), last_attempt_at: ago(60_000) };
-    expect(checkingReason(mg("a"), fresh, false, NOW)).toBe("metering_off");
-    expect(checkingReason(mg("a", { hasGateway: false }), fresh, true, NOW)).toBe("no_gateway");
-    expect(checkingReason(mg("a"), fresh, true, NOW)).toBeNull();
-    expect(checkingReason(mg("a"), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS - 1), last_attempt_at: null }, true, NOW)).toBeNull();
-    expect(checkingReason(mg("a"), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(60_000) }, true, NOW)).toBe("failing");
-    expect(checkingReason(mg("a"), { last_evaluated_at: null, last_attempt_at: ago(60_000) }, true, NOW)).toBe("failing");
-    expect(checkingReason(mg("a"), { last_evaluated_at: null, last_attempt_at: null }, true, NOW)).toBe("never");
-    expect(checkingReason(mg("a"), undefined, true, NOW)).toBe("never");
-    expect(checkingReason(mg("a"), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(NOT_CHECKED_AFTER_MS) }, true, NOW)).toBe("stale");
+    expect(checkingReason(on(), fresh, false, NOW)).toBe("metering_off");
+    expect(checkingReason(on({ hasGateway: false }), fresh, true, NOW)).toBe("no_gateway");
+    expect(checkingReason(on(), fresh, true, NOW)).toBeNull();
+    expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS - 1), last_attempt_at: null }, true, NOW)).toBeNull();
+    expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(60_000) }, true, NOW)).toBe("failing");
+    expect(checkingReason(on(), { last_evaluated_at: null, last_attempt_at: ago(60_000) }, true, NOW)).toBe("failing");
+    expect(checkingReason(on(), { last_evaluated_at: null, last_attempt_at: null }, true, NOW)).toBe("never");
+    expect(checkingReason(on(), undefined, true, NOW)).toBe("never");
+    expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(NOT_CHECKED_AFTER_MS) }, true, NOW)).toBe("stale");
   });
 
   it("gives one signal per microgrid not being checked, critical first, each leading to its rules page with a time that does not move", () => {
@@ -285,6 +300,8 @@ describe("monitoring.checking watcher", () => {
         { microgrid_id: "c-stale", last_evaluated_at: "2026-12-09T11:00:00Z", last_attempt_at: "2026-12-09T11:00:00Z" },
         { microgrid_id: "e-failing", last_evaluated_at: "2026-12-09T10:00:00Z", last_attempt_at: ago(30_000) },
       ],
+      rules: [],
+      detectors,
       meteringOn: true,
       now: NOW,
       fmt,
@@ -302,10 +319,34 @@ describe("monitoring.checking watcher", () => {
     const signals = buildCheckingSignals({
       microgrids: [mg("a"), mg("b")],
       health: [{ microgrid_id: "a", last_evaluated_at: ago(60_000), last_attempt_at: ago(60_000) }],
+      rules: [],
+      detectors,
       meteringOn: false,
       now: NOW,
       fmt,
     });
     expect(signals.map((s) => s.title)).toEqual(["a: not being checked, because Metering is off", "b: not being checked, because Metering is off"]);
+  });
+
+  it("gives no signal for a microgrid with both rules off, however long ago it was checked, and still reports the others", () => {
+    const stale = { last_evaluated_at: "2026-12-09T11:00:00Z", last_attempt_at: "2026-12-09T11:00:00Z" };
+    const build = (meteringOn: boolean) =>
+      buildCheckingSignals({
+        microgrids: [mg("a-off"), mg("b-off-nogateway", { hasGateway: false }), mg("c-one-on")],
+        health: [
+          { microgrid_id: "a-off", ...stale },
+          { microgrid_id: "c-one-on", ...stale },
+        ],
+        // c-one-on has its gateway check off and its grid outage on its defaults.
+        rules: [...bothOff("a-off"), ...bothOff("b-off-nogateway"), rule("c-one-on", "gateway-offline", false)],
+        detectors,
+        meteringOn,
+        now: NOW,
+        fmt,
+      });
+    expect(build(true).map((s) => [s.id, s.severity, s.title])).toEqual([["c-one-on", "critical", "c-one-on: not checked for over ten minutes"]]);
+    expect(build(false).map((s) => s.id)).toEqual(["c-one-on"]);
+    expect(checkingReason(on({ anyRuleOn: false }), stale, true, NOW)).toBeNull();
+    expect(checkingReason(on({ anyRuleOn: false, hasGateway: false }), undefined, false, NOW)).toBeNull();
   });
 });

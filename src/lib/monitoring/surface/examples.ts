@@ -84,8 +84,7 @@ const rule = (detector: string, enabled: boolean, params: Record<string, number>
   updated_at: "2026-12-02T08:00:00Z",
   updated_by: null,
 });
-const registry = createDetectorRegistry();
-const defaultsOf = (detector: string) => (registry.resolve(detector)?.defaults as Record<string, number> | null | undefined) ?? null;
+const detectors = createDetectorRegistry().list();
 
 /** A loader's action link as the host resolves it for a person: labelled, enabled unless the plugin is off. */
 const resolveLink =
@@ -243,7 +242,7 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     microgridId: MG.id,
     timezone: MG.timezone,
     rules: [rule("grid-outage", true, { floorV: 60, restoreV: 120, confirmations: 4, quietMinutes: 45 })],
-    defaultsOf,
+    detectors,
     notifyingOn: true,
     hasGateway: true,
     lastCheckedAt: "2026-12-09T11:58:00Z",
@@ -257,7 +256,7 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
       rule("gateway-offline", false, { confirmations: 3, quietMinutes: 30 }),
       rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 }),
     ],
-    defaultsOf,
+    detectors,
     notifyingOn: false,
     hasGateway: false,
     lastCheckedAt: null,
@@ -275,12 +274,14 @@ export const INCIDENTS_SIGNAL_EXAMPLES: readonly SignalOut[] = buildIncidentSign
   fmt,
 });
 
-/** A microgrid whose checking stopped, and one with no gateway. */
+/** A microgrid whose checking stopped, and one with no gateway, both on their default rules. */
 export const CHECKING_SIGNAL_EXAMPLES: readonly SignalOut[] = buildCheckingSignals({
   microgrids: [
     { ...MG, createdAt: "2026-11-01T08:00:00Z", hasGateway: true },
     { ...OTHER_MG, createdAt: "2026-11-02T08:00:00Z", hasGateway: false },
   ],
+  rules: [],
+  detectors,
   health: [
     { microgrid_id: MG.id, last_evaluated_at: "2026-12-09T11:30:00Z", last_attempt_at: "2026-12-09T11:30:00Z" },
     { microgrid_id: OTHER_MG.id, last_evaluated_at: null, last_attempt_at: null },
