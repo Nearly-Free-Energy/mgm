@@ -212,14 +212,26 @@ const OWNER: Readonly<Record<OwnField, string>> = {
 const OWN_FIELDS = Object.keys(OWNER) as OwnField[];
 
 /**
+ * Whether the body gives a field. An empty list of warn levels gives none:
+ * the kit's form draws every field of the one set-rule action, warn levels
+ * included, and sends a list with no rows as `[]` whatever the detector
+ * (collect in src/lib/gui/kit/action-form.tsx), so another detector's form
+ * saved unchanged holds one. If the form comes to leave an empty list out,
+ * this still reads it the same.
+ */
+const gives = (body: SetRuleInput, field: OwnField): boolean =>
+  field === "warn_levels" ? (body.warn_levels?.length ?? 0) > 0 : body[field] !== undefined;
+
+/**
  * The capability's input for a parsed body, or the field that does not fit
  * its detector: each detector takes its own fields (DETECTOR_FIELDS), all of
- * them but battery charge's warn levels required, and no other detector's.
+ * them but battery charge's warn levels required, and no other detector's
+ * (an empty list of warn levels is no field; see `gives`).
  */
 export function ruleInputOf(body: SetRuleInput): { ok: true; input: RuleInput } | { ok: false; problem: RuleFieldProblem } {
   const own = DETECTOR_FIELDS[body.detector];
   for (const field of OWN_FIELDS) {
-    if (!own.includes(field) && body[field] !== undefined) return { ok: false, problem: { field, message: OWNER[field] } };
+    if (!own.includes(field) && gives(body, field)) return { ok: false, problem: { field, message: OWNER[field] } };
   }
   for (const field of own) {
     if (field !== "warn_levels" && body[field] === undefined) return { ok: false, problem: { field, message: MISSING[field] } };

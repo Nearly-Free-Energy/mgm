@@ -30,7 +30,9 @@ const reply = (answer: RouteAnswer) => NextResponse.json(answer.body, { status: 
  * `warn_levels` (rows of `{ level_pct }`, which may be left out for none);
  * battery voltage's `warn_v`, `critical_v` and `cutoff_v`.
  * A detector's own fields are required for it and refused for the others
- * (400 `monitoring_params_invalid`, with `field`). A body of another shape
+ * (400 `monitoring_params_invalid`, with `field`), but an empty
+ * `warn_levels`, which the rules page's form sends for every detector, is
+ * read as none (ruleInputOf). A body of another shape
  * answers 400 `invalid_body`.
  *
  * The microgrid's organization is read with the caller's own client, then

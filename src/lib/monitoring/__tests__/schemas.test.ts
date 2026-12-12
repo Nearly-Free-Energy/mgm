@@ -136,7 +136,14 @@ describe("monitoring.set-rule's body", () => {
     for (const field of ["reserve_pct", "cutoff_pct", "margin_pct"] as const) {
       expect(ruleInputOf({ ...GRID, [field]: 20 }), field).toMatchObject({ ok: false, problem: { field, message: "Only a battery charge rule takes charge levels." } });
     }
-    expect(ruleInputOf({ ...GRID, warn_levels: [] })).toMatchObject({ ok: false, problem: { field: "warn_levels" } });
+    expect(ruleInputOf({ ...GRID, warn_levels: [{ level_pct: 40 }] })).toMatchObject({
+      ok: false,
+      problem: { field: "warn_levels", message: "Only a battery charge rule takes warn levels." },
+    });
+    // An empty list is no field: the kit's form sends one for every detector.
+    for (const body of [GRID, PACK, { ...GRID, detector: "gateway-offline" as const, floor_v: undefined, restore_v: undefined }]) {
+      expect(ruleInputOf({ ...body, warn_levels: [] }), body.detector).toMatchObject({ ok: true });
+    }
   });
 
   it("requires battery voltage's three levels, and refuses them for any other detector", () => {
