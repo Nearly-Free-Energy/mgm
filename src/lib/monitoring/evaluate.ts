@@ -17,6 +17,8 @@
  *     20261209110000 header item 7). Stored params that its own check
  *     refuses (a detector changed since they were saved) turn it off for
  *     the microgrid too, rather than running it on values it would refuse.
+ *     That decision is detectorRuns (./rules-on.ts), shared with the job's
+ *     skip of a microgrid on which no detector runs (./run.ts).
  *   - The subjects judged are the detector's, for the gateways the source
  *     covers, and every subject a state row is stored for, so a gateway no
  *     longer covered still has its readings judged (as no data) and its
@@ -26,6 +28,7 @@
  *     whose condition has none stored (which apply would refuse as stale)
  *     is left out, and the state is still written.
  */
+import { detectorRuns } from "./rules-on";
 import type { Detector, DetectorState, MonitoringReading, Subject, Transition } from "./types";
 
 /** One stored condition of the microgrid, as fn_monitoring_due answered it. */
@@ -98,17 +101,18 @@ export function planEvaluation(input: EvaluationInput): EvaluationPlan {
 
   for (const detector of detectors) {
     const rule = input.rules.find((entry) => entry.detector === detector.name);
-    if (rule && !rule.enabled) {
-      skipped.push({ detector: detector.name, reason: "disabled" });
-      continue;
-    }
     const raw = rule ? rule.params : detector.defaults;
-    if (raw === null || raw === undefined) {
-      skipped.push({ detector: detector.name, reason: "no_levels" });
+    // Whether it runs is decided in ./rules-on.ts, which the job's skip of a
+    // microgrid with nothing to run (./run.ts) reads too; here only the
+    // reason it does not run is named.
+    if (!detectorRuns(detector, rule)) {
+      const reason = rule && !rule.enabled ? "disabled" : raw === null || raw === undefined ? "no_levels" : "params_invalid";
+      skipped.push({ detector: detector.name, reason });
       continue;
     }
     const checked = detector.checkParams(raw);
     if (!checked.ok) {
+      // Not reached: detectorRuns has just asked the same check.
       skipped.push({ detector: detector.name, reason: "params_invalid" });
       continue;
     }
