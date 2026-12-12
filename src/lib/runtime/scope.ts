@@ -37,6 +37,9 @@ export const REQUEST_SERVICES = [
   "meteringScope",
   "meteringRegistry",
   "metering",
+  // Metering's site reader, provided into the monitoring-evaluate job's
+  // worker scope only (RFC #454 § 5.1).
+  "meteringSiteReader",
   "billingScope",
   "billing",
   "billingReview",
@@ -52,6 +55,9 @@ export const REQUEST_SERVICES = [
   "notifyingDelivery",
   "monitoringScope",
   "monitoring",
+  // Monitoring's worker steps, provided into the monitoring-evaluate job's
+  // worker scope only (RFC #454 § 5.1).
+  "monitoringWorker",
 ] as const;
 
 export type OrganizationAccess =

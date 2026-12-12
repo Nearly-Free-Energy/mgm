@@ -1,8 +1,12 @@
 /**
- * The detector registry (RFC #454 § 4.2). A plain module for now: phase 2
- * makes it a root service that platform plugins register into, as metering
- * sources and payment providers do, so a later detector is a plugin and
- * changes no route.
+ * The detector registry (RFC #454 § 4.2): the root service
+ * `monitoringDetectors` (src/lib/runtime/root.ts) is one, and Monitoring's
+ * platform plugin (./platform-plugin.ts) registers the bundled detectors
+ * into it, as metering sources and payment providers register into theirs,
+ * so a later detector is a plugin and changes no route. The rules page's
+ * action (composeMonitoring) and the monitoring-evaluate job both resolve
+ * detectors there. `createDetectorRegistry` builds a separate one, for
+ * tests.
  */
 import { batteryCharge } from "./detectors/battery-charge";
 import { batteryVoltage } from "./detectors/battery-voltage";

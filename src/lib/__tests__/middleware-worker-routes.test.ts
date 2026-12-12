@@ -5,7 +5,7 @@
  * refused, as on any path, which is why the scheduler sends its own header.
  *
  * The list is replaced with one test route, released here too, as a job's
- * route is, so the matching is tested apart from the real routes.
+ * route is, so the cases do not move with the real jobs' routes.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";

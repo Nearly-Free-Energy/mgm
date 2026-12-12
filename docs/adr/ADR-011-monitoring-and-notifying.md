@@ -17,8 +17,9 @@ open question 1 for those two jobs only.
 **Most of this ADR is not built yet.** Phase 1's pure code (`readSiteNow`
 and the first four detectors, MON 2 and MON 3) is built, by pull request
 #456 (`src/lib/monitoring/`), and so are Notifying's records (NTF 1),
-its surface (NTF 3), its delivery job (NTF 2) and Monitoring's records
-(MON 4), as the table says; nothing else is. It records a
+its surface (NTF 3), its delivery job (NTF 2), Monitoring's records (MON 4)
+and Monitoring's scheduled check (MON 5), as the table says; nothing else is.
+It records a
 decided design. Each part names the work item that builds it, and until
 that item merges the code does not do what this ADR says:
 
@@ -30,7 +31,7 @@ that item merges the code does not do what this ADR says:
 | NTF 2 (#469) | The `notifying-deliver` worker, its route, claim, settle, retries, retention and heartbeat. Built, with migration `20261209130000`. |
 | NTF 3 (#470) | The subscriptions page, the `notifying.delivery` watcher and Notifying's actions, with the test send's limit. Built, with migration `20261209120000`. |
 | MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. Built by migration 20261209110000; the database accepts the gateway-offline and grid-outage detectors, and MON 7 adds the battery ones. |
-| MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. |
+| MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. Built, with migration `20261209140000`; the hosting-region measurement of decision 3 is left for the first deployment. |
 | MON 6 (#473) | Monitoring's views, watchers, action and pages. |
 | MON 7 (#474) | The battery detectors' levels, and meter voltage. |
 | MON 8 (#475) | This ADR, `docs/setup.md` and CLAUDE.md. |
@@ -130,8 +131,9 @@ device connectivity (Metering, unchanged), diagnosing device faults
    - It answers `skipped`, writing nothing, when Notifying is off, rather
      than raising, so turning Notifying off never rolls an incident back.
      Any other refusal raises and rolls that microgrid's transition back;
-     the run records the microgrid as failed, stamps its state's last
-     attempt time (`fn_monitoring_mark_attempt`) and goes on.
+     the run records the microgrid as failed, stamps its last attempt time
+     (`fn_monitoring_mark_attempt`, on a row of its own that exists before
+     the first evaluation) and goes on.
    - The route parses each notice's facts and labels against its topic's
      shape before calling `fn_monitoring_apply`, so a malformed notice
      fails its microgrid there rather than reaching the outbox.
@@ -175,7 +177,12 @@ device connectivity (Metering, unchanged), diagnosing device faults
      one `composeWorker` scope per organization. In it, it reads present
      values through `meteringSiteReader`, runs the microgrid's enabled
      detectors and calls `fn_monitoring_apply` once per microgrid. A read
-     that fails is a `gateway-offline` input, not a failed run.
+     that fails is a `gateway-offline` input, not a failed run. A
+     microgrid on which no detector runs (every rule off) is not read; it
+     is applied with no evaluation, which closes as `unchecked` an
+     incident left open from before Monitoring was last turned on and
+     moves it to the back of the order. An incident open when its rules
+     were turned off stays open until #493.
    - `notifying-deliver` first runs its retention pass, across every
      organization, then takes the organizations with deliveries due,
      where Notifying is on, one scope per organization. It claims
@@ -333,7 +340,8 @@ device connectivity (Metering, unchanged), diagnosing device faults
   keeps one open incident per condition, site-level ones included. An
   incident is never closed by hand: it resolves as `recovered`, or as
   `unchecked` when checking stopped. `monitoring_detector_state` has no
-  policy and no API grant.
+  policy and no API grant, and neither has `monitoring_microgrid_attempts`,
+  which holds when each microgrid was last attempted.
 - **Outbox.** `notifying_notices` (unique on organization, topic and
   dedupe key) and `notifying_deliveries` (one per notice and subscription
   whose minimum severity the notice meets) have no policy and no API

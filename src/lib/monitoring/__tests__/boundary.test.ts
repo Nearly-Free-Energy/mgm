@@ -8,12 +8,13 @@
  *     loader, MON 6). Notifying's code imports nothing of Monitoring and
  *     names none of its functions or tables.
  *   - In SQL, Monitoring's migrations call one Notifying function,
- *     `fn_notifying_enqueue` (MON 5's fn_monitoring_apply), and Notifying's
- *     migrations call nothing of Monitoring and name none of its tables.
- *     Monitoring's migration calls no Notifying function yet; the todo at the
- *     end is the positive half, which MON 5 makes true.
- *   - Monitoring's capability reaches no service role, and writes only
- *     through fn_monitoring_set_rule.
+ *     `fn_notifying_enqueue`, from fn_monitoring_apply (MON 5,
+ *     20261209140000), as its owner, and Notifying's migrations call nothing
+ *     of Monitoring and name none of its tables.
+ *   - No file of Monitoring's creates a service client: the job's route
+ *     (src/app/api/workers/monitoring-evaluate/route.ts) holds it and hands
+ *     it in. The capability writes only through fn_monitoring_set_rule, and
+ *     the job only through its four lease-checked worker functions.
  *
  * Comments are left out before matching, so a comment that names the other
  * plugin is not a reach of it. Imports are resolved, relative ones included,
@@ -130,9 +131,27 @@ describe("Monitoring and Notifying: what each reaches of the other", () => {
     }
   });
 
-  it.todo(
-    "MON 5 (#472): fn_monitoring_apply calls fn_notifying_enqueue, as its owner, and it is the one Notifying function Monitoring's SQL calls; Monitoring's platform plugin imports @/lib/notifying/topics to register monitoring.incident"
-  );
+  it("fn_monitoring_apply calls fn_notifying_enqueue, the one Notifying function Monitoring's SQL calls, and Monitoring registers monitoring.incident through Notifying's topic contract", () => {
+    // The newest migration that defines fn_monitoring_apply (MON 5, #472).
+    const defining = migrations("monitoring").filter(({ sql }) => /FUNCTION\s+public\.fn_monitoring_apply\s*\(/.test(sql));
+    expect(defining.length).toBeGreaterThan(0);
+    const { file, sql } = defining[defining.length - 1];
+    const start = sql.search(/FUNCTION\s+public\.fn_monitoring_apply\s*\(/);
+    const body = /AS\s+\$\$([\s\S]*?)\$\$/.exec(sql.slice(start))?.[1] ?? "";
+    expect(body, file).toMatch(/\bpublic\.fn_notifying_enqueue\s*\(/);
+    expect(functionNames(body, "fn_notifying_"), file).toEqual(["fn_notifying_enqueue"]);
+    // As its owner: a definer function, and no grant of fn_notifying_enqueue
+    // to any role in Monitoring's migrations (notifying_records keeps it
+    // executable by none).
+    expect(sql.slice(start, start + 2000), file).toMatch(/SECURITY\s+DEFINER/);
+    for (const { file: other, sql: text } of migrations("monitoring")) {
+      expect(text, other).not.toMatch(/GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+public\.fn_notifying_enqueue/i);
+    }
+    // The topic is registered from Monitoring's own module, which imports the contract.
+    const topicModule = readFileSync(path.join(MONITORING, "incident-topic.ts"), "utf8");
+    expect(specifiers(stripTsComments(topicModule))).toContain("@/lib/notifying/topics");
+    expect(readFileSync(path.join(MONITORING, "platform-plugin.ts"), "utf8")).toMatch(/noticeTopics\.register\(monitoringIncidentTopic\)/);
+  });
 
   it("would see a relative or aliased import of the other plugin", () => {
     const file = path.join(MONITORING, "x.ts");
@@ -148,11 +167,22 @@ describe("Monitoring and Notifying: what each reaches of the other", () => {
 });
 
 describe("Monitoring's capability", () => {
-  it("reaches no service role in any file", () => {
+  it("creates no service client in any file", () => {
     const offenders = sources(MONITORING)
       .filter((file) => !file.includes(`${path.sep}__tests__${path.sep}`))
       .filter((file) => /createServiceClient|supabase\/service|SERVICE_ROLE/.test(readFileSync(file, "utf8")));
     expect(offenders.map((file) => path.relative(SRC, file))).toEqual([]);
+  });
+
+  it("the job writes only through its lease-checked worker functions", () => {
+    const text = readFileSync(path.join(MONITORING, "infrastructure", "worker-repository.ts"), "utf8");
+    expect(text).not.toMatch(/\.(from|insert|update|upsert|delete)\(/);
+    expect([...text.matchAll(/\.rpc\(\s*"([a-z_]+)"/g)].map((match) => match[1]).sort()).toEqual([
+      "fn_monitoring_apply",
+      "fn_monitoring_due",
+      "fn_monitoring_mark_attempt",
+      "fn_monitoring_retain",
+    ]);
   });
 
   it("writes only through fn_monitoring_set_rule", () => {

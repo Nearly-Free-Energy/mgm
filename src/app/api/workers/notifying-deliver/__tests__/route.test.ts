@@ -15,7 +15,10 @@ vi.mock("@/lib/notifying/deliver-run", () => ({ runNotifyingDelivery: mocks.run 
 vi.mock("@/lib/notifying/heartbeat", () => ({ requestNotifyingHeartbeat: mocks.heartbeat }));
 vi.mock("@/lib/runtime/root", () => ({ getMgmRuntime: async () => ({ noticeTopics: { get: () => undefined }, noticeChannels: { get: () => undefined } }) }));
 
-import { POST } from "../route";
+import { POST, maxDuration } from "../route";
+import { SEND_TIMEOUT_MS } from "@/lib/email/smtp/transport";
+import { WORKER_JOBS } from "@/lib/runtime/worker-jobs";
+import { WORKER_LEASE_MARGIN_SECONDS, applicationJob, timeBoundSeconds } from "@/lib/runtime/worker-lease";
 
 const SECRET = "test-scheduler-secret";
 const URL = "https://mgm.test/api/workers/notifying-deliver";
@@ -148,5 +151,20 @@ describe("no run to work in", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ code: "worker_lease_failed" });
     expect(mocks.run).not.toHaveBeenCalled();
+  });
+});
+
+describe("maxDuration", () => {
+  it("lets a send in flight at the time bound finish and the run settle, and stops a stalled call before the lease ends", () => {
+    expect(WORKER_JOBS["notifying-deliver"].kind).toBe("application");
+    const bound = timeBoundSeconds(applicationJob("notifying-deliver"));
+    // sendNotice (src/lib/email/notices.ts) tries the organization's server,
+    // then the deployment's: two transport sends at most, each bounded by
+    // SEND_TIMEOUT_MS. The heartbeat follows the settle, so the run is
+    // recorded before it and it is not counted here.
+    const sendInFlight = (2 * SEND_TIMEOUT_MS) / 1000;
+    expect(bound + sendInFlight).toBeLessThan(maxDuration);
+    expect(maxDuration).toBeLessThan(bound + WORKER_LEASE_MARGIN_SECONDS);
+    expect(maxDuration).toBe(90);
   });
 });

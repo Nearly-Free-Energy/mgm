@@ -35,6 +35,8 @@ import { NoticeTopicRegistry } from "@/lib/notifying/topics";
 import { NoticeChannelRegistry } from "@/lib/notifying/channels";
 import { NotifyingPlatformPlugin } from "@/lib/notifying/platform-plugin";
 import { NotifyingSurfacePlugin } from "@/lib/notifying/surface-plugin";
+import { DetectorRegistry } from "@/lib/monitoring/registry";
+import { MonitoringPlatformPlugin } from "@/lib/monitoring/platform-plugin";
 import { MgmGate } from "./gate";
 import {
   MailTransportRegistry,
@@ -115,8 +117,8 @@ export const MailTransportsPlugin = {
 /**
  * The registry of notice topics (RFC #454 § 4.6). A root service, never a
  * request one: producers' platform plugins register their topics here, and
- * it exists whatever any organization's switches say. No producer registers
- * one yet (MON 5 adds monitoring.incident).
+ * it exists whatever any organization's switches say. Monitoring's platform
+ * plugin registers monitoring.incident.
  */
 export const NoticeTopicsPlugin = {
   name: "notice-topics",
@@ -133,6 +135,19 @@ export const NoticeChannelsPlugin = {
   name: "notice-channels",
   apply(ctx: Context) {
     ctx.provide("noticeChannels", new NoticeChannelRegistry());
+  },
+} satisfies Plugin.Object<void>;
+
+/**
+ * The registry of Monitoring's detectors (RFC #454 § 4.2). A root service,
+ * never a request one: Monitoring's platform plugin registers the bundled
+ * detectors, and a later detector is a plugin that registers here, so no
+ * route changes for it.
+ */
+export const MonitoringDetectorsPlugin = {
+  name: "monitoring-detectors",
+  apply(ctx: Context) {
+    ctx.provide("monitoringDetectors", new DetectorRegistry());
   },
 } satisfies Plugin.Object<void>;
 
@@ -172,6 +187,8 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   NoticeTopicsPlugin,
   NoticeChannelsPlugin,
   NotifyingPlatformPlugin,
+  MonitoringDetectorsPlugin,
+  MonitoringPlatformPlugin,
   ModelProvidersPlugin,
   AnthropicModelPlugin,
 ];
@@ -187,6 +204,7 @@ export type MgmRuntime = {
   mailTransports: MailTransportRegistry;
   noticeTopics: NoticeTopicRegistry;
   noticeChannels: NoticeChannelRegistry;
+  monitoringDetectors: DetectorRegistry;
   modelProviders: ModelProviderRegistry;
   /** Platform plugin fibers, for diagnostics and tests. */
   fibers: readonly Fiber[];
@@ -242,6 +260,7 @@ async function createRuntime(): Promise<MgmRuntime> {
     mailTransports: root.get("mailTransports") as MailTransportRegistry,
     noticeTopics: root.get("noticeTopics") as NoticeTopicRegistry,
     noticeChannels: root.get("noticeChannels") as NoticeChannelRegistry,
+    monitoringDetectors: root.get("monitoringDetectors") as DetectorRegistry,
     modelProviders: root.get("modelProviders") as ModelProviderRegistry,
     fibers,
   };

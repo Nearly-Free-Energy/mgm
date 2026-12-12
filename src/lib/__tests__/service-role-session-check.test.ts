@@ -541,12 +541,18 @@ const ENTRIES: Record<string, Entry> = {
     reason: "The scheduled retry worker; it requires the worker secret header.",
   },
 
-  // ── Worker routes (RFC #398 § 5), on WORKER_ROUTES ───────────────────────
+  // ── Worker routes (RFC #398 § 5, WORKER_ROUTES) ──────────────────────────
   "src/app/api/workers/notifying-deliver/route.ts": {
     kind: "worker",
     path: "/api/workers/notifying-deliver",
     reason:
       "Notifying's delivery job (RFC #454 § 5.2): after schedulerRefusal it builds the service client, the job's database identity (RFC #398 open question 1, option (a)), leases one run and calls only Notifying's worker functions, each granted to service_role alone and checking that run's live lease. It hands the client to each notice channel, whose email channel decrypts the organization's mail password inside sendNotice; it reads no site and decrypts no OpenEMS credential.",
+  },
+  "src/app/api/workers/monitoring-evaluate/route.ts": {
+    kind: "worker",
+    path: "/api/workers/monitoring-evaluate",
+    reason:
+      "Monitoring's scheduled check (RFC #454 § 5.1). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due microgrid's present values through Metering's site reader, which decrypts the microgrid's stored OpenEMS credential, and writes incidents through Monitoring's lease-checked worker functions. It takes no id from its request: the microgrids are those fn_monitoring_due names, of organizations with Monitoring on.",
   },
 
   // ── Unreleased routes (404 in middleware) ────────────────────────────────
@@ -785,7 +791,7 @@ describe("pages and routes that reach the service role or a stored credential", 
   });
 
   // Plain loops, not it.each, so the checks stay a test whatever the number
-  // of worker routes (one today, notifying-deliver's).
+  // of worker routes: an empty table would run no test at all.
   it("lists each worker entry's file at its WORKER_ROUTES path, checking the scheduler's secret", () => {
     for (const [file, entry] of Object.entries(ENTRIES)) {
       if (entry.kind !== "worker") continue;

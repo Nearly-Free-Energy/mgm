@@ -10,6 +10,7 @@ const { getMicrogridEmsConfig } = vi.hoisted(() => ({
 vi.mock("@/lib/openems/config", () => ({ getMicrogridEmsConfig }));
 
 import { MeteringError } from "../errors";
+import { OpenEmsError } from "@/lib/openems/errors";
 import { BATTERY_IDLE_W, OpenEmsMeteringProvider, SITE_NOW_TIMEOUT_MS } from "../openems-provider";
 import type { SiteNowRequest, SiteNowSources } from "../types";
 
@@ -330,6 +331,29 @@ describe("OpenEmsMeteringProvider.readSiteNow", () => {
     ]);
     expect(now.grid).toEqual({});
     expect(now.battery).toEqual({});
+  });
+
+  it("gives its configuration read the read's deadline, and ends a hanging one at it (#456 review note 4)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => (ms === SITE_NOW_TIMEOUT_MS ? deadline.signal : timeout(ms)));
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    // A configuration read (a decrypt, a Keycloak token request) that never
+    // answers until its signal ends, as the real ones now do.
+    getMicrogridEmsConfig.mockImplementationOnce(
+      (...args: unknown[]) =>
+        new Promise((_resolve, reject) => {
+          const { signal } = (args[2] ?? {}) as { signal?: AbortSignal };
+          signal?.addEventListener("abort", () => reject(new OpenEmsError("did not answer in time", "OPENEMS_UNREACHABLE", 503)), { once: true });
+          setTimeout(() => deadline.abort(new DOMException("The deadline passed", "TimeoutError")), 0);
+        })
+    );
+    await expect(provider().readSiteNow(request())).rejects.toMatchObject({ code: "METERING_UNAVAILABLE" });
+    const [, microgrid, options] = getMicrogridEmsConfig.mock.calls[0] as unknown as [unknown, string, { signal: AbortSignal }];
+    expect(microgrid).toBe("microgrid-1");
+    expect(options.signal.aborted).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("stops when the caller's signal aborts", async () => {
