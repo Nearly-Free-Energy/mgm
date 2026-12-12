@@ -259,8 +259,9 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
           continue;
         }
         if (plan.metersLeftOut > 0) {
-          // The evaluation was full (APPLY_EVALUATIONS_MAX): the meters left
-          // out are judged on a later check, when the open ones have room.
+          // The evaluation was full (APPLY_EVALUATIONS_MAX): the order is
+          // fixed (open meters first, then the read's order), so the same
+          // meters stay left out until fewer meters are open or covered.
           console.warn("[monitoring] meters left out of a full evaluation", { count: plan.metersLeftOut });
         }
         evaluations = plan.evaluations;
