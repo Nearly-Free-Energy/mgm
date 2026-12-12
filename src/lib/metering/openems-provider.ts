@@ -682,9 +682,17 @@ export const SITE_NOW_TIMEOUT_MS = 10_000;
 /**
  * A battery power under this, either way, is idle: a resting pack's power
  * reading wanders a few watts either side of zero, and a direction taken
- * from its sign alone would call that charging or discharging (and resolve
- * or count toward a low-voltage incident with nothing charging the pack).
- * 50 W is well under any real charge or load on the sites MGM runs.
+ * from its sign alone would call that charging (and resolve a low-voltage
+ * incident with nothing charging the pack). 50 W is well under any real
+ * charge or load on the sites MGM runs.
+ *
+ * Left at 50 W without the pilot's night readings (#456 review note 3,
+ * MON 7 #474): battery-voltage counts every reading that is not charging
+ * toward opening, idle ones included (decided on #454, 12 December 2026),
+ * so a slow drain under this band is still counted, and the band matters
+ * only for resolving, where a slow charge read as idle only delays the end.
+ * If a detector comes to treat idle and discharging differently again,
+ * measure a night drain first.
  */
 export const BATTERY_IDLE_W = 50;
 
@@ -703,15 +711,35 @@ export const BATTERY_IDLE_W = 50;
  *   battery device, as getSiteSamples reads them, so an alert and the day's
  *   chart agree. If getSiteSamples moves to other channels (the edge's
  *   `_sum/EssSoc` and `_sum/EssDischargePower`, say), move these with it.
- * - Pack voltage: `BatteryVoltage` of the same battery device, read as V.
- *   MGM's device model cannot say which component holds a pack voltage or
- *   in what unit: OpenEMS defines no ESS channel for it, and the pilot has
- *   one on its ESS (ess0) and on its battery inverter. This holds only while
- *   the registered battery device is a component with that channel in V; if
- *   a site registers one whose voltage is named otherwise (OpenEMS's Battery
- *   nature calls it `Voltage`) or given in mV, this must change, and until
- *   then its pack voltage is absent or out of range, which a detector counts
- *   as no data, never as a low battery.
+ *   On the pilot's SRNE driver `ActivePower` is the battery's DC power
+ *   (#456 review note 1), read from NFE's OpenEMS source, not from the
+ *   pilot (Nearly-Free-Energy/openems, main at ceac23d3, 27 July 2026):
+ *   io.openems.edge.ess.srne/src/io/openems/edge/ess/srne/ess/SrneEssImpl.java
+ *   sets `ActivePower` and `DcDischargePower` alike to BatteryVoltage (mV)
+ *   times BatteryCurrent (mA) / 10^6, in W, positive while discharging
+ *   (its comment: validated on the ASP48120SH3). So the direction comes
+ *   from the pack's own current, and PV charging the pack reads as
+ *   charging. A hybrid ESS whose `ActivePower` is its AC output (PV
+ *   included) would not: if such a site is registered, read
+ *   `DcDischargePower` here and in getSiteSamples together.
+ * - Pack voltage: `BatteryVoltage` of the same battery device, in mV, read
+ *   as V (/1000) (#456 review note 2). On the SRNE driver the channel is
+ *   declared in mV (`Unit.MILLIVOLT`, SrneEss.java in the same package) and
+ *   filled from Modbus register 0x0101, in 0.1 V, scaled by SCALE_FACTOR_2
+ *   (SrneEssImpl.java), so a 51.2 V pack reads 51200; the battery
+ *   inverter's `BatteryVoltage`
+ *   (batteryinverter/SrneBatteryInverter.java) is mV too. Read as V, as
+ *   before this, it was 51 200 V, out of every plausible range, so a
+ *   battery-voltage rule could never have fired. MGM's device model cannot
+ *   say which component holds a pack voltage or in what unit: OpenEMS
+ *   defines no ESS channel for it. This holds only while the registered
+ *   battery device is a component with that channel in mV; if a site
+ *   registers one whose voltage is named otherwise (OpenEMS's Battery
+ *   nature calls it `Voltage`) or given in another unit, this must change.
+ *   Until then its pack voltage is absent or outside the rule's band
+ *   (battery-voltage.ts), which the detector counts as no reading and the
+ *   rules page warns about, never as a low battery. Not yet checked
+ *   against a live pilot reading (MON 7 skipped the pilot reads).
  *
  * Values are asked only of gateways the status answer calls online: the
  * backend can keep an offline gateway's last values, which are not present
@@ -819,7 +847,7 @@ async function getOpenEmsSiteNow(
     }),
     battery: present({
       socPct: read(ess, "Soc"),
-      voltageV: read(ess, "BatteryVoltage"),
+      voltageV: read(ess, "BatteryVoltage", 1000),
       powerW: power && {
         ...power,
         direction:

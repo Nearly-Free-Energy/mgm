@@ -76,7 +76,8 @@ const FULL_VALUES = {
   "meter0/VoltageL2": 229_500,
   "meter0/VoltageL3": 230_100,
   "ess0/Soc": 64,
-  "ess0/BatteryVoltage": 51.2,
+  // In mV, as NFE's SRNE driver declares it (SrneEss.BATTERY_VOLTAGE).
+  "ess0/BatteryVoltage": 51_200,
   "ess0/ActivePower": -850,
 };
 
