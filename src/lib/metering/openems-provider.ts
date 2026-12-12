@@ -722,6 +722,14 @@ export const BATTERY_IDLE_W = 50;
  *   charging. A hybrid ESS whose `ActivePower` is its AC output (PV
  *   included) would not: if such a site is registered, read
  *   `DcDischargePower` here and in getSiteSamples together.
+ *   The battery current channel's own text in SrneEss.java says the
+ *   opposite sign ("positive for charge and negative for discharge"); the
+ *   Impl's validated comment is followed here, and the sign, like the mV
+ *   reading below, is not yet checked against a live pilot reading (MON 7
+ *   skipped the pilot reads; a check for the first pilot run).
+ *   battery-voltage takes its direction from this sign alone: a charging
+ *   reading resolves its incident and breaks an opening run, so a sign the
+ *   wrong way round would keep a draining pack from ever opening one.
  * - Pack voltage: `BatteryVoltage` of the same battery device, in mV, read
  *   as V (/1000) (#456 review note 2). On the SRNE driver the channel is
  *   declared in mV (`Unit.MILLIVOLT`, SrneEss.java in the same package) and

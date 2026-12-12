@@ -12,9 +12,12 @@ dismasfriday also answered open question 2 (no).
 
 Decision 2's hand-over was amended on 12 December 2026 by tushabe (an
 escalation is handed over only when it raises the incident's severity),
-and so was RFC #454 § 4.2's battery-voltage row (a reading at rest counts
-toward opening); both are recorded on #454 and built by MON 7a (#474,
-migration `20261213100000`). See "Amendments" below.
+and so was the battery-voltage detector of RFC #454 § 4.2 (a reading at
+rest counts toward opening). Both decisions are recorded in comments on
+#454 and built by MON 7a (#474, migration `20261213100000`); the RFC's
+body was not edited, so its § 4.2 battery-voltage row ("while
+discharging") and its § 4.3 hand-over ("each transition's notice") still
+read as before, and this ADR is what holds. See "Amendments" below.
 
 It builds on RFC #398 (ADR-010): Monitoring's and Notifying's jobs are the
 first application jobs that ADR-010 describes, and this ADR answers #398's
@@ -436,8 +439,9 @@ device connectivity (Metering, unchanged), diagnosing device faults
 
 ## Amendments
 
-- **12 December 2026, tushabe, recorded on #454; built by MON 7a (#474,
-  migration `20261213100000`).**
+- **12 December 2026, tushabe, recorded in comments on #454 (the RFC's
+  body is unchanged); built by MON 7a (#474, migration
+  `20261213100000`).**
   - Decision 2: an escalation is handed to Notifying only when it raises
     the incident's severity (above). `battery-charge` mails when it opens,
     when it reaches its reserve and when it ends; a further warn level
@@ -465,8 +469,13 @@ device connectivity (Metering, unchanged), diagnosing device faults
   - On the pilot's SRNE driver `ess0/ActivePower` is the battery's DC
     power and `ess0/BatteryVoltage` is in mV, read from NFE's OpenEMS
     source (#456 review notes 1 and 2); the OpenEMS provider now reads the
-    pack voltage as mV. The comment on `getOpenEmsSiteNow` gives the
-    source paths.
+    pack voltage as mV. Its sign, positive while discharging, follows the
+    validated comment in `SrneEssImpl.java`; the battery current channel's
+    own text in `SrneEss.java` says the opposite. Neither the sign nor the
+    mV reading has been checked against a live pilot reading yet, and
+    `battery-voltage` takes its direction from that sign alone, so both
+    are to be checked on the first pilot run. The comment on
+    `getOpenEmsSiteNow` gives the source paths.
 
 ## Open, with owners
 
