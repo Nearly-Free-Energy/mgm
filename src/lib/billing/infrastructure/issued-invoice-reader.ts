@@ -5,16 +5,18 @@
  * The reader is bound to one organization and one client. It is made for a
  * scheduled job's scope, whose client is the job route's service client and
  * so reads past row-level security: every read here is therefore filtered to
- * the organization by id, walking communities, then their microgrids, then
- * those microgrids' closed periods, then those periods' bills. A bill of
- * another organization is never returned, whatever id is asked for. With a
- * person's own client the same filters hold and row-level security holds
- * beside them.
+ * the organization by id. A bill of another organization is never returned,
+ * whatever id is asked for. With a person's own client the same filter holds
+ * and row-level security holds beside it.
  *
- * A page names its periods in the bills query, so the request grows with the
- * number of closed periods on or after the day asked for: about twelve a
- * year for each microgrid. If an organization comes to hold thousands of
- * them past its cut-over, page the periods too.
+ * Each read is one query on `billing_line_items`, joined inward to its
+ * period, the period's microgrid and the microgrid's community, with the
+ * closed status, the period's end and the organization as filters on those
+ * joins. So the page limit applies to bills alone: no list of periods or
+ * microgrids is read first, which the database API would cut off at its row
+ * limit (`max_rows` in supabase/config.toml) without saying so, hiding every
+ * bill of a period past the cut. If a filter here is ever moved to a
+ * separate lookup, page that lookup to its end.
  *
  * It selects named columns only, on `microgrids` in particular
  * (no-microgrid-star-select.test.ts).
@@ -32,47 +34,46 @@ import {
 
 export const ISSUED_INVOICE_MAX_LIMIT = 500;
 
-const BILL_COLUMNS =
-  "id, invoice_number, issue_date, tenant_id, total_amount, tier_breakdown, service_charge_amount, net_amount, tax_amount, tax_rate, billing_period_id";
+const SELECT = `
+  id, invoice_number, issue_date, tenant_id, total_amount, tier_breakdown,
+  service_charge_amount, net_amount, tax_amount, tax_rate,
+  billing_periods!inner (
+    id, start_date, end_date, status,
+    rate_schedules ( tiers ),
+    microgrids!inner (
+      id, currency, community_id,
+      communities!inner ( id, org_id, invoice_config )
+    )
+  )`;
 
-type MicrogridRow = { id: string; currency: string | null; community_id: string };
-type PeriodRow = {
+/** PostgREST returns a to-one join as an object or a one-element array. */
+function one<T>(value: T | T[] | null | undefined): T | null {
+  if (value == null) return null;
+  return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+type CommunityJoin = { id: string; org_id: string; invoice_config: unknown };
+type MicrogridJoin = {
+  id: string;
+  currency: string | null;
+  community_id: string;
+  communities: CommunityJoin | CommunityJoin[] | null;
+};
+type PeriodJoin = {
   id: string;
   start_date: string;
   end_date: string;
-  microgrid_id: string;
+  status: string;
   rate_schedules: { tiers: unknown } | { tiers: unknown }[] | null;
+  microgrids: MicrogridJoin | MicrogridJoin[] | null;
 };
 type BillRow = Omit<IssuedInvoiceSource, "period" | "microgrid" | "tariffTiers" | "dueDays"> & {
-  billing_period_id: string;
+  billing_periods: PeriodJoin | PeriodJoin[] | null;
 };
 
-/** The organization's microgrids and each community's days to pay. */
-async function organizationPlaces(client: SupabaseClient, organizationId: string) {
-  const communities = await client.from("communities").select("id, invoice_config").eq("org_id", organizationId);
-  if (communities.error) throw new Error(`issued invoices: communities: ${communities.error.message}`);
-  const dueDays = new Map<string, number | null>();
-  for (const row of (communities.data ?? []) as { id: string; invoice_config: unknown }[]) {
-    const parsed = InvoiceConfigSchema.safeParse(row.invoice_config ?? {});
-    dueDays.set(row.id, parsed.success ? (parsed.data.payment?.due_days_after_issue ?? null) : null);
-  }
-  if (dueDays.size === 0) return { microgrids: new Map<string, MicrogridRow>(), dueDays };
-
-  const microgrids = await client
-    .from("microgrids")
-    .select("id, currency, community_id")
-    .in("community_id", [...dueDays.keys()]);
-  if (microgrids.error) throw new Error(`issued invoices: microgrids: ${microgrids.error.message}`);
-  return {
-    microgrids: new Map(((microgrids.data ?? []) as MicrogridRow[]).map((m) => [m.id, m])),
-    dueDays,
-  };
-}
-
-function tiersOf(period: PeriodRow): IssuedInvoiceSource["tariffTiers"] {
-  const schedule = Array.isArray(period.rate_schedules) ? period.rate_schedules[0] : period.rate_schedules;
-  if (!schedule || !Array.isArray(schedule.tiers)) return null;
-  return schedule.tiers as { label: string; rate_per_kwh: number }[];
+function dueDaysOf(invoiceConfig: unknown): number | null {
+  const parsed = InvoiceConfigSchema.safeParse(invoiceConfig ?? {});
+  return parsed.success ? (parsed.data.payment?.due_days_after_issue ?? null) : null;
 }
 
 export function createIssuedInvoiceReader(options: {
@@ -81,40 +82,37 @@ export function createIssuedInvoiceReader(options: {
 }): IssuedInvoiceReader {
   const { client, organizationId } = options;
 
-  async function closedPeriods(
-    microgridIds: string[],
-    filter: { endedOnOrAfter?: string; ids?: string[] },
-  ): Promise<Map<string, PeriodRow>> {
-    if (microgridIds.length === 0) return new Map();
-    let query = client
-      .from("billing_periods")
-      .select("id, start_date, end_date, microgrid_id, rate_schedules(tiers)")
-      .eq("status", "closed")
-      .in("microgrid_id", microgridIds);
-    if (filter.endedOnOrAfter) query = query.gte("end_date", filter.endedOnOrAfter);
-    if (filter.ids) query = query.in("id", filter.ids);
-    const { data, error } = await query;
-    if (error) throw new Error(`issued invoices: periods: ${error.message}`);
-    return new Map(((data ?? []) as unknown as PeriodRow[]).map((p) => [p.id, p]));
+  /** The organization's bills of closed periods, before any narrowing. */
+  function scoped() {
+    return client
+      .from("billing_line_items")
+      .select(SELECT)
+      .eq("billing_periods.status", "closed")
+      .eq("billing_periods.microgrids.communities.org_id", organizationId);
   }
 
-  function assemble(
-    bills: BillRow[],
-    periods: Map<string, PeriodRow>,
-    places: Awaited<ReturnType<typeof organizationPlaces>>,
-  ): IssuedInvoice[] {
+  function assemble(rows: BillRow[]): IssuedInvoice[] {
     const invoices: IssuedInvoice[] = [];
-    for (const bill of bills) {
-      const period = periods.get(bill.billing_period_id);
-      const microgrid = period ? places.microgrids.get(period.microgrid_id) : undefined;
-      if (!period || !microgrid) continue;
+    for (const row of rows) {
+      const { billing_periods, ...bill } = row;
+      const period = one(billing_periods);
+      const microgrid = one(period?.microgrids);
+      const community = one(microgrid?.communities);
+      // The inner joins and their filters already hold these; checked again
+      // here so a row is never returned on the join's word alone.
+      if (!period || !microgrid || !community) continue;
+      if (period.status !== "closed" || community.org_id !== organizationId) continue;
+      const schedule = one(period.rate_schedules);
       invoices.push(
         toIssuedInvoice({
           ...bill,
           period: { id: period.id, start_date: period.start_date, end_date: period.end_date },
-          microgrid,
-          tariffTiers: tiersOf(period),
-          dueDays: places.dueDays.get(microgrid.community_id) ?? null,
+          microgrid: { id: microgrid.id, currency: microgrid.currency, community_id: microgrid.community_id },
+          tariffTiers:
+            schedule && Array.isArray(schedule.tiers)
+              ? (schedule.tiers as { label: string; rate_per_kwh: number }[])
+              : null,
+          dueDays: dueDaysOf(community.invoice_config),
         }),
       );
     }
@@ -124,38 +122,23 @@ export function createIssuedInvoiceReader(options: {
   return {
     async list(query: IssuedInvoiceQuery) {
       const limit = Math.max(1, Math.min(ISSUED_INVOICE_MAX_LIMIT, Math.trunc(query.limit)));
-      const places = await organizationPlaces(client, organizationId);
-      const periods = await closedPeriods([...places.microgrids.keys()], {
-        endedOnOrAfter: query.periodEndedOnOrAfter,
-      });
-      if (periods.size === 0) return [];
-      let bills = client
-        .from("billing_line_items")
-        .select(BILL_COLUMNS)
-        .in("billing_period_id", [...periods.keys()])
+      let bills = scoped()
+        .gte("billing_periods.end_date", query.periodEndedOnOrAfter)
         .order("id", { ascending: true })
         .limit(limit);
       if (query.afterId) bills = bills.gt("id", query.afterId);
       const { data, error } = await bills;
-      if (error) throw new Error(`issued invoices: bills: ${error.message}`);
-      return assemble((data ?? []) as unknown as BillRow[], periods, places);
+      if (error) throw new Error(`issued invoices: ${error.message}`);
+      return assemble((data ?? []) as unknown as BillRow[]);
     },
 
     async get(ids: readonly string[]) {
       if (ids.length === 0) return [];
-      const { data, error } = await client
-        .from("billing_line_items")
-        .select(BILL_COLUMNS)
+      const { data, error } = await scoped()
         .in("id", [...ids].slice(0, ISSUED_INVOICE_MAX_LIMIT))
         .order("id", { ascending: true });
-      if (error) throw new Error(`issued invoices: bills: ${error.message}`);
-      const bills = (data ?? []) as unknown as BillRow[];
-      if (bills.length === 0) return [];
-      const places = await organizationPlaces(client, organizationId);
-      const periods = await closedPeriods([...places.microgrids.keys()], {
-        ids: [...new Set(bills.map((b) => b.billing_period_id))],
-      });
-      return assemble(bills, periods, places);
+      if (error) throw new Error(`issued invoices: ${error.message}`);
+      return assemble((data ?? []) as unknown as BillRow[]);
     },
   };
 }

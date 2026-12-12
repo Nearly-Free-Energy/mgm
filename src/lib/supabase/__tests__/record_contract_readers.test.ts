@@ -241,6 +241,13 @@ desc("the issued-invoice and customer-account readers", () => {
     expect(await reader.list({ periodEndedOnOrAfter: "2027-01-01", limit: 100 })).toEqual([]);
   });
 
+  it("a page is filled from closed periods only: a draft period's bill takes no place in it", async () => {
+    // The draft bill sorts between November's and the bare community's.
+    const reader = createIssuedInvoiceReader({ client: svc, organizationId: F.orgA });
+    const page = await reader.list({ periodEndedOnOrAfter: "2026-01-01", afterId: F.billANov1, limit: 1 });
+    expect(page.map((i) => i.id)).toEqual([F.billABare]);
+  });
+
   it("pages in id order", async () => {
     const reader = createIssuedInvoiceReader({ client: svc, organizationId: F.orgA });
     const seen: string[] = [];
@@ -261,6 +268,9 @@ desc("the issued-invoice and customer-account readers", () => {
 
     const readerB = createIssuedInvoiceReader({ client: svc, organizationId: F.orgB });
     expect((await readerB.list({ periodEndedOnOrAfter: "2026-01-01", limit: 100 })).map((i) => i.id)).toEqual([F.billB]);
+    // B's bill sorts after every bill of A. A page of one finds it only if
+    // the organization is a filter in the query, not a check on its result.
+    expect((await readerB.list({ periodEndedOnOrAfter: "2026-01-01", limit: 1 })).map((i) => i.id)).toEqual([F.billB]);
   });
 
   // ── Customer accounts ──────────────────────────────────────────────────────

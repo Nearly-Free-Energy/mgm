@@ -5,9 +5,8 @@
  * The reader is bound to one organization and one client. It is made for a
  * scheduled job's scope, whose client is the job route's service client and
  * so reads past row-level security: the read is therefore filtered to the
- * organization by id, walking its communities and their microgrids, and a
- * tenant of another organization is never returned, whatever id is asked
- * for.
+ * organization by id, and a tenant of another organization is never
+ * returned, whatever id is asked for.
  *
  * It selects only the columns the contract carries. Without `withContact`
  * the email address and phone number are not read at all, so they cannot
@@ -24,8 +23,13 @@ import {
 
 export const CUSTOMER_ACCOUNT_MAX = 500;
 
-const BASE_COLUMNS = "id, microgrid_id, display_name, customer_type, tax_id";
-const CONTACT_COLUMNS = `${BASE_COLUMNS}, primary_email, primary_phone`;
+// The organization is a filter on the tenant's own joins, inward to its
+// microgrid and that microgrid's community, so no list of communities or
+// microgrids is read first: the database API would cut such a list off at
+// its row limit (`max_rows` in supabase/config.toml) without saying so.
+const SCOPE = "microgrids!inner ( communities!inner ( org_id ) )";
+const BASE_COLUMNS = `id, microgrid_id, display_name, customer_type, tax_id, ${SCOPE}`;
+const CONTACT_COLUMNS = `id, microgrid_id, display_name, customer_type, tax_id, primary_email, primary_phone, ${SCOPE}`;
 
 export function createCustomerAccountReader(options: {
   client: SupabaseClient;
@@ -33,26 +37,14 @@ export function createCustomerAccountReader(options: {
 }): CustomerAccountReader {
   const { client, organizationId } = options;
 
-  async function organizationMicrogrids(): Promise<string[]> {
-    const communities = await client.from("communities").select("id").eq("org_id", organizationId);
-    if (communities.error) throw new Error(`customer accounts: communities: ${communities.error.message}`);
-    const communityIds = ((communities.data ?? []) as { id: string }[]).map((c) => c.id);
-    if (communityIds.length === 0) return [];
-    const microgrids = await client.from("microgrids").select("id").in("community_id", communityIds);
-    if (microgrids.error) throw new Error(`customer accounts: microgrids: ${microgrids.error.message}`);
-    return ((microgrids.data ?? []) as { id: string }[]).map((m) => m.id);
-  }
-
   return {
     async get(tenantIds, { withContact = false } = {}): Promise<CustomerAccount[]> {
       if (tenantIds.length === 0) return [];
-      const microgridIds = await organizationMicrogrids();
-      if (microgridIds.length === 0) return [];
       const { data, error } = await client
         .from("tenants")
         .select(withContact ? CONTACT_COLUMNS : BASE_COLUMNS)
         .in("id", [...tenantIds].slice(0, CUSTOMER_ACCOUNT_MAX))
-        .in("microgrid_id", microgridIds)
+        .eq("microgrids.communities.org_id", organizationId)
         .order("id", { ascending: true });
       if (error) throw new Error(`customer accounts: tenants: ${error.message}`);
       return ((data ?? []) as unknown as CustomerAccountSource[]).map((row) => toCustomerAccount(row, withContact));
