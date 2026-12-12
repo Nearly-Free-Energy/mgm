@@ -6,20 +6,23 @@
 --     a. the three detector CHECKs (monitoring_rules_detector_known,
 --        monitoring_detector_state_detector_known,
 --        monitoring_incidents_detector_known) are dropped and added again
---        with 'battery-charge' beside 'gateway-offline' and 'grid-outage'
---        (header item 2 of 20261209110000, which held the battery detectors
---        back for this migration);
+--        with 'battery-charge' and 'battery-voltage' beside 'gateway-offline'
+--        and 'grid-outage' (header item 2 of 20261209110000, which held the
+--        battery detectors back for this migration);
 --     b. fn_monitoring_rule_params_error and fn_monitoring_incident_facts_error
---        are re-issued with battery-charge's parameter and fact shapes
---        (item 3 below);
+--        are re-issued with both battery detectors' parameter and fact
+--        shapes (items 3 and 3a below);
 --     c. fn_monitoring_apply is re-issued with the same signature, and one
 --        change: an escalation is handed to Notifying only when it raises
---        the incident's severity (item 4).
+--        the incident's severity (item 4);
+--     d. one new person-facing read, fn_monitoring_coverage, for the rules
+--        page's warning that a battery rule has had no usable reading
+--        (item 7).
 --     src/lib/monitoring/__tests__/sql-mirror.test.ts reads the three CHECKs
 --     and both check functions from the newest migration that defines them
 --     and fails while they and the detector registry differ but for the
---     detectors PENDING_SQL_DETECTORS holds back; battery-charge leaves that
---     map in this commit.
+--     detectors PENDING_SQL_DETECTORS holds back; both battery detectors
+--     leave that map with this migration, which empties it.
 --
 --  2. Only a widening. Every list here names what 20261209110000 named and
 --     more, and no stored row changes, so nothing is rewritten
@@ -58,6 +61,25 @@
 --     monitoring_records.test.ts runs a table of params through both sides
 --     and plays the detector's transitions through the facts function.
 --
+-- 3a. battery-voltage's shapes, the SQL mirror of
+--     src/lib/monitoring/detectors/battery-voltage.ts:
+--       params   confirmations, quietMinutes as every detector
+--                warnV      2 to 1000, need not be whole
+--                criticalV  2 to 1000, below warnV (criticalV:order)
+--                cutoffV    1 to 1000, below criticalV (criticalV:cannot_fire)
+--       facts    opened, escalated  levelV, packV, readings
+--                resolved           durationMs, packV, readings
+--       packV 1 to 1500 (the pack voltage read), levelV 2 to 1000 (the
+--       level crossed, warnV or criticalV). The pack voltage is packV, not
+--       the grid's voltageV (0 to 500), so each key has one meaning and one
+--       range. The detector treats a pack voltage outside the rule's own
+--       band, half the cut-off to twice the warn level, intersected with 1
+--       to 1500 V (PACK_PLAUSIBLE_V), as no reading, so a value in 0.1 V or
+--       mV units is never judged as a voltage, and every packV it reports is
+--       inside this range. Its opening counts every reading that is not
+--       charging (at rest or discharging; decided by tushabe on 12 December
+--       2026, recorded on #454), and it resolves only on charging readings.
+--
 --  4. An escalation is mailed only when its severity rises (decided by
 --     tushabe on 12 December 2026, recorded on #454; RFC § 5.3, § 5.4).
 --     This restates 20261209140000 header item 4b's hand-over: while
@@ -89,11 +111,35 @@
 --  5. Grants: as before. The check functions are executable by no API role
 --     (20261209110000 header item 3); fn_monitoring_apply by service_role
 --     alone (20261209140000 header item 5). Both are re-stated below.
+--     fn_monitoring_coverage decides its caller by auth.uid(), which the
+--     service role does not carry, so it REVOKEs EXECUTE FROM PUBLIC, anon,
+--     service_role and grants authenticated alone, as fn_monitoring_health
+--     does (20261209110000 header item 6). Nothing is granted to mgm_agent.
 --
---  6. Rollback: re-issue the three CHECKs, both check functions and
---     fn_monitoring_apply as 20261209110000 and 20261209140000 define them,
---     after deleting the battery-charge rows of the three tables (the
---     narrower CHECKs refuse them).
+--  6. Rollback: drop fn_monitoring_coverage, and re-issue the three CHECKs,
+--     both check functions and fn_monitoring_apply as 20261209110000 and
+--     20261209140000 define them, after deleting the battery-charge and
+--     battery-voltage rows of the three tables (the narrower CHECKs refuse
+--     them).
+--
+--  7. fn_monitoring_coverage(_microgrid_id): per detector with a state row
+--     on the microgrid, how many subjects it holds state for, how many of
+--     them have had a usable reading, and the latest last_reading_at and
+--     last_usable_at; counts and times only, never a subject's id. The rules
+--     page warns from it, without refusing (decided with the plan on #474:
+--     a refusal would need a live read of the site inside the person's
+--     request, with the stored credential and a vendor's latency, and an
+--     answer a repeated send could not keep), while a battery rule is on and
+--     the site has been read for 30 minutes since the rule was last changed,
+--     or since its last usable reading, with none usable since. Checks, in
+--     order: a signed-in caller (monitoring_unauthenticated), the argument
+--     (monitoring_arguments), access by user_can_access_microgrid
+--     (monitoring_forbidden; an unknown microgrid answers alike). It asks no
+--     plugin, as fn_monitoring_health does. It reads
+--     monitoring_detector_state as its owner (no API role holds anything on
+--     it), and sets aside rows and times from before Monitoring was last
+--     turned on for the organization (fn_monitoring_turned_on_at), as the
+--     job treats such rows as absent.
 --
 -- Idempotent: DROP CONSTRAINT IF EXISTS before each ADD, CREATE OR REPLACE,
 -- and grants that converge.
@@ -101,13 +147,13 @@
 -- ── 1a. The detector CHECKs ─────────────────────────────────────────────
 ALTER TABLE public.monitoring_rules
   DROP CONSTRAINT IF EXISTS monitoring_rules_detector_known,
-  ADD CONSTRAINT monitoring_rules_detector_known CHECK (detector = ANY (ARRAY['battery-charge', 'gateway-offline', 'grid-outage']::TEXT[]));
+  ADD CONSTRAINT monitoring_rules_detector_known CHECK (detector = ANY (ARRAY['battery-charge', 'battery-voltage', 'gateway-offline', 'grid-outage']::TEXT[]));
 ALTER TABLE public.monitoring_detector_state
   DROP CONSTRAINT IF EXISTS monitoring_detector_state_detector_known,
-  ADD CONSTRAINT monitoring_detector_state_detector_known CHECK (detector = ANY (ARRAY['battery-charge', 'gateway-offline', 'grid-outage']::TEXT[]));
+  ADD CONSTRAINT monitoring_detector_state_detector_known CHECK (detector = ANY (ARRAY['battery-charge', 'battery-voltage', 'gateway-offline', 'grid-outage']::TEXT[]));
 ALTER TABLE public.monitoring_incidents
   DROP CONSTRAINT IF EXISTS monitoring_incidents_detector_known,
-  ADD CONSTRAINT monitoring_incidents_detector_known CHECK (detector = ANY (ARRAY['battery-charge', 'gateway-offline', 'grid-outage']::TEXT[]));
+  ADD CONSTRAINT monitoring_incidents_detector_known CHECK (detector = ANY (ARRAY['battery-charge', 'battery-voltage', 'gateway-offline', 'grid-outage']::TEXT[]));
 
 -- ── 1b. The check functions ─────────────────────────────────────────────
 -- A rule's params against its detector's parameter schema (20261209110000
@@ -124,6 +170,9 @@ ALTER TABLE public.monitoring_incidents
 --                                  descending, each above reservePct; the
 --                                  first (else reservePct) plus marginPct
 --                                  under 100
+--   battery-voltage warnV          2 to 1000
+--                   criticalV      2 to 1000, below warnV, above cutoffV
+--                   cutoffV        1 to 1000
 -- Fields are judged in checkParams' order (unknown keys, then the common
 -- fields, then the detector's own numbers, then its list, then the
 -- ordering), and the first problem is answered. If a detector's
@@ -148,6 +197,7 @@ BEGIN
     WHEN 'gateway-offline' THEN ARRAY['confirmations', 'quietMinutes']
     WHEN 'grid-outage' THEN ARRAY['confirmations', 'quietMinutes', 'floorV', 'restoreV']
     WHEN 'battery-charge' THEN ARRAY['confirmations', 'quietMinutes', 'reservePct', 'cutoffPct', 'marginPct', 'levelsPct']
+    WHEN 'battery-voltage' THEN ARRAY['confirmations', 'quietMinutes', 'warnV', 'criticalV', 'cutoffV']
   END;
   IF v_fields IS NULL THEN
     RETURN 'detector:unknown';
@@ -216,6 +266,21 @@ BEGIN
     END IF;
   END IF;
 
+  IF _detector = 'battery-voltage' THEN
+    v_problem := public.fn_monitoring_number_problem(_params, 'warnV', 2, 1000, FALSE);
+    IF v_problem IS NOT NULL THEN RETURN 'warnV:' || v_problem; END IF;
+    v_problem := public.fn_monitoring_number_problem(_params, 'criticalV', 2, 1000, FALSE);
+    IF v_problem IS NOT NULL THEN RETURN 'criticalV:' || v_problem; END IF;
+    v_problem := public.fn_monitoring_number_problem(_params, 'cutoffV', 1, 1000, FALSE);
+    IF v_problem IS NOT NULL THEN RETURN 'cutoffV:' || v_problem; END IF;
+    IF (_params ->> 'criticalV')::NUMERIC >= (_params ->> 'warnV')::NUMERIC THEN
+      RETURN 'criticalV:order';
+    END IF;
+    IF (_params ->> 'criticalV')::NUMERIC <= (_params ->> 'cutoffV')::NUMERIC THEN
+      RETURN 'criticalV:cannot_fire';
+    END IF;
+  END IF;
+
   RETURN NULL;
 END;
 $$;
@@ -229,12 +294,15 @@ $$;
 --                    resolved  voltageV, restoreV, readings, durationMs
 --   battery-charge   opened    socPct, levelPct, readings (escalated alike)
 --                    resolved  socPct, restorePct, readings, durationMs
+--   battery-voltage  opened    packV, levelV, readings (escalated alike)
+--                    resolved  packV, readings, durationMs
 -- readings is whole, 1 to 10 (a confirming run, at most the confirmations);
 -- durationMs is whole, 0 to 10^12 (about 31 years); voltageV is 0 to 500
 -- (GRID_PLAUSIBLE_MAX_V in grid-outage.ts); floorV and restoreV are a rule's
 -- levels, 1 to 400; socPct is 0 to 100; levelPct is whole, 1 to 99;
--- restorePct is whole, 2 to 99. If a detector's facts change, change this
--- with it; monitoring_records.test.ts fails until both agree.
+-- restorePct is whole, 2 to 99; packV is 1 to 1500 (PACK_PLAUSIBLE_V in
+-- battery-voltage.ts); levelV is 2 to 1000. If a detector's facts change,
+-- change this with it; monitoring_records.test.ts fails until both agree.
 CREATE OR REPLACE FUNCTION public.fn_monitoring_incident_facts_error(_detector TEXT, _facts JSONB)
 RETURNS TEXT
 LANGUAGE plpgsql
@@ -247,7 +315,7 @@ DECLARE
   v_problem TEXT;
   v_field TEXT;
 BEGIN
-  IF _detector IS NULL OR _detector NOT IN ('battery-charge', 'gateway-offline', 'grid-outage') THEN
+  IF _detector IS NULL OR _detector NOT IN ('battery-charge', 'battery-voltage', 'gateway-offline', 'grid-outage') THEN
     RETURN 'detector:unknown';
   END IF;
   IF _facts IS NULL OR jsonb_typeof(_facts) <> 'object' THEN
@@ -264,6 +332,8 @@ BEGIN
                                                  ARRAY['durationMs', 'readings', 'restoreV', 'voltageV']))
     OR (_detector = 'battery-charge' AND v_keys IN (ARRAY['levelPct', 'readings', 'socPct'],
                                                     ARRAY['durationMs', 'readings', 'restorePct', 'socPct']))
+    OR (_detector = 'battery-voltage' AND v_keys IN (ARRAY['levelV', 'packV', 'readings'],
+                                                     ARRAY['durationMs', 'packV', 'readings']))
   ) THEN
     RETURN 'facts:shape';
   END IF;
@@ -278,6 +348,8 @@ BEGIN
       WHEN 'socPct'     THEN public.fn_monitoring_number_problem(_facts, v_field, 0, 100, FALSE)
       WHEN 'levelPct'   THEN public.fn_monitoring_number_problem(_facts, v_field, 1, 99, TRUE)
       WHEN 'restorePct' THEN public.fn_monitoring_number_problem(_facts, v_field, 2, 99, TRUE)
+      WHEN 'packV'      THEN public.fn_monitoring_number_problem(_facts, v_field, 1, 1500, FALSE)
+      WHEN 'levelV'     THEN public.fn_monitoring_number_problem(_facts, v_field, 2, 1000, FALSE)
     END;
     IF v_problem IS NOT NULL THEN
       RETURN v_field || ':' || v_problem;
@@ -582,3 +654,76 @@ $$;
 -- convention, as the lease functions are).
 REVOKE EXECUTE ON FUNCTION public.fn_monitoring_apply(UUID, UUID, UUID, TIMESTAMPTZ, JSONB, JSONB) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_monitoring_apply(UUID, UUID, UUID, TIMESTAMPTZ, JSONB, JSONB) TO service_role;
+
+-- ── 1d. fn_monitoring_coverage ──────────────────────────────────────────
+-- Header item 7. One row per detector with a state row on the microgrid
+-- (since Monitoring was last turned on), counts and times only:
+--   subjects         the subjects it holds state for (1 for a site check)
+--   usable           those with a usable reading since then
+--   last_reading_at  the latest reading judged, usable or not
+--   last_usable_at   the latest usable reading, NULL when none
+-- Refusals: monitoring_unauthenticated, monitoring_arguments,
+-- monitoring_forbidden. It asks no plugin.
+CREATE OR REPLACE FUNCTION public.fn_monitoring_coverage(_microgrid_id UUID)
+RETURNS TABLE (
+  detector TEXT,
+  subjects INTEGER,
+  usable INTEGER,
+  last_reading_at TIMESTAMPTZ,
+  last_usable_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_org UUID;
+  v_on TIMESTAMPTZ;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'monitoring_unauthenticated: sign in to read what Monitoring has read'
+      USING ERRCODE = '42501', DETAIL = 'monitoring_unauthenticated';
+  END IF;
+
+  IF _microgrid_id IS NULL THEN
+    RAISE EXCEPTION 'monitoring_arguments: a microgrid'
+      USING ERRCODE = '22023', DETAIL = 'monitoring_arguments';
+  END IF;
+
+  -- An unknown microgrid and one the caller may not access get the same
+  -- answer.
+  SELECT c.org_id
+    INTO v_org
+    FROM public.microgrids m
+    JOIN public.communities c ON c.id = m.community_id
+   WHERE m.id = _microgrid_id
+     AND user_can_access_microgrid(m.id);
+  IF v_org IS NULL THEN
+    RAISE EXCEPTION 'monitoring_forbidden: no such microgrid, or no access to it'
+      USING ERRCODE = '42501', DETAIL = 'monitoring_forbidden';
+  END IF;
+
+  -- NULL when Monitoring was never turned on through fn_mgm_set_plugin_enabled.
+  v_on := public.fn_monitoring_turned_on_at(v_org);
+
+  RETURN QUERY
+  SELECT s.detector,
+         count(*)::INTEGER,
+         count(*) FILTER (WHERE s.last_usable_at IS NOT NULL AND (v_on IS NULL OR s.last_usable_at >= v_on))::INTEGER,
+         max(s.last_reading_at) FILTER (WHERE v_on IS NULL OR s.last_reading_at >= v_on),
+         max(s.last_usable_at) FILTER (WHERE v_on IS NULL OR s.last_usable_at >= v_on)
+    FROM public.monitoring_detector_state s
+   WHERE s.microgrid_id = _microgrid_id
+     AND (v_on IS NULL OR s.last_evaluated_at >= v_on)
+   GROUP BY s.detector
+   ORDER BY s.detector;
+END;
+$$;
+
+-- Header item 5: decided by auth.uid(), which the service role does not
+-- carry, so authenticated alone (the operations functions' exception to the
+-- definer convention).
+REVOKE EXECUTE ON FUNCTION public.fn_monitoring_coverage(UUID) FROM PUBLIC, anon, service_role;
+GRANT  EXECUTE ON FUNCTION public.fn_monitoring_coverage(UUID) TO authenticated;

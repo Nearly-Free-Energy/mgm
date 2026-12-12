@@ -100,6 +100,13 @@ export type MonitoringIncident =
 /** A row of fn_monitoring_health: one microgrid's last evaluation and attempt, times only. */
 export type MonitoringHealthRow =
   Database["public"]["Functions"]["fn_monitoring_health"]["Returns"][number];
+/**
+ * A row of fn_monitoring_coverage (migration 20261213100000): what one
+ * detector has read on a microgrid since Monitoring was last turned on,
+ * counts and times only.
+ */
+export type MonitoringCoverageRow =
+  Database["public"]["Functions"]["fn_monitoring_coverage"]["Returns"][number];
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over

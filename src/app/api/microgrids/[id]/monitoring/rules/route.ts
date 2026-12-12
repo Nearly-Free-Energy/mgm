@@ -27,7 +27,8 @@ const reply = (answer: RouteAnswer) => NextResponse.json(answer.body, { status: 
  * `{ detector, enabled, confirmations, quiet_minutes, ... }` with each
  * detector's own fields: the grid outage's `floor_v` and `restore_v`;
  * battery charge's `reserve_pct`, `cutoff_pct`, `margin_pct` and
- * `warn_levels` (rows of `{ level_pct }`, which may be left out for none).
+ * `warn_levels` (rows of `{ level_pct }`, which may be left out for none);
+ * battery voltage's `warn_v`, `critical_v` and `cutoff_v`.
  * A detector's own fields are required for it and refused for the others
  * (400 `monitoring_params_invalid`, with `field`). A body of another shape
  * answers 400 `invalid_body`.
@@ -41,7 +42,9 @@ const reply = (answer: RouteAnswer) => NextResponse.json(answer.body, { status: 
  * and records the caller as who changed the rule.
  *
  * A second identical send changes nothing (20261212180000), so the action
- * declares repeat "safe".
+ * declares repeat "safe". For a battery rule saved on, the message says
+ * whether the microgrid has a battery device the check can read, from its
+ * devices as they stand, so the same send answers the same.
  *
  * Response: 200 `{ detector, enabled, updated_at, message }`, or
  * `{ error, code, field? }`.
@@ -74,7 +77,17 @@ export async function PUT(
   if (!composed.ok) return reply(failureAnswer(composed));
   try {
     const set = await composed.data.monitoring.setRule(microgrid.id, input.input);
-    return reply(set.ok ? ruleSetAnswer(set.data) : failureAnswer(set));
+    if (!set.ok) return reply(failureAnswer(set));
+    // A battery rule saved on: say at once if the microgrid has no battery
+    // device the check can read, a cheap read of its devices with the
+    // caller's own client and no vendor call (#456 review note 2). A read
+    // that fails says nothing; the rule is saved either way.
+    let batterySource: boolean | null = null;
+    if (set.data.enabled && (set.data.detector === "battery-charge" || set.data.detector === "battery-voltage")) {
+      const source = await composed.data.monitoring.hasBatterySource(microgrid.id);
+      batterySource = source.ok ? source.data : null;
+    }
+    return reply(ruleSetAnswer(set.data, batterySource));
   } finally {
     await composed.data.dispose();
   }

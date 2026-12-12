@@ -8369,10 +8369,11 @@
                     "enum": [
                       "gateway-offline",
                       "grid-outage",
-                      "battery-charge"
+                      "battery-charge",
+                      "battery-voltage"
                     ],
                     "title": "Condition",
-                    "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low"
+                    "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging"
                   },
                   "enabled": {
                     "type": "boolean",
@@ -8449,6 +8450,27 @@
                     "maximum": 20,
                     "title": "Margin (%)",
                     "description": "Battery charge only: an incident ends once the charge is this far above the highest level"
+                  },
+                  "warn_v": {
+                    "type": "number",
+                    "minimum": 2,
+                    "maximum": 1000,
+                    "title": "Warn below (V)",
+                    "description": "Battery voltage only: a pack voltage below this while the battery is not charging warns"
+                  },
+                  "critical_v": {
+                    "type": "number",
+                    "minimum": 2,
+                    "maximum": 1000,
+                    "title": "Critical below (V)",
+                    "description": "Battery voltage only: a pack voltage below this while the battery is not charging is critical; below the warn level and above the cut-off"
+                  },
+                  "cutoff_v": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "title": "Inverter cut-off (V)",
+                    "description": "Battery voltage only: the pack voltage at which the inverter shuts the site down; a reading under half of it, or over twice the warn level, counts as no reading"
                   }
                 },
                 "required": [
@@ -8583,10 +8605,11 @@
                   "enum": [
                     "gateway-offline",
                     "grid-outage",
-                    "battery-charge"
+                    "battery-charge",
+                    "battery-voltage"
                   ],
                   "title": "Condition",
-                  "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low"
+                  "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging"
                 },
                 "enabled": {
                   "type": "boolean",
@@ -8663,6 +8686,27 @@
                   "maximum": 20,
                   "title": "Margin (%)",
                   "description": "Battery charge only: an incident ends once the charge is this far above the highest level"
+                },
+                "warn_v": {
+                  "type": "number",
+                  "minimum": 2,
+                  "maximum": 1000,
+                  "title": "Warn below (V)",
+                  "description": "Battery voltage only: a pack voltage below this while the battery is not charging warns"
+                },
+                "critical_v": {
+                  "type": "number",
+                  "minimum": 2,
+                  "maximum": 1000,
+                  "title": "Critical below (V)",
+                  "description": "Battery voltage only: a pack voltage below this while the battery is not charging is critical; below the warn level and above the cut-off"
+                },
+                "cutoff_v": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "title": "Inverter cut-off (V)",
+                  "description": "Battery voltage only: the pack voltage at which the inverter shuts the site down; a reading under half of it, or over twice the warn level, counts as no reading"
                 }
               },
               "required": [

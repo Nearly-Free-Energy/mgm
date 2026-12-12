@@ -37,6 +37,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@supabase/supabase-js";
 import { composeMonitoring, composeMonitoringReader } from "@/lib/monitoring/compose";
 import { batteryCharge } from "@/lib/monitoring/detectors/battery-charge";
+import { batteryVoltage } from "@/lib/monitoring/detectors/battery-voltage";
 import { gatewayOffline } from "@/lib/monitoring/detectors/gateway-offline";
 import { gridOutage } from "@/lib/monitoring/detectors/grid-outage";
 import { BUNDLED_DETECTORS } from "@/lib/monitoring/registry";
@@ -90,6 +91,7 @@ const EMAIL = {
 const GRID = { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 };
 const GATEWAY = { confirmations: 3, quietMinutes: 30 };
 const CHARGE = { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 2, quietMinutes: 30 };
+const PACK = { warnV: 48, criticalV: 46, cutoffV: 44, confirmations: 3, quietMinutes: 30 };
 
 let managerA: TestUser;
 let managerB: TestUser;
@@ -208,6 +210,8 @@ function quietReturn(confirmations: number) {
   ];
   const grid = (volts: number) => (t: number) => answered(t, { grid: { l1: { value: volts, at: t } } });
   const soc = (pct: number) => (t: number) => answered(t, { battery: { socPct: { value: pct, at: t } } });
+  const pack = (volts: number, direction: "charging" | "idle") => (t: number) =>
+    answered(t, { battery: { voltageV: { value: volts, at: t }, powerW: { value: direction === "charging" ? -500 : 0, at: t, direction } } });
   return [
     {
       detector: "gateway-offline",
@@ -220,6 +224,10 @@ function quietReturn(confirmations: number) {
     {
       detector: "battery-charge",
       ...playEach(batteryCharge, { levelsPct: [40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations, quietMinutes: 30 }, sequence(soc(15), soc(80))),
+    },
+    {
+      detector: "battery-voltage",
+      ...playEach(batteryVoltage, { warnV: 48, criticalV: 46, cutoffV: 44, confirmations, quietMinutes: 30 }, sequence(pack(45, "idle"), pack(53, "charging"))),
     },
   ];
 }
@@ -321,7 +329,7 @@ const MAY_CHANGE: Record<(typeof TABLES)[number], string[]> = {
   monitoring_incidents: [],
 };
 
-const PERSON_FUNCTIONS = ["fn_monitoring_health", "fn_monitoring_set_rule"];
+const PERSON_FUNCTIONS = ["fn_monitoring_coverage", "fn_monitoring_health", "fn_monitoring_set_rule"];
 /**
  * The monitoring-evaluate job's functions (20261209140000), which
  * monitoring_evaluate.test.ts pins: left out here, since they are granted to
@@ -623,6 +631,7 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     for (const [who, client] of callers) {
       expectApiRoleRefused((await setRule(client, F.mgA, "grid-outage", GRID)).error, `${who} fn_monitoring_set_rule`);
       expectApiRoleRefused((await client.rpc("fn_monitoring_health", { _org_id: F.orgA })).error, `${who} fn_monitoring_health`);
+      expectApiRoleRefused((await client.rpc("fn_monitoring_coverage", { _microgrid_id: F.mgA })).error, `${who} fn_monitoring_coverage`);
     }
     for (const [who, client] of [...callers, ["org manager", managerA.client] as [string, SupabaseClient]]) {
       const params = await client.rpc("fn_monitoring_rule_params_error", { _detector: "grid-outage", _params: GRID });
@@ -644,8 +653,8 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     // Staff of B, where Monitoring is off, whatever the detector or params.
     expect((await detail(setRule(managerB.client, F.mgB, "battery-charge", { x: 1 })))?.details).toBe("monitoring_disabled");
     expect((await detail(setRule(superAdmin.client, F.mgB, "grid-outage", GRID)))?.details).toBe("monitoring_disabled");
-    // Staff of A: battery-voltage is not accepted yet (MON 7 #474), and a detector no registry holds is not either.
-    for (const detector of ["battery-voltage", "no-such-detector"]) {
+    // Staff of A: a detector no registry holds is not accepted.
+    for (const detector of ["no-such-detector"]) {
       expect((await detail(setRule(managerA.client, F.mgA, detector, GRID)))?.details, detector).toBe("monitoring_detector_unknown");
     }
     const params = await detail(setRule(managerA.client, F.mgA, "grid-outage", { ...GRID, restoreV: 50 }));
@@ -653,6 +662,8 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     // battery-charge is accepted (20261213100000), its levels judged in its own words.
     const levels = await detail(setRule(managerA.client, F.mgA, "battery-charge", { ...CHARGE, levelsPct: [30, 40] }));
     expect(levels).toMatchObject({ details: "monitoring_params_invalid", hint: "levelsPct:order" });
+    const volts = await detail(setRule(managerA.client, F.mgA, "battery-voltage", { ...PACK, criticalV: 44 }));
+    expect(volts).toMatchObject({ details: "monitoring_params_invalid", hint: "criticalV:cannot_fire" });
     expect(ownerRows(`SELECT 1 FROM public.monitoring_rules WHERE microgrid_id IN ('${F.mgA}', '${F.mgB}')`)).toEqual([]);
   });
 
@@ -772,6 +783,57 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     } finally {
       ownerExec(`DELETE FROM public.monitoring_microgrid_attempts WHERE microgrid_id IN ('${F.mgA}', '${F.mgB}')`);
       ownerExec(`DELETE FROM public.mgm_plugin_audit_log WHERE org_id IN ('${F.orgA}', '${F.orgB}') AND plugin_name = 'monitoring'`);
+    }
+  });
+
+  it("fn_monitoring_coverage answers staff of the microgrid with counts and times per detector, asking no plugin, setting aside rows from before Monitoring was last turned on, and refuses anyone else (20261213100000)", async () => {
+    const iso = (t: string | null) => (t === null ? null : new Date(t).toISOString());
+    const coverage = async (client: SupabaseClient, mg: string) => {
+      const { data, error } = await client.rpc("fn_monitoring_coverage", { _microgrid_id: mg });
+      expect(error).toBeNull();
+      return (data as Record<string, unknown>[]).map((row) => ({ ...row, last_reading_at: iso(row.last_reading_at as string | null), last_usable_at: iso(row.last_usable_at as string | null) }));
+    };
+    // What the job stores for A: a battery-voltage site row read but never usable, and gateway-offline's
+    // site row and gateway row, the site usable. The owner writes them, as no API role may.
+    ownerExec(
+      `INSERT INTO public.monitoring_detector_state (microgrid_id, detector, subject_edge_id, last_reading_at, last_usable_at, last_evaluated_at, last_attempt_at)
+         VALUES ('${F.mgA}', 'battery-voltage', NULL, '2026-12-09T11:40:00Z', NULL, '2026-12-09T11:40:00Z', '2026-12-09T11:40:00Z'),
+                ('${F.mgA}', 'gateway-offline', NULL, '2026-12-09T11:40:00Z', '2026-12-09T11:38:00Z', '2026-12-09T11:40:00Z', '2026-12-09T11:40:00Z'),
+                ('${F.mgA}', 'gateway-offline', '${F.edgeA}', '2026-12-09T11:40:00Z', NULL, '2026-12-09T11:40:00Z', '2026-12-09T11:40:00Z')`,
+    );
+    try {
+      const expected = [
+        { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T11:40:00.000Z", last_usable_at: null },
+        { detector: "gateway-offline", subjects: 2, usable: 1, last_reading_at: "2026-12-09T11:40:00.000Z", last_usable_at: "2026-12-09T11:38:00.000Z" },
+      ];
+      expect(await coverage(managerA.client, F.mgA)).toEqual(expected);
+      expect(await coverage(superAdmin.client, F.mgA)).toEqual(expected);
+      // Counts and times only: no subject's id, no state.
+      const { data } = await managerA.client.rpc("fn_monitoring_coverage", { _microgrid_id: F.mgA });
+      expect(Object.keys((data as object[])[0]).sort()).toEqual(["detector", "last_reading_at", "last_usable_at", "subjects", "usable"]);
+      // B has Monitoring off: its manager still reads it (it asks no plugin).
+      expect(await coverage(managerB.client, F.mgB)).toEqual([{ detector: "gateway-offline", subjects: 1, usable: 0, last_reading_at: null, last_usable_at: null }]);
+      // Anyone else, and an unknown microgrid, get monitoring_forbidden; no microgrid, monitoring_arguments.
+      for (const user of [managerB, tenantUser, noRole]) {
+        expect((await user.client.rpc("fn_monitoring_coverage", { _microgrid_id: F.mgA })).error?.details, user.userId).toBe("monitoring_forbidden");
+      }
+      expect((await superAdmin.client.rpc("fn_monitoring_coverage", { _microgrid_id: F.unknownMg })).error?.details).toBe("monitoring_forbidden");
+      expect((await managerA.client.rpc("fn_monitoring_coverage", { _microgrid_id: null as unknown as string })).error?.details).toBe("monitoring_arguments");
+      // Turned on again after the gateway rows were read: they are set aside, as the job sets them aside.
+      ownerExec(
+        `UPDATE public.monitoring_detector_state SET last_reading_at = '2026-12-09T12:10:00Z', last_evaluated_at = '2026-12-09T12:10:00Z'
+          WHERE microgrid_id = '${F.mgA}' AND detector = 'battery-voltage'`,
+      );
+      ownerExec(
+        `INSERT INTO public.mgm_plugin_audit_log (org_id, plugin_name, action, previous_enabled, new_enabled, created_at)
+           VALUES ('${F.orgA}', 'monitoring', 'enabled', false, true, '2026-12-09T12:00:00Z')`,
+      );
+      expect(await coverage(managerA.client, F.mgA)).toEqual([
+        { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T12:10:00.000Z", last_usable_at: null },
+      ]);
+    } finally {
+      ownerExec(`DELETE FROM public.monitoring_detector_state WHERE microgrid_id = '${F.mgA}'`);
+      ownerExec(`DELETE FROM public.mgm_plugin_audit_log WHERE org_id = '${F.orgA}' AND plugin_name = 'monitoring'`);
     }
   });
 
@@ -897,6 +959,26 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["battery-charge", '{"levelsPct": [95, 96], "reservePct": 97, "cutoffPct": 98, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}'],
       ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30, "floorV": 50}'],
       ["battery-charge", '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 1, "quietMinutes": 30}'],
+      // battery-voltage (20261213100000): fractions allowed, each at its edges and one past them, then its ordering.
+      ["battery-voltage", '{"warnV": 48, "criticalV": 46, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48.5, "criticalV": 46.25, "cutoffV": 44.1, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 1000, "criticalV": 999.9, "cutoffV": 999.8, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 3, "criticalV": 2, "cutoffV": 1, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 1.9, "criticalV": 1.5, "cutoffV": 1, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 1001, "criticalV": 46, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 1.9, "cutoffV": 1, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 46, "cutoffV": 0.9, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 46, "cutoffV": 1001, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": "48", "criticalV": 46, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": null, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 46, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 48, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 50, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 44, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 43, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 50, "cutoffV": 52, "confirmations": 3, "quietMinutes": 30}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 46, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30, "levelsPct": []}'],
+      ["battery-voltage", '{"warnV": 48, "criticalV": 46, "cutoffV": 44, "confirmations": 11, "quietMinutes": 30}'],
     ];
     const sql = ownerRows<{ i: number; problem: string | null }>(
       `SELECT i, public.fn_monitoring_rule_params_error(d, p) AS problem
@@ -920,19 +1002,19 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     }
   });
 
-  it("fn_monitoring_rule_params_error accepts battery-charge (20261213100000), refuses battery-voltage and a detector no registry holds as unknown, and params over 1 KiB, which checkParams does not judge", () => {
+  it("fn_monitoring_rule_params_error accepts both battery detectors (20261213100000), refuses a detector no registry holds as unknown, and params over 1 KiB, which checkParams does not judge", () => {
     const battery = '{"levelsPct": [40], "reservePct": 20, "cutoffPct": 10, "marginPct": 5, "confirmations": 3, "quietMinutes": 30}';
     expect(BUNDLED_DETECTORS["battery-charge"].checkParams(JSON.parse(battery)).ok).toBe(true);
     const long = `{"floorV": 50.${"0".repeat(1100)}1, "restoreV": 100, "confirmations": 3, "quietMinutes": 30}`;
     expect(gridOutage.checkParams(JSON.parse(long)).ok).toBe(true);
     expect(
-      ownerRows<{ battery: string | null; voltage: string; unknown: string; long: string }>(
+      ownerRows<{ battery: string | null; voltage: string | null; unknown: string; long: string }>(
         `SELECT public.fn_monitoring_rule_params_error('battery-charge', ${jsonb(battery)}) AS battery,
-                public.fn_monitoring_rule_params_error('battery-voltage', ${jsonb("{}")}) AS voltage,
+                public.fn_monitoring_rule_params_error('battery-voltage', ${jsonb(JSON.stringify(PACK))}) AS voltage,
                 public.fn_monitoring_rule_params_error('no-such-detector', ${jsonb("{}")}) AS unknown,
                 public.fn_monitoring_rule_params_error('grid-outage', ${jsonb(long)}) AS long`,
       ),
-    ).toEqual([{ battery: null, voltage: "detector:unknown", unknown: "detector:unknown", long: "params:too_large" }]);
+    ).toEqual([{ battery: null, voltage: null, unknown: "detector:unknown", long: "params:too_large" }]);
   });
 
   it("fn_monitoring_incident_facts_error accepts the facts every transition of each detector produces, and nothing else", () => {
@@ -974,6 +1056,18 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       // Reserve alone, no warn levels.
       const reserveOnly = { levelsPct: [], reservePct: 30, cutoffPct: 5, marginPct: 20, confirmations, quietMinutes: 5 };
       record("battery-charge", play(batteryCharge, reserveOnly, [30, 51].flatMap((pct, step) => Array.from({ length: confirmations }, (_, i) => soc(pct)(at(step * confirmations + i))))));
+      // The pack voltage at rest under the warn level, discharging under the critical one, then charging, with
+      // fractions read; and a 1000 V rule read at the top of its band, which PACK_PLAUSIBLE_V cuts to 1500 V.
+      const pack = (volts: number, direction: "charging" | "discharging" | "idle") => (t: number) =>
+        answered(t, { battery: { voltageV: { value: volts, at: t }, powerW: { value: direction === "charging" ? -500 : direction === "idle" ? 0 : 500, at: t, direction } } });
+      const sag = [pack(47.95, "idle"), pack(45.125, "discharging"), pack(53.3333, "charging")].flatMap((frame, step) =>
+        Array.from({ length: confirmations }, (_, i) => frame(at(step * confirmations + i))),
+      );
+      record("battery-voltage", play(batteryVoltage, { warnV: 48, criticalV: 46, cutoffV: 44.5, confirmations, quietMinutes: 5 }, sag));
+      const high = [pack(999, "idle"), pack(500.5, "idle"), pack(1500, "charging")].flatMap((frame, step) =>
+        Array.from({ length: confirmations }, (_, i) => frame(at(step * confirmations + i))),
+      );
+      record("battery-voltage", play(batteryVoltage, { warnV: 1000, criticalV: 999.5, cutoffV: 2, confirmations, quietMinutes: 5 }, high));
     }
     // A condition back inside the quiet period: it reopens once the quiet
     // period ends, reporting no more readings than its confirmations.
@@ -1003,6 +1097,9 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       "battery-charge:escalated",
       "battery-charge:opened",
       "battery-charge:resolved",
+      "battery-voltage:escalated",
+      "battery-voltage:opened",
+      "battery-voltage:resolved",
       "gateway-offline:opened",
       "gateway-offline:resolved",
       "grid-outage:opened",
@@ -1045,7 +1142,16 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["battery-charge", '{"socPct": 30, "restorePct": 100, "readings": 3, "durationMs": 0}', "restorePct:out_of_range"],
       ["battery-charge", '{"socPct": 0, "levelPct": 1, "readings": 1}', null],
       ["battery-charge", '{"socPct": 100, "restorePct": 99, "readings": 10, "durationMs": 0}', null],
-      ["battery-voltage", '{"voltageV": 48, "levelV": 46, "readings": 3}', "detector:unknown"],
+      ["battery-voltage", '{"voltageV": 47, "levelV": 48, "readings": 3}', "facts:shape"],
+      ["battery-voltage", '{"packV": 47, "levelV": 48, "readings": 3, "durationMs": 0}', "facts:shape"],
+      ["battery-voltage", '{"packV": 47, "readings": 3, "durationMs": 0, "restoreV": 50}', "facts:shape"],
+      ["battery-voltage", '{"packV": 0, "levelV": 48, "readings": 3}', "packV:out_of_range"],
+      ["battery-voltage", '{"packV": 1500.5, "levelV": 48, "readings": 3}', "packV:out_of_range"],
+      ["battery-voltage", '{"packV": "47", "levelV": 48, "readings": 3}', "packV:not_a_number"],
+      ["battery-voltage", '{"packV": 47, "levelV": 1.5, "readings": 3}', "levelV:out_of_range"],
+      ["battery-voltage", '{"packV": 47, "levelV": 1000.5, "readings": 3}', "levelV:out_of_range"],
+      ["battery-voltage", '{"packV": 1, "levelV": 2, "readings": 1}', null],
+      ["battery-voltage", '{"packV": 1500, "readings": 10, "durationMs": 0}', null],
       ["no-such-detector", '{"readings": 3}', "detector:unknown"],
     ];
     const answers = ownerRows<{ i: number; problem: string | null }>(

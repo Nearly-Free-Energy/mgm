@@ -20,6 +20,9 @@ import {
   buildRulesModel,
   NO_GATEWAY_NOTICE,
   NOTIFYING_OFF_NOTICE,
+  NO_BATTERY_DEVICE_NOTICE,
+  noUsableReading,
+  noUsableWarning,
   reserveCloseWarning,
   restoreVWarning,
   RULES_KEYS,
@@ -222,9 +225,9 @@ describe("monitoring.rules", () => {
       ...over,
     });
 
-  it("shows the gateway check and the grid outage on their defaults until set, battery charge off with no levels, and offers to change each from what it shows", () => {
+  it("shows the gateway check and the grid outage on their defaults until set, the battery rules off with no levels, and offers to change each from what it shows", () => {
     const model = build();
-    expect(model.body.sections.map((s) => s.title)).toEqual(["Gateway offline", "Grid outage", "Low battery charge", "Checking"]);
+    expect(model.body.sections.map((s) => s.title)).toEqual(["Gateway offline", "Grid outage", "Low battery charge", "Low battery voltage", "Checking"]);
     expect(keysOf(model).every((k) => (RULES_KEYS as readonly string[]).includes(k))).toBe(true);
     expect(fieldOf(model, "gateway_offline_checked")?.text).toBe("On, with defaults");
     expect(fieldOf(model, "grid_outage_settings")?.text).toBe("Outage below 50 V, back at 100 V; 3 checks in a row; 30 min quiet after an incident");
@@ -232,6 +235,7 @@ describe("monitoring.rules", () => {
     expect(fieldOf(model, "battery_charge_checked")?.text).toBe("Off: no levels entered");
     expect(fieldOf(model, "battery_charge_settings")?.text).toBe(UNSET_SETTINGS_TEXT);
     expect(fieldOf(model, "battery_charge_changed")?.text).toBe("Never");
+    expect(fieldOf(model, "battery_voltage_checked")?.text).toBe("Off: no levels entered");
     expect(model.subtitle).toMatch(/battery rules have no defaults/);
     expect(model.actions).toEqual([
       { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Gateway offline", prefill: { detector: "gateway-offline", enabled: true, confirmations: 3, quiet_minutes: 30 } },
@@ -242,6 +246,7 @@ describe("monitoring.rules", () => {
         prefill: { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 },
       },
       { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery charge", prefill: { detector: "battery-charge", enabled: true } },
+      { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery voltage", prefill: { detector: "battery-voltage", enabled: true } },
     ]);
     expect(model.notice).toBeUndefined();
     expect(fieldOf(model, "told")).toMatchObject({ ref: { href: `/organizations/${ORG}/notifications` } });
@@ -270,6 +275,56 @@ describe("monitoring.rules", () => {
       "Critical at the 20% reserve; inverter cut-off 10%; ends above 25%; 3 checks in a row; 30 min quiet after an incident",
     );
     expect(model.notice).toBeUndefined();
+  });
+
+  it("shows a stored battery voltage rule's levels in a sentence", () => {
+    const model = build({ rules: [rule("battery-voltage", true, { warnV: 48, criticalV: 46.5, cutoffV: 44, confirmations: 3, quietMinutes: 30 })] });
+    expect(fieldOf(model, "battery_voltage_settings")?.text).toBe(
+      "Warn below 48 V, critical below 46.5 V while not charging; inverter cut-off 44 V; 3 checks in a row; 30 min quiet after an incident",
+    );
+    expect(model.actions[3].prefill).toEqual({ detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48, critical_v: 46.5, cutoff_v: 44 });
+  });
+
+  it("warns at once, without refusing, while a battery rule is on and the microgrid has no battery device the check can read", () => {
+    const charge = rule("battery-charge", true, { levelsPct: [40], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 3, quietMinutes: 30 });
+    expect(build({ rules: [charge], batterySource: false }).notice).toEqual({ tone: "warning", text: NO_BATTERY_DEVICE_NOTICE });
+    // With one, or when it could not be read: no warning.
+    expect(build({ rules: [charge], batterySource: true }).notice).toBeUndefined();
+    expect(build({ rules: [charge], batterySource: null }).notice).toBeUndefined();
+    // No battery rule on: nothing to warn about.
+    expect(build({ batterySource: false }).notice).toBeUndefined();
+    expect(build({ rules: [{ ...charge, enabled: false }], batterySource: false }).notice).toBeUndefined();
+  });
+
+  it("warns while a battery-voltage rule is on and the site has given no usable pack voltage for 30 minutes since the rule was last changed, or since its last usable reading (#456 note 2)", () => {
+    // Saved at 08:00 (updated_at).
+    const pack = rule("battery-voltage", true, { warnV: 48, criticalV: 46, cutoffV: 44, confirmations: 3, quietMinutes: 30 });
+    const read = (lastReading: string, lastUsable: string | null) => [
+      { detector: "battery-voltage", subjects: 1, usable: lastUsable ? 1 : 0, last_reading_at: lastReading, last_usable_at: lastUsable as string },
+    ];
+    // Read for 30 minutes since it was saved, nothing usable: warned.
+    expect(build({ rules: [pack], batterySource: true, coverage: read("2026-12-02T08:30:00Z", null) }).notice).toEqual({
+      tone: "warning",
+      text: noUsableWarning("battery-voltage"),
+    });
+    expect(noUsableWarning("battery-voltage")).toMatch(/Check the battery device in Setup › Edges .* or the rule's levels/);
+    // Not yet 30 minutes: no warning.
+    expect(build({ rules: [pack], batterySource: true, coverage: read("2026-12-02T08:29:59Z", null) }).notice).toBeUndefined();
+    // Usable only before it was changed (levels entered for another pack): warned.
+    expect(build({ rules: [pack], batterySource: true, coverage: read("2026-12-02T09:00:00Z", "2026-12-02T07:59:00Z") }).notice?.text).toBe(
+      noUsableWarning("battery-voltage"),
+    );
+    // Usable since, and recent: no warning. Usable once, then nothing for 30 minutes (a sensor that died): warned.
+    expect(build({ rules: [pack], batterySource: true, coverage: read("2026-12-02T09:00:00Z", "2026-12-02T08:58:00Z") }).notice).toBeUndefined();
+    expect(build({ rules: [pack], batterySource: true, coverage: read("2026-12-02T09:30:00Z", "2026-12-02T09:00:00Z") }).notice?.text).toBe(
+      noUsableWarning("battery-voltage"),
+    );
+    // Never read yet, coverage unreadable, the rule off, or no device at all (that warning instead): not this one.
+    expect(build({ rules: [pack], batterySource: true, coverage: [] }).notice).toBeUndefined();
+    expect(build({ rules: [pack], batterySource: true, coverage: null }).notice).toBeUndefined();
+    expect(build({ rules: [{ ...pack, enabled: false }], batterySource: true, coverage: read("2026-12-02T09:00:00Z", null) }).notice).toBeUndefined();
+    expect(build({ rules: [pack], batterySource: false, coverage: read("2026-12-02T09:00:00Z", null) }).notice).toEqual({ tone: "warning", text: NO_BATTERY_DEVICE_NOTICE });
+    expect(noUsableReading({ updated_at: "2026-12-02T08:00:00Z" }, undefined)).toBe(false);
   });
 
   it("warns, without refusing, while the battery charge rule is on with its reserve less than 10 points above the cut-off", () => {

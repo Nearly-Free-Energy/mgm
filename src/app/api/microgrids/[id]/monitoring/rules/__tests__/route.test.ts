@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   maybeSingle: vi.fn(),
   rpc: vi.fn(),
   setRule: vi.fn(),
+  hasBatterySource: vi.fn(),
   roles: [] as unknown[],
 }));
 
@@ -87,8 +88,9 @@ beforeEach(() => {
   mocks.roles = [];
   mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
   mocks.maybeSingle.mockResolvedValue({ data: { id: MG, communities: { org_id: ORG } }, error: null });
-  mocks.compose.mockResolvedValue({ ok: true, data: { monitoring: { setRule: mocks.setRule }, dispose: mocks.dispose } });
+  mocks.compose.mockResolvedValue({ ok: true, data: { monitoring: { setRule: mocks.setRule, hasBatterySource: mocks.hasBatterySource }, dispose: mocks.dispose } });
   mocks.setRule.mockResolvedValue({ ok: true, data: stored() });
+  mocks.hasBatterySource.mockResolvedValue({ ok: true, data: true });
 });
 
 describe("PUT /api/microgrids/[id]/monitoring/rules", () => {
@@ -123,6 +125,7 @@ describe("PUT /api/microgrids/[id]/monitoring/rules", () => {
     const res = await put(CHARGE);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ detector: "battery-charge", message: expect.stringContaining("low battery charge") });
+    expect(mocks.hasBatterySource).toHaveBeenCalledWith(MG);
     expect(mocks.setRule).toHaveBeenCalledWith(MG, {
       detector: "battery-charge",
       enabled: true,
@@ -131,6 +134,28 @@ describe("PUT /api/microgrids/[id]/monitoring/rules", () => {
     // A refusal of the list names the body's field.
     mocks.setRule.mockResolvedValueOnce({ ok: false, status: 400, code: "monitoring_params_invalid", message: "bad", field: "params.levelsPct" });
     expect(await (await put({ ...CHARGE, warn_levels: [{ level_pct: 40 }, { level_pct: 60 }] })).json()).toMatchObject({ field: "warn_levels" });
+  });
+
+  it("says at once, without refusing, when a battery rule is saved on a microgrid with no battery device the check can read (#456 note 2)", async () => {
+    const PACK = { detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48, critical_v: 46, cutoff_v: 44 };
+    mocks.setRule.mockResolvedValue({ ok: true, data: stored({ detector: "battery-voltage" }) });
+    mocks.hasBatterySource.mockResolvedValueOnce({ ok: true, data: false });
+    const none = await put(PACK);
+    expect(none.status).toBe(200);
+    expect((await none.json()).message).toMatch(/no battery device MGM can read/);
+    expect(mocks.setRule).toHaveBeenCalledWith(MG, { detector: "battery-voltage", enabled: true, params: { confirmations: 3, quietMinutes: 30, warnV: 48, criticalV: 46, cutoffV: 44 } });
+    // With one: the rules page warns later if its readings are not usable.
+    expect((await (await put(PACK)).json()).message).toMatch(/warns if the site gives no usable pack voltage/);
+    // A read that fails says neither; the rule is saved all the same.
+    mocks.hasBatterySource.mockResolvedValueOnce({ ok: false, status: 503, code: "monitoring_unavailable", message: "x" });
+    expect((await (await put(PACK)).json()).message).not.toMatch(/no battery device/);
+    // A rule saved off, or the grid outage, asks nothing.
+    mocks.hasBatterySource.mockClear();
+    mocks.setRule.mockResolvedValueOnce({ ok: true, data: stored({ detector: "battery-voltage", enabled: false }) });
+    await put({ ...PACK, enabled: false });
+    mocks.setRule.mockResolvedValueOnce({ ok: true, data: stored() });
+    await put(GRID);
+    expect(mocks.hasBatterySource).not.toHaveBeenCalled();
   });
 
   it("answers 401 without a session, and 404 or 503 for a microgrid it cannot see or read, before composing", async () => {

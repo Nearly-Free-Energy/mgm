@@ -82,7 +82,12 @@ const LOW_CHARGE = incident(5, {
 });
 const GATEWAYS = new Map([[EDGE, "pi2"]]);
 
-const RULE_IDS: Readonly<Record<string, string>> = { "grid-outage": "000000000001", "gateway-offline": "000000000002", "battery-charge": "000000000003" };
+const RULE_IDS: Readonly<Record<string, string>> = {
+  "grid-outage": "000000000001",
+  "gateway-offline": "000000000002",
+  "battery-charge": "000000000003",
+  "battery-voltage": "000000000004",
+};
 const rule = (detector: string, enabled: boolean, params: Record<string, number | number[]>): MonitoringRule => ({
   id: `0e730000-0000-4000-8006-${RULE_IDS[detector]}`,
   microgrid_id: MG.id,
@@ -272,7 +277,9 @@ export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
  * gateway check on its defaults and the battery rules with no levels
  * entered; every rule off, with no gateway and Notifying off; a grid outage
  * whose restore level is above what a site's supply may reach, with its
- * warning; and a stored battery charge rule.
+ * warning; stored battery rules, the voltage one warned that the check has
+ * had no usable pack voltage since it was saved; and a battery rule on a
+ * microgrid with no battery device the check can read.
  */
 export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
   buildRulesModel({
@@ -315,11 +322,32 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     organizationId: ORG,
     microgridId: MG.id,
     timezone: MG.timezone,
-    rules: [rule("battery-charge", true, { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 3, quietMinutes: 30 })],
+    rules: [
+      rule("battery-charge", true, { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 3, quietMinutes: 30 }),
+      rule("battery-voltage", true, { warnV: 48, criticalV: 46, cutoffV: 44, confirmations: 3, quietMinutes: 30 }),
+    ],
     detectors,
     notifyingOn: true,
     hasGateway: true,
     lastCheckedAt: "2026-12-09T11:58:00Z",
+    batterySource: true,
+    coverage: [
+      { detector: "battery-charge", subjects: 1, usable: 1, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: "2026-12-09T11:58:00Z" },
+      { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: null as unknown as string },
+    ],
+    fmt,
+  }),
+  buildRulesModel({
+    organizationId: ORG,
+    microgridId: MG.id,
+    timezone: MG.timezone,
+    rules: [rule("battery-charge", true, { levelsPct: [], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 3, quietMinutes: 30 })],
+    detectors,
+    notifyingOn: true,
+    hasGateway: true,
+    lastCheckedAt: null,
+    batterySource: false,
+    coverage: [],
     fmt,
   }),
 ];

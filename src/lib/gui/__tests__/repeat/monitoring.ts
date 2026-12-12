@@ -5,11 +5,13 @@
  *
  * `monitoring.set-rule` is "safe": the first send stores the rule, and the
  * second, the same body, finds it as it is and changes nothing, not even
- * who changed it last or when (20261212180000). Three cases: a grid outage
+ * who changed it last or when (20261212180000). Four cases: a grid outage
  * rule, with its two voltages, stored where none was; the gateway check
  * turned off where the seed stored it on, so the first send changes a row
- * that exists and the second leaves it; and a battery charge rule with its
- * warn levels as a list (MON 7, #474), stored where none was.
+ * that exists and the second leaves it; a battery charge rule with its warn
+ * levels as a list, and a battery voltage rule (MON 7, #474), each stored
+ * where none was. The site has no battery device, so both battery answers
+ * say so, the same each time (the route reads the devices, not the site).
  */
 import { MONITORING_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { cleanupTestData, createTestUser, serviceClient } from "@/lib/supabase/__tests__/rls.helpers";
@@ -56,6 +58,15 @@ export const MONITORING_CASES: CaseModule = {
         }),
         first: 200,
         firstAnswer: { detector: "battery-charge", enabled: true },
+        second: 200,
+      },
+      // Battery voltage's levels, with fractions: stored, then the same again, nothing written.
+      {
+        as: "manager",
+        params: { id: MG },
+        body: () => ({ detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48.5, critical_v: 46, cutoff_v: 44 }),
+        first: 200,
+        firstAnswer: { detector: "battery-voltage", enabled: true },
         second: 200,
       },
     ],

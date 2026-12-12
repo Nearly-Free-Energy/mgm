@@ -18,12 +18,13 @@
  * mirror of the same rules (monitoring_records.test.ts), refuses again whatever
  * reaches it.
  */
-import type { MonitoringRule } from "@/lib/types/domain";
+import type { MonitoringCoverageRow, MonitoringRule } from "@/lib/types/domain";
 import {
   monitoringDisabled,
   monitoringFailure,
   monitoringGateUnavailable,
   monitoringRefusal,
+  monitoringUnavailable,
   type MonitoringFailure,
   type MonitoringResult,
 } from "./errors";
@@ -71,6 +72,28 @@ export class MonitoringCapability extends MonitoringReader implements Monitoring
     const answer = await this.repo.listRules(microgridId);
     if (answer.error) return monitoringRefusal(answer.error);
     return { ok: true, data: answer.data };
+  }
+
+  async coverage(microgridId: string): Promise<MonitoringResult<MonitoringCoverageRow[]>> {
+    const ended = this.inactive();
+    if (ended) return ended;
+    const refused = await this.requireMicrogrid(microgridId);
+    if (refused) return refused;
+    const answer = await this.repo.coverage(microgridId);
+    if (answer.error) return monitoringRefusal(answer.error);
+    return { ok: true, data: answer.data };
+  }
+
+  async hasBatterySource(microgridId: string): Promise<MonitoringResult<boolean>> {
+    const ended = this.inactive();
+    if (ended) return ended;
+    const refused = await this.requireMicrogrid(microgridId);
+    if (refused) return refused;
+    try {
+      return { ok: true, data: await this.repo.hasBatterySource(microgridId) };
+    } catch {
+      return monitoringUnavailable();
+    }
   }
 
   async setRule(microgridId: string, input: unknown): Promise<MonitoringResult<MonitoringRule>> {

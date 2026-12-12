@@ -31,6 +31,8 @@ const rule: MonitoringRule = {
   updated_by: "user-1",
 };
 
+const COVERAGE = { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T10:40:00Z", last_usable_at: null as unknown as string };
+
 const incident = (over: Partial<MonitoringIncident> = {}): MonitoringIncident => ({
   id: INCIDENT,
   org_id: ORG,
@@ -59,6 +61,8 @@ function repo(overrides: Partial<MonitoringRepository> = {}): MonitoringReposito
     setRule: vi.fn(async () => ({ data: rule, error: null })),
     health: vi.fn(async () => ({ data: [], error: null })),
     listOrganizationRules: vi.fn(async () => ({ data: [rule], error: null })),
+    coverage: vi.fn(async () => ({ data: [COVERAGE], error: null })),
+    hasBatterySource: vi.fn(async () => true),
     ...overrides,
   };
 }
@@ -217,6 +221,24 @@ describe("MonitoringCapability reads", () => {
     });
     expect(await capability(r).health()).toMatchObject({ status: 403, code: "monitoring_forbidden" });
     expect(r.health).toHaveBeenCalledWith(ORG);
+  });
+
+  it("reads what each detector has read on a microgrid, and whether it has a readable battery device, after checking its organization (#474)", async () => {
+    const r = repo();
+    expect(await capability(r).coverage(MICROGRID)).toEqual({ ok: true, data: [COVERAGE] });
+    expect(r.coverage).toHaveBeenCalledWith(MICROGRID);
+    expect(await capability(r).hasBatterySource(MICROGRID)).toEqual({ ok: true, data: true });
+    // Another organization's microgrid is refused before either read.
+    const other = repo({ getMicrogridOrganization: vi.fn(async () => ({ microgridId: MICROGRID, orgId: OTHER_ORG })) });
+    expect(await capability(other).coverage(MICROGRID)).toMatchObject({ ok: false, code: "monitoring_scope_mismatch" });
+    expect(await capability(other).hasBatterySource(MICROGRID)).toMatchObject({ ok: false, code: "monitoring_scope_mismatch" });
+    expect(other.coverage).not.toHaveBeenCalled();
+    expect(other.hasBatterySource).not.toHaveBeenCalled();
+    // A failed read of the devices is unavailable, not "no battery".
+    const down = repo({ hasBatterySource: vi.fn(async () => Promise.reject(new Error("down"))) });
+    expect(await capability(down).hasBatterySource(MICROGRID)).toMatchObject({ ok: false, status: 503 });
+    const refused = repo({ coverage: vi.fn(async () => ({ data: null, error: { code: "42501", details: "monitoring_forbidden", message: "x" } })) });
+    expect(await capability(refused).coverage(MICROGRID)).toMatchObject({ status: 403, code: "monitoring_forbidden" });
   });
 
   it("reads the organization's stored rules for this request's organization, and maps their refusal", async () => {

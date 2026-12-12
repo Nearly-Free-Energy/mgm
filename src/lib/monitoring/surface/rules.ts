@@ -17,7 +17,9 @@ import "server-only";
  * with too (../registered.ts). The microgrid (its zone and whether it has a
  * gateway) and Notifying's state are read with the person's own client
  * (./reads.ts), and when the microgrid was last checked through the
- * capability's health.
+ * capability's health; what each detector has read there (coverage) and
+ * whether it has a battery device the check can read (hasBatterySource),
+ * for the battery rules' warnings, through the capability too.
  */
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { NOTIFYING_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -44,6 +46,10 @@ export async function loadRules(req: SurfaceRequest): Promise<Loaded<LoadedModel
     const health = await composed.data.monitoring.health();
     if (!health.ok) return monitoringLoadRefusal(health);
     const checked = health.data.find((row) => row.microgrid_id === microgrid.id);
+    // The battery rules' warnings (./rules-model.ts): a read that fails
+    // shows no warning rather than failing the page.
+    const coverage = await composed.data.monitoring.coverage(microgrid.id);
+    const batterySource = await composed.data.monitoring.hasBatterySource(microgrid.id);
     return {
       ok: true,
       model: buildRulesModel({
@@ -57,6 +63,8 @@ export async function loadRules(req: SurfaceRequest): Promise<Loaded<LoadedModel
         notifyingOn: (await pluginOn(req.supabase, req.organizationId, NOTIFYING_PLUGIN_NAME)) === true,
         hasGateway: microgrid.hasGateway,
         lastCheckedAt: checked?.last_evaluated_at ?? null,
+        coverage: coverage.ok ? coverage.data : null,
+        batterySource: batterySource.ok ? batterySource.data : null,
         fmt: req.fmt,
       }),
     };

@@ -37,7 +37,8 @@
  *
  * An escalation is handed over only when it raises the incident's severity
  * (fn_monitoring_apply, 20261213100000 header item 4), so a battery charge
- * escalation that reaches this copy is the one to the reserve.
+ * escalation that reaches this copy is the one to the reserve, and a
+ * battery voltage one the one below the critical level.
  */
 import { z } from "zod";
 import { MONITORING_PLUGIN_NAME } from "@/lib/plugins/bundled";
@@ -54,7 +55,7 @@ const instant = z.number().int().min(0).max(8_640_000_000_000_000);
 export const IncidentNoticeFacts = z.strictObject({
   microgridId: z.guid(),
   incidentId: z.guid(),
-  detector: z.enum(["gateway-offline", "grid-outage", "battery-charge"]),
+  detector: z.enum(["gateway-offline", "grid-outage", "battery-charge", "battery-voltage"]),
   subject: z.enum(["site", "gateway"]),
   /** When the condition began: the first reading of the run that confirmed the incident. */
   startedAt: instant,
@@ -74,6 +75,10 @@ export const IncidentNoticeFacts = z.strictObject({
   levelPct: z.number().int().min(1).max(99).optional(),
   /** The charge above which it ends, % (battery-charge, resolved). */
   restorePct: z.number().int().min(2).max(99).optional(),
+  /** The pack voltage read, in V (battery-voltage). */
+  packV: z.number().min(1).max(1500).optional(),
+  /** The level crossed, in V (battery-voltage, opened and escalated): the rule's warn or critical level. */
+  levelV: z.number().min(2).max(1000).optional(),
   /** From when the condition began to when its recovery began (resolved). */
   durationMs: z.number().int().min(0).max(1_000_000_000_000).optional(),
 });
@@ -123,6 +128,8 @@ export function formatDuration(ms: number): string {
 }
 
 const volts = (value: number | undefined) => (value === undefined ? "an unknown voltage" : `${Math.round(value)} V`);
+/** A pack voltage to a tenth of a volt, as a pack's levels are set ("47.6 V"). */
+const volts1 = (value: number | undefined) => (value === undefined ? "an unknown voltage" : `${Number(value.toFixed(1))} V`);
 const pct = (value: number | undefined) => (value === undefined ? "an unknown level" : `${Math.round(value)}%`);
 
 /** What the condition is, by detector and subject, for each kind of notice. */
@@ -163,6 +170,23 @@ function copy(facts: IncidentNoticeFacts, labels: IncidentNoticeLabels): {
       resolved: [
         `${name}: the battery has charged again`,
         `The battery at ${name} is back above ${pct(facts.restorePct)}, at ${pct(facts.socPct)}, on ${facts.readings} readings in a row.${lasted}`,
+      ],
+    };
+  }
+  if (facts.detector === "battery-voltage") {
+    return {
+      condition: "the low battery voltage",
+      opened: [
+        `${name}: the battery voltage is low`,
+        `The battery pack at ${name} has been below ${volts1(facts.levelV)} while not charging on ${facts.readings} readings in a row, since ${since}. The last pack voltage read was ${volts1(facts.packV)}.`,
+      ],
+      escalated: [
+        `${name}: the battery voltage is critical`,
+        `The battery pack at ${name} has been below its critical level of ${volts1(facts.levelV)} while not charging on ${facts.readings} readings in a row. The last pack voltage read was ${volts1(facts.packV)}. The low voltage began ${since}.`,
+      ],
+      resolved: [
+        `${name}: the battery is charging again`,
+        `The battery at ${name} has been charging on ${facts.readings} readings in a row, at ${volts1(facts.packV)}.${lasted}`,
       ],
     };
   }

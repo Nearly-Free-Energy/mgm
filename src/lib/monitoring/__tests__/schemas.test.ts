@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { batteryCharge } from "../detectors/battery-charge";
+import { batteryVoltage } from "../detectors/battery-voltage";
 import { gatewayOffline } from "../detectors/gateway-offline";
 import { gridOutage } from "../detectors/grid-outage";
 import { SET_RULE_BODY_VERSION, SetRuleBody, bodyFieldOf, bodyFieldsOf, ruleInputOf, type SetRuleInput } from "../schemas";
@@ -16,6 +17,7 @@ const shape = (schema: z.ZodType) => {
 };
 
 const GRID: SetRuleInput = { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 };
+const PACK: SetRuleInput = { detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48.5, critical_v: 46, cutoff_v: 44 };
 const CHARGE: SetRuleInput = {
   detector: "battery-charge",
   enabled: true,
@@ -34,7 +36,9 @@ describe("monitoring.set-rule's body", () => {
       {
         properties: [
           "confirmations",
+          "critical_v",
           "cutoff_pct",
+          "cutoff_v",
           "detector",
           "enabled",
           "floor_v",
@@ -43,6 +47,7 @@ describe("monitoring.set-rule's body", () => {
           "reserve_pct",
           "restore_v",
           "warn_levels",
+          "warn_v",
         ],
         required: ["confirmations", "detector", "enabled", "quiet_minutes"],
       },
@@ -54,6 +59,7 @@ describe("monitoring.set-rule's body", () => {
   it("holds each field to the detectors' own ranges and refuses other keys and detectors", () => {
     expect(SetRuleBody.safeParse(GRID).success).toBe(true);
     expect(SetRuleBody.safeParse(CHARGE).success).toBe(true);
+    expect(SetRuleBody.safeParse(PACK).success).toBe(true);
     for (const bad of [
       { ...GRID, confirmations: 1 },
       { ...GRID, confirmations: 11 },
@@ -61,7 +67,11 @@ describe("monitoring.set-rule's body", () => {
       { ...GRID, quiet_minutes: 4 },
       { ...GRID, floor_v: 0 },
       { ...GRID, restore_v: 401 },
-      { ...GRID, detector: "battery-voltage" },
+      { ...GRID, detector: "no-such-detector" },
+      { ...PACK, warn_v: 1 },
+      { ...PACK, critical_v: 1001 },
+      { ...PACK, cutoff_v: 0 },
+      { ...PACK, warn_v: "48" },
       { ...GRID, enabled: "yes" },
       { ...CHARGE, reserve_pct: 20.5 },
       { ...CHARGE, cutoff_pct: 99 },
@@ -93,6 +103,15 @@ describe("monitoring.set-rule's body", () => {
       },
     });
     if (charge.ok) expect(batteryCharge.checkParams(charge.input.params).ok).toBe(true);
+    const pack = ruleInputOf(PACK);
+    expect(pack).toEqual({
+      ok: true,
+      input: { detector: "battery-voltage", enabled: true, params: { confirmations: 3, quietMinutes: 30, warnV: 48.5, criticalV: 46, cutoffV: 44 } },
+    });
+    if (pack.ok) {
+      expect(batteryVoltage.checkParams(pack.input.params).ok).toBe(true);
+      expect({ detector: "battery-voltage", enabled: true, ...bodyFieldsOf(pack.input.params) }).toEqual(PACK);
+    }
     // Warn levels left out: the reserve alone.
     const { warn_levels: _levels, ...reserveOnly } = CHARGE;
     void _levels;
@@ -120,6 +139,14 @@ describe("monitoring.set-rule's body", () => {
     expect(ruleInputOf({ ...GRID, warn_levels: [] })).toMatchObject({ ok: false, problem: { field: "warn_levels" } });
   });
 
+  it("requires battery voltage's three levels, and refuses them for any other detector", () => {
+    for (const field of ["warn_v", "critical_v", "cutoff_v"] as const) {
+      expect(ruleInputOf({ ...PACK, [field]: undefined }), field).toMatchObject({ ok: false, problem: { field } });
+      expect(ruleInputOf({ ...CHARGE, [field]: 40 }), field).toMatchObject({ ok: false, problem: { field, message: "Only a battery voltage rule takes pack voltages." } });
+    }
+    expect(ruleInputOf({ ...PACK, reserve_pct: 20 })).toMatchObject({ ok: false, problem: { field: "reserve_pct" } });
+  });
+
   it("requires both voltages for a grid outage and refuses either for the gateway check", () => {
     expect(ruleInputOf({ ...GRID, floor_v: undefined })).toMatchObject({ ok: false, problem: { field: "floor_v" } });
     expect(ruleInputOf({ ...GRID, restore_v: undefined })).toMatchObject({ ok: false, problem: { field: "restore_v" } });
@@ -140,9 +167,26 @@ describe("monitoring.set-rule's body", () => {
         "params.reservePct",
         "params.cutoffPct",
         "params.marginPct",
+        "params.warnV",
+        "params.criticalV",
+        "params.cutoffV",
         "detector",
         "params",
       ].map(bodyFieldOf),
-    ).toEqual(["confirmations", "quiet_minutes", "floor_v", "restore_v", "warn_levels", "reserve_pct", "cutoff_pct", "margin_pct", "detector", "params"]);
+    ).toEqual([
+      "confirmations",
+      "quiet_minutes",
+      "floor_v",
+      "restore_v",
+      "warn_levels",
+      "reserve_pct",
+      "cutoff_pct",
+      "margin_pct",
+      "warn_v",
+      "critical_v",
+      "cutoff_v",
+      "detector",
+      "params",
+    ]);
   });
 });

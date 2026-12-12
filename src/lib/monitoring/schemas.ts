@@ -19,7 +19,7 @@
  * The capability (setRule) and the database (fn_monitoring_rule_params_error)
  * judge the settings again, in the detector's own words; this holds the
  * shape and the ranges, which come from the detectors (../params.ts,
- * GRID_OUTAGE_FIELDS, BATTERY_CHARGE_FIELDS).
+ * GRID_OUTAGE_FIELDS, BATTERY_CHARGE_FIELDS, BATTERY_VOLTAGE_FIELDS).
  *
  * The detectors are those the database accepts a rule for
  * (SET_RULE_DETECTORS; __tests__/sql-mirror.test.ts holds it to the SQL
@@ -30,11 +30,12 @@
  */
 import { z } from "zod";
 import { BATTERY_CHARGE_FIELDS, BATTERY_CHARGE_LISTS } from "./detectors/battery-charge";
+import { BATTERY_VOLTAGE_FIELDS } from "./detectors/battery-voltage";
 import { GRID_OUTAGE_FIELDS } from "./detectors/grid-outage";
 import { COMMON_FIELDS } from "./params";
 
 /** The detectors a rule may be set for: the database's list (20261209110000 header item 2). */
-export const SET_RULE_DETECTORS = ["gateway-offline", "grid-outage", "battery-charge"] as const;
+export const SET_RULE_DETECTORS = ["gateway-offline", "grid-outage", "battery-charge", "battery-voltage"] as const;
 export type SetRuleDetector = (typeof SET_RULE_DETECTORS)[number];
 
 /**
@@ -84,11 +85,11 @@ const volts = (range: { min: number; max: number }, title: string, description: 
 export const SetRuleBody = z.strictObject(
   {
     detector: z
-      .enum(SET_RULE_DETECTORS, { error: "detector must be gateway-offline, grid-outage or battery-charge." })
+      .enum(SET_RULE_DETECTORS, { error: "detector must be gateway-offline, grid-outage, battery-charge or battery-voltage." })
       .meta({
         title: "Condition",
         description:
-          "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low",
+          "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging",
       }),
     enabled: z
       .boolean({ error: "enabled must be true or false." })
@@ -142,6 +143,21 @@ export const SetRuleBody = z.strictObject(
       "Margin (%)",
       "Battery charge only: an incident ends once the charge is this far above the highest level",
     ).optional(),
+    warn_v: volts(
+      BATTERY_VOLTAGE_FIELDS.warnV,
+      "Warn below (V)",
+      "Battery voltage only: a pack voltage below this while the battery is not charging warns",
+    ),
+    critical_v: volts(
+      BATTERY_VOLTAGE_FIELDS.criticalV,
+      "Critical below (V)",
+      "Battery voltage only: a pack voltage below this while the battery is not charging is critical; below the warn level and above the cut-off",
+    ),
+    cutoff_v: volts(
+      BATTERY_VOLTAGE_FIELDS.cutoffV,
+      "Inverter cut-off (V)",
+      "Battery voltage only: the pack voltage at which the inverter shuts the site down; a reading under half of it, or over twice the warn level, counts as no reading",
+    ),
   },
   { error: bodyError },
 );
@@ -153,7 +169,7 @@ export type SetRuleInput = z.infer<typeof SetRuleBody>;
 export type RuleInput = { detector: SetRuleDetector; enabled: boolean; params: Record<string, number | number[]> };
 
 /** A body field only some detectors take. */
-type OwnField = "floor_v" | "restore_v" | "warn_levels" | "reserve_pct" | "cutoff_pct" | "margin_pct";
+type OwnField = "floor_v" | "restore_v" | "warn_levels" | "reserve_pct" | "cutoff_pct" | "margin_pct" | "warn_v" | "critical_v" | "cutoff_v";
 
 /** A body field the route refuses, with fixed copy. */
 export type RuleFieldProblem = { field: OwnField; message: string };
@@ -169,6 +185,7 @@ const DETECTOR_FIELDS: Readonly<Record<SetRuleDetector, readonly OwnField[]>> = 
   "gateway-offline": [],
   "grid-outage": ["floor_v", "restore_v"],
   "battery-charge": ["reserve_pct", "cutoff_pct", "margin_pct", "warn_levels"],
+  "battery-voltage": ["warn_v", "critical_v", "cutoff_v"],
 };
 const MISSING: Readonly<Record<OwnField, string>> = {
   floor_v: "A grid outage rule needs the voltage the outage is below.",
@@ -177,6 +194,9 @@ const MISSING: Readonly<Record<OwnField, string>> = {
   reserve_pct: "A battery charge rule needs its reserve level.",
   cutoff_pct: "A battery charge rule needs the inverter's cut-off.",
   margin_pct: "A battery charge rule needs the margin above its highest level at which an incident ends.",
+  warn_v: "A battery voltage rule needs the voltage it warns below.",
+  critical_v: "A battery voltage rule needs the voltage that is critical below.",
+  cutoff_v: "A battery voltage rule needs the inverter's cut-off voltage.",
 };
 const OWNER: Readonly<Record<OwnField, string>> = {
   floor_v: "Only a grid outage rule takes voltages.",
@@ -185,6 +205,9 @@ const OWNER: Readonly<Record<OwnField, string>> = {
   reserve_pct: "Only a battery charge rule takes charge levels.",
   cutoff_pct: "Only a battery charge rule takes charge levels.",
   margin_pct: "Only a battery charge rule takes charge levels.",
+  warn_v: "Only a battery voltage rule takes pack voltages.",
+  critical_v: "Only a battery voltage rule takes pack voltages.",
+  cutoff_v: "Only a battery voltage rule takes pack voltages.",
 };
 const OWN_FIELDS = Object.keys(OWNER) as OwnField[];
 
@@ -211,6 +234,7 @@ export function ruleInputOf(body: SetRuleInput): { ok: true; input: RuleInput } 
       marginPct: body.margin_pct,
     });
   }
+  if (body.detector === "battery-voltage") Object.assign(params, { warnV: body.warn_v, criticalV: body.critical_v, cutoffV: body.cutoff_v });
   return { ok: true, input: { detector: body.detector, enabled: body.enabled, params } };
 }
 
@@ -228,6 +252,9 @@ const BODY_FIELDS: Readonly<Record<string, string>> = {
   "params.reservePct": "reserve_pct",
   "params.cutoffPct": "cutoff_pct",
   "params.marginPct": "margin_pct",
+  "params.warnV": "warn_v",
+  "params.criticalV": "critical_v",
+  "params.cutoffV": "cutoff_v",
 };
 export const bodyFieldOf = (field: string): string => BODY_FIELDS[field] ?? field;
 
@@ -252,5 +279,8 @@ export function bodyFieldsOf(params: Readonly<Record<string, unknown>>): RuleBod
   set("reserve_pct", n("reservePct"));
   set("cutoff_pct", n("cutoffPct"));
   set("margin_pct", n("marginPct"));
+  set("warn_v", n("warnV"));
+  set("critical_v", n("criticalV"));
+  set("cutoff_v", n("cutoffV"));
   return out;
 }

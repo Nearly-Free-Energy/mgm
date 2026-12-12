@@ -62,6 +62,7 @@ export const INCIDENT_KEYS = [
   "floor",
   "restore",
   "charge",
+  "pack_voltage",
   "level",
   "ends_above",
   "readings",
@@ -127,8 +128,12 @@ function factFields(incident: MonitoringIncident, fmt: Fmt): Field[] {
   if (restore !== null) fields.push({ key: "restore", label: "Back at", value: fmt.number(restore, "V") });
   const charge = number(facts, "socPct");
   if (charge !== null) fields.push({ key: "charge", label: "Charge read", value: fmt.percent(charge) });
+  const packV = number(facts, "packV");
+  if (packV !== null) fields.push({ key: "pack_voltage", label: "Pack voltage", value: fmt.number(packV, "V") });
   const levelPct = number(facts, "levelPct");
   if (levelPct !== null) fields.push({ key: "level", label: "Level crossed", value: fmt.percent(levelPct) });
+  const levelV = number(facts, "levelV");
+  if (levelV !== null) fields.push({ key: "level", label: "Level crossed", value: fmt.number(levelV, "V") });
   const endsAbove = number(facts, "restorePct");
   if (endsAbove !== null) fields.push({ key: "ends_above", label: "Ends above", value: fmt.percent(endsAbove) });
   const readings = number(facts, "readings");
