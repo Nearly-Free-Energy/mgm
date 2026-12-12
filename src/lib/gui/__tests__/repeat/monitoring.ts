@@ -5,7 +5,7 @@
  *
  * `monitoring.set-rule` is "safe": the first send stores the rule, and the
  * second, the same body, finds it as it is and changes nothing, not even
- * who changed it last or when (20261209150000). Two cases: a grid outage
+ * who changed it last or when (20261212110000). Two cases: a grid outage
  * rule, with its two voltages, stored where none was; and the gateway check
  * turned off where the seed stored it on, so the first send changes a row
  * that exists and the second leaves it.

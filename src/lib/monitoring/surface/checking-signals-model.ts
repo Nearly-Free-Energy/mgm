@@ -27,7 +27,7 @@
  *     site, its backend is not set up, or its evaluation is refused. That
  *     holds for a microgrid never evaluated too: MON 5 stamps its attempts
  *     row (fn_monitoring_mark_attempt), which fn_monitoring_health reads
- *     (20261209150000 header item 4). Critical.
+ *     (20261212110000 header item 4). Critical.
  *   - `never`: no evaluation and no attempt are stored since Monitoring was
  *     last turned on (fn_monitoring_health sets older times aside). Warn:
  *     Monitoring was turned on, or the microgrid added, since the last
@@ -70,7 +70,7 @@ export type CheckedMicrogrid = {
 
 /**
  * One row of fn_monitoring_health. Both times are NULL for a microgrid never
- * checked since Monitoring was last turned on (20261209150000), which the
+ * checked since Monitoring was last turned on (20261212110000), which the
  * generated row type does not say, so they are read as nullable here.
  */
 export type HealthTimes = { [K in keyof MonitoringHealthRow]: K extends "microgrid_id" ? string : string | null };

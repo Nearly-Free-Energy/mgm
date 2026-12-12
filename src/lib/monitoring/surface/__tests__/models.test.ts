@@ -341,7 +341,7 @@ describe("monitoring.checking watcher", () => {
     expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(NOT_CHECKED_AFTER_MS) }, true, NOW)).toBe("stale");
   });
 
-  it("reports a microgrid tried and never evaluated (its attempts row only, 20261209150000) as critical, not as never checked", () => {
+  it("reports a microgrid tried and never evaluated (its attempts row only, 20261212110000) as critical, not as never checked", () => {
     const signals = buildCheckingSignals({
       microgrids: [mg("a-tried")],
       health: [{ microgrid_id: "a-tried", last_evaluated_at: null, last_attempt_at: ago(30_000) }],
