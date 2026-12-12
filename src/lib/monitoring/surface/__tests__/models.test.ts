@@ -230,7 +230,7 @@ describe("monitoring.rules", () => {
 
   it("says incidents show only in MGM while Notifying is off, and that a microgrid with no gateway has nothing to check", () => {
     const model = build({ notifyingOn: false, hasGateway: false });
-    expect(model.notice).toEqual({ tone: "warning", text: `${NO_GATEWAY_NOTICE} ${NOTIFYING_OFF_NOTICE}` });
+    expect(model.notice).toEqual({ tone: "warning", text: `${NO_GATEWAY_NOTICE}\n${NOTIFYING_OFF_NOTICE}` });
     expect(fieldOf(model, "told")?.text).toMatch(/show only in MGM/);
     expect(fieldOf(model, "gateways")).toMatchObject({ ref: { href: `/microgrids/${MG}/setup/openems-backend` } });
   });
@@ -276,7 +276,7 @@ describe("monitoring.rules", () => {
     expect(grid(true, 260).notice).toEqual({ tone: "warning", text: restoreVWarning(260) });
     expect(build({ rules: [rule("grid-outage", true, { floorV: 50, restoreV: 260, confirmations: 3, quietMinutes: 30 })], notifyingOn: false }).notice).toEqual({
       tone: "warning",
-      text: `${restoreVWarning(260)} ${NOTIFYING_OFF_NOTICE}`,
+      text: `${restoreVWarning(260)}\n${NOTIFYING_OFF_NOTICE}`,
     });
     // The defaults (back at 100 V) get no warning.
     expect(build().notice).toBeUndefined();

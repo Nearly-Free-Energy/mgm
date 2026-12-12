@@ -180,7 +180,7 @@ export function buildRulesModel({
       "What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site.",
     actions: perDetector.map((d) => d.action),
     links: monitoringLinks({ microgridId, incidents: true, rules: false }),
-    ...(notices.length ? { notice: { tone: "warning" as const, text: notices.join(" ") } } : {}),
+    ...(notices.length ? { notice: { tone: "warning" as const, text: notices.join("\n") } } : {}),
     body: { sections: [...perDetector.map((d) => d.section), { title: "Checking", fields: checking }] },
   };
 }

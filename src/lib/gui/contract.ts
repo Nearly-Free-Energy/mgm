@@ -304,6 +304,7 @@ export interface ModelBase<K extends ViewKind, A, V> {
   links: LinkRef[];
   /** Views attached to this one; the GUI decides how to place them. */
   attached: { view: Id; title: string; href: Href; hint: "section" | "tab" | "tile" }[];
+  /** One status for the whole view; a GUI shows each line of `text` (split on "\n") as its own line. */
   notice?: { tone: Tone; text: string };
   live?: { refreshSeconds: number; staleAfterSeconds: number };
   /** Extra data for a bespoke renderer that reads this exact version. */
