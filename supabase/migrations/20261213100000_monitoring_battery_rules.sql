@@ -104,6 +104,15 @@
 --     incident hand over two escalations under one key; if either comes,
 --     key the escalation by its severity ('<incident>:escalated:<severity>')
 --     in the same migration.
+--     This depends on the worker never planning an escalation whose
+--     severity is below the incident's: the guard trigger refuses a falling
+--     severity, which would roll the whole microgrid back on every check, so
+--     every detector on it would stop. A rule changed while its incident is
+--     open is where that could happen (battery-charge's levels counted
+--     afresh), and step() in src/lib/monitoring/step.ts escalates only when
+--     the severity rises, or the depth rises at the severity the incident
+--     holds; monitoring_evaluate.test.ts changes a battery rule under an
+--     open critical incident. If step() changes that, revisit this item.
 --     Nothing else of the function changes: its checks, their order, its
 --     codes, its cap of 64 evaluations, its locks and its grants are
 --     20261209140000's.

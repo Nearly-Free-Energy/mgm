@@ -75,6 +75,29 @@ describe("battery-charge", () => {
     expect(handed.map((t) => `${t.kind}:${t.severity}`)).toEqual(["opened:warn", "escalated:critical", "resolved:critical"]);
   });
 
+  describe("a rule changed while its incident is open", () => {
+    const reserveOnly = { levelsPct: [], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 2, quietMinutes: 5 };
+    const fourLevels = { levelsPct: [60, 50, 40, 30], reservePct: 10, cutoffPct: 5, marginPct: 5, confirmations: 2, quietMinutes: 5 };
+
+    it("never lowers the severity: a critical incident under the new rule's deeper warn level is not escalated, and is at its reserve", () => {
+      const before = play(batteryCharge, reserveOnly, readings([18, 18]));
+      expect(before.transitions.map((t) => [t.kind, t.severity])).toEqual([["opened", "critical"]]);
+      // 18% is four levels deep under the new rule, all warn: no escalation to warn.
+      const after = play(batteryCharge, fourLevels, readings([18, 18, 18, 9, 9], T0 + 2 * TICK), undefined, before.state);
+      expect(after.transitions.map((t) => [t.kind, t.severity, t.facts.levelPct, t.index])).toEqual([["escalated", "critical", 10, 4]]);
+      expect(after.state?.open).toMatchObject({ severity: "critical", depth: 5 });
+    });
+
+    it("raises the severity when the new rule puts the charge at its reserve, at a shallower depth", () => {
+      const before = play(batteryCharge, fourLevels, readings([35, 35]));
+      expect(before.transitions.map((t) => [t.kind, t.severity, t.facts.levelPct])).toEqual([["opened", "warn", 40]]);
+      // 35% is the reserve-only rule's one level, its reserve.
+      const after = play(batteryCharge, { ...reserveOnly, reservePct: 40 }, readings([35, 35], T0 + 2 * TICK), undefined, before.state);
+      expect(after.transitions.map((t) => [t.kind, t.severity, t.facts.levelPct])).toEqual([["escalated", "critical", 40]]);
+      expect(after.state?.open).toMatchObject({ severity: "critical", depth: 1 });
+    });
+  });
+
   it("never gives facts without the charge read", () => {
     const { transitions } = play(batteryCharge, PARAMS, readings([38, 38, 38, null, 28, 28, 28, 50, 50, 50]));
     expect(transitions).toHaveLength(3);
