@@ -153,10 +153,11 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // organization's delivery health through composeNotifyingReader, which asks no gate and hands out those two reads
   // alone (NotifyingReaderContract); nothing it holds that writes (subscribe, unsubscribe, claimTestSend) is listed.
   NotifyingCapabilityContract: ["listOwnSubscriptions", "health", "sourceCounts"],
-  // Monitoring's views and watchers (#473) read a microgrid's incidents and rules, the organization's open incidents
-  // and its checking health. setRule writes and is not listed. composeMonitoringReader hands out the incident reads and
-  // the checking health alone (MonitoringReaderContract), so they run while the plugin is off.
-  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listOpenIncidents", "listRules", "health"],
+  // Monitoring's views and watchers (#473) read a microgrid's incidents and rules, the organization's open incidents,
+  // its checking health and its stored rules. setRule writes and is not listed. composeMonitoringReader hands out the
+  // incident reads, the checking health and the organization's rules alone (MonitoringReaderContract), so they run
+  // while the plugin is off.
+  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listOpenIncidents", "listRules", "health", "listOrganizationRules"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

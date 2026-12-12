@@ -59,15 +59,27 @@ export interface MonitoringCapabilityContract {
   setRule(microgridId: string, input: unknown): Promise<MonitoringResult<MonitoringRule>>;
   /** Each microgrid's last evaluation and attempt, times only. */
   health(): Promise<MonitoringResult<MonitoringHealthRow[]>>;
+  /**
+   * The stored rules of every microgrid of the organization, so the
+   * monitoring.checking watcher (MON 6, #473) can leave out a microgrid the
+   * scheduled check runs no detector on (../rules-on.ts). Stored rows only,
+   * as listRules.
+   */
+  listOrganizationRules(): Promise<MonitoringResult<MonitoringRule[]>>;
 }
 
 /**
- * The read of stored incidents and of when each microgrid was last checked
- * (times only), and nothing that writes: what composeMonitoringReader hands
- * out (./compose.ts), with no gate. Every member reads rows that stay
- * readable while Monitoring is off (20261209110000 header items 4 and 6).
+ * The read of stored incidents, of when each microgrid was last checked
+ * (times only) and of the organization's stored rules, and nothing that
+ * writes: what composeMonitoringReader hands out (./compose.ts), with no
+ * gate. Every member reads rows that stay readable while Monitoring is off
+ * (20261209110000 header items 4 and 6: the rules and incidents policies and
+ * fn_monitoring_health ask no plugin).
  */
-export type MonitoringReaderContract = Pick<MonitoringCapabilityContract, "listIncidents" | "getIncident" | "listOpenIncidents" | "health">;
+export type MonitoringReaderContract = Pick<
+  MonitoringCapabilityContract,
+  "listIncidents" | "getIncident" | "listOpenIncidents" | "health" | "listOrganizationRules"
+>;
 
 export interface MonitoringRepository {
   /** Monitoring's plugin state for the organization; throws when it cannot be read. */
@@ -76,6 +88,8 @@ export interface MonitoringRepository {
   getMicrogridOrganization(microgridId: string): Promise<{ microgridId: string; orgId: string } | null>;
   /** A microgrid's rules, by detector. */
   listRules(microgridId: string): Promise<MonitoringOutcome<MonitoringRule[]>>;
+  /** The rules of every microgrid of an organization, by microgrid and detector. */
+  listOrganizationRules(organizationId: string): Promise<MonitoringOutcome<MonitoringRule[]>>;
   /** A microgrid's incidents, open first, then newest first. */
   listIncidents(
     microgridId: string,

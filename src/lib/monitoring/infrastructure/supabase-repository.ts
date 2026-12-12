@@ -64,6 +64,30 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
       return outcome(answer);
     },
 
+    async listOrganizationRules(organizationId) {
+      // The organization is named through the microgrid's community, as
+      // monitoring_rules holds no organization; the policy shows a super
+      // admin every organization's rules, so the filter is explicit.
+      const answer = await supabase
+        .from("monitoring_rules")
+        .select(`${RULE_COLUMNS}, microgrids!inner(communities!inner(org_id))`)
+        .eq("microgrids.communities.org_id", organizationId)
+        .order("microgrid_id")
+        .order("detector")
+        .returns<(MonitoringRule & { microgrids?: unknown })[]>();
+      const rows = outcome(answer);
+      if (rows.error) return rows;
+      // The embedded organization only filters; each row is returned without it.
+      return {
+        data: rows.data.map((row) => {
+          const { microgrids, ...rule } = row;
+          void microgrids;
+          return rule;
+        }),
+        error: null,
+      };
+    },
+
     async listIncidents(microgridId, options) {
       let query = supabase.from("monitoring_incidents").select(INCIDENT_COLUMNS).eq("microgrid_id", microgridId);
       if (options.openOnly) query = query.is("resolved_at", null);

@@ -73,6 +73,7 @@ vi.mock("../infrastructure/supabase-repository", () => {
       listOpenIncidents: track("listOpenIncidents", { data: [row({ resolved_at: null, resolution: null })], error: null }),
       setRule: track("setRule", { data: null, error: { message: "x" } }),
       health: track("health", { data: [], error: null }),
+      listOrganizationRules: track("listOrganizationRules", { data: [], error: null }),
     }),
   };
 });
@@ -158,27 +159,31 @@ describe("composeMonitoringReader", () => {
     });
   });
 
-  it("hands out the incident reads and the checking times and nothing else, on the object and on its type", async () => {
+  it("hands out the incident reads, the checking times and the organization's rules and nothing else, on the object and on its type", async () => {
     const reader = await compose();
-    expect(Object.keys(reader.monitoring).sort()).toEqual(["getIncident", "health", "listIncidents", "listOpenIncidents"]);
+    expect(Object.keys(reader.monitoring).sort()).toEqual(["getIncident", "health", "listIncidents", "listOpenIncidents", "listOrganizationRules"]);
     for (const other of ["setRule", "listRules"]) {
       expect(other in reader.monitoring, other).toBe(false);
     }
-    expectTypeOf<keyof MonitoringReaderContract>().toEqualTypeOf<"listIncidents" | "getIncident" | "listOpenIncidents" | "health">();
+    expectTypeOf<keyof MonitoringReaderContract>().toEqualTypeOf<
+      "listIncidents" | "getIncident" | "listOpenIncidents" | "health" | "listOrganizationRules"
+    >();
     expectTypeOf<MonitoringReaderContract["getIncident"]>().toEqualTypeOf<MonitoringCapabilityContract["getIncident"]>();
     expectTypeOf<MonitoringReaderContract["listIncidents"]>().toEqualTypeOf<MonitoringCapabilityContract["listIncidents"]>();
     expectTypeOf<MonitoringReaderContract["listOpenIncidents"]>().toEqualTypeOf<MonitoringCapabilityContract["listOpenIncidents"]>();
     expectTypeOf<MonitoringReaderContract["health"]>().toEqualTypeOf<MonitoringCapabilityContract["health"]>();
+    expectTypeOf<MonitoringReaderContract["listOrganizationRules"]>().toEqualTypeOf<MonitoringCapabilityContract["listOrganizationRules"]>();
     // @ts-expect-error a reader composition has no write step to call
     void reader.monitoring.setRule;
     expect(called).not.toContain("setRule");
   });
 
-  it("reads the organization's open incidents and the checking times while the plugin is off, asking no gate", async () => {
+  it("reads the organization's open incidents, the checking times and the rules while the plugin is off, asking no gate", async () => {
     const reader = await compose();
     expect(await reader.monitoring.listOpenIncidents()).toMatchObject({ ok: true, data: [{ id: INCIDENT, resolved_at: null }] });
     expect(await reader.monitoring.health()).toEqual({ ok: true, data: [] });
-    expect(called).toEqual(["listOpenIncidents", "health"]);
+    expect(await reader.monitoring.listOrganizationRules()).toEqual({ ok: true, data: [] });
+    expect(called).toEqual(["listOpenIncidents", "health", "listOrganizationRules"]);
     expect(asked).toEqual([]);
   });
 

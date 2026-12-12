@@ -6,16 +6,18 @@
  * table's `FOR SELECT` policy asks no plugin, and neither does
  * fn_monitoring_health), so this read is a class of its own, as the
  * operations reader is: the capability extends it with its other steps, and
- * `composeMonitoringReader` (./compose.ts) hands out only these four
+ * `composeMonitoringReader` (./compose.ts) hands out only these five
  * methods, with no gate, to a caller that must read while the plugin is off
- * (MON 6's incident pages and watchers, #473). Each read goes through the caller's own
+ * (MON 6's incident pages and watchers, #473). The organization's stored
+ * rules are among them because the rules policy asks no plugin either, and
+ * the monitoring.checking watcher needs them (../rules-on.ts). Each read goes through the caller's own
  * client, so the policy decides what is visible, and each checks the
  * microgrid or incident against this request's organization first.
  *
  * It keeps nothing between steps and imports the repository interface only
  * (`__tests__/boundary.test.ts`).
  */
-import type { MonitoringHealthRow, MonitoringIncident } from "@/lib/types/domain";
+import type { MonitoringHealthRow, MonitoringIncident, MonitoringRule } from "@/lib/types/domain";
 import { monitoringFailure, monitoringRefusal, monitoringUnavailable, type MonitoringFailure, type MonitoringResult } from "./errors";
 import type { MonitoringReaderContract, MonitoringRepository, MonitoringScope } from "./repository";
 
@@ -130,6 +132,19 @@ export class MonitoringReader implements MonitoringReaderContract {
     const ended = this.inactive();
     if (ended) return ended;
     const answer = await this.repo.health(this.scope.organizationId);
+    if (answer.error) return monitoringRefusal(answer.error);
+    return { ok: true, data: answer.data };
+  }
+
+  /**
+   * The stored rules of every microgrid of this request's organization. The
+   * repository names the organization through each rule's microgrid, under
+   * the rules table's `FOR SELECT` policy, which asks no plugin.
+   */
+  async listOrganizationRules(): Promise<MonitoringResult<MonitoringRule[]>> {
+    const ended = this.inactive();
+    if (ended) return ended;
+    const answer = await this.repo.listOrganizationRules(this.scope.organizationId);
     if (answer.error) return monitoringRefusal(answer.error);
     return { ok: true, data: answer.data };
   }
