@@ -8,7 +8,7 @@ summary: Sends staff, by email, the notices they subscribe to when another plugi
 
 <PluginFacts />
 
-This page is for an organization manager deciding whether to turn Notifying on, and for the operator of the installation. Notifying is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records, its email channel, its Notifications page and the job that sends notices. Until another plugin produces notices (Monitoring, which reports a site's incidents), there is nothing to subscribe to, and the page says so.
+This page is for an organization manager deciding whether to turn Notifying on, and for the operator of the installation. Notifying is being built in stages ([RFC #454](https://github.com/Nearly-Free-Energy/mgm/issues/454)): this release has its records, its email channel, its Notifications page and the job that sends notices. The first notices come from Monitoring, which reports a site's incidents: a topic is listed on the page once the plugin that produces it is on for the organization, and until one is, there is nothing to subscribe to and the page says so.
 
 ## What it does
 

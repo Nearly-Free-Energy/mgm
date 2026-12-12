@@ -6,6 +6,22 @@ import { OpenEmsError } from "./errors";
 import { currentUserCanAccessMicrogrid } from "@/lib/auth/access";
 
 /**
+ * How a configuration read may be bounded: `signal` gives up every database
+ * read and the Keycloak token request it makes once it aborts, so a caller's
+ * deadline covers the whole resolution, not only the backend's requests
+ * (#456 review note 4: a present read's 10 second deadline,
+ * src/lib/metering/openems-provider.ts, and the monitoring job's time bound).
+ * An aborted database read answers as any failed read does here (an
+ * OpenEmsError), and an aborted token request as OPENEMS_UNREACHABLE.
+ */
+export type ConfigReadOptions = { signal?: AbortSignal };
+
+/** A query or RPC builder bounded by `signal`, when there is one. */
+function withSignal<Q extends { abortSignal(signal: AbortSignal): Q }>(query: Q, signal: AbortSignal | undefined): Q {
+  return signal ? query.abortSignal(signal) : query;
+}
+
+/**
  * Server-only helper that resolves a microgrid's saved OpenEMS backend
  * config into an `OpenEmsClientConfig` suitable for `createOpenEmsClient`.
  *
@@ -30,14 +46,19 @@ import { currentUserCanAccessMicrogrid } from "@/lib/auth/access";
  */
 export async function getMicrogridEmsConfig(
   supabase: SupabaseClient,
-  microgridId: string
+  microgridId: string,
+  options: ConfigReadOptions = {}
 ): Promise<OpenEmsClientConfig | null> {
-  const { data: mg, error } = await supabase
-    .from("microgrids")
-    .select(
-      "id, ems_type, ems_backend_url, ems_aws_region, ems_aws_access_key_id, ems_basic_auth_username"
-    )
-    .eq("id", microgridId)
+  const { signal } = options;
+  const { data: mg, error } = await withSignal(
+    supabase
+      .from("microgrids")
+      .select(
+        "id, ems_type, ems_backend_url, ems_aws_region, ems_aws_access_key_id, ems_basic_auth_username"
+      )
+      .eq("id", microgridId),
+    signal
+  )
     .maybeSingle<{
       id: string;
       ems_type: "cloud_aws" | "direct_url" | null;
@@ -73,13 +94,13 @@ export async function getMicrogridEmsConfig(
     // Keycloak client-credentials (issue #4 follow-up) first: a live token
     // minted seconds ago always beats a manually pasted one that may have
     // expired silently. Acquisition failures are loud; stale tokens are not.
-    const keycloak = await resolveKeycloakConfig(supabase, microgridId);
+    const keycloak = await resolveKeycloakConfig(supabase, microgridId, options);
     if (keycloak) {
       const { obtainKeycloakToken } = await import("./keycloak");
       return {
         type: "direct_url",
         url: mg.ems_backend_url,
-        token: await obtainKeycloakToken(keycloak),
+        token: await obtainKeycloakToken(keycloak, Date.now(), { signal }),
       };
     }
 
@@ -87,9 +108,9 @@ export async function getMicrogridEmsConfig(
     // plaintext "has token" signal (unlike the Basic username), so probe
     // presence with a cheap COUNT rather than selecting the ciphertext —
     // the value itself is only ever read through the decrypt getter below.
-    const hasBearerToken = await hasEmsBearerToken(supabase, microgridId);
+    const hasBearerToken = await hasEmsBearerToken(supabase, microgridId, options);
     if (hasBearerToken) {
-      const token = await getEmsBearerTokenForMicrogrid(supabase, microgridId);
+      const token = await getEmsBearerTokenForMicrogrid(supabase, microgridId, options);
       if (token) {
         return { type: "direct_url", url: mg.ems_backend_url, token };
       }
@@ -108,7 +129,8 @@ export async function getMicrogridEmsConfig(
 
     const password = await getEmsBasicAuthPasswordForMicrogrid(
       supabase,
-      microgridId
+      microgridId,
+      options
     );
 
     return {
@@ -128,7 +150,7 @@ export async function getMicrogridEmsConfig(
     );
   }
 
-  const secret = await getEmsSecretForMicrogrid(supabase, microgridId);
+  const secret = await getEmsSecretForMicrogrid(supabase, microgridId, options);
 
   if (!secret) {
     // The RLS row read above already succeeded, so the caller is authorized.
@@ -178,11 +200,15 @@ export async function getMicrogridEmsConfig(
  * Passing a service-role client makes step 1 a no-op — that is only correct
  * for callers that have already performed their own check for this
  * microgrid: the token-authenticated generation route, which verifies
- * `org_id` first, and the tenant app's usage source
+ * `org_id` first; the tenant app's usage source
  * (src/lib/tenant-app/infrastructure/usage-source.ts), which builds its
  * provider on the service role only after composeTenantApp's authorizeTenant,
  * for the microgrid `fn_tenant_home` named, since a tenant's own client reads
- * no `microgrids` row. A new caller of that kind needs the same reasoning.
+ * no `microgrids` row; and Metering's site reader for Monitoring's scheduled
+ * check (src/lib/metering/site-reader.ts), which runs with no person, behind
+ * the scheduler's secret and a live lease, for the microgrids
+ * fn_monitoring_due named for an organization with Monitoring on, and takes
+ * no id from a request. A new caller of that kind needs the same reasoning.
  *
  * Returns the plaintext, or `null` when the caller is not authorized for the
  * row or no ciphertext is stored. Throws `OpenEmsError` on infrastructure
@@ -190,13 +216,15 @@ export async function getMicrogridEmsConfig(
  */
 export async function getEmsSecretForMicrogrid(
   authorizedClient: SupabaseClient,
-  microgridId: string
+  microgridId: string,
+  options: ConfigReadOptions = {}
 ): Promise<string | null> {
   return authorizeThenDecrypt(
     authorizedClient,
     microgridId,
     "fn_get_ems_secret",
-    "AWS secret"
+    "AWS secret",
+    options
   );
 }
 
@@ -213,13 +241,15 @@ export async function getEmsSecretForMicrogrid(
  */
 export async function getEmsBasicAuthPasswordForMicrogrid(
   authorizedClient: SupabaseClient,
-  microgridId: string
+  microgridId: string,
+  options: ConfigReadOptions = {}
 ): Promise<string | null> {
   return authorizeThenDecrypt(
     authorizedClient,
     microgridId,
     "fn_get_ems_basic_auth_password",
-    "OpenEMS password"
+    "OpenEMS password",
+    options
   );
 }
 
@@ -233,13 +263,17 @@ export async function getEmsBasicAuthPasswordForMicrogrid(
  */
 export async function hasEmsBearerToken(
   authorizedClient: SupabaseClient,
-  microgridId: string
+  microgridId: string,
+  options: ConfigReadOptions = {}
 ): Promise<boolean> {
-  const { count, error } = await authorizedClient
-    .from("microgrids")
-    .select("id", { count: "exact", head: true })
-    .eq("id", microgridId)
-    .not("ems_bearer_token_encrypted", "is", null);
+  const { count, error } = await withSignal(
+    authorizedClient
+      .from("microgrids")
+      .select("id", { count: "exact", head: true })
+      .eq("id", microgridId)
+      .not("ems_bearer_token_encrypted", "is", null),
+    options.signal
+  );
   if (error) {
     throw new OpenEmsError(
       `Failed to check for a stored bearer token: ${error.message}`,
@@ -264,13 +298,15 @@ export async function hasEmsBearerToken(
  */
 export async function getEmsBearerTokenForMicrogrid(
   authorizedClient: SupabaseClient,
-  microgridId: string
+  microgridId: string,
+  options: ConfigReadOptions = {}
 ): Promise<string | null> {
   return authorizeThenDecrypt(
     authorizedClient,
     microgridId,
     "fn_get_ems_bearer_token",
-    "OpenEMS bearer token"
+    "OpenEMS bearer token",
+    options
   );
 }
 
@@ -284,13 +320,15 @@ export async function getEmsBearerTokenForMicrogrid(
  */
 export async function getEmsKeycloakClientSecretForMicrogrid(
   authorizedClient: SupabaseClient,
-  microgridId: string
+  microgridId: string,
+  options: ConfigReadOptions = {}
 ): Promise<string | null> {
   return authorizeThenDecrypt(
     authorizedClient,
     microgridId,
     "fn_get_ems_keycloak_client_secret",
-    "Keycloak client secret"
+    "Keycloak client secret",
+    options
   );
 }
 
@@ -304,12 +342,16 @@ export async function getEmsKeycloakClientSecretForMicrogrid(
  */
 export async function resolveKeycloakConfig(
   authorizedClient: SupabaseClient,
-  microgridId: string
+  microgridId: string,
+  options: ConfigReadOptions = {}
 ): Promise<{ tokenUrl: string; clientId: string; clientSecret: string } | null> {
-  const { data: row, error } = await authorizedClient
-    .from("microgrids")
-    .select("ems_keycloak_token_url, ems_keycloak_client_id")
-    .eq("id", microgridId)
+  const { data: row, error } = await withSignal(
+    authorizedClient
+      .from("microgrids")
+      .select("ems_keycloak_token_url, ems_keycloak_client_id")
+      .eq("id", microgridId),
+    options.signal
+  )
     .maybeSingle<{
       ems_keycloak_token_url: string | null;
       ems_keycloak_client_id: string | null;
@@ -319,7 +361,8 @@ export async function resolveKeycloakConfig(
   }
   const clientSecret = await getEmsKeycloakClientSecretForMicrogrid(
     authorizedClient,
-    microgridId
+    microgridId,
+    options
   );
   if (!clientSecret) return null;
   return {
@@ -342,8 +385,9 @@ export async function resolveKeycloakConfig(
  * secret: a second copy is how the two stop agreeing.
  *
  * On a service-role `authorizedClient` step 1 authorizes nothing; see
- * `getEmsSecretForMicrogrid` for the two callers that pass one on purpose
- * (the generation route and the tenant app's usage source) and why.
+ * `getEmsSecretForMicrogrid` for the three callers that pass one on purpose
+ * (the generation route, the tenant app's usage source and Metering's site
+ * reader for Monitoring's scheduled check) and why.
  */
 async function authorizeThenDecrypt(
   authorizedClient: SupabaseClient,
@@ -353,14 +397,14 @@ async function authorizeThenDecrypt(
     | "fn_get_ems_basic_auth_password"
     | "fn_get_ems_bearer_token"
     | "fn_get_ems_keycloak_client_secret",
-  label: string
+  label: string,
+  options: ConfigReadOptions = {}
 ): Promise<string | null> {
   // ── Step 1: authorization. RLS on `microgrids` decides visibility. ──────
-  const { data: authorizedRow, error: authErr } = await authorizedClient
-    .from("microgrids")
-    .select("id")
-    .eq("id", microgridId)
-    .maybeSingle<{ id: string }>();
+  const { data: authorizedRow, error: authErr } = await withSignal(
+    authorizedClient.from("microgrids").select("id").eq("id", microgridId),
+    options.signal
+  ).maybeSingle<{ id: string }>();
 
   if (authErr) {
     throw new OpenEmsError(
@@ -381,9 +425,9 @@ async function authorizeThenDecrypt(
   // called without the key, and an eager import would make every page that
   // merely *reads* EMS config fail at request time without it.
   const { createServiceClient } = await import("@/lib/supabase/service");
-  const { data: secret, error: secretErr } = await createServiceClient().rpc(
-    rpc,
-    { _microgrid_id: microgridId }
+  const { data: secret, error: secretErr } = await withSignal(
+    createServiceClient().rpc(rpc, { _microgrid_id: microgridId }),
+    options.signal
   );
 
   if (secretErr) {

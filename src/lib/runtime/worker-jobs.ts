@@ -13,8 +13,9 @@
  * `fn_worker_job_spec` and fails while any field differs from this list.
  *
  * The first job is Notifying's `notifying-deliver` (#469, migration
- * 20261209130000). The retention duty (E5, #461) and Monitoring's
- * `monitoring-evaluate` (MON 5, #472) bring theirs.
+ * 20261209130000); Monitoring's `monitoring-evaluate` (MON 5, #472,
+ * migration 20261209140000) follows. The retention duty (E5, #461) brings
+ * its own. Each re-issues `fn_worker_job_spec` with every job before it.
  *
  * A job that keeps a bound by its schedule (the retention duty) reports the
  * age of the oldest row still eligible on each succeeded run, as a number of
@@ -74,6 +75,8 @@ export interface ApplicationWorkerJob extends WorkerJobBase {
 
 export type WorkerJob = DatabaseWorkerJob | ApplicationWorkerJob;
 
+/** Monitoring's scheduled check (RFC #454 § 5.1). */
+export const MONITORING_EVALUATE_JOB = "monitoring-evaluate";
 /** The name of Notifying's delivery job. */
 export const NOTIFYING_DELIVER_JOB = "notifying-deliver";
 
@@ -82,6 +85,32 @@ export const NOTIFYING_DELIVER_JOB = "notifying-deliver";
  * `monitoring-evaluate`.
  */
 export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object.freeze({
+  /**
+   * Reads each site of an organization with Monitoring on, runs its
+   * detectors and records incidents, handing their notices to Notifying's
+   * outbox in the same transaction (RFC #454 § 5.1, § 5.3). Every two
+   * minutes, as decision 3 sets. Five failed runs in a row, ten minutes,
+   * flag it: the age at which `monitoring.checking` calls a microgrid
+   * unchecked (RFC § 6). `skip` applies per organization, to evaluation
+   * only: its retention step, fn_monitoring_retain, deletes resolved
+   * incidents across all organizations whatever their Monitoring state,
+   * since it only removes (RFC § 4.3, #398 § 4.5;
+   * monitoring_evaluate.test.ts shows a disabled organization's old
+   * incidents deleted). The time bound leaves the route its 60 seconds of
+   * maxDuration with room to settle; the lease outlives it by 60 seconds
+   * (fn_worker_lease), and both end before the next tick.
+   */
+  [MONITORING_EVALUATE_JOB]: Object.freeze({
+    plugin: "monitoring",
+    scope: "installation",
+    kind: "application",
+    schedule: "*/2 * * * *",
+    failureLimit: 5,
+    whileOff: "skip",
+    repeat: "safe",
+    route: "/api/workers/monitoring-evaluate",
+    timeBound: "45s",
+  }),
   /**
    * Notifying's delivery (RFC #454 § 5.2; migration 20261209130000): every
    * minute, a duty, through POST /api/workers/notifying-deliver. `skip`
@@ -94,8 +123,22 @@ export const WORKER_JOBS: Readonly<Record<string, Readonly<WorkerJob>>> = Object
    * days (decided on #454; notifying_deliver.test.ts shows a disabled
    * organization's old rows are still pruned). The time bound, 45 seconds,
    * ends a run before the next minute's request; its lease outlives it by
-   * fn_worker_lease's 60 seconds. Five failed runs in a row flag it on the
-   * workers view.
+   * fn_worker_lease's 60 seconds, and the route's maxDuration, 90 seconds,
+   * lies between the bound plus a send in flight and the lease's end. Five
+   * failed runs in a row flag it on the workers view.
+   *
+   * A run's outcome says whether the job ran, not whether mail went out: a
+   * send that fails is the delivery's failure, settled `retry` or `failed` on
+   * the delivery (src/lib/notifying/deliver.ts), so a run in which every
+   * send failed still settles `succeeded`. Only a failed retention pass, a
+   * failed read of what is due, an organization whose part threw (a
+   * refused worker function among them), or a run that stopped on an error
+   * (`run_error`) fails it. A green run is not
+   * "notices are going out": that is for the `notifying.delivery` watcher
+   * and the heartbeat to say, and the heartbeat is withheld after a run that
+   * handed sends to a channel and sent none (`stuck`,
+   * src/lib/notifying/deliver-run.ts). If a failed send comes to fail the
+   * run, revisit this.
    */
   [NOTIFYING_DELIVER_JOB]: Object.freeze({
     plugin: "notifying",

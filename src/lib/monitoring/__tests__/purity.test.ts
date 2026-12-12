@@ -19,11 +19,26 @@ import * as path from "node:path";
 const ROOT = path.resolve(__dirname, "..");
 
 /**
- * The plugin's wiring (#471, MON 4): the capability, its reader and
- * repository interface, the composers and the Cordis declarations. They may
- * import outside the capability; a pure module may not import them.
+ * The plugin's wiring (#471, MON 4; #472, MON 5): the capability, its reader
+ * and repository interface, the composers and the Cordis declarations; and
+ * the monitoring-evaluate job's: the incident topic (which imports
+ * Notifying's contract and zod), the platform plugin, the job's run, its
+ * steps in a worker scope and its heartbeat. They may import outside the
+ * capability; a pure module may not import them. The job's plan of one
+ * microgrid's evaluation (evaluate.ts) stays pure.
  */
-const PLUGIN_MODULES = new Set(["capability.ts", "compose.ts", "reader.ts", "repository.ts", "scope.ts"]);
+const PLUGIN_MODULES = new Set([
+  "capability.ts",
+  "compose.ts",
+  "reader.ts",
+  "repository.ts",
+  "scope.ts",
+  "incident-topic.ts",
+  "platform-plugin.ts",
+  "run.ts",
+  "worker.ts",
+  "heartbeat.ts",
+]);
 const PLUGIN_DIRECTORIES = new Set(["infrastructure"]);
 
 function sources(dir: string): string[] {
