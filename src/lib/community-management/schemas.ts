@@ -261,6 +261,7 @@ export const UPDATE_MICROGRID_REFUSALS: BodyRefusals = {
 
 const ACCOUNT_NUMBER_MAX = 30;
 const METER_SERIAL_MAX = 50;
+const TAX_ID_MAX = 40;
 const METER_TYPE_MAX = 50;
 const CUSTOMER_TYPE = "customer_type must be 'residential' or 'commercial'";
 const METER_TYPE = "meter_type must be a non-empty string";
@@ -400,6 +401,7 @@ export const UpdateTenantBody = z.strictObject(
       .meta({ title: "Meter", description: "The meter's device id; null or blank text unlinks the tenant's meter." }),
     ...tenantText,
     account_number: limitedText("account_number", ACCOUNT_NUMBER_MAX, "Account number").optional(),
+    tax_id: limitedText("tax_id", TAX_ID_MAX, "Tax number").optional(),
     meter_serial: limitedText("meter_serial", METER_SERIAL_MAX, "Meter serial").optional(),
     primary_phone: z
       .string({ error: (issue) => (issue.input === null ? PHONE_REQUIRED : "primary_phone must be a string") })
@@ -421,7 +423,8 @@ export const UpdateTenantBody = z.strictObject(
       issue.code === "unrecognized_keys" ? `Unsupported field: ${(issue.keys ?? [])[0]}` : "Request body must be an object",
   }
 );
-export const UPDATE_TENANT_BODY_VERSION = 1;
+// 2: tax_id joined the optional fields (20261212200000).
+export const UPDATE_TENANT_BODY_VERSION = 2;
 export const UPDATE_TENANT_REFUSALS: BodyRefusals = {
   json: invalidJson("tenant_invalid_body"),
   unknownKeysFirst: true,
@@ -445,6 +448,7 @@ export const UPDATE_TENANT_REFUSALS: BodyRefusals = {
           ? answer("tenant_phone_required", "tenant_phone_required")
           : answer("tenant_invalid_primary_phone", "invalid_primary_phone");
       case "account_number":
+      case "tax_id":
       case "meter_serial":
       case "meter_type":
         return issue.code === "too_big"

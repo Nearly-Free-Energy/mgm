@@ -29,6 +29,8 @@ import {
 const ACCOUNT_NUMBER_MAX_LENGTH = 30;
 const METER_SERIAL_MAX_LENGTH = 50;
 const METER_TYPE_MAX_LENGTH = 50;
+// The tenants_tax_id_shape CHECK holds the same bound (20261212200000).
+const TAX_ID_MAX_LENGTH = 40;
 const CUSTOMER_TYPES = new Set(["residential", "commercial"]);
 
 const ALLOWED_UPDATE_FIELDS = new Set([
@@ -45,6 +47,7 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "geography_notes",
   "device_id",
   "account_number",
+  "tax_id",
   "meter_serial",
   "meter_type",
   "customer_type",
@@ -352,6 +355,7 @@ type TenantFieldUpdate = {
   address_postal_code?: string | null;
   geography_notes?: string | null;
   account_number?: string | null;
+  tax_id?: string | null;
   meter_serial?: string | null;
   meter_type?: string;
   customer_type?: string;
@@ -426,6 +430,7 @@ function parseUpdateInput(
     "address_postal_code",
     "geography_notes",
     "account_number",
+    "tax_id",
     "meter_serial",
   ] as const;
   for (const field of stringFields) {
@@ -439,12 +444,15 @@ function parseUpdateInput(
           reason: `invalid_${field}`,
         });
       }
-      if (
-        (field === "account_number" && parsed !== null && parsed.length > ACCOUNT_NUMBER_MAX_LENGTH) ||
-        (field === "meter_serial" && parsed !== null && parsed.length > METER_SERIAL_MAX_LENGTH)
-      ) {
-        const max =
-          field === "account_number" ? ACCOUNT_NUMBER_MAX_LENGTH : METER_SERIAL_MAX_LENGTH;
+      const max =
+        field === "account_number"
+          ? ACCOUNT_NUMBER_MAX_LENGTH
+          : field === "meter_serial"
+            ? METER_SERIAL_MAX_LENGTH
+            : field === "tax_id"
+              ? TAX_ID_MAX_LENGTH
+              : null;
+      if (max !== null && parsed !== null && parsed.length > max) {
         return communityFailure({
           status: 400,
           code: `tenant_${field}_too_long`,
