@@ -21,10 +21,7 @@
  * (#51) may not have shipped yet. When C lands, replace literals with imports.
  */
 
-import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SignJWT } from "jose";
 import { isPeriodKeptError } from "@/lib/billing/period-delete";
@@ -359,21 +356,14 @@ export function runAsDatabaseOwner(sql: string): {
   stdout: string;
   output: string;
 } {
-  // The SQL goes in a file, not an argument: Linux caps one argument at
-  // 128 KiB (E2BIG), which a long DO block passes on CI though not on macOS.
-  const dir = mkdtempSync(join(tmpdir(), "mgm-owner-sql-"));
-  const file = join(dir, "query.sql");
-  writeFileSync(file, sql, "utf8");
-  let result: SpawnSyncReturns<string>;
-  try {
-    result = spawnSync(
-      "supabase",
-      ["db", "query", "--agent=no", "-o", "json", "--file", file],
-      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 60_000 }
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  // The SQL goes in on stdin, not as an argument: Linux caps one argument
+  // at 128 KiB (E2BIG), which a long DO block passes on CI though not on
+  // macOS. --file reads it from /dev/stdin, so nothing is written to disk.
+  const result = spawnSync(
+    "supabase",
+    ["db", "query", "--agent=no", "-o", "json", "--file", "/dev/stdin"],
+    { input: sql, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 60_000 }
+  );
   if (result.error) {
     throw new Error(
       `[RLS tests] Could not run the supabase CLI for owner SQL: ${result.error.message}`
