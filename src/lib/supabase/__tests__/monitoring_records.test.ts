@@ -330,6 +330,21 @@ const CLOSED_FUNCTIONS = [
 const setRule = (client: SupabaseClient, mg: string, detector: string, params: unknown, enabled = true) =>
   client.rpc("fn_monitoring_set_rule", { _microgrid_id: mg, _detector: detector, _enabled: enabled, _params: params as never });
 
+/**
+ * fn_monitoring_set_rule with `paramsJson` placed in the request body as
+ * written, so a number such as 3.0 reaches PostgREST and Postgres as typed
+ * (supabase-js would send JSON.stringify's text, which writes 3.0 as 3).
+ */
+async function setRuleRaw(who: TestUser, mg: string, detector: string, enabled: boolean, paramsJson: string) {
+  const body = `{"_microgrid_id": "${mg}", "_detector": "${detector}", "_enabled": ${enabled}, "_params": ${paramsJson}}`;
+  const response = await fetch(`${LOCAL_SUPABASE_URL}/rest/v1/rpc/fn_monitoring_set_rule`, {
+    method: "POST",
+    headers: { apikey: testAnonKey()!, Authorization: `Bearer ${who.jwt}`, "Content-Type": "application/json" },
+    body,
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
 desc("20261209110000_monitoring_records.sql and 20261209150000_monitoring_surface.sql", { timeout: 120_000 }, () => {
   beforeAll(async () => {
     if (skip) return;
@@ -639,22 +654,31 @@ desc("20261209110000_monitoring_records.sql and 20261209150000_monitoring_surfac
 
   it("fn_monitoring_set_rule leaves a rule set again with what it holds as it is (20261209150000), and changes one that differs", async () => {
     // The grid-outage rule of A as the test above left it: off, floor 40, set by the super admin.
-    const before = ownerRows<{ updated_at: string; updated_by: string; params: unknown; enabled: boolean }>(
-      `SELECT updated_at, updated_by, params, enabled FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
+    const before = ownerRows<{ updated_at: string; updated_by: string; params: unknown; params_text: string; enabled: boolean }>(
+      `SELECT updated_at, updated_by, params, params::text AS params_text, enabled FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
     )[0];
     expect(before).toMatchObject({ enabled: false, updated_by: superAdmin.userId });
-    // The same flag and params, keys in another order and a number written another way: nothing changes, not even who.
-    const same = await setRule(managerA.client, F.mgA, "grid-outage", { quietMinutes: 30, confirmations: 3.0, restoreV: 100, floorV: 40 }, false);
-    expect(same.error).toBeNull();
-    expect(same.data).toMatchObject({ enabled: false, updated_by: superAdmin.userId });
-    const after = ownerRows<{ updated_at: string; updated_by: string }>(
-      `SELECT updated_at, updated_by FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
+    expect(before.params_text).toMatch(/"confirmations": 3[,}]/);
+    // The same flag and params, keys in another order and numbers written another way ('3.0' where '3' is stored).
+    // Sent as raw JSON: JSON.stringify would write 3.0 as 3 before it left the test, so only the raw text reaches
+    // Postgres as a jsonb that differs in text and is equal in value. Nothing changes, not even who.
+    const sameText = '{"quietMinutes": 30, "confirmations": 3.0, "restoreV": 100.0, "floorV": 40}';
+    const same = await setRuleRaw(managerA, F.mgA, "grid-outage", false, sameText);
+    expect(same.status).toBe(200);
+    expect(same.body).toMatchObject({ enabled: false, updated_by: superAdmin.userId });
+    const after = ownerRows<{ updated_at: string; updated_by: string; params_text: string }>(
+      `SELECT updated_at, updated_by, params::text AS params_text FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
     )[0];
-    expect(after).toEqual({ updated_at: before.updated_at, updated_by: before.updated_by });
-    // A different flag is a change, recorded as the caller's.
-    const changed = await setRule(managerA.client, F.mgA, "grid-outage", { ...GRID, floorV: 40 }, true);
-    expect(changed.error).toBeNull();
-    expect(changed.data).toMatchObject({ enabled: true, updated_by: managerA.userId });
+    expect(after).toEqual({ updated_at: before.updated_at, updated_by: before.updated_by, params_text: before.params_text });
+    // A different flag is a change, recorded as the caller's. The same raw params are stored as sent, '3.0'
+    // included, which shows the call above reached the function with '3.0' and not a '3' rewritten on the way.
+    const changed = await setRuleRaw(managerA, F.mgA, "grid-outage", true, sameText);
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({ enabled: true, updated_by: managerA.userId });
+    const stored = ownerRows<{ params_text: string }>(
+      `SELECT params::text AS params_text FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
+    )[0];
+    expect(stored.params_text).toMatch(/"confirmations": 3\.0[,}]/);
     // So is different params with the same flag.
     const params = await setRule(managerA.client, F.mgA, "grid-outage", GRID, true);
     expect(params.data).toMatchObject({ enabled: true, params: GRID, updated_by: managerA.userId });
