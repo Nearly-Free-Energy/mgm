@@ -1,15 +1,27 @@
+# Host ports: MGM_APP_PORT (the app, default 3000), MGM_SUPABASE_PORT (the
+# API gateway, default 54321) and MGM_MAIL_PORT (the mail catcher's web page,
+# default 8025). Each is read again below wherever an address names it, so
+# set them in the environment, or in a `.env` file beside this one, rather
+# than editing a port in one place only. setup.sh --docker prints the
+# addresses they give.
 services:
+  # Supabase's own Postgres image, the one the Supabase CLI runs on the
+  # developer path, so the migrations find what they expect: Vault, pg_cron,
+  # pg_net, the Supabase roles and Postgres 17. Its first start creates the
+  # roles; docker/postgresql.schema.sql gives them this stack's password. If
+  # the CLI's pinned image moves, move this tag with it.
   postgres:
-    image: postgres:15
+    image: supabase/postgres:17.12.0.002
     environment:
-      POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: postgres
+      POSTGRES_HOST: /var/run/postgresql
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./docker/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+      # A new volume name: this image cannot read the earlier stack's plain
+      # Postgres 15 data (docs/setup.md, "Reset to fresh state").
+      - pgdata-supabase:/var/lib/postgresql/data
+      - ./docker/postgresql.schema.sql:/etc/postgresql.schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -h localhost"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -20,11 +32,11 @@ services:
       postgres: { condition: service_healthy }
     environment:
       GOTRUE_DB_DRIVER: postgres
-      GOTRUE_DB_DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable&search_path=auth
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:postgres@postgres:5432/postgres?sslmode=disable
       GOTRUE_API_HOST: "0.0.0.0"
       GOTRUE_API_PORT: "9999"
-      GOTRUE_SITE_URL: http://localhost:3000
-      API_EXTERNAL_URL: http://localhost:54321
+      GOTRUE_SITE_URL: http://localhost:${MGM_APP_PORT:-3000}
+      API_EXTERNAL_URL: http://localhost:${MGM_SUPABASE_PORT:-54321}
       GOTRUE_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
       GOTRUE_JWT_EXP: "3600"
       GOTRUE_JWT_AUD: authenticated
@@ -56,7 +68,7 @@ services:
       postgres: { condition: service_healthy }
       mgm-migrate: { condition: service_completed_successfully }
     environment:
-      PGRST_DB_URI: postgres://postgres:postgres@postgres:5432/postgres
+      PGRST_DB_URI: postgres://authenticator:postgres@postgres:5432/postgres
       PGRST_DB_SCHEMAS: public
       PGRST_DB_ANON_ROLE: anon
       PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
@@ -75,17 +87,45 @@ services:
     volumes:
       - ./docker/kong.yml:/etc/kong/kong.yml:ro
     ports:
-      - "54321:8000"
+      - "${MGM_SUPABASE_PORT:-54321}:8000"
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  # Supabase Storage, which creates the storage schema's tables (the
+  # invoice-logo bucket's migrations write into them) and serves uploads
+  # through Kong at /storage/v1/. Files stay in the storagedata volume.
+  storage:
+    image: supabase/storage-api:v1.98.8
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://supabase_storage_admin:postgres@postgres:5432/postgres
+      AUTH_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
+      SERVICE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: "52428800"
+      TENANT_ID: stub
+      STORAGE_S3_REGION: local
+      GLOBAL_S3_BUCKET: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    volumes:
+      - storagedata:/var/lib/storage
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   mgm-migrate:
-    image: postgres:15-alpine
+    image: postgres:17-alpine
     depends_on:
       gotrue: { condition: service_healthy }
+      storage: { condition: service_healthy }
     volumes:
       - ./supabase/migrations:/migrations:ro
       - ./supabase/seed.sql:/seed.sql:ro
@@ -120,14 +160,23 @@ services:
         exit 0
       fi
 
-      echo "Granting auth schema access..."
-      psql -c "GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;"
-      psql -c "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA auth TO anon, authenticated, service_role;"
-
+      # Each file in one transaction (-1) that stops at its first error, as
+      # the Supabase CLI applies them, so a failed file leaves nothing behind
+      # and the job exits non-zero: postgrest and the app wait for it to
+      # succeed. app.allow_dev_dek=1 is the development opt-in for the
+      # credential encryption key (00018, docs/runbooks/dek.md): this stack
+      # is for one machine, so it gets a throwaway key in Vault.
+      export PGOPTIONS="-c app.allow_dev_dek=1"
       echo "Applying migrations..."
-      for f in /migrations/*.sql; do echo "  $$(basename $$f)"; psql -f "$$f"; done
+      for f in /migrations/*.sql; do
+        echo "  $$(basename $$f)"
+        if ! psql -q -1 -v ON_ERROR_STOP=1 -f "$$f"; then
+          echo "Migration $$(basename $$f) failed; nothing after it was applied." >&2
+          exit 1
+        fi
+      done
       echo "Applying seed..."
-      psql -f /seed.sql
+      psql -q -1 -v ON_ERROR_STOP=1 -f /seed.sql || exit 1
       echo "Done."
       '
     restart: "no"
@@ -141,14 +190,15 @@ services:
       mgm-migrate: { condition: service_completed_successfully }
       mailpit: { condition: service_started }
     environment:
-      MGM_PUBLIC_SUPABASE_URL: http://localhost:54321
+      MGM_PUBLIC_SUPABASE_URL: http://localhost:${MGM_SUPABASE_PORT:-54321}
       MGM_PUBLIC_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0
       SUPABASE_SERVICE_ROLE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU
       SUPABASE_INTERNAL_URL: http://kong:8000
       MGM_PUBLIC_SUPABASE_COOKIE_NAME: sb-mgm-auth-token
-      MGM_APP_URL: http://localhost:3000
+      MGM_APP_URL: http://localhost:${MGM_APP_PORT:-3000}
       # MGM's own mail sender (RFC #186): sign-in links go to the mail
-      # catcher below; read them at http://localhost:8025. Plaintext to a
+      # catcher below; read them at http://localhost:8025
+      # (MGM_MAIL_PORT). Plaintext to a
       # name with no dot needs the opt-in, which belongs only here.
       MGM_SMTP_URL: smtp://mailpit:1025
       MGM_SMTP_ALLOW_PLAINTEXT_LOCAL: "1"
@@ -159,7 +209,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "3000:3000"
+      - "${MGM_APP_PORT:-3000}:3000"
     healthcheck:
       test: ["CMD", "wget", "--spider", "http://localhost:3000/"]
       interval: 5s
@@ -167,11 +217,12 @@ services:
       retries: 10
 
   # Catches the mail MGM sends (sign-in links, invitations); nothing leaves
-  # this machine. Web view on http://localhost:8025.
+  # this machine. Web view on http://localhost:8025 (MGM_MAIL_PORT).
   mailpit:
     image: axllent/mailpit:v1.32.0
     ports:
-      - "8025:8025"
+      - "${MGM_MAIL_PORT:-8025}:8025"
 
 volumes:
-  pgdata:
+  pgdata-supabase:
+  storagedata:
