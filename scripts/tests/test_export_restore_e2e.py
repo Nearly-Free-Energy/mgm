@@ -354,12 +354,15 @@ BEGIN
   PERFORM fn_record_line_item_with_audit(v_closed, v_neighbour, NULL, 4, 50, 54,
     '[{{"label": "T1", "kwh": 4, "amount": 400}}]', 900, 'manual',
     v_user, 'meter unreadable', v_user, '{{}}', v_tariff, 'human', NULL);
-  -- Both bills are rendered, which numbers them as the application does.
-  -- Closing numbers any bill that has no number, in the year of the day it
-  -- runs (20261212100000), so numbering both here keeps every number of this
-  -- fixture in 2026 whatever day the test runs.
+  -- Both bills hold a 2026 number before the close. Closing numbers a bill
+  -- that has none in the year of the day it runs (20261212100000), so
+  -- numbering them here keeps every number of this fixture in 2026 whatever
+  -- day the test runs. A signed-in person cannot write a number
+  -- (trg_billing_line_item_issue_guard), so the owner does.
+  RESET ROLE;
   UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
   WHERE billing_period_id = v_closed AND invoice_number IS NULL;
+  SET ROLE authenticated;
   -- Closed against its own review, as the close route does (#201).
   PERFORM fn_close_billing_period(v_closed, r->>'digest',
     ARRAY(SELECT jsonb_array_elements_text(r->'acknowledgements')))
@@ -396,9 +399,9 @@ SELECT jsonb_build_object(
 """
 
 # Billing in the source after the export: the open period's bill, which the
-# export holds without a number, is rendered, and a bill the export does not
-# hold is recorded and rendered. Each rendering takes the next number, as the
-# application does.
+# export holds without a number, is numbered, and a bill the export does not
+# hold is recorded and numbered. Each takes the next number, as issuing a
+# bill does.
 AFTER_EXPORT = """
 DO $after$
 DECLARE
@@ -415,13 +418,15 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_user::text, 'role', 'authenticated')::text, true);
   SET ROLE authenticated;
-  UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
-  WHERE billing_period_id = v_open AND invoice_number IS NULL;
   SELECT * INTO v_new FROM fn_record_line_item_with_audit(v_open, v_neighbour, NULL, 2, 54, 56,
     '[{{"label": "T1", "kwh": 2, "amount": 200}}]', 700, 'edge', NULL, NULL, v_user, '{{}}', v_tariff, 'human', NULL);
+  RESET ROLE;
+  -- Numbered by the owner, in 2026, in place of the close that would number
+  -- them in the year of the day the test runs.
+  UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
+  WHERE billing_period_id = v_open AND id <> v_new.id AND invoice_number IS NULL;
   UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
   WHERE id = v_new.id;
-  RESET ROLE;
 END
 $after$;
 """

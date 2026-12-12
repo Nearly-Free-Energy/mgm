@@ -47,7 +47,6 @@ let beforeWrite: (() => Promise<void>) | null = null;
  * Runs once, just before the PDF route allocates an invoice number: after it
  * read the bill, before it stores the number.
  */
-let beforeInvoiceNumber: (() => Promise<void>) | null = null;
 const { renderInvoicePdf } = vi.hoisted(() => ({ renderInvoicePdf: vi.fn(async () => Buffer.from("%PDF-1.4 stub", "utf8")) }));
 // What the PDF route renders, not how.
 vi.mock("@/lib/invoices/render", () => ({ renderInvoicePdf }));
@@ -67,13 +66,6 @@ vi.mock("@/lib/supabase/server", () => ({
             if (name === "fn_regenerate_bill_with_audit" && beforeWrite) {
               const hook = beforeWrite;
               beforeWrite = null;
-              await hook();
-            }
-            // The PDF route issues a bill that has no number through this
-            // function (20261212100000).
-            if (name === "fn_billing_line_item_issue" && beforeInvoiceNumber) {
-              const hook = beforeInvoiceNumber;
-              beforeInvoiceNumber = null;
               await hook();
             }
             return target.rpc(name, args);
@@ -242,8 +234,8 @@ beforeAll(async () => {
         row(3, { payment_status: "refunded", paid_at: paidAt }),
         row(4, { payment_status: "paid", paid_at: paidAt }),
         row(5, { billing_period_id: CLOSED }),
-        // Invoiced: its PDF was downloaded, which allocates the number. Last
-        // year's, so the PDF download below gets a number nothing holds.
+        // Invoiced: it holds a number, as a bill downloaded before bills were
+        // issued at close does.
         row(6, { invoice_number: "RGN-2025-00001" }),
         // For the races, the repeated submits and the conditional write itself.
         row(7),
@@ -252,7 +244,7 @@ beforeAll(async () => {
         // For two copies of one regeneration that change only the reason, or who entered it.
         row(10),
         row(11),
-        // For a first PDF download that a regeneration overtakes.
+        // For a PDF download of an open period's bill.
         row(12),
       ],
     ],
@@ -272,7 +264,6 @@ afterAll(async () => {
   if (shouldSkip()) return;
   caller = null;
   beforeWrite = null;
-  beforeInvoiceNumber = null;
   await cleanup();
 }, 60_000);
 
@@ -522,44 +513,41 @@ describe.skipIf(shouldSkip())("two copies of one regeneration that reach the wri
   });
 });
 
-describe.skipIf(shouldSkip())("a first PDF download that a regeneration overtakes (live database)", () => {
-  it("stores the invoice number on the regenerated bill and shows that bill, not the one it read", async () => {
+describe.skipIf(shouldSkip())("a PDF download of an open period's bill (live database)", () => {
+  it("issues nothing, so the bill can still be regenerated, and shows the bill as it then stands", async () => {
     caller = manager;
     renderInvoicePdf.mockClear();
-    // The download reads the bill at 30,000 with no number; a regeneration
-    // then finds no number, writes 60,000 and commits; only then does the
-    // download issue the bill, which numbers the regenerated one.
-    beforeInvoiceNumber = async () => {
-      const res = await regenerate(bill(12), { readings: "manual", start_kwh: 100, end_kwh: 190, reason: "re-read" });
-      expect(res.status).toBe(200);
+    const stored = async () => {
+      const svc = await serviceClient();
+      const { data, error } = await svc.from("billing_line_items").select("invoice_number, issue_date, total_amount").eq("id", bill(12)).single();
+      if (error) throw new Error(`[regenerate.db] bill 12: ${error.message}`);
+      return data;
     };
+
+    // The download draws a draft and stores no number or issue date
+    // (20261212100000): a bill is issued when its period is closed.
     const res = await downloadPdf(bill(12));
-    expect(beforeInvoiceNumber).toBeNull();
     expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Disposition")).toContain(`draft-${bill(12)}.pdf`);
+    expect(await stored()).toMatchObject({ invoice_number: null, issue_date: null });
+    const [first] = renderInvoicePdf.mock.calls[0] as unknown as [{ draft: boolean; lineItem: Record<string, unknown> }];
+    expect(first.draft).toBe(true);
+    expect(Number(first.lineItem.total_amount)).toBe(30000);
 
-    const svc = await serviceClient();
-    const { data: stored, error } = await svc.from("billing_line_items").select("invoice_number, total_amount").eq("id", bill(12)).single();
-    if (error) throw new Error(`[regenerate.db] bill 12: ${error.message}`);
-    expect(stored.invoice_number).toMatch(/^RGN-\d{4}-\d+$/);
-    expect(Number(stored.total_amount)).toBe(60000);
-    expect(res.headers.get("Content-Disposition")).toContain(`${stored.invoice_number}.pdf`);
+    // So a regeneration is not refused as invoiced.
+    const regenerated = await regenerate(bill(12), { readings: "manual", start_kwh: 100, end_kwh: 190, reason: "re-read" });
+    expect(regenerated.status).toBe(200);
+    expect(Number((await stored()).total_amount)).toBe(60000);
 
-    // The PDF shows the bill stored under that number.
-    expect(renderInvoicePdf).toHaveBeenCalledTimes(1);
-    const [input] = renderInvoicePdf.mock.calls[0] as unknown as [{ invoiceNumber: string; lineItem: Record<string, unknown> }];
-    expect(input.invoiceNumber).toBe(stored.invoice_number);
-    expect(input.lineItem.invoice_number).toBe(stored.invoice_number);
-    expect(Number(input.lineItem.total_amount)).toBe(60000);
-    expect(Number(input.lineItem.usage_kwh)).toBe(90);
-    expect(Number(input.lineItem.end_kwh)).toBe(190);
-    expect(input.lineItem.manual_reason).toBe("re-read");
-
-    // A later download shows the same bill under the same number.
+    // A later download shows the regenerated bill, still a draft.
     const again = await downloadPdf(bill(12));
     expect(again.status).toBe(200);
-    expect(again.headers.get("Content-Disposition")).toContain(`${stored.invoice_number}.pdf`);
-    const [later] = renderInvoicePdf.mock.calls[1] as unknown as [{ lineItem: Record<string, unknown> }];
+    const [later] = renderInvoicePdf.mock.calls[1] as unknown as [{ draft: boolean; lineItem: Record<string, unknown> }];
+    expect(later.draft).toBe(true);
     expect(Number(later.lineItem.total_amount)).toBe(60000);
+    expect(Number(later.lineItem.usage_kwh)).toBe(90);
+    expect(later.lineItem.manual_reason).toBe("re-read");
+    expect(await stored()).toMatchObject({ invoice_number: null, issue_date: null });
   });
 });
 

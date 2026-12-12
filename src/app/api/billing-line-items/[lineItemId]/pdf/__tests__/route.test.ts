@@ -235,6 +235,8 @@ function lineItemRow(overrides: Record<string, unknown> = {}) {
       microgrid_id: MICROGRID_ID,
       start_date: "2026-04-01",
       end_date: "2026-04-30",
+      // Closed: a bill of an open period is drawn as a draft (below).
+      status: "closed",
       rate_schedule_id: SCHEDULE_ID,
       microgrids: {
         id: MICROGRID_ID,
@@ -459,7 +461,7 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
     expect(checkoutMock).not.toHaveBeenCalled();
   });
 
-  it("a bill with no number is issued by fn_billing_line_item_issue and rendered with what it gave", async () => {
+  it("a closed period's bill with no number is issued by fn_billing_line_item_issue and rendered with what it gave", async () => {
     const { GET } = await import("../route");
     const res = await GET(makeReq(), {
       params: Promise.resolve({ lineItemId: LINE_ITEM_ID }),
@@ -475,6 +477,53 @@ describe("GET /api/billing-line-items/[lineItemId]/pdf", () => {
       invoiceNumber: "NFE-2026-00001",
       lineItem: { invoice_number: "NFE-2026-00001", issue_date: "2026-05-02" },
     });
+  });
+
+  it("a bill of an open period is not issued: it is rendered as a draft, with no number", async () => {
+    const row = lineItemRow();
+    fromState.lineItem = { data: { ...row, billing_periods: { ...row.billing_periods, status: "draft" } }, error: null };
+
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
+    expect(res.status).toBe(200);
+    expect(issueCalls()).toHaveLength(0);
+    expect(res.headers.get("Content-Disposition")).toContain(`draft-${LINE_ITEM_ID}.pdf`);
+    expect(renderInvoicePdfMock.mock.calls[0][0]).toMatchObject({
+      draft: true,
+      lineItem: { invoice_number: null, issue_date: null },
+    });
+  });
+
+  it("a draft needs no invoice prefix", async () => {
+    const row = lineItemRow();
+    const period = row.billing_periods;
+    const microgrid = period.microgrids;
+    fromState.lineItem = {
+      data: {
+        ...row,
+        billing_periods: {
+          ...period,
+          status: "draft",
+          microgrids: { ...microgrid, communities: { ...microgrid.communities, invoice_prefix: null } },
+        },
+      },
+      error: null,
+    };
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
+    expect(res.status).toBe(200);
+    expect(renderInvoicePdfMock.mock.calls[0][0].draft).toBe(true);
+  });
+
+  it("a bill of an open period that already has a number is rendered under it, not as a draft", async () => {
+    const row = lineItemRow({ invoice_number: "NFE-2026-00003", issue_date: "2026-04-28" });
+    fromState.lineItem = { data: { ...row, billing_periods: { ...row.billing_periods, status: "draft" } }, error: null };
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), { params: Promise.resolve({ lineItemId: LINE_ITEM_ID }) });
+    expect(res.status).toBe(200);
+    expect(issueCalls()).toHaveLength(0);
+    expect(res.headers.get("Content-Disposition")).toContain("NFE-2026-00003.pdf");
+    expect(renderInvoicePdfMock.mock.calls[0][0].draft).toBe(false);
   });
 
   it("a bill that has its number is rendered as read: it is not issued again", async () => {

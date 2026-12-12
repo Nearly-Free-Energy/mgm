@@ -20,16 +20,17 @@
  *     the provider order is submitted when the customer follows the link.
  *     Otherwise proceed with `paymentRedirectUrl = null` (renderer omits the
  *     card).
- *   - A bill with no `invoice_number` is issued on its first render by
- *     `fn_billing_line_item_issue`, which gives it its issue date and its
- *     number under the bill's row lock; a bill whose period was closed
- *     already has both. The bill is then re-read and rendered as it stands
- *     under that number, not as first read: a regeneration that committed in
- *     between leaves its figures under the number.
+ *   - A bill of a closed period that has no `invoice_number` (closed
+ *     before bills were issued at close, or while its community had no
+ *     invoice prefix) is issued on its first render by
+ *     `fn_billing_line_item_issue`, then re-read and rendered as it stands
+ *     under that number. A bill of an open period is never issued here: it
+ *     is rendered as a draft, with no number, and named `draft-<id>.pdf`.
  *   - Logo bytes via service-role `storage.from('invoice-logos').download(path)`
  *     (direct download, NOT signed URLs — service-role bypasses RLS).
  *   - Response: `application/pdf`, `Content-Disposition: attachment;
- *     filename="<invoiceNumber>.pdf"`, `Cache-Control: no-store`.
+ *     filename="<invoiceNumber>.pdf"` (`draft-<id>.pdf` for a draft),
+ *     `Cache-Control: no-store`.
  *
  * Idempotency contract (AC4): two consecutive calls for the same lineItemId
  * return the same `invoice_number`, the same `pesapal_redirect_url`, and do
@@ -154,6 +155,7 @@ export async function GET(
         microgrid_id,
         start_date,
         end_date,
+        status,
         timezone,
         rate_schedule_id,
         microgrids!inner (
@@ -307,7 +309,13 @@ export async function GET(
   //    with the number this request or a concurrent one gave it.
   let bill: Record<string, unknown> = scoped;
   let invoiceNumber = (scoped.invoice_number as string | null) ?? null;
-  if (!invoiceNumber) {
+  // A bill of an open period is not issued: it can still be regenerated, so
+  // a numbered PDF sent now could disagree with the bill that is closed. It
+  // is drawn as a draft, with no number and no issue date, and closing its
+  // period issues it (fn_close_billing_period). The function below refuses
+  // an open period's bill too, so this is not the only thing that holds it.
+  const draft = !invoiceNumber && period.status !== "closed";
+  if (!invoiceNumber && !draft) {
     const prefix = community.invoice_prefix as string | null;
     if (!prefix) return missingInvoicePrefix();
     // fn_billing_line_item_issue gives the bill its issue date and its
@@ -464,11 +472,11 @@ export async function GET(
     usage_kwh: bill.usage_kwh as number | null,
   };
 
-  // By this point invoiceNumber is guaranteed non-null (we either read a
-  // pre-existing one OR generated + persisted a new one above). The TS
+  // By this point invoiceNumber is non-null unless the bill is a draft (we
+  // either read a pre-existing one OR the bill was issued above). The TS
   // narrowing is lost across the various refinement branches, so we
   // re-assert here for the renderer's input bag.
-  if (!invoiceNumber) {
+  if (!invoiceNumber && !draft) {
     return NextResponse.json(
       {
         error:
@@ -478,7 +486,7 @@ export async function GET(
       { status: 500 },
     );
   }
-  const finalInvoiceNumber: string = invoiceNumber;
+  const finalInvoiceNumber: string = invoiceNumber ?? "";
 
   let pdfBuf: Buffer;
   try {
@@ -490,6 +498,7 @@ export async function GET(
       ratesSchedule: rateScheduleRow as unknown as RateSchedule,
       paymentRedirectUrl,
       invoiceNumber: finalInvoiceNumber,
+      draft,
       logoBytes,
       meterDevice,
       enteredByUserName,
@@ -537,7 +546,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${finalInvoiceNumber}.pdf"`,
+      "Content-Disposition": `attachment; filename="${draft ? `draft-${lineItemId}` : finalInvoiceNumber}.pdf"`,
       "Cache-Control": "no-store",
     },
   });

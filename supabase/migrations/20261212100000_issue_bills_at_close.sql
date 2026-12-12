@@ -16,10 +16,15 @@
 -- 3. fn_close_billing_period, re-issued: closing issues every bill of the
 --    period, in the close's own transaction.
 --
--- The PDF route calls the function of step 2 instead of numbering the bill
--- itself, so a bill closed before this migration, or closed while its
--- community had no invoice prefix, still gets its number on its first
--- download.
+-- 4. A guard: a bill's issue date and number are written by the function of
+--    step 2 and by nothing else a signed-in person can send.
+--
+-- A bill of an open period is never issued: it can still be regenerated, so
+-- a number given to it could end up on a bill that differs from the one that
+-- is closed. The PDF route draws such a bill as a draft. It calls the
+-- function of step 2 only for a bill of a closed period that has no number:
+-- one closed before this migration, or closed while its community had no
+-- invoice prefix.
 
 -- ═════════════════════════════════════════════════════════════════════════════
 -- 1. issue_date
@@ -96,6 +101,14 @@ ALTER TABLE billing_line_items
 -- caller cannot backdate a bill, and every bill a close issues gets the same
 -- date, since now() is the transaction's start.
 --
+-- It issues only a bill whose period is closed. The close (section 3) calls
+-- it after it has set the status, inside its own transaction.
+--
+-- Its UPDATE is the one write of issue_date and invoice_number that the
+-- guard of section 4 lets a signed-in caller make: it names the bill in the
+-- transaction-local setting mgm.billing_issue_writer for the length of that
+-- statement, as the audit functions do with mgm.billing_audit_writer.
+--
 -- _require_number: the PDF route passes true, because a PDF cannot be drawn
 -- without a number, and is refused when the community has no invoice prefix.
 -- The close passes false: a community with no prefix can still close, and
@@ -108,6 +121,7 @@ ALTER TABLE billing_line_items
 --
 -- Errors carry a token at the start of the message and as DETAIL:
 --   billing_line_item_not_found  P0002  no such bill, or not the caller's
+--   billing_period_open          23514  the bill's period is not closed
 --   missing_invoice_prefix       23514  _require_number, and no prefix is set
 --   invoice_counter_exhausted    23514  the community issued 99,999 this year
 
@@ -124,13 +138,14 @@ DECLARE
   v_number       TEXT;
   v_issue_date   DATE;
   v_timezone     TEXT;
+  v_status       TEXT;
   v_community_id UUID;
   v_prefix       TEXT;
   v_year         INT;
   v_counter      INT;
 BEGIN
-  SELECT li.invoice_number, li.issue_date, bp.timezone, c.id, c.invoice_prefix
-  INTO v_number, v_issue_date, v_timezone, v_community_id, v_prefix
+  SELECT li.invoice_number, li.issue_date, bp.timezone, bp.status::text, c.id, c.invoice_prefix
+  INTO v_number, v_issue_date, v_timezone, v_status, v_community_id, v_prefix
   FROM billing_line_items li
   JOIN billing_periods bp ON bp.id = li.billing_period_id
   JOIN microgrids m ON m.id = bp.microgrid_id
@@ -141,6 +156,11 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'billing_line_item_not_found: the bill does not exist or is not yours to issue'
       USING ERRCODE = 'P0002', DETAIL = 'billing_line_item_not_found';
+  END IF;
+
+  IF v_status <> 'closed' THEN
+    RAISE EXCEPTION 'billing_period_open: a bill is issued when its billing period is closed'
+      USING ERRCODE = '23514', DETAIL = 'billing_period_open';
   END IF;
 
   IF v_number IS NULL AND v_prefix IS NULL AND _require_number THEN
@@ -161,12 +181,14 @@ BEGIN
     v_number := v_prefix || '-' || v_year::text || '-' || lpad(v_counter::text, 5, '0');
   END IF;
 
+  PERFORM set_config('mgm.billing_issue_writer', _line_item_id::text, true);
   UPDATE billing_line_items li
   SET invoice_number = v_number,
       issue_date = v_issue_date
   WHERE li.id = _line_item_id
     AND (li.invoice_number IS DISTINCT FROM v_number
          OR li.issue_date IS DISTINCT FROM v_issue_date);
+  PERFORM set_config('mgm.billing_issue_writer', '', true);
 
   invoice_number := v_number;
   issue_date := v_issue_date;
@@ -181,14 +203,16 @@ GRANT EXECUTE ON FUNCTION fn_billing_line_item_issue(UUID, BOOLEAN) TO authentic
 -- 3. fn_close_billing_period issues the period's bills
 -- ═════════════════════════════════════════════════════════════════════════════
 --
--- Re-issued from 20261124160000 with one addition: after the reviewed totals
--- and the acknowledgements are checked, and before the status changes, every
--- bill of the period is issued, oldest first, so a period's numbers follow
--- the order its bills were made in. The whole function is one transaction,
--- so a close that fails after this point issues nothing and uses no number.
+-- Re-issued from 20261124160000 with two changes.
 --
--- The bills were locked FOR SHARE above; issuing takes each row's update
--- lock in turn. The digest covers totals, not numbers, so issuing does not
+-- It locks the period's bills FOR UPDATE where it locked them FOR SHARE, in
+-- the same id order. It now writes every one of them, and a share lock
+-- upgraded later can deadlock with a PDF download waiting for the same row.
+--
+-- After the status is set, every bill of the period is issued, oldest first,
+-- so a period's numbers follow the order its bills were made in. The whole
+-- function is one transaction, so a close that fails issues nothing and uses
+-- no number. The digest covers totals, not numbers, so issuing does not
 -- change what was reviewed. The audit row gains the issue date and how many
 -- bills hold a number after the close.
 --
@@ -236,7 +260,7 @@ BEGIN
   FROM billing_line_items li
   WHERE li.billing_period_id = _period_id
   ORDER BY li.id
-  FOR SHARE;
+  FOR UPDATE;
 
   v_review := fn_billing_period_close_review(_period_id);
 
@@ -263,20 +287,6 @@ BEGIN
       USING ERRCODE = '23514', DETAIL = array_to_string(v_missing, ',');
   END IF;
 
-  FOR v_bill IN
-    SELECT li.id
-    FROM billing_line_items li
-    WHERE li.billing_period_id = _period_id
-    ORDER BY li.created_at, li.id
-  LOOP
-    SELECT i.invoice_number, i.issue_date INTO v_issued
-    FROM fn_billing_line_item_issue(v_bill.id, false) AS i;
-    IF v_issued.invoice_number IS NOT NULL THEN
-      v_numbered := v_numbered + 1;
-    END IF;
-  END LOOP;
-  v_issue_date := (now() AT TIME ZONE v_period.timezone)::date;
-
   PERFORM set_config('mgm.billing_period_close', _period_id::text, true);
 
   UPDATE billing_periods bp
@@ -293,6 +303,20 @@ BEGIN
   END IF;
 
   PERFORM set_config('mgm.billing_period_close', '', true);
+
+  FOR v_bill IN
+    SELECT li.id
+    FROM billing_line_items li
+    WHERE li.billing_period_id = _period_id
+    ORDER BY li.created_at, li.id
+  LOOP
+    SELECT i.invoice_number, i.issue_date INTO v_issued
+    FROM fn_billing_line_item_issue(v_bill.id, false) AS i;
+    IF v_issued.invoice_number IS NOT NULL THEN
+      v_numbered := v_numbered + 1;
+    END IF;
+  END LOOP;
+  v_issue_date := (now() AT TIME ZONE v_period.timezone)::date;
 
   PERFORM set_config('mgm.billing_audit_writer', 'on', true);
   INSERT INTO billing_audit_log (
@@ -319,3 +343,71 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION fn_close_billing_period(UUID, TEXT, TEXT[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION fn_close_billing_period(UUID, TEXT, TEXT[]) TO authenticated, service_role;
+
+-- ═════════════════════════════════════════════════════════════════════════════
+-- 4. A bill's issue date and number are written by the issue function
+-- ═════════════════════════════════════════════════════════════════════════════
+--
+-- A posting to an organization's books takes issue_date as its date and
+-- invoice_number as its reference, so neither may be set, changed or cleared
+-- by a request a signed-in person sends straight to the database API. RLS
+-- cannot say that: it is row-level, and the staff policy lets a manager
+-- update the row.
+--
+-- The trigger refuses a write of either column by an API role that carries a
+-- person (authenticated, anon, and mgm_agent, which holds no write today)
+-- unless mgm.billing_issue_writer names the bill, which only
+-- fn_billing_line_item_issue sets, for the length of its own UPDATE. The API
+-- roles cannot set it: PostgREST has no way to run SET, and set_config is
+-- not in a schema it exposes. That stops holding if a function those roles
+-- can execute sets the flag around any other write, so revisit then.
+--
+-- service_role and the owner are exempt, for the structural reason: they
+-- bypass RLS and hold the table's privileges, so the trigger would add no
+-- restriction a holder of that key could not undo. The restore runbook's
+-- numbering step and the test fixtures run as them.
+--
+-- The columns are listed literally in the UPDATE OF filter and compared one
+-- by one, so a resend of the stored values is accepted. On INSERT a bill
+-- starts with neither. trg_billing_line_item_default_issue_date (section 1)
+-- sorts before this trigger, so a date it fills in is compared here too.
+CREATE FUNCTION fn_billing_line_item_issue_guard()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon', 'mgm_agent') THEN
+    RETURN NEW;
+  END IF;
+
+  IF COALESCE(current_setting('mgm.billing_issue_writer', true), '') = NEW.id::text THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.invoice_number IS NOT NULL OR NEW.issue_date IS NOT NULL THEN
+      RAISE EXCEPTION 'billing_line_item_issue_guarded: a bill gets its issue date and invoice number when it is issued'
+        USING ERRCODE = '23514', DETAIL = 'issue_guarded';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.invoice_number IS DISTINCT FROM OLD.invoice_number
+     OR NEW.issue_date IS DISTINCT FROM OLD.issue_date
+  THEN
+    RAISE EXCEPTION 'billing_line_item_issue_guarded: a bill''s issue date and invoice number are set when it is issued and do not change'
+      USING ERRCODE = '23514', DETAIL = 'issue_guarded';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION fn_billing_line_item_issue_guard() FROM PUBLIC, anon;
+
+CREATE TRIGGER trg_billing_line_item_issue_guard
+  BEFORE INSERT OR UPDATE OF invoice_number, issue_date ON billing_line_items
+  FOR EACH ROW
+  EXECUTE FUNCTION fn_billing_line_item_issue_guard();

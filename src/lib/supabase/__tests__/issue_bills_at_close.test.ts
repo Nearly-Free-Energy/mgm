@@ -11,12 +11,15 @@
  *     issue date and no number, and are numbered later, in the year of the
  *     issue date they already have;
  *   - fn_billing_line_item_issue numbers a bill once: a second call answers
- *     the same number and uses none, and a bill issued before its period was
- *     closed keeps its number and date through the close;
- *   - it refuses a bill of another organization, a tenant of the microgrid,
- *     an agent token and anon, and a missing prefix when a number is
- *     required;
- *   - a number written another way, with no issue date, gets today's.
+ *     the same number and uses none; a bill that already held a number keeps
+ *     it and its date through the close;
+ *   - it refuses a bill of an open period, a bill of another organization, a
+ *     tenant of the microgrid, an agent token and anon, and a missing prefix
+ *     when a number is required;
+ *   - a signed-in manager cannot set, change or clear a bill's issue date or
+ *     number directly, on insert or update, while a resend of the stored
+ *     values is accepted and the service role is exempt;
+ *   - a number written by the service role with no issue date gets today's.
  *
  * Self-fixturing; honors `SKIP_RLS_TESTS=1` for runs without local Supabase.
  */
@@ -62,6 +65,7 @@ const FIXTURE = {
   tEarly1: "155ed000-0000-4000-8005-00000000000d",
   tEarly2: "155ed000-0000-4000-8005-00000000000e",
   tBare: "155ed000-0000-4000-8005-00000000000f",
+  tInsert: "155ed000-0000-4000-8005-000000000010",
   periodClose: "155ed000-0000-4000-8006-00000000000a",
   periodRefused: "155ed000-0000-4000-8006-00000000000b",
   periodEarly: "155ed000-0000-4000-8006-00000000000c",
@@ -194,6 +198,7 @@ desc("20261212100000_issue_bills_at_close.sql", () => {
       { id: FIXTURE.tEarly1, microgrid_id: FIXTURE.mgEarly, display_name: "ISS early 1", primary_phone: "+256700000504" },
       { id: FIXTURE.tEarly2, microgrid_id: FIXTURE.mgEarly, display_name: "ISS early 2", primary_phone: "+256700000505" },
       { id: FIXTURE.tBare, microgrid_id: FIXTURE.mgBare, display_name: "ISS bare", primary_phone: "+256700000506" },
+      { id: FIXTURE.tInsert, microgrid_id: FIXTURE.mgRefused, display_name: "ISS insert", primary_phone: "+256700000507" },
     ]);
     await insertOrThrow(svc, "billing_periods", [
       { id: FIXTURE.periodClose, microgrid_id: FIXTURE.mgClose, start_date: "2026-10-01", end_date: "2026-10-31" },
@@ -252,6 +257,40 @@ desc("20261212100000_issue_bills_at_close.sql", () => {
     ]);
   });
 
+  it("refuses a bill of an open period, whether or not a number is required, and uses no number", async () => {
+    const before = await counter(FIXTURE.commPrefixed, year);
+    for (const requireNumber of [true, false]) {
+      const { error } = await issue(manager.client, FIXTURE.billRefused, requireNumber);
+      expect(error?.code).toBe("23514");
+      expect(error?.details).toBe("billing_period_open");
+    }
+    expect(await bills(FIXTURE.periodRefused)).toEqual([
+      { id: FIXTURE.billRefused, invoice_number: null, issue_date: null },
+    ]);
+    expect(await counter(FIXTURE.commPrefixed, year)).toBe(before);
+  });
+
+  it("a manager cannot set a draft bill's issue date or number directly, nor insert a bill that has them", async () => {
+    for (const patch of [{ issue_date: "2026-01-01" }, { invoice_number: "ISS-2026-90001" }]) {
+      const { error } = await manager.client.from("billing_line_items").update(patch).eq("id", FIXTURE.billRefused);
+      expect(error?.code, JSON.stringify(patch)).toBe("23514");
+      expect(error?.details).toBe("issue_guarded");
+    }
+    const inserted = await manager.client.from("billing_line_items").insert({
+      billing_period_id: FIXTURE.periodRefused,
+      tenant_id: FIXTURE.tInsert,
+      usage_kwh: 1,
+      total_amount: 500,
+      tier_breakdown: [],
+      issue_date: "2026-01-01",
+    });
+    expect(inserted.error?.code).toBe("23514");
+    expect(inserted.error?.details).toBe("issue_guarded");
+    expect(await bills(FIXTURE.periodRefused)).toEqual([
+      { id: FIXTURE.billRefused, invoice_number: null, issue_date: null },
+    ]);
+  });
+
   // ── The close ──────────────────────────────────────────────────────────────
 
   it("a refused close issues no bill and uses no number", async () => {
@@ -294,24 +333,55 @@ desc("20261212100000_issue_bills_at_close.sql", () => {
     });
   });
 
-  it("a bill issued before the close keeps its number and date, and a second call uses no number", async () => {
-    const first = await issue(manager.client, FIXTURE.billEarly2);
-    expect(first.error).toBeNull();
-    const early = (first.data as { invoice_number: string; issue_date: string }[])[0];
-    expect(early.invoice_number).toMatch(new RegExp(`^ISS-${year}-\\d{5}$`));
-    const after = await counter(FIXTURE.commPrefixed, year);
+  it("a manager cannot change or clear an issued bill's date or number directly, and a resend of them is accepted", async () => {
+    const [bill] = await bills(FIXTURE.periodClose);
+    for (const patch of [
+      { issue_date: "2026-01-01" },
+      { invoice_number: "ISS-2026-90002" },
+      { invoice_number: null },
+    ]) {
+      const { error } = await manager.client.from("billing_line_items").update(patch).eq("id", bill.id);
+      expect(error?.code, JSON.stringify(patch)).toBe("23514");
+      expect(error?.details).toBe("issue_guarded");
+    }
+    // Clearing the date of a numbered bill cannot leave it without one: the
+    // default puts today's back, which is refused unless that is the date
+    // the bill already has. Either way the bill is unchanged (below).
+    const cleared = await manager.client.from("billing_line_items").update({ issue_date: null }).eq("id", bill.id);
+    expect(cleared.error === null || cleared.error.details === "issue_guarded", JSON.stringify(cleared.error)).toBe(true);
+    expect((await bills(FIXTURE.periodClose))[0]).toEqual(bill);
 
-    const second = await issue(manager.client, FIXTURE.billEarly2);
-    expect(second.error).toBeNull();
-    expect(second.data).toEqual([early]);
-    expect(await counter(FIXTURE.commPrefixed, year)).toBe(after);
+    const resend = await manager.client
+      .from("billing_line_items")
+      .update({ invoice_number: bill.invoice_number, issue_date: bill.issue_date })
+      .eq("id", bill.id)
+      .select("id, invoice_number, issue_date");
+    expect(resend.error).toBeNull();
+    expect(resend.data).toEqual([bill]);
+    expect((await bills(FIXTURE.periodClose))[0]).toEqual(bill);
+  });
+
+  it("a bill that already holds a number keeps it and its date through the close, and a second issue uses no number", async () => {
+    // Numbered before bills were issued at close, by a download in an open period.
+    const svc = await serviceClient();
+    const early = { invoice_number: "ISS-2025-00412", issue_date: "2025-12-20" };
+    const numbered = await svc.from("billing_line_items").update(early).eq("id", FIXTURE.billEarly2);
+    expect(numbered.error).toBeNull();
+    const before = (await counter(FIXTURE.commPrefixed, year)) ?? 0;
 
     const { error } = await closePeriod(manager.client, FIXTURE.periodEarly);
     expect(error).toBeNull();
     const issued = await bills(FIXTURE.periodEarly);
     expect(issued[1]).toEqual({ id: FIXTURE.billEarly2, ...early });
-    expect(issued[0].invoice_number).toBe(`ISS-${year}-${String(after! + 1).padStart(5, "0")}`);
-    expect(await counter(FIXTURE.commPrefixed, year)).toBe(after! + 1);
+    expect(issued[0].invoice_number).toBe(`ISS-${year}-${String(before + 1).padStart(5, "0")}`);
+    expect(await counter(FIXTURE.commPrefixed, year)).toBe(before + 1);
+
+    for (const bill of issued) {
+      const again = await issue(manager.client, bill.id);
+      expect(again.error).toBeNull();
+      expect(again.data).toEqual([{ invoice_number: bill.invoice_number, issue_date: bill.issue_date }]);
+    }
+    expect(await counter(FIXTURE.commPrefixed, year)).toBe(before + 1);
   });
 
   // ── A community with no prefix ─────────────────────────────────────────────
@@ -359,7 +429,7 @@ desc("20261212100000_issue_bills_at_close.sql", () => {
 
   // ── The column ─────────────────────────────────────────────────────────────
 
-  it("a number written without an issue date gets today's, in the period's zone, and a date written with it is kept", async () => {
+  it("the service role is exempt: a number it writes without an issue date gets today's, and a date written with it is kept", async () => {
     const svc = await serviceClient();
     const expectedDate = todayIn(ZONE);
     const numbered = await svc
