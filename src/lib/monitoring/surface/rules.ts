@@ -12,20 +12,20 @@ import "server-only";
  * detector with no stored rule is shown with its defaults from the detector
  * registry, as the scheduled check reads a missing rule (20261209110000
  * header item 7); the registry's detectors also decide whether the check
- * runs any of them on the microgrid (../rules-on.ts). The microgrid (its
- * zone and whether it has a gateway) and Notifying's state are read with
- * the person's own client (./reads.ts), and when the microgrid was last
- * checked through the capability's health.
+ * runs any of them on the microgrid (../rules-on.ts). The registry is the
+ * runtime root's `monitoringDetectors`, which the scheduled check plans
+ * with too (../registered.ts). The microgrid (its zone and whether it has a
+ * gateway) and Notifying's state are read with the person's own client
+ * (./reads.ts), and when the microgrid was last checked through the
+ * capability's health.
  */
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { NOTIFYING_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { composeMonitoring } from "../compose";
-import { createDetectorRegistry } from "../registry";
+import { registeredDetectors } from "../registered";
 import { pluginOn, readMicrogrid } from "./reads";
 import { MONITORING_REFUSALS, monitoringLoadRefusal } from "./refusals";
 import { buildRulesModel } from "./rules-model";
-
-const detectors = createDetectorRegistry().list();
 
 export async function loadRules(req: SurfaceRequest): Promise<Loaded<LoadedModel<"record">>> {
   let microgrid;
@@ -51,7 +51,7 @@ export async function loadRules(req: SurfaceRequest): Promise<Loaded<LoadedModel
         microgridId: microgrid.id,
         timezone: microgrid.timezone,
         rules: rules.data,
-        detectors,
+        detectors: await registeredDetectors(),
         // A state that cannot be read is shown as off: the page then says
         // incidents may show only in MGM, which errs toward telling.
         notifyingOn: (await pluginOn(req.supabase, req.organizationId, NOTIFYING_PLUGIN_NAME)) === true,
