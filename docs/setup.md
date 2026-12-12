@@ -265,9 +265,9 @@ browser bundle or the image. The decision is recorded in
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
 | `MGM_BOOTSTRAP_TOKEN` | to create the first organization | no | A secret you choose. `POST /api/mgm/bootstrap`, which the first-run page `/setup` sends, creates the installation's first organization only when the token typed on that page matches it, the person is signed in and no organization exists yet. No default: while it is unset or empty the route answers `503 bootstrap_not_configured`. Once an organization exists the route creates nothing more (`409` for a matching token), so remove the variable then ([First sign-in and first organization](install/first-run.md)) |
 | `PAYMENTS_WORKER_SECRET` | for online payments | no | A strong random secret for the payment reconcile worker, `POST /api/payments/reconcile-worker`, which the database's scheduled job calls every five minutes. The route compares it with the request's `x-payments-worker-secret` header and answers 403 when they differ. No default: while it is unset or blank the route answers `503` and reconciles nothing. The same value is stored in Supabase Vault as `payments_worker_secret` ([Payments rollout](payments-rollout.md)) |
-| `MGM_SCHEDULER_SECRET` | once a release ships a worker job | no | A strong random secret for the scheduler: the database's scheduled jobs (pg_cron) send it to MGM's worker routes, `POST /api/workers/<job>`, in the `x-mgm-scheduler-secret` header, never as a bearer token, which middleware would read as an app's token and refuse (RFC #398 § 5). Each worker route compares it with the header in constant time before it does anything else, and answers `403 scheduler_refused` when they differ. No default: while it is unset or blank every worker route answers `503 scheduler_not_configured` and runs nothing. The same value is stored in Supabase Vault as `mgm_scheduler_secret`, which the jobs' cron entries read; keep an offline copy, as for the payment worker's secret ([backup and restore](runbooks/backup-and-restore.md)). It identifies the installation's scheduler, not a worker: each run is leased and recorded in the database. It is not `PAYMENTS_WORKER_SECRET`, which stays the payment worker's own. The first worker job is Notifying's delivery job ([Notifying's delivery job](#notifyings-delivery-job)); Monitoring's brings its own route and cron entry |
+| `MGM_SCHEDULER_SECRET` | for Monitoring's check and Notifying's delivery | no | A strong random secret for the scheduler: the database's scheduled jobs (pg_cron) send it to MGM's worker routes, `POST /api/workers/<job>`, in the `x-mgm-scheduler-secret` header, never as a bearer token, which middleware would read as an app's token and refuse (RFC #398 § 5). Each worker route compares it with the header in constant time before it does anything else, and answers `403 scheduler_refused` when they differ. No default: while it is unset or blank every worker route answers `503 scheduler_not_configured` and runs nothing. The same value is stored in Supabase Vault as `mgm_scheduler_secret`, which the jobs' cron entries read; keep an offline copy, as for the payment worker's secret ([backup and restore](runbooks/backup-and-restore.md)). It identifies the installation's scheduler, not a worker: each run is leased and recorded in the database. It is not `PAYMENTS_WORKER_SECRET`, which stays the payment worker's own. The first worker jobs are Notifying's `notifying-deliver` ([Notifying's delivery job](#notifyings-delivery-job)) and Monitoring's `monitoring-evaluate` ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)); their cron entries also read their routes' addresses from Vault as `mgm_notifying_deliver_url` and `mgm_monitoring_evaluate_url` |
 | `OPENEMS_KEYCLOAK_TOKEN_URLS` | for OpenEMS with Keycloak client credentials | no | The Keycloak token endpoints this installation approves: a comma-separated list of exact `https` URLs ([OpenEMS Keycloak token endpoints](#openems-keycloak-token-endpoints)). No default: while it is unset or empty no endpoint is approved and every Keycloak token request is refused. Read each time a token is needed (`src/lib/openems/keycloak.ts`) |
-| `MGM_MONITORING_HEARTBEAT_URL` | no | no | **Not read yet**: the `monitoring-evaluate` job that requests it is built by MON 5 (#472). An outside uptime check's URL, requested after each completed run of Monitoring's scheduled check ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
+| `MGM_MONITORING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, an `https` address with no credentials before the host (`http` only for a local host), requested after each completed run of Monitoring's scheduled check ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
 | `MGM_NOTIFYING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, requested after each completed run of Notifying's delivery job while deliveries are not stuck ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
 
 How it works: the root layout renders per request (it is never prerendered or
@@ -350,9 +350,9 @@ Until both Vault entries exist, each minute's run fails in the database
 with `notifying_deliver_not_configured` (`cron.job_run_details`) and sends
 no request, and the **Workers** page shows the job with no recorded run.
 Once they do, the Workers page shows a run each minute. A run takes
-deliveries only from organizations where Notifying is on; with no topic
-registered yet (Monitoring's incidents arrive in a later release) it has
-nothing to send, and it still prunes old notices.
+deliveries only from organizations where Notifying is on, and it still
+prunes old notices whatever an organization's state. Monitoring's incidents
+are the notices it sends.
 
 A failed send is tried again after 2, 4, 8, 16, 32, 60 and 60 minutes, and
 recorded as failed for good after its 8th attempt. Settled notices and
@@ -360,9 +360,10 @@ their deliveries are deleted after 400 days.
 
 ### Heartbeats for Monitoring and Notifying
 
-`MGM_NOTIFYING_HEARTBEAT_URL` is read by Notifying's delivery job.
-`MGM_MONITORING_HEARTBEAT_URL` is **not read yet**: Monitoring's scheduled
-check, which requests it, is built by MON 5 (#472).
+The Monitoring and Notifying plugins (RFC #454, ADR-011) each run a
+scheduled job, and each job's route requests its own heartbeat URL: Notifying's
+delivery job (NTF 2, #469) reads `MGM_NOTIFYING_HEARTBEAT_URL` and Monitoring's
+scheduled check (MON 5, #472) reads `MGM_MONITORING_HEARTBEAT_URL`.
 
 Monitoring checks each site on a schedule (`monitoring-evaluate`, every two
 minutes) and Notifying sends its notices on a schedule (`notifying-deliver`,
@@ -372,7 +373,10 @@ MGM open. A heartbeat is the sign that still works when the scheduler, the
 application or the database is down.
 
 - `MGM_MONITORING_HEARTBEAT_URL`: the `monitoring-evaluate` route requests
-  this URL after each run that completed.
+  this URL (one `GET`, a five-second limit, no redirect followed) after each
+  run that completed: one that read what was due and was recorded, even if
+  some of its microgrids failed. A paused job, a run that could not read
+  what was due and a run that could not be recorded send none.
 - `MGM_NOTIFYING_HEARTBEAT_URL`: the `notifying-deliver` route requests this
   URL after each run that completed, except while deliveries are stuck: a
   due delivery more than ten minutes old, a delivery whose last attempt
@@ -386,10 +390,26 @@ Point each at an outside uptime check of the "expect a request every N
 minutes" kind, set to alert after a few missed intervals, and check that
 each alerts while its job is paused. Both are optional, because MGM cannot
 require an outside service. Treat each URL as a secret if the check's
-service puts its token in the URL. The heartbeat is a plain `GET` with no
+service puts its token in the URL: MGM never logs it. A heartbeat is a plain `GET` with no
 credential of MGM's, and a value that is not an `http` or `https` URL is
 not requested. The scheduler's own header secret, which both jobs' routes
 check, is `MGM_SCHEDULER_SECRET` ([Runtime configuration](#runtime-configuration)).
+
+Monitoring's job runs only when the database can call the application:
+Supabase Vault holds the route's address as `mgm_monitoring_evaluate_url`
+(the deployment's `https://…/api/workers/monitoring-evaluate`) and the
+scheduler's secret as `mgm_scheduler_secret` (one entry, which Notifying's
+delivery job above reads too: leave out its statement if you set it there),
+and the application has the same secret as `MGM_SCHEDULER_SECRET`. Set them
+in a `psql` session connected as `postgres`, as dek.md does for its entries:
+
+```sql
+SELECT vault.create_secret('<https://…/api/workers/monitoring-evaluate>', 'mgm_monitoring_evaluate_url');
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+```
+
+Without them the cron entry `mgm-monitoring-evaluate` records each tick as a
+failed run in `cron.job_run_details` and calls nothing.
 
 ### Supabase Auth settings
 

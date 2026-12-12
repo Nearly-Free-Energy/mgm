@@ -1,14 +1,15 @@
 /**
  * Every DETAIL code Monitoring's migrations raise is placed: a person-facing
- * function's refusal has a typed answer in MONITORING_REFUSALS, and a guard
+ * function's refusal has a typed answer in MONITORING_REFUSALS, a guard
  * trigger's or insert check's is in MONITORING_GUARD_CODES, since no API role
- * writes the tables and so no person meets one. A migration that adds a code
+ * writes the tables and so no person meets one, and a worker function's is
+ * in MONITORING_WORKER_CODES, since only the job's route calls them. A migration that adds a code
  * fails here until it is placed.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { MONITORING_GUARD_CODES, MONITORING_REFUSALS, monitoringRefusal } from "../errors";
+import { MONITORING_GUARD_CODES, MONITORING_REFUSALS, MONITORING_WORKER_CODES, monitoringRefusal } from "../errors";
 
 const MIGRATIONS_DIR = join(process.cwd(), "supabase", "migrations");
 
@@ -23,7 +24,7 @@ function raisedCodes(): string[] {
 
 describe("Monitoring's refusal codes", () => {
   it("places every code the migrations raise, and lists none they do not", () => {
-    const placed = [...Object.keys(MONITORING_REFUSALS), ...MONITORING_GUARD_CODES].sort();
+    const placed = [...Object.keys(MONITORING_REFUSALS), ...MONITORING_GUARD_CODES, ...MONITORING_WORKER_CODES].sort();
     const codes = raisedCodes();
     expect(codes.length).toBeGreaterThan(0);
     expect(codes.filter((code) => !placed.includes(code))).toEqual([]);

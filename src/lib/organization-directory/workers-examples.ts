@@ -5,8 +5,8 @@ import "server-only";
  * be tested against it: duties that are active, paused, failing, not
  * running and behind, an organization job's worker, and the empty state of
  * an installation with no worker. Built the way the loader builds them, with
- * a fixed clock and a job list of the examples' own, so they do not change
- * as jobs are added to WORKER_JOBS.
+ * a fixed clock and a job list of the examples' own, so they do not move
+ * with WORKER_JOBS.
  */
 import type { ActionRef, ModelOf } from "@/lib/gui/contract";
 import { createFmt } from "@/lib/gui/fmt";

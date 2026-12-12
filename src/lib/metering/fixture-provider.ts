@@ -1,6 +1,6 @@
 import type { DeviceReading } from "@/lib/adapters/types";
 import { energySeriesAxis } from "./energy-series";
-import { MeteringError } from "./errors";
+import { MeteringError, type MeteringErrorReason } from "./errors";
 import type {
   DeviceEnergySeries,
   DeviceEnergySeriesRequest,
@@ -28,7 +28,9 @@ export type FixtureProviderOptions = {
   /** Generates meter energy series; without it, getDeviceEnergySeries answers 503. */
   energySeries?: (request: DeviceEnergySeriesRequest) => DeviceEnergySeries;
   /**
-   * Gives a site's present values; without it, readSiteNow answers 503. It
+   * Gives a site's present values; without it, readSiteNow answers 503
+   * with the reason `no_present_values` (MeteringErrorReason), which
+   * Monitoring's site reader skips as a source with no present read. It
    * may throw a MeteringError to stand for a source that cannot be read.
    */
   siteNow?: (request: SiteNowRequest) => SiteNow;
@@ -120,7 +122,8 @@ export class FixtureMeteringProvider implements MeteringProvider {
       throw new MeteringError(
         "This fixture provider has no present values",
         "METERING_CONFIGURATION",
-        503
+        503,
+        { reason: "no_present_values" satisfies MeteringErrorReason }
       );
     }
     return this.options.siteNow(request);

@@ -18,10 +18,11 @@
  *     one, a lease closed once, the arguments it refuses, and the 90-day
  *     prune and its bound.
  *
- * fn_worker_job_spec answers only WORKER_JOBS' jobs (the first,
- * notifying-deliver, from 20261209130000) and the job CHECK refuses a worker
- * row for any other name. The suite therefore re-issues fn_worker_job_spec as
- * the owner, answering for any job
+ * fn_worker_job_spec answers only for the jobs WORKER_JOBS lists
+ * (notifying-deliver, from 20261209130000, and monitoring-evaluate, from
+ * 20261209140000), and the job CHECK refuses a
+ * worker row for any other name. The suite therefore re-issues
+ * fn_worker_job_spec as the owner, answering for any job
  * named `test-worker-org-<stamp>…` (organization scope) or
  * `test-worker-duty-<stamp>…` (installation scope), inside the same
  * transaction as the statements that need it:
@@ -300,12 +301,14 @@ desc("20261208120000_worker_tables.sql", { timeout: 120_000 }, () => {
   // ── Definitions and privileges ─────────────────────────────────────────
 
   it("the fixture put fn_worker_job_spec back as the migrations wrote it, answering NULL for every name but WORKER_JOBS' jobs", () => {
-    const after = ownerRows<{ def: string; test_job: boolean; any_job: boolean }>(
+    const after = ownerRows<{ def: string; test_job: boolean; any_job: boolean; monitoring: string | null; notifying: string | null }>(
       `SELECT pg_get_functiondef('public.fn_worker_job_spec(text)'::regprocedure) AS def,
               public.fn_worker_job_spec('${orgJob("read")}') IS NULL AS test_job,
-              public.fn_worker_job_spec('operation-retention') IS NULL AS any_job`,
+              public.fn_worker_job_spec('operation-retention') IS NULL AS any_job,
+              (public.fn_worker_job_spec('monitoring-evaluate')).plugin AS monitoring,
+              (public.fn_worker_job_spec('notifying-deliver')).plugin AS notifying`,
     )[0];
-    expect(after).toEqual({ def: specDefinition, test_job: true, any_job: true });
+    expect(after).toEqual({ def: specDefinition, test_job: true, any_job: true, monitoring: "monitoring", notifying: "notifying" });
     // The newest migration's jobs (worker-jobs.test.ts compares their fields), and no other WHEN.
     const whens = [...specDefinition.replace(/--[^\n]*/g, "").matchAll(/\bWHEN\s+'([^']+)'/g)].map((m) => m[1]).sort();
     expect(whens).toEqual(Object.keys(WORKER_JOBS).sort());

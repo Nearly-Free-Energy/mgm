@@ -8,7 +8,7 @@ import { getMicrogridEmsConfig } from "@/lib/openems/config";
 import { OpenEmsError } from "@/lib/openems/errors";
 import { addDaysToDateKey, dayKeyInZone, localHourStarts } from "@/lib/timezone/day-key";
 import { energySeriesAxis } from "./energy-series";
-import { MeteringError } from "./errors";
+import { MeteringError, type MeteringErrorReason } from "./errors";
 import type {
   DeviceEnergySeries,
   DeviceEnergySeriesRequest,
@@ -93,12 +93,7 @@ export class OpenEmsMeteringProvider implements MeteringProvider {
         request.microgridId
       );
       if (!config) {
-        throw new MeteringError(
-          "Metering provider is not configured for this microgrid",
-          "METERING_CONFIGURATION",
-          503,
-          { microgridId: request.microgridId }
-        );
+        throw notConfigured(request.microgridId);
       }
 
       // OpenEmsClient itself only ever asks for
@@ -419,12 +414,7 @@ async function getOpenEmsEnergySeries(
 
   const config = await resolveOpenEmsConfig(supabase, request.microgridId);
   if (!config) {
-    throw new MeteringError(
-      "Metering provider is not configured for this microgrid",
-      "METERING_CONFIGURATION",
-      503,
-      { microgridId: request.microgridId }
-    );
+    throw notConfigured(request.microgridId);
   }
   const client = createOpenEmsClient(config);
   // One deadline for the whole read, however many requests and retries it
@@ -579,12 +569,7 @@ async function getOpenEmsSiteSamples(
 ): Promise<SiteSamples> {
   const config = await resolveOpenEmsConfig(supabase, request.microgridId);
   if (!config) {
-    throw new MeteringError(
-      "Metering provider is not configured for this microgrid",
-      "METERING_CONFIGURATION",
-      503,
-      { microgridId: request.microgridId }
-    );
+    throw notConfigured(request.microgridId);
   }
   const client = createOpenEmsClient(config);
   // One deadline for the whole read, however many requests and retries it
@@ -691,7 +676,7 @@ async function getOpenEmsSiteSamples(
   };
 }
 
-/** The deadline of one present read: the status request and every gateway's values. */
+/** The deadline of one present read: its configuration read, the status request and every gateway's values. */
 export const SITE_NOW_TIMEOUT_MS = 10_000;
 
 /**
@@ -769,18 +754,18 @@ async function getOpenEmsSiteNow(
     return { readAt: Date.now(), gateways: [], grid: {}, battery: {} };
   }
 
-  const config = await resolveOpenEmsConfig(supabase, request.microgridId);
-  if (!config) {
-    throw new MeteringError(
-      "Metering provider is not configured for this microgrid",
-      "METERING_CONFIGURATION",
-      503,
-      { microgridId: request.microgridId }
-    );
-  }
-  const client = createOpenEmsClient(config);
+  // One deadline for the whole read (#456 review note 4): the configuration
+  // read, with its decrypts and any Keycloak token request, as well as the
+  // backend's requests, so neither SITE_NOW_TIMEOUT_MS nor the caller's
+  // signal (the monitoring job's time bound) can be outrun by a step before
+  // the first backend request.
   const deadline = AbortSignal.timeout(SITE_NOW_TIMEOUT_MS);
   const signal = request.signal ? AbortSignal.any([request.signal, deadline]) : deadline;
+  const config = await resolveOpenEmsConfig(supabase, request.microgridId, { signal });
+  if (!config) {
+    throw notConfigured(request.microgridId);
+  }
+  const client = createOpenEmsClient(config);
 
   const statuses = await client.getEdgesStatus(edgeIds, { signal });
   const statusAt = Date.now();
@@ -920,6 +905,23 @@ function hasPeriodBoundaries(
 }
 
 /**
+ * A microgrid with no OpenEMS connection stored (resolveOpenEmsConfig found
+ * no row, or one with no `ems_type`): the one configuration refusal of this
+ * provider that says `no_connection` (MeteringErrorReason). A connection
+ * that is stored and cannot be used (a URL or token endpoint MGM refuses, a
+ * failed read or decryption) is translated by translateOpenEmsError with no
+ * reason.
+ */
+function notConfigured(microgridId: string): MeteringError {
+  return new MeteringError(
+    "Metering provider is not configured for this microgrid",
+    "METERING_CONFIGURATION",
+    503,
+    { microgridId, reason: "no_connection" satisfies MeteringErrorReason }
+  );
+}
+
+/**
  * MGM's pilot database deliberately does not contain the legacy
  * `microgrids.ems_*` credential columns or their decrypt RPCs. When an MGM
  * OpenEMS environment is configured, its exact microgrid binding is checked
@@ -932,7 +934,8 @@ function hasPeriodBoundaries(
  */
 async function resolveOpenEmsConfig(
   supabase: SupabaseClient,
-  requestedMicrogridId: string
+  requestedMicrogridId: string,
+  options: { signal?: AbortSignal } = {}
 ): Promise<OpenEmsClientConfig | null> {
   const microgridId = process.env.MGM_OPENEMS_MICROGRID_ID;
   const url = process.env.MGM_OPENEMS_URL;
@@ -942,7 +945,9 @@ async function resolveOpenEmsConfig(
 
   if (!anyPilotConfig) {
     // Compatibility for the inherited legacy schema and its existing tests.
-    return getMicrogridEmsConfig(supabase, requestedMicrogridId);
+    return options.signal
+      ? getMicrogridEmsConfig(supabase, requestedMicrogridId, options)
+      : getMicrogridEmsConfig(supabase, requestedMicrogridId);
   }
 
   if (!microgridId || !url) {
@@ -956,7 +961,10 @@ async function resolveOpenEmsConfig(
     throw new MeteringError(
       "Pilot OpenEMS is not configured for this microgrid",
       "METERING_CONFIGURATION",
-      403
+      403,
+      // The environment's connection is another microgrid's, and this one
+      // has none: the database path is never read while it is set.
+      { microgridId: requestedMicrogridId, reason: "no_connection" satisfies MeteringErrorReason }
     );
   }
   if (Boolean(username) !== Boolean(password)) {
@@ -1030,11 +1038,17 @@ function historyReadError(error: OpenEmsError, subject: keyof typeof HISTORY_REA
     message: error.message,
   });
   const translated = translateOpenEmsError(error);
+  // OPENEMS_NOT_CONFIGURED is the client's own word for a microgrid with no
+  // connection stored (src/lib/openems/errors.ts), so it says so as
+  // notConfigured does; every other configuration code is a stored
+  // connection MGM cannot use, and carries no reason.
+  const reason: MeteringErrorReason | undefined =
+    error.code === "OPENEMS_NOT_CONFIGURED" ? "no_connection" : undefined;
   return new MeteringError(
     historyReadMessage(error.code, subject),
     translated.code,
     translated.statusCode,
-    { openemsCode: error.code }
+    { openemsCode: error.code, ...(reason ? { reason } : {}) }
   );
 }
 

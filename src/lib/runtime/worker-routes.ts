@@ -27,8 +27,7 @@
  * src/app/api/workers is not listed; service-role-session-check.test.ts
  * fails while the session-check entry is missing.
  *
- * The first is Notifying's (NTF 2, #469); Monitoring's comes with MON 5
- * (#472).
+ * The first is Notifying's (NTF 2, #469); Monitoring's (MON 5, #472) follows.
  */
 export type WorkerRoute = Readonly<{
   method: "POST";
@@ -39,7 +38,8 @@ export type WorkerRoute = Readonly<{
 }>;
 
 export const WORKER_ROUTES: readonly WorkerRoute[] = Object.freeze([
-  Object.freeze({ method: "POST", path: "/api/workers/notifying-deliver", job: "notifying-deliver" }),
+  Object.freeze({ method: "POST", path: "/api/workers/notifying-deliver", job: "notifying-deliver" } as const),
+  Object.freeze({ method: "POST", path: "/api/workers/monitoring-evaluate", job: "monitoring-evaluate" } as const),
 ]);
 
 /**

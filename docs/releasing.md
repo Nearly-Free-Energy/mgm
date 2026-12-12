@@ -333,6 +333,50 @@ margin together before releasing (migration `20261130120000`, item 6a), and reco
 release notes. The project's settings are not readable through the Vercel API tools used for status checks
 (2026-12-01), so this is a dashboard check: Settings, Functions.
 
+A release that includes Notifying's delivery job
+(`POST /api/workers/notifying-deliver`) needs a function duration limit of
+at least 90 seconds, the `maxDuration` the route sets. Its run takes no new
+send after its time bound, 45 seconds (`WORKER_JOBS` in
+`src/lib/runtime/worker-jobs.ts`), but a send already in flight finishes
+first, and one notice may try two mail servers of up to 10 seconds each. On
+Vercel Hobby the limit is 60 seconds without Fluid compute, as for the assist
+route above, and a function stopped there can be stopped after a send went
+out and before it was marked sent, so that notice is sent again. Check the
+limit in the dashboard (Settings, Functions) before deploying. If it is
+lower, lower the route's `maxDuration` and the job's time bound together,
+keeping `maxDuration` above the time bound plus 20 seconds and below the
+lease, the time bound plus 60 seconds (`route.test.ts` beside the route pins
+both).
+
+A release that includes Monitoring's scheduled check
+(`POST /api/workers/monitoring-evaluate`, migration `20261209140000`) needs a
+function duration limit of at least 60 seconds, the route's `maxDuration`:
+its run stops taking work after its time bound, 45 seconds (`WORKER_JOBS` in
+`src/lib/runtime/worker-jobs.ts`), and records itself before the limit. If
+the limit where the installation runs is lower, lower the route's
+`maxDuration` and the job's time bound together before releasing; a run
+killed at the limit is not recorded until the next run's lease settles it as
+failed (`lease_expired`), and five of those in a row flag the worker. How long
+a run and pg_cron's call to it take from the hosting region (RFC #454
+decision 3) is measured at the first deployment and recorded in its release
+notes. Before the job's first run, set its Vault entry
+`mgm_monitoring_evaluate_url` and the scheduler's secret, in Vault and as
+`MGM_SCHEDULER_SECRET`, as `docs/setup.md` describes ("Heartbeats for
+Monitoring and Notifying"); until then its cron entry calls nothing.
+
+**Pausing Monitoring's check for a release.** `monitoring-evaluate` is a duty
+(RFC #398 § 4.1): nobody ends it, and a super admin may pause it for at most
+24 hours. Pause it before applying a release's migrations when they change
+Monitoring's or Notifying's tables or functions, or when the release needs a
+cutover (below), so no check writes incidents across the change; resume it
+once the new deployment is promoted. Pause and resume it on the Workers page
+(`/workers`, as a super admin), or from the command line with the
+`org.pause-worker` and `org.resume-worker` actions (`job`
+`monitoring-evaluate`). A pause that is not resumed lapses by itself at its
+end, and its first run after that records the resume. While paused, each
+tick records a skipped run and sends no heartbeat, so an outside check on
+`MGM_MONITORING_HEARTBEAT_URL` alerts if the pause outlasts its window.
+
 Before promoting, check that `MGM_GUI` is unset or names a GUI the release
 includes (`src/gui/meta.ts` lists them). A name the release does not include
 is logged at server start (`docs/setup.md`, "Runtime configuration").
@@ -365,6 +409,7 @@ billing, payment links and checkout failed. Keep that gap short:
    delivery job").
 
    From here until step 5, record no payments by hand and start no checkout.
+   Pause Monitoring's check too, for an hour, as above.
 3. Apply the migrations (`supabase db push --remote=<project ref>`: since
    Supabase CLI 3 a bare `db push` targets the local database, naming the
    ref keeps the target from depending on which project the checkout is
@@ -379,9 +424,9 @@ billing, payment links and checkout failed. Keep that gap short:
    SELECT public.fn_payment_run_worker();
    ```
 
-   Then **Resume** `notifying-deliver` on the **Workers** page. Notices
-   handed over in the gap are sent on its next run, within a minute; a
-   pause you forget ends by itself after the hour.
+   Then **Resume** `notifying-deliver` and Monitoring's check on the
+   **Workers** page. Notices handed over in the gap are sent on its next run,
+   within a minute; a pause you forget ends by itself after the hour.
 
 6. Open a tenant's page, a payment link and a billing period.
 

@@ -14,10 +14,11 @@
  * read of stored incidents, as composeOperationsReader does, so it stays out
  * of COMPOSERS. The caller disposes the composition in `finally`.
  *
- * Monitoring's capability loads only into an organization's request
- * (requireOrganizationAudience); it does not opt in to any worker scope
- * here. MON 5 (#472) opts it in, by name, to the monitoring-evaluate job's
- * worker scope only (RFC § 5.1).
+ * Monitoring's plugin loads into an organization's request, and, by name,
+ * into the monitoring-evaluate job's worker scope only (RFC § 5.1,
+ * requireOrganizationAudience): there it provides `monitoringWorker`
+ * (./worker.ts), the job's two per-microgrid steps, and not the
+ * capability, which needs a person.
  */
 import "server-only";
 
@@ -37,7 +38,9 @@ import {
 } from "./errors";
 import { createSupabaseMonitoringRepository } from "./infrastructure/supabase-repository";
 import { MonitoringReader } from "./reader";
-import { createDetectorRegistry } from "./registry";
+import { MONITORING_EVALUATE_JOB } from "@/lib/runtime/worker-jobs";
+import type { MonitoringWorkerRepository } from "./infrastructure/worker-repository";
+import { MonitoringWorker } from "./worker";
 import type {
   MonitoringCapabilityContract,
   MonitoringReaderContract,
@@ -66,13 +69,19 @@ export type MonitoringReaderComposition = {
 };
 
 export type MonitoringPluginConfig = {
-  repository: MonitoringRepository;
+  /** The person's repository, on their own client; required in an organization's request. */
+  repository?: MonitoringRepository;
   /**
-   * The detectors a rule may name. The bundled registry for now; MON 5
-   * (#472) makes it the root's `monitoringDetectors`, which platform plugins
-   * register into (RFC § 4.2).
+   * The detectors a rule may name: the root's `monitoringDetectors`, which
+   * platform plugins register into (RFC § 4.2; ./platform-plugin.ts).
    */
   detectors: DetectorLookup;
+  /**
+   * In the monitoring-evaluate job's worker scope only: the job's
+   * repository, on the route's client with the leased worker and run, and
+   * the microgrids the run took for the scope's organization.
+   */
+  worker?: { repository: Pick<MonitoringWorkerRepository, "apply" | "markAttempt">; microgridIds: readonly string[] };
 };
 
 /**
@@ -86,8 +95,18 @@ export const MonitoringPlugin = {
   inject: ["mgmRequest"],
   apply(ctx: Context, config: MonitoringPluginConfig) {
     const request = ctx.mgmRequest;
-    requireOrganizationAudience(request, "Monitoring");
+    requireOrganizationAudience(request, "Monitoring", { workerJobs: [MONITORING_EVALUATE_JOB] });
+    if (request.audience === "worker") {
+      if (!config.worker) throw new Error("Monitoring in a worker scope needs the job's repository");
+      let running = true;
+      ctx.provide("monitoringWorker", new MonitoringWorker(config.worker.repository, config.worker.microgridIds, () => running));
+      ctx.effect(() => () => {
+        running = false;
+      });
+      return;
+    }
     if (!request.userId) throw new Error("Monitoring requires an authenticated user");
+    if (!config.repository) throw new Error("Monitoring in an organization's request needs its repository");
     const scope: MonitoringScope = {
       organizationId: request.organizationId,
       userId: request.userId,
@@ -95,7 +114,8 @@ export const MonitoringPlugin = {
     };
     let active = true;
     ctx.provide("monitoringScope", scope);
-    ctx.provide("monitoring", new MonitoringCapability(config.repository, scope, config.detectors, () => active));
+    const repository = config.repository;
+    ctx.provide("monitoring", new MonitoringCapability(repository, scope, config.detectors, () => active));
     ctx.effect(() => () => {
       active = false;
     });
@@ -153,9 +173,11 @@ export async function composeMonitoring(options: {
       roles: access.roles,
       supabase: options.supabase,
     });
+    const detectors = requestScope.ctx.get("monitoringDetectors");
+    if (!detectors) throw new Error("The monitoringDetectors registry is not on the runtime root");
     await requestScope.load(MonitoringPlugin, {
       repository: createSupabaseMonitoringRepository(options.supabase),
-      detectors: createDetectorRegistry(),
+      detectors,
     });
     const monitoring = requestScope.ctx.get("monitoring");
     const scope = requestScope.ctx.get("monitoringScope");

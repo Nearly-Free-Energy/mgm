@@ -1,0 +1,201 @@
+/**
+ * The `monitoring.incident` notice topic (RFC #454 § 4.6, § 5.3; ADR-011
+ * decision 2): what Monitoring hands to Notifying's outbox when an incident
+ * opens, escalates or resolves, and the fixed copy Notifying sends for it.
+ *
+ * Registered in the root's `noticeTopics` by Monitoring's platform plugin
+ * (./platform-plugin.ts). The topic CHECKs on notifying_subscriptions and
+ * notifying_notices list `monitoring.incident` from migration 20261209140000
+ * on, and src/lib/notifying/__tests__/registries.test.ts fails while the two
+ * differ. This is the one Notifying module Monitoring imports (RFC § 3.3).
+ *
+ * - Facts are numbers and codes: the microgrid and incident (for the link),
+ *   the detector and the kind of subject, the times, and the incident's own
+ *   numbers (a voltage, a level, a count, a duration). Closed: a key the
+ *   shape does not name fails the parse, and the job's route parses every
+ *   notice before fn_monitoring_apply, so a malformed one fails its
+ *   microgrid there and never reaches the outbox. Notifying parses again at
+ *   send time and settles one that does not parse as `notice_invalid`.
+ * - Labels are the microgrid's name and time zone, which fn_monitoring_apply
+ *   reads in the hand-over's own transaction and compares with what the
+ *   route parsed.
+ * - The copy names the microgrid, the condition, its level and threshold,
+ *   the times in the microgrid's zone and the incident's page; never a
+ *   vendor's text, a tenant's or a meter's name, or a sign-in link (the
+ *   notices rule in src/lib/email/notices.ts). A gateway is not named either:
+ *   labels hold the microgrid's name only.
+ * - Severity follows the one ladder signals and mail share: a `resolved`
+ *   notice carries the incident's highest severity (a transition's severity
+ *   for `resolved` is the last it had, and severity only rises), so whoever
+ *   was told of the opening is told of the end.
+ *
+ * The detectors listed are the ones the database accepts (the detector
+ * CHECKs of 20261209110000); MON 7 (#474) adds the battery detectors and
+ * their facts here when it adds them there.
+ */
+import { z } from "zod";
+import { MONITORING_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import type { NoticeTopic, RenderedNotice } from "@/lib/notifying/topics";
+
+export const MONITORING_INCIDENT_TOPIC = "monitoring.incident";
+
+/** The events a notice of this topic carries: an incident's transitions (step.ts). */
+export const INCIDENT_EVENTS = ["opened", "escalated", "resolved"] as const;
+
+/** An instant, as epoch milliseconds. */
+const instant = z.number().int().min(0).max(8_640_000_000_000_000);
+
+export const IncidentNoticeFacts = z.strictObject({
+  microgridId: z.guid(),
+  incidentId: z.guid(),
+  detector: z.enum(["gateway-offline", "grid-outage"]),
+  subject: z.enum(["site", "gateway"]),
+  /** When the condition began: the first reading of the run that confirmed the incident. */
+  startedAt: instant,
+  /** When this transition was confirmed. */
+  at: instant,
+  /** The readings in a row that confirmed it (at most the rule's confirmations). */
+  readings: z.number().int().min(1).max(10),
+  /** The highest readable grid phase, in V (grid-outage). */
+  voltageV: z.number().min(0).max(500).optional(),
+  /** The rule's floor, in V (grid-outage, opened and escalated). */
+  floorV: z.number().min(1).max(400).optional(),
+  /** The rule's restore level, in V (grid-outage, resolved). */
+  restoreV: z.number().min(1).max(400).optional(),
+  /** From when the condition began to when its recovery began (resolved). */
+  durationMs: z.number().int().min(0).max(1_000_000_000_000).optional(),
+});
+export type IncidentNoticeFacts = z.infer<typeof IncidentNoticeFacts>;
+
+export const IncidentNoticeLabels = z.strictObject({
+  microgridName: z.string().trim().min(1).max(200),
+  timeZone: z.string().min(1).max(64),
+});
+export type IncidentNoticeLabels = z.infer<typeof IncidentNoticeLabels>;
+
+/** The incident's page (MON 6, #473). */
+export const incidentPath = (microgridId: string, incidentId: string): `/${string}` =>
+  `/microgrids/${microgridId}/incidents/${incidentId}`;
+
+/** An instant in the microgrid's zone, as "9 Dec 2026, 14:05 (Africa/Kampala)"; UTC when the zone is unknown. */
+export function formatInstant(ms: number, timeZone: string): string {
+  const options: Intl.DateTimeFormatOptions = {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  };
+  try {
+    return `${new Intl.DateTimeFormat("en-GB", { ...options, timeZone }).format(ms)} (${timeZone})`;
+  } catch {
+    return `${new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" }).format(ms)} (UTC)`;
+  }
+}
+
+/** A duration in words: "less than a minute", "about 5 minutes", "about 2 hours 10 minutes", "about 3 days 4 hours". */
+export function formatDuration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "less than a minute";
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (minutes < 60) return `about ${unit(minutes, "minute")}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    const rest = minutes % 60;
+    return `about ${unit(hours, "hour")}${rest ? ` ${unit(rest, "minute")}` : ""}`;
+  }
+  const days = Math.floor(hours / 24);
+  const rest = hours % 24;
+  return `about ${unit(days, "day")}${rest ? ` ${unit(rest, "hour")}` : ""}`;
+}
+
+const volts = (value: number | undefined) => (value === undefined ? "an unknown voltage" : `${Math.round(value)} V`);
+
+/** What the condition is, by detector and subject, for each kind of notice. */
+function copy(facts: IncidentNoticeFacts, labels: IncidentNoticeLabels): {
+  opened: [string, string];
+  resolved: [string, string];
+  condition: string;
+} {
+  const name = labels.microgridName.trim();
+  const since = formatInstant(facts.startedAt, labels.timeZone);
+  const lasted = facts.durationMs === undefined ? "" : ` It lasted ${formatDuration(facts.durationMs)}, from ${since}.`;
+  if (facts.detector === "grid-outage") {
+    return {
+      condition: "the grid outage",
+      opened: [
+        `${name}: the grid is down`,
+        `Every grid phase MGM can read at ${name} has been below ${volts(facts.floorV)} on ${facts.readings} readings in a row, since ${since}. The highest phase read was ${volts(facts.voltageV)}. The site is running without the grid.`,
+      ],
+      resolved: [
+        `${name}: the grid is back`,
+        `A grid phase at ${name} is back at ${volts(facts.voltageV)}, at or above ${volts(facts.restoreV)}, on ${facts.readings} readings in a row.${lasted}`,
+      ],
+    };
+  }
+  if (facts.subject === "gateway") {
+    return {
+      condition: "the offline gateway",
+      opened: [
+        `${name}: a gateway is offline`,
+        `A gateway at ${name} has been reported offline on ${facts.readings} checks in a row, since ${since}. Its meters do not report while it is offline.`,
+      ],
+      resolved: [
+        `${name}: the gateway is back online`,
+        `The gateway at ${name} that was offline has been reported online on ${facts.readings} checks in a row.${lasted}`,
+      ],
+    };
+  }
+  return {
+    condition: "the unreadable metering backend",
+    opened: [
+      `${name}: MGM cannot read the metering backend`,
+      `MGM has not been able to read the metering backend for ${name} on ${facts.readings} checks in a row, since ${since}. Until it answers, MGM cannot tell whether the site's gateways and grid are up.`,
+    ],
+    resolved: [
+      `${name}: the metering backend is answering again`,
+      `MGM has read the metering backend for ${name} on ${facts.readings} checks in a row.${lasted}`,
+    ],
+  };
+}
+
+const SEVERITY_WORD = { info: "Notice", warn: "Warning", critical: "Critical" } as const;
+
+export function renderIncidentNotice(input: {
+  event: string;
+  severity: "info" | "warn" | "critical";
+  facts: IncidentNoticeFacts;
+  labels: IncidentNoticeLabels;
+}): RenderedNotice {
+  const { facts, labels } = input;
+  const text = copy(facts, labels);
+  const linkPath = incidentPath(facts.microgridId, facts.incidentId);
+  const at = formatInstant(facts.at, labels.timeZone);
+  if (input.event === "resolved") {
+    const [subject, body] = text.resolved;
+    return { subject: `Resolved: ${subject}`, body: `${body}\n\nConfirmed at ${at}.`, linkPath };
+  }
+  if (input.event === "escalated") {
+    const name = labels.microgridName.trim();
+    return {
+      subject: `${SEVERITY_WORD[input.severity]}: ${name}: ${text.condition} is worse`,
+      body: `${text.condition[0].toUpperCase()}${text.condition.slice(1)} at ${name} has got worse, on ${facts.readings} readings in a row. It began ${formatInstant(facts.startedAt, labels.timeZone)}.\n\nConfirmed at ${at}.`,
+      linkPath,
+    };
+  }
+  const [subject, body] = text.opened;
+  return { subject: `${SEVERITY_WORD[input.severity]}: ${subject}`, body: `${body}\n\nConfirmed at ${at}.`, linkPath };
+}
+
+/** The topic, as Monitoring's platform plugin registers it. */
+export const monitoringIncidentTopic: NoticeTopic<IncidentNoticeFacts, IncidentNoticeLabels> = {
+  id: MONITORING_INCIDENT_TOPIC,
+  title: "Site incidents",
+  plugin: MONITORING_PLUGIN_NAME,
+  audience: "staff",
+  events: INCIDENT_EVENTS,
+  facts: IncidentNoticeFacts,
+  labels: IncidentNoticeLabels,
+  render: (input) => renderIncidentNotice(input),
+};

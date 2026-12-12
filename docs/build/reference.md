@@ -76,6 +76,7 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `meteringScope` | Metering |
 | `meteringRegistry` | Metering, and billing review |
 | `metering` | Metering |
+| `meteringSiteReader` | Metering, in the `monitoring-evaluate` job's worker scope only |
 | `billingScope` | Billing |
 | `billing` | Billing |
 | `billingReview` | Billing review |
@@ -91,6 +92,7 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `notifyingDelivery` | Notifying, in a worker scope of the `notifying-deliver` job only |
 | `monitoringScope` | Monitoring |
 | `monitoring` | Monitoring |
+| `monitoringWorker` | Monitoring, in the `monitoring-evaluate` job's worker scope only |
 
 `mgmSurface` and the provider registries are root services and stay out of this list: a request scope that isolated one of them would see it empty.
 

@@ -53,9 +53,10 @@
  * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
  * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
  * super admin, and the routes that pause and resume a duty. They act on the
- * worker that exists: notifying-deliver (#469), a duty a super admin can
- * pause for at most 24 hours, so releasing these can pause it. If a job's
- * worker is added or removed, revisit this.
+ * workers that exist: notifying-deliver (#469) and monitoring-evaluate
+ * (#472), each a duty a super admin can pause for at most 24 hours, so
+ * releasing these can pause them. If a job's worker is added or removed,
+ * revisit this.
  * Notifying (RFC #454 § 7.2, #470): a person's own subscriptions in an
  * organization, served by Notifying's view through the GUI host, and the
  * routes that subscribe, unsubscribe and send a test notice. The plugin is
@@ -66,9 +67,10 @@
  * Worker routes (RFC #398 § 5): the routes pg_cron calls with the
  * scheduler's header secret, one per application job, each listed in
  * WORKER_ROUTES (src/lib/runtime/worker-routes.ts), which makes it a public
- * path in middleware. Notifying's delivery (#469) is the first. A run takes
- * work only from organizations with the plugin on, which is off until a
- * manager turns it on, so releasing the route sends nothing by itself.
+ * path in middleware. Notifying's delivery (#469) and Monitoring's
+ * scheduled check (#472) are the first two. A run takes work only from
+ * organizations with the plugin on, which is off until a manager turns it
+ * on, so releasing a route sends nothing and checks no site by itself.
  */
 const RELEASE_1_PAGE_ROUTES = [
   /^\/$/,
@@ -242,10 +244,6 @@ const NOTIFYING_PAGE_ROUTES = [/^\/organizations\/[^/]+\/notifications$/];
 // Subscribe, unsubscribe and the test send, each a POST (#470).
 const NOTIFYING_API_ROUTES = [/^\/api\/organizations\/[^/]+\/notifying\/(?:subscribe|unsubscribe|test-send)$/];
 
-// Notifying's delivery job (#469), a worker route on WORKER_ROUTES, which
-// pg_cron calls with the scheduler's header secret.
-const NOTIFYING_WORKER_ROUTES = [/^\/api\/workers\/notifying-deliver$/];
-
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the
 // terminal its sign-in code, and Connected apps for everyone, staff and
@@ -262,6 +260,11 @@ const WORKERS_PAGE_ROUTES = [/^\/workers$/];
 
 // Pause and resume a duty (org.pause-worker, org.resume-worker).
 const WORKERS_API_ROUTES = [/^\/api\/mgm\/workers\/(?:pause|resume)$/];
+
+// The application jobs' routes (WORKER_ROUTES), each POST only: Notifying's
+// delivery (#469) and Monitoring's scheduled check (#472), which pg_cron
+// calls with the scheduler's header secret.
+const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/(?:notifying-deliver|monitoring-evaluate)$/];
 
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";
@@ -289,8 +292,8 @@ export function isReleasedRoute(pathname: string): boolean {
     ...TENANT_ACCESS_API_ROUTES,
     ...INVESTIGATION_API_ROUTES,
     ...NOTIFYING_API_ROUTES,
-    ...NOTIFYING_WORKER_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
     ...WORKERS_API_ROUTES,
+    ...WORKER_JOB_API_ROUTES,
   ].some((pattern) => pattern.test(path));
 }

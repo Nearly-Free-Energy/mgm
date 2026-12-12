@@ -14,12 +14,13 @@ import type { BundledPlugin, MgmPluginName } from "@/lib/plugins/bundled";
 import type { MgmSurface } from "@/lib/gui/surface";
 import type { ModelProviderRegistry } from "@/lib/assistant/model/providers";
 import type { MeteringProvider } from "@/lib/metering/types";
-import { MeteringError } from "@/lib/metering/errors";
+import { MeteringError, type MeteringErrorReason } from "@/lib/metering/errors";
 import type { MeteringProviderName } from "@/lib/metering/registry";
 import type { ProviderFactory } from "@/lib/payments/repository";
 import type { MailSenderSettings, MailTransport, MailTransportFactory } from "@/lib/email/types";
 import type { NoticeTopicRegistry } from "@/lib/notifying/topics";
 import type { NoticeChannelRegistry } from "@/lib/notifying/channels";
+import type { DetectorRegistry } from "@/lib/monitoring/registry";
 import type { UserRoleRecord } from "@/lib/types/domain";
 import type { Caller } from "./caller";
 import type { MgmGate } from "./gate";
@@ -110,7 +111,8 @@ export type MgmRequest = {
  * reads `request.audience` and provides into a worker scope only what that
  * job needs and what does not rest on `userId` or `roles` (RFC #454 § 5.1:
  * Metering provides only a narrow site reader into `monitoring-evaluate`'s
- * scope). No plugin opts in yet; each job's work adds its plugins' opt-ins.
+ * scope). Metering and Monitoring opt in for `monitoring-evaluate`; each
+ * later job's work adds its plugins' opt-ins.
  */
 export function requireOrganizationAudience(
   request: MgmRequest,
@@ -169,7 +171,8 @@ export class MeteringProviderFactories {
 
   /**
    * The one provider for this microgrid: a provider whose `supports` matches
-   * comes ahead of a fallback. None or several → MeteringError 503; an error
+   * comes ahead of a fallback. None → MeteringError 503 whose details say
+   * `no_connection` (MeteringErrorReason); several → 503 without one; an error
    * a selector throws (a MeteringError such as the synthetic mixed-edge 409,
    * or a failed lookup) passes through, so selection never falls back silently.
    */
@@ -181,8 +184,14 @@ export class MeteringProviderFactories {
       (selection.fallback ? fallbacks : matches).push(name);
     }
     const selected = matches.length ? matches : fallbacks;
-    if (selected.length !== 1) {
-      throw new MeteringError(selected.length ? "Ambiguous metering provider configuration" : "No metering provider configured", "METERING_CONFIGURATION", 503, { microgridId });
+    if (selected.length > 1) {
+      throw new MeteringError("Ambiguous metering provider configuration", "METERING_CONFIGURATION", 503, { microgridId });
+    }
+    if (selected.length === 0) {
+      throw new MeteringError("No metering provider configured", "METERING_CONFIGURATION", 503, {
+        microgridId,
+        reason: "no_connection" satisfies MeteringErrorReason,
+      });
     }
     return selected[0];
   }
@@ -284,6 +293,8 @@ declare module "cordis" {
     /** Root services (RFC #454 § 4.6, § 4.7): no request data, so not in REQUEST_SERVICES. */
     noticeTopics: NoticeTopicRegistry;
     noticeChannels: NoticeChannelRegistry;
+    /** Root service (RFC #454 § 4.2): no request data, so not in REQUEST_SERVICES. */
+    monitoringDetectors: DetectorRegistry;
     /** A root service: no request data, so it is not in REQUEST_SERVICES. */
     modelProviders: ModelProviderRegistry;
     mgmRequest: MgmRequest;

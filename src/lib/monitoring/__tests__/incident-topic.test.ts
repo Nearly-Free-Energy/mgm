@@ -1,0 +1,135 @@
+/**
+ * The monitoring.incident topic (../incident-topic.ts; RFC #454 § 4.6):
+ * registered on the runtime root, its closed shapes, and its fixed copy.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { getMgmRuntime, resetMgmRuntimeForTests } from "@/lib/runtime/root";
+import { NoticeTopicRegistry } from "@/lib/notifying/topics";
+import {
+  IncidentNoticeFacts,
+  IncidentNoticeLabels,
+  formatDuration,
+  formatInstant,
+  monitoringIncidentTopic,
+  renderIncidentNotice,
+  type IncidentNoticeFacts as Facts,
+} from "../incident-topic";
+import { gatewayOffline } from "../detectors/gateway-offline";
+import { gridOutage } from "../detectors/grid-outage";
+import { T0, TICK, answered, play, ticks, unreadable } from "./helpers";
+
+const MG = "11111111-1111-4111-8111-111111111111";
+const INCIDENT = "22222222-2222-4222-8222-222222222222";
+const LABELS = { microgridName: "Kasana East", timeZone: "Africa/Kampala" };
+
+const base: Facts = {
+  microgridId: MG,
+  incidentId: INCIDENT,
+  detector: "grid-outage",
+  subject: "site",
+  startedAt: Date.UTC(2026, 11, 9, 11, 0),
+  at: Date.UTC(2026, 11, 9, 11, 4),
+  readings: 3,
+  voltageV: 12.4,
+  floorV: 50,
+};
+
+afterEach(async () => {
+  await resetMgmRuntimeForTests();
+});
+
+describe("monitoring.incident", () => {
+  it("is registered on the runtime root, for staff, by Monitoring", async () => {
+    const topic = (await getMgmRuntime()).noticeTopics.get("monitoring.incident");
+    expect(topic).toBe(monitoringIncidentTopic);
+    expect(topic).toMatchObject({ plugin: "monitoring", audience: "staff", events: ["opened", "escalated", "resolved"], title: "Site incidents" });
+    // The registry's own checks accept it.
+    expect(() => new NoticeTopicRegistry().register(monitoringIncidentTopic)).not.toThrow();
+  });
+
+  it("holds facts to a closed shape of numbers and codes", () => {
+    expect(IncidentNoticeFacts.safeParse(base).success).toBe(true);
+    for (const bad of [
+      { ...base, note: "the inverter said hello" },
+      { ...base, detector: "battery-charge" },
+      { ...base, subject: "device" },
+      { ...base, readings: 0 },
+      { ...base, voltageV: 501 },
+      { ...base, incidentId: "not-an-id" },
+      { ...base, at: 1.5 },
+    ]) {
+      expect(IncidentNoticeFacts.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(IncidentNoticeLabels.safeParse(LABELS).success).toBe(true);
+    expect(IncidentNoticeLabels.safeParse({ ...LABELS, meterName: "Unit 4" }).success).toBe(false);
+    expect(IncidentNoticeLabels.safeParse({ ...LABELS, microgridName: " " }).success).toBe(false);
+  });
+
+  it("parses the facts of every transition the database's detectors produce", () => {
+    const grid = (volts: number) => (at: number) => answered(at, { grid: { l1: { value: volts, at } } });
+    const played = [
+      { detector: "grid-outage" as const, ...play(gridOutage, gridOutage.defaults!, [...ticks(3, grid(0)), ...ticks(3, grid(230), T0 + 3 * TICK)]) },
+      { detector: "gateway-offline" as const, ...play(gatewayOffline, gatewayOffline.defaults!, [...ticks(3, unreadable), ...ticks(3, (at) => answered(at), T0 + 3 * TICK)]) },
+    ];
+    for (const { detector, transitions } of played) {
+      expect(transitions.map((t) => t.kind), detector).toEqual(["opened", "resolved"]);
+      for (const t of transitions) {
+        const facts = { ...t.facts, microgridId: MG, incidentId: INCIDENT, detector, subject: "site", startedAt: T0, at: t.at };
+        expect(IncidentNoticeFacts.safeParse(facts).success, `${detector} ${t.kind}`).toBe(true);
+      }
+    }
+  });
+
+  it("renders fixed copy: the microgrid, the condition, its level and threshold, the times in the microgrid's zone, and the incident's page", () => {
+    const opened = renderIncidentNotice({ event: "opened", severity: "warn", facts: base, labels: LABELS });
+    expect(opened).toEqual({
+      subject: "Warning: Kasana East: the grid is down",
+      body:
+        "Every grid phase MGM can read at Kasana East has been below 50 V on 3 readings in a row, since 9 Dec 2026, 14:00 (Africa/Kampala). The highest phase read was 12 V. The site is running without the grid.\n\nConfirmed at 9 Dec 2026, 14:04 (Africa/Kampala).",
+      linkPath: `/microgrids/${MG}/incidents/${INCIDENT}`,
+    });
+    const resolved = renderIncidentNotice({
+      event: "resolved",
+      severity: "warn",
+      facts: { ...base, floorV: undefined, restoreV: 100, voltageV: 231, durationMs: 95 * 60_000, at: Date.UTC(2026, 11, 9, 12, 41) },
+      labels: LABELS,
+    });
+    expect(resolved.subject).toBe("Resolved: Kasana East: the grid is back");
+    expect(resolved.body).toContain("back at 231 V, at or above 100 V");
+    expect(resolved.body).toContain("It lasted about 1 hour 35 minutes, from 9 Dec 2026, 14:00 (Africa/Kampala).");
+  });
+
+  it("names the condition by detector and subject, and never a gateway", () => {
+    const backend = renderIncidentNotice({
+      event: "opened",
+      severity: "critical",
+      facts: { ...base, detector: "gateway-offline", voltageV: undefined, floorV: undefined },
+      labels: LABELS,
+    });
+    expect(backend.subject).toBe("Critical: Kasana East: MGM cannot read the metering backend");
+    const gateway = renderIncidentNotice({
+      event: "opened",
+      severity: "critical",
+      facts: { ...base, detector: "gateway-offline", subject: "gateway", voltageV: undefined, floorV: undefined },
+      labels: LABELS,
+    });
+    expect(gateway.subject).toBe("Critical: Kasana East: a gateway is offline");
+    const escalated = renderIncidentNotice({ event: "escalated", severity: "critical", facts: base, labels: LABELS });
+    expect(escalated.subject).toBe("Critical: Kasana East: the grid outage is worse");
+    expect(escalated.body.startsWith("The grid outage at Kasana East has got worse")).toBe(true);
+    for (const notice of [backend, gateway, escalated]) {
+      expect(notice.body).not.toMatch(/https?:\/\//);
+      expect(notice.linkPath).toBe(`/microgrids/${MG}/incidents/${INCIDENT}`);
+    }
+  });
+
+  it("formats times in the zone given, UTC for an unknown one, and durations in words", () => {
+    expect(formatInstant(Date.UTC(2026, 0, 5, 9, 0), "Africa/Kampala")).toBe("5 Jan 2026, 12:00 (Africa/Kampala)");
+    expect(formatInstant(Date.UTC(2026, 0, 5, 9, 0), "Mars/Olympus")).toBe("5 Jan 2026, 09:00 (UTC)");
+    expect(formatDuration(30_000)).toBe("less than a minute");
+    expect(formatDuration(60_000)).toBe("about 1 minute");
+    expect(formatDuration(59 * 60_000)).toBe("about 59 minutes");
+    expect(formatDuration(120 * 60_000)).toBe("about 2 hours");
+    expect(formatDuration((26 * 60 + 5) * 60_000)).toBe("about 1 day 2 hours");
+  });
+});

@@ -19,7 +19,8 @@ it is named beside it. Until that item merges, the code does not do what
 this ADR says. E2 was a spike and built nothing; E3 and E8 are built (#479
 and #480, migrations `20261208120000` and `20261208170000`), and so is E6
 (#462, migration `20261209100000`); E7 is this ADR (#477); E4 and E5
-build the rest. The work items are #398's E2 to E8:
+build the rest. The first application job, #454's `monitoring-evaluate`
+(MON 5, #472, migration `20261209140000`), is built on E8. The work items are #398's E2 to E8:
 
 | Item | What it builds |
 |---|---|
