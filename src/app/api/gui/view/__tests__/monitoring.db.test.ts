@@ -1,0 +1,240 @@
+/**
+ * GET /api/gui/view serves Monitoring's pages (MON 6, #473), and GET
+ * /api/gui/signals runs its two watchers, against a live database: the
+ * route checks the session, the host resolves the microgrid and the
+ * incident through the person's own client, and the loaders read through
+ * composeMonitoringReader (the incidents) and composeMonitoring (the rules).
+ *
+ * No scheduled check writes incidents yet (MON 5, #472), so the fixture
+ * inserts them as the database owner: an open gateway incident and a
+ * recovered grid outage. It holds that:
+ *   - the incidents list shows both, open first, and the incident page its
+ *     facts, when the microgrid was last checked, its notices (none yet, or
+ *     "Notifying is off"), and references to that day's Operations page, the
+ *     investigations and, while Notifying is on, the person's subscriptions;
+ *   - both stay readable while Monitoring is off, with the gate's notice,
+ *     where the rules page answers the gate's 409;
+ *   - the rules page offers monitoring.set-rule for the gateway check and
+ *     the grid outage only, and says incidents show only in MGM while
+ *     Notifying is off;
+ *   - another organization's manager and a tenant-only person get a plain
+ *     404, and an incident is not found under another microgrid's path;
+ *   - while Monitoring is on, monitoring.incidents reports the open incident
+ *     and monitoring.checking the microgrid as not checked yet.
+ *
+ * Requires a running local Supabase (same harness as rls.test.ts).
+ */
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  assertEnvironmentReady,
+  cleanupTestData,
+  createTestUser,
+  runAsDatabaseOwner,
+  serviceClient,
+  shouldSkip,
+  type TestUser,
+} from "@/lib/supabase/__tests__/rls.helpers";
+
+let caller: TestUser | null = null;
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => {
+    if (!caller) throw new Error("[monitoring.db] no caller");
+    return caller.client;
+  },
+}));
+
+import { MONITORING_DISABLED_MESSAGE } from "@/lib/monitoring/errors";
+import { NOTIFYING_OFF_TEXT } from "@/lib/monitoring/surface/incident-model";
+import { NOTIFYING_OFF_NOTICE } from "@/lib/monitoring/surface/rules-model";
+import { GET as signalsRoute } from "../../signals/route";
+import { GET } from "../route";
+
+const ORG = "e4730000-0000-4000-8100-000000000001";
+const OTHER_ORG = "e4730000-0000-4000-8100-000000000002";
+const COMMUNITY = "e4730000-0000-4000-8101-000000000001";
+const MG = "e4730000-0000-4000-8102-000000000001";
+const OTHER_MG = "e4730000-0000-4000-8102-000000000002";
+const EDGE = "e4730000-0000-4000-8103-000000000001";
+const TENANT = "e4730000-0000-4000-8104-000000000001";
+const OPEN = "e4730000-0000-4000-8105-000000000001";
+const RECOVERED = "e4730000-0000-4000-8105-000000000002";
+const EMAILS = {
+  manager: "gui-monitoring-manager@test.local",
+  other: "gui-monitoring-other@test.local",
+  tenant: "gui-monitoring-tenant@test.local",
+};
+
+let manager: TestUser;
+let other: TestUser;
+let tenantUser: TestUser;
+
+type Field = { key: string; value: { t: string; text: string; ref?: { href?: string } } };
+type Model = {
+  view: string;
+  org: string;
+  notice?: { tone: string; text: string };
+  entity?: { kind: string; id: string };
+  title: string;
+  links: { href: string }[];
+  actions: { action: string; enabled: boolean; prefill?: Record<string, unknown> }[];
+  body: { rows?: { id: string; cells: Record<string, { text: string }> }[]; sections?: { title?: string; fields: Field[] }[] };
+};
+
+const headers = { "accept-language": "en-GB" };
+const view = async (user: TestUser, href: string) => {
+  caller = user;
+  return GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}`, { headers }));
+};
+const fields = (model: Model) => new Map((model.body.sections ?? []).flatMap((s) => s.fields).map((f) => [f.key, f.value]));
+
+async function setPlugin(plugin: "monitoring" | "notifying", enabled: boolean | null) {
+  const svc = await serviceClient();
+  if (enabled === null) {
+    await svc.from("mgm_plugins").delete().eq("org_id", ORG).eq("plugin_name", plugin);
+    return;
+  }
+  const { error } = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: ORG, plugin_name: plugin, version: "0.1.0", enabled }, { onConflict: "org_id,plugin_name" });
+  if (error) throw new Error(`[monitoring.db] mgm_plugins: ${error.message}`);
+}
+
+function owner(sql: string) {
+  const result = runAsDatabaseOwner(sql);
+  if (!result.ok) throw new Error(`[monitoring.db] owner SQL: ${result.output}`);
+}
+
+describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live database)", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    await assertEnvironmentReady();
+    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: Object.values(EMAILS) });
+    const svc = await serviceClient();
+    const rows: [string, Record<string, unknown>][] = [
+      ["organizations", { id: ORG, name: "Monitoring GUI Org" }],
+      ["organizations", { id: OTHER_ORG, name: "Monitoring GUI Other Org" }],
+      ["communities", { id: COMMUNITY, org_id: ORG, name: "Monitoring GUI Community" }],
+      ["microgrids", { id: MG, community_id: COMMUNITY, name: "Monitoring GUI Site", currency: "UGX", timezone: "Africa/Kampala" }],
+      ["microgrids", { id: OTHER_MG, community_id: COMMUNITY, name: "Monitoring GUI Other Site", currency: "UGX", timezone: "Africa/Kampala" }],
+      ["edges", { id: EDGE, microgrid_id: MG, name: "pi2", openems_edge_id: "monitoring-gui-edge" }],
+      ["tenants", { id: TENANT, microgrid_id: MG, display_name: "Monitoring GUI Tenant", primary_phone: "+256700000473" }],
+    ];
+    for (const [table, value] of rows) {
+      const { error } = await svc.from(table).insert(value);
+      if (error) throw new Error(`[monitoring.db] ${table}: ${error.message}`);
+    }
+    // No API role writes incidents (MON 5's worker functions will); the owner does here.
+    owner(
+      `INSERT INTO public.monitoring_incidents
+         (id, org_id, microgrid_id, detector, subject_edge_id, severity, started_at, opened_at, facts)
+       VALUES
+         ('${OPEN}', '${ORG}', '${MG}', 'gateway-offline', '${EDGE}', 'critical',
+          '2026-12-09T09:54:00Z', '2026-12-09T10:00:00Z', '{"readings": 3}'),
+         ('${RECOVERED}', '${ORG}', '${MG}', 'grid-outage', NULL, 'warn',
+          '2026-12-08T17:02:00Z', '2026-12-08T17:08:00Z', '{"voltageV": 0, "floorV": 50, "readings": 3}')`,
+    );
+    owner(
+      `UPDATE public.monitoring_incidents SET resolved_at = '2026-12-08T19:13:00Z', resolution = 'recovered',
+              facts = '{"voltageV": 231.4, "restoreV": 100, "readings": 3, "durationMs": 7500000}'
+        WHERE id = '${RECOVERED}'`,
+    );
+    manager = await createTestUser({ email: EMAILS.manager, role: "org_manager", scopeId: ORG });
+    other = await createTestUser({ email: EMAILS.other, role: "org_manager", scopeId: OTHER_ORG });
+    tenantUser = await createTestUser({ email: EMAILS.tenant, role: "tenant", scopeId: TENANT });
+  }, 120_000);
+
+  afterAll(async () => {
+    caller = null;
+    await setPlugin("monitoring", null);
+    await setPlugin("notifying", null);
+    // The incidents go with the microgrid (ON DELETE CASCADE).
+    await cleanupTestData({ orgIds: [ORG, OTHER_ORG], userEmails: Object.values(EMAILS) });
+  }, 60_000);
+
+  it("lists the microgrid's incidents, open first, each leading to its page, with a link to the rules", async () => {
+    await setPlugin("monitoring", true);
+    const res = await view(manager, `/microgrids/${MG}/incidents`);
+    expect(res.status).toBe(200);
+    const model = (await res.json()) as Model;
+    expect(model).toMatchObject({ view: "monitoring.incidents", org: ORG, entity: { kind: "microgrid", id: MG } });
+    expect(model.notice).toBeUndefined();
+    expect(model.body.rows?.map((r) => [r.id, r.cells.condition.text, r.cells.state.text])).toEqual([
+      [OPEN, "Gateway pi2 offline", "Open"],
+      [RECOVERED, "Grid outage", "Recovered"],
+    ]);
+    expect(model.links.map((l) => l.href)).toEqual([`/microgrids/${MG}/setup/monitoring`]);
+  });
+
+  it("shows one incident with its facts, last check, notices and where to look, Notifying off and on", async () => {
+    await setPlugin("notifying", null);
+    const off = (await (await view(manager, `/microgrids/${MG}/incidents/${OPEN}`)).json()) as Model;
+    expect(off).toMatchObject({ view: "monitoring.incident", entity: { kind: "monitoring.incident", id: OPEN }, title: "Gateway pi2 offline" });
+    const offFields = fields(off);
+    expect(offFields.get("last_checked")?.text).toBe("Not checked yet");
+    expect(offFields.get("readings")?.text).toBe("3");
+    expect(offFields.get("notices")?.text).toBe(NOTIFYING_OFF_TEXT);
+    expect(offFields.has("subscriptions")).toBe(false);
+    expect(offFields.get("day")?.ref?.href).toBe(`/microgrids/${MG}/operations?date=2026-12-09`);
+    expect(offFields.get("investigations")?.ref?.href).toBe(`/microgrids/${MG}/investigations`);
+
+    await setPlugin("notifying", true);
+    const on = fields((await (await view(manager, `/microgrids/${MG}/incidents/${RECOVERED}`)).json()) as Model);
+    expect(on.get("notices")?.text).toBe("No notices were handed over for this incident.");
+    expect(on.get("subscriptions")?.ref?.href).toBe(`/organizations/${ORG}/notifications`);
+    expect(on.get("length")?.text).toBe("2 h 5 min");
+    expect(on.has("last_checked")).toBe(false);
+  });
+
+  it("offers the rule action for the gateway check and the grid outage only, and says when incidents show only in MGM", async () => {
+    await setPlugin("notifying", null);
+    const res = await view(manager, `/microgrids/${MG}/setup/monitoring`);
+    expect(res.status).toBe(200);
+    const model = (await res.json()) as Model;
+    expect(model.view).toBe("monitoring.rules");
+    expect(model.actions.map((a) => [a.action, a.enabled, a.prefill?.detector])).toEqual([
+      ["monitoring.set-rule", true, "gateway-offline"],
+      ["monitoring.set-rule", true, "grid-outage"],
+    ]);
+    // The microgrid has no metering backend set up, and Notifying is off.
+    expect(model.notice?.text).toContain(NOTIFYING_OFF_NOTICE);
+    expect(model.notice?.text).toContain("no metering backend");
+  });
+
+  it("keeps the incident pages readable while Monitoring is off, with the gate's notice, and refuses the rules page", async () => {
+    await setPlugin("monitoring", null);
+    const list = (await (await view(manager, `/microgrids/${MG}/incidents`)).json()) as Model;
+    expect(list.notice).toEqual({ tone: "warning", text: MONITORING_DISABLED_MESSAGE });
+    expect(list.body.rows).toHaveLength(2);
+    const one = await view(manager, `/microgrids/${MG}/incidents/${OPEN}`);
+    expect(one.status).toBe(200);
+    expect(((await one.json()) as Model).notice?.text).toBe(MONITORING_DISABLED_MESSAGE);
+    expect((await view(manager, `/microgrids/${MG}/setup/monitoring`)).status).toBe(409);
+  });
+
+  it("is a plain 404 to another organization's manager, to a tenant-only person, and for an incident under another microgrid", async () => {
+    await setPlugin("monitoring", true);
+    for (const href of [`/microgrids/${MG}/incidents`, `/microgrids/${MG}/incidents/${OPEN}`, `/microgrids/${MG}/setup/monitoring`]) {
+      expect((await view(other, href)).status, href).toBe(404);
+      expect((await view(tenantUser, href)).status, href).toBe(404);
+    }
+    expect((await view(manager, `/microgrids/${OTHER_MG}/incidents/${OPEN}`)).status).toBe(404);
+  });
+
+  it("runs both watchers while Monitoring is on: the open incident, and each microgrid not checked yet or with no backend", async () => {
+    await setPlugin("monitoring", true);
+    caller = manager;
+    const res = await signalsRoute(new NextRequest(`http://localhost/api/gui/signals?org=${ORG}`, { headers }));
+    expect(res.status).toBe(200);
+    const signals = (await res.json()) as { checked: string[]; unchecked: string[]; top: { id: string; source: string; title: string; href: string }[] };
+    expect(signals.checked).toEqual(expect.arrayContaining(["monitoring.incidents", "monitoring.checking"]));
+    expect(signals.unchecked).not.toContain("monitoring.incidents");
+    expect(signals.unchecked).not.toContain("monitoring.checking");
+    expect(signals.top.filter((s) => s.source === "monitoring.incidents").map((s) => [s.title, s.href])).toEqual([
+      ["Monitoring GUI Site: Gateway pi2 offline", `/microgrids/${MG}/incidents/${OPEN}`],
+    ]);
+    // Neither microgrid has a metering backend set up, so neither can be checked.
+    expect(signals.top.filter((s) => s.source === "monitoring.checking").map((s) => s.href).sort()).toEqual(
+      [`/microgrids/${MG}/setup/monitoring`, `/microgrids/${OTHER_MG}/setup/monitoring`].sort(),
+    );
+  });
+});

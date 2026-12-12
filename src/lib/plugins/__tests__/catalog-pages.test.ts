@@ -11,6 +11,7 @@ import { isReleasedRoute } from "@/lib/mgm/released-routes";
 import {
   CORE_ENTITY_KINDS,
   MGM_BUNDLED_PLUGINS,
+  MONITORING_INCIDENT_ENTITY_KIND,
   OPERATION_ENTITY_KIND,
   getRouteOwner,
   matchCatalogPage,
@@ -66,6 +67,7 @@ const SEGMENT_KINDS: Record<string, CatalogEntityKind> = {
   "[tenantId]": "tenant",
   "[periodId]": "billingPeriod",
   "[operationId]": OPERATION_ENTITY_KIND,
+  "[incidentId]": MONITORING_INCIDENT_ENTITY_KIND,
 };
 
 /**
@@ -79,6 +81,7 @@ const SEGMENT_KINDS: Record<string, CatalogEntityKind> = {
  */
 const OWN_KINDS: Record<string, MgmPluginName> = {
   [OPERATION_ENTITY_KIND]: "operations",
+  [MONITORING_INCIDENT_ENTITY_KIND]: "monitoring",
 };
 
 /**
@@ -145,6 +148,9 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/microgrids/[id]/investigations/[operationId]": "operations",
   "/microgrids/[id]/investigations/[operationId]/run": "operations",
   "/organizations/[id]/notifications": "notifying",
+  "/microgrids/[id]/incidents": "monitoring",
+  "/microgrids/[id]/incidents/[incidentId]": "monitoring",
+  "/microgrids/[id]/setup/monitoring": "monitoring",
 };
 
 /** URL paths of every page file under src/app, outside api and tests. */

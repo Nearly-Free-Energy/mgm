@@ -65,6 +65,7 @@ import {
   type Fixture,
 } from "./repeat/harness";
 import { METERING_CASES } from "./repeat/metering";
+import { MONITORING_CASES } from "./repeat/monitoring";
 import { NOTIFYING_CASES } from "./repeat/notifying";
 import { OPERATIONS_CASES } from "./repeat/operations";
 import { PAYMENTS_CASES } from "./repeat/payments";
@@ -78,6 +79,7 @@ const MODULES: Partial<Record<MgmPluginName, CaseModule>> = {
   metering: METERING_CASES,
   operations: OPERATIONS_CASES,
   notifying: NOTIFYING_CASES,
+  monitoring: MONITORING_CASES,
 };
 
 const modules = Object.entries(MODULES) as [MgmPluginName, CaseModule][];

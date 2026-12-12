@@ -1,0 +1,130 @@
+/**
+ * PUT /api/microgrids/[id]/monitoring/rules (MON 6, #473), with the session
+ * and the composer replaced. The route's own work is what is tested: the id
+ * and body checked first, the voltages held to the detector before anything
+ * is read, a signed-in caller and the microgrid's organization read with the
+ * caller's own client, composeMonitoring asked for that organization, its
+ * refusals answered as { error, code, field? } in the body's own field
+ * names, and the composition disposed after a write. The function itself is
+ * monitoring_records.test.ts's, and the twice-sent cases send the real route
+ * to a database.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  compose: vi.fn(),
+  dispose: vi.fn(async () => {}),
+  getUser: vi.fn(),
+  maybeSingle: vi.fn(),
+  setRule: vi.fn(),
+}));
+
+vi.mock("@/lib/monitoring/compose", () => ({
+  composeMonitoring: (...args: unknown[]) => mocks.compose(...args),
+}));
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({
+    auth: { getUser: mocks.getUser },
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.maybeSingle }) }) }),
+  }),
+}));
+
+import { PUT } from "../route";
+
+const MG = "660e8400-e29b-41d4-a716-446655440001";
+const ORG = "660e8400-e29b-41d4-a716-446655440099";
+const GRID = { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 };
+const GATEWAY = { detector: "gateway-offline", enabled: false, confirmations: 3, quiet_minutes: 30 };
+
+const put = (body: unknown, id = MG) =>
+  PUT(
+    new NextRequest(`http://localhost/api/microgrids/${id}/monitoring/rules`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ id }) },
+  );
+
+const stored = (over: Record<string, unknown> = {}) => ({
+  id: "r1",
+  microgrid_id: MG,
+  detector: "grid-outage",
+  enabled: true,
+  params: { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 },
+  created_at: "2026-12-09T10:00:00Z",
+  updated_at: "2026-12-09T10:00:00Z",
+  updated_by: "user-1",
+  ...over,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
+  mocks.maybeSingle.mockResolvedValue({ data: { id: MG, communities: { org_id: ORG } }, error: null });
+  mocks.compose.mockResolvedValue({ ok: true, data: { monitoring: { setRule: mocks.setRule }, dispose: mocks.dispose } });
+  mocks.setRule.mockResolvedValue({ ok: true, data: stored() });
+});
+
+describe("PUT /api/microgrids/[id]/monitoring/rules", () => {
+  it("checks the id and the body's shape before reading anything", async () => {
+    expect((await put(GRID, "nope")).status).toBe(400);
+    expect(await (await put({ ...GRID, threshold: 1 })).json()).toMatchObject({ code: "invalid_body" });
+    expect((await put({ ...GRID, confirmations: 1 })).status).toBe(400);
+    expect((await put({ ...GRID, detector: "battery-charge" })).status).toBe(400);
+    expect(mocks.getUser).not.toHaveBeenCalled();
+    expect(mocks.compose).not.toHaveBeenCalled();
+  });
+
+  it("requires both voltages for a grid outage rule and refuses them for the gateway check, by field", async () => {
+    const { restore_v: _r, ...noRestore } = GRID;
+    void _r;
+    const missing = await put(noRestore);
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ code: "monitoring_params_invalid", field: "restore_v" });
+    const extra = await put({ ...GATEWAY, floor_v: 50 });
+    expect(await extra.json()).toMatchObject({ code: "monitoring_params_invalid", field: "floor_v" });
+    expect(mocks.compose).not.toHaveBeenCalled();
+  });
+
+  it("answers 401 without a session, and 404 or 503 for a microgrid it cannot see or read, before composing", async () => {
+    mocks.getUser.mockResolvedValueOnce({ data: { user: null } });
+    expect(await (await put(GRID)).json()).toMatchObject({ code: "monitoring_unauthenticated" });
+    mocks.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    expect((await put(GRID)).status).toBe(404);
+    mocks.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: "down" } });
+    expect((await put(GRID)).status).toBe(503);
+    expect(mocks.compose).not.toHaveBeenCalled();
+  });
+
+  it("composes for the microgrid's organization, sets the rule in the detector's own names, and disposes", async () => {
+    const res = await put(GRID);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ detector: "grid-outage", enabled: true, message: expect.stringContaining("grid outage") });
+    expect(mocks.compose).toHaveBeenCalledWith(expect.objectContaining({ organizationId: ORG }));
+    expect(mocks.setRule).toHaveBeenCalledWith(MG, {
+      detector: "grid-outage",
+      enabled: true,
+      params: { confirmations: 3, quietMinutes: 30, floorV: 50, restoreV: 100 },
+    });
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+
+    mocks.setRule.mockResolvedValueOnce({ ok: true, data: stored({ detector: "gateway-offline", enabled: false }) });
+    expect(await (await put(GATEWAY)).json()).toMatchObject({ enabled: false, message: expect.stringContaining("does not check") });
+    expect(mocks.setRule).toHaveBeenLastCalledWith(MG, { detector: "gateway-offline", enabled: false, params: { confirmations: 3, quietMinutes: 30 } });
+  });
+
+  it("answers the composer's and the capability's refusals in the body's field names", async () => {
+    mocks.compose.mockResolvedValueOnce({ ok: false, status: 409, code: "monitoring_disabled", message: "off" });
+    const off = await put(GRID);
+    expect(off.status).toBe(409);
+    expect(await off.json()).toEqual({ error: "off", code: "monitoring_disabled" });
+
+    mocks.setRule.mockResolvedValueOnce({ ok: false, status: 400, code: "monitoring_params_invalid", message: "bad", field: "params.restoreV" });
+    const order = await put({ ...GRID, restore_v: 40 });
+    expect(order.status).toBe(400);
+    expect(await order.json()).toEqual({ error: "bad", code: "monitoring_params_invalid", field: "restore_v" });
+    expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+});

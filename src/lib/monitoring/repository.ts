@@ -45,6 +45,12 @@ export interface MonitoringCapabilityContract {
   /** One incident of this request's organization. */
   getIncident(incidentId: string): Promise<MonitoringResult<MonitoringIncident>>;
   /**
+   * The organization's open incidents across its microgrids, critical first,
+   * then the longest open first (MON 6, #473: the monitoring.incidents
+   * watcher, RFC #454 § 7.1).
+   */
+  listOpenIncidents(options?: { limit?: number }): Promise<MonitoringResult<MonitoringIncident[]>>;
+  /**
    * A microgrid's stored rules, by detector. Stored rows only: MON 5's job
    * (#472) runs a detector with none on its defaults, if it has any.
    */
@@ -56,10 +62,12 @@ export interface MonitoringCapabilityContract {
 }
 
 /**
- * The read of stored incidents, and nothing that writes: what
- * composeMonitoringReader hands out (./compose.ts), with no gate.
+ * The read of stored incidents and of when each microgrid was last checked
+ * (times only), and nothing that writes: what composeMonitoringReader hands
+ * out (./compose.ts), with no gate. Every member reads rows that stay
+ * readable while Monitoring is off (20261209110000 header items 4 and 6).
  */
-export type MonitoringReaderContract = Pick<MonitoringCapabilityContract, "listIncidents" | "getIncident">;
+export type MonitoringReaderContract = Pick<MonitoringCapabilityContract, "listIncidents" | "getIncident" | "listOpenIncidents" | "health">;
 
 export interface MonitoringRepository {
   /** Monitoring's plugin state for the organization; throws when it cannot be read. */
@@ -73,6 +81,8 @@ export interface MonitoringRepository {
     microgridId: string,
     options: { openOnly: boolean; limit: number }
   ): Promise<MonitoringOutcome<MonitoringIncident[]>>;
+  /** An organization's open incidents, critical first, then the longest open first. */
+  listOpenIncidents(organizationId: string, limit: number): Promise<MonitoringOutcome<MonitoringIncident[]>>;
   /** One incident, or null when there is none the caller can see. */
   getIncident(incidentId: string): Promise<MonitoringOutcome<MonitoringIncident | null>>;
   setRule(input: SetRuleInput): Promise<MonitoringOutcome<MonitoringRule>>;

@@ -149,6 +149,14 @@ export type CoreEntityKind = (typeof CORE_ENTITY_KINDS)[number];
 export const OPERATION_ENTITY_KIND = "operations.operation" as const;
 
 /**
+ * The entity kind Monitoring declares: one incident, by its id (#473; RFC
+ * #454 § 7.1). Its own kind, resolved as the operations kind is, through the
+ * `organizationOf` Monitoring contributes (src/lib/monitoring/surface.ts).
+ * Written here for the same reason: the catalog's pages name it.
+ */
+export const MONITORING_INCIDENT_ENTITY_KIND = "monitoring.incident" as const;
+
+/**
  * A plugin's own entity kind, namespaced by its alias ("operations.operation").
  * A catalog page may name one only when its owner's alias is the namespace
  * (catalog-pages.test.ts), and only a plugin that declares it in its
@@ -736,15 +744,28 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   // a dependent with no row at its default.
   defaultEnabled: false,
   provides: ["Detect Grid Outages", "Monitor Equipment Health"],
-  // None yet. The monitoring-evaluate worker's route
-  // (/api/workers/monitoring-evaluate) comes with MON 5 (#472), and the
-  // action routes under /api/microgrids/[id]/monitoring with the incidents,
-  // incident and rules pages (/microgrids/[id]/incidents,
-  // /microgrids/[id]/incidents/[incidentId] and
-  // /microgrids/[id]/setup/monitoring) with MON 6 (#473), each added here in
-  // its own pull request (RFC #454 § 3.1, § 7.1).
-  routes: [],
-  pages: [],
+  // The monitoring.set-rule action's route (PUT
+  // /api/microgrids/[id]/monitoring/rules, under this prefix; MON 6, #473)
+  // is the action of its rules view (src/lib/monitoring/surface.ts). The
+  // monitoring-evaluate worker's route (/api/workers/monitoring-evaluate)
+  // comes with MON 5 (#472), added here in its own pull request (RFC #454
+  // § 3.1, § 5.1).
+  routes: ["/api/microgrids/[id]/monitoring"],
+  // Each served by a view (MON 6, #473; RFC #454 § 7.1). The incident's
+  // `incidentId` is the plugin's own kind, resolved through the
+  // `organizationOf` it contributes, as the operations plugin's is.
+  pages: [
+    // The microgrid's incidents, open first, as the monitoring.incidents view.
+    { path: "/microgrids/[id]/incidents", params: { id: "microgrid" }, servedBy: "view" },
+    // One incident with its facts and its notices by count, as the monitoring.incident view.
+    {
+      path: "/microgrids/[id]/incidents/[incidentId]",
+      params: { id: "microgrid", incidentId: MONITORING_INCIDENT_ENTITY_KIND },
+      servedBy: "view",
+    },
+    // The microgrid's rules, as the monitoring.rules view.
+    { path: "/microgrids/[id]/setup/monitoring", params: { id: "microgrid" }, servedBy: "view" },
+  ],
   // Migration 20261209110000 (#471, MON 4).
   tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents"],
 };

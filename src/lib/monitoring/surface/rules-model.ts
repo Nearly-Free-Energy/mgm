@@ -1,0 +1,138 @@
+/**
+ * rules-model.ts — what Monitoring checks on one microgrid, as a `record`
+ * view model (`monitoring.rules`, MON 6, #473; RFC #454 § 4.4, § 4.9,
+ * § 7.1).
+ *
+ * Pure: no server-only import, no clock, no I/O. A section per detector a
+ * rule may be set for (SET_RULE_DETECTORS in ../schemas.ts, the two whose
+ * rules suit any site; the battery and meter detectors are MON 7's): whether
+ * it is checked, its settings and when they were last changed, from its
+ * stored rule or, where none is stored, its defaults, which the scheduled
+ * check uses for a microgrid with no rule (20261209110000 header item 7).
+ * The view offers `monitoring.set-rule` once per detector, its form
+ * starting at what that section shows.
+ *
+ * A last section says when the microgrid was last checked, where its
+ * metering backend is set up, and who is told: while Notifying is on, a
+ * reference to the person's own subscriptions, where they choose to be
+ * told; while it is off, that incidents show only in MGM (RFC § 4.9, § 7.1),
+ * which the page's notice says too. While the microgrid has no metering
+ * backend, the notice says Monitoring cannot check it. Other plugins' pages
+ * are references with an href, as on the incident page: a LinkRef goes only
+ * to Monitoring's own pages (gui-surface.test.ts check 7).
+ */
+import type { Fmt, LoadedModel } from "@/lib/gui/surface";
+import type { MonitoringRule } from "@/lib/types/domain";
+import { bodyFieldsOf, SET_RULE_DETECTORS, type SetRuleDetector, type SetRuleInput } from "../schemas";
+import { detectorTitle } from "./copy";
+import { monitoringLinks, zoneOf } from "./incidents-model";
+import { SET_RULE_ACTION, backendHref, subscriptionsHref } from "./names";
+
+/** Each detector's fields are keyed by its name with underscores, so a section's keys are its own. */
+const keyOf = (detector: SetRuleDetector, field: "checked" | "settings" | "changed") => `${detector.replaceAll("-", "_")}_${field}`;
+
+/** Every field key the view emits. */
+export const RULES_KEYS = [
+  ...SET_RULE_DETECTORS.flatMap((d) => [keyOf(d, "checked"), keyOf(d, "settings"), keyOf(d, "changed")]),
+  "last_checked",
+  "backend",
+  "told",
+] as const;
+
+export const RULES_TITLE = "Monitoring rules";
+
+export const NOTIFYING_OFF_TEXT = "Notifying is off for this organization, so incidents show only in MGM and nobody is told by email.";
+export const NOTIFYING_OFF_NOTICE = `${NOTIFYING_OFF_TEXT} An organization manager turns it on in Settings → Plugins.`;
+export const NO_BACKEND_NOTICE = "This microgrid has no metering backend set up, so Monitoring cannot check it. Set up its backend first.";
+
+type Field = LoadedModel<"record">["body"]["sections"][number]["fields"][number];
+
+/** A detector's default params, in the detector's own names, or null when it has none. */
+export type DefaultsLookup = (detector: string) => Readonly<Record<string, number>> | null;
+
+/** A rule's settings in a sentence: its levels, how many checks confirm a change, and the quiet period. */
+export function settingsText(detector: string, params: Readonly<Record<string, unknown>>): string {
+  const f = bodyFieldsOf(params);
+  const parts: string[] = [];
+  if (detector === "grid-outage" && f.floor_v !== undefined && f.restore_v !== undefined) {
+    parts.push(`Outage below ${f.floor_v} V, back at ${f.restore_v} V`);
+  }
+  if (f.confirmations !== undefined) parts.push(`${f.confirmations} checks in a row`);
+  if (f.quiet_minutes !== undefined) parts.push(`${f.quiet_minutes} min quiet after an incident`);
+  return parts.join("; ");
+}
+
+export function buildRulesModel({
+  organizationId,
+  microgridId,
+  timezone,
+  rules,
+  defaultsOf,
+  notifyingOn,
+  backendConfigured,
+  lastCheckedAt,
+  fmt,
+}: {
+  organizationId: string;
+  microgridId: string;
+  timezone: string | null;
+  /** The microgrid's stored rules. */
+  rules: readonly MonitoringRule[];
+  defaultsOf: DefaultsLookup;
+  notifyingOn: boolean;
+  /** Whether the microgrid has a metering backend set up (microgrids.ems_type). */
+  backendConfigured: boolean;
+  /** The microgrid's last evaluation (fn_monitoring_health), or null when it has none. */
+  lastCheckedAt: string | null;
+  fmt: Fmt;
+}): LoadedModel<"record"> {
+  const zone = zoneOf(timezone);
+  const stored = new Map(rules.map((rule) => [rule.detector, rule]));
+  const params = { id: microgridId };
+
+  const perDetector = SET_RULE_DETECTORS.map((detector) => {
+    const rule = stored.get(detector);
+    const values = (rule?.params as Record<string, unknown> | undefined) ?? defaultsOf(detector) ?? {};
+    const enabled = rule ? rule.enabled : true;
+    const prefill: Partial<SetRuleInput> = { detector, enabled, ...bodyFieldsOf(values) };
+    const title = detectorTitle(detector);
+    const fields: Field[] = [
+      { key: keyOf(detector, "checked"), label: "Checked", value: fmt.status("monitoringRule", rule ? (rule.enabled ? "on" : "off") : "default") },
+      { key: keyOf(detector, "settings"), label: "Settings", value: fmt.text(settingsText(detector, values)) },
+      { key: keyOf(detector, "changed"), label: "Last changed", value: rule ? fmt.datetime(rule.updated_at, zone) : fmt.text("Never: the defaults") },
+    ];
+    return { section: { title, fields }, action: { action: SET_RULE_ACTION.id, params, prefill, label: `Change: ${title}` } };
+  });
+
+  const checking: Field[] = [
+    { key: "last_checked", label: "Last checked", value: lastCheckedAt ? fmt.datetime(lastCheckedAt, zone) : fmt.text("Not checked yet") },
+    {
+      key: "backend",
+      label: "Metering backend",
+      value: fmt.ref({
+        kind: "microgrid",
+        id: microgridId,
+        label: backendConfigured ? "Set up" : "Not set up: Monitoring cannot check this microgrid",
+        href: backendHref(microgridId),
+      }),
+    },
+    {
+      key: "told",
+      label: "Who is told",
+      value: notifyingOn
+        ? fmt.ref({ kind: "organization", id: organizationId, label: "Staff who subscribe: choose what you are told", href: subscriptionsHref(organizationId) })
+        : fmt.text(NOTIFYING_OFF_TEXT),
+    },
+  ];
+
+  const notices = [...(backendConfigured ? [] : [NO_BACKEND_NOTICE]), ...(notifyingOn ? [] : [NOTIFYING_OFF_NOTICE])];
+  return {
+    title: RULES_TITLE,
+    subtitle:
+      "What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site.",
+    actions: perDetector.map((d) => d.action),
+    links: monitoringLinks({ microgridId, incidents: true, rules: false }),
+    ...(notices.length ? { notice: { tone: "warning" as const, text: notices.join(" ") } } : {}),
+    body: { sections: [...perDetector.map((d) => d.section), { title: "Checking", fields: checking }] },
+  };
+}
