@@ -18,7 +18,7 @@
  * mirror of the same rules (monitoring_records.test.ts), refuses again whatever
  * reaches it.
  */
-import type { MonitoringHealthRow, MonitoringRule } from "@/lib/types/domain";
+import type { MonitoringRule } from "@/lib/types/domain";
 import {
   monitoringDisabled,
   monitoringFailure,
@@ -105,21 +105,6 @@ export class MonitoringCapability extends MonitoringReader implements Monitoring
     const refused = await this.requireMicrogrid(microgridId);
     if (refused) return refused;
     const answer = await this.repo.setRule({ microgridId, detector, enabled, params });
-    if (answer.error) return monitoringRefusal(answer.error);
-    return { ok: true, data: answer.data };
-  }
-
-  /**
-   * Each microgrid's last evaluation and attempt. fn_monitoring_health asks no
-   * plugin, but here it is reached only through composeMonitoring, which
-   * refuses while Monitoring is off, so the checking watcher is gated with the
-   * plugin until MON 6 (#473) moves this read to MonitoringReader and
-   * composeMonitoringReader. If MON 6 does not, say here that it stays gated.
-   */
-  async health(): Promise<MonitoringResult<MonitoringHealthRow[]>> {
-    const ended = this.inactive();
-    if (ended) return ended;
-    const answer = await this.repo.health(this.scope.organizationId);
     if (answer.error) return monitoringRefusal(answer.error);
     return { ok: true, data: answer.data };
   }

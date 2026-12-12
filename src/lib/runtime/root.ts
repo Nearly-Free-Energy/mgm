@@ -37,6 +37,7 @@ import { NotifyingPlatformPlugin } from "@/lib/notifying/platform-plugin";
 import { NotifyingSurfacePlugin } from "@/lib/notifying/surface-plugin";
 import { DetectorRegistry } from "@/lib/monitoring/registry";
 import { MonitoringPlatformPlugin } from "@/lib/monitoring/platform-plugin";
+import { MonitoringSurfacePlugin } from "@/lib/monitoring/surface-plugin";
 import { MgmGate } from "./gate";
 import {
   MailTransportRegistry,
@@ -177,6 +178,7 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   TenantAppSurfacePlugin,
   OperationsSurfacePlugin,
   NotifyingSurfacePlugin,
+  MonitoringSurfacePlugin,
   MeteringProvidersPlugin,
   OpenEmsMeteringPlugin,
   FixtureMeteringPlugin,

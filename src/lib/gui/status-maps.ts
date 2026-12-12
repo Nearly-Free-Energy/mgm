@@ -265,6 +265,23 @@ export const STATUS_MAPS = {
     warn:     { label: "Warnings and critical", tone: "warning" },
     critical: { label: "Critical only",         tone: "danger"  },
   },
+  // A Monitoring incident's state (monitoring.incidents, monitoring.incident;
+  // #473, RFC #454 § 4.3, § 4.9): open, ended because the site recovered,
+  // or ended unchecked, when checking stopped (Monitoring turned off and on
+  // again), so nobody saw it recover.
+  monitoringIncident: {
+    open:      { label: "Open",      tone: "danger",  dot: true },
+    recovered: { label: "Recovered", tone: "success"            },
+    unchecked: { label: "Unchecked", tone: "neutral"            },
+  },
+  // Whether Monitoring checks a condition on a microgrid (monitoring.rules,
+  // #473, RFC #454 § 4.4): a stored rule on or off, or no rule stored, which
+  // the scheduled check reads as on with the detector's defaults.
+  monitoringRule: {
+    on:      { label: "On",               tone: "success", dot: true },
+    off:     { label: "Off",              tone: "neutral"            },
+    default: { label: "On, with defaults", tone: "success"            },
+  },
   // Operations day tile statuses: a grid cut, the battery at its discharge
   // floor, houses without power.
   siteDay: {

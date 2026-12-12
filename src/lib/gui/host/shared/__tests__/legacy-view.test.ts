@@ -174,6 +174,10 @@ describe("legacyView on every catalog page", () => {
       "/microgrids/[id]/investigations/[operationId]/run": ["operations.investigation-run", "community.microgrids"],
       // A person's own notice subscriptions, under its own entry in the system group (#470).
       "/organizations/[id]/notifications": ["notifying.subscriptions", "notifying.notifications"],
+      // A microgrid's incidents, one incident and its rules (#473), under the microgrids entry as investigations are.
+      "/microgrids/[id]/incidents": ["monitoring.incidents", "community.microgrids"],
+      "/microgrids/[id]/incidents/[incidentId]": ["monitoring.incident", "community.microgrids"],
+      "/microgrids/[id]/setup/monitoring": ["monitoring.rules", "community.microgrids"],
     };
     const served = ALL_PAGES.filter((p) => p.servedBy === "view");
     expect(served.map((p) => p.path).sort()).toEqual(Object.keys(SERVED).sort());

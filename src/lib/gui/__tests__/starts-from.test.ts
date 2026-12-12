@@ -59,6 +59,7 @@ const STARTS_FROM: Readonly<Record<Id, StartsFrom>> = {
   "metering.register-edges": "any",
   "metering.save-connection": "view",
   "metering.save-devices": "any",
+  "monitoring.set-rule": "view",
   "notifying.send-test": "any",
   "notifying.subscribe": "view",
   "notifying.unsubscribe": "view",

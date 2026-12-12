@@ -4,9 +4,10 @@
  * platform plugin (./platform-plugin.ts) registers the bundled detectors
  * into it, as metering sources and payment providers register into theirs,
  * so a later detector is a plugin and changes no route. The rules page's
- * action (composeMonitoring) and the monitoring-evaluate job both resolve
+ * action (composeMonitoring), the rules page and the monitoring.checking
+ * watcher (./registered.ts) and the monitoring-evaluate job all resolve
  * detectors there. `createDetectorRegistry` builds a separate one, for
- * tests.
+ * tests and the surface's static examples (./surface/examples.ts).
  */
 import { batteryCharge } from "./detectors/battery-charge";
 import { batteryVoltage } from "./detectors/battery-voltage";

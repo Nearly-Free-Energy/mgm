@@ -19,7 +19,7 @@
  *     billing_close_totals_changed;
  *   - the insert guard refuses a signed-in caller's direct insert into a
  *     closed period, the audited write of fn_record_line_item_with_audit
- *     included (20261212120000), and lets through a draft's insert and
+ *     included (20261212190000), and lets through a draft's insert and
  *     service_role; and a direct insert racing a close that holds the
  *     period first waits on the guard's lock, finds the period closed and
  *     writes nothing.
@@ -470,7 +470,7 @@ desc("20261120130100_record_first_line_item.sql", () => {
       expect(await billsOf(F.draft, T.guardDraft)).toHaveLength(1);
     });
 
-    it("refuses fn_record_line_item_with_audit a bill in a closed period too (20261212120000), and records nothing", async () => {
+    it("refuses fn_record_line_item_with_audit a bill in a closed period too (20261212190000), and records nothing", async () => {
       const { error } = await manager.client.rpc("fn_record_line_item_with_audit", args(F.closed, T.guardUpsert));
       expect(error?.code).toBe("23514");
       expect(error?.message).toMatch(/^billing_period_closed: a bill cannot be added to a closed billing period$/);

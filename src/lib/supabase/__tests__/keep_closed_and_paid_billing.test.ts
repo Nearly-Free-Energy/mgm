@@ -19,7 +19,7 @@
  *     resend of its status still works;
  *   - a bill cannot be moved into or out of a closed period, and a bill in
  *     one keeps its tenant, its amount and its lines, the audited
- *     regeneration included (20261212120000);
+ *     regeneration included (20261212190000);
  *   - a bill's payment_status and paid_at cannot be written directly, by
  *     service_role either, while fn_apply_payment_event still records,
  *     undoes and refunds a manual payment, and the bill stays kept;
@@ -810,7 +810,7 @@ desc("20261103160000_keep_closed_and_paid_billing.sql", () => {
   });
 
   it("a bill in a closed period cannot be regenerated: the audited write is refused too, and nothing is recorded", async () => {
-    // Until 20261212120000 this write changed the bill and recorded
+    // Until 20261212190000 this write changed the bill and recorded
     // period_was_closed. A bill is now issued at close and does not change.
     const { error } = await manager.client.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodClosed,

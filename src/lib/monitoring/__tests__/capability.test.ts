@@ -55,8 +55,10 @@ function repo(overrides: Partial<MonitoringRepository> = {}): MonitoringReposito
     listRules: vi.fn(async () => ({ data: [rule], error: null })),
     listIncidents: vi.fn(async () => ({ data: [incident()], error: null })),
     getIncident: vi.fn(async () => ({ data: incident(), error: null })),
+    listOpenIncidents: vi.fn(async () => ({ data: [incident()], error: null })),
     setRule: vi.fn(async () => ({ data: rule, error: null })),
     health: vi.fn(async () => ({ data: [], error: null })),
+    listOrganizationRules: vi.fn(async () => ({ data: [rule], error: null })),
     ...overrides,
   };
 }
@@ -215,5 +217,16 @@ describe("MonitoringCapability reads", () => {
     });
     expect(await capability(r).health()).toMatchObject({ status: 403, code: "monitoring_forbidden" });
     expect(r.health).toHaveBeenCalledWith(ORG);
+  });
+
+  it("reads the organization's stored rules for this request's organization, and maps their refusal", async () => {
+    const r = repo();
+    expect(await capability(r).listOrganizationRules()).toEqual({ ok: true, data: [rule] });
+    expect(r.listOrganizationRules).toHaveBeenCalledWith(ORG);
+    const refused = repo({
+      listOrganizationRules: vi.fn(async () => ({ data: null, error: { code: "42501", message: "permission denied" } })),
+    });
+    expect(await capability(refused).listOrganizationRules()).toMatchObject({ ok: false });
+    expect(await capability(repo(), false).listOrganizationRules()).toMatchObject({ code: "monitoring_scope_disposed" });
   });
 });

@@ -14,6 +14,8 @@ import { vi } from "vitest";
 import { runAsDatabaseOwner } from "@/lib/supabase/__tests__/rls.helpers";
 import { SYNTHETIC_EDGE_ID_PREFIX } from "@/lib/metering/fixture-provider";
 import {
+  MONITORING_PLUGIN_NAME,
+  MONITORING_PLUGIN_VERSION,
   NOTIFYING_PLUGIN_NAME,
   NOTIFYING_PLUGIN_VERSION,
   OPERATIONS_PLUGIN_NAME,
@@ -142,6 +144,13 @@ export type CanaryIds = {
    */
   operationId: string;
   /**
+   * An open gateway-offline incident on the Basic path's microgrid's edge,
+   * which is Monitoring's own `monitoring.incident` entity the incident
+   * view's path names (#473). seedCanaryIncident inserts it as the database
+   * owner: no API role writes Monitoring's incidents.
+   */
+  incidentId: string;
+  /**
    * A person's access to `tenantId`'s pages: the id of their tenant role
    * row, which is the `community.tenant-access` entity the access removal's
    * path names, so its prepare runs. The test creates the person and the
@@ -221,6 +230,21 @@ export function seedCanaryOperation(ids: CanaryIds): void {
      VALUES ('${ids.operationId}', '${ids.microgridIds.basic}', '${ids.orgId}', '2026-10-15', 'Africa/Kampala', 'microgrid')`,
   );
   if (!result.ok) throw new Error(`[canary] could not seed the investigation: ${result.output}`);
+}
+
+/**
+ * Inserts the open incident `ids.incidentId` on the Basic path's microgrid's
+ * edge, as the database owner. Call it after seedCanaries. Deleting the
+ * organization removes it with the microgrid. If an API role is ever given a
+ * write on Monitoring's incidents, seed it in seedCanaries instead.
+ */
+export function seedCanaryIncident(ids: CanaryIds): void {
+  const result = runAsDatabaseOwner(
+    `INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, subject_edge_id, severity, started_at, opened_at, facts)
+     VALUES ('${ids.incidentId}', '${ids.orgId}', '${ids.microgridIds.basic}', 'gateway-offline', '${ids.edgeId}', 'critical',
+             '2026-10-15T08:00:00Z', '2026-10-15T08:06:00Z', '{"readings": 3}')`,
+  );
+  if (!result.ok) throw new Error(`[canary] could not seed the incident: ${result.output}`);
 }
 
 /**
@@ -410,6 +434,8 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
   site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: OPERATIONS_PLUGIN_NAME, version: OPERATIONS_PLUGIN_VERSION, enabled: true }]);
   // Notifying is off without a row too: its watcher runs, and its test send's prepare is reached, only while it is on (#470).
   site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: NOTIFYING_PLUGIN_NAME, version: NOTIFYING_PLUGIN_VERSION, enabled: true }]);
+  // Monitoring is off without a row too: its watchers run, and its rules view loads, only while it is on (#473).
+  site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: MONITORING_PLUGIN_NAME, version: MONITORING_PLUGIN_VERSION, enabled: true }]);
   for (const [table, row] of [...rows, ...site]) {
     const { error } = await svc.from(table).insert(row);
     if (error) throw new Error(`[canary] ${table}: ${error.message}`);
@@ -484,6 +510,7 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     "community.tenant-access": [ids.tenantAccessId],
     "org.user": [ids.staffUserId, ids.installationUserId],
     "operations.operation": [ids.operationId],
+    "monitoring.incident": [ids.incidentId],
     rateSchedule: [ids.rateScheduleId],
     "billing.grid-tariff": [ids.gridTariffId],
   };
@@ -497,6 +524,7 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     [ids.deviceId]: { kind: "edge", id: ids.edgeId },
     [ids.tenantAccessId]: { kind: "tenant", id: ids.tenantId },
     [ids.operationId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.incidentId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.rateScheduleId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.gridTariffId]: { kind: "microgrid", id: ids.microgridIds.basic },
   };

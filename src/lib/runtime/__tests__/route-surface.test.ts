@@ -103,8 +103,9 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
 // (NotifyingReaderContract).
 // `composeMonitoringReader` (#471) is left out for the same reason:
 // it asks no gate, so that stored incidents stay readable while Monitoring
-// is off (RFC #454 § 4.9), and hands out only the read of stored incidents
-// (MonitoringReaderContract).
+// is off (RFC #454 § 4.9), and hands out only the reads of stored incidents
+// and of when each microgrid was last checked, none of which asks a plugin
+// (MonitoringReaderContract; #473).
 // `composeWorker` (src/lib/runtime/worker.ts, RFC #398 § 5) is left out on
 // purpose too: it is generic, and for a job that declares `whileOff: "run"`
 // it opens a scope without asking the plugin's state, so a call to it does

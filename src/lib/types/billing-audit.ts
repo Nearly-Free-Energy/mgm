@@ -70,7 +70,7 @@ export type LineItemRegeneratedDetails = {
   manual_reason?: string;
   /** added by fn_record_line_item_with_audit (NOT by the route handler) when
    *  the period.status was 'closed' at write time. Absent otherwise. Only
-   *  history holds it now: since migration 20261212120000 no write reaches a
+   *  history holds it now: since migration 20261212190000 no write reaches a
    *  closed period's bill, so no new row is written with it. */
   period_was_closed?: true;
   /** Snapshot of the reading-side fields on the row immediately BEFORE this

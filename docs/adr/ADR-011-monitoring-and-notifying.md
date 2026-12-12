@@ -17,9 +17,9 @@ open question 1 for those two jobs only.
 **Most of this ADR is not built yet.** Phase 1's pure code (`readSiteNow`
 and the first four detectors, MON 2 and MON 3) is built, by pull request
 #456 (`src/lib/monitoring/`), and so are Notifying's records (NTF 1),
-its surface (NTF 3), its delivery job (NTF 2), Monitoring's records (MON 4)
-and Monitoring's scheduled check (MON 5), as the table says; nothing else is.
-It records a
+its surface (NTF 3), its delivery job (NTF 2), Monitoring's records (MON 4),
+Monitoring's scheduled check (MON 5) and Monitoring's surface (MON 6), as the
+table says; nothing else is. It records a
 decided design. Each part names the work item that builds it, and until
 that item merges the code does not do what this ADR says:
 
@@ -32,7 +32,7 @@ that item merges the code does not do what this ADR says:
 | NTF 3 (#470) | The subscriptions page, the `notifying.delivery` watcher and Notifying's actions, with the test send's limit. Built, with migration `20261209120000`. |
 | MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. Built by migration 20261209110000; the database accepts the gateway-offline and grid-outage detectors, and MON 7 adds the battery ones. |
 | MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. Built, with migration `20261209140000`; the hosting-region measurement of decision 3 is left for the first deployment. |
-| MON 6 (#473) | Monitoring's views, watchers, action and pages. |
+| MON 6 (#473) | Monitoring's views, watchers, action and pages. Built, with migration `20261212180000`. |
 | MON 7 (#474) | The battery detectors' levels, and meter voltage. |
 | MON 8 (#475) | This ADR, `docs/setup.md` and CLAUDE.md. |
 | MON 9 (#476) | The parallel run, the outside check of both heartbeats, and retiring the separate service. |
@@ -331,7 +331,15 @@ device connectivity (Metering, unchanged), diagnosing device faults
   and `grid-outage` have defaults and are on when the plugin is. The
   battery and meter detectors have no default levels, since they follow a
   site's equipment, and stay off for a microgrid until someone enters its
-  levels.
+  levels. A microgrid on which every detector is off this way has no
+  condition judged, by choice: its rules page says Monitoring is off for
+  it, and the `monitoring.checking` watcher gives it no signal (MON 6,
+  #473; `src/lib/monitoring/rules-on.ts` decides it as the scheduled check
+  does, and the job does not read such a microgrid's site). The rules page
+  warns, without refusing, while a grid outage rule is on with its restore
+  level above 250 V, since a site's supply may never reach it and the
+  outage would then not end on its own; MGM stores no supply voltage, so
+  the level is fixed.
 - **Incidents.** `monitoring_incidents` holds a closed, numbers-only
   `facts` object per detector, readable by staff through one `FOR SELECT …
   TO authenticated` policy via `user_can_access_microgrid`; no API role
@@ -369,7 +377,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
   reads return times or counts only.
 - **Knowing that they work.** The `monitoring.checking` watcher signals a
   microgrid not checked for ten minutes, or whose provider cannot read
-  present values, or whose read was skipped because Metering is off. The
+  present values, or whose read was skipped because Metering is off, or
+  that has no gateway, which is the test `fn_monitoring_due` takes a
+  microgrid by, so no microgrid is both taken by the check and reported as
+  having nothing to check. A microgrid with every rule off gets no signal. The
   `notifying.delivery` watcher signals a topic with no subscriber, a
   delivery failed for good in the last seven days, or a delivery due for
   more than ten minutes, by the heartbeat's rule below (one waiting for its
