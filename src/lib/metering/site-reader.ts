@@ -43,16 +43,27 @@
  *   - `failed`: MGM's own reads failed, or the caller's signal (the job's
  *     time bound) ended the read, so nothing about the site is known.
  *
- * "Not configured" is only a microgrid with no connection set up. The
- * OpenEMS configuration read reports its own failed database read, a failed
- * secret authorization or decryption as OPENEMS_INVALID_CONFIG, which the
- * provider passes on as METERING_CONFIGURATION with that code as
- * `openemsCode` (historyReadError in ./openems-provider.ts); that is MGM's
- * own failure, so it is `failed`, never a skipped site. The other shapes that
- * code names (a stored connection missing its URL or AWS fields) are refused
- * by the microgrids table's CHECKs. If the configuration read comes to tell
- * its failures apart by code, or a provider other than OpenEMS reports one,
- * revisit isMissingConfiguration.
+ * "Not configured" is only a microgrid with no connection set up, and it is
+ * decided on a positive list: a METERING_CONFIGURATION refusal is `skipped`
+ * only when its details carry a MeteringErrorReason (./errors.ts), which only
+ * its source gives:
+ *   - `no_connection`, answered `not_configured`: no provider claims the
+ *     microgrid (MeteringProviderFactories.select,
+ *     src/lib/runtime/services.ts), the OpenEMS provider finds no stored
+ *     connection (notConfigured in ./openems-provider.ts), or the OpenEMS
+ *     client says OPENEMS_NOT_CONFIGURED;
+ *   - `no_present_values`, answered `unsupported`: the fixture provider
+ *     registered without present values (./fixture-provider.ts).
+ * Every other configuration refusal is `failed`: a stored connection MGM
+ * cannot use (a backend URL or Keycloak token endpoint it refuses,
+ * OPENEMS_INVALID_BACKEND_URL; a failed read or decryption of the stored
+ * connection, OPENEMS_INVALID_CONFIG), providers that cannot be chosen
+ * between, or a microgrid mixing synthetic and real edges. That is MGM
+ * unable to check a site someone set up, so the run fails and the workers
+ * view shows it, never a quietly skipped site. A new configuration error is
+ * therefore `failed` unless its source gives it a reason; if a source comes
+ * to give one, or one is added to MeteringErrorReason, revisit
+ * skippedFor.
  *
  * Every step before the provider's read (Metering's state, the devices, the
  * edges, provider selection) runs against the caller's signal too: none of
@@ -66,7 +77,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type { MeteringProviderFactories } from "@/lib/runtime/services";
 import { pickSiteNowSources } from "./capability";
-import { MeteringError } from "./errors";
+import { MeteringError, meteringErrorReason } from "./errors";
 import type { MeteringRepository } from "./repository";
 import type { SiteNow } from "./types";
 
@@ -107,13 +118,19 @@ function bySignal<T>(work: PromiseLike<T>, signal: AbortSignal | undefined): Pro
 }
 
 /**
- * A provider's answer that the microgrid has no connection set up, as against
- * MGM failing to read the one it has (see the header).
+ * The skip a provider's refusal stands for, or null when it is a failure:
+ * only a configuration refusal whose source gave it a reason (see the header).
  */
-function isMissingConfiguration(error: unknown): boolean {
-  if (!(error instanceof MeteringError) || error.code !== "METERING_CONFIGURATION") return false;
-  const details = error.details as { openemsCode?: unknown } | undefined;
-  return details?.openemsCode !== "OPENEMS_INVALID_CONFIG";
+function skippedFor(error: unknown): SiteNowRead | null {
+  if (!(error instanceof MeteringError) || error.code !== "METERING_CONFIGURATION") return null;
+  switch (meteringErrorReason(error)) {
+    case "no_connection":
+      return { status: "skipped", reason: "not_configured" };
+    case "no_present_values":
+      return { status: "skipped", reason: "unsupported" };
+    default:
+      return null;
+  }
 }
 
 /** A failure logged by name and code only: a backend's or database's text can name its URL. */
@@ -172,7 +189,8 @@ export function createMeteringSiteReader(options: {
         read = (s) => provider.readSiteNow!({ microgridId, sources, ...(s ? { signal: s } : {}) });
       } catch (error) {
         if (error === TIME_BOUND) return { status: "failed", reason: "time_bound" };
-        if (isMissingConfiguration(error)) return { status: "skipped", reason: "not_configured" };
+        const skipped = skippedFor(error);
+        if (skipped) return skipped;
         logFailure("sources", error);
         return { status: "failed", reason: "unavailable" };
       }
@@ -181,7 +199,8 @@ export function createMeteringSiteReader(options: {
         return { status: "read", gatewayEdgeIds, site: await read(signal) };
       } catch (error) {
         if (signal?.aborted) return { status: "failed", reason: "time_bound" };
-        if (isMissingConfiguration(error)) return { status: "skipped", reason: "not_configured" };
+        const skipped = skippedFor(error);
+        if (skipped) return skipped;
         if (error instanceof MeteringError && error.code === "METERING_CONFIGURATION") {
           logFailure("configuration", error);
           return { status: "failed", reason: "unavailable" };

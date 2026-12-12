@@ -14,7 +14,7 @@ import type { BundledPlugin, MgmPluginName } from "@/lib/plugins/bundled";
 import type { MgmSurface } from "@/lib/gui/surface";
 import type { ModelProviderRegistry } from "@/lib/assistant/model/providers";
 import type { MeteringProvider } from "@/lib/metering/types";
-import { MeteringError } from "@/lib/metering/errors";
+import { MeteringError, type MeteringErrorReason } from "@/lib/metering/errors";
 import type { MeteringProviderName } from "@/lib/metering/registry";
 import type { ProviderFactory } from "@/lib/payments/repository";
 import type { MailSenderSettings, MailTransport, MailTransportFactory } from "@/lib/email/types";
@@ -171,7 +171,8 @@ export class MeteringProviderFactories {
 
   /**
    * The one provider for this microgrid: a provider whose `supports` matches
-   * comes ahead of a fallback. None or several → MeteringError 503; an error
+   * comes ahead of a fallback. None → MeteringError 503 whose details say
+   * `no_connection` (MeteringErrorReason); several → 503 without one; an error
    * a selector throws (a MeteringError such as the synthetic mixed-edge 409,
    * or a failed lookup) passes through, so selection never falls back silently.
    */
@@ -183,8 +184,14 @@ export class MeteringProviderFactories {
       (selection.fallback ? fallbacks : matches).push(name);
     }
     const selected = matches.length ? matches : fallbacks;
-    if (selected.length !== 1) {
-      throw new MeteringError(selected.length ? "Ambiguous metering provider configuration" : "No metering provider configured", "METERING_CONFIGURATION", 503, { microgridId });
+    if (selected.length > 1) {
+      throw new MeteringError("Ambiguous metering provider configuration", "METERING_CONFIGURATION", 503, { microgridId });
+    }
+    if (selected.length === 0) {
+      throw new MeteringError("No metering provider configured", "METERING_CONFIGURATION", 503, {
+        microgridId,
+        reason: "no_connection" satisfies MeteringErrorReason,
+      });
     }
     return selected[0];
   }
