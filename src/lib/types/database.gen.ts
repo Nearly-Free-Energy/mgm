@@ -136,6 +136,7 @@ export type Database = {
           invoice_number: string | null
           issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -145,8 +146,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -165,6 +169,7 @@ export type Database = {
           invoice_number?: string | null
           issue_date?: string | null
           manual_reason?: string | null
+          net_amount?: number | null
           paid_at?: string | null
           paid_by_user_id?: string | null
           payment_failed_at?: string | null
@@ -174,8 +179,11 @@ export type Database = {
           pesapal_order_id?: string | null
           pesapal_redirect_url?: string | null
           reading_source?: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount?: number | null
           short_slug?: string | null
           start_kwh?: number | null
+          tax_amount?: number | null
+          tax_rate?: number | null
           tenant_id: string
           tier_breakdown?: NonNullable<Json>
           total_amount?: number
@@ -193,6 +201,7 @@ export type Database = {
           invoice_number?: string | null
           issue_date?: string | null
           manual_reason?: string | null
+          net_amount?: number | null
           paid_at?: string | null
           paid_by_user_id?: string | null
           payment_failed_at?: string | null
@@ -202,8 +211,11 @@ export type Database = {
           pesapal_order_id?: string | null
           pesapal_redirect_url?: string | null
           reading_source?: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount?: number | null
           short_slug?: string | null
           start_kwh?: number | null
+          tax_amount?: number | null
+          tax_rate?: number | null
           tenant_id?: string
           tier_breakdown?: NonNullable<Json>
           total_amount?: number
@@ -2552,6 +2564,7 @@ export type Database = {
           invoice_number: string | null
           issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -2561,8 +2574,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -3511,6 +3527,7 @@ export type Database = {
           invoice_number: string | null
           issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -3520,8 +3537,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -3565,6 +3585,7 @@ export type Database = {
           invoice_number: string | null
           issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -3574,8 +3595,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
@@ -3620,6 +3644,7 @@ export type Database = {
           invoice_number: string | null
           issue_date: string | null
           manual_reason: string | null
+          net_amount: number | null
           paid_at: string | null
           paid_by_user_id: string | null
           payment_failed_at: string | null
@@ -3629,8 +3654,11 @@ export type Database = {
           pesapal_order_id: string | null
           pesapal_redirect_url: string | null
           reading_source: Database["public"]["Enums"]["billing_line_item_reading_source"]
+          service_charge_amount: number | null
           short_slug: string | null
           start_kwh: number | null
+          tax_amount: number | null
+          tax_rate: number | null
           tenant_id: string
           tier_breakdown: NonNullable<Json>
           total_amount: number
