@@ -4,9 +4,11 @@
  * and what each watcher reports, from stored rows and fixed copy.
  */
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { createFmt } from "@/lib/gui/fmt";
 import { MAX_SIGNALS_PER_SOURCE } from "@/lib/gui/surface";
 import { createDetectorRegistry } from "@/lib/monitoring/registry";
+import { RESTORE_V_WARN_ABOVE, SetRuleBody } from "@/lib/monitoring/schemas";
 import type { MonitoringIncident, MonitoringRule } from "@/lib/types/domain";
 import { buildCheckingSignals, checkingReason, NOT_CHECKED_AFTER_MS, type CheckedMicrogrid } from "../checking-signals-model";
 import { conditionOf, durationText } from "../copy";
@@ -18,8 +20,7 @@ import {
   buildRulesModel,
   NO_GATEWAY_NOTICE,
   NOTIFYING_OFF_NOTICE,
-  RESTORE_V_WARN_ABOVE,
-  RESTORE_V_WARNING,
+  restoreVWarning,
   RULES_KEYS,
   settingsText,
 } from "../rules-model";
@@ -249,21 +250,41 @@ describe("monitoring.rules", () => {
     expect(build({ rules: [rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 })] }).notice).toBeUndefined();
   });
 
-  it(`warns under a grid outage's settings when its restore level is above ${RESTORE_V_WARN_ABOVE} V, and not at it`, () => {
-    const at = build({ rules: [rule("grid-outage", true, { floorV: 50, restoreV: 250, confirmations: 3, quietMinutes: 30 })] });
-    expect(keysOf(at)).not.toContain("grid_outage_restore_warning");
-    expect(at.notice).toBeUndefined();
-    const above = build({ rules: [rule("grid-outage", true, { floorV: 50, restoreV: 251, confirmations: 3, quietMinutes: 30 })] });
-    const grid = above.body.sections.find((s) => s.title === "Grid outage");
-    expect(grid?.fields.map((f) => f.key)).toEqual(["grid_outage_checked", "grid_outage_settings", "grid_outage_restore_warning", "grid_outage_changed"]);
-    expect(fieldOf(above, "grid_outage_restore_warning")?.text).toBe(RESTORE_V_WARNING);
-    expect(RESTORE_V_WARNING).toMatch(/would not close on its own/);
+  it(`warns in the page's warning notice while the grid outage rule is on with its restore level above ${RESTORE_V_WARN_ABOVE} V`, () => {
+    const grid = (enabled: boolean, restoreV: number) =>
+      build({ rules: [rule("grid-outage", enabled, { floorV: 50, restoreV, confirmations: 3, quietMinutes: 30 })] });
+    // On at 251 V: warned, as a warning, once, and not as a field as well.
+    const above = grid(true, 251);
+    expect(above.notice).toEqual({ tone: "warning", text: restoreVWarning(251) });
+    expect(above.notice?.text).toBe(
+      "The grid outage rule counts the grid as back only at 251 V or above. If the site's supply never reaches that, an outage won't end on its own.",
+    );
+    expect(keysOf(above).every((k) => (RULES_KEYS as readonly string[]).includes(k))).toBe(true);
+    expect(above.body.sections.find((s) => s.title === "Grid outage")?.fields.map((f) => f.key)).toEqual([
+      "grid_outage_checked",
+      "grid_outage_settings",
+      "grid_outage_changed",
+    ]);
     // A warning, not a refusal: the rule is shown as it is, and its form starts there.
     expect(fieldOf(above, "grid_outage_checked")?.text).toBe("On");
     expect(above.actions[1].prefill).toMatchObject({ restore_v: 251 });
-    expect(above.notice).toBeUndefined();
+    // At the threshold: no warning.
+    expect(grid(true, RESTORE_V_WARN_ABOVE).notice).toBeUndefined();
+    // Turned off, however high: no warning, since an off rule opens and ends no outage.
+    expect(grid(false, 260).notice).toBeUndefined();
+    // Beside Notifying's notice, the warning comes first.
+    expect(grid(true, 260).notice).toEqual({ tone: "warning", text: restoreVWarning(260) });
+    expect(build({ rules: [rule("grid-outage", true, { floorV: 50, restoreV: 260, confirmations: 3, quietMinutes: 30 })], notifyingOn: false }).notice).toEqual({
+      tone: "warning",
+      text: `${restoreVWarning(260)} ${NOTIFYING_OFF_NOTICE}`,
+    });
     // The defaults (back at 100 V) get no warning.
-    expect(keysOf(build())).not.toContain("grid_outage_restore_warning");
+    expect(build().notice).toBeUndefined();
+  });
+
+  it(`cautions in the form's restore level field, from the same threshold, that a site's supply may never reach above ${RESTORE_V_WARN_ABOVE} V`, () => {
+    const restoreV = (z.toJSONSchema(SetRuleBody) as { properties: Record<string, { description?: string }> }).properties.restore_v;
+    expect(restoreV.description).toMatch(new RegExp(`above ${RESTORE_V_WARN_ABOVE} V, a site's supply may never reach it$`));
   });
 
   it("writes a rule's settings in a sentence", () => {

@@ -33,6 +33,17 @@ import { COMMON_FIELDS } from "./params";
 export const SET_RULE_DETECTORS = ["gateway-offline", "grid-outage"] as const;
 export type SetRuleDetector = (typeof SET_RULE_DETECTORS)[number];
 
+/**
+ * A grid outage's restore level above this many volts gets a caution: about
+ * the top of a 230 V supply's normal range, so a site's supply may never
+ * reach it, and an outage whose restore level is never reached would not end
+ * on its own. The level was chosen in the review of #490. The restore_v
+ * field's description below says it, and the rules page warns from it
+ * (./surface/rules-model.ts). MGM stores no supply voltage; if it comes to,
+ * warn against the site's own instead.
+ */
+export const RESTORE_V_WARN_ABOVE = 250;
+
 const bodyError = (issue: { code: string; keys?: string[] }) =>
   issue.code === "unrecognized_keys" ? `Unknown field: ${(issue.keys ?? []).join(", ")}` : "Request body must be an object";
 
@@ -82,7 +93,7 @@ export const SetRuleBody = z.strictObject(
     restore_v: volts(
       GRID_OUTAGE_FIELDS.restoreV,
       "Back at (V)",
-      "Grid outage only: the grid is back when any phase is at or above this voltage, which is above the outage level",
+      `Grid outage only: the grid is back when any phase is at or above this voltage, which is above the outage level; above ${RESTORE_V_WARN_ABOVE} V, a site's supply may never reach it`,
     ),
   },
   { error: bodyError },

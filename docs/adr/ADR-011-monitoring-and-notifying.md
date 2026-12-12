@@ -327,8 +327,8 @@ device connectivity (Metering, unchanged), diagnosing device faults
   it, and the `monitoring.checking` watcher gives it no signal (MON 6,
   #473; `src/lib/monitoring/rules-on.ts` decides it as the scheduled check
   does). The job still takes such a microgrid and reads its site before
-  it plans, so the page does not say the site is not read. The rules page warns, without refusing, when a grid outage's
-  restore level is above 250 V, since a site's supply may never reach it
+  it plans, so the page does not say the site is not read. The rules page warns, without refusing, while a grid outage rule
+  is on with its restore level above 250 V, since a site's supply may never reach it
   and the outage would then not close on its own; MGM stores no supply
   voltage, so the level is fixed.
 - **Incidents.** `monitoring_incidents` holds a closed, numbers-only
