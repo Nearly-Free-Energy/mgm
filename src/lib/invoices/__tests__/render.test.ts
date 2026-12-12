@@ -441,6 +441,24 @@ describe("renderInvoicePdf — fixtures (#203 PDF1b)", () => {
     maybeAssertByteStability("full-config-with-logo", buf);
   });
 
+  it("shows the bill's own stored net, tax and rate, not the rate in the invoice settings", async () => {
+    // F1's settings say 18%. This bill was calculated at 16%: 67,000 of
+    // lines + 10,000 service = 77,000 net, 12,320 tax, 89,320 total.
+    const base = buildF1Input();
+    const buf = await renderInvoicePdf({
+      ...base,
+      lineItem: {
+        ...base.lineItem,
+        total_amount: 89320,
+        service_charge_amount: 10000,
+        net_amount: 77000,
+        tax_amount: 12320,
+        tax_rate: 0.16,
+      },
+    });
+    await expectStructuralPdfShape(buf, ["@ 16%", "77,000", "12,320", "89,320"], ["@ 18%"]);
+  });
+
   it("F2 minimal-config: tax explicitly hidden, no logo, org-name fallback", async () => {
     const input = buildF2Input();
     const buf = await renderInvoicePdf(input);

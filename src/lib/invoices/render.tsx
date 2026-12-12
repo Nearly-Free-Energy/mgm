@@ -43,6 +43,7 @@ import {
 import { formatCurrency, formatRate } from "@/components/format/currency";
 import { formatKwh } from "@/components/format/kwh";
 import { formatLocalDate } from "@/components/format/local-date";
+import { storedBillParts } from "@/lib/billing/bill-parts";
 import { formatTimezone } from "@/components/format/timezone";
 import type {
   BillingLineItem,
@@ -1263,10 +1264,15 @@ export async function renderInvoicePdf(
   const accent = branding.accent_color ?? DEFAULTS.accentColor;
   const documentTitle = branding.document_title ?? DEFAULTS.documentTitle;
 
+  // The bill's own parts, when it stores them (20261212110000): the service
+  // charge, net, tax and rate its total was calculated with.
+  const parts = storedBillParts(input.lineItem);
+
   // D7: tax shown by default. The Zod schema's `show_section` is optional;
   // when absent, behave as `true` (show), then disable when explicit false
-  // OR rate is 0.
-  const taxRatePct = tax.rate_pct ?? DEFAULTS.taxRatePct;
+  // OR rate is 0. The rate is the bill's own; `tax.rate_pct` in the invoice
+  // settings is used only for a bill that stores no parts.
+  const taxRatePct = parts ? parts.taxRatePct : (tax.rate_pct ?? DEFAULTS.taxRatePct);
   const showSectionExplicit = tax.show_section;
   const showTax =
     (showSectionExplicit === undefined ? true : showSectionExplicit) &&
@@ -1283,23 +1289,26 @@ export async function renderInvoicePdf(
 
   // Totals math.
   const totalAmount = input.lineItem.total_amount ?? 0;
-  const serviceCharge = input.ratesSchedule.service_charge ?? 0;
+  const serviceCharge = parts ? parts.serviceCharge : (input.ratesSchedule.service_charge ?? 0);
   // tier_breakdown is BC1's authoritative per-line-item energy split.
   const energySubtotal = (input.lineItem.tier_breakdown ?? []).reduce(
     (acc, row) => acc + (row.amount ?? 0),
     0,
   );
-  const preTaxSubtotal = energySubtotal + serviceCharge;
-  // VAT-from-total derivation: taxable subtotal = total / (1 + rate/100).
-  // This matches the convention used in Aaron's URA filing (gross-inclusive
-  // displayed totals) — when the line item total already includes VAT, the
-  // renderer shows the implied net + tax for transparency.
-  const taxNetAmount = showTax
-    ? Math.round((totalAmount / (1 + taxRatePct / 100)) * 100) / 100
-    : preTaxSubtotal;
-  const taxAmount = showTax
-    ? Math.round((totalAmount - taxNetAmount) * 100) / 100
-    : 0;
+  const preTaxSubtotal = parts ? parts.net : energySubtotal + serviceCharge;
+  // A bill that stores no parts (its period is pinned to no tariff) falls
+  // back to the VAT-from-total derivation: taxable subtotal = total / (1 +
+  // rate/100), with the rate from the invoice settings.
+  const taxNetAmount = parts
+    ? parts.net
+    : showTax
+      ? Math.round((totalAmount / (1 + taxRatePct / 100)) * 100) / 100
+      : preTaxSubtotal;
+  const taxAmount = !showTax
+    ? 0
+    : parts
+      ? parts.tax
+      : Math.round((totalAmount - taxNetAmount) * 100) / 100;
 
   // Issue + due dates.
   const issueDate = invoiceIssueDate(input.lineItem);

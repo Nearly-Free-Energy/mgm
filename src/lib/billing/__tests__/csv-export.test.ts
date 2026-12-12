@@ -319,7 +319,59 @@ describe("buildBillingPeriodCsv — VAT/tax derivation", () => {
     expect(cols[19]).toBe("");
   });
 
-  it("ANTI-TEST: VAT does NOT come from rateSchedule.tax_rate — only from invoiceConfig.tax.rate_pct", () => {
+  it("a bill that stores its parts shows them, whatever the invoice settings' rate says", () => {
+    // Stored: service 5,000, net 54,000, tax at 18% 9,720, total 63,720. The
+    // settings say 10%, which would derive 57,927 and 5,793 from the total.
+    const row = makeRow();
+    const csv = buildBillingPeriodCsv(
+      makeInput({
+        rateSchedule: { tiers: TIERS_2, service_charge: 1, tax_rate: 0.18 },
+        invoiceConfig: { tax: { show_section: true, rate_pct: 10 } },
+        rows: [
+          {
+            ...row,
+            lineItem: {
+              ...row.lineItem,
+              total_amount: 63720,
+              service_charge_amount: 5000,
+              net_amount: 54000,
+              tax_amount: 9720,
+              tax_rate: 0.18,
+            },
+          },
+        ],
+      }),
+    );
+    const cols = parseLines(csv)[1].split(",");
+    expect(cols[17]).toBe("5000"); // Service Charge: the bill's, not the tariff's
+    expect(cols[18]).toBe("54000"); // Taxable Subtotal
+    expect(cols[19]).toBe("9720"); // VAT
+    expect(cols[20]).toBe("63720"); // Total
+  });
+
+  it("a bill that stores its parts at a rate of 0, or with the tax section off, has an empty VAT cell", () => {
+    const row = makeRow();
+    const stored = { total_amount: 54000, service_charge_amount: 5000, net_amount: 54000, tax_amount: 0, tax_rate: 0 };
+    const zeroRate = buildBillingPeriodCsv(
+      makeInput({
+        rateSchedule: { tiers: TIERS_2, service_charge: 5000, tax_rate: 0 },
+        invoiceConfig: { tax: { show_section: true, rate_pct: 18 } },
+        rows: [{ ...row, lineItem: { ...row.lineItem, ...stored } }],
+      }),
+    );
+    expect(parseLines(zeroRate)[1].split(",").slice(18, 20)).toEqual(["54000", ""]);
+
+    const sectionOff = buildBillingPeriodCsv(
+      makeInput({
+        rateSchedule: { tiers: TIERS_2, service_charge: 5000, tax_rate: 0.18 },
+        invoiceConfig: { tax: { show_section: false, rate_pct: 18 } },
+        rows: [{ ...row, lineItem: { ...row.lineItem, ...stored, total_amount: 63720, tax_amount: 9720, tax_rate: 0.18 } }],
+      }),
+    );
+    expect(parseLines(sectionOff)[1].split(",").slice(18, 20)).toEqual(["54000", ""]);
+  });
+
+  it("a bill that stores no parts: VAT does NOT come from rateSchedule.tax_rate — only from invoiceConfig.tax.rate_pct", () => {
     // If the helper (buggily) used rateSchedule.tax_rate=0.20, the VAT
     // for total=49000 would be 49000 - round(49000/1.20) = 8167.
     // But we set invoiceConfig.tax.rate_pct=10 → VAT should be 4455

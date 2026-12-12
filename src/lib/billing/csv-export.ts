@@ -19,17 +19,18 @@
  * `Issue Date`, `Meter Type`, composed `Address`) so a CSV row and a
  * PDF for the same line item are byte-consistent at the cell level.
  *
- * VAT derivation mirrors `src/lib/invoices/render.tsx:1226-1243` — the
- * VAT column is derived from `community.invoice_config.tax.rate_pct`
- * via the "VAT-from-total" formula. The `rate_schedules.tax_rate`
- * multiplier (informational on the input) is NOT used for column
- * derivation; PDFs and CSVs must agree on the same tax convention.
+ * Service Charge, Taxable Subtotal and VAT are each bill's own stored
+ * parts (`@/lib/billing/bill-parts`), which the PDF shows too. A bill that
+ * stores none falls back to the tariff's service charge and to VAT derived
+ * from the total with `community.invoice_config.tax.rate_pct`, as every
+ * bill did before parts were stored.
  *
  * Pure function — no I/O, no `Date.now()`, no DB access. All inputs are
  * explicit so the helper is fully unit-testable.
  */
 
 import { roundKwh, roundAmount } from "./precision";
+import { storedBillParts } from "./bill-parts";
 
 /** Per-row input to {@link buildBillingPeriodCsv}. */
 export interface CsvExportRow {
@@ -52,6 +53,11 @@ export interface CsvExportRow {
     invoice_number: string | null;
     /** The day the bill was issued (`YYYY-MM-DD`), or null while it is not. */
     issue_date: string | null;
+    /** The bill's stored parts; all null for a bill that stores none. */
+    service_charge_amount?: number | string | null;
+    net_amount?: number | string | null;
+    tax_amount?: number | string | null;
+    tax_rate?: number | string | null;
     created_at: string;
     start_kwh: number | null;
     end_kwh: number | null;
@@ -292,17 +298,27 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
       }
     }
 
-    // Derive Taxable Subtotal + VAT to MATCH the PDF (see
-    // `render.tsx:1226-1243`).
+    // Service Charge, Taxable Subtotal and VAT are the bill's own stored
+    // parts (20261212110000), as on the PDF. A bill that stores none (its
+    // period is pinned to no tariff) falls back to the tariff's service
+    // charge and the VAT-from-total derivation below.
+    const parts = storedBillParts(li);
     const totalAmount = li.total_amount ?? 0;
     const energySubtotal = (li.tier_breakdown ?? []).reduce(
       (acc, tb) => acc + (tb.amount ?? 0),
       0,
     );
-    const preTaxSubtotal = energySubtotal + serviceCharge;
+    const rowServiceCharge = parts ? roundAmount(parts.serviceCharge) : serviceCharge;
+    const preTaxSubtotal = energySubtotal + rowServiceCharge;
     let taxableSubtotal: number;
     let vatCell: string;
-    if (showTax) {
+    if (parts) {
+      taxableSubtotal = roundAmount(parts.net);
+      vatCell =
+        tax?.show_section !== false && parts.taxRatePct > 0
+          ? csvCell(roundAmount(parts.tax))
+          : "";
+    } else if (showTax) {
       const net = roundAmount(totalAmount / (1 + taxRatePct / 100));
       const vat = roundAmount(totalAmount - net);
       taxableSubtotal = net;
@@ -339,7 +355,7 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
       csvCell(li.end_kwh == null ? null : roundKwh(li.end_kwh)),
       csvCell(li.usage_kwh == null ? null : roundKwh(li.usage_kwh)),
       ...tierCells,
-      csvCell(serviceCharge),
+      csvCell(rowServiceCharge),
       csvCell(taxableSubtotal),
       vatCell,
       csvCell(roundAmount(totalAmount)),
