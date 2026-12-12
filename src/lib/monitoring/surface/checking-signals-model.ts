@@ -31,7 +31,11 @@
  *   - `never`: no evaluation and no attempt are stored since Monitoring was
  *     last turned on (fn_monitoring_health sets older times aside). Warn:
  *     Monitoring was turned on, or the microgrid added, since the last
- *     check, or the scheduled check is not running yet.
+ *     check, or the scheduled check is not running yet. It stays a warning
+ *     however long it lasts. A scheduled check that never runs is flagged
+ *     on the workers view (monitoring-evaluate's failure flag, and a worker
+ *     with no recorded run), not here; if that view stops flagging it,
+ *     escalate `never` once Monitoring has been on for ten minutes.
  *   - `stale`: its last evaluation, or attempt, is ten minutes old or more.
  *     Critical: checking has stopped, and an outage now would go unseen.
  *
