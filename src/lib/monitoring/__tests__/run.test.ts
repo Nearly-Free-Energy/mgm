@@ -43,8 +43,8 @@ const applied = (over: Partial<ApplyAnswer> = {}): ApplyAnswer => ({
 
 const read = (site = true): SiteNowRead =>
   site
-    ? { status: "read", gatewayEdgeIds: [], site: { readAt: T, gateways: [], grid: {}, battery: {} } }
-    : { status: "unreadable", gatewayEdgeIds: [] };
+    ? { status: "read", gatewayEdgeIds: [], meterDeviceIds: [], site: { readAt: T, gateways: [], grid: {}, battery: {}, meters: [] } }
+    : { status: "unreadable", gatewayEdgeIds: [], meterDeviceIds: [] };
 
 function harness(o: {
   due?: DueMicrogrid[];

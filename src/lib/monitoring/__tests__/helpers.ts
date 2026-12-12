@@ -14,7 +14,7 @@ export const SITE: Subject = { kind: "site" };
 export function answered(at: number, parts: Partial<Omit<SiteNow, "readAt">> = {}): MonitoringReading {
   return {
     at,
-    site: { readAt: at, gateways: [], grid: {}, battery: {}, ...parts },
+    site: { readAt: at, gateways: [], grid: {}, battery: {}, meters: [], ...parts },
   };
 }
 

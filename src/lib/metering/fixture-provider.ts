@@ -103,10 +103,10 @@ export class FixtureMeteringProvider implements MeteringProvider {
   }
 
   async readSiteNow(request: SiteNowRequest): Promise<SiteNow> {
-    const { gateways, battery, gridMeter } = request.sources;
+    const { gateways, battery, gridMeter, meters } = request.sources;
     const edgeIds = [
       ...gateways.map((gateway) => gateway.edgeOpenemsId),
-      ...[battery, gridMeter].flatMap((device) => (device ? [device.edgeOpenemsId] : [])),
+      ...[battery, gridMeter, ...meters].flatMap((device) => (device ? [device.edgeOpenemsId] : [])),
     ];
     for (const edgeId of edgeIds) {
       if (!isSyntheticEdgeId(edgeId)) {

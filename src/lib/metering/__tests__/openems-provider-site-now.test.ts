@@ -64,6 +64,7 @@ const SOURCES: SiteNowSources = {
   ],
   battery: { id: "battery-id", edgeOpenemsId: "edge-a", componentId: "ess0" },
   gridMeter: { id: "grid-id", edgeOpenemsId: "edge-a", componentId: "meter0" },
+  meters: [],
 };
 
 const request = (sources: Partial<SiteNowSources> = {}): SiteNowRequest => ({
@@ -142,6 +143,7 @@ describe("OpenEmsMeteringProvider.readSiteNow", () => {
         voltageV: { value: 51.2, at },
         powerW: { value: -850, at, direction: "charging" },
       },
+      meters: [],
     });
     for (const value of [now.grid.l1, now.battery.socPct, now.battery.powerW]) {
       expect(value!.at).toBeLessThanOrEqual(now.readAt);
@@ -224,6 +226,75 @@ describe("OpenEmsMeteringProvider.readSiteNow", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(now.grid.l1?.value).toBe(230);
     expect(now.battery.socPct?.value).toBe(50);
+  });
+
+  describe("the house meters' voltage (MON 7, #474)", () => {
+    const METERS = [
+      { id: "house-1", edgeOpenemsId: "edge-a", componentId: "meter5" },
+      { id: "house-2", edgeOpenemsId: "edge-a", componentId: "meter6" },
+      { id: "house-3", edgeOpenemsId: "edge-b", componentId: "meter5" },
+      // No component id: not read, but answered, with no voltage.
+      { id: "house-4", edgeOpenemsId: "edge-a", componentId: "" },
+    ];
+
+    it("asks each meter's three phases in its gateway's one values request", async () => {
+      const fetchSpy = backend({ online: { "edge-a": true, "edge-b": true } });
+      await provider().readSiteNow(request({ battery: null, gridMeter: null, meters: METERS }));
+      const calls = fetchSpy.mock.calls.map(([, init]) => sent(init)).slice(1);
+      expect(calls).toEqual(
+        expect.arrayContaining([
+          {
+            method: "getEdgesChannelsValues",
+            params: {
+              ids: ["edge-a"],
+              channels: ["meter5/VoltageL1", "meter5/VoltageL2", "meter5/VoltageL3", "meter6/VoltageL1", "meter6/VoltageL2", "meter6/VoltageL3"],
+            },
+          },
+          {
+            method: "getEdgesChannelsValues",
+            params: { ids: ["edge-b"], channels: ["meter5/VoltageL1", "meter5/VoltageL2", "meter5/VoltageL3"] },
+          },
+        ])
+      );
+      expect(calls).toHaveLength(2);
+    });
+
+    it("answers each meter's highest phase, in V, in the order asked, and no voltage for one that gave none", async () => {
+      backend({
+        online: { "edge-a": true, "edge-b": true },
+        values: {
+          // A three-phase meter, and a single-phase one whose unused phases read 0 V.
+          "edge-a": { "meter5/VoltageL1": 228_400, "meter5/VoltageL2": 231_000, "meter5/VoltageL3": 229_000, "meter6/VoltageL1": 0, "meter6/VoltageL2": 214_500, "meter6/VoltageL3": 0 },
+          // A meter the source gave nothing for.
+          "edge-b": { "meter5/VoltageL1": null },
+        },
+      });
+      const now = await provider().readSiteNow(request({ battery: null, gridMeter: null, meters: METERS }));
+      const at = expect.any(Number);
+      expect(now.meters).toEqual([
+        { deviceId: "house-1", voltageV: { value: 231, at } },
+        { deviceId: "house-2", voltageV: { value: 214.5, at } },
+        { deviceId: "house-3" },
+        { deviceId: "house-4" },
+      ]);
+    });
+
+    it("gives no voltage for a meter on an offline gateway, and never zero", async () => {
+      backend({
+        online: { "edge-a": true, "edge-b": false },
+        values: { "edge-a": { "meter5/VoltageL1": 230_000 }, "edge-b": { "meter5/VoltageL1": 230_000 } },
+      });
+      const now = await provider().readSiteNow(request({ battery: null, gridMeter: null, meters: METERS }));
+      expect(now.meters.find((m) => m.deviceId === "house-3")).toEqual({ deviceId: "house-3" });
+      expect(now.meters.find((m) => m.deviceId === "house-1")?.voltageV?.value).toBe(230);
+    });
+
+    it("answers every meter, with no voltage, for a site with nothing to read", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const now = await provider().readSiteNow(request({ gateways: [], battery: null, gridMeter: null, meters: [METERS[3]] }));
+      expect(now.meters).toEqual([{ deviceId: "house-4" }]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps the read when one gateway's values fail, without that gateway's values", async () => {

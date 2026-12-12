@@ -895,7 +895,7 @@ desc("monitoring-evaluate (20261209140000)", () => {
         expect(due, `check ${i}`).toBeDefined();
         const plan = planEvaluation({
           microgridId: F.mgBattery,
-          reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } } } },
+          reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } }, meters: [] } },
           gatewayEdgeIds: [F.edgeBattery],
           conditions: due!.conditions,
           rules: due!.rules,
@@ -982,7 +982,7 @@ desc("monitoring-evaluate (20261209140000)", () => {
       expect(due, `check ${i}`).toBeDefined();
       const plan = planEvaluation({
         microgridId: F.mgBatteryRule,
-        reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } } } },
+        reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } }, meters: [] } },
         gatewayEdgeIds: [F.edgeBatteryRule],
         conditions: due!.conditions,
         rules: due!.rules,

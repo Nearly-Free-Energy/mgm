@@ -7,9 +7,11 @@
  * fresh and uncached.
  *
  * Privileged. A worker scope carries no person: its client is the job
- * route's service client, so the gate, the device and edge rows, provider
- * selection and the stored connection, whose credential the provider
- * decrypts, are all read on it, as the tenant app's usage source reads them
+ * route's service client, so the gate, the device and edge rows, the
+ * microgrid's zone, the day's tenant meter links (which meters are linked:
+ * `getHouseMeterIds` selects device ids alone, never a tenant's id or
+ * name), provider selection and the stored connection, whose credential the
+ * provider decrypts, are all read on it, as the tenant app's usage source reads them
  * after its own authorization (src/lib/tenant-app/infrastructure/
  * usage-source.ts). What authorizes the read instead of a person:
  *
@@ -33,7 +35,9 @@
  * (src/lib/openems/config.ts).
  *
  * What it answers, never a vendor's text:
- *   - `read`: the present values, with the gateways the read covered;
+ *   - `read`: the present values, with the gateways and meters the read
+ *     covered (the meters: the house meters the daily operations view reads
+ *     for the microgrid's day, pickSiteNowSources);
  *   - `unreadable`: the source could not be read at all (refused,
  *     unreachable, timed out on its own deadline): a `gateway-offline` input,
  *     the backend's outage, never a failed run (RFC § 5.1);
@@ -76,14 +80,21 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type { MeteringProviderFactories } from "@/lib/runtime/services";
+import { dayKeyInZone } from "@/lib/timezone/day-key";
 import { pickSiteNowSources } from "./capability";
 import { MeteringError, meteringErrorReason } from "./errors";
 import type { MeteringRepository } from "./repository";
+import { resolveSiteZone } from "./site-zone";
 import type { SiteNow } from "./types";
 
+/**
+ * `gatewayEdgeIds` and `meterDeviceIds` are what the read covered, by MGM
+ * id, answered for an unreadable source too, so a covered subject is
+ * judged (as no data) whether or not the source answered.
+ */
 export type SiteNowRead =
-  | { status: "read"; gatewayEdgeIds: string[]; site: SiteNow }
-  | { status: "unreadable"; gatewayEdgeIds: string[] }
+  | { status: "read"; gatewayEdgeIds: string[]; meterDeviceIds: string[]; site: SiteNow }
+  | { status: "unreadable"; gatewayEdgeIds: string[]; meterDeviceIds: string[] }
   | { status: "skipped"; reason: "metering_off" | "unsupported" | "not_configured" | "not_in_run" }
   | { status: "failed"; reason: "unavailable" | "time_bound" };
 
@@ -150,8 +161,11 @@ export function createMeteringSiteReader(options: {
   microgridIds: readonly string[];
   /** The root registry, ctx.meteringProviders. */
   providers: MeteringProviderFactories;
-  /** Metering's repository on the same client, for the microgrid's devices. */
-  repository: Pick<MeteringRepository, "getManagedDevices">;
+  /**
+   * Metering's repository on the same client, for the microgrid's devices,
+   * its zone and the meters linked to a tenant on its day of the read.
+   */
+  repository: Pick<MeteringRepository, "getManagedDevices" | "getMicrogridTimezone" | "getHouseMeterIds">;
 }): MeteringSiteReader {
   const { client, organizationId, providers, repository } = options;
   const allowed = new Set(options.microgridIds);
@@ -173,16 +187,24 @@ export function createMeteringSiteReader(options: {
       if (!enabled) return { status: "skipped", reason: "metering_off" };
 
       let gatewayEdgeIds: string[];
+      let meterDeviceIds: string[];
       let read: (signal: AbortSignal | undefined) => Promise<SiteNow>;
       try {
         const devices = await bySignal(repository.getManagedDevices(microgridId), signal);
         const edges = await bySignal(client.from("edges").select("id, openems_edge_id").eq("microgrid_id", microgridId), signal);
         if (edges.error) throw new MeteringError("edges read failed", "METERING_UNAVAILABLE", 503);
+        // The house meters as the daily operations view chooses them for the
+        // microgrid's own day (pickSiteNowSources): the links read are device
+        // ids only, and only the meters' ids leave this function.
+        const { timezone } = resolveSiteZone(await bySignal(repository.getMicrogridTimezone(microgridId), signal));
+        const houseMeterIds = await bySignal(repository.getHouseMeterIds(microgridId, dayKeyInZone(Date.now(), timezone)), signal);
         const sources = pickSiteNowSources(
           devices,
-          ((edges.data ?? []) as EdgeRow[]).map((row) => ({ id: row.id, openemsEdgeId: row.openems_edge_id ?? "" }))
+          ((edges.data ?? []) as EdgeRow[]).map((row) => ({ id: row.id, openemsEdgeId: row.openems_edge_id ?? "" })),
+          houseMeterIds
         );
         gatewayEdgeIds = sources.gateways.map((gateway) => gateway.edgeId);
+        meterDeviceIds = sources.meters.map((meter) => meter.id);
         const name = await bySignal(providers.select(client, microgridId), signal);
         const provider = providers.create(name, client);
         if (!provider.readSiteNow) return { status: "skipped", reason: "unsupported" };
@@ -196,7 +218,7 @@ export function createMeteringSiteReader(options: {
       }
 
       try {
-        return { status: "read", gatewayEdgeIds, site: await read(signal) };
+        return { status: "read", gatewayEdgeIds, meterDeviceIds, site: await read(signal) };
       } catch (error) {
         if (signal?.aborted) return { status: "failed", reason: "time_bound" };
         const skipped = skippedFor(error);
@@ -206,7 +228,7 @@ export function createMeteringSiteReader(options: {
           return { status: "failed", reason: "unavailable" };
         }
         logFailure("read", error);
-        return { status: "unreadable", gatewayEdgeIds };
+        return { status: "unreadable", gatewayEdgeIds, meterDeviceIds };
       }
     },
   };

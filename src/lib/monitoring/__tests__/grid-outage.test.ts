@@ -72,7 +72,7 @@ describe("grid-outage", () => {
     // is stamped after it but at or before the read's end.
     const late = (at: number): MonitoringReading => ({
       at,
-      site: { readAt: at + 500, gateways: [], grid: { l1: { value: 0, at: at + 300 } }, battery: {} },
+      site: { readAt: at + 500, gateways: [], grid: { l1: { value: 0, at: at + 300 } }, battery: {}, meters: [] },
     });
     expect(kinds(play(gridOutage, PARAMS, ticks(4, (at) => late(at))))).toEqual(["opened@2"]);
   });
