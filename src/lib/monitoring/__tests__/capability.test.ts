@@ -57,6 +57,7 @@ function repo(overrides: Partial<MonitoringRepository> = {}): MonitoringReposito
     listRules: vi.fn(async () => ({ data: [rule], error: null })),
     listIncidents: vi.fn(async () => ({ data: [incident()], error: null })),
     getIncident: vi.fn(async () => ({ data: incident(), error: null })),
+    listMeterIncidents: vi.fn(async () => ({ data: [], error: null })),
     listOpenIncidents: vi.fn(async () => ({ data: [incident()], error: null })),
     setRule: vi.fn(async () => ({ data: rule, error: null })),
     health: vi.fn(async () => ({ data: [], error: null })),

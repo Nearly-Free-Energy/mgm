@@ -5,7 +5,8 @@ import "server-only";
  * (MON 6, #473), each through the person's own client (`req.supabase`), so
  * row-level security decides what is seen: a microgrid's name, zone and
  * whether a backend is set up, the names of the gateways incidents are
- * about, the organization's microgrids, a plugin's state, and an incident's
+ * about, the names of the meters a meter voltage summary lists (MON 7,
+ * #474), the organization's microgrids, a plugin's state, and an incident's
  * notice counts from Notifying.
  *
  * The microgrid columns are in MICROGRID_PUBLIC_COLUMNS, read through
@@ -76,6 +77,27 @@ export async function readGatewayNames(supabase: SupabaseClient, edgeIds: readon
   const { data, error } = await supabase.from("edges").select("id, name").in("id", ids);
   if (error) throw new Error("monitoring: the gateways could not be read");
   return new Map(((data ?? []) as { id: string; name: string | null }[]).map((edge) => [edge.id, edge.name?.trim() || "(unnamed)"]));
+}
+
+/**
+ * The MGM names of these meters (devices), by id; one the caller cannot see
+ * is left out, and the page shows it as "(removed)". Read with the person's
+ * own client under the devices staff policy (00002_rls.sql,
+ * user_can_access_microgrid through the device's edge), the staff who may
+ * read the incident: there is no tenant policy on monitoring_incidents, and
+ * a tenant-only person never reaches the page (keepTenantOnlyToTenantPages).
+ * Only `id` and `name` are selected. Never granted to mgm_agent (devices.name
+ * is outside what an assistant reads, ADR-007 decision 6), and the view
+ * carries no assistant mark: its `meter_` key prefix keeps one off. If the
+ * view is ever marked, withhold these names first. Throws when they cannot
+ * be read.
+ */
+export async function readDeviceNames(supabase: SupabaseClient, deviceIds: readonly string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(deviceIds)];
+  if (!ids.length) return new Map();
+  const { data, error } = await supabase.from("devices").select("id, name").in("id", ids);
+  if (error) throw new Error("monitoring: the meters could not be read");
+  return new Map(((data ?? []) as { id: string; name: string | null }[]).map((device) => [device.id, device.name?.trim() || "(unnamed)"]));
 }
 
 /** A plugin's state for the organization, or null when it cannot be read. */

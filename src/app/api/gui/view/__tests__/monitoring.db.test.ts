@@ -348,4 +348,62 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(after.notice?.text).toContain(noUsableWarning("battery-voltage"));
     expect(fields(after).get("battery_voltage_checked")?.text).toBe("On");
   });
+
+  it("shows a meter voltage summary alone in the list and the watcher, and lists its overlapping meters by name on its page, a meter opened in its quiet period included (#474)", async () => {
+    await setPlugin("monitoring", true);
+    const METER_MG = "e4730000-0000-4000-8102-000000000003";
+    const METER_EDGE = "e4730000-0000-4000-8103-000000000003";
+    const device = (n: number) => `e4730000-0000-4000-8107-00000000000${n}`;
+    const SUMMARY = "e4730000-0000-4000-8105-000000000010";
+    const meterIncident = (n: number) => `e4730000-0000-4000-8105-00000000001${n}`;
+    owner(
+      `INSERT INTO public.microgrids (id, community_id, name, currency, timezone) VALUES ('${METER_MG}', '${COMMUNITY}', 'Monitoring GUI Meter Site', 'UGX', 'Africa/Kampala')`,
+    );
+    owner(
+      `INSERT INTO public.edges (id, microgrid_id, name, openems_edge_id) VALUES ('${METER_EDGE}', '${METER_MG}', 'pi3', 'monitoring-gui-edge-3')`,
+    );
+    owner(
+      `INSERT INTO public.devices (id, edge_id, name, device_type, openems_component_id) VALUES
+         ('${device(1)}', '${METER_EDGE}', 'House meter 1', 'consumption_meter', 'meter11'),
+         ('${device(2)}', '${METER_EDGE}', 'House meter 2', 'consumption_meter', 'meter12'),
+         ('${device(3)}', '${METER_EDGE}', 'House meter 3', 'consumption_meter', 'meter13')`,
+    );
+    owner(
+      `INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, subject_device_id, severity, started_at, opened_at, facts) VALUES
+         ('${SUMMARY}', '${ORG}', '${METER_MG}', 'meter-voltage', NULL, 'warn', '2026-12-09T09:46:00Z', '2026-12-09T10:00:00Z', '{"meters": 2, "voltageV": 201, "levelV": 207, "readings": 2}'),
+         -- Opened inside the summary's quiet period, before the summary itself.
+         ('${meterIncident(1)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(1)}', 'warn', '2026-12-09T09:46:00Z', '2026-12-09T09:50:00Z', '{"voltageV": 201, "levelV": 207, "readings": 2}'),
+         ('${meterIncident(2)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(2)}', 'warn', '2026-12-09T09:56:00Z', '2026-12-09T10:00:00Z', '{"voltageV": 204, "levelV": 207, "readings": 2}'),
+         -- A day earlier, over before this summary began.
+         ('${meterIncident(3)}', '${ORG}', '${METER_MG}', 'meter-voltage', '${device(3)}', 'warn', '2026-12-08T09:56:00Z', '2026-12-08T10:00:00Z', '{"voltageV": 204, "levelV": 207, "readings": 2}')`,
+    );
+    owner(
+      `UPDATE public.monitoring_incidents SET resolved_at = '2026-12-08T11:00:00Z', resolution = 'recovered',
+              facts = '{"voltageV": 220, "restoreV": 216, "readings": 2, "durationMs": 3600000}'
+        WHERE id = '${meterIncident(3)}'`,
+    );
+    // The list: the summary alone.
+    const list = (await (await view(manager, `/microgrids/${METER_MG}/incidents`)).json()) as Model;
+    expect(list.body.rows?.map((r) => [r.id, r.cells.condition.text])).toEqual([[SUMMARY, "Low meter voltage"]]);
+    // The watcher: the summary, never a meter's own incident.
+    const signals = await checkingSignals(manager);
+    const ids = signals.top.filter((s) => s.source === "monitoring.incidents").map((s) => s.href);
+    expect(ids).toContain(`/microgrids/${METER_MG}/incidents/${SUMMARY}`);
+    for (const n of [1, 2, 3]) expect(ids.join(" ")).not.toContain(meterIncident(n));
+    // The summary's page: its two overlapping meters, by name, read with the person's own client.
+    const page = (await (await view(manager, `/microgrids/${METER_MG}/incidents/${SUMMARY}`)).json()) as Model;
+    expect(page.title).toBe("Low meter voltage");
+    const meters = page.body.sections?.find((s) => s.title === "Meters")?.fields ?? [];
+    expect(meters.map((f) => [f.key, (f as unknown as { label: string }).label])).toEqual([
+      [`meter_${device(1)}`, "House meter 1"],
+      [`meter_${device(2)}`, "House meter 2"],
+    ]);
+    expect(fields(page).get("meters_low")?.text).toBe("2");
+    // A meter's own incident, reached by its URL, names its meter.
+    const own = (await (await view(manager, `/microgrids/${METER_MG}/incidents/${meterIncident(1)}`)).json()) as Model;
+    expect(fields(own).get(`meter_${device(1)}`)?.text).toBe("House meter 1");
+    // Neither another organization's manager nor a tenant-only person reaches the page.
+    expect((await view(other, `/microgrids/${METER_MG}/incidents/${SUMMARY}`)).status).toBe(404);
+    expect((await view(tenantUser, `/microgrids/${METER_MG}/incidents/${SUMMARY}`)).status).toBe(404);
+  });
 });

@@ -155,6 +155,49 @@ describe("monitoring.incident", () => {
     expect(escalatedLabel("grid-outage")).toBe("Escalated");
   });
 
+  it("lists a meter voltage summary's meters by name, each with its own state and voltage, under keys the view declares by prefix, and calls its escalation time the last change of level or count (#474)", () => {
+    const device = (n: number) => `0e730000-0000-4000-8004-${String(n).padStart(12, "0")}`;
+    const summary = incident(1, {
+      detector: "meter-voltage",
+      escalated_at: "2026-12-09T10:20:00Z",
+      facts: { meters: 3, voltageV: 199.6, levelV: 207, readings: 2 },
+    });
+    const meter = (n: number, over: Partial<MonitoringIncident>) =>
+      incident(10 + n, { detector: "meter-voltage", subject_device_id: device(n), facts: { voltageV: 200, levelV: 207, readings: 2 }, ...over });
+    const model = build({
+      incident: summary,
+      meters: [
+        // One opened inside the summary's quiet period, before the summary itself.
+        { incident: meter(1, { started_at: "2026-12-09T09:40:00Z", opened_at: "2026-12-09T09:44:00Z" }), name: "Unit 1" },
+        { incident: meter(2, { severity: "critical", facts: { voltageV: 190.4, levelV: 196, readings: 2 } }), name: null },
+        { incident: meter(3, { resolved_at: "2026-12-09T11:00:00Z", resolution: "recovered", facts: { voltageV: 221, restoreV: 216, readings: 2, durationMs: 0 } }), name: "Unit 3" },
+      ],
+    });
+    expect(model.title).toBe("Low meter voltage");
+    const section = model.body.sections.find((s) => s.title === "Meters")!;
+    expect(section.fields.map((f) => [f.key, f.label, f.value.text])).toEqual([
+      [`meter_${device(1)}`, "Unit 1", "Low, warn; 200 V read; began 9 Dec 2026, 12:40"],
+      [`meter_${device(2)}`, "(removed)", "Low, critical; 190 V read; began 9 Dec 2026, 12:54"],
+      [`meter_${device(3)}`, "Unit 3", "Back, warn; 221 V read; began 9 Dec 2026, 12:54; ended 9 Dec 2026, 14:00"],
+    ]);
+    // Every key is declared: by name, or by the view's meter_ prefix.
+    expect(keysOf(model).every((k) => (INCIDENT_KEYS as readonly string[]).includes(k) || k.startsWith("meter_"))).toBe(true);
+    expect(model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "escalated")?.label).toBe("Last change of level or count");
+    expect(fieldOf(model, "meters_low")?.text).toBe("3");
+    expect(model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "voltage")?.label).toBe("Lowest meter voltage");
+    // No meter's name is in the title, the condition or the fields above its own section.
+    expect(model.body.sections[0].fields.map((f) => f.value.text).join(" ")).not.toMatch(/Unit/);
+    // With none overlapping any more, the section says so.
+    expect(build({ incident: summary, meters: [] }).body.sections.find((s) => s.title === "Meters")?.fields.map((f) => f.key)).toEqual(["meters"]);
+    // A meter's own incident, reached by its URL, names its meter; no Meters section.
+    const own = build({ incident: meter(1, {}), meterName: "Unit 1" });
+    expect(own.title).toBe("Low meter voltage at a meter");
+    expect(own.body.sections[0].fields.find((f) => f.key === `meter_${device(1)}`)).toMatchObject({ label: "Meter", value: { text: "Unit 1" } });
+    expect(own.body.sections.some((s) => s.title === "Meters")).toBe(false);
+    expect(own.body.sections.flatMap((s) => s.fields).find((f) => f.key === "voltage")?.label).toBe("Voltage read");
+    expect(escalatedLabel("meter-voltage")).toBe("Escalated");
+  });
+
   it("takes the day from the microgrid's zone, not UTC", () => {
     const late = build({ incident: incident(1, { started_at: "2026-12-08T22:30:00Z" }) });
     expect(fieldOf(late, "day")).toMatchObject({ ref: { href: `/microgrids/${MG}/operations?date=2026-12-09` } });
@@ -238,7 +281,8 @@ describe("monitoring.rules", () => {
     expect(fieldOf(model, "battery_voltage_checked")?.text).toBe("Off: no levels entered");
     expect(fieldOf(model, "meter_voltage_checked")?.text).toBe("Off: no levels entered");
     expect(fieldOf(model, "meter_voltage_settings")?.text).toBe(UNSET_SETTINGS_TEXT);
-    expect(model.subtitle).toMatch(/battery rules have no defaults/);
+    expect(model.subtitle).toMatch(/battery rules and the meter voltage rule have no defaults/);
+    expect(model.subtitle).toContain("at most 200 of them, and finds low voltage, not houses without power");
     expect(model.actions).toEqual([
       { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Gateway offline", prefill: { detector: "gateway-offline", enabled: true, confirmations: 3, quiet_minutes: 30 } },
       {
@@ -286,6 +330,36 @@ describe("monitoring.rules", () => {
       "Warn below 48 V, critical below 46.5 V while not charging; inverter cut-off 44 V; 3 checks in a row; 30 min quiet after an incident",
     );
     expect(model.actions[3].prefill).toEqual({ detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48, critical_v: 46.5, cutoff_v: 44 });
+  });
+
+  it("shows a meter voltage rule's levels, warns when no meter it reads has given a usable voltage for 30 minutes, and when its restore level may never be reached (#474)", () => {
+    const meters = rule("meter-voltage", true, { warnV: 207, criticalV: 196, restoreV: 216, confirmations: 3, quietMinutes: 30 });
+    const model = build({ rules: [meters] });
+    expect(fieldOf(model, "meter_voltage_checked")?.text).toBe("On");
+    expect(fieldOf(model, "meter_voltage_settings")?.text).toBe("Warn below 207 V, critical below 196 V at any meter; back at 216 V; 3 checks in a row; 30 min quiet after an incident");
+    expect(model.actions.find((a) => (a.prefill as { detector?: string } | undefined)?.detector === "meter-voltage")?.prefill).toEqual({
+      detector: "meter-voltage",
+      enabled: true,
+      warn_v: 207,
+      critical_v: 196,
+      restore_v: 216,
+      confirmations: 3,
+      quiet_minutes: 30,
+    });
+    const read = (lastReading: string, lastUsable: string | null) => [
+      { detector: "meter-voltage", subjects: 41, usable: lastUsable ? 41 : 0, last_reading_at: lastReading, last_usable_at: lastUsable as string },
+    ];
+    // Its warning needs no battery device.
+    expect(build({ rules: [meters], batterySource: false, coverage: read("2026-12-02T08:30:00Z", null) }).notice).toEqual({
+      tone: "warning",
+      text: noUsableWarning("meter-voltage"),
+    });
+    expect(noUsableWarning("meter-voltage")).toMatch(/no usable voltage from any meter it reads.*linked to a tenant today.*under 20 V counts as no reading/);
+    expect(build({ rules: [meters], coverage: read("2026-12-02T09:00:00Z", "2026-12-02T08:58:00Z") }).notice).toBeUndefined();
+    expect(build({ rules: [{ ...meters, enabled: false }], coverage: read("2026-12-02T09:00:00Z", null) }).notice).toBeUndefined();
+    const high = rule("meter-voltage", true, { warnV: 207, criticalV: 196, restoreV: 255, confirmations: 3, quietMinutes: 30 });
+    expect(build({ rules: [high] }).notice).toEqual({ tone: "warning", text: restoreVWarning(255, "meter-voltage") });
+    expect(restoreVWarning(255, "meter-voltage")).toMatch(/counts a meter as back only at 255 V/);
   });
 
   it("warns at once, without refusing, while a battery rule is on and the microgrid has no battery device the check can read", () => {

@@ -54,7 +54,7 @@ describe("the rules page's set-rule forms", () => {
 
   it("covers every detector", () => {
     expect(new Set(rows.map(([, prefill]) => (prefill as { detector: string }).detector))).toEqual(
-      new Set(["gateway-offline", "grid-outage", "battery-charge", "battery-voltage"]),
+      new Set(["gateway-offline", "grid-outage", "battery-charge", "battery-voltage", "meter-voltage"]),
     );
   });
 

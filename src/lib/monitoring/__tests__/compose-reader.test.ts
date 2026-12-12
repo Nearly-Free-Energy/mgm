@@ -36,6 +36,8 @@ const ORG_ID = "550e8400-e29b-41d4-a716-446655440000";
 const OTHER_ORG_ID = "550e8400-e29b-41d4-a716-4466554400ff";
 const MICROGRID = "550e8400-e29b-41d4-a716-446655440002";
 const INCIDENT = "550e8400-e29b-41d4-a716-446655440010";
+const METER_INCIDENT = "550e8400-e29b-41d4-a716-446655440011";
+const METER = "550e8400-e29b-41d4-a716-446655440020";
 
 const row = (over: Partial<MonitoringIncident> = {}): MonitoringIncident => ({
   id: INCIDENT,
@@ -70,6 +72,10 @@ vi.mock("../infrastructure/supabase-repository", () => {
       listRules: track("listRules", { data: [], error: null }),
       listIncidents: track("listIncidents", { data: [row()], error: null }),
       getIncident: track("getIncident", { data: row(), error: null }),
+      listMeterIncidents: track("listMeterIncidents", {
+        data: [row({ id: METER_INCIDENT, detector: "meter-voltage", subject_device_id: METER, facts: { voltageV: 200, levelV: 207, readings: 3 } })],
+        error: null,
+      }),
       listOpenIncidents: track("listOpenIncidents", { data: [row({ resolved_at: null, resolution: null })], error: null }),
       setRule: track("setRule", { data: null, error: { message: "x" } }),
       health: track("health", { data: [], error: null }),
@@ -163,13 +169,14 @@ describe("composeMonitoringReader", () => {
 
   it("hands out the incident reads, the checking times and the organization's rules and nothing else, on the object and on its type", async () => {
     const reader = await compose();
-    expect(Object.keys(reader.monitoring).sort()).toEqual(["getIncident", "health", "listIncidents", "listOpenIncidents", "listOrganizationRules"]);
+    expect(Object.keys(reader.monitoring).sort()).toEqual(["getIncident", "health", "listIncidents", "listMeterIncidents", "listOpenIncidents", "listOrganizationRules"]);
     for (const other of ["setRule", "listRules"]) {
       expect(other in reader.monitoring, other).toBe(false);
     }
     expectTypeOf<keyof MonitoringReaderContract>().toEqualTypeOf<
-      "listIncidents" | "getIncident" | "listOpenIncidents" | "health" | "listOrganizationRules"
+      "listIncidents" | "getIncident" | "listMeterIncidents" | "listOpenIncidents" | "health" | "listOrganizationRules"
     >();
+    expectTypeOf<MonitoringReaderContract["listMeterIncidents"]>().toEqualTypeOf<MonitoringCapabilityContract["listMeterIncidents"]>();
     expectTypeOf<MonitoringReaderContract["getIncident"]>().toEqualTypeOf<MonitoringCapabilityContract["getIncident"]>();
     expectTypeOf<MonitoringReaderContract["listIncidents"]>().toEqualTypeOf<MonitoringCapabilityContract["listIncidents"]>();
     expectTypeOf<MonitoringReaderContract["listOpenIncidents"]>().toEqualTypeOf<MonitoringCapabilityContract["listOpenIncidents"]>();
@@ -186,6 +193,16 @@ describe("composeMonitoringReader", () => {
     expect(await reader.monitoring.health()).toEqual({ ok: true, data: [] });
     expect(await reader.monitoring.listOrganizationRules()).toEqual({ ok: true, data: [] });
     expect(called).toEqual(["listOpenIncidents", "health", "listOrganizationRules"]);
+    expect(asked).toEqual([]);
+  });
+
+  it("reads a meter voltage summary's meters' incidents while the plugin is off, asking no gate, and none for any other incident (#474)", async () => {
+    const reader = await compose();
+    const summary = row({ detector: "meter-voltage", facts: { meters: 1, voltageV: 200, levelV: 207, readings: 3 } });
+    expect(await reader.monitoring.listMeterIncidents(summary)).toMatchObject({ ok: true, data: [{ id: METER_INCIDENT, subject_device_id: METER }] });
+    expect(await reader.monitoring.listMeterIncidents(row())).toEqual({ ok: true, data: [] });
+    expect(await reader.monitoring.listMeterIncidents({ ...summary, org_id: OTHER_ORG_ID })).toMatchObject({ ok: false, code: "monitoring_scope_mismatch" });
+    expect(called).toEqual(["listMeterIncidents"]);
     expect(asked).toEqual([]);
   });
 

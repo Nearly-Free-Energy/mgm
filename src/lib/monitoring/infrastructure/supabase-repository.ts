@@ -35,6 +35,14 @@ function outcome<T>(answer: {
   return { data: answer.data, error: null };
 }
 
+/**
+ * A meter's own meter voltage incident is shown only on its summary's page
+ * (MON 7, #474): the incidents list and the open-incidents watcher leave it
+ * out, so one sag across 200 meters is one row and one signal, and their
+ * limit is not spent on meters. The summary, about the site, stays.
+ */
+const NOT_A_METER = "detector.neq.meter-voltage,subject_device_id.is.null";
+
 const RULE_COLUMNS = "id, microgrid_id, detector, enabled, params, created_at, updated_at, updated_by";
 const INCIDENT_COLUMNS =
   "id, org_id, microgrid_id, detector, subject_edge_id, subject_device_id, severity, started_at, opened_at, escalated_at, resolved_at, resolution, facts";
@@ -91,7 +99,7 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
     },
 
     async listIncidents(microgridId, options) {
-      let query = supabase.from("monitoring_incidents").select(INCIDENT_COLUMNS).eq("microgrid_id", microgridId);
+      let query = supabase.from("monitoring_incidents").select(INCIDENT_COLUMNS).eq("microgrid_id", microgridId).or(NOT_A_METER);
       if (options.openOnly) query = query.is("resolved_at", null);
       const answer = await query
         // Open incidents first (no resolved_at), then the newest.
@@ -108,6 +116,7 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
         .select(INCIDENT_COLUMNS)
         .eq("org_id", organizationId)
         .is("resolved_at", null)
+        .or(NOT_A_METER)
         // 'critical' sorts before 'warn', the two severities an incident
         // holds (monitoring_incidents' severity CHECK); if a third is added,
         // revisit. The reader orders again by rank, so this only decides
@@ -128,6 +137,24 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
         .maybeSingle<MonitoringIncident>();
       if (answer.error) return outcome(answer);
       return { data: answer.data ?? null, error: null };
+    },
+
+    async listMeterIncidents(microgridId, span, limit) {
+      let query = supabase
+        .from("monitoring_incidents")
+        .select(INCIDENT_COLUMNS)
+        .eq("microgrid_id", microgridId)
+        .eq("detector", "meter-voltage")
+        .not("subject_device_id", "is", null)
+        .or(`resolved_at.is.null,resolved_at.gte.${new Date(span.openedAt).toISOString()}`);
+      if (span.resolvedAt !== null) query = query.lte("opened_at", new Date(span.resolvedAt).toISOString());
+      return outcome(
+        await query
+          .order("opened_at", { ascending: true })
+          .order("id", { ascending: true })
+          .limit(limit)
+          .returns<MonitoringIncident[]>()
+      );
     },
 
     async setRule(input) {

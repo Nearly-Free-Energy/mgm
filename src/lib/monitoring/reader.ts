@@ -149,6 +149,35 @@ export class MonitoringReader implements MonitoringReaderContract {
     return { ok: true, data: answer.data };
   }
 
+  /**
+   * A meter voltage summary's meters' own incidents (MON 7, #474): the
+   * incidents of the summary's microgrid and detector about a device whose
+   * open span overlaps the summary's (opened by its end, if it has one, and
+   * not resolved before it opened). Overlap rather than a parent column, so
+   * a meter whose incident opened inside the summary's quiet period, before
+   * the summary itself, is listed with it: the summary is open whenever a
+   * meter that gives a usable voltage is open, but for its quiet period
+   * (src/lib/monitoring/detectors/meter-voltage.ts). A meter's incident
+   * that outlives its summary (a meter gone silent) overlaps every later
+   * summary too, until #493 ends it. If the summary's rule changes, revisit.
+   */
+  async listMeterIncidents(summary: MonitoringIncident): Promise<MonitoringResult<MonitoringIncident[]>> {
+    const ended = this.inactive();
+    if (ended) return ended;
+    if (summary.detector !== "meter-voltage" || summary.subject_device_id !== null || summary.subject_edge_id !== null) {
+      return { ok: true, data: [] };
+    }
+    if (summary.org_id !== this.scope.organizationId) return this.scopeMismatch();
+    const answer = await this.repo.listMeterIncidents(
+      summary.microgrid_id,
+      { openedAt: summary.opened_at, resolvedAt: summary.resolved_at },
+      LIST_LIMIT_MAX
+    );
+    if (answer.error) return monitoringRefusal(answer.error);
+    // The policy shows a super admin every organization's rows.
+    return { ok: true, data: answer.data.filter((row) => row.org_id === this.scope.organizationId && row.subject_device_id !== null) };
+  }
+
   async getIncident(incidentId: string): Promise<MonitoringResult<MonitoringIncident>> {
     const ended = this.inactive();
     if (ended) return ended;

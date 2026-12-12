@@ -50,6 +50,18 @@
  *     A metering backend or gateway that cannot be read gives no usable
  *     reading either; the notice points to that incident.
  *
+ * The meter voltage rule (MON 7, #474) gets the same two warnings, from
+ * what is stored: the restore-level caution above RESTORE_V_WARN_ABOVE, as
+ * the grid outage rule; and, once the check has run, the no-usable-reading
+ * warning from fn_monitoring_coverage, when no meter it reads (the house
+ * meters linked to a tenant that day) has given a usable voltage for
+ * NO_USABLE_AFTER_MS since the rule was last changed, or since its last
+ * usable reading. The coverage row counts the summary's own state row
+ * beside the meters' (its last usable reading is the latest of theirs), so
+ * the warning names no number of meters. The subtitle says it reads at
+ * most SITE_NOW_METERS_MAX meters and finds low voltage, not houses without
+ * power.
+ *
  * While the scheduled check would run no detector on the microgrid (every
  * rule off, as ../rules-on.ts decides it), the notice says Monitoring is off
  * for it, and the monitoring.checking watcher reports nothing for it
@@ -73,6 +85,7 @@ import type { MonitoringCoverageRow, MonitoringRule } from "@/lib/types/domain";
 import { anyDetectorRuns } from "../rules-on";
 import { bodyFieldsOf, RESTORE_V_WARN_ABOVE, SET_RULE_DETECTORS, type SetRuleDetector, type SetRuleInput } from "../schemas";
 import type { Detector } from "../types";
+import { SITE_NOW_METERS_MAX } from "@/lib/metering/types";
 import { detectorTitle } from "./copy";
 import { monitoringLinks, zoneOf } from "./incidents-model";
 import { SET_RULE_ACTION, backendHref, subscriptionsHref } from "./names";
@@ -89,9 +102,11 @@ export const RULES_KEYS = [
   "told",
 ] as const;
 
-/** The notice for a grid outage rule that is on with its restore level above RESTORE_V_WARN_ABOVE. */
-export const restoreVWarning = (restoreV: number) =>
-  `The grid outage rule counts the grid as back only at ${restoreV} V or above. If the site's supply never reaches that, an outage won't end on its own.`;
+/** The notice for a grid outage or meter voltage rule that is on with its restore level above RESTORE_V_WARN_ABOVE. */
+export const restoreVWarning = (restoreV: number, detector = "grid-outage") =>
+  detector === "meter-voltage"
+    ? `The meter voltage rule counts a meter as back only at ${restoreV} V or above. If the site's supply never reaches that, an incident won't end on its own.`
+    : `The grid outage rule counts the grid as back only at ${restoreV} V or above. If the site's supply never reaches that, an outage won't end on its own.`;
 
 /**
  * A battery charge reserve fewer points than this above the cut-off gets a
@@ -124,16 +139,22 @@ export const NO_USABLE_AFTER_MS = 30 * 60_000;
 const NO_USABLE_WHAT: Readonly<Record<string, string>> = {
   "battery-charge": "The battery charge rule has had no usable charge reading",
   "battery-voltage": "The battery voltage rule has had no usable pack voltage and battery power",
+  "meter-voltage": "The meter voltage rule has had no usable voltage from any meter it reads",
 };
 const NO_USABLE_CHECK: Readonly<Record<string, string>> = {
   "battery-charge": "Check the battery device in Setup › Edges.",
   "battery-voltage":
     "Check the battery device in Setup › Edges (its component and the unit of its pack voltage) or the rule's levels: a pack voltage under half the cut-off or over twice the warn level counts as no reading.",
+  "meter-voltage":
+    "It reads the consumption meters linked to a tenant today; check those meters and their component ids in Setup › Edges, and the tenants' meter links. A voltage under 20 V counts as no reading.",
 };
 
 /** The notice for a battery rule that has read the site and had nothing usable. */
 export const noUsableWarning = (detector: string) =>
   `${NO_USABLE_WHAT[detector] ?? "A battery rule has had no usable reading"} for 30 minutes or more, since the rule was last changed or since its last usable reading, so it cannot open an incident. ${NO_USABLE_CHECK[detector] ?? NO_USABLE_CHECK["battery-charge"]} If a gateway is offline or the metering backend cannot be read, its incident says so.`;
+
+/** The detectors whose rules page warns when the check has had no usable reading for them. */
+const COVERAGE_WARNED: readonly string[] = ["battery-charge", "battery-voltage", "meter-voltage"];
 
 /**
  * Whether a battery rule that is on has read the site for NO_USABLE_AFTER_MS
@@ -195,10 +216,10 @@ export function reserveTooClose(detector: string, params: Readonly<Record<string
   return f.reserve_pct - f.cutoff_pct < RESERVE_CUTOFF_CAUTION_PCT ? { reservePct: f.reserve_pct, cutoffPct: f.cutoff_pct } : null;
 }
 
-/** A grid outage rule's restore level when it is above RESTORE_V_WARN_ABOVE, else null. */
+/** A grid outage or meter voltage rule's restore level when it is above RESTORE_V_WARN_ABOVE, else null. */
 export function restoreTooHigh(detector: string, params: Readonly<Record<string, unknown>>): number | null {
   const restore = bodyFieldsOf(params).restore_v;
-  return detector === "grid-outage" && restore !== undefined && restore > RESTORE_V_WARN_ABOVE ? restore : null;
+  return (detector === "grid-outage" || detector === "meter-voltage") && restore !== undefined && restore > RESTORE_V_WARN_ABOVE ? restore : null;
 }
 
 export function buildRulesModel({
@@ -251,8 +272,13 @@ export function buildRulesModel({
     const tooHigh = enabled ? restoreTooHigh(detector, values) : null;
     const tooClose = enabled ? reserveTooClose(detector, values) : null;
     const battery = BATTERY_DETECTORS.includes(detector) && enabled;
+    // A battery rule on a microgrid with no battery device says that instead.
     const unusable =
-      battery && rule && batterySource !== false && noUsableReading(rule, coverage?.find((row) => row.detector === detector));
+      enabled &&
+      COVERAGE_WARNED.includes(detector) &&
+      !(battery && batterySource === false) &&
+      rule &&
+      noUsableReading(rule, coverage?.find((row) => row.detector === detector));
     const status = rule ? (rule.enabled ? "on" : "off") : defaults !== null ? "default" : "unset";
     const fields: Field[] = [
       { key: keyOf(detector, "checked"), label: "Checked", value: fmt.status("monitoringRule", status) },
@@ -271,7 +297,7 @@ export function buildRulesModel({
       section: { title, fields },
       action: { action: SET_RULE_ACTION.id, params, prefill, label: `Change: ${title}` },
       warnings: [
-        ...(tooHigh === null ? [] : [restoreVWarning(tooHigh)]),
+        ...(tooHigh === null ? [] : [restoreVWarning(tooHigh, detector)]),
         ...(tooClose === null ? [] : [reserveCloseWarning(tooClose.reservePct, tooClose.cutoffPct)]),
         ...(unusable ? [noUsableWarning(detector)] : []),
       ],
@@ -310,7 +336,7 @@ export function buildRulesModel({
   return {
     title: RULES_TITLE,
     subtitle:
-      "What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site. The battery rules have no defaults: they stay off until this site's levels are entered.",
+      `What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site. The battery rules and the meter voltage rule have no defaults: they stay off until this site's levels are entered. The meter voltage rule reads the meters linked to a tenant, at most ${SITE_NOW_METERS_MAX} of them, and finds low voltage, not houses without power: a meter under 20 V counts as no reading.`,
     actions: perDetector.map((d) => d.action),
     links: monitoringLinks({ microgridId, incidents: true, rules: false }),
     ...(notices.length ? { notice: { tone: "warning" as const, text: notices.join("\n") } } : {}),

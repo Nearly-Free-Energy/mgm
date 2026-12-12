@@ -16,6 +16,16 @@
  * never to whom. While Notifying is off for the organization the section
  * says so instead (RFC § 7.1), whatever was sent before.
  *
+ * A meter voltage summary (MON 7, #474; decision 10) lists its meters in a
+ * section of its own, one field per meter keyed `meter_<device id>` (the
+ * view declares the prefix, which also keeps any assistant mark off this
+ * view): each meter by its MGM name, read by the loader with the person's
+ * own client under the devices staff policy ("(removed)" when it cannot be
+ * read), with its own incident's state, severity, voltage and times. A
+ * meter's own incident, reached by its URL, names its meter the same way.
+ * Mail and signals never name a meter; this page names it to staff of the
+ * microgrid only.
+ *
  * It leads to that day's Operations page and to the microgrid's
  * investigations, where a person looks into the day, and, while Notifying is
  * on, to the person's own subscriptions: pages of other plugins, given as
@@ -59,6 +69,8 @@ export const INCIDENT_KEYS = [
   "length",
   "last_checked",
   "voltage",
+  "meters_low",
+  "meters",
   "floor",
   "restore",
   "charge",
@@ -109,9 +121,22 @@ function noticeFields(shown: NoticesShown, fmt: Fmt): Field[] {
  * at each level it falls through, warn ones included, and each moves
  * escalated_at (fn_monitoring_apply, 20261213100000 header item 4), so for
  * it the time is the last level change, not when it became critical; its
- * severity says that. Other detectors escalate at most once.
+ * severity says that. A meter voltage summary escalates also when more
+ * meters go low at the same severity (MON 7, #474; mailed only when its
+ * severity rises), so for it the time is the last change of level or of
+ * count. Other incidents escalate at most once.
  */
-export const escalatedLabel = (detector: string) => (detector === "battery-charge" ? "Last level change" : "Escalated");
+export function escalatedLabel(detector: string, summary = false): string {
+  if (detector === "battery-charge") return "Last level change";
+  if (detector === "meter-voltage" && summary) return "Last change of level or count";
+  return "Escalated";
+}
+
+/** One meter of a meter voltage summary: its own incident, and its MGM name, or null when it cannot be read. */
+export type SummaryMeter = { incident: MonitoringIncident; name: string | null };
+
+/** A meter's name as shown: its MGM name, or "(removed)" when it cannot be read. */
+const meterName = (name: string | null) => name?.trim() || "(removed)";
 
 const number = (facts: Record<string, unknown>, key: string): number | null =>
   typeof facts[key] === "number" && Number.isFinite(facts[key]) ? (facts[key] as number) : null;
@@ -120,8 +145,14 @@ const number = (facts: Record<string, unknown>, key: string): number | null =>
 function factFields(incident: MonitoringIncident, fmt: Fmt): Field[] {
   const facts = (incident.facts ?? {}) as Record<string, unknown>;
   const fields: Field[] = [];
+  const meters = incident.detector === "meter-voltage";
+  const count = number(facts, "meters");
+  if (count !== null) {
+    fields.push({ key: "meters_low", label: incident.resolved_at ? "Meters read at the end" : "Meters low", value: fmt.number(count) });
+  }
   const voltage = number(facts, "voltageV");
-  if (voltage !== null) fields.push({ key: "voltage", label: "Highest grid phase", value: fmt.number(voltage, "V") });
+  const voltageLabel = !meters ? "Highest grid phase" : count !== null ? "Lowest meter voltage" : "Voltage read";
+  if (voltage !== null) fields.push({ key: "voltage", label: voltageLabel, value: fmt.number(voltage, "V") });
   const floor = number(facts, "floorV");
   if (floor !== null) fields.push({ key: "floor", label: "Outage below", value: fmt.number(floor, "V") });
   const restore = number(facts, "restoreV");
@@ -150,6 +181,8 @@ export function buildIncidentModel({
   lastCheckedAt,
   notices,
   notifyingOn,
+  meters = [],
+  meterName: ownMeter = null,
   fmt,
 }: {
   organizationId: string;
@@ -162,6 +195,10 @@ export function buildIncidentModel({
   lastCheckedAt: string | null;
   notices: NoticesShown;
   notifyingOn: boolean;
+  /** For a meter voltage summary, its meters' own incidents, with their names (MON 7, #474). */
+  meters?: readonly SummaryMeter[];
+  /** For a meter's own incident, its meter's MGM name, or null when it cannot be read. */
+  meterName?: string | null;
   fmt: Fmt;
 }): LoadedModel<"record"> {
   const zone = zoneOf(timezone);
@@ -176,7 +213,13 @@ export function buildIncidentModel({
     { key: "started", label: "Began", value: fmt.datetime(incident.started_at, zone) },
     { key: "opened", label: "Opened", value: fmt.datetime(incident.opened_at, zone) },
     ...(incident.escalated_at
-      ? [{ key: "escalated", label: escalatedLabel(incident.detector), value: fmt.datetime(incident.escalated_at, zone) }]
+      ? [
+          {
+            key: "escalated",
+            label: escalatedLabel(incident.detector, incident.subject_device_id === null),
+            value: fmt.datetime(incident.escalated_at, zone),
+          },
+        ]
       : []),
     ...(incident.resolved_at ? [{ key: "ended", label: "Ended", value: fmt.datetime(incident.resolved_at, zone) }] : []),
     ...(length !== null ? [{ key: "length", label: "Lasted", value: fmt.text(durationText(length)) }] : []),
@@ -210,6 +253,29 @@ export function buildIncidentModel({
     : [];
 
   const read = factFields(incident, fmt);
+  // A meter's line: its own incident's state and severity, the voltage it
+  // last recorded, and when it began and ended.
+  const meterLine = (own: MonitoringIncident) => {
+    const facts = (own.facts ?? {}) as Record<string, unknown>;
+    const volts = number(facts, "voltageV");
+    const parts = [
+      `${own.resolved_at ? (own.resolution === "unchecked" ? "Ended unchecked" : "Back") : "Low"}, ${own.severity}`,
+      ...(volts !== null ? [`${Math.round(volts)} V read`] : []),
+      `began ${fmt.datetime(own.started_at, zone).text}`,
+      ...(own.resolved_at ? [`ended ${fmt.datetime(own.resolved_at, zone).text}`] : []),
+    ];
+    return parts.join("; ");
+  };
+  const meterFields: Field[] = meters.map((m) => ({
+    key: `meter_${m.incident.subject_device_id}`,
+    label: meterName(m.name),
+    value: fmt.text(meterLine(m.incident)),
+  }));
+  const ownMeterFields: Field[] =
+    incident.detector === "meter-voltage" && incident.subject_device_id !== null
+      ? [{ key: `meter_${incident.subject_device_id}`, label: "Meter", value: fmt.text(meterName(ownMeter)) }]
+      : [];
+  const summaryIncident = incident.detector === "meter-voltage" && incident.subject_device_id === null && incident.subject_edge_id === null;
   return {
     title: condition,
     entity: { kind: MONITORING_INCIDENT_ENTITY_KIND, id: incident.id, label: condition, href: incidentHref(microgridId, incident.id) },
@@ -218,8 +284,18 @@ export function buildIncidentModel({
     links: monitoringLinks({ microgridId, incidents: true }),
     body: {
       sections: [
-        { fields: summary },
+        { fields: [...summary, ...ownMeterFields] },
         ...(read.length ? [{ title: "What was read", fields: read }] : []),
+        ...(summaryIncident
+          ? [
+              {
+                title: "Meters",
+                fields: meterFields.length
+                  ? meterFields
+                  : [{ key: "meters", label: "Meters", value: fmt.text("No meter's own incident overlaps this one any more.") }],
+              },
+            ]
+          : []),
         { title: "Notices", fields: [...noticeFields(notices, fmt), ...told] },
         { title: "Look into it", fields: lookInto },
       ],
