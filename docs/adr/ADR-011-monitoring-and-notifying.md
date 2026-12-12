@@ -27,9 +27,9 @@ open question 1 for those two jobs only.
 and the first four detectors, MON 2 and MON 3) is built, by pull request
 #456 (`src/lib/monitoring/`), and so are Notifying's records (NTF 1),
 its surface (NTF 3), its delivery job (NTF 2), Monitoring's records (MON 4),
-Monitoring's scheduled check (MON 5), Monitoring's surface (MON 6) and the
-battery detectors' rules and levels (MON 7a), as the table says; nothing
-else is. It records a
+Monitoring's scheduled check (MON 5), Monitoring's surface (MON 6), the
+battery detectors' rules and levels (MON 7a) and meter voltage (MON 7b),
+as the table says; nothing else is. It records a
 decided design. Each part names the work item that builds it, and until
 that item merges the code does not do what this ADR says:
 
@@ -43,7 +43,7 @@ that item merges the code does not do what this ADR says:
 | MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. Built by migration 20261209110000; the database accepts the gateway-offline and grid-outage detectors, and MON 7 adds the battery ones. |
 | MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. Built, with migration `20261209140000`; the hosting-region measurement of decision 3 is left for the first deployment. |
 | MON 6 (#473) | Monitoring's views, watchers, action and pages. Built, with migration `20261212180000`. |
-| MON 7 (#474) | The battery detectors' levels, and meter voltage. The battery part (7a) is built, with migration `20261213100000`; meter voltage (7b) is not. |
+| MON 7 (#474) | The battery detectors' levels, and meter voltage. The battery part (7a) is built, with migration `20261213100000`; meter voltage (7b) is built, with migration `20261213110000`. |
 | MON 8 (#475) | This ADR, `docs/setup.md` and CLAUDE.md. |
 | MON 9 (#476) | The parallel run, the outside check of both heartbeats, and retiring the separate service. |
 
@@ -325,7 +325,7 @@ device connectivity (Metering, unchanged), diagnosing device faults
 10. **Meter voltage names no meter in mail.** (RFC #454 decision 10; MON 7.)
     A `meter-voltage` notice gives a count and a link; the page names the
     meters to staff who may read them, since a meter may be named after its
-    tenant.
+    tenant. How MON 7b builds it is under "Amendments".
 
 11. **Retention is 400 days** (RFC #454 decision 11) for resolved
     incidents, and for settled notices and their deliveries, each deleted
@@ -346,7 +346,9 @@ device connectivity (Metering, unchanged), diagnosing device faults
   below its warn level, critical below its critical one, counting every
   reading that is not charging, at rest included; amended 12 December
   2026);
-  `meter-voltage` follows in phase 3. Every detector needs N readings in a
+  and `meter-voltage` (warn below its warn level, critical below its
+  critical one, per meter, with one summary incident on the site that
+  mails; MON 7b, see "Amendments"). Every detector needs N readings in a
   row to open or resolve, treats a missing, stale or implausible value as
   no reading, opens one incident per condition with a quiet period before
   it opens again, and has thresholds that cannot fire refused when a rule
@@ -476,6 +478,50 @@ device connectivity (Metering, unchanged), diagnosing device faults
     `battery-voltage` takes its direction from that sign alone, so both
     are to be checked on the first pilot run. The comment on
     `getOpenEmsSiteNow` gives the source paths.
+
+- **MON 7b (#474, migration `20261213110000`): how meter voltage is
+  built, for review on its pull request.** These follow from RFC #454 and
+  decision 10 and change no decision above; the RFC's body is unchanged.
+  - Which meters (RFC § 4.1): the house meters the daily operations view
+    reads on the microgrid's day of the check (`pickSiteSources`: the
+    readable consumption meters linked to a tenant that day), by id, at
+    most 200, so an incident and that day's chart read the same devices.
+    The worker reads the day's tenant links as device ids only, on the
+    job's client, and stores only device ids.
+  - A meter's voltage is the highest of its phases (`VoltageL1`..`L3`, as
+    `grid-outage` reads the grid meter), not OpenEMS's `Voltage`, which a
+    three-phase driver averages over phases a single-phase house leaves at
+    0 V. A reading outside 20 to 500 V is no reading, so the detector finds
+    low voltage, not houses without power (`gateway-offline` and
+    `grid-outage` cover a site gone dark). Which driver the pilot's tenant
+    meters run, and the channel's unit, are not yet checked against the
+    pilot; MON 9's parallel run checks them.
+  - Decision 10's count: each meter is its own condition and its own
+    incident, which hands no notice over; `fn_monitoring_apply` refuses a
+    meter's transition that carries notice facts, so the database holds
+    the decision. The site subject is a summary, the one incident that
+    mails: level-triggered, open while any meter that gave a usable
+    voltage within ten minutes (`MAX_GAP_MS`) is open, critical once any
+    such meter is critical, ended when none is. Its facts give how many
+    meters and the lowest voltage, never a meter; more meters going low is
+    a same-severity escalation, recorded and not mailed (decision 2 as
+    amended), and its page calls `escalated_at` "Last change of level or
+    count". So a sag across a site mails at most opened, critical and
+    resolved per subscriber per quiet period. A meter that goes silent or
+    leaves coverage stops counting toward the summary, and its own
+    incident stays open, as no data, until #493 decides what ends an
+    incident nothing evaluates any more.
+  - The summary's page lists its meters' incidents by overlapping open
+    spans (no parent column), named from `devices.name` with the person's
+    own client; the view declares a `meter_` key prefix, so no assistant
+    mark can be added to it, and nothing is granted to `mgm_agent`.
+  - Residual, accepted with decision 10: on a microgrid with one meter, a
+    count of one and the lowest voltage point at one tenant for anyone who
+    knows the site.
+  - `fn_monitoring_apply` takes up to 256 evaluations a microgrid (it took
+    64), and the plan keeps within it: a meter no longer covered whose
+    condition is closed is not evaluated, a subject that is not a meter is
+    never left out, and open meters come first.
 
 ## Open, with owners
 
