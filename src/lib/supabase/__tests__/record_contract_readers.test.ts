@@ -149,7 +149,7 @@ desc("the issued-invoice and customer-account readers", () => {
       tax_id: "1000000001",
       unit_label: "A1",
     });
-    await insertOrThrow("tenants", { id: F.tenantA2, microgrid_id: F.mgA, display_name: "Readers Household", primary_phone: "+256700000802" });
+    await insertOrThrow("tenants", { id: F.tenantA2, microgrid_id: F.mgA, display_name: "Readers Home", primary_phone: "+256700000802" });
     await insertOrThrow("tenants", { id: F.tenantABare, microgrid_id: F.mgABare, display_name: "Readers Bare", primary_phone: "+256700000803" });
     await insertOrThrow("tenants", {
       id: F.tenantB,
@@ -280,7 +280,7 @@ desc("the issued-invoice and customer-account readers", () => {
     const accounts = await reader.get([F.tenantA1, F.tenantA2]);
     expect(accounts).toEqual([
       { tenantId: F.tenantA1, microgridId: F.mgA, name: "Readers Works Ltd", customerType: "commercial", taxId: "1000000001" },
-      { tenantId: F.tenantA2, microgridId: F.mgA, name: "Readers Household", customerType: "residential", taxId: null },
+      { tenantId: F.tenantA2, microgridId: F.mgA, name: "Readers Home", customerType: "residential", taxId: null },
     ]);
 
     const [withContact] = await reader.get([F.tenantA1], { withContact: true });
