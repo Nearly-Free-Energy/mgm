@@ -10,8 +10,8 @@ import { gatewayOffline } from "../detectors/gateway-offline";
 import { registeredDetectors } from "../registered";
 import type { Detector } from "../types";
 
-afterEach(() => {
-  resetMgmRuntimeForTests();
+afterEach(async () => {
+  await resetMgmRuntimeForTests();
 });
 
 describe("registeredDetectors", () => {
