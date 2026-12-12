@@ -22,7 +22,8 @@ export type GridOutageParams = {
 /** Above this a grid phase reading is implausible and counts as no data. */
 export const GRID_PLAUSIBLE_MAX_V = 500;
 
-const FIELDS = {
+/** Its own fields' ranges, beside the common ones; the set-rule body (../schemas.ts) takes them from here. */
+export const GRID_OUTAGE_FIELDS = {
   ...COMMON_FIELDS,
   // A floor of 0 could never fire: no reading is below it.
   floorV: { min: 1, max: 400 },
@@ -55,7 +56,7 @@ export const gridOutage: Detector<GridOutageParams> = {
   // for a 120 V one.
   defaults: { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 },
   checkParams(raw: unknown): ParamsCheck<GridOutageParams> {
-    const { values, problems } = readFields(raw, FIELDS);
+    const { values, problems } = readFields(raw, GRID_OUTAGE_FIELDS);
     if (!problems.length && values.restoreV <= values.floorV) {
       problems.push({ field: "restoreV", problem: "order" });
     }

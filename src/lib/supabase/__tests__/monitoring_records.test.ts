@@ -1,5 +1,5 @@
 /**
- * monitoring_records.test.ts (migration 20261209110000)
+ * monitoring_records.test.ts (migrations 20261209110000 and 20261212180000)
  *
  * Monitoring's records (#471, MON 4; RFC #454 § 4.3, § 4.4, § 4.9, § 8),
  * against a live local Supabase:
@@ -343,7 +343,22 @@ const CLOSED_FUNCTIONS = [
 const setRule = (client: SupabaseClient, mg: string, detector: string, params: unknown, enabled = true) =>
   client.rpc("fn_monitoring_set_rule", { _microgrid_id: mg, _detector: detector, _enabled: enabled, _params: params as never });
 
-desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
+/**
+ * fn_monitoring_set_rule with `paramsJson` placed in the request body as
+ * written, so a number such as 3.0 reaches PostgREST and Postgres as typed
+ * (supabase-js would send JSON.stringify's text, which writes 3.0 as 3).
+ */
+async function setRuleRaw(who: TestUser, mg: string, detector: string, enabled: boolean, paramsJson: string) {
+  const body = `{"_microgrid_id": "${mg}", "_detector": "${detector}", "_enabled": ${enabled}, "_params": ${paramsJson}}`;
+  const response = await fetch(`${LOCAL_SUPABASE_URL}/rest/v1/rpc/fn_monitoring_set_rule`, {
+    method: "POST",
+    headers: { apikey: testAnonKey()!, Authorization: `Bearer ${who.jwt}`, "Content-Type": "application/json" },
+    body,
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surface.sql", { timeout: 120_000 }, () => {
   beforeAll(async () => {
     if (skip) return;
     await assertEnvironmentReady();
@@ -651,6 +666,40 @@ desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
     expectApiRoleRefused(agent.error, "agent reads monitoring_rules");
   });
 
+  it("fn_monitoring_set_rule leaves a rule set again with what it holds as it is (20261212180000), and changes one that differs", async () => {
+    // The grid-outage rule of A as the test above left it: off, floor 40, set by the super admin.
+    const before = ownerRows<{ updated_at: string; updated_by: string; params: unknown; params_text: string; enabled: boolean }>(
+      `SELECT updated_at, updated_by, params, params::text AS params_text, enabled FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
+    )[0];
+    expect(before).toMatchObject({ enabled: false, updated_by: superAdmin.userId });
+    expect(before.params_text).toMatch(/"confirmations": 3[,}]/);
+    // The same flag and params, keys in another order and numbers written another way ('3.0' where '3' is stored).
+    // Sent as raw JSON: JSON.stringify would write 3.0 as 3 before it left the test, so only the raw text reaches
+    // Postgres as a jsonb that differs in text and is equal in value. Nothing changes, not even who.
+    const sameText = '{"quietMinutes": 30, "confirmations": 3.0, "restoreV": 100.0, "floorV": 40}';
+    const same = await setRuleRaw(managerA, F.mgA, "grid-outage", false, sameText);
+    expect(same.status).toBe(200);
+    expect(same.body).toMatchObject({ enabled: false, updated_by: superAdmin.userId });
+    const after = ownerRows<{ updated_at: string; updated_by: string; params_text: string }>(
+      `SELECT updated_at, updated_by, params::text AS params_text FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
+    )[0];
+    expect(after).toEqual({ updated_at: before.updated_at, updated_by: before.updated_by, params_text: before.params_text });
+    // A different flag is a change, recorded as the caller's. The same raw params are stored as sent, '3.0'
+    // included, which shows the call above reached the function with '3.0' and not a '3' rewritten on the way.
+    const changed = await setRuleRaw(managerA, F.mgA, "grid-outage", true, sameText);
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({ enabled: true, updated_by: managerA.userId });
+    const stored = ownerRows<{ params_text: string }>(
+      `SELECT params::text AS params_text FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
+    )[0];
+    expect(stored.params_text).toMatch(/"confirmations": 3\.0[,}]/);
+    // So is different params with the same flag.
+    const params = await setRule(managerA.client, F.mgA, "grid-outage", GRID, true);
+    expect(params.data).toMatchObject({ enabled: true, params: GRID, updated_by: managerA.userId });
+    // Every refusal still comes first: an identical call where Monitoring is off is refused, not answered with a row.
+    expect((await setRule(superAdmin.client, F.mgB, "grid-outage", GRID)).error?.details).toBe("monitoring_disabled");
+  });
+
   it("fn_monitoring_health answers staff of the organization with each microgrid's times, asking no plugin, and refuses anyone else", async () => {
     const a = await managerA.client.rpc("fn_monitoring_health", { _org_id: F.orgA });
     expect(a).toMatchObject({ error: null, data: [{ microgrid_id: F.mgA, last_evaluated_at: null, last_attempt_at: null }] });
@@ -666,6 +715,50 @@ desc("20261209110000_monitoring_records.sql", { timeout: 120_000 }, () => {
     }
     for (const user of [managerB, tenantUser, noRole]) {
       expect((await user.client.rpc("fn_monitoring_health", { _org_id: F.orgA })).error?.details).toBe("monitoring_forbidden");
+    }
+  });
+
+  it("fn_monitoring_health takes the last attempt from MON 5's attempts row, for a microgrid with no evaluation too, and sets aside times from before Monitoring was last turned on", async () => {
+    const iso = (t: string | null) => (t === null ? null : new Date(t).toISOString());
+    const health = async (client: SupabaseClient, org: string) => {
+      const { data, error } = await client.rpc("fn_monitoring_health", { _org_id: org });
+      expect(error).toBeNull();
+      expect(data).toHaveLength(1);
+      return { evaluated: iso(data[0].last_evaluated_at), attempted: iso(data[0].last_attempt_at) };
+    };
+    // What MON 5's job stamps (20261209140000 header item 4c): A was tried
+    // and never evaluated, so it has an attempts row and no state row; B's
+    // attempts row is later than its state rows' attempt. The owner writes
+    // them, as no API role may.
+    ownerExec(
+      `INSERT INTO public.monitoring_microgrid_attempts (microgrid_id, last_attempt_at)
+         VALUES ('${F.mgA}', '2026-12-09T11:00:00Z'), ('${F.mgB}', '2026-12-09T10:05:00Z')`,
+    );
+    try {
+      expect(await health(managerA.client, F.orgA)).toEqual({ evaluated: null, attempted: "2026-12-09T11:00:00.000Z" });
+      expect(await health(managerB.client, F.orgB)).toEqual({
+        evaluated: "2026-12-09T10:00:00.000Z",
+        attempted: "2026-12-09T10:05:00.000Z",
+      });
+
+      // Monitoring turned on again for A after that attempt, as
+      // fn_mgm_set_plugin_enabled records it: the attempt is set aside, so
+      // the watcher reads A as not checked yet, not as failing.
+      ownerExec(
+        `INSERT INTO public.mgm_plugin_audit_log (org_id, plugin_name, action, previous_enabled, new_enabled, created_at)
+           VALUES ('${F.orgA}', 'monitoring', 'enabled', false, true, '2026-12-09T11:30:00Z'),
+                  ('${F.orgB}', 'monitoring', 'enabled', false, true, '2026-12-09T10:01:00Z')`,
+      );
+      expect(await health(managerA.client, F.orgA)).toEqual({ evaluated: null, attempted: null });
+      // An attempt since then counts again.
+      ownerExec(`UPDATE public.monitoring_microgrid_attempts SET last_attempt_at = '2026-12-09T12:00:00Z' WHERE microgrid_id = '${F.mgA}'`);
+      expect(await health(managerA.client, F.orgA)).toEqual({ evaluated: null, attempted: "2026-12-09T12:00:00.000Z" });
+      // B, off now, was last turned on between its evaluation and its last
+      // attempt: the evaluation is set aside and the attempt kept.
+      expect(await health(managerB.client, F.orgB)).toEqual({ evaluated: null, attempted: "2026-12-09T10:05:00.000Z" });
+    } finally {
+      ownerExec(`DELETE FROM public.monitoring_microgrid_attempts WHERE microgrid_id IN ('${F.mgA}', '${F.mgB}')`);
+      ownerExec(`DELETE FROM public.mgm_plugin_audit_log WHERE org_id IN ('${F.orgA}', '${F.orgB}') AND plugin_name = 'monitoring'`);
     }
   });
 

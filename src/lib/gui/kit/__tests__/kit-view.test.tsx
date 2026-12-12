@@ -639,6 +639,12 @@ describe("KitView: what every view shares", () => {
     expect(screen.getByRole("status").className).toContain("bg-warning-muted");
   });
 
+  it("draws each line of a notice on its own line", () => {
+    show({ notice: { tone: "warning", text: "Readings are late\nNotifying is off" } });
+    const lines = [...screen.getByRole("status").querySelectorAll("p > span.block")].map((line) => line.textContent);
+    expect(lines).toEqual(["Readings are late", "Notifying is off"]);
+  });
+
   it("draws only links the browser may follow: same-origin pages and the allowed outside targets", () => {
     show({
       links: [

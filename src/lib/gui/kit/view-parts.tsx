@@ -94,7 +94,16 @@ export function Notice({ notice }: { notice: NonNullable<ViewModel["notice"]> })
   return (
     // A status, not a section: its title is a <p>, so a page's h1 is not
     // followed by an h3 (#238).
-    <Banner tone={BANNER_TONE[notice.tone] ?? "info"} title={notice.text} titleAs="p">
+    // Each line of the text is its own line here (the contract's notice).
+    <Banner
+      tone={BANNER_TONE[notice.tone] ?? "info"}
+      title={notice.text.split("\n").map((line, i) => (
+        <span key={i} className={i ? "mt-1 block" : "block"}>
+          {line}
+        </span>
+      ))}
+      titleAs="p"
+    >
       {null}
     </Banner>
   );

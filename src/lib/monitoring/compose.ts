@@ -58,9 +58,9 @@ export type MonitoringComposition = {
 };
 
 /**
- * What `composeMonitoringReader` returns: the request's scope, the read of
- * stored incidents and nothing else (MonitoringReaderContract), and the
- * dispose that ends the composition.
+ * What `composeMonitoringReader` returns: the request's scope, the reads of
+ * stored incidents, checking times and rules and nothing else
+ * (MonitoringReaderContract), and the dispose that ends the composition.
  */
 export type MonitoringReaderComposition = {
   scope: MonitoringScope;
@@ -203,13 +203,17 @@ export async function composeMonitoring(options: {
 /**
  * The read-only composer (RFC #454 § 3.1, § 4.9): stored incidents stay
  * readable while Monitoring is off, as the incidents table's `FOR SELECT`
- * policy, which asks no gate, lets them. It runs `authorizeOrganization`
+ * policy, which asks no gate, lets them, and so does when each microgrid was
+ * last checked (fn_monitoring_health, times only, which asks no plugin
+ * either), so an open incident is shown with that time (§ 4.9), and the
+ * organization's stored rules (their policy asks no plugin), which the
+ * monitoring.checking watcher reads. It runs `authorizeOrganization`
  * first, so a tenant-only account, another organization's manager and a
  * missing session are refused exactly as `composeMonitoring` refuses them,
  * but it does NOT ask the plugin gate.
  *
  * What it hands out cannot write, by construction and not by a check: the
- * type has the reader's two read members and no other
+ * type has the reader's five read members and no other
  * (`MonitoringReaderContract`), and the object is built from those methods
  * alone. It loads no scope and no plugin, since it provides no service and
  * reads only through the caller's own client, whose policy decides what is
@@ -241,6 +245,9 @@ export async function composeMonitoringReader(options: {
   const monitoring: MonitoringReaderContract = {
     listIncidents: (microgridId, listOptions) => reader.listIncidents(microgridId, listOptions),
     getIncident: (incidentId) => reader.getIncident(incidentId),
+    listOpenIncidents: (listOptions) => reader.listOpenIncidents(listOptions),
+    health: () => reader.health(),
+    listOrganizationRules: () => reader.listOrganizationRules(),
   };
   return {
     ok: true,
