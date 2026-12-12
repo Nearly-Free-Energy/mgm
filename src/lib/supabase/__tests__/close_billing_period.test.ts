@@ -420,6 +420,11 @@ desc("20261118130000_close_billing_period_against_reviewed_totals.sql", () => {
           currency: "UGX",
           unresolved: [{ tenantId: FIXTURE.tUnbilled, tenantName: "CB unbilled" }],
           unmetered: [{ tenantId: FIXTURE.tUnmetered, tenantName: "CB unmetered" }],
+          // 20261212100000: the close issues the period's bills. This
+          // community has no invoice prefix, so none of them is numbered
+          // (issue_bills_at_close.test.ts covers the numbering).
+          issue_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+          bills_numbered: 0,
         },
       },
     ]);

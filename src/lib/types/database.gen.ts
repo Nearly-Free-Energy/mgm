@@ -134,6 +134,7 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
           paid_at: string | null
           paid_by_user_id: string | null
@@ -162,6 +163,7 @@ export type Database = {
           entered_by_user_id?: string | null
           id?: string
           invoice_number?: string | null
+          issue_date?: string | null
           manual_reason?: string | null
           paid_at?: string | null
           paid_by_user_id?: string | null
@@ -189,6 +191,7 @@ export type Database = {
           entered_by_user_id?: string | null
           id?: string
           invoice_number?: string | null
+          issue_date?: string | null
           manual_reason?: string | null
           paid_at?: string | null
           paid_by_user_id?: string | null
@@ -2523,6 +2526,7 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
           paid_at: string | null
           paid_by_user_id: string | null
@@ -2555,6 +2559,13 @@ export type Database = {
         Returns: number
       }
       fn_auth_sign_in_target: { Args: { _email: string }; Returns: string }
+      fn_billing_line_item_issue: {
+        Args: { _line_item_id: string; _require_number?: boolean }
+        Returns: {
+          invoice_number: string
+          issue_date: string
+        }[]
+      }
       fn_billing_period_close_review: {
         Args: { _period_id: string }
         Returns: Json
@@ -3428,6 +3439,7 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
           paid_at: string | null
           paid_by_user_id: string | null
@@ -3481,6 +3493,7 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
           paid_at: string | null
           paid_by_user_id: string | null
@@ -3535,6 +3548,7 @@ export type Database = {
           entered_by_user_id: string | null
           id: string
           invoice_number: string | null
+          issue_date: string | null
           manual_reason: string | null
           paid_at: string | null
           paid_by_user_id: string | null

@@ -50,6 +50,8 @@ export interface CsvExportRow {
   lineItem: {
     id: string;
     invoice_number: string | null;
+    /** The day the bill was issued (`YYYY-MM-DD`), or null while it is not. */
+    issue_date: string | null;
     created_at: string;
     start_kwh: number | null;
     end_kwh: number | null;
@@ -155,7 +157,11 @@ function titleCaseCustomerType(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
 
-/** Issue Date is `created_at` rendered as ISO date `YYYY-MM-DD`. */
+/**
+ * Issue Date is the bill's stored `issue_date`, `YYYY-MM-DD`. A bill that is
+ * not issued yet (its period is open and nobody has downloaded it) has none,
+ * and its cell is empty, as its invoice number's is.
+ */
 function isoDate(iso: string | null): string {
   if (!iso) return "";
   // ISO timestamps from Postgres: `YYYY-MM-DDTHH:MM:SS…` — take the date prefix.
@@ -316,7 +322,7 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
 
     return [
       csvCell(li.invoice_number),
-      csvCell(isoDate(li.created_at)),
+      csvCell(isoDate(li.issue_date)),
       csvCell(h.display_name),
       csvCell(h.account_number),
       csvCell(device?.openems_component_id ?? null),

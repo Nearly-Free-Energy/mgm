@@ -194,6 +194,7 @@ const RATE_SCHEDULE_ROW = {
 const LINE_ITEM_ROW = {
   id: "00000000-0000-0000-0000-000000000001",
   invoice_number: "NFE-2026-00001",
+  issue_date: "2026-05-02",
   created_at: "2026-04-30T08:30:00Z",
   start_kwh: 0,
   end_kwh: 100,

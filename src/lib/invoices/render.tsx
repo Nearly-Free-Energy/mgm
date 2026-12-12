@@ -1211,6 +1211,22 @@ function MetaItem({
 // ── Public render API ────────────────────────────────────────────────────────
 
 /**
+ * The date an invoice shows as its issue date: the bill's stored
+ * `issue_date`, a calendar day, taken at noon UTC so it stays that day when
+ * the date formatter runs in any zone from UTC-12 to just short of UTC+12
+ * (the server's is UTC). A bill drawn before it is issued
+ * (the settings preview) has none and shows the day its row was made.
+ */
+export function invoiceIssueDate(lineItem: {
+  issue_date?: string | null;
+  created_at: string;
+}): Date {
+  return lineItem.issue_date
+    ? new Date(`${lineItem.issue_date}T12:00:00Z`)
+    : new Date(lineItem.created_at);
+}
+
+/**
  * Render a billing line item as a one-page consumer-facing PDF invoice.
  *
  * Pure function: no DB access. Caller resolves all joins and passes them via
@@ -1278,7 +1294,7 @@ export async function renderInvoicePdf(
     : 0;
 
   // Issue + due dates.
-  const issueDate = new Date(input.lineItem.created_at);
+  const issueDate = invoiceIssueDate(input.lineItem);
   const dueDays = payment.due_days_after_issue ?? DEFAULTS.dueDaysAfterIssue;
   const dueDate = new Date(issueDate);
   dueDate.setUTCDate(dueDate.getUTCDate() + dueDays);
