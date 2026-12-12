@@ -4,9 +4,10 @@
  * § 5.1, § 5.3). Synthetic readings only.
  */
 import { describe, expect, it } from "vitest";
-import { planEvaluation, type EvaluationInput, type StoredCondition } from "../evaluate";
+import { APPLY_EVALUATIONS_MAX, planEvaluation, type EvaluationInput, type StoredCondition } from "../evaluate";
+import { EMPTY_STATE } from "../step";
 import { BUNDLED_DETECTORS } from "../registry";
-import type { Detector, DetectorState } from "../types";
+import type { Detector, DetectorResult, DetectorState } from "../types";
 import { IncidentNoticeFacts } from "../incident-topic";
 import { T0, TICK, answered, unreadable } from "./helpers";
 
@@ -20,6 +21,7 @@ const input = (over: Partial<EvaluationInput> = {}): EvaluationInput => ({
   microgridId: MG,
   reading: unreadable(T0),
   gatewayEdgeIds: [EDGE],
+  meterDeviceIds: [],
   conditions: [],
   rules: [],
   detectors: DETECTORS,
@@ -135,7 +137,7 @@ describe("planEvaluation", () => {
     expect(site.state.open).toBeNull();
   });
 
-  it("judges a gateway a state row is stored for, though the source no longer covers it, and no device subject", () => {
+  it("judges a gateway a state row is stored for, though the source no longer covers it, and no meter with nothing open (#474)", () => {
     const plan = planEvaluation(
       input({
         gatewayEdgeIds: [],
@@ -147,6 +149,139 @@ describe("planEvaluation", () => {
     );
     expect(plan.evaluations.filter((e) => e.detector === "gateway-offline").map((e) => e.subjectEdgeId)).toEqual([null, OTHER_EDGE]);
     expect(plan.evaluations.some((e) => e.subjectDeviceId !== null)).toBe(false);
+  });
+
+  describe("meter subjects (MON 7, #474)", () => {
+    const METER = (n: number) => `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`;
+    const opened = { open: { depth: 1, severity: "warn" as const, openedAt: T0, since: T0 }, run: null, lastAt: T0, lastUsableAt: T0, resolvedAt: null };
+    /**
+     * A detector over meters: each meter whose id ends in an odd number opens
+     * at once, every other recovers at once; the site summarizes, opening
+     * while any meter is open. Synthetic, so the plan is tested apart from
+     * meter-voltage's own rules.
+     */
+    const odd = (id: string) => Number(id.slice(-1)) % 2 === 1;
+    const summarized: { meters: unknown[] }[] = [];
+    const metersDetector: Detector<unknown> = {
+      name: "meters-test",
+      defaults: {},
+      checkParams: (raw) => ({ ok: true, params: raw }),
+      subjects: ({ meterDeviceIds }) => [{ kind: "site" }, ...meterDeviceIds.map((deviceId) => ({ kind: "meter" as const, deviceId }))],
+      evaluate({ subject, state, reading }): DetectorResult {
+        if (subject.kind !== "meter") return { state: state ?? EMPTY_STATE, transition: null };
+        const was = state ?? EMPTY_STATE;
+        if (odd(subject.deviceId) && !was.open) {
+          return {
+            state: { ...was, open: { depth: 1, severity: "warn", openedAt: reading.at, since: reading.at }, lastAt: reading.at, lastUsableAt: reading.at },
+            transition: { kind: "opened", severity: "warn", at: reading.at, since: reading.at, facts: { readings: 2 } },
+          };
+        }
+        if (!odd(subject.deviceId) && was.open) {
+          return {
+            state: { ...was, open: null, resolvedAt: reading.at, lastAt: reading.at },
+            transition: { kind: "resolved", severity: was.open.severity, at: reading.at, since: reading.at, facts: { readings: 2, durationMs: 0 } },
+          };
+        }
+        return { state: { ...was, lastAt: reading.at }, transition: null };
+      },
+      summarize({ reading, state, meters }) {
+        summarized.push({ meters: meters.map((m) => [m.deviceId, Boolean(m.state.open), m.transition?.kind ?? null]) });
+        const was = state ?? EMPTY_STATE;
+        const anyOpen = meters.some((m) => m.state.open);
+        if (anyOpen && !was.open) {
+          return {
+            state: { ...was, open: { depth: 1, severity: "warn", openedAt: reading.at, since: reading.at }, lastAt: reading.at },
+            transition: { kind: "opened", severity: "warn", at: reading.at, since: reading.at, facts: { readings: 2 } },
+          };
+        }
+        return { state: { ...was, lastAt: reading.at }, transition: null };
+      },
+    };
+    const meterInput = (over: Partial<EvaluationInput> = {}) =>
+      input({ detectors: [metersDetector], rules: [], gatewayEdgeIds: [], ...over });
+
+    it("names each meter by its device, plans its transitions with no notice, and hands the summary's over", () => {
+      summarized.length = 0;
+      const stillOpen = "99999999-9999-4999-8999-999999999999";
+      const plan = planEvaluation(
+        meterInput({
+          meterDeviceIds: [METER(1), METER(2)],
+          conditions: [condition({ detector: "meters-test", subjectDeviceId: METER(2), state: opened, openIncidentId: stillOpen })],
+        })
+      );
+      expect(plan.evaluations.map((e) => [e.subjectEdgeId, e.subjectDeviceId, e.transition?.kind ?? null])).toEqual([
+        [null, null, "opened"],
+        [null, METER(1), "opened"],
+        [null, METER(2), "resolved"],
+      ]);
+      const [site, one, two] = plan.evaluations;
+      expect(one.transition!.noticeFacts).toBeNull();
+      expect(two.transition).toMatchObject({ incidentId: stillOpen, noticeFacts: null });
+      expect(two.readEvaluatedAt).toBe("2026-01-05T09:00:00.123456+00:00");
+      expect(site.transition!.noticeFacts).toMatchObject({ detector: "meters-test", subject: "site" });
+      // The summary sees each meter after this reading, with its transition.
+      expect(summarized).toEqual([{ meters: [[METER(1), true, "opened"], [METER(2), false, "resolved"]] }]);
+      expect(plan.metersLeftOut).toBe(0);
+    });
+
+    it("carries a meter the read no longer covers only while its condition has an open incident", () => {
+      const plan = planEvaluation(
+        meterInput({
+          meterDeviceIds: [],
+          conditions: [
+            condition({ detector: "meters-test", subjectDeviceId: METER(3), state: opened, openIncidentId: "99999999-9999-4999-8999-999999999993" }),
+            condition({ detector: "meters-test", subjectDeviceId: METER(4), state: { ...EMPTY_STATE, lastAt: T0, resolvedAt: T0 } }),
+            condition({ detector: "meters-test", subjectDeviceId: METER(6), state: null }),
+          ],
+        })
+      );
+      expect(plan.evaluations.map((e) => e.subjectDeviceId)).toEqual([null, METER(3)]);
+    });
+
+    it("fits 200 covered meters beside 60 stale rows with nothing open, and every other subject", () => {
+      const covered = Array.from({ length: 200 }, (_, i) => METER(1000 + i));
+      const stale = Array.from({ length: 60 }, (_, i) => condition({ detector: "meters-test", subjectDeviceId: METER(5000 + i), state: { ...EMPTY_STATE, lastAt: T0 } }));
+      const plan = planEvaluation(
+        input({
+          detectors: [...DETECTORS, metersDetector],
+          gatewayEdgeIds: [EDGE, OTHER_EDGE],
+          meterDeviceIds: covered,
+          conditions: stale,
+        })
+      );
+      expect(plan.metersLeftOut).toBe(0);
+      expect(plan.evaluations.filter((e) => e.subjectDeviceId !== null).map((e) => e.subjectDeviceId)).toEqual(covered);
+      expect(plan.evaluations.length).toBeLessThanOrEqual(APPLY_EVALUATIONS_MAX);
+    });
+
+    it("never leaves out a subject that is not a meter when the meters outgrow the cap, and keeps the open meters first", () => {
+      const covered = Array.from({ length: 200 }, (_, i) => METER(1000 + i));
+      // 60 meters no longer covered whose conditions are still open.
+      const stale = Array.from({ length: 60 }, (_, i) =>
+        condition({ detector: "meters-test", subjectDeviceId: METER(5000 + i), state: opened, openIncidentId: `99999999-9999-4999-8999-${String(5000 + i).padStart(12, "0")}` })
+      );
+      const plan = planEvaluation(
+        input({
+          detectors: [...DETECTORS, metersDetector],
+          gatewayEdgeIds: [EDGE, OTHER_EDGE],
+          meterDeviceIds: covered,
+          conditions: stale,
+        })
+      );
+      const notMeters = plan.evaluations.filter((e) => e.subjectDeviceId === null);
+      // gateway-offline's site and two gateways, grid-outage's site, the summary's site.
+      expect(notMeters.map((e) => [e.detector, e.subjectEdgeId])).toEqual([
+        ["gateway-offline", null],
+        ["gateway-offline", EDGE],
+        ["gateway-offline", OTHER_EDGE],
+        ["grid-outage", null],
+        ["meters-test", null],
+      ]);
+      expect(plan.evaluations).toHaveLength(APPLY_EVALUATIONS_MAX);
+      expect(plan.metersLeftOut).toBe(200 + 60 - (APPLY_EVALUATIONS_MAX - 5));
+      const judged = new Set(plan.evaluations.map((e) => e.subjectDeviceId));
+      for (const row of stale) expect(judged.has(row.subjectDeviceId)).toBe(true);
+    });
   });
 
   it("is the same plan for the same inputs", () => {

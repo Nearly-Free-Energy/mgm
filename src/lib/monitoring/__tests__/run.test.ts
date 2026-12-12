@@ -299,6 +299,44 @@ describe("runMonitoringEvaluate", () => {
     expect(result).toMatchObject({ outcome: "failed", errorCode: "microgrid_failed", counts: { microgrids_failed: 1 } });
   });
 
+  it("hands the covered meters to the plan, and applies a meter's transition, which has no notice to parse (#474)", async () => {
+    const METER = "77777777-7777-4777-8777-777777777777";
+    const meters: Detector<unknown> = {
+      name: "meters-test",
+      defaults: {},
+      checkParams: (raw) => ({ ok: true, params: raw }),
+      subjects: ({ meterDeviceIds }) => meterDeviceIds.map((deviceId) => ({ kind: "meter" as const, deviceId })),
+      evaluate: ({ reading }) => ({
+        state: { open: { depth: 1, severity: "warn", openedAt: reading.at, since: reading.at }, run: null, lastAt: reading.at, lastUsableAt: reading.at, resolvedAt: null },
+        transition: { kind: "opened", severity: "warn", at: reading.at, since: reading.at, facts: { readings: 2 } },
+      }),
+    };
+    const { deps, calls } = harness({
+      due: [due(1)],
+      reads: { [mg(1)]: { status: "read", gatewayEdgeIds: [], meterDeviceIds: [METER], site: { readAt: T, gateways: [], grid: {}, battery: {}, meters: [] } } },
+    });
+    deps.detectors = [meters];
+    const applies: unknown[] = [];
+    const original = deps.withOrganization;
+    deps.withOrganization = (org, ids, run) =>
+      original(org, ids, (services) =>
+        run({
+          ...services,
+          worker: {
+            ...services.worker,
+            apply: vi.fn(async (input) => {
+              applies.push(input.evaluations);
+              return services.worker.apply(input);
+            }),
+          },
+        })
+      );
+    const result = await runMonitoringEvaluate(deps);
+    expect(calls).toContain(`apply ${mg(1)} 1`);
+    expect(applies).toEqual([[expect.objectContaining({ subjectDeviceId: METER, transition: expect.objectContaining({ kind: "opened", noticeFacts: null }) })]]);
+    expect(result.outcome).toBe("succeeded");
+  });
+
   it("fails the run when retention fails, and still evaluates; when the due read fails it stops there", async () => {
     const failingRetain = harness({ due: [due(1)], retain: async () => Promise.reject(new Error("x")) });
     const first = await runMonitoringEvaluate(failingRetain.deps);

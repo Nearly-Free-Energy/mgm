@@ -56,6 +56,13 @@ export type MonitoringRunCounts = {
   microgrids_failed: number;
   microgrids_deferred: number;
   incidents_opened: number;
+  /**
+   * Every escalation applied, whether or not it was mailed: a rise in
+   * severity, and an update at the same severity, which fn_monitoring_apply
+   * records on the incident and hands no notice for (a further battery
+   * charge level; more meters low under a meter voltage summary, MON 7
+   * #474). `notices_handed_over` counts what was mailed.
+   */
   incidents_escalated: number;
   incidents_resolved: number;
   incidents_unchecked: number;
@@ -129,15 +136,20 @@ function logFailure(step: string, error: unknown): void {
   });
 }
 
-/** Whether every notice of `evaluations` parses against the topic's shape, with the labels. */
+/**
+ * Whether every notice of `evaluations` parses against the topic's shape,
+ * with the labels. A meter's transition hands no notice over (its
+ * `noticeFacts` is null, decision 10), so it has none to parse.
+ */
 function noticesParse(
   evaluations: readonly PlannedEvaluation[],
   labels: unknown,
   topic: MonitoringRunDeps["topic"]
 ): boolean {
-  if (!evaluations.some((e) => e.transition)) return true;
+  const notices = evaluations.flatMap((e) => (e.transition && e.transition.noticeFacts !== null ? [e.transition.noticeFacts] : []));
+  if (!notices.length) return true;
   if (!topic.labels.safeParse(labels).success) return false;
-  return evaluations.every((e) => !e.transition || topic.facts.safeParse(e.transition.noticeFacts).success);
+  return notices.every((facts) => topic.facts.safeParse(facts).success);
 }
 
 export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<MonitoringRunResult> {
@@ -233,6 +245,7 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
           microgridId: microgrid.microgridId,
           reading,
           gatewayEdgeIds: read.gatewayEdgeIds,
+          meterDeviceIds: read.meterDeviceIds,
           conditions: microgrid.conditions,
           rules: microgrid.rules,
           detectors: deps.detectors,
@@ -244,6 +257,11 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
           console.error("[monitoring] a notice does not parse against monitoring.incident's shape");
           await markAttempt(microgrid.microgridId);
           continue;
+        }
+        if (plan.metersLeftOut > 0) {
+          // The evaluation was full (APPLY_EVALUATIONS_MAX): the meters left
+          // out are judged on a later check, when the open ones have room.
+          console.warn("[monitoring] meters left out of a full evaluation", { count: plan.metersLeftOut });
         }
         evaluations = plan.evaluations;
         unreadable = read.status === "unreadable";

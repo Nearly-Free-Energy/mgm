@@ -127,7 +127,7 @@ describe("grid-outage", () => {
 
   it("accepts its defaults, which suit any site", () => {
     expect(gridOutage.checkParams(gridOutage.defaults)).toEqual({ ok: true, params: PARAMS });
-    expect(gridOutage.subjects(["edge-a"])).toEqual([{ kind: "site" }]);
+    expect(gridOutage.subjects({ gatewayEdgeIds: ["edge-a"], meterDeviceIds: ["m"] })).toEqual([{ kind: "site" }]);
   });
 
   it.each([
