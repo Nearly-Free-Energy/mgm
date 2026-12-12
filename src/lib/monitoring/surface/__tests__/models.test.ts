@@ -13,7 +13,16 @@ import { conditionOf, durationText } from "../copy";
 import { buildIncidentModel, INCIDENT_KEYS, NO_NOTICES_TEXT, NOTICES_UNREADABLE_TEXT, noticeLine, NOTIFYING_OFF_TEXT } from "../incident-model";
 import { buildIncidentsModel, INCIDENTS_KEYS, incidentState, lengthMs } from "../incidents-model";
 import { buildIncidentSignals } from "../incidents-signals-model";
-import { ALL_RULES_OFF_NOTICE, buildRulesModel, NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE, RULES_KEYS, settingsText } from "../rules-model";
+import {
+  ALL_RULES_OFF_NOTICE,
+  buildRulesModel,
+  NO_GATEWAY_NOTICE,
+  NOTIFYING_OFF_NOTICE,
+  RESTORE_V_WARN_ABOVE,
+  RESTORE_V_WARNING,
+  RULES_KEYS,
+  settingsText,
+} from "../rules-model";
 
 const fmt = createFmt({ locale: "en-GB" });
 const ORG = "0e730000-0000-4000-8000-0000000000aa";
@@ -235,6 +244,23 @@ describe("monitoring.rules", () => {
     expect(bothOff.notice).toEqual({ tone: "warning", text: ALL_RULES_OFF_NOTICE });
     // One off and the other on its defaults: the check still runs the other.
     expect(build({ rules: [rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 })] }).notice).toBeUndefined();
+  });
+
+  it(`warns under a grid outage's settings when its restore level is above ${RESTORE_V_WARN_ABOVE} V, and not at it`, () => {
+    const at = build({ rules: [rule("grid-outage", true, { floorV: 50, restoreV: 250, confirmations: 3, quietMinutes: 30 })] });
+    expect(keysOf(at)).not.toContain("grid_outage_restore_warning");
+    expect(at.notice).toBeUndefined();
+    const above = build({ rules: [rule("grid-outage", true, { floorV: 50, restoreV: 251, confirmations: 3, quietMinutes: 30 })] });
+    const grid = above.body.sections.find((s) => s.title === "Grid outage");
+    expect(grid?.fields.map((f) => f.key)).toEqual(["grid_outage_checked", "grid_outage_settings", "grid_outage_restore_warning", "grid_outage_changed"]);
+    expect(fieldOf(above, "grid_outage_restore_warning")?.text).toBe(RESTORE_V_WARNING);
+    expect(RESTORE_V_WARNING).toMatch(/would not close on its own/);
+    // A warning, not a refusal: the rule is shown as it is, and its form starts there.
+    expect(fieldOf(above, "grid_outage_checked")?.text).toBe("On");
+    expect(above.actions[1].prefill).toMatchObject({ restore_v: 251 });
+    expect(above.notice).toBeUndefined();
+    // The defaults (back at 100 V) get no warning.
+    expect(keysOf(build())).not.toContain("grid_outage_restore_warning");
   });
 
   it("writes a rule's settings in a sentence", () => {

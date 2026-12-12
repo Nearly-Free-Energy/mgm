@@ -235,7 +235,12 @@ export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[1], incidentEntity(RECOVERED.id, "Grid outage"), true),
 ];
 
-/** The rules as the loader returns them: a stored grid outage rule beside the gateway check on its defaults; and every rule off, with no gateway and Notifying off. */
+/**
+ * The rules as the loader returns them: a stored grid outage rule beside the
+ * gateway check on its defaults; every rule off, with no gateway and
+ * Notifying off; and a grid outage whose restore level is above what a
+ * site's supply may reach, with its warning.
+ */
 export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
   buildRulesModel({
     organizationId: ORG,
@@ -260,6 +265,17 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     notifyingOn: false,
     hasGateway: false,
     lastCheckedAt: null,
+    fmt,
+  }),
+  buildRulesModel({
+    organizationId: ORG,
+    microgridId: MG.id,
+    timezone: MG.timezone,
+    rules: [rule("grid-outage", true, { floorV: 50, restoreV: 260, confirmations: 3, quietMinutes: 30 })],
+    detectors,
+    notifyingOn: true,
+    hasGateway: true,
+    lastCheckedAt: "2026-12-09T11:58:00Z",
     fmt,
   }),
 ];

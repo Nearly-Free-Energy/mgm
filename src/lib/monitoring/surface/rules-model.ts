@@ -12,6 +12,15 @@
  * The view offers `monitoring.set-rule` once per detector, its form
  * starting at what that section shows.
  *
+ * A grid outage rule whose restore level is above RESTORE_V_WARN_ABOVE gets
+ * one more line under its settings: a site's supply may never reach it, so
+ * an outage would not close on its own (#482's review note 5). MGM stores no
+ * supply voltage, so the level is fixed. It is a warning, never a refusal,
+ * and it is shown from the rule the page shows: the kit's form draws a
+ * field's static description only (fieldsOf in
+ * src/lib/gui/kit/action-form.tsx), with nothing that changes with what is
+ * typed, so the line appears once such a rule is saved.
+ *
  * While the scheduled check would run no detector on the microgrid (every
  * rule off, as ../rules-on.ts decides it), the notice says Monitoring is off
  * for it, and the monitoring.checking watcher reports nothing for it
@@ -37,15 +46,29 @@ import { monitoringLinks, zoneOf } from "./incidents-model";
 import { SET_RULE_ACTION, backendHref, subscriptionsHref } from "./names";
 
 /** Each detector's fields are keyed by its name with underscores, so a section's keys are its own. */
-const keyOf = (detector: SetRuleDetector, field: "checked" | "settings" | "changed") => `${detector.replaceAll("-", "_")}_${field}`;
+const keyOf = (detector: SetRuleDetector, field: "checked" | "settings" | "restore_warning" | "changed") =>
+  `${detector.replaceAll("-", "_")}_${field}`;
 
 /** Every field key the view emits. */
 export const RULES_KEYS = [
   ...SET_RULE_DETECTORS.flatMap((d) => [keyOf(d, "checked"), keyOf(d, "settings"), keyOf(d, "changed")]),
+  keyOf("grid-outage", "restore_warning"),
   "last_checked",
   "gateways",
   "told",
 ] as const;
+
+/**
+ * A grid outage's restore level above this many volts gets a warning: about
+ * the top of a 230 V supply's normal range, so a site's supply may never
+ * reach it, and an outage whose restore level is never reached would not
+ * close on its own. The level was chosen in the review of #490. MGM
+ * stores no supply voltage; if it comes to, warn against the site's own
+ * instead.
+ */
+export const RESTORE_V_WARN_ABOVE = 250;
+
+export const RESTORE_V_WARNING = `Back at is above ${RESTORE_V_WARN_ABOVE} V, which the site's supply may never reach, so an outage would not close on its own.`;
 
 export const RULES_TITLE = "Monitoring rules";
 
@@ -68,6 +91,12 @@ export function settingsText(detector: string, params: Readonly<Record<string, u
   if (f.confirmations !== undefined) parts.push(`${f.confirmations} checks in a row`);
   if (f.quiet_minutes !== undefined) parts.push(`${f.quiet_minutes} min quiet after an incident`);
   return parts.join("; ");
+}
+
+/** Whether a rule's restore level gets the warning: a grid outage's, above RESTORE_V_WARN_ABOVE. */
+export function restoreTooHigh(detector: string, params: Readonly<Record<string, unknown>>): boolean {
+  const restore = bodyFieldsOf(params).restore_v;
+  return detector === "grid-outage" && restore !== undefined && restore > RESTORE_V_WARN_ABOVE;
 }
 
 export function buildRulesModel({
@@ -110,6 +139,7 @@ export function buildRulesModel({
     const fields: Field[] = [
       { key: keyOf(detector, "checked"), label: "Checked", value: fmt.status("monitoringRule", rule ? (rule.enabled ? "on" : "off") : "default") },
       { key: keyOf(detector, "settings"), label: "Settings", value: fmt.text(settingsText(detector, values)) },
+      ...(restoreTooHigh(detector, values) ? [{ key: keyOf(detector, "restore_warning"), label: "Warning", value: fmt.text(RESTORE_V_WARNING) }] : []),
       { key: keyOf(detector, "changed"), label: "Last changed", value: rule ? fmt.datetime(rule.updated_at, zone) : fmt.text("Never: the defaults") },
     ];
     return { section: { title, fields }, action: { action: SET_RULE_ACTION.id, params, prefill, label: `Change: ${title}` } };
