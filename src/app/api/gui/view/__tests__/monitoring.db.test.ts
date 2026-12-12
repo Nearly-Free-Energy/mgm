@@ -235,8 +235,10 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
       ["monitoring.set-rule", true, "grid-outage"],
       ["monitoring.set-rule", true, "battery-charge"],
       ["monitoring.set-rule", true, "battery-voltage"],
+      ["monitoring.set-rule", true, "meter-voltage"],
     ]);
     expect(fields(model).get("battery_charge_checked")?.text).toBe("Off: no levels entered");
+    expect(fields(model).get("meter_voltage_checked")?.text).toBe("Off: no levels entered");
     // The microgrid has a gateway (pi2), its rules are their defaults, and Notifying is off.
     expect(model.notice?.text).toBe(NOTIFYING_OFF_NOTICE);
     expect(fields(model).get("gateways")?.ref?.href).toBe(`/microgrids/${MG}/setup/openems-backend`);

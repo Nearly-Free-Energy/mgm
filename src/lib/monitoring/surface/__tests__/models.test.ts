@@ -227,7 +227,7 @@ describe("monitoring.rules", () => {
 
   it("shows the gateway check and the grid outage on their defaults until set, the battery rules off with no levels, and offers to change each from what it shows", () => {
     const model = build();
-    expect(model.body.sections.map((s) => s.title)).toEqual(["Gateway offline", "Grid outage", "Low battery charge", "Low battery voltage", "Checking"]);
+    expect(model.body.sections.map((s) => s.title)).toEqual(["Gateway offline", "Grid outage", "Low battery charge", "Low battery voltage", "Low meter voltage", "Checking"]);
     expect(keysOf(model).every((k) => (RULES_KEYS as readonly string[]).includes(k))).toBe(true);
     expect(fieldOf(model, "gateway_offline_checked")?.text).toBe("On, with defaults");
     expect(fieldOf(model, "grid_outage_settings")?.text).toBe("Outage below 50 V, back at 100 V; 3 checks in a row; 30 min quiet after an incident");
@@ -236,6 +236,8 @@ describe("monitoring.rules", () => {
     expect(fieldOf(model, "battery_charge_settings")?.text).toBe(UNSET_SETTINGS_TEXT);
     expect(fieldOf(model, "battery_charge_changed")?.text).toBe("Never");
     expect(fieldOf(model, "battery_voltage_checked")?.text).toBe("Off: no levels entered");
+    expect(fieldOf(model, "meter_voltage_checked")?.text).toBe("Off: no levels entered");
+    expect(fieldOf(model, "meter_voltage_settings")?.text).toBe(UNSET_SETTINGS_TEXT);
     expect(model.subtitle).toMatch(/battery rules have no defaults/);
     expect(model.actions).toEqual([
       { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Gateway offline", prefill: { detector: "gateway-offline", enabled: true, confirmations: 3, quiet_minutes: 30 } },
@@ -247,6 +249,7 @@ describe("monitoring.rules", () => {
       },
       { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery charge", prefill: { detector: "battery-charge", enabled: true } },
       { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low battery voltage", prefill: { detector: "battery-voltage", enabled: true } },
+      { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Low meter voltage", prefill: { detector: "meter-voltage", enabled: true } },
     ]);
     expect(model.notice).toBeUndefined();
     expect(fieldOf(model, "told")).toMatchObject({ ref: { href: `/organizations/${ORG}/notifications` } });

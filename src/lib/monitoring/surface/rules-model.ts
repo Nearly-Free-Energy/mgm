@@ -180,6 +180,9 @@ export function settingsText(detector: string, params: Readonly<Record<string, u
   if (detector === "battery-voltage" && f.warn_v !== undefined && f.critical_v !== undefined && f.cutoff_v !== undefined) {
     parts.push(`Warn below ${f.warn_v} V, critical below ${f.critical_v} V while not charging; inverter cut-off ${f.cutoff_v} V`);
   }
+  if (detector === "meter-voltage" && f.warn_v !== undefined && f.critical_v !== undefined && f.restore_v !== undefined) {
+    parts.push(`Warn below ${f.warn_v} V, critical below ${f.critical_v} V at any meter; back at ${f.restore_v} V`);
+  }
   if (f.confirmations !== undefined) parts.push(`${f.confirmations} checks in a row`);
   if (f.quiet_minutes !== undefined) parts.push(`${f.quiet_minutes} min quiet after an incident`);
   return parts.join("; ");

@@ -8370,10 +8370,11 @@
                       "gateway-offline",
                       "grid-outage",
                       "battery-charge",
-                      "battery-voltage"
+                      "battery-voltage",
+                      "meter-voltage"
                     ],
                     "title": "Condition",
-                    "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging"
+                    "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging; meter-voltage: the supply voltage at the tenants' meters is low"
                   },
                   "enabled": {
                     "type": "boolean",
@@ -8406,7 +8407,7 @@
                     "minimum": 1,
                     "maximum": 400,
                     "title": "Back at (V)",
-                    "description": "Grid outage only: the grid is back when any phase is at or above this voltage, which is above the outage level; above 250 V, a site's supply may never reach it"
+                    "description": "Grid outage and meter voltage only: the grid is back when any phase is at or above this voltage, which is above the outage level; a meter is back when it reads at or above it, which is above the warn level; above 250 V, a site's supply may never reach it"
                   },
                   "warn_levels": {
                     "maxItems": 5,
@@ -8453,17 +8454,17 @@
                   },
                   "warn_v": {
                     "type": "number",
-                    "minimum": 2,
+                    "minimum": 1,
                     "maximum": 1000,
                     "title": "Warn below (V)",
-                    "description": "Battery voltage only: a pack voltage below this while the battery is not charging warns"
+                    "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging warns; a meter voltage below this warns"
                   },
                   "critical_v": {
                     "type": "number",
-                    "minimum": 2,
+                    "minimum": 1,
                     "maximum": 1000,
                     "title": "Critical below (V)",
-                    "description": "Battery voltage only: a pack voltage below this while the battery is not charging is critical; below the warn level and above the cut-off"
+                    "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging is critical, below the warn level and above the cut-off; a meter voltage below this is critical, below the warn level and above 20 V"
                   },
                   "cutoff_v": {
                     "type": "number",
@@ -8606,10 +8607,11 @@
                     "gateway-offline",
                     "grid-outage",
                     "battery-charge",
-                    "battery-voltage"
+                    "battery-voltage",
+                    "meter-voltage"
                   ],
                   "title": "Condition",
-                  "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging"
+                  "description": "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging; meter-voltage: the supply voltage at the tenants' meters is low"
                 },
                 "enabled": {
                   "type": "boolean",
@@ -8642,7 +8644,7 @@
                   "minimum": 1,
                   "maximum": 400,
                   "title": "Back at (V)",
-                  "description": "Grid outage only: the grid is back when any phase is at or above this voltage, which is above the outage level; above 250 V, a site's supply may never reach it"
+                  "description": "Grid outage and meter voltage only: the grid is back when any phase is at or above this voltage, which is above the outage level; a meter is back when it reads at or above it, which is above the warn level; above 250 V, a site's supply may never reach it"
                 },
                 "warn_levels": {
                   "maxItems": 5,
@@ -8689,17 +8691,17 @@
                 },
                 "warn_v": {
                   "type": "number",
-                  "minimum": 2,
+                  "minimum": 1,
                   "maximum": 1000,
                   "title": "Warn below (V)",
-                  "description": "Battery voltage only: a pack voltage below this while the battery is not charging warns"
+                  "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging warns; a meter voltage below this warns"
                 },
                 "critical_v": {
                   "type": "number",
-                  "minimum": 2,
+                  "minimum": 1,
                   "maximum": 1000,
                   "title": "Critical below (V)",
-                  "description": "Battery voltage only: a pack voltage below this while the battery is not charging is critical; below the warn level and above the cut-off"
+                  "description": "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging is critical, below the warn level and above the cut-off; a meter voltage below this is critical, below the warn level and above 20 V"
                 },
                 "cutoff_v": {
                   "type": "number",
@@ -8717,7 +8719,7 @@
               ],
               "additionalProperties": false
             },
-            "inputVersion": 2,
+            "inputVersion": 3,
             "risk": "write",
             "confirm": "confirm",
             "humanOnly": true,

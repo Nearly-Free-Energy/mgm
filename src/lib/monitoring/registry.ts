@@ -13,6 +13,7 @@ import { batteryCharge } from "./detectors/battery-charge";
 import { batteryVoltage } from "./detectors/battery-voltage";
 import { gatewayOffline } from "./detectors/gateway-offline";
 import { gridOutage } from "./detectors/grid-outage";
+import { meterVoltage } from "./detectors/meter-voltage";
 import type { Detector } from "./types";
 
 /** The detectors that ship, in build order. */
@@ -21,6 +22,7 @@ export const BUNDLED_DETECTORS = {
   "grid-outage": gridOutage,
   "battery-charge": batteryCharge,
   "battery-voltage": batteryVoltage,
+  "meter-voltage": meterVoltage,
 } as const;
 
 export type BundledDetectorName = keyof typeof BUNDLED_DETECTORS;

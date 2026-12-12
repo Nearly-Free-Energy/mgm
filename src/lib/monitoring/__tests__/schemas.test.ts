@@ -9,6 +9,7 @@ import { batteryCharge } from "../detectors/battery-charge";
 import { batteryVoltage } from "../detectors/battery-voltage";
 import { gatewayOffline } from "../detectors/gateway-offline";
 import { gridOutage } from "../detectors/grid-outage";
+import { meterVoltage } from "../detectors/meter-voltage";
 import { SET_RULE_BODY_VERSION, SetRuleBody, bodyFieldOf, bodyFieldsOf, ruleInputOf, type SetRuleInput } from "../schemas";
 
 const shape = (schema: z.ZodType) => {
@@ -18,6 +19,7 @@ const shape = (schema: z.ZodType) => {
 
 const GRID: SetRuleInput = { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 };
 const PACK: SetRuleInput = { detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48.5, critical_v: 46, cutoff_v: 44 };
+const METERS: SetRuleInput = { detector: "meter-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 207, critical_v: 196, restore_v: 216 };
 const CHARGE: SetRuleInput = {
   detector: "battery-charge",
   enabled: true,
@@ -32,7 +34,7 @@ const CHARGE: SetRuleInput = {
 describe("monitoring.set-rule's body", () => {
   it("pins its version's shape: flat fields, each detector's own optional, battery charge's warn levels as rows", () => {
     expect([SET_RULE_BODY_VERSION, shape(SetRuleBody)]).toEqual([
-      2,
+      3,
       {
         properties: [
           "confirmations",
@@ -60,6 +62,7 @@ describe("monitoring.set-rule's body", () => {
     expect(SetRuleBody.safeParse(GRID).success).toBe(true);
     expect(SetRuleBody.safeParse(CHARGE).success).toBe(true);
     expect(SetRuleBody.safeParse(PACK).success).toBe(true);
+    expect(SetRuleBody.safeParse(METERS).success).toBe(true);
     for (const bad of [
       { ...GRID, confirmations: 1 },
       { ...GRID, confirmations: 11 },
@@ -68,7 +71,9 @@ describe("monitoring.set-rule's body", () => {
       { ...GRID, floor_v: 0 },
       { ...GRID, restore_v: 401 },
       { ...GRID, detector: "no-such-detector" },
-      { ...PACK, warn_v: 1 },
+      { ...PACK, warn_v: 0 },
+      { ...METERS, restore_v: 401 },
+      { ...METERS, critical_v: 0.5 },
       { ...PACK, critical_v: 1001 },
       { ...PACK, cutoff_v: 0 },
       { ...PACK, warn_v: "48" },
@@ -149,9 +154,30 @@ describe("monitoring.set-rule's body", () => {
   it("requires battery voltage's three levels, and refuses them for any other detector", () => {
     for (const field of ["warn_v", "critical_v", "cutoff_v"] as const) {
       expect(ruleInputOf({ ...PACK, [field]: undefined }), field).toMatchObject({ ok: false, problem: { field } });
-      expect(ruleInputOf({ ...CHARGE, [field]: 40 }), field).toMatchObject({ ok: false, problem: { field, message: "Only a battery voltage rule takes pack voltages." } });
+      expect(ruleInputOf({ ...CHARGE, [field]: 40 }), field).toMatchObject({ ok: false, problem: { field } });
     }
     expect(ruleInputOf({ ...PACK, reserve_pct: 20 })).toMatchObject({ ok: false, problem: { field: "reserve_pct" } });
+  });
+
+  it("requires meter voltage's three levels in its own words, shares warn_v, critical_v and restore_v, and refuses the others' fields (#474)", () => {
+    const meters = ruleInputOf(METERS);
+    expect(meters).toEqual({
+      ok: true,
+      input: { detector: "meter-voltage", enabled: true, params: { confirmations: 3, quietMinutes: 30, warnV: 207, criticalV: 196, restoreV: 216 } },
+    });
+    if (meters.ok) {
+      expect(meterVoltage.checkParams(meters.input.params).ok).toBe(true);
+      expect({ detector: "meter-voltage", enabled: true, ...bodyFieldsOf(meters.input.params) }).toEqual(METERS);
+    }
+    expect(ruleInputOf({ ...METERS, warn_v: undefined })).toMatchObject({ ok: false, problem: { field: "warn_v", message: "A meter voltage rule needs the voltage it warns below." } });
+    expect(ruleInputOf({ ...METERS, critical_v: undefined })).toMatchObject({ ok: false, problem: { field: "critical_v", message: "A meter voltage rule needs the voltage that is critical below." } });
+    expect(ruleInputOf({ ...METERS, restore_v: undefined })).toMatchObject({ ok: false, problem: { field: "restore_v", message: "A meter voltage rule needs the voltage a meter is back at." } });
+    for (const field of ["floor_v", "cutoff_v", "reserve_pct"] as const) {
+      expect(ruleInputOf({ ...METERS, [field]: 20 }), field).toMatchObject({ ok: false, problem: { field } });
+    }
+    expect(ruleInputOf({ ...METERS, warn_levels: [{ level_pct: 40 }] })).toMatchObject({ ok: false, problem: { field: "warn_levels" } });
+    // A grid outage's restore level stays its own, in its own words.
+    expect(ruleInputOf({ ...GRID, restore_v: undefined })).toMatchObject({ ok: false, problem: { message: "A grid outage rule needs the voltage the grid is back at." } });
   });
 
   it("requires both voltages for a grid outage and refuses either for the gateway check", () => {

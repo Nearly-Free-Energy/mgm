@@ -37,12 +37,24 @@
  *
  * An escalation is handed over only when it raises the incident's severity
  * (fn_monitoring_apply, 20261213100000 header item 4), so a battery charge
- * escalation that reaches this copy is the one to the reserve, and a
- * battery voltage one the one below the critical level.
+ * escalation that reaches this copy is the one to the reserve, a battery
+ * voltage one the one below the critical level, and a meter voltage one the
+ * summary's first critical meter.
+ *
+ * Meter voltage (MON 7, #474; decision 10): only its summary incident, about
+ * the site, hands a notice over, and its facts hold a count of meters and a
+ * voltage, never a meter's id or name; a meter's own incident hands none
+ * over (fn_monitoring_apply refuses one that carries notice facts,
+ * 20261213110000). The copy says how many meters are low and that the
+ * incident's page lists them; that page names them to staff only. On a
+ * microgrid with one meter the count and the lowest voltage still point at
+ * one tenant for anyone who knows the site (ADR-011's amendment for MON
+ * 7 accepts it).
  */
 import { z } from "zod";
 import { MONITORING_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import type { NoticeTopic, RenderedNotice } from "@/lib/notifying/topics";
+import { SITE_NOW_METERS_MAX } from "@/lib/metering/types";
 
 export const MONITORING_INCIDENT_TOPIC = "monitoring.incident";
 
@@ -55,7 +67,7 @@ const instant = z.number().int().min(0).max(8_640_000_000_000_000);
 export const IncidentNoticeFacts = z.strictObject({
   microgridId: z.guid(),
   incidentId: z.guid(),
-  detector: z.enum(["gateway-offline", "grid-outage", "battery-charge", "battery-voltage"]),
+  detector: z.enum(["gateway-offline", "grid-outage", "battery-charge", "battery-voltage", "meter-voltage"]),
   subject: z.enum(["site", "gateway"]),
   /** When the condition began: the first reading of the run that confirmed the incident. */
   startedAt: instant,
@@ -63,11 +75,11 @@ export const IncidentNoticeFacts = z.strictObject({
   at: instant,
   /** The readings in a row that confirmed it (at most the rule's confirmations). */
   readings: z.number().int().min(1).max(10),
-  /** The highest readable grid phase, in V (grid-outage). */
+  /** The highest readable grid phase, in V (grid-outage); the lowest voltage read at a low meter, in V (meter-voltage). */
   voltageV: z.number().min(0).max(500).optional(),
   /** The rule's floor, in V (grid-outage, opened and escalated). */
   floorV: z.number().min(1).max(400).optional(),
-  /** The rule's restore level, in V (grid-outage, resolved). */
+  /** The rule's restore level, in V (grid-outage and meter-voltage, resolved). */
   restoreV: z.number().min(1).max(400).optional(),
   /** The battery's charge read, % (battery-charge). */
   socPct: z.number().min(0).max(100).optional(),
@@ -77,8 +89,14 @@ export const IncidentNoticeFacts = z.strictObject({
   restorePct: z.number().int().min(2).max(99).optional(),
   /** The pack voltage read, in V (battery-voltage). */
   packV: z.number().min(1).max(1500).optional(),
-  /** The level crossed, in V (battery-voltage, opened and escalated): the rule's warn or critical level. */
+  /** The level crossed, in V (battery-voltage and meter-voltage, opened and escalated): the rule's warn or critical level. */
   levelV: z.number().min(2).max(1000).optional(),
+  /**
+   * How many meters (meter-voltage): low (opened, escalated), or read on the
+   * reading that resolved it (resolved); 1 to SITE_NOW_METERS_MAX. A count,
+   * never which.
+   */
+  meters: z.number().int().min(1).max(SITE_NOW_METERS_MAX).optional(),
   /** From when the condition began to when its recovery began (resolved). */
   durationMs: z.number().int().min(0).max(1_000_000_000_000).optional(),
 });
@@ -131,6 +149,7 @@ const volts = (value: number | undefined) => (value === undefined ? "an unknown 
 /** A pack voltage to a tenth of a volt, as a pack's levels are set ("47.6 V"). */
 const volts1 = (value: number | undefined) => (value === undefined ? "an unknown voltage" : `${Number(value.toFixed(1))} V`);
 const pct = (value: number | undefined) => (value === undefined ? "an unknown level" : `${Math.round(value)}%`);
+const meterCount = (n: number | undefined) => (n === undefined ? "Some meters" : n === 1 ? "1 meter" : `${n} meters`);
 
 /** What the condition is, by detector and subject, for each kind of notice. */
 function copy(facts: IncidentNoticeFacts, labels: IncidentNoticeLabels): {
@@ -187,6 +206,26 @@ function copy(facts: IncidentNoticeFacts, labels: IncidentNoticeLabels): {
       resolved: [
         `${name}: the battery is charging again`,
         `The battery at ${name} has been charging on ${facts.readings} readings in a row, at ${volts1(facts.packV)}.${lasted}`,
+      ],
+    };
+  }
+  if (facts.detector === "meter-voltage") {
+    const count = meterCount(facts.meters);
+    const are = facts.meters === 1 ? "is" : "are";
+    const have = facts.meters === 1 ? "has" : "have";
+    return {
+      condition: "the low meter voltage",
+      opened: [
+        `${name}: low voltage at ${count.toLowerCase()}`,
+        `${count} at ${name} ${have} read below ${volts(facts.levelV)} on ${facts.readings} readings in a row, since ${since}. The lowest voltage read was ${volts(facts.voltageV)}. The incident's page lists the meters.`,
+      ],
+      escalated: [
+        `${name}: meter voltage is critical`,
+        `${count} at ${name} ${are} below the critical level of ${volts(facts.levelV)}, on ${facts.readings} readings in a row. The lowest voltage read was ${volts(facts.voltageV)}. The low voltage began ${since}. The incident's page lists the meters.`,
+      ],
+      resolved: [
+        `${name}: meter voltages are back`,
+        `Every meter at ${name} that was low has read at or above ${volts(facts.restoreV)} on ${facts.readings} readings in a row (${count.toLowerCase()} read).${lasted}`,
       ],
     };
   }

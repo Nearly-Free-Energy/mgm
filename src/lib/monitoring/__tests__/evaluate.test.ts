@@ -59,6 +59,7 @@ describe("planEvaluation", () => {
       { detector: "battery-charge", reason: "no_levels" },
       { detector: "battery-voltage", reason: "no_levels" },
       { detector: "grid-outage", reason: "disabled" },
+      { detector: "meter-voltage", reason: "no_levels" },
     ]);
     expect(plan.evaluations.map((e) => [e.detector, e.subjectEdgeId])).toEqual([
       ["gateway-offline", null],

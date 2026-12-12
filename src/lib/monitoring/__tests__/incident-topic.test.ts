@@ -180,6 +180,36 @@ describe("monitoring.incident", () => {
     expect(charging.body).toContain("charging on 3 readings in a row, at 52.1 V. It lasted about 1 hour");
   });
 
+  it("says low meter voltage by a count of meters and a link, never a meter, and refuses a meter's id among the facts (#474)", () => {
+    const summary: Facts = { microgridId: MG, incidentId: INCIDENT, detector: "meter-voltage", subject: "site", startedAt: base.startedAt, at: base.at, readings: 3 };
+    const opened = renderIncidentNotice({ event: "opened", severity: "warn", facts: { ...summary, meters: 40, voltageV: 198.6, levelV: 207 }, labels: LABELS });
+    expect(opened.subject).toBe("Warning: Kasana East: low voltage at 40 meters");
+    expect(opened.body).toContain("40 meters at Kasana East have read below 207 V on 3 readings in a row, since 9 Dec 2026, 14:00 (Africa/Kampala). The lowest voltage read was 199 V. The incident's page lists the meters.");
+    expect(opened.linkPath).toBe(`/microgrids/${MG}/incidents/${INCIDENT}`);
+    const one = renderIncidentNotice({ event: "opened", severity: "warn", facts: { ...summary, meters: 1, voltageV: 200, levelV: 207 }, labels: LABELS });
+    expect(one.subject).toBe("Warning: Kasana East: low voltage at 1 meter");
+    expect(one.body).toContain("1 meter at Kasana East has read below 207 V");
+    const critical = renderIncidentNotice({ event: "escalated", severity: "critical", facts: { ...summary, meters: 12, voltageV: 190, levelV: 196 }, labels: LABELS });
+    expect(critical.subject).toBe("Critical: Kasana East: meter voltage is critical");
+    expect(critical.body).toContain("12 meters at Kasana East are below the critical level of 196 V");
+    const back = renderIncidentNotice({ event: "resolved", severity: "critical", facts: { ...summary, meters: 40, restoreV: 216, durationMs: 3_600_000 }, labels: LABELS });
+    expect(back.subject).toBe("Resolved: Kasana East: meter voltages are back");
+    expect(back.body).toContain("Every meter at Kasana East that was low has read at or above 216 V on 3 readings in a row (40 meters read). It lasted about 1 hour");
+    // The facts hold no string a meter could be named by.
+    const meterId = "88888888-8888-4888-8888-000000000001";
+    for (const bad of [
+      { ...summary, meters: 1, deviceId: meterId },
+      { ...summary, meters: 1, meterName: "Unit 4" },
+      { ...summary, subject: "meter" },
+      { ...summary, meters: 0 },
+      { ...summary, meters: 201 },
+      { ...summary, meters: 1.5 },
+    ]) {
+      expect(IncidentNoticeFacts.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    for (const rendered of [opened, critical, back]) expect(`${rendered.subject}${rendered.body}`).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+
   it("formats times in the zone given, UTC for an unknown one, and durations in words", () => {
     expect(formatInstant(Date.UTC(2026, 0, 5, 9, 0), "Africa/Kampala")).toBe("5 Jan 2026, 12:00 (Africa/Kampala)");
     expect(formatInstant(Date.UTC(2026, 0, 5, 9, 0), "Mars/Olympus")).toBe("5 Jan 2026, 09:00 (UTC)");
