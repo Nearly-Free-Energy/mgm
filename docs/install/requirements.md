@@ -27,19 +27,24 @@ The backup runbook names three extensions MGM needs, and asks you to enable them
 
 ### Vault
 
-MGM's migrations read three Vault secrets:
+MGM's migrations read five Vault secrets:
 
 | Vault secret | What it is | Source |
 |---|---|---|
 | `mgm_ems_dek` | The credential encryption key. At least 32 characters. You create it before the first migration runs: the migrations never generate one for a shared database, and a database without one stops at migration `00018` | [Create the key](/runbooks/dek#create-the-key-new-environment) |
 | `payments_worker_secret` | The same value as `PAYMENTS_WORKER_SECRET` in the application's environment | [Payments rollout](/payments-rollout) |
 | `payments_worker_url` | The `https` address of the application's `/api/payments/reconcile-worker` | [Payments rollout](/payments-rollout) |
+| `mgm_scheduler_secret` | The same value as `MGM_SCHEDULER_SECRET` in the application's environment | [Notifying's delivery job](/setup#notifyings-delivery-job) |
+| `mgm_notifying_deliver_url` | The `https` address of the application's `/api/workers/notifying-deliver` | [Notifying's delivery job](/setup#notifyings-delivery-job) |
 
 Losing the credential key makes every encrypted credential unrecoverable. Keep a copy outside the database as soon as you create it ([Back it up](/runbooks/dek#back-it-up)).
 
-### The scheduled job
+### The scheduled jobs
 
-A migration schedules one job, `mgm-payments-reconcile`, every five minutes. It asks the application's payment worker to check payment attempts. Without the two payment secrets in Vault the job's database runner reports a configuration error, and without `PAYMENTS_WORKER_SECRET` in the application's environment the worker's endpoint refuses every call ([Payments rollout](/payments-rollout)). An installation that takes no online payments still has the job.
+Migrations schedule two jobs:
+
+- `mgm-payments-reconcile`, every five minutes. It asks the application's payment worker to check payment attempts. Without the two payment secrets in Vault the job's database runner reports a configuration error, and without `PAYMENTS_WORKER_SECRET` in the application's environment the worker's endpoint refuses every call ([Payments rollout](/payments-rollout)). An installation that takes no online payments still has the job.
+- `mgm-notifying-deliver`, every minute. It asks the application to send Notifying's notices. Without `mgm_scheduler_secret` and `mgm_notifying_deliver_url` in Vault each run reports `notifying_deliver_not_configured`, and without `MGM_SCHEDULER_SECRET` in the application's environment the route refuses every call ([Notifying's delivery job](/setup#notifyings-delivery-job)). An installation where no organization has turned Notifying on still has the job.
 
 ### Supabase Auth
 
@@ -94,7 +99,7 @@ Changing an installation's address is more than changing `MGM_APP_URL`. The repo
 |---|---|---|
 | The application's environment | `MGM_APP_URL`, then redeploy or restart: a running server keeps the environment it started with | [Runtime configuration](/setup#runtime-configuration) |
 | The payment provider | Each payment account's notification registration. Saving the account on the Payment accounts page tests it and registers the new address, since the address is part of what the save compares | [Payments rollout](/payments-rollout), [Pesapal](/plugins/pesapal) |
-| Supabase Vault | `payments_worker_url` | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002) |
+| Supabase Vault | `payments_worker_url` and `mgm_notifying_deliver_url` | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002), [Notifying's delivery job](/setup#notifyings-delivery-job) |
 | Supabase Auth | The project's site URL and redirect URLs | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002) |
 | Clients that are not a browser | Each client is registered with one return address, `MGM_APP_URL` plus `/oauth/code`, which Supabase Auth compares as an exact string, and the project's site URL must be MGM's address. The repository does not describe changing a registered client's address | [Clients that are not a browser](/setup#clients-that-are-not-a-browser) |
 

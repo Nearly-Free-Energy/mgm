@@ -793,9 +793,13 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
         self.assertEqual(psql_json(self.target, query), source)
 
     def test_target_schedules_no_jobs(self):
-        query = "SELECT count(*) FROM cron.job WHERE jobname = 'mgm-payments-reconcile'"
-        self.assertEqual(psql_value(self.source, query), "1")
-        self.assertEqual(psql_value(self.target, query), "0")
+        # Each job the migrations schedule on the source: the export carries
+        # no pg_cron data, so the target holds none until the cutover.
+        for job in ("mgm-payments-reconcile", "mgm-notifying-deliver"):
+            query = f"SELECT count(*) FROM cron.job WHERE jobname = '{job}'"
+            with self.subTest(job=job):
+                self.assertEqual(psql_value(self.source, query), "1")
+                self.assertEqual(psql_value(self.target, query), "0")
 
     def test_dropping_the_migration_history_refuses_one_that_lists_migrations(self):
         drop = fill(runbook_command("dropping an empty migration history", "DROP SCHEMA supabase_migrations"), {})

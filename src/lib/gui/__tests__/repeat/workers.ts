@@ -3,8 +3,8 @@
  * (org.pause-worker, org.resume-worker, #462) are sent to, for
  * ./organization-directory.ts.
  *
- * No job exists yet (WORKER_JOBS is empty), so fn_worker_job_spec answers
- * NULL for every name and the job CHECKs on mgm_workers refuse every row,
+ * fn_worker_job_spec answers only WORKER_JOBS' jobs and the job CHECKs on
+ * mgm_workers refuse a row of any other name,
  * on every write of it (20261208120000 item 3), a pause's included. These
  * cases send their actions to the real routes, whose functions commit, so
  * the database must know their jobs for the whole test, not one rolled-back

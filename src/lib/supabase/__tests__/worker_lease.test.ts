@@ -23,9 +23,9 @@
  *     person and an agent token refused all three, the service role refused
  *     the live check.
  *
- * No job exists yet (WORKER_JOBS is empty), so fn_worker_job_spec answers
- * NULL for every name, fn_worker_lease refuses every name, and no worker row
- * can be written. Every case that needs a worker therefore runs as the
+ * fn_worker_job_spec answers only WORKER_JOBS' jobs, and the one real job's
+ * worker (notifying-deliver) is not this suite's to lease, pause or end, so
+ * every case that needs a worker runs as the
  * database owner in one PL/pgSQL block that re-issues fn_worker_job_spec to
  * answer for this run's test jobs (`test-lease-…-<stamp>-…`), writes its
  * workers (and, for an organization job, its organization), calls the
@@ -541,7 +541,7 @@ desc("20261208170000_worker_lease.sql", { timeout: 120_000 }, () => {
     }
 
     const svc = await serviceClient();
-    // Answered by the functions themselves: no job exists, and no such run.
+    // Answered by the functions themselves: no such job, and no such run.
     const l = await svc.rpc("fn_worker_lease", { _job: "no-such-job", _time_bound_seconds: 30 });
     expect(l.error?.details, l.error?.message).toBe("worker_job_not_leasable");
     const s = await svc.rpc("fn_worker_lease_settle", { _run_id: crypto.randomUUID(), _outcome: "succeeded" });

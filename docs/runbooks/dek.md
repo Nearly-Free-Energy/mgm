@@ -183,7 +183,9 @@ Keep copies of MGM's other Vault entries as well: `payments_worker_url`
 `payments_worker_secret` (the application's `PAYMENTS_WORKER_SECRET`; see
 `docs/payments-rollout.md`) and, once you have set it,
 `mgm_scheduler_secret` (the application's `MGM_SCHEDULER_SECRET`, which
-the scheduled jobs send to MGM's worker routes; see `docs/setup.md`).
+the scheduled jobs send to MGM's worker routes; see `docs/setup.md`) and
+`mgm_notifying_deliver_url` (the deployment's
+`/api/workers/notifying-deliver` URL, which Notifying's delivery job calls).
 
 Never paste the key into an issue, PR, chat, or log.
 
@@ -197,7 +199,7 @@ comes back:
   recovery): Vault is restored with it; nothing to do.
 - **Supabase's "Restore to a new project":** Supabase copies the root key,
   so Vault stays readable. If the new project will serve a different
-  deployment, update `payments_worker_url`.
+  deployment, update `payments_worker_url` and `mgm_notifying_deliver_url`.
 - **Logical restore into a new project** (`supabase db dump` or `pg_dump`
   files restored with psql): the new project has its own root key, so the
   restored Vault entries cannot be decrypted, and neither can any stored
@@ -216,13 +218,14 @@ comes back:
     ```sql
     DELETE FROM vault.secrets WHERE name IN
       ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-       'mgm_scheduler_secret');
+       'mgm_scheduler_secret', 'mgm_notifying_deliver_url');
     \prompt 'Credential key: ' dek
     SELECT vault.create_secret(:'dek', 'mgm_ems_dek', 'MGM credential encryption key');
     \unset dek
     SELECT vault.create_secret('<https://…/api/payments/reconcile-worker>', 'payments_worker_url');
     SELECT vault.create_secret('<PAYMENTS_WORKER_SECRET>', 'payments_worker_secret');
     SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+    SELECT vault.create_secret('<https://…/api/workers/notifying-deliver>', 'mgm_notifying_deliver_url');
     ```
 
   Then run **Test connection** on one microgrid, and **Save and test

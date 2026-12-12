@@ -89,6 +89,27 @@ export const NOTIFYING_ENQUEUE_CODES = [
   "notifying_topic_unknown",
 ] as const;
 
+/**
+ * The codes the notifying-deliver job's worker functions and its cron
+ * entry's function raise with (migration 20261209130000). Only the job's
+ * route reaches the worker functions, with the service role, and only
+ * pg_cron the cron entry's, so no person sees them through this capability:
+ * the route records a refusal as its run's error code
+ * (src/lib/notifying/deliver-run.ts), and a missing Vault entry fails the
+ * cron run. errors.test.ts lists them so that a new code in a migration is
+ * placed in one list or another.
+ */
+export const NOTIFYING_WORKER_CODES = [
+  "notifying_due_arguments",
+  "notifying_claim_arguments",
+  "notifying_settle_arguments",
+  "notifying_prune_arguments",
+  "notifying_delivery_not_found",
+  "notifying_delivery_settled",
+  "notifying_delivery_not_claimed",
+  "notifying_deliver_not_configured",
+] as const;
+
 export function notifyingRefusal(error: NotifyingDatabaseError): NotifyingFailure {
   const detail = error.details ?? "";
   const known = NOTIFYING_REFUSALS[detail];

@@ -1,7 +1,8 @@
 /**
  * Test jobs for the unit tests of the worker machinery, which replace
- * WORKER_JOBS (../worker-jobs.ts) with these through vi.mock: no job exists
- * yet, and these never reach the database or a route.
+ * WORKER_JOBS (../worker-jobs.ts) with these through vi.mock, so the
+ * machinery is tested apart from any real job; these never reach the
+ * database or a route.
  */
 import type { WorkerJob } from "../worker-jobs";
 

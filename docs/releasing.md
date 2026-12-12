@@ -309,6 +309,18 @@ Each operator decides when to deploy which version. On Vercel, in outline:
 Apply any database migrations the release notes list before deploying the
 application, as `docs/operating-model.md` describes.
 
+A release that includes Notifying's delivery job (migration
+`20261209130000`, `notifying-deliver`) needs `MGM_SCHEDULER_SECRET` in the
+application's environment and `mgm_scheduler_secret` and
+`mgm_notifying_deliver_url` in Vault (`docs/setup.md`, "Notifying's delivery
+job"). Between applying the migration and promoting the release, the job's
+requests reach the running release, which has no such route: nothing is
+sent and no run is recorded, and notices wait to be sent after the
+promotion. To stop the job's sending at another time, for example while
+looking into a mail problem, a super admin pauses `notifying-deliver` on the
+**Workers** page for up to 24 hours and resumes it there; the pause ends by
+itself. An organization stops its own sending by turning Notifying off.
+
 A release that includes the assist route (`POST /api/microgrids/[id]/investigations/[operationId]/assist`) needs a function duration limit of 300 seconds,
 the `maxDuration` the route sets. Before deploying, check the limit where the installation runs: on Vercel
 Hobby it is 300 seconds only with Fluid compute turned on for the project, and 60 seconds without it, and a
@@ -345,6 +357,13 @@ billing, payment links and checkout failed. Keep that gap short:
    SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'mgm-payments-reconcile'), active := false);
    ```
 
+   Pause Notifying's delivery job too, so the old release sends no notice
+   from a database it was not built for: as a super admin, on the
+   **Workers** page, **Pause** `notifying-deliver` for one hour. Its cron
+   entry keeps running, and each run is recorded as skipped, so the page
+   does not report the job as stopped (`docs/setup.md`, "Notifying's
+   delivery job").
+
    From here until step 5, record no payments by hand and start no checkout.
 3. Apply the migrations (`supabase db push --remote=<project ref>`: since
    Supabase CLI 3 a bare `db push` targets the local database, naming the
@@ -360,6 +379,10 @@ billing, payment links and checkout failed. Keep that gap short:
    SELECT public.fn_payment_run_worker();
    ```
 
+   Then **Resume** `notifying-deliver` on the **Workers** page. Notices
+   handed over in the gap are sent on its next run, within a minute; a
+   pause you forget ends by itself after the hour.
+
 6. Open a tenant's page, a payment link and a billing period.
 
 **Expected downtime** is the time between steps 3 and 4, about a minute. The
@@ -369,7 +392,7 @@ tab opened before the cutover calls the old API paths and gets "not
 available" until it is reloaded.
 
 To roll back after step 4, run the reverse script and promote the previous
-deployment, with the worker paused as in step 2, then record the migration as
+deployment, with both workers paused as in step 2, then record the migration as
 reverted (`supabase migration repair --remote=<project ref> --status reverted <version>`).
 
 A reverse script holds only until a later migration changes an object it

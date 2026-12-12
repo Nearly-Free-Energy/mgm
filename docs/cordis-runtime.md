@@ -202,7 +202,9 @@ it. The investigation views' loaders use it and nothing else
 built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
 (`409 notifying_disabled`, `503 notifying_gate_unavailable`), then one scope
 in which `NotifyingPlugin` loads after `requireOrganizationAudience` and
-provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`). It is
+provides `notifyingScope` and `notifying` (both in `REQUEST_SERVICES`; in a
+worker scope of the `notifying-deliver` job it provides `notifyingDelivery`
+instead, also in that list). It is
 in `COMPOSERS`. The capability reads the caller's own subscriptions under
 their own-rows policy and calls `fn_notifying_subscribe`,
 `fn_notifying_unsubscribe`, `fn_notifying_health` and
@@ -220,9 +222,9 @@ the `notifying.delivery` watcher reads delivery health; it is kept out of
 `COMPOSERS` for the same reason. The test send's route composes
 `composeNotifying` and claims the send through the capability
 (`claimTestSend`, `fn_notifying_test_send`) before it creates the service
-client the email channel sends with. Notifying's capability loads into no
-worker scope yet; NTF 2 opts it in, by name, to the `notifying-deliver`
-job's.
+client the email channel sends with. Notifying's plugin loads into one
+worker scope, the `notifying-deliver` job's (NTF 2, #469), by name, and
+provides there only `notifyingDelivery`.
 
 `composeMonitoring` (`src/lib/monitoring/compose.ts`, #471, RFC #454 § 3.1)
 is built the same way: `authorizeOrganization`, then `isPluginEnabledForOrg`
@@ -1540,9 +1542,14 @@ Every capability plugin refuses a worker scope in `requireOrganizationAudience`
 unless it names the job in `workerJobs`, and the tenant app loads into no
 scope but a tenant's. The route disposes each scope in `finally`, and settles
 the run in `finally` too (`settleWorkerRun`, over `fn_worker_lease_settle`),
-which records it through `fn_worker_run_settle`. No job exists yet; the first
-two, `monitoring-evaluate` and `notifying-deliver` (RFC #454), bring their
-routes and their plugins' opt-ins.
+which records it through `fn_worker_run_settle`. The first job is
+`notifying-deliver` (RFC #454, NTF 2 #469, migration `20261209130000`):
+`POST /api/workers/notifying-deliver` leases a run, prunes Notifying's
+outbox across every organization, and opens one scope per organization with
+deliveries due, into which Notifying's plugin loads for that job by name and
+provides `notifyingDelivery` (claim and settle, bound to the scope's
+organization and the leased run) and nothing that rests on a person.
+`monitoring-evaluate` (MON 5, #472) brings its own route and opt-ins.
 
 `/api/openems/*` is still outside the released-route allowlist
 (`src/lib/mgm/released-routes.ts`), so middleware answers 404 until a release

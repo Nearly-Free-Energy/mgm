@@ -2909,6 +2909,53 @@ export type Database = {
         Args: { p_community_id: string; p_year: number }
         Returns: number
       }
+      fn_notifying_claim: {
+        Args: { _limit: number; _org: string; _run: string; _worker: string }
+        Returns: {
+          address: string
+          attempt_count: number
+          channel: string
+          delivery_id: string
+          disposition: string
+          error_code: string
+          event: string
+          facts: Json
+          labels: Json
+          notice_created_at: string
+          notice_id: string
+          organization_name: string
+          severity: string
+          source_id: string
+          topic: string
+        }[]
+      }
+      fn_notifying_deliver_post: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_notifying_delivery_claimable: {
+        Args: {
+          _d: Omit<
+            Database["public"]["Tables"]["notifying_deliveries"]["Row"],
+            Database["public"]["Tables"]["notifying_deliveries"]["ComputedFields"]
+          >
+          _n: Omit<
+            Database["public"]["Tables"]["notifying_notices"]["Row"],
+            Database["public"]["Tables"]["notifying_notices"]["ComputedFields"]
+          >
+        }
+        Returns: boolean
+      }
+      fn_notifying_due: {
+        Args: { _run: string; _worker: string }
+        Returns: {
+          due: number
+          failing: boolean
+          oldest_due_at: string
+          org_id: string
+          overdue: boolean
+        }[]
+      }
       fn_notifying_enqueue: {
         Args: {
           _dedupe_key: string
@@ -2934,9 +2981,24 @@ export type Database = {
           topic: string
         }[]
       }
+      fn_notifying_overdue: { Args: { _due_at: string }; Returns: boolean }
+      fn_notifying_prune: {
+        Args: { _run: string; _worker: string }
+        Returns: Record<string, unknown>
+      }
       fn_notifying_recipient_is_staff: {
         Args: { _org_id: string; _user_id: string }
         Returns: boolean
+      }
+      fn_notifying_settle: {
+        Args: {
+          _delivery: string
+          _error_code?: string
+          _outcome: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
       }
       fn_notifying_source_counts: {
         Args: { _org_id: string; _source_id: string; _topic: string }

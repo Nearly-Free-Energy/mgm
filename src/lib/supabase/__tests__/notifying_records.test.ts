@@ -23,8 +23,9 @@
  *     and its repeated dedupe key, and the health and source counts.
  *
  * No topic exists yet (noticeTopics is empty, so both topic CHECKs list
- * none) and no worker job exists (WORKER_JOBS is empty), so no row of these
- * tables can be committed. Every case that needs one runs in an owner block
+ * none), and no worker job is a producer's (notifying-deliver, the one job,
+ * is Notifying's own), so no row of these tables can be committed. Every
+ * case that needs one runs in an owner block
  * that re-issues the topic CHECKs with a test topic and fn_worker_job_spec
  * with this run's test jobs, acts as a signed-in person where it needs one
  * (request.jwt.claims and SET LOCAL ROLE authenticated, as PostgREST does),
@@ -283,10 +284,18 @@ const PERSON_FUNCTIONS = [
   "fn_notifying_test_send",
   "fn_notifying_unsubscribe",
 ];
+// The notifying-deliver job's worker functions, 20261209130000's (#469):
+// service_role alone; notifying_deliver.test.ts pins the rest of them.
+const WORKER_FUNCTIONS = ["fn_notifying_claim", "fn_notifying_due", "fn_notifying_prune", "fn_notifying_settle"];
 const CLOSED_FUNCTIONS = [
   "fn_notifying_deliveries_guard_update",
+  // The job's cron entry's function (20261209130000), run by pg_cron as its owner.
+  "fn_notifying_deliver_post",
+  // 20261209130000's helpers (header item 12), run as the owner by the worker functions and health.
+  "fn_notifying_delivery_claimable",
   "fn_notifying_enqueue",
   "fn_notifying_notices_guard_update",
+  "fn_notifying_overdue",
   "fn_notifying_recipient_is_staff",
   "fn_notifying_subscriptions_guard_update",
 ];
@@ -444,10 +453,11 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
         WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'fn_notifying%'
         ORDER BY 1`,
     );
-    expect(rows.map((r) => r.fn)).toEqual([...PERSON_FUNCTIONS, ...CLOSED_FUNCTIONS].sort());
+    expect(rows.map((r) => r.fn)).toEqual([...PERSON_FUNCTIONS, ...WORKER_FUNCTIONS, ...CLOSED_FUNCTIONS].sort());
     for (const row of rows) {
       const person = PERSON_FUNCTIONS.includes(row.fn);
-      const definer = person || row.fn === "fn_notifying_enqueue";
+      const worker = WORKER_FUNCTIONS.includes(row.fn);
+      const definer = person || worker || row.fn === "fn_notifying_enqueue" || row.fn === "fn_notifying_deliver_post";
       expect(row, row.fn).toEqual({
         fn: row.fn,
         definer,
@@ -455,7 +465,7 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
         config: '{"search_path=public, pg_temp"}',
         authenticated: person,
         anon: false,
-        service_role: false,
+        service_role: worker,
         mgm_agent: false,
         public: false,
       });
@@ -798,7 +808,9 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
         // Health and counts, read as the manager of A.
         asUser(managerA.userId),
         val("health", `SELECT jsonb_agg(to_jsonb(h) - 'oldest_pending_at') FROM public.fn_notifying_health('${F.orgA}') h`),
-        val("health_has_oldest", `SELECT bool_and(oldest_pending_at IS NOT NULL) FROM public.fn_notifying_health('${F.orgA}')`),
+        // Just handed over, so due now and not overdue: no time (20261209130000 header item 12;
+        // notifying_deliver.test.ts pins when one is overdue).
+        val("health_has_oldest", `SELECT bool_or(oldest_pending_at IS NOT NULL) FROM public.fn_notifying_health('${F.orgA}')`),
         val("counts", `SELECT jsonb_agg(to_jsonb(c)) FROM public.fn_notifying_source_counts('${F.orgA}', '${TOPIC}', '${F.source}') c`),
         // Another organization's source is not found through one's own.
         asUser(managerB.userId),
@@ -840,7 +852,7 @@ desc("20261208150000_notifying_records.sql", { timeout: 120_000 }, () => {
     expect(r.health).toEqual([
       { topic: TOPIC, subscribers: 2, pending: 3, failed_last_7_days: 0, last_sent_at: null },
     ]);
-    expect(r.health_has_oldest).toBe(true);
+    expect(r.health_has_oldest).toBe(false);
     expect(r.counts).toEqual([
       { event: "escalated", notices: 1, pending: 2, sent: 0, failed: 0, dropped: 0 },
       { event: "opened", notices: 1, pending: 1, sent: 0, failed: 0, dropped: 0 },

@@ -16,18 +16,18 @@ open question 1 for those two jobs only.
 
 **Most of this ADR is not built yet.** Phase 1's pure code (`readSiteNow`
 and the first four detectors, MON 2 and MON 3) is built, by pull request
-#456 (`src/lib/monitoring/`), and so are Notifying's records (NTF 1) and
-its surface (NTF 3), and Monitoring's records (MON 4), as the table says;
-nothing else is. It records a decided design. Each part names the work
-item that builds it, and until that item merges the code does not do what
-this ADR says:
+#456 (`src/lib/monitoring/`), and so are Notifying's records (NTF 1),
+its surface (NTF 3), its delivery job (NTF 2) and Monitoring's records
+(MON 4), as the table says; nothing else is. It records a
+decided design. Each part names the work item that builds it, and until
+that item merges the code does not do what this ADR says:
 
 | Item | What it builds |
 |---|---|
 | MON 2 (#466) | `readSiteNow` on `MeteringProvider`, with the OpenEMS and fixture providers. Built by #456. |
 | MON 3 (#467) | The detector registry and the first four detectors. Built by #456. |
 | NTF 1 (#468) | Notifying's catalog entry, tables, registries, topic CHECK, email channel and person-facing functions, and `fn_notifying_enqueue`. Built by #481. |
-| NTF 2 (#469) | The `notifying-deliver` worker, its route, claim, settle, retries, retention and heartbeat. |
+| NTF 2 (#469) | The `notifying-deliver` worker, its route, claim, settle, retries, retention and heartbeat. Built, with migration `20261209130000`. |
 | NTF 3 (#470) | The subscriptions page, the `notifying.delivery` watcher and Notifying's actions, with the test send's limit. Built, with migration `20261209120000`. |
 | MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. Built by migration 20261209110000; the database accepts the gateway-offline and grid-outage detectors, and MON 7 adds the battery ones. |
 | MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. |
@@ -176,7 +176,8 @@ device connectivity (Metering, unchanged), diagnosing device faults
      values through `meteringSiteReader`, runs the microgrid's enabled
      detectors and calls `fn_monitoring_apply` once per microgrid. A read
      that fails is a `gateway-offline` input, not a failed run.
-   - `notifying-deliver` takes the organizations with deliveries due,
+   - `notifying-deliver` first runs its retention pass, across every
+     organization, then takes the organizations with deliveries due,
      where Notifying is on, one scope per organization. It claims
      deliveries with `fn_notifying_claim`, renders and sends each through
      its channel, and settles each with `fn_notifying_settle`. It reads no
@@ -203,7 +204,9 @@ device connectivity (Metering, unchanged), diagnosing device faults
      without removing that one.
    - The worker functions the routes call, `fn_monitoring_apply`,
      `fn_monitoring_mark_attempt`, `fn_notifying_claim` and
-     `fn_notifying_settle`, are `SECURITY DEFINER`, `REVOKE EXECUTE … FROM
+     `fn_notifying_settle`, with NTF 2's `fn_notifying_due` (the
+     organizations with deliveries due or failing) and `fn_notifying_prune` (the
+     retention pass), are `SECURITY DEFINER`, `REVOKE EXECUTE … FROM
      PUBLIC, anon, authenticated` and grant `service_role` alone.
      `fn_notifying_enqueue` is granted to no role (decision 2). Each
      refuses a call that does not name the worker of a live lease, so
@@ -360,13 +363,17 @@ device connectivity (Metering, unchanged), diagnosing device faults
   microgrid not checked for ten minutes, or whose provider cannot read
   present values, or whose read was skipped because Metering is off. The
   `notifying.delivery` watcher signals a topic with no subscriber, a
-  delivery failed for good in the last seven days, or a pending delivery
-  more than ten minutes old. The workers view flags each job's failures.
+  delivery failed for good in the last seven days, or a delivery due for
+  more than ten minutes, by the heartbeat's rule below (one waiting for its
+  next retry is not due). The workers view flags each job's failures.
   And two optional heartbeats leave MGM: `MGM_MONITORING_HEARTBEAT_URL`,
   requested by `monitoring-evaluate` after each completed run, and
   `MGM_NOTIFYING_HEARTBEAT_URL`, requested by `notifying-deliver` after
   each completed run while deliveries are not stuck (a due delivery more
-  than ten minutes old, or a run that attempted sends and sent none). They
+  than ten minutes old, a delivery waiting for a retry after a failed
+  attempt for more than ten minutes while nothing was sent in the
+  organization in the last ten, or a run that attempted sends and sent
+  none). They
   are the one sign that still works when the scheduler, the application or
   the database is down (`docs/setup.md`).
 - **Surface.** Monitoring: the incidents and incident pages and the rules
