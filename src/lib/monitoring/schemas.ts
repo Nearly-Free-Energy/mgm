@@ -65,7 +65,7 @@ const volts = (range: { min: number; max: number }, title: string, description: 
 
 /**
  * PUT /api/microgrids/[id]/monitoring/rules: set one detector's rule for the
- * microgrid in the path. The same body again changes nothing (20261212110000).
+ * microgrid in the path. The same body again changes nothing (20261212180000).
  */
 export const SetRuleBody = z.strictObject(
   {

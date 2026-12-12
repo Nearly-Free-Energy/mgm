@@ -37,7 +37,7 @@ const reply = (answer: RouteAnswer) => NextResponse.json(answer.body, { status: 
  * own client, checks access, the plugin, the detector and the settings again
  * and records the caller as who changed the rule.
  *
- * A second identical send changes nothing (20261212110000), so the action
+ * A second identical send changes nothing (20261212180000), so the action
  * declares repeat "safe".
  *
  * Response: 200 `{ detector, enabled, updated_at, message }`, or

@@ -39,7 +39,7 @@ import "server-only";
  * view (`startsFrom: "view"`), whose rows give each rule's stored settings,
  * or its defaults, as the form's starting values: a PUT replaces the whole
  * rule. It is "safe" to repeat: a second identical send finds the rule as it
- * is and changes nothing (20261212110000), as
+ * is and changes nothing (20261212180000), as
  * src/lib/gui/__tests__/repeat/monitoring.ts sends it to show. An incident
  * is never closed by hand (RFC § 7.1), so no action touches one.
  */

@@ -32,7 +32,7 @@ that item merges the code does not do what this ADR says:
 | NTF 3 (#470) | The subscriptions page, the `notifying.delivery` watcher and Notifying's actions, with the test send's limit. Built, with migration `20261209120000`. |
 | MON 4 (#471) | Monitoring's catalog entry, tables, rule function and health read. Built by migration 20261209110000; the database accepts the gateway-offline and grid-outage detectors, and MON 7 adds the battery ones. |
 | MON 5 (#472) | The `monitoring-evaluate` worker, its route, `fn_monitoring_apply`, the handoff, the `monitoring.incident` topic and the heartbeat. Built, with migration `20261209140000`; the hosting-region measurement of decision 3 is left for the first deployment. |
-| MON 6 (#473) | Monitoring's views, watchers, action and pages. Built, with migration `20261212110000`. |
+| MON 6 (#473) | Monitoring's views, watchers, action and pages. Built, with migration `20261212180000`. |
 | MON 7 (#474) | The battery detectors' levels, and meter voltage. |
 | MON 8 (#475) | This ADR, `docs/setup.md` and CLAUDE.md. |
 | MON 9 (#476) | The parallel run, the outside check of both heartbeats, and retiring the separate service. |

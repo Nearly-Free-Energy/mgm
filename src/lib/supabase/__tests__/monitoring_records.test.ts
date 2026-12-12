@@ -1,5 +1,5 @@
 /**
- * monitoring_records.test.ts (migrations 20261209110000 and 20261212110000)
+ * monitoring_records.test.ts (migrations 20261209110000 and 20261212180000)
  *
  * Monitoring's records (#471, MON 4; RFC #454 § 4.3, § 4.4, § 4.9, § 8),
  * against a live local Supabase:
@@ -358,7 +358,7 @@ async function setRuleRaw(who: TestUser, mg: string, detector: string, enabled: 
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
-desc("20261209110000_monitoring_records.sql and 20261212110000_monitoring_surface.sql", { timeout: 120_000 }, () => {
+desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surface.sql", { timeout: 120_000 }, () => {
   beforeAll(async () => {
     if (skip) return;
     await assertEnvironmentReady();
@@ -666,7 +666,7 @@ desc("20261209110000_monitoring_records.sql and 20261212110000_monitoring_surfac
     expectApiRoleRefused(agent.error, "agent reads monitoring_rules");
   });
 
-  it("fn_monitoring_set_rule leaves a rule set again with what it holds as it is (20261212110000), and changes one that differs", async () => {
+  it("fn_monitoring_set_rule leaves a rule set again with what it holds as it is (20261212180000), and changes one that differs", async () => {
     // The grid-outage rule of A as the test above left it: off, floor 40, set by the super admin.
     const before = ownerRows<{ updated_at: string; updated_by: string; params: unknown; params_text: string; enabled: boolean }>(
       `SELECT updated_at, updated_by, params, params::text AS params_text, enabled FROM public.monitoring_rules WHERE microgrid_id = '${F.mgA}' AND detector = 'grid-outage'`,
