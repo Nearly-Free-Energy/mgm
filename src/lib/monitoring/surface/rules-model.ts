@@ -24,7 +24,12 @@
  * While the scheduled check would run no detector on the microgrid (every
  * rule off, as ../rules-on.ts decides it), the notice says Monitoring is off
  * for it, and the monitoring.checking watcher reports nothing for it
- * (./checking-signals-model.ts).
+ * (./checking-signals-model.ts). The notice says no condition is judged,
+ * not that the site is not read: MON 5's job still takes such a microgrid
+ * (fn_monitoring_due filters on gateways and plugins, not rules) and reads
+ * its site before it plans (evaluateOrganization in ../run.ts), so a failed
+ * read there still counts as a failed microgrid in the run. If the job
+ * comes to skip it before the read, the notice still holds.
  *
  * A last section says when the microgrid was last checked, whether it has a
  * gateway in MGM, and who is told: while Notifying is on, a reference to the
@@ -77,7 +82,7 @@ export const NOTIFYING_OFF_NOTICE = `${NOTIFYING_OFF_TEXT} An organization manag
 export const NO_GATEWAY_NOTICE =
   "This microgrid has no gateway in MGM, so Monitoring has nothing to check. Set up its metering backend and add its gateways first.";
 export const ALL_RULES_OFF_NOTICE =
-  "Monitoring is off for this microgrid: every condition is turned off, so it is not checked and no incident opens. Turn a condition on to check it again.";
+  "Monitoring is off for this microgrid: every condition is turned off, so no condition is judged and no incident opens. Turn a condition on to check it again.";
 
 type Field = LoadedModel<"record">["body"]["sections"][number]["fields"][number];
 

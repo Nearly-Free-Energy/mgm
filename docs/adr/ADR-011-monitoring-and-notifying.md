@@ -322,11 +322,12 @@ device connectivity (Metering, unchanged), diagnosing device faults
   and `grid-outage` have defaults and are on when the plugin is. The
   battery and meter detectors have no default levels, since they follow a
   site's equipment, and stay off for a microgrid until someone enters its
-  levels. A microgrid on which every detector is off this way is not
-  checked by choice: its rules page says Monitoring is off for it, and
-  the `monitoring.checking` watcher gives it no signal (MON 6, #473;
-  `src/lib/monitoring/rules-on.ts` decides it as the scheduled check
-  does). The rules page warns, without refusing, when a grid outage's
+  levels. A microgrid on which every detector is off this way has no
+  condition judged, by choice: its rules page says Monitoring is off for
+  it, and the `monitoring.checking` watcher gives it no signal (MON 6,
+  #473; `src/lib/monitoring/rules-on.ts` decides it as the scheduled check
+  does). The job still takes such a microgrid and reads its site before
+  it plans, so the page does not say the site is not read. The rules page warns, without refusing, when a grid outage's
   restore level is above 250 V, since a site's supply may never reach it
   and the outage would then not close on its own; MGM stores no supply
   voltage, so the level is fixed.

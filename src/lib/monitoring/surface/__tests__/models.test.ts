@@ -242,6 +242,9 @@ describe("monitoring.rules", () => {
       ],
     });
     expect(bothOff.notice).toEqual({ tone: "warning", text: ALL_RULES_OFF_NOTICE });
+    // The scheduled check still reads such a microgrid's site (MON 5's run.ts
+    // reads before it plans), so the notice must not say it is not read or checked.
+    expect(ALL_RULES_OFF_NOTICE).not.toMatch(/not (read|checked)/);
     // One off and the other on its defaults: the check still runs the other.
     expect(build({ rules: [rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 })] }).notice).toBeUndefined();
   });
