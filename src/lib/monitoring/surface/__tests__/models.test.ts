@@ -341,6 +341,21 @@ describe("monitoring.checking watcher", () => {
     expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(NOT_CHECKED_AFTER_MS) }, true, NOW)).toBe("stale");
   });
 
+  it("reports a microgrid tried and never evaluated (its attempts row only, 20261209150000) as critical, not as never checked", () => {
+    const signals = buildCheckingSignals({
+      microgrids: [mg("a-tried")],
+      health: [{ microgrid_id: "a-tried", last_evaluated_at: null, last_attempt_at: ago(30_000) }],
+      rules: [],
+      detectors,
+      meteringOn: true,
+      now: NOW,
+      fmt,
+    });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toMatchObject({ severity: "critical", title: "a-tried: checks are not completing", at: "2026-11-01T08:00:00.000Z" });
+    expect(signals[0].facts).toBeUndefined();
+  });
+
   it("gives one signal per microgrid not being checked, critical first, each leading to its rules page with a time that does not move", () => {
     const signals = buildCheckingSignals({
       microgrids: [mg("a-never"), mg("b-ok"), mg("c-stale"), mg("d-nogateway", { hasGateway: false }), mg("e-failing")],

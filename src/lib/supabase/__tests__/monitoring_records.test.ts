@@ -718,6 +718,50 @@ desc("20261209110000_monitoring_records.sql and 20261209150000_monitoring_surfac
     }
   });
 
+  it("fn_monitoring_health takes the last attempt from MON 5's attempts row, for a microgrid with no evaluation too, and sets aside times from before Monitoring was last turned on", async () => {
+    const iso = (t: string | null) => (t === null ? null : new Date(t).toISOString());
+    const health = async (client: SupabaseClient, org: string) => {
+      const { data, error } = await client.rpc("fn_monitoring_health", { _org_id: org });
+      expect(error).toBeNull();
+      expect(data).toHaveLength(1);
+      return { evaluated: iso(data[0].last_evaluated_at), attempted: iso(data[0].last_attempt_at) };
+    };
+    // What MON 5's job stamps (20261209140000 header item 4c): A was tried
+    // and never evaluated, so it has an attempts row and no state row; B's
+    // attempts row is later than its state rows' attempt. The owner writes
+    // them, as no API role may.
+    ownerExec(
+      `INSERT INTO public.monitoring_microgrid_attempts (microgrid_id, last_attempt_at)
+         VALUES ('${F.mgA}', '2026-12-09T11:00:00Z'), ('${F.mgB}', '2026-12-09T10:05:00Z')`,
+    );
+    try {
+      expect(await health(managerA.client, F.orgA)).toEqual({ evaluated: null, attempted: "2026-12-09T11:00:00.000Z" });
+      expect(await health(managerB.client, F.orgB)).toEqual({
+        evaluated: "2026-12-09T10:00:00.000Z",
+        attempted: "2026-12-09T10:05:00.000Z",
+      });
+
+      // Monitoring turned on again for A after that attempt, as
+      // fn_mgm_set_plugin_enabled records it: the attempt is set aside, so
+      // the watcher reads A as not checked yet, not as failing.
+      ownerExec(
+        `INSERT INTO public.mgm_plugin_audit_log (org_id, plugin_name, action, previous_enabled, new_enabled, created_at)
+           VALUES ('${F.orgA}', 'monitoring', 'enabled', false, true, '2026-12-09T11:30:00Z'),
+                  ('${F.orgB}', 'monitoring', 'enabled', false, true, '2026-12-09T10:01:00Z')`,
+      );
+      expect(await health(managerA.client, F.orgA)).toEqual({ evaluated: null, attempted: null });
+      // An attempt since then counts again.
+      ownerExec(`UPDATE public.monitoring_microgrid_attempts SET last_attempt_at = '2026-12-09T12:00:00Z' WHERE microgrid_id = '${F.mgA}'`);
+      expect(await health(managerA.client, F.orgA)).toEqual({ evaluated: null, attempted: "2026-12-09T12:00:00.000Z" });
+      // B, off now, was last turned on between its evaluation and its last
+      // attempt: the evaluation is set aside and the attempt kept.
+      expect(await health(managerB.client, F.orgB)).toEqual({ evaluated: null, attempted: "2026-12-09T10:05:00.000Z" });
+    } finally {
+      ownerExec(`DELETE FROM public.monitoring_microgrid_attempts WHERE microgrid_id IN ('${F.mgA}', '${F.mgB}')`);
+      ownerExec(`DELETE FROM public.mgm_plugin_audit_log WHERE org_id IN ('${F.orgA}', '${F.orgB}') AND plugin_name = 'monitoring'`);
+    }
+  });
+
   it("stored incidents stay readable while Monitoring is off, through composeMonitoringReader and not composeMonitoring", async () => {
     const reader = await composeMonitoringReader({ supabase: managerB.client, organizationId: F.orgB });
     if (!reader.ok) throw new Error(reader.code);

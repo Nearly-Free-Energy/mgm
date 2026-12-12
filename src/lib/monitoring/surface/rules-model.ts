@@ -28,12 +28,10 @@
  * While the scheduled check would run no detector on the microgrid (every
  * rule off, as ../rules-on.ts decides it), the notice says Monitoring is off
  * for it, and the monitoring.checking watcher reports nothing for it
- * (./checking-signals-model.ts). The notice says no condition is judged,
- * not that the site is not read: MON 5's job still takes such a microgrid
- * (fn_monitoring_due filters on gateways and plugins, not rules) and reads
- * its site before it plans (evaluateOrganization in ../run.ts), so a failed
- * read there still counts as a failed microgrid in the run. If the job
- * comes to skip it before the read, the notice still holds.
+ * (./checking-signals-model.ts). The notice says no condition is judged:
+ * MON 5's job takes such a microgrid (fn_monitoring_due filters on gateways
+ * and plugins, not rules) but does not read its site; it applies it with no
+ * evaluation (../run.ts), by the same decision.
  *
  * A last section says when the microgrid was last checked, whether it has a
  * gateway in MGM, and who is told: while Notifying is on, a reference to the

@@ -23,12 +23,15 @@
  *     resolves it.
  *   - nothing to report: its last evaluation is under ten minutes old.
  *   - `failing`: an attempt is under ten minutes old but no evaluation is,
- *     so checks are being made and not completing: its provider cannot read
- *     present values, or its evaluation is refused (the attempt is stamped
- *     by fn_monitoring_mark_attempt, MON 5). Critical.
- *   - `never`: no evaluation and no attempt are stored. Warn: Monitoring
- *     was turned on, or the microgrid added, since the last check, or the
- *     scheduled check is not running yet.
+ *     so checks are being made and not completing: MGM could not read the
+ *     site, its backend is not set up, or its evaluation is refused. That
+ *     holds for a microgrid never evaluated too: MON 5 stamps its attempts
+ *     row (fn_monitoring_mark_attempt), which fn_monitoring_health reads
+ *     (20261209150000 header item 4). Critical.
+ *   - `never`: no evaluation and no attempt are stored since Monitoring was
+ *     last turned on (fn_monitoring_health sets older times aside). Warn:
+ *     Monitoring was turned on, or the microgrid added, since the last
+ *     check, or the scheduled check is not running yet.
  *   - `stale`: its last evaluation, or attempt, is ten minutes old or more.
  *     Critical: checking has stopped, and an outage now would go unseen.
  *
@@ -63,8 +66,8 @@ export type CheckedMicrogrid = {
 
 /**
  * One row of fn_monitoring_health. Both times are NULL for a microgrid never
- * checked (20261209110000), which the generated row type does not say, so
- * they are read as nullable here.
+ * checked since Monitoring was last turned on (20261209150000), which the
+ * generated row type does not say, so they are read as nullable here.
  */
 export type HealthTimes = { [K in keyof MonitoringHealthRow]: K extends "microgrid_id" ? string : string | null };
 

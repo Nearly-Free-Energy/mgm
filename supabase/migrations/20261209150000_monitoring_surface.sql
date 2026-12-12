@@ -1,20 +1,24 @@
 -- Monitoring's surface (#473, MON 6; RFC #454 § 7.1; ADR-011): a rule set
--- again with what it already holds changes nothing.
+-- again with what it already holds changes nothing, and the checking times
+-- the surface reads count MON 5's attempts.
 --
---  1. What this changes: fn_monitoring_set_rule (20261209110000) is
---     re-issued so that a call with the enabled flag and params a rule
---     already has changes nothing: the ON CONFLICT update runs only when
---     either differs, and the row is read back otherwise. Before, a
---     repeated call moved updated_at and updated_by, so a second identical
---     send of monitoring.set-rule wrote a row; the action declares repeat
---     "safe" (RFC § 7.1), and the twice-sent test
---     (src/lib/gui/__tests__/repeat/monitoring.ts) sends it twice. A rule's
---     updated_by and updated_at are who changed it last and when
---     (20261209110000 header item 8), and a call that changes nothing is
---     not a change. Its checks, their order, its codes and its grants are
---     unchanged, and nothing else is: no table, no policy, no other
---     function. The views, watchers and action of MON 6 read and write
---     through the functions and policies 20261209110000 defines.
+--  1. What this changes: two functions of 20261209110000 are re-issued,
+--     and nothing else: no table, no policy, no grant on a table. The
+--     views, watchers and action of MON 6 read and write through these
+--     functions and the policies 20261209110000 defines.
+--     a. fn_monitoring_set_rule, so that a call with the enabled flag and
+--        params a rule already has changes nothing: the ON CONFLICT update
+--        runs only when either differs, and the row is read back otherwise.
+--        Before, a repeated call moved updated_at and updated_by, so a
+--        second identical send of monitoring.set-rule wrote a row; the
+--        action declares repeat "safe" (RFC § 7.1), and the twice-sent test
+--        (src/lib/gui/__tests__/repeat/monitoring.ts) sends it twice. A
+--        rule's updated_by and updated_at are who changed it last and when
+--        (20261209110000 header item 8), and a call that changes nothing is
+--        not a change. Its checks, their order, its codes and its grants are
+--        unchanged.
+--     b. fn_monitoring_health (header item 4), whose checks, their order,
+--        its codes, its grants and its columns are unchanged.
 --
 --  2. Equality is jsonb's: params that differ only in key order or in how
 --     a number is written ('3' and '3.0') are the same rule, as the rule's
@@ -27,13 +31,35 @@
 --     anon and service_role and granted to authenticated alone. Nothing is
 --     granted to mgm_agent.
 --
---  4. Rollback: re-issue fn_monitoring_set_rule as 20261209110000 defines
---     it.
+--  4. fn_monitoring_health's last_attempt_at is the later of its state
+--     rows' last_attempt_at and its monitoring_microgrid_attempts row
+--     (20261209140000 header items 3a and 4c). A microgrid has a state row
+--     only once an evaluation is applied, so a microgrid whose reads failed,
+--     or that was skipped, from its first check had no attempt here before:
+--     the monitoring.checking watcher showed it as never checked (warn)
+--     rather than as checks not completing (critical). The attempts row is
+--     stamped by fn_monitoring_mark_attempt and by fn_monitoring_apply, so
+--     it is never older than the state rows' attempts; reading both keeps
+--     the answer right for a state row stamped without it. The function
+--     reads the table as its owner: no API role holds anything on it (3a).
+--     Both times are also NULL when they are older than the time
+--     Monitoring was last turned on for the organization
+--     (fn_monitoring_turned_on_at, 20261209140000 header item 4e), as the
+--     job treats a state row last evaluated before it as absent: turning
+--     Monitoring back on after a long time off shows a microgrid as not
+--     checked yet (warn), not as not checked for ten minutes (critical),
+--     until the job's first check. While Monitoring is off the times since
+--     it was last turned on are kept, so an open incident still shows when
+--     its microgrid was last checked. If the job stops stamping the
+--     attempts row, or 4e's meaning of "last turned on" changes, revisit.
+--
+--  5. Rollback: re-issue fn_monitoring_set_rule and fn_monitoring_health
+--     as 20261209110000 defines them.
 --
 -- Idempotent: CREATE OR REPLACE and grants that converge.
 
 -- ── fn_monitoring_set_rule, unchanged when nothing changes ──────────────
--- Header item 1. As 20261209110000 defines it, but for the WHERE on the
+-- Header item 1a. As 20261209110000 defines it, but for the WHERE on the
 -- update and the read back of an unchanged row.
 CREATE OR REPLACE FUNCTION public.fn_monitoring_set_rule(
   _microgrid_id UUID,
@@ -131,3 +157,70 @@ $$;
 -- definer convention).
 REVOKE EXECUTE ON FUNCTION public.fn_monitoring_set_rule(UUID, TEXT, BOOLEAN, JSONB) FROM PUBLIC, anon, service_role;
 GRANT  EXECUTE ON FUNCTION public.fn_monitoring_set_rule(UUID, TEXT, BOOLEAN, JSONB) TO authenticated;
+
+-- ── fn_monitoring_health, with MON 5's attempts ─────────────────────────
+-- Header items 1b and 4. As 20261209110000 defines it, but for the
+-- attempts row and the time Monitoring was last turned on. One row per
+-- microgrid of the organization, times only:
+--   last_evaluated_at  the latest evaluation of any of its state rows;
+--   last_attempt_at    the later of its state rows' last attempt and its
+--                      monitoring_microgrid_attempts row;
+-- each NULL when there is none, or when it is older than the time
+-- Monitoring was last turned on. Refusals: monitoring_unauthenticated,
+-- monitoring_arguments, monitoring_forbidden. It asks no plugin.
+CREATE OR REPLACE FUNCTION public.fn_monitoring_health(_org_id UUID)
+RETURNS TABLE (
+  microgrid_id UUID,
+  last_evaluated_at TIMESTAMPTZ,
+  last_attempt_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_on TIMESTAMPTZ;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'monitoring_unauthenticated: sign in to read monitoring health'
+      USING ERRCODE = '42501', DETAIL = 'monitoring_unauthenticated';
+  END IF;
+
+  IF _org_id IS NULL THEN
+    RAISE EXCEPTION 'monitoring_arguments: an organization'
+      USING ERRCODE = '22023', DETAIL = 'monitoring_arguments';
+  END IF;
+
+  IF NOT user_can_access_org(_org_id) THEN
+    RAISE EXCEPTION 'monitoring_forbidden: not staff of this organization'
+      USING ERRCODE = '42501', DETAIL = 'monitoring_forbidden';
+  END IF;
+
+  -- NULL when Monitoring was never turned on through
+  -- fn_mgm_set_plugin_enabled: then no time is set aside.
+  v_on := public.fn_monitoring_turned_on_at(_org_id);
+
+  RETURN QUERY
+  SELECT t.id,
+         CASE WHEN v_on IS NULL OR t.evaluated >= v_on THEN t.evaluated END,
+         CASE WHEN v_on IS NULL OR t.attempted >= v_on THEN t.attempted END
+    FROM (
+      SELECT m.id,
+             max(s.last_evaluated_at) AS evaluated,
+             -- GREATEST skips a NULL: either side alone is the attempt.
+             GREATEST(max(s.last_attempt_at), max(a.last_attempt_at)) AS attempted
+        FROM public.microgrids m
+        JOIN public.communities c ON c.id = m.community_id
+        LEFT JOIN public.monitoring_detector_state s ON s.microgrid_id = m.id
+        LEFT JOIN public.monitoring_microgrid_attempts a ON a.microgrid_id = m.id
+       WHERE c.org_id = _org_id
+       GROUP BY m.id
+    ) t
+   ORDER BY t.id;
+END;
+$$;
+
+-- Header item 3.
+REVOKE EXECUTE ON FUNCTION public.fn_monitoring_health(UUID) FROM PUBLIC, anon, service_role;
+GRANT  EXECUTE ON FUNCTION public.fn_monitoring_health(UUID) TO authenticated;
