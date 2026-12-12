@@ -5,28 +5,40 @@
  * is read, a signed-in caller and the microgrid's organization read with the
  * caller's own client, composeMonitoring asked for that organization, its
  * refusals answered as { error, code, field? } in the body's own field
- * names, and the composition disposed after a write. The function itself is
+ * names, and the composition disposed after a write. One case runs the real
+ * composeMonitoring, with only the caller's role rows replaced, to show a
+ * person whose rows are all tenant rows is refused. The function itself is
  * monitoring_records.test.ts's, and the twice-sent cases send the real route
- * to a database.
+ * to a database; the view's database test sends it as a tenant-only person.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
   compose: vi.fn(),
+  realCompose: null as null | ((...args: unknown[]) => unknown),
   dispose: vi.fn(async () => {}),
   getUser: vi.fn(),
   maybeSingle: vi.fn(),
+  rpc: vi.fn(),
   setRule: vi.fn(),
+  roles: [] as unknown[],
 }));
 
-vi.mock("@/lib/monitoring/compose", () => ({
-  composeMonitoring: (...args: unknown[]) => mocks.compose(...args),
+vi.mock("@/lib/monitoring/compose", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/monitoring/compose")>();
+  mocks.realCompose = actual.composeMonitoring as (...args: unknown[]) => unknown;
+  return { composeMonitoring: (...args: unknown[]) => mocks.compose(...args) };
+});
+// The caller's role rows, which the real composeMonitoring reads (authorizeOrganization).
+vi.mock("@/lib/auth/access", () => ({
+  getCurrentUserRoles: async () => mocks.roles,
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: { getUser: mocks.getUser },
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.maybeSingle }) }) }),
+    rpc: mocks.rpc,
   }),
 }));
 
@@ -34,6 +46,7 @@ import { PUT } from "../route";
 
 const MG = "660e8400-e29b-41d4-a716-446655440001";
 const ORG = "660e8400-e29b-41d4-a716-446655440099";
+const TENANT = "660e8400-e29b-41d4-a716-446655440077";
 const GRID = { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 };
 const GATEWAY = { detector: "gateway-offline", enabled: false, confirmations: 3, quiet_minutes: 30 };
 
@@ -61,6 +74,7 @@ const stored = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.roles = [];
   mocks.getUser.mockResolvedValue({ data: { user: { id: "user-1" } } });
   mocks.maybeSingle.mockResolvedValue({ data: { id: MG, communities: { org_id: ORG } }, error: null });
   mocks.compose.mockResolvedValue({ ok: true, data: { monitoring: { setRule: mocks.setRule }, dispose: mocks.dispose } });
@@ -113,6 +127,37 @@ describe("PUT /api/microgrids/[id]/monitoring/rules", () => {
     mocks.setRule.mockResolvedValueOnce({ ok: true, data: stored({ detector: "gateway-offline", enabled: false }) });
     expect(await (await put(GATEWAY)).json()).toMatchObject({ enabled: false, message: expect.stringContaining("does not check") });
     expect(mocks.setRule).toHaveBeenLastCalledWith(MG, { detector: "gateway-offline", enabled: false, params: { confirmations: 3, quietMinutes: 30 } });
+  });
+
+  it("refuses a person whose rows are all tenant rows, and writes nothing", async () => {
+    mocks.roles = [{ user_id: "user-1", role: "tenant", scope_type: "tenant", scope_id: TENANT }];
+    // Row-level security shows a tenant no microgrid (no tenant policy on
+    // microgrids), so the route answers 404 before it composes.
+    mocks.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    const hidden = await put(GRID);
+    expect(hidden.status).toBe(404);
+    expect(mocks.compose).not.toHaveBeenCalled();
+
+    // Were the microgrid shown, the real composeMonitoring refuses the
+    // tenant-only person before any capability step runs.
+    mocks.compose.mockImplementationOnce((...args: unknown[]) => mocks.realCompose!(...args));
+    const refused = await put(GRID);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: "monitoring_forbidden" });
+    expect(mocks.compose).toHaveBeenCalledWith(expect.objectContaining({ organizationId: ORG }));
+    expect(mocks.setRule).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.dispose).not.toHaveBeenCalled();
+
+    // An org manager of the organization passes the same composer's role
+    // check and reaches the plugin gate, here answering that Monitoring is off.
+    mocks.roles = [{ user_id: "user-1", role: "org_manager", scope_type: "org", scope_id: ORG }];
+    mocks.rpc.mockResolvedValueOnce({ data: false, error: null });
+    mocks.compose.mockImplementationOnce((...args: unknown[]) => mocks.realCompose!(...args));
+    const manager = await put(GRID);
+    expect(manager.status).toBe(409);
+    expect(await manager.json()).toMatchObject({ code: "monitoring_disabled" });
+    expect(mocks.rpc).toHaveBeenCalledWith("mgm_plugin_enabled_for_org", expect.objectContaining({ _plugin_name: "monitoring" }));
   });
 
   it("answers the composer's and the capability's refusals in the body's field names", async () => {

@@ -20,6 +20,8 @@
  *     the test MON 5's fn_monitoring_due takes a microgrid by);
  *   - another organization's manager and a tenant-only person get a plain
  *     404, and an incident is not found under another microgrid's path;
+ *     a tenant-only person's PUT to the set-rule route is a 404 that writes
+ *     no rule;
  *   - while Monitoring is on, monitoring.incidents reports the open incident
  *     and monitoring.checking the microgrid with a gateway as not checked
  *     yet and the one without as having none;
@@ -109,6 +111,12 @@ async function setPlugin(plugin: "monitoring" | "notifying", enabled: boolean | 
 function owner(sql: string) {
   const result = runAsDatabaseOwner(sql);
   if (!result.ok) throw new Error(`[monitoring.db] owner SQL: ${result.output}`);
+}
+
+function ownerRows<T>(sql: string): T[] {
+  const result = runAsDatabaseOwner(sql);
+  if (!result.ok) throw new Error(`[monitoring.db] owner SQL: ${result.output}`);
+  return JSON.parse(result.stdout) as T[];
 }
 
 const putRule = async (user: TestUser, microgridId: string, body: Record<string, unknown>) => {
@@ -247,6 +255,13 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
       expect((await view(tenantUser, href)).status, href).toBe(404);
     }
     expect((await view(manager, `/microgrids/${OTHER_MG}/incidents/${OPEN}`)).status).toBe(404);
+  });
+
+  it("refuses a tenant-only person's PUT to the set-rule route with a plain 404, writing no rule", async () => {
+    await setPlugin("monitoring", true);
+    const res = await putRule(tenantUser, MG, { detector: "gateway-offline", enabled: false, confirmations: 3, quiet_minutes: 30 });
+    expect(res.status).toBe(404);
+    expect(ownerRows<{ n: number }>(`SELECT count(*)::int AS n FROM public.monitoring_rules WHERE microgrid_id = '${MG}'`)).toEqual([{ n: 0 }]);
   });
 
   it("runs both watchers while Monitoring is on: the open incident, and each microgrid not checked yet or with no gateway", async () => {
