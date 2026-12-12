@@ -329,7 +329,7 @@ device connectivity (Metering, unchanged), diagnosing device faults
   does). The job still takes such a microgrid and reads its site before
   it plans, so the page does not say the site is not read. The rules page warns, without refusing, while a grid outage rule
   is on with its restore level above 250 V, since a site's supply may never reach it
-  and the outage would then not close on its own; MGM stores no supply
+  and the outage would then not end on its own; MGM stores no supply
   voltage, so the level is fixed.
 - **Incidents.** `monitoring_incidents` holds a closed, numbers-only
   `facts` object per detector, readable by staff through one `FOR SELECT …
