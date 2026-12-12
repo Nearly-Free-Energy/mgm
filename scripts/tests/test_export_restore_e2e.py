@@ -354,9 +354,12 @@ BEGIN
   PERFORM fn_record_line_item_with_audit(v_closed, v_neighbour, NULL, 4, 50, 54,
     '[{{"label": "T1", "kwh": 4, "amount": 400}}]', 900, 'manual',
     v_user, 'meter unreadable', v_user, '{{}}', v_tariff, 'human', NULL);
-  -- The bill is rendered, which numbers it as the application does.
+  -- Both bills are rendered, which numbers them as the application does.
+  -- Closing numbers any bill that has no number, in the year of the day it
+  -- runs (20261212100000), so numbering both here keeps every number of this
+  -- fixture in 2026 whatever day the test runs.
   UPDATE billing_line_items SET invoice_number = '{prefix}-2026-' || lpad(fn_next_invoice_number(v_community, 2026)::text, 5, '0')
-  WHERE id = v_item.id AND invoice_number IS NULL;
+  WHERE billing_period_id = v_closed AND invoice_number IS NULL;
   -- Closed against its own review, as the close route does (#201).
   PERFORM fn_close_billing_period(v_closed, r->>'digest',
     ARRAY(SELECT jsonb_array_elements_text(r->'acknowledgements')))
@@ -818,7 +821,7 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
             bill: self.source_numbers[bill] for bill, number in self.target_numbers_at_restore.items()
             if number is None and self.source_numbers.get(bill)
         }
-        # Only the open period's bill: not the one numbered before the export,
+        # Only the open period's bill: not the ones numbered before the export,
         # nor the one recorded after it, which the target does not hold.
         self.assertEqual(len(expected), 1, expected)
         self.assertEqual(len(self.source_numbers), len(self.target_numbers_at_restore) + 1)
@@ -831,7 +834,9 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
         self.assertEqual(self.target_numbers_after, {**self.target_numbers_at_restore, **listed})
 
     def test_runbook_counter_query_reads_the_highest_number_issued(self):
-        self.assertEqual(self.issued, 3)
+        # Two bills of the closed period, then the open period's bill and the
+        # one recorded after the export.
+        self.assertEqual(self.issued, 4)
         self.assertIn([self.community, "2026", str(self.issued)], self.source_counters)
 
     def test_runbook_counter_move_skips_every_number_issued_and_never_moves_back(self):
