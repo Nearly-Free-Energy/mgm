@@ -698,6 +698,9 @@ BEGIN
   END LOOP;
 
   -- Header item 4c: this microgrid was attempted now, state rows or not.
+  -- Its attempts row is locked last here, after the state rows above;
+  -- fn_monitoring_mark_attempt takes the two the other way round (see the
+  -- comment there).
   INSERT INTO public.monitoring_microgrid_attempts AS a (microgrid_id, last_attempt_at)
   VALUES (_microgrid, now())
   ON CONFLICT (microgrid_id) DO UPDATE SET last_attempt_at = GREATEST(now(), a.last_attempt_at);
@@ -735,6 +738,16 @@ BEGIN
   SELECT m.id, now() FROM public.microgrids m WHERE m.id = _microgrid
   ON CONFLICT (microgrid_id) DO UPDATE SET last_attempt_at = GREATEST(now(), a.last_attempt_at);
 
+  -- The microgrid's state rows are locked second, after its attempts row
+  -- above: the opposite order to fn_monitoring_apply, which locks the state
+  -- rows (FOR UPDATE, then its writes) and the attempts row last. Two calls
+  -- for one microgrid could deadlock only if they ran at once, and they do
+  -- not: both are the job's alone, each checks its run's lease first
+  -- (fn_worker_lease_live, which holds the worker row FOR SHARE to the end
+  -- of the transaction), a run calls them one after the other, and the lease
+  -- allows one run of the worker at a time (a new lease waits for that row
+  -- FOR UPDATE). If either comes to be called outside that lease, or
+  -- another function writes both tables, take the locks in one order.
   UPDATE public.monitoring_detector_state s
      SET last_attempt_at = GREATEST(now(), s.last_attempt_at)
    WHERE s.microgrid_id = _microgrid;
