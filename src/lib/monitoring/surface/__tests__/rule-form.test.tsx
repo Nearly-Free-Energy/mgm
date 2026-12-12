@@ -47,9 +47,14 @@ function saved(prefill: Json): Json | null {
 
 describe("the rules page's set-rule forms", () => {
   // Every row whose prefill is a whole rule: a stored or default rule. A
-  // battery rule never entered starts with no levels, which the form requires.
+  // battery rule never entered starts with its checks and quiet period but
+  // no levels, which the route requires, so it is not one.
+  const whole = (prefill: unknown) => {
+    const parsed = SetRuleBody.safeParse(prefill);
+    return parsed.success && ruleInputOf(parsed.data).ok;
+  };
   const rows = RULES_LOADED_EXAMPLES.flatMap((model) => model.actions ?? [])
-    .filter((ref) => ref.action === SET_RULE_ACTION.id && SetRuleBody.safeParse(ref.prefill).success)
+    .filter((ref) => ref.action === SET_RULE_ACTION.id && whole(ref.prefill))
     .map((ref) => [ref.label, ref.prefill as Json] as const);
 
   it("covers every detector", () => {

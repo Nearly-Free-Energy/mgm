@@ -162,6 +162,9 @@ const COVERAGE_WARNED: readonly string[] = ["battery-charge", "battery-voltage",
  * later, with nothing usable since. Times only; null coverage (none read
  * yet, or unreadable) never warns.
  */
+/** Where a form for a detector with no rule and no defaults starts: the checks and quiet period gateway-offline and grid-outage default to. */
+export const FORM_START_COMMON = { confirmations: 3, quietMinutes: 30 } as const;
+
 export function noUsableReading(rule: Pick<MonitoringRule, "updated_at">, coverage: MonitoringCoverageRow | undefined): boolean {
   if (!coverage?.last_reading_at) return false;
   const changed = Date.parse(rule.updated_at);
@@ -267,7 +270,11 @@ export function buildRulesModel({
     // off (20261209110000 header item 7); its form then starts on, with no
     // levels, so saving it is what turns it on.
     const enabled = rule ? rule.enabled : defaults !== null;
-    const prefill: Partial<SetRuleInput> = { detector, enabled: rule ? rule.enabled : true, ...bodyFieldsOf(values) };
+    // A detector with no rule and no defaults (the battery detectors) starts
+    // its form on the checks and quiet period the others default to, with no
+    // levels: a form's start only, so nothing runs until it is saved.
+    const formValues = rule || defaults ? values : FORM_START_COMMON;
+    const prefill: Partial<SetRuleInput> = { detector, enabled: rule ? rule.enabled : true, ...bodyFieldsOf(formValues) };
     const title = detectorTitle(detector);
     const tooHigh = enabled ? restoreTooHigh(detector, values) : null;
     const tooClose = enabled ? reserveTooClose(detector, values) : null;
