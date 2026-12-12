@@ -29,7 +29,7 @@ import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { PDFParse } from "pdf-parse";
 
-import { renderInvoicePdf, type RenderInvoiceInput } from "@/lib/invoices/render";
+import { invoiceIssueDate, renderInvoicePdf, type RenderInvoiceInput } from "@/lib/invoices/render";
 import type {
   BillingLineItem,
   Community,
@@ -582,5 +582,25 @@ describe("renderInvoicePdf — fixtures (#203 PDF1b)", () => {
     await expect(
       renderInvoicePdf({ ...input, community: broken }),
     ).rejects.toThrowError(/primary_color|7-character hex|invalid_string|hex/i);
+  });
+});
+
+describe("invoiceIssueDate", () => {
+  it("is the bill's stored issue date, whatever day its row was made", () => {
+    const date = invoiceIssueDate({ issue_date: "2027-01-03", created_at: "2026-12-30T22:15:00Z" });
+    expect(date.toISOString()).toBe("2027-01-03T12:00:00.000Z");
+  });
+
+  it.each(["UTC", "Pacific/Pago_Pago", "Africa/Kampala", "Asia/Tokyo"])(
+    "stays that calendar day when formatted in %s",
+    (timeZone) => {
+      const date = invoiceIssueDate({ issue_date: "2027-01-03", created_at: "2026-12-30T22:15:00Z" });
+      expect(new Intl.DateTimeFormat("en-CA", { timeZone }).format(date)).toBe("2027-01-03");
+    },
+  );
+
+  it("falls back to the day the row was made for a bill that is not issued", () => {
+    const date = invoiceIssueDate({ issue_date: null, created_at: "2026-04-22T08:30:00.000Z" });
+    expect(date.toISOString()).toBe("2026-04-22T08:30:00.000Z");
   });
 });

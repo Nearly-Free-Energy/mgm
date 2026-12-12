@@ -63,6 +63,7 @@ function makeRow(overrides: Partial<CsvExportRow> = {}): CsvExportRow {
     lineItem: {
       id: "00000000-0000-0000-0000-000000000001",
       invoice_number: "EX-2026-00001",
+      issue_date: "2026-05-02",
       created_at: "2026-04-30T08:30:00Z",
       start_kwh: 100,
       end_kwh: 180,
@@ -134,6 +135,23 @@ describe("buildBillingPeriodCsv — header + structure", () => {
     expect(headerCols[5]).toBe("Meter Serial");
     expect(headerCols[6]).toBe("Meter Type");
     expect(headerCols[8]).toBe("Address");
+  });
+
+  it("Issue Date is the bill's stored issue date, not the day its row was made", () => {
+    const lines = parseLines(buildBillingPeriodCsv(makeInput()));
+    expect(lines[1].split(",")[1]).toBe("2026-05-02");
+  });
+
+  it("Issue Date is empty for a bill that is not issued yet", () => {
+    const row = makeRow();
+    const csv = buildBillingPeriodCsv(
+      makeInput({
+        rows: [{ ...row, lineItem: { ...row.lineItem, invoice_number: null, issue_date: null } }],
+      }),
+    );
+    const cells = parseLines(csv)[1].split(",");
+    expect(cells[0]).toBe("");
+    expect(cells[1]).toBe("");
   });
 
   it("2-tier microgrid → 20 + 4 = 24 columns", () => {
