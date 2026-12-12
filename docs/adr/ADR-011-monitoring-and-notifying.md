@@ -322,7 +322,14 @@ device connectivity (Metering, unchanged), diagnosing device faults
   and `grid-outage` have defaults and are on when the plugin is. The
   battery and meter detectors have no default levels, since they follow a
   site's equipment, and stay off for a microgrid until someone enters its
-  levels.
+  levels. A microgrid on which every detector is off this way is not
+  checked by choice: its rules page says Monitoring is off for it, and
+  the `monitoring.checking` watcher gives it no signal (MON 6, #473;
+  `src/lib/monitoring/rules-on.ts` decides it as the scheduled check
+  does). The rules page warns, without refusing, when a grid outage's
+  restore level is above 250 V, since a site's supply may never reach it
+  and the outage would then not close on its own; MGM stores no supply
+  voltage, so the level is fixed.
 - **Incidents.** `monitoring_incidents` holds a closed, numbers-only
   `facts` object per detector, readable by staff through one `FOR SELECT …
   TO authenticated` policy via `user_can_access_microgrid`; no API role
@@ -359,7 +366,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
   reads return times or counts only.
 - **Knowing that they work.** The `monitoring.checking` watcher signals a
   microgrid not checked for ten minutes, or whose provider cannot read
-  present values, or whose read was skipped because Metering is off. The
+  present values, or whose read was skipped because Metering is off, or
+  that has no gateway, which is the test `fn_monitoring_due` takes a
+  microgrid by, so no microgrid is both taken by the check and reported as
+  having nothing to check. A microgrid with every rule off gets no signal. The
   `notifying.delivery` watcher signals a topic with no subscriber, a
   delivery failed for good in the last seven days, or a pending delivery
   more than ten minutes old. The workers view flags each job's failures.
