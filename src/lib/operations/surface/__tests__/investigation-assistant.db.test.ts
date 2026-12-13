@@ -15,7 +15,10 @@
  *     refused by the database;
  *   - who reads nothing: another organization's manager and a tenant-only
  *     person, through the interface and through the tables as `authenticated`,
- *     and an agent client, which the entry does not serve.
+ *     and an agent client, which the entry does not serve;
+ *   - the person's own page of a completed investigation, through
+ *     `dispatchView`: its result, no action, and Started and Ended in the
+ *     window's zone, matching the stored `created_at` and `ended_at`.
  *
  * Requires a running local Supabase (same harness as rls.test.ts);
  * `SKIP_RLS_TESTS=1` skips it.
@@ -57,7 +60,7 @@ import { investigate } from "../../investigator";
 import { RESULT_CITATION_RE, siteDayResultSchema, type SiteDayResult } from "../../site-day-result";
 import { InvestigationExt, type InvestigationExtData } from "../investigation-ext";
 import { readCitation } from "../investigation-rows";
-import { UNREADABLE_RECORD } from "../investigation-model";
+import { UNREADABLE_RECORD, UNREADABLE_RESULT } from "../investigation-model";
 
 const ORG_A = "0c5c0000-0000-4000-8000-00000000000a";
 const ORG_B = "0c5c0000-0000-4000-8000-00000000000b";
@@ -390,6 +393,46 @@ desc("a stored investigation, read for the assistant", () => {
     const json = JSON.stringify(value);
     expect(json).toContain(UNREADABLE_RECORD);
     expect(json).not.toContain("CANARY-GARBAGE-5c11");
+  }, 120_000);
+});
+
+// ── The person's own page ──────────────────────────────────────────────
+
+desc("a completed investigation's page through the host", () => {
+  it("serves its result, no action, and when it started and ended in the window's zone", async () => {
+    const id = await completed();
+    const page = await dispatchView(await context(managerA), hrefOf(id));
+    if (!page.ok || page.value.kind !== "record") throw new Error(`not a record page: ${JSON.stringify(page)}`);
+    expect(page.value).toMatchObject({ view: "operations.investigation", org: ORG_A, entity: { id } });
+    expect(page.value.notice).toBeUndefined();
+    // A completed investigation is not continued or cancelled.
+    expect(page.value.actions).toEqual([]);
+    const fields = page.value.body.sections.flatMap((s) => s.fields);
+    const byKey = (key: string) => fields.find((f) => f.key === key);
+    expect(byKey("status")?.value.text).toBe("Completed");
+    // The stored result is shown, not the line for a result that does not parse or for none.
+    expect(byKey("result_outcome")).toBeDefined();
+    expect(byKey("result_note")?.value.text).not.toBe(UNREADABLE_RESULT);
+    expect(byKey("result_note")?.value.text).not.toBe("None: the investigation ended without a result.");
+
+    // context() asks for en-GB; the microgrid's zone is the window's.
+    const fmt = createFmt({ locale: "en-GB" });
+    // to_json writes ISO 8601 with an offset, which Date.parse reads.
+    const [row] = ownerRows<{ created_at: string; ended_at: string }>(
+      `SELECT to_json(created_at) #>> '{}' AS created_at, to_json(ended_at) #>> '{}' AS ended_at FROM public.operations WHERE id = '${id}'`
+    );
+    for (const [key, label, stored] of [
+      ["started", "Started", row.created_at],
+      ["ended", "Ended", row.ended_at],
+    ] as const) {
+      const shown = byKey(key);
+      expect(shown?.label, key).toBe(label);
+      const value = shown?.value;
+      if (value?.t !== "datetime") throw new Error(`${key} is not a datetime: ${JSON.stringify(value)}`);
+      expect(value.tz, key).toBe(KAMPALA);
+      expect(Date.parse(value.v), key).toBe(Date.parse(stored));
+      expect(value.text, key).toBe(fmt.datetime(value.v, KAMPALA).text);
+    }
   }, 120_000);
 });
 
