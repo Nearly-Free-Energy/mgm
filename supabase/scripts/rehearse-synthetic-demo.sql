@@ -1,50 +1,77 @@
 -- supabase/scripts/rehearse-synthetic-demo.sql
--- CI rehearsal for issue #44: run the operator loader against the local
--- database with a throwaway organization and assert what it created.
+-- CI and scratch databases only. Checks what load-synthetic-demo.sql wrote
+-- into a throwaway organization, then removes it the way docs/setup.md
+-- § "Synthetic billing demonstration" says (delete the community) and checks
+-- that nothing is left. The Test job's "Synthetic demonstration loader
+-- rehearsal" step loads the organization, checks that a second load is
+-- refused, and then runs this file from the repository root:
 --
--- Run from the repository root (the loader path is relative):
---   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/scripts/rehearse-synthetic-demo.sql
--- Never run against a real environment: it creates and deletes an organization.
+--   psql "$DB_URL" -v ON_ERROR_STOP=1 -v org_id=<throwaway org> \
+--     -f supabase/scripts/rehearse-synthetic-demo.sql
+--
+-- Never run it against a real environment: it deletes the organization it
+-- is given. The expected rows restate src/lib/metering/fixture/demo-dataset.ts.
 
 \set ON_ERROR_STOP on
 
-INSERT INTO organizations (name) VALUES ('Synthetic Demo Rehearsal Org') RETURNING id AS org_id \gset
-\set confirm load-synthetic-demo
-\i supabase/scripts/load-synthetic-demo.sql
-
--- The loader's own setting is transaction-local; keep the org for the checks.
-SELECT set_config('mgm.demo_org', :'org_id', false) \gset
+SELECT set_config('mgm.demo_org', :'org_id', false) AS _org \gset
 
 DO $$
 DECLARE
-  v_org UUID := current_setting('mgm.demo_org')::uuid;
-  v_n INT;
+  v_org CONSTANT uuid := current_setting('mgm.demo_org')::uuid;
+  v_community uuid;
+  v_microgrid uuid;
+  n integer;
 BEGIN
-  SELECT count(*) INTO v_n FROM microgrids m JOIN communities c ON c.id = m.community_id
-    WHERE c.org_id = v_org AND m.name = 'Synthetic Demo Microgrid';
-  IF v_n <> 1 THEN RAISE EXCEPTION 'expected 1 microgrid, got %', v_n; END IF;
+  SELECT count(*) INTO n FROM communities WHERE org_id = v_org;
+  IF n <> 1 THEN RAISE EXCEPTION 'expected 1 community, got %', n; END IF;
+  SELECT id INTO v_community FROM communities
+    WHERE org_id = v_org AND name = 'Synthetic Demo Community';
+  IF v_community IS NULL THEN RAISE EXCEPTION 'the demonstration community is missing'; END IF;
 
-  SELECT count(*) INTO v_n FROM edges e
-    JOIN microgrids m ON m.id = e.microgrid_id JOIN communities c ON c.id = m.community_id
-    WHERE c.org_id = v_org AND e.openems_edge_id = 'SYNTHETIC-EDGE-001';
-  IF v_n <> 1 THEN RAISE EXCEPTION 'expected 1 synthetic edge, got %', v_n; END IF;
+  SELECT count(*) INTO n FROM community_payment_overrides
+    WHERE community_id = v_community AND merchant_account_id IS NULL;
+  IF n <> 1 THEN RAISE EXCEPTION 'expected an override with no merchant account, got %', n; END IF;
 
-  SELECT count(*) INTO v_n FROM devices d JOIN edges e ON e.id = d.edge_id
-    JOIN microgrids m ON m.id = e.microgrid_id JOIN communities c ON c.id = m.community_id
-    WHERE c.org_id = v_org AND d.openems_component_id LIKE 'SYNTHETIC-METER-%'
-      AND d.device_type = 'consumption_meter';
-  IF v_n <> 8 THEN RAISE EXCEPTION 'expected 8 synthetic meters, got %', v_n; END IF;
+  SELECT count(*) INTO n FROM microgrids WHERE community_id = v_community;
+  IF n <> 1 THEN RAISE EXCEPTION 'expected 1 microgrid, got %', n; END IF;
+  SELECT id INTO v_microgrid FROM microgrids
+    WHERE community_id = v_community AND name = 'Synthetic Demo Microgrid' AND timezone = 'Africa/Kampala';
+  IF v_microgrid IS NULL THEN RAISE EXCEPTION 'the demonstration microgrid is missing or not in Africa/Kampala'; END IF;
 
-  SELECT count(*) INTO v_n FROM household_devices hd JOIN households h ON h.id = hd.household_id
-    JOIN microgrids m ON m.id = h.microgrid_id JOIN communities c ON c.id = m.community_id
-    WHERE c.org_id = v_org AND hd.role = 'primary_consumption_meter'
-      AND hd.effective_to IS NULL AND hd.effective_from <= DATE '2026-09-01'
-      AND h.display_name LIKE 'Synthetic Household %';
-  IF v_n <> 8 THEN RAISE EXCEPTION 'expected 8 assigned households, got %', v_n; END IF;
+  SELECT count(*) INTO n FROM edges WHERE microgrid_id = v_microgrid;
+  IF n <> 1 THEN RAISE EXCEPTION 'expected 1 edge, got %', n; END IF;
+  SELECT count(*) INTO n FROM edges
+    WHERE microgrid_id = v_microgrid AND openems_edge_id = 'SYNTHETIC-EDGE-DEMO-001';
+  IF n <> 1 THEN RAISE EXCEPTION 'the edge is not SYNTHETIC-EDGE-DEMO-001'; END IF;
 
-  IF mgm_plugin_enabled_for_org(v_org, 'synthetic-metering') THEN
-    RAISE EXCEPTION 'synthetic-metering must be off by default';
-  END IF;
+  SELECT count(*) INTO n FROM devices d JOIN edges e ON e.id = d.edge_id
+    WHERE e.microgrid_id = v_microgrid AND d.device_type = 'consumption_meter'
+      AND d.openems_component_id IN (SELECT 'SYNTHETIC-METER-' || lpad(i::text, 3, '0') FROM generate_series(1, 8) i);
+  IF n <> 8 THEN RAISE EXCEPTION 'expected 8 demonstration meters, got %', n; END IF;
+
+  -- Each tenant's meter is its primary consumption meter for all of September.
+  SELECT count(*) INTO n FROM tenant_devices td
+    JOIN tenants t ON t.id = td.tenant_id
+    JOIN devices d ON d.id = td.device_id
+    WHERE t.microgrid_id = v_microgrid AND td.role = 'primary_consumption_meter'
+      AND td.effective_from <= DATE '2026-09-01' AND td.effective_to IS NULL
+      AND substr(t.display_name, length('Synthetic Tenant ') + 1) = substr(d.openems_component_id, length('SYNTHETIC-METER-') + 1)
+      AND t.unit_label = 'SYN-' || substr(d.openems_component_id, length('SYNTHETIC-METER-') + 1);
+  IF n <> 8 THEN RAISE EXCEPTION 'expected 8 tenants each linked to its own meter, got %', n; END IF;
+
+  -- The loader writes no tariff, period or bill.
+  SELECT count(*) INTO n FROM billing_periods WHERE microgrid_id = v_microgrid;
+  IF n <> 0 THEN RAISE EXCEPTION 'the loader wrote % billing periods', n; END IF;
+
+  -- Removal as documented: deleting the community cascades to the rest.
+  DELETE FROM communities WHERE id = v_community;
+  SELECT count(*) INTO n FROM microgrids WHERE id = v_microgrid;
+  IF n <> 0 THEN RAISE EXCEPTION 'deleting the community left its microgrid'; END IF;
+  SELECT count(*) INTO n FROM tenants WHERE microgrid_id = v_microgrid;
+  IF n <> 0 THEN RAISE EXCEPTION 'deleting the community left % tenants', n; END IF;
+  SELECT count(*) INTO n FROM community_payment_overrides WHERE community_id = v_community;
+  IF n <> 0 THEN RAISE EXCEPTION 'deleting the community left its payment override'; END IF;
 
   DELETE FROM organizations WHERE id = v_org;
   RAISE NOTICE 'OK: synthetic demonstration loader rehearsal passed';
