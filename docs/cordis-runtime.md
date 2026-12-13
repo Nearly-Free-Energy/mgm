@@ -18,7 +18,7 @@ loads the platform plugins into it:
 | `<capability>-surface` | contributes a capability's GUI navigation, and later its views and actions (`src/lib/<capability>/surface-plugin.ts`, contributing `src/lib/<capability>/surface.ts`), one plugin each for `organization-directory`, `community-management`, `metering`, `billing`, `payments`, `tenant-app`, `operations`, `notifying` and `monitoring` | `mgmSurface` |
 | `metering-providers` | `meteringProviders` — registry of metering provider factories | — |
 | `openems-metering` | registers the `openems` factory | `meteringProviders` |
-| `fixture-metering` | registers the `synthetic` factory (site samples and per-meter energy series), only while `MGM_METERING_FIXTURES` is on (`src/lib/metering/fixture/plugin.ts`) | `meteringProviders` |
+| `fixture-metering` | registers the `synthetic` factory (site samples, per-meter energy series and the demonstration meters' billing readings, ADR-005), only while `MGM_METERING_FIXTURES` is on (`src/lib/metering/fixture/plugin.ts`) | `meteringProviders` |
 | `payment-providers` | `paymentProviderRegistry` — registry of payment provider factories | — |
 | `pesapal` | registers the `pesapal` factory | `paymentProviderRegistry` |
 | `mail-transports` | `mailTransports` — registry of mail transport factories, keyed by the settings' kind (RFC #186) | — |
@@ -83,9 +83,11 @@ generates each meter's figures from the meter, the day and a fixed seed
 
 The `synthetic` provider serves a microgrid whose edges all have ids starting
 `SYNTHETIC-EDGE-`. It refuses a microgrid that mixes them with real edges
-(409), generates site samples and meter energy series only for devices on
-such edges, and marks what it produces as synthetic, which the Operations
-day shows in a banner.
+(409), generates site samples, meter energy series and billing readings
+only for devices on such edges (billing readings only for the
+demonstration meters, `src/lib/metering/fixture/demo-readings.ts`), and
+marks what it produces as synthetic, which the Operations day shows in a
+banner.
 While the setting is off, nothing registers it and the edge registration
 route refuses those ids (400). Only that route refuses them, not the
 database (`docs/setup.md` § "Synthetic site data").
