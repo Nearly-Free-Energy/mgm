@@ -48,11 +48,20 @@ export function notSignedIn(installation: string, kind: ClientKind = "operator")
 }
 
 /**
- * Refuses a file that holds another kind's token, such as an operator token
- * copied into agent.json, before it is sent anywhere: the assistant bridge
- * never uses the command line's token, nor the command line the bridge's.
+ * Refuses, before its token is sent anywhere, a file that names another
+ * installation than the one `installation` it was found for, or that holds
+ * another kind's token, such as an operator token copied into agent.json:
+ * the assistant bridge never uses the command line's token, nor the command
+ * line the bridge's. Its addresses were checked when it was read
+ * (Store.readToken).
  */
-function checkKind(file: TokenFile, path: string, kind: ClientKind): void {
+export function checkTokenFile(file: TokenFile, path: string, installation: string, kind: ClientKind): void {
+  if (file.installation !== installation) {
+    throw new CliError(
+      "bad_token_file",
+      `${path} holds a sign-in to ${file.installation}, not ${installation}, so mgm will not send its token. Delete the file and run: ${loginCommand(installation, kind)}`,
+    );
+  }
   if (file.kind !== kind) {
     throw new CliError(
       "bad_token_file",
@@ -70,10 +79,14 @@ function fresh(file: TokenFile, now: number): boolean {
  * saving it at `path` when it is not. The caller holds the file's lock and
  * read `current` under it.
  *
- * A refusal from the token endpoint (the app was revoked or the session
- * ended) throws SignedOut; no answer throws Unreachable. If the refresh
- * worked but the file could not be written, the old refresh token is spent
- * and the new one lost, so the error says to sign in again.
+ * A definite refusal from the token endpoint (the app was revoked or the
+ * session ended) throws SignedOut; no answer, or any other answer, throws
+ * Unreachable. If the refresh worked but the file could not be written, the
+ * file still holds the parent of the new refresh token. Supabase Auth
+ * accepts the parent of the active refresh token again (v1 answers it with
+ * the active one; v2 allows reuse one rotation behind), so the next command
+ * usually gets the sign-in back, and the error says so; if Auth comes to
+ * refuse that, `mgm login` is the way back.
  */
 export async function refreshedUnderLock(deps: SessionDeps, path: string, current: TokenFile): Promise<TokenFile> {
   if (fresh(current, deps.now())) return current;
@@ -101,7 +114,7 @@ export async function refreshedUnderLock(deps: SessionDeps, path: string, curren
   } catch (error) {
     throw new CliError(
       "refresh_not_saved",
-      `mgm refreshed ${current.kind === "agent" ? "the assistant bridge's" : "your"} sign-in but could not save it (${messageOf(error)}), so the sign-in is lost. Run: ${loginCommand(current.installation, current.kind)}`,
+      `mgm refreshed ${current.kind === "agent" ? "the assistant bridge's" : "your"} sign-in but could not save it (${messageOf(error)}). The next mgm command will usually get the sign-in back; if it says the sign-in has ended, run: ${loginCommand(current.installation, current.kind)}`,
     );
   }
   return next;
@@ -125,7 +138,7 @@ export async function freshTokenFile(
 ): Promise<TokenFile> {
   const first = await deps.store.readToken(path);
   if (!first) throw notSignedIn(installation, kind);
-  checkKind(first, path, kind);
+  checkTokenFile(first, path, installation, kind);
   if (fresh(first, deps.now())) return first;
 
   return deps.store.withLock(
@@ -133,7 +146,7 @@ export async function freshTokenFile(
     async () => {
       const current = await deps.store.readToken(path);
       if (!current) throw notSignedIn(installation, kind);
-      checkKind(current, path, kind);
+      checkTokenFile(current, path, installation, kind);
       if (current.refresh_token !== first.refresh_token) return current;
       return refreshedUnderLock(deps, path, current);
     },

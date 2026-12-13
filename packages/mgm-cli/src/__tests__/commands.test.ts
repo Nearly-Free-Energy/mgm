@@ -3,7 +3,7 @@
  * (fake-installation.ts): what each writes, says and sends. Against a real
  * installation and Supabase Auth: cli.db.test.ts.
  */
-import { lstat, readdir } from "node:fs/promises";
+import { chmod, lstat, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { run } from "../cli.ts";
@@ -142,6 +142,16 @@ describe("mgm login", () => {
     expect(site.state.opened).toEqual([]);
   });
 
+  it.each(["authorize_url", "token_url"])("refuses a discovery answer whose %s is not on its Supabase URL's origin", async (key) => {
+    site.state.others["https://alias.example.org"] = () =>
+      json({ ...discoveryAnswer("https://alias.example.org/oauth/code"), [key]: "https://elsewhere.example.net/auth/v1/oauth/x" });
+    await expect(login(depsFor(site, store), { url: "https://alias.example.org" })).rejects.toMatchObject({
+      code: "bad_discovery",
+      message: expect.stringContaining(`${key} is not on the origin of its supabase_url`),
+    });
+    expect(site.state.opened).toEqual([]);
+  });
+
   it("stops after a few redirects", async () => {
     site.state.others["https://loop.example.org"] = (url) => new Response(null, { status: 302, headers: { location: url.toString() } });
     await expect(login(depsFor(site, store), { url: "https://loop.example.org" })).rejects.toMatchObject({ code: "bad_redirect" });
@@ -162,6 +172,77 @@ describe("mgm login", () => {
     const later: string[] = [];
     await login(depsFor(site, store, { notes: later }), { url: ORIGIN });
     expect(later.join("\n")).toMatch(/earlier sign-in .* was replaced and may still be live[\s\S]*Connected apps/);
+  });
+
+  it("does not replace a token file others can read, asks nothing, and ends its session once it is fixed", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const first = (await store.readToken(tokenPath()))!;
+    await chmod(tokenPath(), 0o644);
+    site.state.opened.length = 0;
+    const result = await mgm(["login", "--url", ORIGIN]);
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/Others can read .*chmod 600[\s\S]*Connected apps[\s\S]*does not replace a token file it refuses/);
+    expect(site.state.opened).toEqual([]);
+    expect(site.state.exchanges).toBe(1);
+    await chmod(tokenPath(), 0o600);
+    expect((await store.readToken(tokenPath()))?.refresh_token).toBe(first.refresh_token);
+
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    expect(site.state.logoutCalls.map((call) => call.authorization)).toEqual([`Bearer ${first.access_token}`]);
+    expect(notes).toContain(`This terminal's earlier sign-in to ${ORIGIN} is ended.`);
+  });
+
+  it("replaces a file that is not a token file, and says so", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    await writeFile(tokenPath(), "{}", { mode: 0o600 });
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    expect(notes.join("\n")).toMatch(/is not a token file this mgm can read\. mgm login replaces it.*may still be live.*Revoking the MGM command line from Connected apps/);
+    expect((await store.readToken(tokenPath()))?.refresh_token).toBe("refresh-2");
+  });
+
+  it("says the bad file once, keeping all it said, before replacing it", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const stored = (await store.readToken(tokenPath()))!;
+    // An address with " Run " in it, which the store's message quotes.
+    await writeFile(tokenPath(), JSON.stringify({ ...stored, token_url: "ftp://abc.supabase.co/ Run this" }), { mode: 0o600 });
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    const said = notes.filter((line) => line.includes("mgm will not send a token to"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('"ftp://abc.supabase.co/ Run this"');
+    expect(said[0]).not.toMatch(/Delete it and run mgm login again/);
+    expect(said[0]).toMatch(/so it will not use the file\. mgm login replaces it/);
+  });
+
+  it("says the new sign-in may still be live when it cannot be saved and cannot be ended", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const failing = Object.assign(Object.create(store) as Store, {
+      writeToken: async () => {
+        throw new Error("disk full");
+      },
+    });
+    site.state.logoutStatus = 503;
+    const notes: string[] = [];
+    await expect(login({ ...depsFor(site, store, { notes }), store: failing }, { url: ORIGIN })).rejects.toThrow(/disk full/);
+    expect(notes.join("\n")).toMatch(/The new sign-in to .* is in no file, and it could not be ended .*may still be live[\s\S]*Connected apps/);
+    // When it is ended, nothing is said.
+    site.state.logoutStatus = 204;
+    const quiet: string[] = [];
+    await expect(login({ ...depsFor(site, store, { notes: quiet }), store: failing }, { url: ORIGIN })).rejects.toThrow(/disk full/);
+    expect(quiet.join("\n")).not.toMatch(/is in no file/);
+  });
+
+  it("says the replaced session may still be live when the token endpoint gives no definite answer", async () => {
+    await login(depsFor(site, store), { url: ORIGIN });
+    const stored = (await store.readToken(tokenPath()))!;
+    await store.writeToken(tokenPath(), { ...stored, expires_at: Date.now() });
+    site.state.refreshAnswer = () => json({ code: 404, error_code: "feature_disabled", msg: "OAuth server is disabled" }, 404);
+    site.state.logoutStatus = 401;
+    const notes: string[] = [];
+    await login(depsFor(site, store, { notes }), { url: ORIGIN });
+    expect(notes.join("\n")).toMatch(/earlier sign-in .* was replaced and may still be live[\s\S]*Connected apps/);
   });
 
   it("says when the installation's release does not offer it", async () => {
@@ -288,31 +369,104 @@ describe("mgm logout", () => {
     expect(await store.readToken(tokenPath())).toBeNull();
   });
 
-  it("treats a session MGM and Supabase Auth both refuse, or a refresh refused, as already ended", async () => {
-    site.state.logoutStatus = 401;
-    site.state.authRefusesToken = true;
-    expect(await logout(depsFor(site, store), {})).toMatchObject({ session: "already_ended", advice: null });
-    expect(site.state.userCalls).toBe(1);
-    expect(await store.readToken(tokenPath())).toBeNull();
-    site.state.authRefusesToken = false;
-
-    await login(depsFor(site, store), { url: ORIGIN });
-    site.state.refuseRefresh = true;
-    expect(await logout(depsFor(site, store, { now: () => Date.now() + 7_200_000 }), {})).toMatchObject({ session: "already_ended" });
+  it("counts only MGM's 204 as the session ended, not another 2xx", async () => {
+    site.state.logoutStatus = 200;
+    const result = await mgm(["logout", "--json"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({ session: "not_confirmed" });
     expect(await store.readToken(tokenPath())).toBeNull();
   });
 
-  it("does not take MGM's 401 as the end of a session Supabase Auth still accepts", async () => {
+  it("counts a session as already ended only when MGM refuses the token and Supabase Auth refuses its refresh", async () => {
+    site.state.logoutStatus = 401;
+    site.state.refuseRefresh = true;
+    const result = await mgm(["logout"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toBe(`Signed out of ${ORIGIN}: the session had already ended. The token file is deleted.\n`);
+    expect(site.state.refreshCalls).toBe(1);
+    expect(site.state.userCalls).toBe(0);
+    expect(await store.readToken(tokenPath())).toBeNull();
+
+    // An expired token whose refresh is refused is still taken to MGM, which must refuse it too.
+    site.state.refuseRefresh = false;
+    await login(depsFor(site, store), { url: ORIGIN });
+    site.state.refuseRefresh = true;
+    expect(await logout(depsFor(site, store, { now: () => Date.now() + 7_200_000 }), {})).toMatchObject({ session: "already_ended", advice: null });
+    expect(site.state.logoutCalls).toHaveLength(2);
+
+    // MGM not answering is no confirmation, whatever Auth says.
+    site.state.refuseRefresh = false;
+    await login(depsFor(site, store), { url: ORIGIN });
+    site.state.refuseRefresh = true;
+    site.state.mgmDown = true;
+    expect(await logout(depsFor(site, store, { now: () => Date.now() + 7_200_000 }), {})).toMatchObject({
+      session: "not_confirmed",
+      advice: expect.stringContaining("Connected apps"),
+    });
+    expect(await store.readToken(tokenPath())).toBeNull();
+  });
+
+  it("does not take MGM's 401 as the end of a session whose refresh Supabase Auth still accepts, even when GET /user refuses the token", async () => {
     site.state.logoutStatus = 401;
     site.state.logoutBody = JSON.stringify({ error: "Authentication required", code: "unauthenticated" });
+    site.state.authRefusesToken = true;
     const result = await mgm(["logout", "--json"]);
     expect(result.code).toBe(1);
     expect(JSON.parse(result.out)).toMatchObject({
       session: "not_confirmed",
-      advice: expect.stringMatching(/Supabase Auth still does[\s\S]*Connected apps/),
+      advice: expect.stringMatching(/Supabase Auth still accepts its refresh token[\s\S]*Connected apps/),
     });
-    expect(site.state.userCalls).toBeGreaterThan(0);
+    // The refreshed token is taken to MGM once more before giving up.
+    expect(site.state.refreshCalls).toBe(1);
+    expect(site.state.logoutCalls).toHaveLength(2);
     expect(await store.readToken(tokenPath())).toBeNull();
+  });
+
+  it("ends the session with the refreshed token when MGM refused one that had just expired", async () => {
+    let calls = 0;
+    site.state.logoutStatus = 401;
+    const fetch = site.fetch;
+    const deps = {
+      ...depsFor(site, store),
+      fetch: async (input: string, init?: RequestInit) => {
+        if (input.endsWith("/api/auth/logout") && (calls += 1) === 2) site.state.logoutStatus = 204;
+        return fetch(input, init);
+      },
+    };
+    expect(await logout(deps, {})).toMatchObject({ session: "ended" });
+    expect(site.state.logoutCalls).toHaveLength(2);
+  });
+
+  it.each([
+    ["a redirect", () => new Response(null, { status: 302, headers: { location: "https://elsewhere.example.net/" } })],
+    ["the OAuth server turned off", () => json({ code: 404, error_code: "feature_disabled", msg: "OAuth server is disabled" }, 404)],
+    ["a proxy's page", () => new Response("<html>Forbidden</html>", { status: 403, headers: { "content-type": "text/html" } })],
+    ["an unknown refusal", () => json({ error: "invalid_client" }, 401)],
+  ])("does not count %s from the token endpoint as the session having ended", async (_, answer) => {
+    site.state.logoutStatus = 401;
+    site.state.refreshAnswer = answer;
+    const result = await mgm(["logout", "--json"], depsFor(site, store, { now: () => Date.now() + 7_200_000 }));
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({
+      session: "not_confirmed",
+      advice: expect.stringMatching(/no definite answer[\s\S]*Connected apps/),
+    });
+    expect(await store.readToken(tokenPath())).toBeNull();
+  });
+
+  it("holds the token file's lock only to read and delete the file, never across a request", async () => {
+    const order: string[] = [];
+    const fetch = site.fetch;
+    const lock = `${tokenPath()}.lock`;
+    const deps = {
+      ...depsFor(site, store, { now: () => Date.now() + 3_590_000 }),
+      fetch: async (input: string, init?: RequestInit) => {
+        order.push(`${new URL(input).pathname} ${(await store.exists(lock)) ? "locked" : "unlocked"}`);
+        return fetch(input, init);
+      },
+    };
+    expect(await logout(deps, {})).toMatchObject({ session: "ended" });
+    expect(order).toEqual(["/auth/v1/oauth/token unlocked", "/api/auth/logout unlocked"]);
   });
 
   it("sends the token only to the installation its file names", async () => {
@@ -320,6 +474,26 @@ describe("mgm logout", () => {
     await store.writeToken(tokenPath(), { ...stored!, installation: "https://elsewhere.example.net" });
     await expect(logout(depsFor(site, store), {})).rejects.toMatchObject({ code: "bad_token_file" });
     expect(site.state.logoutCalls).toEqual([]);
+  });
+
+  it.each([
+    ["an installation elsewhere", { installation: "https://elsewhere.example.net" }],
+    ["an installation over plain http", { installation: "http://mgm.example.org" }],
+    ["Supabase over plain http", { supabase_url: "http://abc.supabase.co" }],
+    ["a token endpoint with a password in it", { token_url: "https://user:pass@abc.supabase.co/auth/v1/oauth/token" }],
+    ["a token endpoint over plain http", { token_url: "http://abc.supabase.co/auth/v1/oauth/token" }],
+    ["a token endpoint off its Supabase URL's origin", { token_url: "https://elsewhere.example.net/auth/v1/oauth/token" }],
+    ["no Supabase URL", { supabase_url: undefined }],
+  ])("refuses a token file naming %s before sending its token anywhere, for every command", async (_, change) => {
+    const stored = (await store.readToken(tokenPath()))!;
+    await store.writeToken(tokenPath(), { ...stored, ...change, expires_at: Date.now() } as typeof stored);
+    const before = site.state.requests.length;
+    for (const command of ["whoami", "logout", "places"]) {
+      const result = await mgm([command, "--url", ORIGIN, "--json"]);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.out)).toMatchObject({ code: "bad_token_file" });
+    }
+    expect(site.state.requests.slice(before)).toEqual([]);
   });
 
   it("answers plainly when there is nothing to sign out of", async () => {
