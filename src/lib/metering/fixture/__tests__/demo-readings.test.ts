@@ -1,29 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
   BOUNDARY_GAP_DAY,
+  DEMO_EDGE_ID,
+  DEMO_METERS,
   DEMO_PERIOD,
-  SYNTHETIC_METERS,
-  type SyntheticMeter,
-} from "../dataset";
+  type DemoMeter,
+} from "../demo-dataset";
 import {
   DAILY_KWH_RANGE,
-  DEFAULT_SYNTHETIC_SEED,
-  MAX_SYNTHETIC_DAYS,
+  DEMO_READINGS_SEED,
+  MAX_DEMO_DAYS,
   dailyUsageWh,
   daysInRange,
+  generateDemoReadings,
   periodUsage,
   readingMissing,
-} from "../generator";
+} from "../demo-readings";
 
 const byProfile = (profile: string) =>
-  SYNTHETIC_METERS.find((meter) => meter.profile === profile) as SyntheticMeter;
+  DEMO_METERS.find((meter) => meter.profile === profile) as DemoMeter;
 const { startDate, endDate } = DEMO_PERIOD;
-const SEED = DEFAULT_SYNTHETIC_SEED;
+const SEED = DEMO_READINGS_SEED;
 
-describe("synthetic generator", () => {
+describe("demonstration readings", () => {
   it("is deterministic: same inputs give identical output", () => {
     const run = () =>
-      SYNTHETIC_METERS.map((meter) => periodUsage(SEED, meter, startDate, endDate));
+      DEMO_METERS.map((meter) => periodUsage(SEED, meter, startDate, endDate));
     expect(run()).toEqual(run());
     const meter = byProfile("typical");
     expect(dailyUsageWh(SEED, meter, "2026-09-05")).toBe(dailyUsageWh(SEED, meter, "2026-09-05"));
@@ -34,14 +36,14 @@ describe("synthetic generator", () => {
     const a = periodUsage(SEED, meter, startDate, endDate).usageKwh;
     const b = periodUsage("another-seed", meter, startDate, endDate).usageKwh;
     expect(a).not.toBe(b);
-    const [m1, m2] = SYNTHETIC_METERS.filter((m) => m.profile === "typical");
+    const [m1, m2] = DEMO_METERS.filter((m) => m.profile === "typical");
     expect(periodUsage(SEED, m1, startDate, endDate).usageKwh).not.toBe(
       periodUsage(SEED, m2, startDate, endDate).usageKwh
     );
   });
 
   it("keeps each day within its profile band (weekend uplift included)", () => {
-    for (const meter of SYNTHETIC_METERS.filter((m) => m.profile !== "no-data")) {
+    for (const meter of DEMO_METERS.filter((m) => m.profile !== "no-data")) {
       const [min, max] = DAILY_KWH_RANGE[meter.profile];
       for (const day of daysInRange(startDate, endDate)) {
         const kwh = dailyUsageWh(SEED, meter, day) / 1000;
@@ -118,6 +120,23 @@ describe("synthetic generator", () => {
     }
     expect(daysInRange("2026-01-01", "2026-12-31")).toHaveLength(365);
     expect(() => daysInRange("2024-01-01", "2024-12-31")).not.toThrow();
-    expect(MAX_SYNTHETIC_DAYS).toBe(366);
+    expect(MAX_DEMO_DAYS).toBe(366);
+  });
+
+  it("gives the September figures docs/setup.md states, under the default seed", () => {
+    const usage = DEMO_METERS.map((meter) => periodUsage(SEED, meter, startDate, endDate).usageKwh);
+    expect(usage).toEqual([23.588, 74.39, 71.415, 174.773, 74.598, 76.3, null, null]);
+  });
+
+  it("gives one reading per device and refuses a meter outside the dataset", () => {
+    const base = { microgridId: "mg", startDate, endDate, timezone: DEMO_PERIOD.timezone };
+    const devices = DEMO_METERS.map((meter, i) => ({ id: `d${i}`, edgeOpenemsId: DEMO_EDGE_ID, componentId: meter.componentId }));
+    const readings = generateDemoReadings({ ...base, devices });
+    expect(readings.map((r) => r.deviceId)).toEqual(devices.map((d) => d.id));
+    expect(readings[0]).toEqual({ deviceId: "d0", usageKwh: 23.588, startDate, endDate });
+    expect(readings[7].usageKwh).toBeNull();
+    expect(() =>
+      generateDemoReadings({ ...base, devices: [{ id: "x", edgeOpenemsId: DEMO_EDGE_ID, componentId: "meter1" }] })
+    ).toThrowError(expect.objectContaining({ code: "METERING_INVALID_DATA", statusCode: 400 }));
   });
 });
