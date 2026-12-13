@@ -1,0 +1,417 @@
+/**
+ * Monitoring's view and watcher models (MON 6, #473; RFC #454 § 6, § 7.1),
+ * pure: what the incidents list, the incident page and the rules page show,
+ * and what each watcher reports, from stored rows and fixed copy.
+ */
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { createFmt } from "@/lib/gui/fmt";
+import { MAX_SIGNALS_PER_SOURCE } from "@/lib/gui/surface";
+import { createDetectorRegistry } from "@/lib/monitoring/registry";
+import { RESTORE_V_WARN_ABOVE, SetRuleBody } from "@/lib/monitoring/schemas";
+import type { MonitoringIncident, MonitoringRule } from "@/lib/types/domain";
+import { buildCheckingSignals, checkingReason, NOT_CHECKED_AFTER_MS, type CheckedMicrogrid } from "../checking-signals-model";
+import { conditionOf, durationText } from "../copy";
+import { buildIncidentModel, INCIDENT_KEYS, NO_NOTICES_TEXT, NOTICES_UNREADABLE_TEXT, noticeLine, NOTIFYING_OFF_TEXT } from "../incident-model";
+import { buildIncidentsModel, INCIDENTS_KEYS, incidentState, lengthMs } from "../incidents-model";
+import { buildIncidentSignals } from "../incidents-signals-model";
+import {
+  ALL_RULES_OFF_NOTICE,
+  buildRulesModel,
+  NO_GATEWAY_NOTICE,
+  NOTIFYING_OFF_NOTICE,
+  restoreVWarning,
+  RULES_KEYS,
+  settingsText,
+} from "../rules-model";
+
+const fmt = createFmt({ locale: "en-GB" });
+const ORG = "0e730000-0000-4000-8000-0000000000aa";
+const MG = "0e730000-0000-4000-8002-0000000000aa";
+const EDGE = "0e730000-0000-4000-8003-0000000000aa";
+const NOW = new Date("2026-12-09T12:00:00Z");
+
+const incident = (n: number, over: Partial<MonitoringIncident> = {}): MonitoringIncident => ({
+  id: `0e730000-0000-4000-8005-${String(n).padStart(12, "0")}`,
+  org_id: ORG,
+  microgrid_id: MG,
+  detector: "grid-outage",
+  subject_edge_id: null,
+  subject_device_id: null,
+  severity: "warn",
+  started_at: "2026-12-09T09:54:00Z",
+  opened_at: "2026-12-09T10:00:00Z",
+  escalated_at: null,
+  resolved_at: null,
+  resolution: null,
+  facts: { voltageV: 0, floorV: 50, readings: 3 },
+  ...over,
+});
+
+const keysOf = (model: { body: { sections: { fields: { key: string }[] }[] } }) => model.body.sections.flatMap((s) => s.fields.map((f) => f.key));
+const fieldOf = (model: { body: { sections: { fields: { key: string; value: { text: string } }[] }[] } }, key: string) =>
+  model.body.sections.flatMap((s) => s.fields).find((f) => f.key === key)?.value;
+
+describe("the words", () => {
+  it("names a condition by its detector and subject, a gateway by its MGM name and never a meter", () => {
+    expect(conditionOf(incident(1), null)).toBe("Grid outage");
+    expect(conditionOf(incident(1, { detector: "gateway-offline", subject_edge_id: EDGE }), "pi2")).toBe("Gateway pi2 offline");
+    expect(conditionOf(incident(1, { detector: "gateway-offline", subject_edge_id: EDGE }), null)).toBe("Gateway (removed) offline");
+    expect(conditionOf(incident(1, { detector: "gateway-offline" }), null)).toBe("Metering backend unreadable");
+    expect(conditionOf(incident(1, { detector: "meter-voltage", subject_device_id: "d" }), null)).toBe("Low meter voltage at a meter");
+    expect(conditionOf(incident(1, { detector: "new-thing" }), null)).toBe("A monitored condition");
+  });
+
+  it("gives a length in days, hours and minutes", () => {
+    expect([0, 59_000, 60_000, 7_500_000, 90_060_000].map(durationText)).toEqual(["under a minute", "under a minute", "1 min", "2 h 5 min", "1 d 1 h 1 min"]);
+  });
+});
+
+describe("monitoring.incidents", () => {
+  it("lists open incidents as open and ended ones with how long they lasted, each leading to its page, with no action", () => {
+    const model = buildIncidentsModel({
+      microgridId: MG,
+      timezone: "Africa/Kampala",
+      incidents: [
+        incident(1),
+        incident(2, { resolved_at: "2026-12-08T19:13:00Z", resolution: "recovered", started_at: "2026-12-08T17:02:00Z", facts: { voltageV: 230, restoreV: 100, readings: 3, durationMs: 7_500_000 } }),
+        incident(3, { resolved_at: "2026-12-07T09:00:00Z", resolution: "unchecked", started_at: "2026-12-07T08:00:00Z", facts: { readings: 3 } }),
+      ],
+      gatewayNames: new Map(),
+      fmt,
+    });
+    expect(model.actions).toEqual([]);
+    expect(model.links).toEqual([{ id: "monitoring.rules", label: "Rules", href: `/microgrids/${MG}/setup/monitoring` }]);
+    expect(model.body.rows.map((r) => [r.cells.state.text, r.cells.length.text, r.href, r.actions.length])).toEqual([
+      ["Open", "—", `/microgrids/${MG}/incidents/${incident(1).id}`, 0],
+      ["Recovered", "2 h 5 min", `/microgrids/${MG}/incidents/${incident(2).id}`, 0],
+      ["Unchecked", "1 h", `/microgrids/${MG}/incidents/${incident(3).id}`, 0],
+    ]);
+    for (const row of model.body.rows) expect(Object.keys(row.cells).every((k) => (INCIDENTS_KEYS as readonly string[]).includes(k))).toBe(true);
+    expect(model.body.rows[0].entity).toEqual({ kind: "monitoring.incident", id: incident(1).id, label: "Grid outage" });
+  });
+
+  it("states an incident by its resolution, and its length from the detector's own record first", () => {
+    expect(incidentState({ resolved_at: null, resolution: null })).toBe("open");
+    expect(incidentState({ resolved_at: "x", resolution: "unchecked" })).toBe("unchecked");
+    expect(incidentState({ resolved_at: "x", resolution: "recovered" })).toBe("recovered");
+    expect(lengthMs(incident(1))).toBeNull();
+    expect(lengthMs(incident(1, { resolved_at: "2026-12-09T10:54:00Z", facts: { readings: 3, durationMs: 120_000 } }))).toBe(120_000);
+    expect(lengthMs(incident(1, { resolved_at: "2026-12-09T10:54:00Z", facts: { readings: 3 } }))).toBe(3_600_000);
+  });
+});
+
+describe("monitoring.incident", () => {
+  const build = (over: Partial<Parameters<typeof buildIncidentModel>[0]> = {}) =>
+    buildIncidentModel({
+      organizationId: ORG,
+      microgridId: MG,
+      timezone: "Africa/Kampala",
+      incident: incident(1),
+      gatewayName: null,
+      lastCheckedAt: "2026-12-09T11:58:00Z",
+      notices: { kind: "counts", rows: [] },
+      notifyingOn: true,
+      fmt,
+      ...over,
+    });
+
+  it("shows an open incident with when the microgrid was last checked, what was read, and where to look into the day", () => {
+    const model = build();
+    expect(model.title).toBe("Grid outage");
+    expect(keysOf(model)).toEqual(["state", "severity", "condition", "started", "opened", "last_checked", "voltage", "floor", "readings", "notices", "subscriptions", "day", "investigations"]);
+    expect(keysOf(model).every((k) => (INCIDENT_KEYS as readonly string[]).includes(k))).toBe(true);
+    expect(fieldOf(model, "notices")?.text).toBe(NO_NOTICES_TEXT);
+    // The day in the microgrid's zone: 09:54 UTC is 12:54 in Kampala, the same day.
+    expect(fieldOf(model, "day")).toMatchObject({ t: "ref", ref: { kind: "microgrid", id: MG, href: `/microgrids/${MG}/operations?date=2026-12-09` } });
+    expect(fieldOf(model, "investigations")).toMatchObject({ ref: { href: `/microgrids/${MG}/investigations` } });
+    expect(fieldOf(model, "subscriptions")).toMatchObject({ ref: { kind: "organization", id: ORG, href: `/organizations/${ORG}/notifications` } });
+    // Only Monitoring's own pages are LinkRefs.
+    expect(model.links?.map((l) => l.href)).toEqual([`/microgrids/${MG}/incidents`, `/microgrids/${MG}/setup/monitoring`]);
+    expect(model.actions).toEqual([]);
+  });
+
+  it("takes the day from the microgrid's zone, not UTC", () => {
+    const late = build({ incident: incident(1, { started_at: "2026-12-08T22:30:00Z" }) });
+    expect(fieldOf(late, "day")).toMatchObject({ ref: { href: `/microgrids/${MG}/operations?date=2026-12-09` } });
+  });
+
+  it("says Notifying is off instead of counting, gives no subscriptions reference then, and says when counts cannot be read", () => {
+    const off = build({ notices: { kind: "off" }, notifyingOn: false });
+    expect(fieldOf(off, "notices")?.text).toBe(NOTIFYING_OFF_TEXT);
+    expect(keysOf(off)).not.toContain("subscriptions");
+    expect(fieldOf(build({ notices: { kind: "unreadable" } }), "notices")?.text).toBe(NOTICES_UNREADABLE_TEXT);
+  });
+
+  it("counts notices per event and their deliveries by status, never naming anyone", () => {
+    const model = build({
+      notices: {
+        kind: "counts",
+        rows: [
+          { event: "resolved", notices: 1, pending: 1, sent: 1, failed: 1, dropped: 1 },
+          { event: "opened", notices: 1, pending: 0, sent: 2, failed: 0, dropped: 0 },
+          { event: "escalated", notices: 1, pending: 0, sent: 0, failed: 0, dropped: 0 },
+        ],
+      },
+    });
+    expect(model.body.sections.find((s) => s.title === "Notices")?.fields.map((f) => [f.key, f.value.text])).toEqual([
+      ["notices_opened", "1 notice: 2 sent"],
+      ["notices_escalated", "1 notice, nobody to send it to"],
+      ["notices_resolved", "1 notice: 1 sent, 1 waiting, 1 failed, 1 not sent"],
+      ["subscriptions", "Choose what you are told"],
+    ]);
+    expect(noticeLine({ event: "opened", notices: 2, pending: 3, sent: 0, failed: 0, dropped: 0 })).toBe("2 notices: 3 waiting");
+  });
+
+  it("shows an ended incident's length and no last check, and says an unchecked one did not recover", () => {
+    const recovered = build({ incident: incident(1, { resolved_at: "2026-12-09T11:00:00Z", resolution: "recovered", facts: { voltageV: 230, restoreV: 100, readings: 3, durationMs: 3_900_000 } }) });
+    expect(fieldOf(recovered, "length")?.text).toBe("1 h 5 min");
+    expect(keysOf(recovered)).not.toContain("last_checked");
+    expect(keysOf(recovered)).toContain("restore");
+    expect(recovered.subtitle).toBeUndefined();
+    const unchecked = build({ incident: incident(1, { resolved_at: "2026-12-09T11:00:00Z", resolution: "unchecked", facts: { readings: 3 } }) });
+    expect(unchecked.subtitle).toMatch(/checking stopped/);
+  });
+});
+
+const detectors = createDetectorRegistry().list();
+
+describe("monitoring.rules", () => {
+  const rule = (detector: string, enabled: boolean, params: Record<string, number>): MonitoringRule => ({
+    id: detector,
+    microgrid_id: MG,
+    detector,
+    enabled,
+    params,
+    created_at: "2026-12-01T08:00:00Z",
+    updated_at: "2026-12-02T08:00:00Z",
+    updated_by: null,
+  });
+  const build = (over: Partial<Parameters<typeof buildRulesModel>[0]> = {}) =>
+    buildRulesModel({
+      organizationId: ORG,
+      microgridId: MG,
+      timezone: "Africa/Kampala",
+      rules: [],
+      detectors,
+      notifyingOn: true,
+      hasGateway: true,
+      lastCheckedAt: null,
+      fmt,
+      ...over,
+    });
+
+  it("shows only the gateway check and the grid outage, each on its defaults until set, and offers to change each from what it shows", () => {
+    const model = build();
+    expect(model.body.sections.map((s) => s.title)).toEqual(["Gateway offline", "Grid outage", "Checking"]);
+    expect(keysOf(model).every((k) => (RULES_KEYS as readonly string[]).includes(k))).toBe(true);
+    expect(fieldOf(model, "gateway_offline_checked")?.text).toBe("On, with defaults");
+    expect(fieldOf(model, "grid_outage_settings")?.text).toBe("Outage below 50 V, back at 100 V; 3 checks in a row; 30 min quiet after an incident");
+    expect(model.actions).toEqual([
+      { action: "monitoring.set-rule", params: { id: MG }, label: "Change: Gateway offline", prefill: { detector: "gateway-offline", enabled: true, confirmations: 3, quiet_minutes: 30 } },
+      {
+        action: "monitoring.set-rule",
+        params: { id: MG },
+        label: "Change: Grid outage",
+        prefill: { detector: "grid-outage", enabled: true, confirmations: 3, quiet_minutes: 30, floor_v: 50, restore_v: 100 },
+      },
+    ]);
+    expect(model.notice).toBeUndefined();
+    expect(fieldOf(model, "told")).toMatchObject({ ref: { href: `/organizations/${ORG}/notifications` } });
+    expect(model.links?.map((l) => l.href)).toEqual([`/microgrids/${MG}/incidents`]);
+  });
+
+  it("shows a stored rule as it is, off included, and starts its form there", () => {
+    const model = build({ rules: [rule("grid-outage", false, { floorV: 60, restoreV: 120, confirmations: 4, quietMinutes: 45 })] });
+    expect(fieldOf(model, "grid_outage_checked")?.text).toBe("Off");
+    expect(fieldOf(model, "grid_outage_settings")?.text).toBe("Outage below 60 V, back at 120 V; 4 checks in a row; 45 min quiet after an incident");
+    expect(model.actions[1].prefill).toEqual({ detector: "grid-outage", enabled: false, confirmations: 4, quiet_minutes: 45, floor_v: 60, restore_v: 120 });
+  });
+
+  it("says incidents show only in MGM while Notifying is off, and that a microgrid with no gateway has nothing to check", () => {
+    const model = build({ notifyingOn: false, hasGateway: false });
+    expect(model.notice).toEqual({ tone: "warning", text: `${NO_GATEWAY_NOTICE}\n${NOTIFYING_OFF_NOTICE}` });
+    expect(fieldOf(model, "told")?.text).toMatch(/show only in MGM/);
+    expect(fieldOf(model, "gateways")).toMatchObject({ ref: { href: `/microgrids/${MG}/setup/openems-backend` } });
+  });
+
+  it("says plainly that Monitoring is off for a microgrid with both rules off, and not while either is on", () => {
+    const bothOff = build({
+      rules: [
+        rule("gateway-offline", false, { confirmations: 3, quietMinutes: 30 }),
+        rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 }),
+      ],
+    });
+    expect(bothOff.notice).toEqual({ tone: "warning", text: ALL_RULES_OFF_NOTICE });
+    // The scheduled check still reads such a microgrid's site (MON 5's run.ts
+    // reads before it plans), so the notice must not say it is not read or checked.
+    expect(ALL_RULES_OFF_NOTICE).not.toMatch(/not (read|checked)/);
+    // One off and the other on its defaults: the check still runs the other.
+    expect(build({ rules: [rule("grid-outage", false, { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 })] }).notice).toBeUndefined();
+  });
+
+  it(`warns in the page's warning notice while the grid outage rule is on with its restore level above ${RESTORE_V_WARN_ABOVE} V`, () => {
+    const grid = (enabled: boolean, restoreV: number) =>
+      build({ rules: [rule("grid-outage", enabled, { floorV: 50, restoreV, confirmations: 3, quietMinutes: 30 })] });
+    // On at 251 V: warned, as a warning, once, and not as a field as well.
+    const above = grid(true, 251);
+    expect(above.notice).toEqual({ tone: "warning", text: restoreVWarning(251) });
+    expect(above.notice?.text).toBe(
+      "The grid outage rule counts the grid as back only at 251 V or above. If the site's supply never reaches that, an outage won't end on its own.",
+    );
+    expect(keysOf(above).every((k) => (RULES_KEYS as readonly string[]).includes(k))).toBe(true);
+    expect(above.body.sections.find((s) => s.title === "Grid outage")?.fields.map((f) => f.key)).toEqual([
+      "grid_outage_checked",
+      "grid_outage_settings",
+      "grid_outage_changed",
+    ]);
+    // A warning, not a refusal: the rule is shown as it is, and its form starts there.
+    expect(fieldOf(above, "grid_outage_checked")?.text).toBe("On");
+    expect(above.actions[1].prefill).toMatchObject({ restore_v: 251 });
+    // At the threshold: no warning.
+    expect(grid(true, RESTORE_V_WARN_ABOVE).notice).toBeUndefined();
+    // Turned off, however high: no warning, since an off rule opens and ends no outage.
+    expect(grid(false, 260).notice).toBeUndefined();
+    // Beside Notifying's notice, the warning comes first.
+    expect(grid(true, 260).notice).toEqual({ tone: "warning", text: restoreVWarning(260) });
+    expect(build({ rules: [rule("grid-outage", true, { floorV: 50, restoreV: 260, confirmations: 3, quietMinutes: 30 })], notifyingOn: false }).notice).toEqual({
+      tone: "warning",
+      text: `${restoreVWarning(260)}\n${NOTIFYING_OFF_NOTICE}`,
+    });
+    // The defaults (back at 100 V) get no warning.
+    expect(build().notice).toBeUndefined();
+  });
+
+  it(`cautions in the form's restore level field, from the same threshold, that a site's supply may never reach above ${RESTORE_V_WARN_ABOVE} V`, () => {
+    const restoreV = (z.toJSONSchema(SetRuleBody) as { properties: Record<string, { description?: string }> }).properties.restore_v;
+    expect(restoreV.description).toMatch(new RegExp(`above ${RESTORE_V_WARN_ABOVE} V, a site's supply may never reach it$`));
+  });
+
+  it("writes a rule's settings in a sentence", () => {
+    expect(settingsText("gateway-offline", { confirmations: 3, quietMinutes: 30 })).toBe("3 checks in a row; 30 min quiet after an incident");
+  });
+});
+
+describe("monitoring.incidents watcher", () => {
+  it("gives one signal per open incident, critical first, then the longest open, leading to its page, and caps them", () => {
+    const signals = buildIncidentSignals({
+      incidents: [
+        incident(1),
+        incident(2, { detector: "gateway-offline", subject_edge_id: EDGE, severity: "critical", opened_at: "2026-12-09T11:00:00Z", facts: { readings: 3 } }),
+        incident(3, { resolved_at: "2026-12-09T11:00:00Z", resolution: "recovered" }),
+      ],
+      microgrids: new Map([[MG, { id: MG, name: "Example site", timezone: "Africa/Kampala" }]]),
+      gatewayNames: new Map([[EDGE, "pi2"]]),
+      fmt,
+    });
+    expect(signals.map((s) => [s.severity, s.title, s.href])).toEqual([
+      ["critical", "Example site: Gateway pi2 offline", `/microgrids/${MG}/incidents/${incident(2).id}`],
+      ["warn", "Example site: Grid outage", `/microgrids/${MG}/incidents/${incident(1).id}`],
+    ]);
+    expect(signals[0]).toMatchObject({ kind: "alarm", at: "2026-12-09T11:00:00.000Z", entity: { kind: "monitoring.incident" } });
+    const many = buildIncidentSignals({ incidents: Array.from({ length: 60 }, (_, i) => incident(i + 10)), microgrids: new Map(), gatewayNames: new Map(), fmt });
+    expect(many).toHaveLength(MAX_SIGNALS_PER_SOURCE);
+  });
+});
+
+describe("monitoring.checking watcher", () => {
+  const mg = (id: string, over: Partial<CheckedMicrogrid> = {}): CheckedMicrogrid => ({
+    id,
+    name: id,
+    timezone: "Africa/Kampala",
+    createdAt: "2026-11-01T08:00:00Z",
+    hasGateway: true,
+    ...over,
+  });
+  const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+  const on = (over: Partial<Pick<CheckedMicrogrid, "hasGateway"> & { anyRuleOn: boolean }> = {}) => ({ hasGateway: true, anyRuleOn: true, ...over });
+  const rule = (microgrid: string, detector: string, enabled: boolean) => ({ microgrid_id: microgrid, detector, enabled, params: {} });
+  const bothOff = (microgrid: string) => [rule(microgrid, "gateway-offline", false), rule(microgrid, "grid-outage", false)];
+
+  it("judges Metering off first, then no gateway, then the last evaluation and attempt", () => {
+    const fresh = { last_evaluated_at: ago(60_000), last_attempt_at: ago(60_000) };
+    expect(checkingReason(on(), fresh, false, NOW)).toBe("metering_off");
+    expect(checkingReason(on({ hasGateway: false }), fresh, true, NOW)).toBe("no_gateway");
+    expect(checkingReason(on(), fresh, true, NOW)).toBeNull();
+    expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS - 1), last_attempt_at: null }, true, NOW)).toBeNull();
+    expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(60_000) }, true, NOW)).toBe("failing");
+    expect(checkingReason(on(), { last_evaluated_at: null, last_attempt_at: ago(60_000) }, true, NOW)).toBe("failing");
+    expect(checkingReason(on(), { last_evaluated_at: null, last_attempt_at: null }, true, NOW)).toBe("never");
+    expect(checkingReason(on(), undefined, true, NOW)).toBe("never");
+    expect(checkingReason(on(), { last_evaluated_at: ago(NOT_CHECKED_AFTER_MS), last_attempt_at: ago(NOT_CHECKED_AFTER_MS) }, true, NOW)).toBe("stale");
+  });
+
+  it("reports a microgrid tried and never evaluated (its attempts row only, 20261212180000) as critical, not as never checked", () => {
+    const signals = buildCheckingSignals({
+      microgrids: [mg("a-tried")],
+      health: [{ microgrid_id: "a-tried", last_evaluated_at: null, last_attempt_at: ago(30_000) }],
+      rules: [],
+      detectors,
+      meteringOn: true,
+      now: NOW,
+      fmt,
+    });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toMatchObject({ severity: "critical", title: "a-tried: checks are not completing", at: "2026-11-01T08:00:00.000Z" });
+    expect(signals[0].facts).toBeUndefined();
+  });
+
+  it("gives one signal per microgrid not being checked, critical first, each leading to its rules page with a time that does not move", () => {
+    const signals = buildCheckingSignals({
+      microgrids: [mg("a-never"), mg("b-ok"), mg("c-stale"), mg("d-nogateway", { hasGateway: false }), mg("e-failing")],
+      health: [
+        { microgrid_id: "a-never", last_evaluated_at: null, last_attempt_at: null },
+        { microgrid_id: "b-ok", last_evaluated_at: ago(60_000), last_attempt_at: ago(60_000) },
+        { microgrid_id: "c-stale", last_evaluated_at: "2026-12-09T11:00:00Z", last_attempt_at: "2026-12-09T11:00:00Z" },
+        { microgrid_id: "e-failing", last_evaluated_at: "2026-12-09T10:00:00Z", last_attempt_at: ago(30_000) },
+      ],
+      rules: [],
+      detectors,
+      meteringOn: true,
+      now: NOW,
+      fmt,
+    });
+    expect(signals.map((s) => [s.id, s.severity, s.kind, s.title, s.at])).toEqual([
+      ["c-stale", "critical", "alarm", "c-stale: not checked for over ten minutes", "2026-12-09T11:00:00.000Z"],
+      ["e-failing", "critical", "alarm", "e-failing: checks are not completing", "2026-12-09T10:00:00.000Z"],
+      ["a-never", "warn", "alarm", "a-never: not checked yet", "2026-11-01T08:00:00.000Z"],
+      ["d-nogateway", "warn", "your-move", "d-nogateway: cannot be checked until it has a gateway", "2026-11-01T08:00:00.000Z"],
+    ]);
+    for (const s of signals) expect(s.href).toBe(`/microgrids/${s.id}/setup/monitoring`);
+  });
+
+  it("reports every microgrid as not checked while Metering is off", () => {
+    const signals = buildCheckingSignals({
+      microgrids: [mg("a"), mg("b")],
+      health: [{ microgrid_id: "a", last_evaluated_at: ago(60_000), last_attempt_at: ago(60_000) }],
+      rules: [],
+      detectors,
+      meteringOn: false,
+      now: NOW,
+      fmt,
+    });
+    expect(signals.map((s) => s.title)).toEqual(["a: not being checked, because Metering is off", "b: not being checked, because Metering is off"]);
+  });
+
+  it("gives no signal for a microgrid with both rules off, however long ago it was checked, and still reports the others", () => {
+    const stale = { last_evaluated_at: "2026-12-09T11:00:00Z", last_attempt_at: "2026-12-09T11:00:00Z" };
+    const build = (meteringOn: boolean) =>
+      buildCheckingSignals({
+        microgrids: [mg("a-off"), mg("b-off-nogateway", { hasGateway: false }), mg("c-one-on")],
+        health: [
+          { microgrid_id: "a-off", ...stale },
+          { microgrid_id: "c-one-on", ...stale },
+        ],
+        // c-one-on has its gateway check off and its grid outage on its defaults.
+        rules: [...bothOff("a-off"), ...bothOff("b-off-nogateway"), rule("c-one-on", "gateway-offline", false)],
+        detectors,
+        meteringOn,
+        now: NOW,
+        fmt,
+      });
+    expect(build(true).map((s) => [s.id, s.severity, s.title])).toEqual([["c-one-on", "critical", "c-one-on: not checked for over ten minutes"]]);
+    expect(build(false).map((s) => s.id)).toEqual(["c-one-on"]);
+    expect(checkingReason(on({ anyRuleOn: false }), stale, true, NOW)).toBeNull();
+    expect(checkingReason(on({ anyRuleOn: false, hasGateway: false }), undefined, false, NOW)).toBeNull();
+  });
+});

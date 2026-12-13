@@ -105,12 +105,13 @@ openai_api_key = "env(OPENAI_API_KEY)"
 
 # Email testing server. Emails sent with the local dev setup are not actually sent - rather, they
 # are monitored, and you can view the emails that would have been sent from the web interface.
-[inbucket]
+[local_smtp]
 enabled = true
 # Port to use for the email testing server web interface.
 port = 54324
-# Uncomment to expose additional ports for testing user applications that send emails.
-# smtp_port = 54325
+# The SMTP port the local mail catcher listens on. MGM's deployment sender
+# points here in local development (MGM_SMTP_URL=smtp://127.0.0.1:54325).
+smtp_port = 54325
 # pop3_port = 54326
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
@@ -209,8 +210,13 @@ web3 = 30
 # secret = ""
 
 [auth.email]
-# Allow/disallow new user signups via email to your project.
-enable_signup = true
+# Turns Auth's own email endpoints (/otp for email, /magiclink, sign-up, /resend,
+# /recover and password sign-in) on or off for every user. MGM's sign-in
+# (RFC #186) uses /admin/generate_link and /verify, which do not read it in
+# Auth v2.198.0; if sign-in moves to /otp or /magiclink, or a later Auth
+# checks it there, false would lock everyone out. To stop new sign-ups only,
+# use enable_signup under [auth].
+enabled = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
@@ -220,10 +226,12 @@ enable_confirmations = false
 secure_password_change = false
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
-# Number of characters used in the email OTP.
-otp_length = 6
+# Number of characters used in the email OTP. Ten, so the one-time token a
+# sign-in link carries is long (RFC #186); production sets the same.
+otp_length = 10
 # Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 3600
+# Sign-in links last 15 minutes (RFC #186); production sets the same.
+otp_expiry = 900
 
 # Use a production-ready SMTP server
 # [auth.email.smtp]
@@ -247,8 +255,9 @@ otp_expiry = 3600
 # content_path = "./templates/password_changed_notification.html"
 
 [auth.sms]
-# Allow/disallow new user signups via SMS to your project.
-enable_signup = false
+# Turns the SMS provider on or off for every user, existing users included.
+# To stop new sign-ups only, use enable_signup under [auth].
+enabled = false
 # If enabled, users need to confirm their phone number before signing in.
 enable_confirmations = false
 # Template for sending OTP to users
@@ -273,9 +282,13 @@ max_frequency = "5s"
 # uri = "pg-functions://postgres/auth/before-user-created-hook"
 
 # This hook runs before a token is issued and allows you to add additional claims based on the authentication method used.
-# [auth.hook.custom_access_token]
-# enabled = true
-# uri = "pg-functions://<database>/<schema>/<hook_name>"
+# MGM refuses a token for a password or recovery sign-in here (RFC #186 § 6):
+# people sign in by the emailed link only. It also refuses a client of the
+# OAuth server below that mgm_clients does not list, and writes a listed
+# client's kind into its token (ADR-008 decision 2).
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/public/fn_auth_access_token_hook"
 
 # Configure one of the supported SMS providers: `twilio`, `twilio_verify`, `messagebird`, `textlocal`, `vonage`.
 [auth.sms.twilio]
@@ -354,13 +367,17 @@ enabled = false
 # Obtain from https://clerk.com/setup/supabase
 # domain = "example.clerk.accounts.dev"
 
-# OAuth server configuration
+# OAuth server configuration. Clients that are not a browser (the CLI and
+# the assistant bridge, RFC #259, ADR-008) sign in through it.
+# fn_auth_access_token_hook refuses a client mgm_clients does not list
+# (docs/setup.md, "Clients that are not a browser").
 [auth.oauth_server]
 # Enable OAuth server functionality
-enabled = false
-# Path for OAuth consent flow UI
+enabled = true
+# Path for OAuth consent flow UI: MGM's consent page (#271), under site_url.
 authorization_url_path = "/oauth/consent"
-# Allow dynamic client registration
+# Allow dynamic client registration. Off: an installation registers its two
+# clients itself.
 allow_dynamic_registration = false
 
 [edge_runtime]

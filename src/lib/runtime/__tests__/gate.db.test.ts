@@ -4,16 +4,19 @@
  *
  * The unit tests in gate.test.ts prove the gate asks the right questions
  * with a fake client. This suite proves real PostgREST + RLS answer them:
- *   - every target kind's embedded select resolves the owning organization
- *     for an org_manager of that organization and for a super_admin;
+ *   - every target kind's lookup resolves the owning organization for an
+ *     org_manager of that organization and for a super_admin;
  *   - an org_manager of another organization resolves nothing (RLS hides
  *     the row and the gate does not leak plugin state across orgs);
  *   - writes are refused with 409 `<plugin>_disabled` while the plugin is
- *     off, reads pass, and enabling the plugin lets the write through.
+ *     off, reads pass, and enabling the plugin lets the write through;
+ *   - the operations plugin and the assistant are off without a row, and
+ *     only the organization's staff can turn them on.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   assertEnvironmentReady,
   cleanupTestData,
@@ -22,7 +25,15 @@ import {
   shouldSkip,
   type TestUser,
 } from "@/lib/supabase/__tests__/rls.helpers";
-import { MGM_BUNDLED_PLUGINS, getBundledPlugin } from "@/lib/plugins/bundled";
+import {
+  CORE_ENTITY_KINDS,
+  MGM_BUNDLED_PLUGINS,
+  ASSISTANT_PLUGIN_NAME,
+  ASSISTANT_PLUGIN_VERSION,
+  OPERATIONS_PLUGIN_NAME,
+  OPERATIONS_PLUGIN_VERSION,
+  getBundledPlugin,
+} from "@/lib/plugins/bundled";
 import { MgmGate, resolveTargetOrganization, type GateTarget } from "../gate";
 import type { MgmCatalog } from "../services";
 
@@ -33,16 +44,19 @@ const F = {
   microgridA: "e7000000-0000-4000-8002-000000000001",
   edgeA: "e7000000-0000-4000-8003-000000000001",
   deviceA: "e7000000-0000-4000-8004-000000000001",
-  householdA: "e7000000-0000-4000-8005-000000000001",
+  tenantA: "e7000000-0000-4000-8005-000000000001",
   rateA: "e7000000-0000-4000-8006-000000000001",
   periodA: "e7000000-0000-4000-8007-000000000001",
   lineItemA: "e7000000-0000-4000-8008-000000000001",
+  merchantA: "e7000000-0000-4000-8009-000000000001",
+  attemptA: "e7000000-0000-4000-800a-000000000001",
 };
 
 const EMAILS = {
   managerA: "gate-db-manager-a@test.local",
   managerB: "gate-db-manager-b@test.local",
   superAdmin: "gate-db-super@test.local",
+  tenantA: "gate-db-tenant-a@test.local",
 };
 
 const catalog: MgmCatalog = {
@@ -58,14 +72,17 @@ const TARGETS: GateTarget[] = [
   { kind: "microgrid", id: F.microgridA },
   { kind: "edge", id: F.edgeA },
   { kind: "device", id: F.deviceA },
+  { kind: "tenant", id: F.tenantA },
   { kind: "billingPeriod", id: F.periodA },
   { kind: "lineItem", id: F.lineItemA },
   { kind: "rateSchedule", id: F.rateA },
+  { kind: "paymentAttempt", id: F.attemptA },
 ];
 
 let managerA: TestUser;
 let managerB: TestUser;
 let superAdmin: TestUser;
+let tenantA: TestUser;
 
 async function setPlugin(plugin: string, enabled: boolean) {
   const svc = await serviceClient();
@@ -84,10 +101,29 @@ async function insert(table: string, rows: Record<string, unknown> | Record<stri
   if (error) throw new Error(`[fixture] ${table}: ${error.message}`);
 }
 
+// Removes the fixture organizations. payment_merchant_versions references
+// organizations without ON DELETE CASCADE, so its rows go first, as in
+// billing_period_delete_guard.test.ts; if that foreign key gains a cascade,
+// this delete becomes a no-op. Org A holds a payment attempt, which the
+// billing retention guards (20261103160000) keep, so cleanupTestData purges
+// Org A as the database owner.
+async function cleanup() {
+  const svc = await serviceClient();
+  const { error } = await svc
+    .from("payment_merchant_versions")
+    .delete()
+    .in("org_id", [F.orgA, F.orgB]);
+  if (error) throw new Error(`[cleanup] payment_merchant_versions: ${error.message}`);
+  await cleanupTestData({ orgIds: [F.orgA, F.orgB], userEmails: Object.values(EMAILS) });
+}
+
+// Both hooks may purge Org A as the database owner through the supabase CLI,
+// so they allow more than the default hook timeout, as
+// billing_period_delete_guard.test.ts does.
 beforeAll(async () => {
   if (shouldSkip()) return;
   await assertEnvironmentReady();
-  await cleanupTestData({ orgIds: [F.orgA, F.orgB], userEmails: Object.values(EMAILS) });
+  await cleanup();
 
   await insert("organizations", [
     { id: F.orgA, name: "Gate DB Org A" },
@@ -113,10 +149,10 @@ beforeAll(async () => {
     device_type: "consumption_meter",
     openems_component_id: "gate-db-meter-a",
   });
-  await insert("households", {
-    id: F.householdA,
+  await insert("tenants", {
+    id: F.tenantA,
     microgrid_id: F.microgridA,
-    display_name: "Gate DB Household A",
+    display_name: "Gate DB Tenant A",
     primary_phone: "+256700007001",
   });
   await insert("rate_schedules", {
@@ -136,23 +172,45 @@ beforeAll(async () => {
   await insert("billing_line_items", {
     id: F.lineItemA,
     billing_period_id: F.periodA,
-    household_id: F.householdA,
+    tenant_id: F.tenantA,
     device_id: F.deviceA,
     usage_kwh: 1,
     total_amount: 500,
+  });
+  // Merchant account first: the payment_account_snapshot trigger writes the
+  // version row that payment_attempt_scope requires.
+  await insert("payment_merchant_accounts", {
+    id: F.merchantA,
+    org_id: F.orgA,
+    display_name: "Gate DB Merchant A",
+  });
+  await insert("payment_attempts", {
+    id: F.attemptA,
+    org_id: F.orgA,
+    line_item_id: F.lineItemA,
+    community_id: F.communityA,
+    merchant_account_id: F.merchantA,
+    merchant_account_version: 1,
+    amount: 500,
+    merchant_reference: `GATE-DB-${F.attemptA}`,
   });
 
   managerA = await createTestUser({ email: EMAILS.managerA, role: "org_manager", scopeId: F.orgA });
   managerB = await createTestUser({ email: EMAILS.managerB, role: "org_manager", scopeId: F.orgB });
   superAdmin = await createTestUser({ email: EMAILS.superAdmin, role: "super_admin" });
-});
+  tenantA = await createTestUser({ email: EMAILS.tenantA, role: "tenant", scopeId: F.tenantA });
+}, 60_000);
 
 afterAll(async () => {
   if (shouldSkip()) return;
-  await cleanupTestData({ orgIds: [F.orgA, F.orgB], userEmails: Object.values(EMAILS) });
-});
+  await cleanup();
+}, 60_000);
 
 describe.skipIf(shouldSkip())("MGM runtime gate against the database", () => {
+  it("has a fixture for every core entity kind", () => {
+    expect(TARGETS.map((target) => target.kind).sort()).toEqual([...CORE_ENTITY_KINDS].sort());
+  });
+
   it.each(TARGETS.map((target) => [target.kind, target] as const))(
     "resolves a %s to its organization for that organization's manager",
     async (_kind, target) => {
@@ -244,5 +302,66 @@ describe.skipIf(shouldSkip())("MGM runtime gate against the database", () => {
         method: "PATCH",
       })
     ).resolves.toEqual({ ok: true, organizationId: F.orgA });
+  });
+  it.each([
+    [OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSION, "operations_disabled"],
+    [ASSISTANT_PLUGIN_NAME, ASSISTANT_PLUGIN_VERSION, "assistant_disabled"],
+  ] as const)("keeps the %s plugin off without a row; its organization's manager turns it on, a tenant cannot", async (PLUGIN, VERSION, OFF_CODE) => {
+    const svc = await serviceClient();
+    const enabledFor = async (client: SupabaseClient) => {
+      const { data, error } = await client.rpc("mgm_plugin_enabled_for_org", {
+        _org_id: F.orgA,
+        _plugin_name: PLUGIN,
+      });
+      expect(error).toBeNull();
+      return data as boolean;
+    };
+    const setPlugin = (client: SupabaseClient, enabled: boolean) =>
+      client.rpc("fn_mgm_set_plugin_enabled", {
+        _org_id: F.orgA,
+        _plugin_name: PLUGIN,
+        _plugin_version: VERSION,
+        _enabled: enabled,
+      });
+
+    await svc.from("mgm_plugins").delete().eq("org_id", F.orgA).eq("plugin_name", PLUGIN);
+    try {
+      for (const client of [svc, managerA.client, tenantA.client]) expect(await enabledFor(client)).toBe(false);
+      await expect(
+        gate.check(managerA.client, {
+          plugin: PLUGIN,
+          target: { kind: "organization", id: F.orgA },
+          method: "POST",
+        })
+      ).resolves.toMatchObject({ ok: false, status: 409, code: OFF_CODE });
+
+      // Turning a plugin on needs organization access, which a tenant and
+      // another organization's manager do not hold.
+      for (const client of [tenantA.client, managerB.client]) {
+        const { error } = await setPlugin(client, true);
+        expect(error?.code).toBe("42501");
+      }
+      expect(await enabledFor(svc)).toBe(false);
+
+      const on = await setPlugin(managerA.client, true);
+      expect(on.error).toBeNull();
+      expect(on.data).toMatchObject({
+        org_id: F.orgA,
+        plugin_name: PLUGIN,
+        version: VERSION,
+        enabled: true,
+      });
+      expect(await enabledFor(managerA.client)).toBe(true);
+      // The audit log's plugin-name CHECK accepts the name too.
+      const audit = await svc
+        .from("mgm_plugin_audit_log")
+        .select("action, new_enabled")
+        .eq("org_id", F.orgA)
+        .eq("plugin_name", PLUGIN);
+      expect(audit.error).toBeNull();
+      expect(audit.data).toEqual([{ action: "enabled", new_enabled: true }]);
+    } finally {
+      await svc.from("mgm_plugins").delete().eq("org_id", F.orgA).eq("plugin_name", PLUGIN);
+    }
   });
 });

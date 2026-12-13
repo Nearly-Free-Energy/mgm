@@ -6,18 +6,33 @@ import { createOpenEmsClient, OpenEmsError } from "@/lib/openems";
 import { getMicrogridEmsConfig } from "@/lib/openems/config";
 import { classifyDeviceType } from "@/lib/openems/classify";
 import { channelAddressFor } from "@/lib/openems/channel-address";
-import type { DiscoveredDevice, EdgeDiscoveryResponse } from "@/lib/openems/types";
+import { parseOpenEmsId } from "@/lib/openems/ids";
+import type {
+  DiscoveredDevice,
+  EdgeDiscoveryResponse,
+  SkippedComponent,
+} from "@/lib/openems/types";
 
 /**
- * Nature IDs for device types supported by Discover.
- * Expanded from ElectricityMeter-only to include Ess, Evcs, Inverter
- * so battery / EV charger / inverter device types are discoverable.
+ * OpenEMS nature IDs whose components Discover lists. These are the Java
+ * interface names OpenEMS reports in a factory's `natureIds`, so each must be
+ * a real interface in the OpenEMS release the edges run (NFE's fork,
+ * github.com/Nearly-Free-Energy/openems) — a name OpenEMS does not have
+ * matches nothing and hides that whole kind of device without an error.
+ *
+ *   - ElectricityMeter: every meter, and every PV inverter, since
+ *     `ManagedSymmetricPvInverter` extends it.
+ *   - SymmetricEss: every battery (ESS). `HybridEss`, `ManagedSymmetricEss`
+ *     and the asymmetric and single-phase ESS natures all extend it, so one
+ *     name covers them. There is no plain `io.openems.edge.ess.api.Ess`.
+ *   - Evcs: EV chargers.
+ *
+ * If OpenEMS renames or moves one of these interfaces, revisit this list.
  */
 const SUPPORTED_NATURE_IDS = [
   "io.openems.edge.meter.api.ElectricityMeter",
-  "io.openems.edge.ess.api.Ess",
+  "io.openems.edge.ess.api.SymmetricEss",
   "io.openems.edge.evcs.api.Evcs",
-  "io.openems.edge.inverter.api.Inverter",
 ];
 
 const UUID_RE =
@@ -36,10 +51,20 @@ const UUID_RE =
  * Edge lookup precedes permission check (matches delete-preview/route.ts pattern)
  * so a non-existent edge yields 404, not 403 — avoids existence leak.
  *
+ * Components whose id does not fit OPENEMS_ID_PATTERN (`@/lib/openems/ids`)
+ * exactly as OpenEMS sent it are left out of `devices` and listed in
+ * `skipped`: POST /api/devices and the database would refuse to store them,
+ * and a trimmed copy would name a component OpenEMS does not have. Each
+ * skipped entry carries the type Discover suggests for it, as a listed
+ * device does, so a surface that offers one type can name only the skipped
+ * components of that type.
+ *
  * Error handling split:
  *   - getEdgesStatus: not wrapped in catch — errors surface as 503
  *   - getEdgeConfig: wrapped in .catch(() => null) — offline edge → 200 with
  *     { online: false, devices: [] }, preserving the old route's lenient behavior
+ *   - the read of the edge's saved devices: a failure answers 503, so no
+ *     device is marked new (`alreadyAdded: false`) without that read
  */
 export async function GET(
   _request: NextRequest,
@@ -102,7 +127,7 @@ export async function GET(
   // Resolve per-microgrid OpenEMS config.
   //
   // Post-#200 (00032) org_managers are intentionally allowed here — this is
-  // the Add-Household wizard's inline discovery path, which is the surface
+  // the Add-Tenant wizard's inline discovery path, which is the surface
   // that motivated the widening. There is no super_admin gate at this
   // position by design.
   //
@@ -239,6 +264,7 @@ export async function GET(
 
   // Classify components whose factory exposes a supported nature.
   const discovered: DiscoveredDevice[] = [];
+  const skipped: SkippedComponent[] = [];
 
   for (const [componentId, component] of Object.entries(config.components)) {
     const factory = config.factories[component.factoryId];
@@ -254,6 +280,16 @@ export async function GET(
       matchedNature,
       component.alias
     );
+
+    if (parseOpenEmsId(componentId) !== componentId) {
+      skipped.push({
+        componentId: componentId.slice(0, 100),
+        reason: "invalid_component_id",
+        suggestedDeviceType,
+      });
+      continue;
+    }
+
     const openemsChannelAddress = channelAddressFor(componentId, suggestedDeviceType);
 
     discovered.push({
@@ -270,8 +306,11 @@ export async function GET(
   // Dedup: query devices by (edge_id DB UUID, openems_component_id).
   // Dedup key is (edge_id, openems_component_id) — UNIQUE constraint
   // in 00001_schema.sql:144. No channel-address fallback.
+  // A failed read answers 503 rather than listing every device as new: the
+  // pages save what this marks new, and a saved device sent to
+  // POST /api/devices refuses the whole list (409).
   if (discovered.length > 0) {
-    const { data: existingDevices } = await supabase
+    const { data: existingDevices, error: existingErr } = await supabase
       .from("devices")
       .select("openems_component_id")
       .eq("edge_id", edgeId)
@@ -279,6 +318,27 @@ export async function GET(
         "openems_component_id",
         discovered.map((d) => d.componentId)
       );
+
+    if (existingErr) {
+      console.info(
+        JSON.stringify({
+          event: "openems.discover_devices",
+          microgrid_id: edge.microgrid_id,
+          edge_id: edgeId,
+          openems_edge_id: openemsEdgeId,
+          actor_user_id: user?.id ?? null,
+          online,
+          status: "saved_devices_unread",
+          device_count: discovered.length,
+          duration_ms: Date.now() - startedAt,
+          at: new Date().toISOString(),
+        })
+      );
+      return NextResponse.json(
+        { error: "Could not check which devices are already saved on this edge. Try again shortly." },
+        { status: 503 }
+      );
+    }
 
     const existingComponentIds = new Set(
       (existingDevices ?? []).map((d) => d.openems_component_id ?? "")
@@ -299,6 +359,7 @@ export async function GET(
       online,
       status: "success",
       device_count: discovered.length,
+      skipped_count: skipped.length,
       duration_ms: Date.now() - startedAt,
       at: new Date().toISOString(),
     })
@@ -308,6 +369,7 @@ export async function GET(
     edgeId: openemsEdgeId,
     online,
     devices: discovered,
+    skipped,
   };
   return NextResponse.json(response);
 }

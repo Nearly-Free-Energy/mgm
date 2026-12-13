@@ -6,7 +6,8 @@
  *   - Profile section always renders; email is read-only.
  *   - Role section is hidden when canChangeRole = false.
  *   - Revoke button is hidden when canRevoke = false.
- *   - Clicking Revoke opens the ConfirmDialog.
+ *   - Clicking Revoke opens the ConfirmDialog, which asks for the person's
+ *     address typed and sends it as the route requires (org.remove-user).
  *   - Resend invitation (UX5b):
  *       * Hidden when target.email_confirmed_at is non-null (Active).
  *       * Visible when target.email_confirmed_at is null (Invited).
@@ -63,6 +64,10 @@ describe("EditUserDialog — render", () => {
     expect(screen.getByText("Profile")).toBeDefined();
     const emailInput = screen.getByLabelText(/^Email$/i) as HTMLInputElement;
     expect(emailInput.readOnly).toBe(true);
+    // No one can change it in MGM, so the dialog does not send a super admin
+    // to "an admin" (#238).
+    expect(screen.getByText("Sign-in address. It can't be changed in MGM.")).toBeDefined();
+    expect(screen.queryByText(/contact admin/i)).toBeNull();
   });
 
   it("hides the Role section when canChangeRole is false", () => {
@@ -137,6 +142,34 @@ describe("EditUserDialog — render", () => {
     // with label "Revoke access" — two buttons with that accessible name now
     // exist. The confirm-dialog title "Revoke access?" is distinct.
     expect(screen.getByText(/revoke access\?/i)).toBeDefined();
+  });
+
+  it("enables the revoke only once the address is typed, and sends it as the route requires", async () => {
+    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    render(
+      <EditUserDialog
+        open
+        onOpenChange={() => {}}
+        target={baseTarget()}
+        callerRole="super_admin"
+        canChangeRole
+        canRevoke
+        orgs={orgList()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^revoke access$/i }));
+    const confirm = () => screen.getAllByRole("button", { name: /^revoke access$/i }).at(-1)!;
+    expect(confirm().hasAttribute("disabled")).toBe(true);
+    fireEvent.change(screen.getByLabelText(/type their email address to confirm/i), { target: { value: "alice@nfe.local" } });
+    expect(confirm().hasAttribute("disabled")).toBe(false);
+    fireEvent.click(confirm());
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(url).toBe("/api/users/11111111-1111-4000-8000-000000000001");
+    expect((init as RequestInit).method).toBe("DELETE");
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ confirmation: { acknowledged: [], typed: "alice@nfe.local" } });
+    fetchSpy.mockRestore();
   });
 });
 
@@ -337,5 +370,41 @@ describe("EditUserDialog — resend invitation (UX5b / #184)", () => {
     });
 
     fetchSpy.mockRestore();
+  });
+});
+
+describe("EditUserDialog — connected apps (#273)", () => {
+  const CLI = {
+    clientId: "7c0f3a5e-1b2d-4e8f-9a6b-3c4d5e6f7a8b",
+    kind: "operator" as const,
+    label: "MGM CLI",
+    grantedAt: "2026-11-30T10:00:00Z",
+    sessions: 1,
+  };
+  const dialog = (apps?: (typeof CLI)[]) =>
+    render(
+      <EditUserDialog
+        open
+        onOpenChange={() => {}}
+        target={baseTarget()}
+        callerRole="org_manager"
+        canChangeRole={false}
+        canRevoke={false}
+        apps={apps}
+        orgs={orgList()}
+      />
+    );
+
+  it("lists the apps the caller may end, each with End app", () => {
+    dialog([CLI]);
+    expect(screen.getByText("Connected apps")).toBeDefined();
+    expect(screen.getByRole("button", { name: "End Command line for alice@nfe.local" })).toBeDefined();
+  });
+
+  it("shows no section when the person has none the caller may end", () => {
+    dialog([]);
+    expect(screen.queryByText("Connected apps")).toBeNull();
+    dialog(undefined);
+    expect(screen.queryByText("Connected apps")).toBeNull();
   });
 });

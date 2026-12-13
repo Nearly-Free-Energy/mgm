@@ -11,6 +11,7 @@ vi.mock("@/lib/auth/access", () => ({
 
 vi.mock("@/lib/plugins/state", () => ({
   isBillingEnabled: async () => pluginEnabled,
+  isPluginEnabledForOrg: async () => pluginEnabled,
 }));
 
 const ORG_ID = "550e8400-e29b-41d4-a716-446655440000";
@@ -73,13 +74,6 @@ describe("composeBilling", () => {
       status: 409,
       code: "billing_disabled",
     });
-  });
-
-  it("allows read-only composition when disabled", async () => {
-    pluginEnabled = false;
-    const result = await composeBilling({ supabase: makeSupabase(), organizationId: ORG_ID, readOnly: true });
-    expect(result.ok).toBe(true);
-    if (result.ok) await result.data.dispose();
   });
 
   it("provides a scoped capability and deactivates it on dispose", async () => {

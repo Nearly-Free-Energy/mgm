@@ -19,7 +19,13 @@
  *      surface a `<Banner tone="destructive">` inline on the detail page
  *      using `data.error`.
  *   4. User types name, clicks Confirm → ConfirmDialog's internal async
- *      confirm fires `DELETE /api/<kind>/<id>`.
+ *      confirm fires `DELETE /api/<kind>/<id>` with the name typed, as
+ *      `{ confirmation: { acknowledged: [], typed } }`: the organization,
+ *      community, microgrid and edge routes refuse a delete without it
+ *      (428), as the GUI host's typed step sends it. The dialog enables
+ *      Confirm only once the input, trimmed, is the preview's name, so
+ *      `typed` is that name. If a route stops requiring it, a delete from
+ *      this button still sends it; if one starts refusing a body, revisit.
  *   5. DELETE 204 → `router.refresh()` then `router.push(<parent-path>)`
  *      with `?deleted=<kind>&name=<encoded-name>` so the parent page can
  *      render its success banner (AC-UI-7).
@@ -39,6 +45,7 @@ import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Banner } from "@/components/ui/banner";
 import { BlastRadiusList } from "@/components/entity-deletion/BlastRadiusList";
+import { microgridHref } from "@/lib/microgrid-links";
 import type {
   DescendantCounts,
   EntityKind,
@@ -62,13 +69,20 @@ export interface DeleteEntityButtonProps {
   entity: EntityKind;
   id: string;
   name: string;
+  /**
+   * When set, a failed preview is reported here (and `null` when a new
+   * attempt starts) instead of rendering the inline banner. For callers that
+   * keep this component in a hidden wrapper and trigger it from elsewhere,
+   * where the inline banner would never be seen.
+   */
+  onPreviewError?: (message: string | null) => void;
 }
 
 const KIND_LABEL: Record<EntityKind, string> = {
-  organization: "Organization",
-  community: "Community",
-  microgrid: "Microgrid",
-  edge: "Edge",
+  organization: "organization",
+  community: "community",
+  microgrid: "microgrid",
+  edge: "edge",
 };
 
 function apiBaseFor(entity: EntityKind): string {
@@ -98,11 +112,16 @@ function parentPathFor(entity: EntityKind, parent: Parent): string {
     case "microgrid":
       // For edge deletes, redirect back to the edges sub-route.
       if (entity === "edge") return `/microgrids/${parent.id}/setup/edges`;
-      return `/microgrids/${parent.id}`;
+      return microgridHref(parent.id);
   }
 }
 
-export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps) {
+export function DeleteEntityButton({
+  entity,
+  id,
+  name,
+  onPreviewError,
+}: DeleteEntityButtonProps) {
   const router = useRouter();
   const [isOpening, setIsOpening] = React.useState(false);
   const [dialogOpen, setDialogOpen] = React.useState(false);
@@ -111,8 +130,13 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
 
   const kindLabel = KIND_LABEL[entity];
 
+  function reportError(message: string | null) {
+    if (onPreviewError) onPreviewError(message);
+    else setTopError(message);
+  }
+
   async function handleOpen() {
-    setTopError(null);
+    reportError(null);
     setIsOpening(true);
     try {
       const res = await fetch(`${apiBaseFor(entity)}/${id}/delete-preview`, {
@@ -127,7 +151,7 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
         } catch {
           // body not JSON — stick with default message.
         }
-        setTopError(errMsg);
+        reportError(errMsg);
         setIsOpening(false);
         return;
       }
@@ -136,7 +160,7 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
       setDialogOpen(true);
       setIsOpening(false);
     } catch (err) {
-      setTopError(
+      reportError(
         err instanceof Error
           ? err.message
           : "Unable to load delete preview."
@@ -149,12 +173,16 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
     if (!preview) throw new Error("Delete preview is missing.");
     const res = await fetch(`${apiBaseFor(entity)}/${id}`, {
       method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        confirmation: { acknowledged: [], typed: preview.entity.name },
+      }),
     });
     if (res.status === 204) {
       // Bust the Server-Component cache for the CURRENT route, then push.
       // The DELETE route also calls `revalidatePath(..., "layout")` for
       // parent-scoped trees (AC-UI-6), so the combination covers both
-      // the current route and nav/sidebar caches.
+      // the current route and the shell's navigation caches.
       router.refresh();
       const parentPath = parentPathFor(entity, preview.parent);
       const qs = new URLSearchParams({
@@ -167,7 +195,7 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
       return;
     }
     // Non-204 → throw with the server error so ConfirmDialog renders it.
-    let msg = `Failed to delete ${kindLabel.toLowerCase()}.`;
+    let msg = `Failed to delete ${kindLabel}.`;
     try {
       const data = (await res.json()) as { error?: string };
       if (data.error) msg = data.error;
@@ -186,7 +214,7 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
 
   // Style mirrors #79's Revoke button (destructive tokenized).
   const btnCls =
-    "inline-flex h-8 items-center rounded-md border border-destructive bg-destructive-muted px-3.5 text-[13px] font-medium text-destructive-fg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed";
+    "inline-flex h-8 items-center rounded-md border border-destructive bg-destructive-muted px-3.5 text-dense font-medium text-destructive-fg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed";
 
   return (
     <>
@@ -210,7 +238,7 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
           open={dialogOpen}
           onOpenChange={setDialogOpen}
           tone="destructive"
-          title={`Delete ${kindLabel.toLowerCase()} “${name}”?`}
+          title={`Delete ${kindLabel} “${name}”?`}
           description={`This cannot be undone. Type “${name}” to confirm.`}
           body={
             <BlastRadiusList
@@ -218,9 +246,9 @@ export function DeleteEntityButton({ entity, id, name }: DeleteEntityButtonProps
               asOf={preview.as_of}
             />
           }
-          confirmLabel={`Delete ${kindLabel.toLowerCase()}`}
+          confirmLabel={`Delete ${kindLabel}`}
           requireTypedConfirmation={{
-            label: `Type ${kindLabel.toLowerCase()} name to confirm`,
+            label: `Type ${kindLabel} name to confirm`,
             expected: preview.entity.name,
           }}
           onConfirm={handleConfirm}

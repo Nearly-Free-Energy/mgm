@@ -4,6 +4,13 @@ import { createClient } from "@/lib/supabase/server";
 import { gateRoute } from "@/lib/runtime/gate";
 import { currentUserCanAccessMicrogrid } from "@/lib/auth/access";
 import type { DeviceType } from "@/lib/types/domain";
+import {
+  COMPONENT_ID_FORMAT_CONSTRAINT,
+  OPENEMS_ID_FORMAT_HINT,
+  isIdFormatViolation,
+} from "@/lib/openems/ids";
+import { EditDeviceBody, editDeviceRefusal } from "@/lib/metering/schemas";
+import { parseJsonBody } from "@/lib/validation/parse-body";
 
 /**
  * PATCH /api/devices/[id] — reclassify a discovered device (#151).
@@ -14,7 +21,10 @@ import type { DeviceType } from "@/lib/types/domain";
  * Discover (operationally awkward for an already-added device) or drop into
  * SQL.
  *
- * Body shape (allow-list — anything else returns 400 `unsupported_field`):
+ * Body shape (`EditDeviceBody` in `@/lib/metering/schemas`, the
+ * `metering.edit-device` action's input; an allow-list — anything else
+ * returns 400 `unsupported_field`, and each refusal of the body keeps its
+ * `reason` through `editDeviceRefusal`):
  *
  *   {
  *     device_type?: DeviceType;
@@ -32,10 +42,10 @@ import type { DeviceType } from "@/lib/types/domain";
  *
  * AC-CASCADE — role/device_type conflict guard:
  *   When changing `device_type` AWAY from `consumption_meter` and the device
- *   is currently linked as a household's `primary_consumption_meter`, the
+ *   is currently linked as a tenant's `primary_consumption_meter`, the
  *   route returns 409 `device_type_role_conflict` (with the linked
- *   household's id + display_name in the body). The UI surfaces this as a
- *   destructive ConfirmDialog offering "Unlink household and reclassify",
+ *   tenant's id + display_name in the body). The UI surfaces this as a
+ *   destructive ConfirmDialog offering "Unlink tenant and reclassify",
  *   which performs the unlink then re-issues the PATCH (two sequential
  *   server calls — no transactional combiner).
  *
@@ -45,28 +55,19 @@ import type { DeviceType } from "@/lib/types/domain";
  *   between the SELECT and the UPDATE produces a zero-row result — the
  *   route then returns 409 `device_type_changed_concurrently`. This closes
  *   the unlink-then-relink race window where a parallel
- *   PATCH /api/households/[id] could reclaim the just-unlinked device.
+ *   PATCH /api/tenants/[id] could reclaim the just-unlinked device.
  *
- * Pattern mirrors `src/app/api/households/[id]/route.ts` for ALLOWED_FIELDS
+ * A row whose stored openems_component_id is outside the format
+ * (`devices_openems_component_id_format`) → 409 `stored_id_outside_format`.
+ *
+ * Pattern mirrors `src/app/api/tenants/[id]/route.ts` for ALLOWED_FIELDS
  * + UUID_RE + .maybeSingle() null-as-404, with the AC-6 compare-and-set
- * UPDATE as the one place this route diverges (households doesn't need it
+ * UPDATE as the one place this route diverges (tenants doesn't need it
  * because there's no equivalent role↔device_type cross-table invariant).
  */
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const ALLOWED_FIELDS = new Set(["device_type", "name"]);
-
-const VALID_DEVICE_TYPES: ReadonlySet<DeviceType> = new Set<DeviceType>([
-  "consumption_meter",
-  "grid_meter",
-  "pv_meter",
-  "battery",
-  "inverter",
-  "ev_charger",
-  "other",
-]);
 
 type DeviceUpdate = {
   device_type?: DeviceType;
@@ -86,62 +87,14 @@ export async function PATCH(
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return NextResponse.json(
-      { error: "Request body must be an object" },
-      { status: 400 }
-    );
-  }
-
-  // Reject any unsupported field up front so callers get a clear pointer.
-  const bodyRec = body as Record<string, unknown>;
-  for (const key of Object.keys(bodyRec)) {
-    if (!ALLOWED_FIELDS.has(key)) {
-      return NextResponse.json(
-        { error: `Unsupported field: ${key}`, reason: "unsupported_field" },
-        { status: 400 }
-      );
-    }
-  }
-
-  // Validate device_type when present.
+  // An unsupported field (unsupported_field), an unknown device_type
+  // (invalid_device_type) or a blank name (name_required) is refused by the
+  // schema, with the reason the route always sent.
+  const parsed = await parseJsonBody(request, EditDeviceBody, { refusalKeys: editDeviceRefusal });
+  if (!parsed.ok) return parsed.response;
   const update: DeviceUpdate = {};
-  if ("device_type" in bodyRec) {
-    const dt = bodyRec.device_type;
-    if (typeof dt !== "string" || !VALID_DEVICE_TYPES.has(dt as DeviceType)) {
-      return NextResponse.json(
-        {
-          error:
-            "device_type must be one of consumption_meter, grid_meter, pv_meter, battery, inverter, ev_charger, other.",
-          reason: "invalid_device_type",
-        },
-        { status: 400 }
-      );
-    }
-    update.device_type = dt as DeviceType;
-  }
-
-  // Validate name when present (must be non-empty after trim).
-  if ("name" in bodyRec) {
-    const n = bodyRec.name;
-    if (typeof n !== "string" || n.trim().length === 0) {
-      return NextResponse.json(
-        {
-          error: "name must be a non-empty string",
-          reason: "name_required",
-        },
-        { status: 400 }
-      );
-    }
-    update.name = n.trim();
-  }
+  if (parsed.data.device_type !== undefined) update.device_type = parsed.data.device_type;
+  if (parsed.data.name !== undefined) update.name = parsed.data.name.trim();
 
   if (Object.keys(update).length === 0) {
     return NextResponse.json(
@@ -218,8 +171,8 @@ export async function PATCH(
 
   // AC-CASCADE — role/device_type conflict guard.
   // When the type would change AWAY from consumption_meter and the device
-  // is currently linked as a household's primary_consumption_meter, abort
-  // with 409 (with the household details so the UI can offer the
+  // is currently linked as a tenant's primary_consumption_meter, abort
+  // with 409 (with the tenant details so the UI can offer the
   // unlink-and-reclassify confirm flow).
   if (
     typeIsChanging &&
@@ -227,26 +180,26 @@ export async function PATCH(
     newDeviceType !== "consumption_meter"
   ) {
     const { data: link } = await supabase
-      .from("household_devices")
-      .select("household_id")
+      .from("tenant_devices")
+      .select("tenant_id")
       .eq("device_id", id)
       .eq("role", "primary_consumption_meter")
-      .maybeSingle<{ household_id: string }>();
+      .maybeSingle<{ tenant_id: string }>();
 
-    if (link?.household_id) {
+    if (link?.tenant_id) {
       const { data: hh } = await supabase
-        .from("households")
+        .from("tenants")
         .select("id, display_name")
-        .eq("id", link.household_id)
+        .eq("id", link.tenant_id)
         .maybeSingle<{ id: string; display_name: string }>();
 
       return NextResponse.json(
         {
           error:
-            "This device is the primary consumption meter for a household. Unlink the household first, then reclassify.",
+            "This device is the primary consumption meter for a tenant. Unlink the tenant first, then reclassify.",
           reason: "device_type_role_conflict",
-          household: {
-            id: hh?.id ?? link.household_id,
+          tenant: {
+            id: hh?.id ?? link.tenant_id,
             display_name: hh?.display_name ?? null,
           },
         },
@@ -280,6 +233,15 @@ export async function PATCH(
         { status: 403 }
       );
     }
+    if (isIdFormatViolation(updateError, COMPONENT_ID_FORMAT_CONSTRAINT)) {
+      return NextResponse.json(
+        {
+          error: `This device's stored OpenEMS component id is not in the format MGM stores (${OPENEMS_ID_FORMAT_HINT}), so the device cannot be changed until an administrator corrects the id.`,
+          reason: "stored_id_outside_format",
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       { error: `Failed to update device: ${updateError.message}` },
       { status: 500 }
@@ -305,24 +267,24 @@ export async function PATCH(
     "page"
   );
   revalidatePath(`/microgrids/${microgridId}/setup/edges/shared`, "page");
-  revalidatePath(`/microgrids/${microgridId}/setup/households`, "page");
+  revalidatePath(`/microgrids/${microgridId}/setup/tenants`, "page");
 
-  // Loop the household-detail revalidation across every household linked
-  // through household_devices — the household-detail page filters on
-  // device_type to surface the billing meter, so any linked household must
+  // Loop the tenant-detail revalidation across every tenant linked
+  // through tenant_devices — the tenant-detail page filters on
+  // device_type to surface the billing meter, so any linked tenant must
   // be invalidated regardless of role.
-  const { data: linkedHouseholds } = await supabase
-    .from("household_devices")
-    .select("household_id")
+  const { data: linkedTenants } = await supabase
+    .from("tenant_devices")
+    .select("tenant_id")
     .eq("device_id", id)
-    .returns<{ household_id: string }[]>();
+    .returns<{ tenant_id: string }[]>();
 
   const linkedIds = new Set<string>(
-    (linkedHouseholds ?? []).map((r) => r.household_id)
+    (linkedTenants ?? []).map((r) => r.tenant_id)
   );
-  for (const householdId of linkedIds) {
+  for (const tenantId of linkedIds) {
     revalidatePath(
-      `/microgrids/${microgridId}/setup/households/${householdId}`,
+      `/microgrids/${microgridId}/setup/tenants/${tenantId}`,
       "page"
     );
   }

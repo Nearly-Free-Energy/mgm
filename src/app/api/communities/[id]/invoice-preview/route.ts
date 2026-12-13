@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { logoInCommunity } from "@/lib/billing/invoice-logo";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
-import {
-  parseInvoiceConfig,
-  INVOICE_PREFIX_RE,
-} from "@/lib/invoices/config-schema";
+import { PreviewInvoiceBody } from "@/lib/billing/schemas";
+import { parseJsonBody } from "@/lib/validation/parse-body";
 import {
   assembleSyntheticPreviewInput,
   type PreviewRateSchedule,
@@ -21,15 +19,18 @@ import { renderInvoicePdf } from "@/lib/invoices/render";
  * `window.open('about:blank')` synchronously inside the click handler, then
  * POSTs to this route, then sets the popup's `location` to the blob URL.
  *
- * Permission gate identical to the PATCH config route — UUID → row read →
+ * Checks in the PATCH config route's order — UUID → body → row read →
  * 404 → `currentUserCanAccessOrg` → 403. The synthetic preview must NOT be a
  * public endpoint.
  *
- * Body shape (mirrors the PATCH body — the form passes its in-memory state):
+ * Body shape (`PreviewInvoiceBody`, `@/lib/billing/schemas`; mirrors the
+ * PATCH body — the form passes its in-memory state):
  *   {
- *     invoice_prefix: string | null,
+ *     invoice_prefix: string | null,  // "" is read as null
  *     invoice_config: InvoiceConfig,
  *   }
+ * Unknown top-level keys are refused. A malformed body answers 400
+ * { error, field?, code: "invalid_body" } before the community is read.
  *
  * Synthesised content:
  *   - `paymentRedirectUrl = 'https://example.com/preview-payment'` — fake URL
@@ -38,7 +39,8 @@ import { renderInvoicePdf } from "@/lib/invoices/render";
  *   - `invoiceNumber = '${invoice_prefix || 'PREVIEW'}-{year}-PREVIEW'` —
  *     does NOT call `fn_next_invoice_number()`.
  *   - `logoBytes` — fetched via service-role signed URL (60s TTL) when the
- *     posted config has a `branding.logo_storage_path`; null otherwise.
+ *     posted config has a `branding.logo_storage_path` in the community's
+ *     own folder (`logoInCommunity`); null otherwise.
  *   - `ratesSchedule` — fetched from the community's first microgrid; falls
  *     back to a synthetic 1-tier schedule when none exists yet.
  *
@@ -67,13 +69,14 @@ export async function POST(
     );
   }
 
-  // (2) JSON parse.
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  // (2) Body. Parsed (and validated, as defense-in-depth — the operator's
+  // form already validates client-side, but a malformed body here would
+  // crash the renderer with an opaque error) before the read: the answer
+  // depends only on the body the caller sent.
+  const parsed = await parseJsonBody(request, PreviewInvoiceBody);
+  if (!parsed.ok) return parsed.response;
+  const invoicePrefix = parsed.data.invoice_prefix || null;
+  const invoiceConfig = parsed.data.invoice_config;
 
   const supabase = await createClient();
 
@@ -105,60 +108,6 @@ export async function POST(
           "You do not have permission to preview invoices for this community.",
       },
       { status: 403 },
-    );
-  }
-
-  // (5) Body shape + Zod validation (defense-in-depth — the operator's form
-  // already validates client-side, but a malformed body here would crash the
-  // renderer with an opaque error).
-  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
-    return NextResponse.json(
-      { error: "Request body must be an object." },
-      { status: 400 },
-    );
-  }
-  const body = rawBody as Record<string, unknown>;
-
-  let invoicePrefix: string | null;
-  if (body.invoice_prefix === null) {
-    invoicePrefix = null;
-  } else if (typeof body.invoice_prefix === "string") {
-    if (
-      body.invoice_prefix.length > 0 &&
-      !INVOICE_PREFIX_RE.test(body.invoice_prefix)
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01).",
-        },
-        { status: 400 },
-      );
-    }
-    invoicePrefix = body.invoice_prefix.length > 0 ? body.invoice_prefix : null;
-  } else {
-    return NextResponse.json(
-      { error: "invoice_prefix must be a string or null." },
-      { status: 400 },
-    );
-  }
-
-  let invoiceConfig;
-  try {
-    invoiceConfig = parseInvoiceConfig(body.invoice_config);
-  } catch (err) {
-    if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        {
-          error:
-            "Invoice configuration is invalid. Save your changes to see the field errors.",
-        },
-        { status: 400 },
-      );
-    }
-    return NextResponse.json(
-      { error: "Invoice configuration is invalid." },
-      { status: 400 },
     );
   }
 
@@ -233,10 +182,11 @@ export async function POST(
   });
 
   // (9) Fetch logo bytes via service-role signed URL when the posted config
-  // has a logo_storage_path.
+  // has a logo_storage_path naming a file in this community's own folder
+  // (logoInCommunity); any other path previews without a logo.
   let logoBytes: Buffer | null = null;
   const logoPath = invoiceConfig.branding?.logo_storage_path ?? null;
-  if (logoPath) {
+  if (logoPath && logoInCommunity(logoPath, community.id)) {
     const service = createServiceClient();
     const { data: signed } = await service.storage
       .from("invoice-logos")

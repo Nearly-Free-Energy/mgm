@@ -13,8 +13,9 @@ import "server-only";
 import type { Context, Plugin } from "cordis";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BILLING_PLUGIN_VERSION } from "@/lib/plugins/bundled";
+import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
-import "@/lib/runtime/services";
+import { requireOrganizationAudience } from "@/lib/runtime/services";
 import { BillingCapability } from "./capability";
 import { createSupabaseBillingRepository } from "./infrastructure/supabase-repository";
 import { isRunGenerationFatal, runGenerationFor } from "./generate";
@@ -47,6 +48,7 @@ export const BillingPlugin = {
   inject: ["mgmRequest", "meteringProviders"],
   apply(ctx: Context, config: BillingPluginConfig) {
     const request = ctx.mgmRequest;
+    requireOrganizationAudience(request, "Billing");
     if (!request.userId) throw new Error("Billing requires an authenticated user");
     const scope: BillingScope = {
       organizationId: request.organizationId,
@@ -63,11 +65,14 @@ export const BillingPlugin = {
         const out = await runGenerationFor({
           supabase: request.supabase,
           periodId: input.periodId,
-          householdIds: input.householdIds,
+          tenantIds: input.tenantIds,
           manualReadings: input.manualReadings,
-          seedReadings: input.seedReadings,
+          revertToEdgeTenantIds: input.revertToEdgeTenantIds,
           mode: input.mode,
           actorUserId: input.actorUserId,
+          expectedBill: input.expectedBill,
+          guardExistingBills: input.guardExistingBills,
+          newBillOnly: input.newBillOnly,
           meteringProvider: meteringProviders.forRequest(request.supabase),
           requireEffectiveDatedAssignments: true,
           allowUsageOnlyReadings: true,
@@ -93,7 +98,6 @@ export const BillingPlugin = {
 export async function composeBilling(options: {
   supabase: SupabaseClient;
   organizationId: string;
-  readOnly?: boolean;
 }): Promise<BillingResult<BillingComposition>> {
   const access = await authorizeOrganization(options.supabase, options.organizationId);
   if (!access.ok) {
@@ -121,7 +125,28 @@ export async function composeBilling(options: {
   }
 
   const repository = createSupabaseBillingRepository(options.supabase);
-  if (!options.readOnly && !(await repository.isPluginEnabled(options.organizationId))) {
+  // Read through `isPluginEnabledForOrg`, as `MgmGate.check` does, not
+  // `isBillingEnabled`: supabase-js resolves a failed read as `{ error }`
+  // rather than rejecting, which that helper reads as disabled (409) and
+  // this call throws on. So an unreadable state fails closed with the
+  // gate's 503 code and copy, before any scope opens. Each write re-checks
+  // with the same codes and copy (`requirePlugin` in capability.ts). If the
+  // gate's read, code or copy changes, change them here and there too.
+  let enabled: boolean;
+  try {
+    enabled = await isPluginEnabledForOrg(
+      options.supabase,
+      options.organizationId,
+      BILLING_PLUGIN_NAME
+    );
+  } catch {
+    return billingFailure({
+      status: 503,
+      code: "billing_gate_unavailable",
+      message: "Could not verify whether Billing is enabled. Retry the request.",
+    });
+  }
+  if (!enabled) {
     return billingFailure({
       status: 409,
       code: "billing_disabled",

@@ -14,22 +14,170 @@
 
 # Database migrations. 00002_rls.sql holds the RLS helper functions
 # (is_super_admin, user_can_access_org, user_can_access_microgrid), so it is
-# covered by this line; 00053 re-points user_can_configure_ems at them.
-/supabase/migrations/                  @tushabe @arindahills
+# covered by this line.
+/supabase/migrations/                  @tushabe @arindahills @dismasfriday
+/supabase/migrations.sha256            @tushabe @arindahills @dismasfriday
 
 # Role constants that mirror the user_role enum the RLS helpers evaluate.
-/src/lib/roles.ts                      @tushabe @arindahills
+/src/lib/roles.ts                      @tushabe @arindahills @dismasfriday
 
 # Cordis runtime gate: root context, request scopes, and the plugin gate, plus
 # the plugin catalog. plugins/bundled.ts holds the `core` flags and the
 # route-ownership table that the runtime gate and the route-surface test read.
-/src/lib/runtime/                      @tushabe @arindahills
-/src/lib/plugins/                      @tushabe @arindahills
+/src/lib/runtime/                      @tushabe @arindahills @dismasfriday
+/src/lib/plugins/                      @tushabe @arindahills @dismasfriday
+
+# GUI contract: the types GUIs and capability plugins build against, the
+# host that serves them, the kit interface packages import, and the type and
+# import-boundary tests (docs/adr/ADR-006-gui-contract-v0.md). The whole
+# directory is owned because gui-boundary.test.ts lets every interface
+# package import from it: a file added here is reachable from src/gui/ at
+# once. If that allowlist stops naming anything under src/lib/gui, revisit.
+# Also the list of compiled-in GUIs the runtime root installs at start-up,
+# and the test that checks each entry in that list.
+/src/lib/gui/                          @tushabe @arindahills @dismasfriday
+# The conformance kit every interface plugin runs in its tests. Listed on its
+# own so it stays owned if the line above is ever narrowed.
+/src/lib/gui/conformance/              @tushabe @arindahills @dismasfriday
+/src/gui/meta.ts                       @tushabe @arindahills @dismasfriday
+# The compiled-in GUIs' entry points, which host pages render.
+/src/gui/installed.ts                  @tushabe @arindahills @dismasfriday
+/src/gui/__tests__/installed-guis.test.ts @tushabe @arindahills @dismasfriday
+
+# The MGM_GUI setting: which compiled-in GUI serves the installation's pages.
+/src/lib/config/gui.ts                 @tushabe @arindahills @dismasfriday
+
+# The GUI host's routes, and the layout that checks the session, sends
+# signed-out, first-run and revoked users on, and renders the selected GUI's
+# shell (decision 4 on #115).
+/src/app/api/gui/                      @tushabe @arindahills @dismasfriday
+/src/app/(gui)/layout.tsx              @tushabe @arindahills @dismasfriday
 
 # Request middleware and the released-route allowlist it enforces.
-/src/middleware.ts                     @tushabe @arindahills
-/src/lib/mgm/released-routes.ts        @tushabe @arindahills
+/src/middleware.ts                     @tushabe @arindahills @dismasfriday
+# The session resolver's other side (RFC #259 § 2, ADR-008 decision 6):
+# createClient, which builds a request's client on the bearer token
+# middleware accepted; the MGM_CLIENT_TOKENS switch and which values count as
+# on; the session cookie's name, which decides credentials_conflict; the
+# constant-time compare that checks the token's mark; and the session checks
+# every route runs (getCurrentUserAccess and the staff helpers). The rest of
+# the resolver is under /src/lib/runtime/ and /src/middleware.ts above.
+/src/lib/supabase/server.ts            @tushabe @arindahills @dismasfriday
+/src/lib/config/client-tokens.ts       @tushabe @arindahills @dismasfriday
+/src/lib/config/cookie-options.ts      @tushabe @arindahills @dismasfriday
+/src/lib/security/constant-time.ts     @tushabe @arindahills @dismasfriday
+/src/lib/auth/access.ts                @tushabe @arindahills @dismasfriday
+/src/lib/mgm/released-routes.ts        @tushabe @arindahills @dismasfriday
+# The content security policy middleware sets on every page.
+/src/lib/mgm/content-security-policy.ts @tushabe @arindahills @dismasfriday
+
+# The guard that keeps every vitest project in exactly one CI job (#486).
+# The two package.json scripts it reads (test:rls, test:except-rls) are not
+# listed: owning package.json would make every dependency change code-owned,
+# and the guard fails while either script stops covering its projects. If the
+# guard stops reading those scripts, revisit.
+/src/lib/__tests__/ci-test-split.test.ts @tushabe @arindahills @dismasfriday
 
 # CI workflows, and this file.
-/.github/workflows/                    @tushabe @arindahills
-/.github/CODEOWNERS                    @tushabe @arindahills
+/.github/workflows/                    @tushabe @arindahills @dismasfriday
+/.github/CODEOWNERS                    @tushabe @arindahills @dismasfriday
+
+# What the Release workflow runs to build the published deployment asset.
+/scripts/release/                      @tushabe @arindahills @dismasfriday
+
+# The command line's confirmation step (#299): the terminal's counterpart
+# of the browser's action host. It holds every rule `mgm do` runs an action
+# by: when there is an interactive terminal, what each confirmation level
+# asks and what --yes may answer, the confirmation sent, where an action may
+# start (by id or from a view's control, never a proposal), secrets, and
+# the one write and its answer. mgm.ts hands it standard input and
+# standard error raw (Deps.stdio), and act/do.ts asks act/terminal.ts
+# whether they are a terminal; cli.ts hands it the options.
+/packages/mgm-cli/src/act/             @tushabe @arindahills @dismasfriday
+
+# What the views and watchers on the assistant read list emit
+# (src/lib/gui/assistant-reads.ts, ADR-007 decision 8): their surface and
+# model files, so a later edit to what reaches an assistant gets the same
+# review as the entry. The entry pins keys and ext paths, not the text a
+# loader puts there.
+/src/lib/metering/surface.ts            @tushabe @arindahills @dismasfriday
+/src/lib/metering/surface/site-day.ts   @tushabe @arindahills @dismasfriday
+/src/lib/metering/surface/site-day-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/metering/surface/site-day-ext.ts @tushabe @arindahills @dismasfriday
+/src/lib/metering/surface/connection-signals.ts @tushabe @arindahills @dismasfriday
+/src/lib/metering/surface/connection-signals-model.ts @tushabe @arindahills @dismasfriday
+# The investigation view's emitters (operations.investigation, ADR-007
+# decision 9): the surface, the loader, the model and its fixed copy, the ext
+# and the rows built into it, and the names its links and hrefs go by. The
+# entry pins keys and ext paths, not the text or the values a loader puts
+# there; the list view and the actions are not on the read list and are not
+# listed here.
+/src/lib/operations/surface.ts          @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-ext.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-rows.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/names.ts    @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/refusals.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/copy.ts             @tushabe @arindahills @dismasfriday
+# The assistant's run on the investigation page (operations.investigation-run,
+# #133 A3-10): its loader, model and examples. They hold what the run section
+# shows and which columns of the run record it reads, so a change to them is
+# reviewed like the investigation's own files. The view is not on the read
+# list, so no list entry pins them; these lines are the only review of what the
+# section says, which is why they are owned. (CODEOWNERS has no globs here:
+# codeowners.test.ts matches each line to one tracked file.)
+/src/lib/operations/surface/investigation-run.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-run-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/surface/investigation-run-examples.ts @tushabe @arindahills @dismasfriday
+# The tools the installation's harness registers (#133 A3-1, A3-5): each is a
+# reviewed addition, since a tool is what puts a view's answer in front of a
+# model and its parameter mapping decides which path it reads.
+/src/lib/assistant/harness/production.ts @tushabe @arindahills @dismasfriday
+# The installation's model credential and the registry its providers register
+# into (ADR-009 decision 5): where the key is read, who may reveal it and which
+# files may do so (model-provider-boundary.test.ts lists them), and the
+# providers' adapters. A new adapter, or a change to what one sends, decides
+# where the key goes, so each is a reviewed change.
+/src/lib/config/model-provider.ts       @tushabe @arindahills @dismasfriday
+/src/lib/assistant/model/               @tushabe @arindahills @dismasfriday
+/src/lib/assistant-models/              @tushabe @arindahills @dismasfriday
+# The step a person confirms before MGM's own assistant sends an investigation's
+# data to the provider (ADR-009 decision 5, one switch): it names the provider
+# and what is sent, and its destination says whether a run reaches one, so a
+# change to either is a change to what an organization consents to.
+/src/lib/operations/surface/assist-notice.ts @tushabe @arindahills @dismasfriday
+# The start-up checks of the deployment's settings, including the key's.
+/src/instrumentation.ts                 @tushabe @arindahills @dismasfriday
+# What the person is asked to confirm and whether it is enforced, and what a run may
+# spend (#133 A3-12): assisted-model.ts decides the run's destination, assisted-compose.ts
+# checks the confirmation's digest, assisted-wiring.ts holds PROVIDER_BUDGETS and the
+# registered-harness choice, and the assist route requires the digest. A change to any of
+# them is a change to what an organization consents to or what a run costs, whatever
+# assist-notice.ts says. The guard that keeps a test off the provider, and the opt-in
+# local script, are owned for the same reason.
+/src/lib/operations/assisted-model.ts   @tushabe @arindahills @dismasfriday
+/src/lib/operations/assisted-compose.ts @tushabe @arindahills @dismasfriday
+/src/lib/operations/assisted-wiring.ts  @tushabe @arindahills @dismasfriday
+/src/lib/operations/assisted-destination.ts @tushabe @arindahills @dismasfriday
+/src/app/api/microgrids/\[id\]/investigations/\[operationId\]/assist/route.ts @tushabe @arindahills @dismasfriday
+/src/test/no-model-egress.ts            @tushabe @arindahills @dismasfriday
+/vitest.config.ts                       @tushabe @arindahills @dismasfriday
+/scripts/assistant-live/                @tushabe @arindahills @dismasfriday
+# What investigate_stored is handed (#133 A3-8): assisted-projection.ts cuts the
+# investigation view's rows into the records the calculation takes, so a change
+# to it changes what a model's answer is computed from. If the cut moves into a
+# file that is owned already, drop this line with it.
+/src/lib/operations/assisted-projection.ts @tushabe @arindahills @dismasfriday
+# The tenant's home (#302): its surface, loader and model, and the
+# repository that decides which device column labels a meter for an agent
+# client (its component id, never its name).
+/src/lib/tenant-app/surface.ts          @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/home.ts     @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/home-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/infrastructure/supabase-repository.ts @tushabe @arindahills @dismasfriday
+# The tenant's month and day of use (#302): the two views share their
+# loaders, their models and their exts' schemas.
+/src/lib/tenant-app/surface/usage.ts       @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/usage-model.ts @tushabe @arindahills @dismasfriday
+/src/lib/tenant-app/surface/usage-ext.ts   @tushabe @arindahills @dismasfriday

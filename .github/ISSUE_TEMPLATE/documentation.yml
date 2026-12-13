@@ -1,0 +1,35 @@
+name: Documentation problem
+description: A page is wrong, unclear or missing a step, including a gap you met while following an installation guide.
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The installation guides have not yet been followed end to end by someone outside the project, so every gap you report helps. Each page of the site has an "Edit this page on GitHub" link if you would rather send the fix.
+
+        Synthetic data only: no customer names, credentials or installation addresses. A security vulnerability is reported privately, as [SECURITY.md](https://github.com/Nearly-Free-Energy/mgm/blob/main/SECURITY.md) describes.
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The page's address on the site, or the file under docs/.
+      placeholder: https://nearly-free-energy.github.io/mgm/install/vercel
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or missing
+      description: Quote the sentence or name the step. If you were following a guide, say where you had to stop or guess.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What it should say
+      description: If you know. What you did to get past it is useful too.
+  - type: input
+    id: version
+    attributes:
+      label: MGM version you were using
+      description: The release or the commit on main, if the page is about running MGM.

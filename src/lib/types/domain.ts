@@ -18,11 +18,9 @@ export type Community = Database["public"]["Tables"]["communities"]["Row"];
 export type Microgrid = Database["public"]["Tables"]["microgrids"]["Row"];
 export type Edge = Database["public"]["Tables"]["edges"]["Row"];
 export type Device = Database["public"]["Tables"]["devices"]["Row"];
-export type Household = Database["public"]["Tables"]["households"]["Row"];
-export type HouseholdDevice =
-  Database["public"]["Tables"]["household_devices"]["Row"];
-export type HouseholdUser =
-  Database["public"]["Tables"]["household_users"]["Row"];
+export type Tenant = Database["public"]["Tables"]["tenants"]["Row"];
+export type TenantDevice =
+  Database["public"]["Tables"]["tenant_devices"]["Row"];
 /** rate_schedules row with JSONB `tiers` narrowed to TierConfig[]. */
 export type RateSchedule = Omit<
   Database["public"]["Tables"]["rate_schedules"]["Row"],
@@ -32,6 +30,19 @@ export type RateSchedule = Omit<
 export type BillingPeriod =
   Database["public"]["Tables"]["billing_periods"]["Row"];
 
+/**
+ * grid_tariffs row with JSONB `bands` narrowed to GridTariffBand[]. Rows
+ * written since migration 20261115110000 hold bands that pass
+ * validateGridTariffBands (trigger `trg_grid_tariffs_check_bands`); an older
+ * row may not, so readers still validate.
+ */
+export type GridTariff = Omit<
+  Database["public"]["Tables"]["grid_tariffs"]["Row"],
+  "bands"
+> & { bands: GridTariffBand[] };
+export type MicrogridSavingsSettings =
+  Database["public"]["Tables"]["microgrid_savings_settings"]["Row"];
+
 /** billing_line_items row with JSONB `tier_breakdown` narrowed to TierBreakdown[]. */
 export type BillingLineItem = Omit<
   Database["public"]["Tables"]["billing_line_items"]["Row"],
@@ -39,11 +50,56 @@ export type BillingLineItem = Omit<
 > & { tier_breakdown: TierBreakdown[] };
 export type UserRoleRecord = Database["public"]["Tables"]["user_roles"]["Row"];
 export type UserProfile = Database["public"]["Tables"]["user_profiles"]["Row"];
-export type OrgApiToken =
-  Database["public"]["Tables"]["org_api_tokens"]["Row"];
 export type MgmPlugin = Database["public"]["Tables"]["mgm_plugins"]["Row"];
 export type MgmPluginAuditLog =
   Database["public"]["Tables"]["mgm_plugin_audit_log"]["Row"];
+/**
+ * An investigation of one microgrid's finished day (migration 20261126190000;
+ * docs/investigation-evidence.md § 3). Written only by the fn_operation_*
+ * functions.
+ */
+export type Operation = Database["public"]["Tables"]["operations"]["Row"];
+/** One captured read of an operation's day: a site-day-evidence/1 snapshot. Immutable. */
+export type OperationEvidence =
+  Database["public"]["Tables"]["operation_evidence"]["Row"];
+/** The closed-column record of one assisted run of an operation (migration 20261130120000). */
+export type OperationAgentRun =
+  Database["public"]["Tables"]["operation_agent_runs"]["Row"];
+/**
+ * A person's own subscription to one notice topic of an organization
+ * (migration 20261208150000; RFC #454 § 4.5). Written only by
+ * fn_notifying_subscribe and fn_notifying_unsubscribe.
+ */
+export type NotifyingSubscription =
+  Database["public"]["Tables"]["notifying_subscriptions"]["Row"];
+/** A row of fn_notifying_health: one topic's subscriber, pending and failed counts and times; `oldest_pending_at` is set only for a delivery due for more than ten minutes (20261209130000 header item 12). */
+export type NotifyingHealthRow =
+  Database["public"]["Functions"]["fn_notifying_health"]["Returns"][number];
+/** A row of fn_notifying_source_counts: one event's notices and their deliveries by status. */
+export type NotifyingSourceCountsRow =
+  Database["public"]["Functions"]["fn_notifying_source_counts"]["Returns"][number];
+/**
+ * A row of fn_notifying_test_send (migration 20261209120000): one channel the
+ * caller is reached on, their own address there, and today's test sends.
+ */
+export type NotifyingTestSendRow =
+  Database["public"]["Functions"]["fn_notifying_test_send"]["Returns"][number];
+/**
+ * One detector's rule for one microgrid (migration 20261209110000; RFC #454
+ * § 4.4). Written only by fn_monitoring_set_rule.
+ */
+export type MonitoringRule =
+  Database["public"]["Tables"]["monitoring_rules"]["Row"];
+/**
+ * One condition a detector confirmed on a microgrid (migration
+ * 20261209110000; RFC #454 § 4.3). Written only by Monitoring's worker
+ * functions (MON 5).
+ */
+export type MonitoringIncident =
+  Database["public"]["Tables"]["monitoring_incidents"]["Row"];
+/** A row of fn_monitoring_health: one microgrid's last evaluation and attempt, times only. */
+export type MonitoringHealthRow =
+  Database["public"]["Functions"]["fn_monitoring_health"]["Returns"][number];
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over
@@ -82,6 +138,12 @@ export type MicrogridRecentActivityRow =
 /** Runtime tuple of all valid microgrid_ems_type enum values (Postgres enum order). */
 export const MICROGRID_EMS_TYPE_VALUES = Constants.public.Enums.microgrid_ems_type;
 
+/** Runtime tuple of all valid device_type enum values (Postgres enum order). */
+export const DEVICE_TYPE_VALUES = Constants.public.Enums.device_type;
+
+/** Operation failure codes (Postgres enum order). Only ever added (investigation-evidence.md § 6). */
+export const OPERATION_FAILURE_CODE_VALUES = Constants.public.Enums.operation_failure_code;
+
 // ── Enums (literal-union types) ───────────────────────────────────────────────
 
 export type UserRole = Database["public"]["Enums"]["user_role"];
@@ -93,8 +155,8 @@ export type RoleScopeType = Database["public"]["Enums"]["role_scope_type"];
  */
 export type MicrogridEmsType = Database["public"]["Enums"]["microgrid_ems_type"];
 export type DeviceType = Database["public"]["Enums"]["device_type"];
-export type HouseholdDeviceRole =
-  Database["public"]["Enums"]["household_device_role"];
+export type TenantDeviceRole =
+  Database["public"]["Enums"]["tenant_device_role"];
 export type BillingPeriodStatus =
   Database["public"]["Enums"]["billing_period_status"];
 
@@ -109,6 +171,22 @@ export type BillingLineItemPaymentStatus =
 export type ReadingSource =
   Database["public"]["Enums"]["billing_line_item_reading_source"];
 
+export type OperationStatus = Database["public"]["Enums"]["operation_status"];
+export type OperationFailureCode =
+  Database["public"]["Enums"]["operation_failure_code"];
+export type OperationWindowZone =
+  Database["public"]["Enums"]["operation_window_zone"];
+export type OperationEvidenceOutcome =
+  Database["public"]["Enums"]["operation_evidence_outcome"];
+export type OperationAgentRunStatus =
+  Database["public"]["Enums"]["operation_agent_run_status"];
+/** What fn_operation_capture did (migration 20261126200000, header item 3). */
+export type OperationCaptureDisposition =
+  Database["public"]["Enums"]["operation_capture_disposition"];
+/** The answer of fn_operation_capture; the record's columns are null when the operation failed with no record. */
+export type OperationCaptureResult =
+  Database["public"]["CompositeTypes"]["operation_capture_result"];
+
 // ── Shared helper types ───────────────────────────────────────────────────────
 
 /** Tier config embedded in rate_schedules.tiers JSONB. */
@@ -117,6 +195,16 @@ export type TierConfig = {
   min_kwh: number;
   max_kwh: number | null;
   rate_per_kwh: number;
+};
+
+/**
+ * One time-of-use band embedded in grid_tariffs.bands JSONB: the rate per
+ * kWh from local hour `from_hour` (inclusive) to `to_hour` (exclusive).
+ */
+export type GridTariffBand = {
+  from_hour: number;
+  to_hour: number;
+  rate: number;
 };
 
 /** Tier breakdown embedded in billing_line_items.tier_breakdown JSONB. */

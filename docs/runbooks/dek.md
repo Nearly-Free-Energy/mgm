@@ -16,6 +16,7 @@ This runbook covers creating, backing up, recovering, and rotating it.
 | `payment_merchant_accounts` | `secret_encrypted` | Payment provider (Pesapal) consumer secret |
 | `payment_merchant_versions` | `configuration.secret_encrypted` | Historical credentials used by existing payment attempts |
 | `communities` | `payment_provider_secret_encrypted` | Legacy per-community payment secret |
+| `organization_email_senders` | `password_encrypted` | Organization mail server (SMTP) password, for notices |
 
 Values are encrypted with `pgp_sym_encrypt` through `fn_ems_encrypt_secret`
 and decrypted by `fn_ems_decrypt_secret`, which only `service_role` may
@@ -24,9 +25,12 @@ falling back to the legacy name `mbe_ems_dek` if the new one is missing.
 The plaintext never leaves the database except to the server code that
 needs it.
 
-If you add a new encrypted column, add it to the table above, to the
-rotation step below, and to the guard at the top of
-`supabase/scripts/rehearse-credential-key-bootstrap.sql` in the same PR.
+If you add a new encrypted column, add it in the same PR to the table
+above; to `supabase/scripts/rotate-credential-key.sql` (the rotation step
+below) and its rehearsal, `supabase/scripts/rehearse-credential-key.sql`; to
+the checks in `supabase/scripts/retire-legacy-credential-key.sql` and in
+[backup-and-restore.md](backup-and-restore.md); and to the guard at the top
+of `supabase/scripts/rehearse-credential-key-bootstrap.sql`.
 
 ## Create the key (new environment)
 
@@ -102,8 +106,11 @@ first migration run:
    `.env` file cannot apply (see "Local development and CI"):
 
    ```bash
-   MGM_ALLOW_DEV_CREDENTIAL_KEY= supabase db push
+   MGM_ALLOW_DEV_CREDENTIAL_KEY= supabase db push --remote=<project ref>
    ```
+
+   Name the project: since Supabase CLI 3 a bare `db push` targets the local
+   database, and a bare `--remote` the project the checkout is linked to.
 
    Check that the output has no "Generated a throwaway credential encryption
    key" warning. Not every Supabase CLI version prints server warnings, so
@@ -141,7 +148,8 @@ build a shadow database from the migrations, such as `supabase db diff`:
 MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset
 ```
 
-`./setup.sh` (local mode) and the CI `Test` job set it for you. The Supabase
+`./setup.sh` (local mode) and the CI `Test` and `Database tests` jobs set it
+for you. The Supabase
 CLI then adds the `mgm_allow_dev_credential_key` entry from
 `supabase/config.toml` to Vault before running the migrations, and migration
 `00018` generates a key and raises a warning (not every CLI version prints
@@ -171,9 +179,16 @@ SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'mgm_ems_dek';
 ```
 
 Keep copies of MGM's other Vault entries as well: `payments_worker_url`
-(the deployment's `/api/payments/reconcile-worker` URL) and
+(the deployment's `/api/payments/reconcile-worker` URL),
 `payments_worker_secret` (the application's `PAYMENTS_WORKER_SECRET`; see
-`docs/payments-rollout.md`).
+`docs/payments-rollout.md`) and, once you have set it,
+`mgm_scheduler_secret` (the application's `MGM_SCHEDULER_SECRET`, which
+the scheduled jobs send to MGM's worker routes; see `docs/setup.md`) and
+`mgm_notifying_deliver_url` (the deployment's
+`/api/workers/notifying-deliver` URL, which Notifying's delivery job calls)
+and `mgm_monitoring_evaluate_url` (the deployment's
+`/api/workers/monitoring-evaluate` URL, which Monitoring's scheduled check
+posts to).
 
 Never paste the key into an issue, PR, chat, or log.
 
@@ -187,7 +202,8 @@ comes back:
   recovery): Vault is restored with it; nothing to do.
 - **Supabase's "Restore to a new project":** Supabase copies the root key,
   so Vault stays readable. If the new project will serve a different
-  deployment, update `payments_worker_url`.
+  deployment, update `payments_worker_url`, `mgm_notifying_deliver_url` and
+  `mgm_monitoring_evaluate_url`.
 - **Logical restore into a new project** (`supabase db dump` or `pg_dump`
   files restored with psql): the new project has its own root key, so the
   restored Vault entries cannot be decrypted, and neither can any stored
@@ -205,15 +221,23 @@ comes back:
 
     ```sql
     DELETE FROM vault.secrets WHERE name IN
-      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret');
+      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
+       'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
     \prompt 'Credential key: ' dek
     SELECT vault.create_secret(:'dek', 'mgm_ems_dek', 'MGM credential encryption key');
     \unset dek
     SELECT vault.create_secret('<https://…/api/payments/reconcile-worker>', 'payments_worker_url');
     SELECT vault.create_secret('<PAYMENTS_WORKER_SECRET>', 'payments_worker_secret');
+    SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+    SELECT vault.create_secret('<https://…/api/workers/notifying-deliver>', 'mgm_notifying_deliver_url');
+    SELECT vault.create_secret('<https://…/api/workers/monitoring-evaluate>', 'mgm_monitoring_evaluate_url');
     ```
 
-  Then run **Test connection** on one microgrid and one payment account.
+  Then run **Test connection** on one microgrid, and **Save and test
+  changes** with the secret blank on one payment account. With nothing
+  changed, that save contacts no provider. It only decrypts the saved
+  secret: a key that cannot decrypt it answers "Could not retrieve the
+  existing secret".
 - **Vault secret lost but the plaintext is in the password manager:**
   recreate it with the same value, from a psql session connected as
   `postgres`; paste the key at the prompt, as in step 2 of "Create the key":
@@ -263,7 +287,12 @@ psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/scripts/rehearse-credential-
 ```
 
 After committing, run **Test connection** on one microgrid and one payment
-account, then verify an existing payment attempt's status. Resume credential
+account, send a test email from one organization's email settings (leave the
+password blank to use the saved one), then verify an existing payment
+attempt's status. On a payment account, **Save and test changes** with the
+secret blank does not contact Pesapal when nothing changed, but it still
+decrypts the saved secret: a key that cannot decrypt it answers "Could not
+retrieve the existing secret". Resume credential
 writes after these checks. Retain the old key backup until verification is
 complete; replacing Vault names does not make a key backup obsolete immediately.
 

@@ -5,18 +5,26 @@ import {
   currentUserIsSuperAdmin,
   currentUserCanAccessOrg,
 } from "@/lib/auth/access";
-import { SUPER_ADMIN, ORG_MANAGER, SCOPE_ORG } from "@/lib/roles";
+import { SUPER_ADMIN, ORG_MANAGER, SCOPE_ORG, TENANT } from "@/lib/roles";
 import { buildInviteDataPayload } from "@/lib/auth/invite-data-payload";
-import { resolveOrigin } from "@/lib/auth/resolve-origin";
+import { invitationNotice } from "@/lib/auth/invitation-notice";
+import { sendNotice } from "@/lib/email/notices";
+import { getMgmRuntime } from "@/lib/runtime/root";
+import { checkRateLimit } from "@/lib/rate-limit/in-memory";
+import { checkInvitation } from "@/lib/organization-directory/invite-limit";
 import type { UserRole, RoleScopeType } from "@/lib/types/domain";
+import { ResendInviteBody } from "@/lib/organization-directory/schemas";
+import { parseJsonBody } from "@/lib/validation/parse-body";
 
 /**
- * POST /api/users/[id]/resend-invite — re-issue an invitation email
- * for an existing-but-unconfirmed user (UX5b / #184).
+ * POST /api/users/[id]/resend-invite — send the invitation notice again
+ * to someone who has not signed in yet (UX5b / #184, RFC #186 § 5).
  *
  * Two-client pattern (mirrors POST /api/users/invite):
  *   userClient = createClient()         → permission checks (RLS-honoring).
- *   svc        = createServiceClient()  → svc.auth.admin.* ops only.
+ *   svc        = createServiceClient()  → svc.auth.admin.* ops, and the
+ *                                         notice (sendNotice reads and
+ *                                         decrypts the org's mail sender).
  *
  * Security ordering — permission BEFORE target lookup. Probing UUIDs
  * via this endpoint must produce uniform 403 for invisible rows so
@@ -42,28 +50,48 @@ import type { UserRole, RoleScopeType } from "@/lib/types/domain";
  *           super_admin. Caller-side we still require super_admin to
  *           proceed on a NULL-role row.
  *
+ *           A call that fails → 500 "Please retry", for every caller,
+ *           never read as no row.
+ *
  *   Step C — caller permission against TARGET's role row.
+ *           no row → 403, or for a super_admin caller the 404 of an
+ *             account that does not exist: the RPC lists every staff
+ *             account to a super_admin, and no tenant's (RFC mgm#197).
  *           super_admin target → caller must be super_admin.
  *           org_manager target → caller must pass currentUserCanAccessOrg.
+ *
+ *   Step C2 — the per-inviter limit (invite-limit.ts), shared with
+ *           POST /api/users/invite, since a resend emails the invitation
+ *           too: past INVITATIONS_PER_WINDOW authorized attempts by the
+ *           caller in the window → 429 `rate_limited` with Retry-After.
+ *           Counted before the target is looked up, so the 429 says
+ *           nothing about the account.
  *
  *   Step D — target user lookup via svc.auth.admin.getUserById.
  *           Both error.code === 'user_not_found' AND !data.user → 404.
  *
  *   Step E — pre-check email_confirmed_at IS NOT NULL → 409
- *           "User has already accepted their invitation."
+ *           "User has already accepted their invitation." The first
+ *           sign-in by email link confirms the address.
  *
  *   Step F — build the data payload (shared helper) reflecting the
  *           target's CURRENT role/scope (architect decision: invite
  *           reflects current state, not the original).
  *
- *   Step G — svc.auth.admin.inviteUserByEmail(email, { data }).
- *           - 'over_email_send_rate_limit' (or message-text fallback) → 429.
- *           - 'email_exists' (race: user confirmed between pre-check and
- *             GoTrue call) → 409 with the same shape as the pre-check.
- *           - any other error → 422.
+ *   Step G — the invitation notice, through the target's organization's
+ *           mail sender, or the deployment's (super admin, or an
+ *           organization without one). It carries no token.
+ *           - more than 3 resends for one person in 10 minutes → 429
+ *             with Retry-After; Supabase no longer sends, so it no
+ *             longer limits this;
+ *           - a notice that cannot be sent → 502.
  *
- * Returns 200 { resent: true } on success. Idempotent at the API
- * layer; GoTrue rate-limits internally.
+ * Returns 200 { resent: true } on success.
+ *
+ * Described as `org.resend-invite`. The body is optional: the Users page
+ * sends none, and the GUI host sends `{}`. One that is not ResendInviteBody
+ * (src/lib/organization-directory/schemas.ts), which takes no field, answers
+ * 400 `invalid_body`, before Step A.
  */
 
 const UUID_RE =
@@ -87,6 +115,9 @@ export async function POST(
       { status: 400 }
     );
   }
+  // The page sends no body; the host sends `{}`. Both are read as `{}`.
+  const parsed = await parseJsonBody(request, ResendInviteBody, { whenEmpty: {} });
+  if (!parsed.ok) return parsed.response;
 
   const userClient = await createClient();
 
@@ -124,34 +155,71 @@ export async function POST(
   // auth.users to anon via PostgREST and ran with SECURITY DEFINER on the
   // view itself; the new RPC denies anon at the grant layer (REVOKE EXECUTE
   // FROM anon) and applies the visibility predicate body-side.
-  const { data: visibleRows } = await userClient.rpc("fn_list_visible_users", {
-    _target_user_ids: [targetId],
-  });
-  const targetRoleRow: CurrentRoleRow | null = visibleRows?.[0]
-    ? {
-        role: visibleRows[0].role,
-        scope_type: visibleRows[0].scope_type,
-        scope_id: visibleRows[0].scope_id,
-      }
-    : null;
+  //
+  // Only staff access counts here. The RPC's role columns come from the
+  // person's `scope_type = 'org'` row, and for any caller it leaves out
+  // anyone who holds tenant rows and no staff row now, whatever they held
+  // before, and a former tenant with no rows who was never staff (RFC
+  // mgm#197, 20261118140000). Such an account therefore gets the answers an
+  // account that does not exist gets (Step C), and nothing says it is a
+  // tenant's. A tenant role in those columns, which the RPC does not
+  // return today, is read as no listing at all, so that stays true if the RPC
+  // changes.
+  const { data: visibleRows, error: visibleError } = await userClient.rpc(
+    "fn_list_visible_users",
+    { _target_user_ids: [targetId] }
+  );
+  if (visibleError) {
+    // A failed call is not an empty result: answered 500 for every caller,
+    // before Step C, so it never reads as "not found" or "no permission".
+    console.error(
+      JSON.stringify({
+        event: "resend_invite.visibility_error",
+        code: visibleError.code,
+        message: visibleError.message,
+        at: new Date().toISOString(),
+      })
+    );
+    return NextResponse.json(
+      { error: "Could not check the user's access. Please retry." },
+      { status: 500 }
+    );
+  }
+  const visible = visibleRows?.[0];
+  const targetRoleRow: CurrentRoleRow | null =
+    visible && visible.role !== TENANT
+      ? {
+          role: visible.role,
+          scope_type: visible.scope_type,
+          scope_id: visible.scope_id,
+        }
+      : null;
 
   // ── Step C: caller permission against TARGET's role ────────────────
   const callerIsSuper = await currentUserIsSuperAdmin(userClient);
 
   if (!targetRoleRow) {
-    // Either the target doesn't exist OR is invisible to this caller.
-    // Uniform 403 (existence-leak hardening). Super_admin sees all
-    // rows via the view, so a NULL here for super_admin truly means
-    // "doesn't exist" — but we still 403 here to keep one branch;
-    // the canonical 404 surfaces at Step D via getUserById.
+    // The target doesn't exist, is invisible to this caller, or is an
+    // account the RPC lists for no one (one holding tenant rows and no
+    // staff row, or a former tenant with no rows who was never staff).
+    // Uniform 403 (existence-leak hardening).
     if (!callerIsSuper) {
       return NextResponse.json(
         { error: "You do not have permission to resend this invitation." },
         { status: 403 }
       );
     }
-    // super_admin proceeds; getUserById will produce the canonical 404
-    // if the auth user is genuinely absent.
+    // A super admin is listed every account the RPC keeps
+    // (user_can_see_user_profile is true for them), staff orphans
+    // included, so nothing left out of a call that succeeded (a failed one
+    // was answered 500 above) is a staff invitee: answer as for
+    // an account that does not exist, without looking it up or sending a
+    // notice, so the answer does not say which it is. This holds while
+    // fn_list_visible_users leaves out only accounts that hold no staff row
+    // now (staff as @/lib/roles defines it); if it ever leaves out an
+    // account holding one, a super admin gets 404 for it here too, so
+    // revisit this branch with it.
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
   } else if (targetRoleRow.role == null) {
     // Visible row with NULL role = orphan (LEFT JOIN miss on user_roles).
     // Only a super_admin can recover an orphan — everyone else 403.
@@ -184,6 +252,21 @@ export async function POST(
     return NextResponse.json(
       { error: "You do not have permission to resend this invitation." },
       { status: 403 }
+    );
+  }
+
+  // ── Step C2: per-inviter limit ─────────────────────────────────────
+  // The invite route's limiter, keyed by the getUser() id (invite-limit.ts):
+  // invitations and resends by one person share one count. Every
+  // authorized attempt counts, before the target is looked up.
+  const counted = checkInvitation(caller.id);
+  if (!counted.ok) {
+    return NextResponse.json(
+      {
+        error: "Too many invitations sent recently. Try again later.",
+        code: "rate_limited",
+      },
+      { status: 429, headers: { "Retry-After": String(counted.retryAfter ?? 1) } }
     );
   }
 
@@ -225,49 +308,31 @@ export async function POST(
     supabase: userClient,
   });
 
-  // ── Step G: re-issue the invite ────────────────────────────────────
-  // Per-call redirectTo so resends land on the MGM accept-invite page
-  // (UX5c / #189) — same target as the original invite.
-  const origin = resolveOrigin(request);
-  const inviteRes = await svc.auth.admin.inviteUserByEmail(targetEmail, {
-    data,
-    redirectTo: `${origin}/accept-invite`,
-  });
-
-  if (inviteRes.error) {
-    const errCode = (inviteRes.error as { code?: string }).code;
-    const msg = inviteRes.error.message?.toLowerCase() ?? "";
-
-    // Rate-limit detection: code first, then message-text fallback for
-    // older GoTrue/SDK versions that don't set `code`.
-    const isRateLimited =
-      errCode === "over_email_send_rate_limit" ||
-      msg.includes("over_email_send_rate_limit") ||
-      msg.includes("rate limit") ||
-      msg.includes("too many requests");
-    if (isRateLimited) {
-      return NextResponse.json(
-        {
-          error:
-            "Too many invitations sent recently. Try again in a few minutes.",
-          code: "rate_limited",
-        },
-        { status: 429 }
-      );
-    }
-
-    // Race: target was confirmed between our pre-check and GoTrue's
-    // call. Surface the same shape as the pre-check.
-    if (errCode === "email_exists") {
-      return NextResponse.json(
-        { error: "User has already accepted their invitation." },
-        { status: 409 }
-      );
-    }
-
+  // ── Step G: send the notice again ──────────────────────────────────
+  // Per invitee, besides Step C2's per-inviter count. Per process, like
+  // the payment-link limiter; enough to stop a stuck button from flooding
+  // someone's inbox.
+  const resent = checkRateLimit(`resend-invite:${targetId}`, 3, 10 * 60_000);
+  if (!resent.ok) {
     return NextResponse.json(
-      { error: `Resend failed: ${inviteRes.error.message}` },
-      { status: 422 }
+      {
+        error: "Too many invitations sent recently. Try again in a few minutes.",
+        code: "rate_limited",
+      },
+      { status: 429, headers: { "Retry-After": String(resent.retryAfter ?? 1) } }
+    );
+  }
+  const runtime = await getMgmRuntime();
+  const notice = await sendNotice({
+    service: svc,
+    transports: runtime.mailTransports,
+    orgId: targetRoleRow?.role === ORG_MANAGER ? targetRoleRow.scope_id : null,
+    message: invitationNotice({ to: targetEmail, data }),
+  });
+  if (!notice.ok) {
+    return NextResponse.json(
+      { error: "The invitation email could not be sent. Check the organization's email settings, or tell them to sign in at MGM with this address." },
+      { status: 502 }
     );
   }
 

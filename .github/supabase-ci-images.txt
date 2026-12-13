@@ -1,19 +1,22 @@
 # Images the Test job pre-pulls and caches (one per line, ghcr.io/supabase/<name>:<tag>).
-# Derived from the pinned Supabase CLI 2.98.2: tags from
-# pkg/config/templates/Dockerfile, names from internal/utils.GetRegistryImageUrl
-# (registry + "/supabase/" + last path segment), set from internal/utils.GetServices
-# for supabase/config.toml (analytics and pooler are disabled, so vector,
-# logflare and supavisor are not pulled).
+# Derived from the pinned Supabase CLI 3.4.0: tags from
+# apps/cli/src/shared/services/Dockerfile, names from
+# apps/cli/src/command-internal/docker-registry.ts getRegistryImageUrl
+# (registry + "/supabase/" + last path segment), set from
+# apps/cli/src/commands/start/start.gates.ts resolveStartGates for
+# supabase/config.toml, plus postgres and edge-runtime, which start.handler.ts
+# starts outside those gates. Analytics, the pooler and image transformation
+# are disabled, so vector, logflare, supavisor and imgproxy are not pulled.
+# The restore target (scripts/tests/restore-target.config.toml) uses a subset.
 # When the CLI version in package-lock.json changes, regenerate this file;
 # the Test job warns if a running Supabase container is not listed here.
-ghcr.io/supabase/postgres:17.6.1.106
+ghcr.io/supabase/postgres:17.12.0.002
 ghcr.io/supabase/kong:2.8.1
-ghcr.io/supabase/postgrest:v14.10
-ghcr.io/supabase/gotrue:v2.188.1
-ghcr.io/supabase/mailpit:v1.22.3
-ghcr.io/supabase/realtime:v2.86.3
-ghcr.io/supabase/storage-api:v1.54.1
-ghcr.io/supabase/imgproxy:v3.8.0
-ghcr.io/supabase/edge-runtime:v1.73.13
-ghcr.io/supabase/studio:2026.04.28-sha-89d08a2
-ghcr.io/supabase/postgres-meta:v0.96.4
+ghcr.io/supabase/postgrest:v16.6
+ghcr.io/supabase/gotrue:v2.198.0
+ghcr.io/supabase/mailpit:v1.31.3
+ghcr.io/supabase/realtime:v2.177.1
+ghcr.io/supabase/storage-api:v1.98.8
+ghcr.io/supabase/edge-runtime:v1.79.5
+ghcr.io/supabase/studio:2026.11.23-sha-4a73166
+ghcr.io/supabase/postgres-meta:v1.0.0

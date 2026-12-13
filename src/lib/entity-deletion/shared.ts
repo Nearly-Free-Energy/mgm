@@ -10,8 +10,9 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DescendantCounts, EntityKind } from "@/lib/entity-descendants";
-import { SUPER_ADMIN } from "@/lib/roles";
+import { ORG_MANAGER, SUPER_ADMIN } from "@/lib/roles";
 import { getCurrentUserRoles } from "@/lib/auth/access";
+import { isPeriodKeptError } from "@/lib/billing/period-delete";
 
 export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -84,17 +85,19 @@ export interface EntityDeleteLogPayload {
 }
 
 /**
- * Returns the highest-privilege role the actor holds. `super_admin` wins
- * over `org_manager` per AC-LOG-1. Returns `null` only for unauthenticated
- * callers (in which case the route should already have 401/403'd).
+ * Returns the highest-privilege staff role the actor holds. `super_admin`
+ * wins over `org_manager` per AC-LOG-1. Returns `null` for a caller who
+ * holds neither: unauthenticated, no role row, or only tenant rows (RFC
+ * mgm#197), which are a person's own units and never a staff role. The
+ * routes answer `null` with 403, so a tenant-only caller deletes nothing.
  */
 export async function resolveActorRole(
   supabase: SupabaseClient
 ): Promise<"super_admin" | "org_manager" | null> {
   const roles = await getCurrentUserRoles(supabase);
-  if (roles.length === 0) return null;
   if (roles.some((r) => r.role === SUPER_ADMIN)) return "super_admin";
-  return "org_manager";
+  if (roles.some((r) => r.role === ORG_MANAGER)) return "org_manager";
+  return null;
 }
 
 /**
@@ -106,25 +109,97 @@ export function errorBody(message: string): { error: string } {
   return { error: message };
 }
 
+function plural(n: number, singular: string, pluralForm: string): string {
+  return `${n} ${n === 1 ? singular : pluralForm}`;
+}
+
+/**
+ * Billing the database keeps, which makes it refuse the delete: closed
+ * periods, and draft periods with payment activity (migration
+ * 20261103160000). `null` for an edge, whose delete never removes billing
+ * periods, and when there is none.
+ */
+export function keptBillingCounts(
+  counts: DescendantCounts
+): { closed: number; withPayments: number } | null {
+  if (counts.kind === "edge") return null;
+  const kept = {
+    closed: counts.billing_periods_closed,
+    withPayments: counts.billing_periods_with_payments,
+  };
+  return kept.closed > 0 || kept.withPayments > 0 ? kept : null;
+}
+
+/** Why the delete-preview route will not open the delete dialog. */
+export function keptBillingMessage(
+  entityLabel: string,
+  kept: { closed: number; withPayments: number }
+): string {
+  const held = [
+    kept.closed > 0
+      ? plural(kept.closed, "closed billing period", "closed billing periods")
+      : null,
+    kept.withPayments > 0
+      ? `${plural(kept.withPayments, "billing period", "billing periods")} with recorded payments`
+      : null,
+  ].filter(Boolean);
+  return (
+    `This ${entityLabel} has ${held.join(" and ")}. Closed billing and billing ` +
+    `with recorded payments are kept, so this ${entityLabel} cannot be deleted.`
+  );
+}
+
+/**
+ * The message for the database's own refusal (`billing_period_kept`, DETAIL
+ * `closed` or `payment_activity`), which the DELETE route gets when billing
+ * appeared after the preview, or when the caller's RLS hid it from the
+ * preview's counts.
+ */
+function keptBillingRefusalMessage(entityLabel: string, details?: string | null): string {
+  if (details === "closed") {
+    return `This ${entityLabel} has closed billing periods, which are kept as the billing record, so it cannot be deleted.`;
+  }
+  if (details === "payment_activity") {
+    return `This ${entityLabel} has billing with recorded payments, which is kept with its payment records, so it cannot be deleted.`;
+  }
+  return `This ${entityLabel} holds billing that is kept as the billing record, so it cannot be deleted.`;
+}
+
+/**
+ * Why a delete's Postgres error is refused, for a route that gives each
+ * refusal a `code` of its own: a plugin names its codes, this helper does
+ * not (community management's, in `deleteFailureCode`).
+ */
+export type PgDeleteFailure = "billing_kept" | "forbidden" | "conflict" | "failed";
+
 /**
  * Map a Postgres error surfaced by supabase-js into an HTTP status code
  * and human-readable message. Used by the DELETE routes for their
- * terminal Postgres error branch (AC-ROUTE-2 step 6).
+ * terminal Postgres error branch (AC-ROUTE-2 step 6). `failure` says which
+ * refusal it is, to name its code from.
  *
  * Safe-by-default: unknown errors map to 500 with a generic message —
  * we do NOT leak raw SQLSTATEs or stack traces to the client.
  */
 export function mapPgError(
-  err: { code?: string; message?: string },
+  err: { code?: string; message?: string; details?: string | null },
   entityLabel: string
-): { status: number; message: string } {
+): { status: number; message: string; failure: PgDeleteFailure } {
   const code = err.code;
   const msg = err.message ?? "";
+
+  // The billing retention guards (migration 20261103160000) refuse deleting
+  // an organization, community or microgrid that holds closed billing or
+  // billing with recorded payments.
+  if (isPeriodKeptError(err)) {
+    return { status: 409, message: keptBillingRefusalMessage(entityLabel, err.details), failure: "billing_kept" };
+  }
 
   if (code === "42501" || msg.includes("row-level security")) {
     return {
       status: 403,
       message: `You do not have permission to delete this ${entityLabel}.`,
+      failure: "forbidden",
     };
   }
   // 40000 is reserved for the last-super_admin guard — in the #89 flow
@@ -132,11 +207,11 @@ export function mapPgError(
   // bypass with the cascade GUC. Preserve the mapping for defensive
   // coverage in case the bypass is ever disabled.
   if (code === "40000") {
-    return { status: 409, message: msg || "Conflict." };
+    return { status: 409, message: msg || "Conflict.", failure: "conflict" };
   }
   // Filter obviously-SQL-internal shapes from the payload.
   if (msg && !/ERROR|SQLSTATE|syntax|relation/i.test(msg)) {
-    return { status: 500, message: msg };
+    return { status: 500, message: msg, failure: "failed" };
   }
-  return { status: 500, message: "Unexpected database error." };
+  return { status: 500, message: "Unexpected database error.", failure: "failed" };
 }

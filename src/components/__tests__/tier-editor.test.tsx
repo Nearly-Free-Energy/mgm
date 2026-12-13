@@ -6,6 +6,7 @@
  *   (a) Warn banner renders with exact title + children copy
  *   (b) Editing a tier price updates the sample preview total
  *   (c) Clicking Save fires PUT with correct body shape
+ *   (c2) A tier loaded with another key, or no label, is sent as the route's schema takes it (#310)
  *   (d) Validation rejects a gap (tier1.max=15, tier2.min=17)
  *   (e) Preview renders without crashing when tiers=[]
  */
@@ -15,6 +16,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { TierEditor } from "../TierEditor";
 import { LocaleProvider } from "../format/locale-context";
 import type { RateSchedule } from "@/lib/types/domain";
+import { ReviseRateScheduleBody } from "@/lib/billing/schemas";
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -93,7 +95,30 @@ describe("TierEditor", () => {
     expect(bannerEl).toBeTruthy();
   });
 
+  // #238: the banner's h3 title sits under the h2 "Rate schedule", never before it.
+  it("places the banner's h3 after the Rate schedule h2", () => {
+    renderEditor();
+    const h2 = screen.getByRole("heading", { level: 2, name: "Rate schedule" });
+    const h3 = screen.getByRole("heading", {
+      level: 3,
+      name: "Rate changes apply to future periods only.",
+    });
+    expect(
+      h2.compareDocumentPosition(h3) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   // (b) Editing a tier price updates the sample preview total
+  // Sentence case, as every other control and heading is (#238).
+  it("labels its heading, controls and fields in sentence case", () => {
+    renderEditor();
+    expect(screen.getByRole("heading", { name: "Rate schedule" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add tier" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save rate schedule" })).toBeTruthy();
+    expect(screen.getByText("Service charge (UGX)")).toBeTruthy();
+    expect(screen.getByText("Tax rate (%)")).toBeTruthy();
+  });
+
   it("(b) updates the sample preview total when a tier rate changes", async () => {
     renderEditor();
 
@@ -135,7 +160,7 @@ describe("TierEditor", () => {
 
     renderEditor();
 
-    const saveButton = screen.getByRole("button", { name: /Save Rate Schedule/i });
+    const saveButton = screen.getByRole("button", { name: "Save rate schedule" });
     fireEvent.click(saveButton);
 
     await waitFor(() => {
@@ -166,6 +191,30 @@ describe("TierEditor", () => {
     expect(body.microgrid_id).toBeUndefined();
   });
 
+  it("(c2) sends each tier's four keys only, and a tier saved without a label without one", async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify(INITIAL_SCHEDULE), { status: 200, headers: { "Content-Type": "application/json" } })
+    );
+    // An older version may hold a tier with another key, or with no label.
+    const loaded = {
+      ...INITIAL_SCHEDULE,
+      tiers: [
+        { label: "Tier 1", min_kwh: 1, max_kwh: 50, rate_per_kwh: 500, note: "kept" },
+        { min_kwh: 51, max_kwh: null, rate_per_kwh: 800 },
+      ],
+    } as unknown as RateSchedule;
+    renderEditor(loaded);
+    fireEvent.click(screen.getByRole("button", { name: "Save rate schedule" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+
+    const body = JSON.parse((fetchSpy.mock.calls[0][1] as RequestInit).body as string);
+    expect(body.tiers).toEqual([
+      { label: "Tier 1", min_kwh: 1, max_kwh: 50, rate_per_kwh: 500 },
+      { min_kwh: 51, max_kwh: null, rate_per_kwh: 800 },
+    ]);
+    expect(ReviseRateScheduleBody.safeParse(body).success).toBe(true);
+  });
+
   // (d) Validation rejects a gap (tier1.max=15, tier2.min=17)
   it("(d) shows validation error when there is a gap between tiers", async () => {
     const scheduleWithGap: RateSchedule = {
@@ -178,7 +227,7 @@ describe("TierEditor", () => {
 
     renderEditor(scheduleWithGap);
 
-    const saveButton = screen.getByRole("button", { name: /Save Rate Schedule/i });
+    const saveButton = screen.getByRole("button", { name: "Save rate schedule" });
     fireEvent.click(saveButton);
 
     await waitFor(() => {

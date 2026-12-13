@@ -10,17 +10,18 @@
 //   - The dot is `aria-hidden`; the chip carries a semantic
 //     `aria-label`. Pair labels with text — never color alone.
 //   - Max width with truncation handles long labels like
-//     "Disputed by household".
+//     "Disputed by tenant".
 //   - Class names compose via `cn()` so callers can extend (e.g. add
 //     `cursor-pointer` for clickable chips).
 
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
+import type { Tone } from "@/lib/gui/contract";
 
 const chipVariants = cva(
-  // base — 11px UPPERCASE, pill radius, max-width with truncation.
-  "inline-flex items-center gap-1.5 rounded-pill px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide leading-tight max-w-[14rem] truncate align-middle",
+  // base — 12px (text-caption) UPPERCASE, pill radius, max-width with truncation.
+  "inline-flex items-center gap-1.5 rounded-pill px-2 py-0.5 text-caption font-semibold uppercase tracking-wide leading-tight max-w-[14rem] truncate align-middle",
   {
     variants: {
       tone: {
@@ -31,7 +32,7 @@ const chipVariants = cva(
         brand: "bg-accent text-accent-foreground",
       },
       size: {
-        sm: "px-1.5 py-px text-[11px]",
+        sm: "px-1.5 py-px text-caption",
         md: "",
       },
       state: {
@@ -61,6 +62,20 @@ const dotByTone: Record<NonNullable<ChipProps["tone"]>, string> = {
   warn: "bg-warning",
   alert: "bg-destructive",
   brand: "bg-primary",
+};
+
+// The contract's tones (src/lib/gui/contract.ts), which status-maps.ts and
+// GUI Values use, as Chip names them. Kept here rather than in
+// status-chip.tsx so the kit's Value (src/lib/gui/kit/value.tsx), which
+// every interface page loads first, imports neither status-chip.tsx's
+// status maps nor its Radix Tooltip.
+export const CHIP_TONE: Record<Tone, NonNullable<ChipProps["tone"]>> = {
+  neutral: "neutral",
+  info: "neutral", // Chip has no info tone; if it gains one, map info to it
+  success: "success",
+  warning: "warn",
+  danger: "alert",
+  accent: "brand",
 };
 
 export const Chip = React.forwardRef<HTMLSpanElement, ChipProps>(function Chip(

@@ -1,15 +1,25 @@
 import { NoAccessLogout } from "./no-access-logout";
 
 /**
- * /no-access — account exists but has no user_roles rows.
+ * /no-access — account exists but reaches no organization.
  *
- * Outside the (dashboard) route group so no sidebar / top bar renders.
+ * Outside the (gui) route group so no interface shell renders.
  *
  * Triggered when:
  *   - An invited user has had their roles revoked (UX5 soft-delete).
  *   - An auth.users row exists but was never granted a role (unusual;
  *     possible if the invite RPC failed after the auth row was created
  *     and cleanup also failed).
+ *   - The user has role rows, but none reaches an organization they can
+ *     see, for example after their organization was deleted. The (gui)
+ *     layout sends them here when getManifest refuses; if that redirect
+ *     changes, revisit.
+ *   - A person whose rows are all tenant rows, when getManifest refuses
+ *     them, or on a page
+ *     that is not a tenant page if the tenant home (TENANT_START_PAGE)
+ *     ever stops being a released route: the (gui) layout sends them here
+ *     so they can log out. The copy below is written for staff. Revisit
+ *     if that redirect changes.
  */
 export default async function NoAccessPage() {
   return (

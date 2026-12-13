@@ -14,7 +14,7 @@ import {
   type MeteringProviderName,
 } from "@/lib/metering";
 import { openOrganizationScope } from "@/lib/runtime/scope";
-import "@/lib/runtime/services";
+import { requireOrganizationAudience } from "@/lib/runtime/services";
 import { resolveReviewOnlySeedReadings } from "./review-seeds";
 
 declare module "cordis" {
@@ -30,7 +30,7 @@ export type BillingReviewProvider = MeteringProviderName;
 
 export type BillingReviewRequest = {
   periodId: string;
-  householdIds?: string[];
+  tenantIds?: string[];
   provider: BillingReviewProvider;
 };
 
@@ -65,7 +65,7 @@ export class BillingReviewCapability {
       seedReadings = await resolveReviewOnlySeedReadings(
         this.supabase,
         request.periodId,
-        request.householdIds
+        request.tenantIds
       );
     } catch {
       return {
@@ -90,7 +90,7 @@ export class BillingReviewCapability {
     return runGenerationFor({
       supabase: this.supabase,
       periodId: request.periodId,
-      householdIds: request.householdIds,
+      tenantIds: request.tenantIds,
       mode: "preview",
       actorUserId: null,
       seedReadings,
@@ -109,7 +109,9 @@ type BillingReviewPluginConfig = { fixtureReadings?: readonly FixtureReading[] }
 
 /**
  * The review capability plugin. It is intentionally narrow: the only exposed
- * operation is `preview`, whose generation mode cannot write billing records.
+ * operation is `preview`, whose generation mode saves no bills, but may
+ * re-pin an empty draft period's tariff (step 2 of runGenerationFor), which
+ * is why POST /api/billing-review/preview gates itself.
  * Metering sources come from the root registry; fixture registration is
  * opt-in per request and absent from the production route.
  */
@@ -118,6 +120,9 @@ export const BillingReviewPlugin = {
   inject: ["mgmRequest", "meteringProviders"],
   apply(ctx: Context, config: BillingReviewPluginConfig) {
     const request = ctx.mgmRequest;
+    // A staff capability, though its composer passes no roles and it reads
+    // only through RLS: it is never one a tenant's request loads.
+    requireOrganizationAudience(request, "Billing review");
     const registry = new MeteringRegistry();
     for (const name of ctx.meteringProviders.names()) {
       registry.register(name, ctx.meteringProviders.create(name, request.supabase));

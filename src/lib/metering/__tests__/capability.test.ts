@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MeteringCapability } from "../capability";
 import { MeteringRegistry } from "../registry";
 import { FixtureMeteringProvider } from "../fixture-provider";
@@ -29,9 +29,9 @@ function stubRepo(overrides: Partial<MeteringRepository> = {}): MeteringReposito
       id === MG_ID
         ? { microgridId: MG_ID, communityId: "comm-1", orgId: ORG_ID }
         : null,
-    getHouseholdOrganization: async (id: string) =>
+    getTenantOrganization: async (id: string) =>
       id === HH_ID
-        ? { householdId: HH_ID, microgridId: MG_ID, orgId: ORG_ID }
+        ? { tenantId: HH_ID, microgridId: MG_ID, orgId: ORG_ID }
         : null,
     getDeviceOrganization: async (id: string) =>
       id === DEV_ID
@@ -49,6 +49,7 @@ function stubRepo(overrides: Partial<MeteringRepository> = {}): MeteringReposito
         componentId: "meter0",
       },
     ],
+    getHouseMeterIds: async () => [],
     getMicrogridEdges: async () => [],
     getKnownEdgeIds: async () => [],
     getAssignmentLinks: async () => [],
@@ -120,6 +121,81 @@ describe("MeteringCapability", () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 
+  describe("a failed organization lookup", () => {
+    const unreadable = async () => {
+      throw new Error("canceling statement due to statement timeout");
+    };
+    let log: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      log = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => log.mockRestore());
+
+    it("answers 503, not a scope mismatch, for a microgrid, and does not touch the provider", async () => {
+      const { capability, registry } = setup({ getMicrogridOrganization: unreadable });
+      const resolve = vi.spyOn(registry, "resolve");
+      const result = await capability.getConsumption({
+        microgrid_id: MG_ID,
+        start_date: "2026-09-01",
+        end_date: "2026-09-30",
+      });
+      expect(result).toEqual({
+        ok: false,
+        status: 503,
+        code: "metering_microgrid_unavailable",
+        message: "This microgrid could not be looked up. Try again shortly.",
+      });
+      expect(resolve).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).not.toContain("statement timeout");
+      expect(log).toHaveBeenCalledWith(
+        "MGM microgrid organization could not be read",
+        expect.objectContaining({ message: expect.stringContaining("statement timeout") })
+      );
+    });
+
+    it("answers 503, not a scope mismatch, for a tenant's assignment history", async () => {
+      const getAssignmentLinks = vi.fn(async () => []);
+      const { capability } = setup({ getTenantOrganization: unreadable, getAssignmentLinks });
+      const result = await capability.getAssignmentHistory(HH_ID);
+      expect(result).toMatchObject({ ok: false, status: 503, code: "metering_tenant_unavailable" });
+      expect(getAssignmentLinks).not.toHaveBeenCalled();
+    });
+
+    it("answers 503, not a scope mismatch, for an opening register, and writes nothing", async () => {
+      const insertMeterReading = vi.fn(async () => ({ id: "reading-1", error: null }));
+      const { capability } = setup({ getDeviceOrganization: unreadable, insertMeterReading });
+      const result = await capability.recordOpeningRegister({
+        deviceId: DEV_ID,
+        readingKwh: 10,
+        readAt: "2026-09-01T00:00:00Z",
+      });
+      expect(result).toMatchObject({ ok: false, status: 503, code: "metering_device_unavailable" });
+      expect(insertMeterReading).not.toHaveBeenCalled();
+    });
+
+    it("still answers 403 for a microgrid, tenant or device that is not there", async () => {
+      const { capability } = setup({
+        getMicrogridOrganization: async () => null,
+        getTenantOrganization: async () => null,
+        getDeviceOrganization: async () => null,
+      });
+      const consumption = await capability.getConsumption({
+        microgrid_id: MG_ID,
+        start_date: "2026-09-01",
+        end_date: "2026-09-30",
+      });
+      const history = await capability.getAssignmentHistory(HH_ID);
+      const opening = await capability.recordOpeningRegister({
+        deviceId: DEV_ID,
+        readingKwh: 10,
+        readAt: "2026-09-01T00:00:00Z",
+      });
+      for (const result of [consumption, history, opening]) {
+        expect(result).toMatchObject({ ok: false, status: 403, code: "metering_scope_mismatch" });
+      }
+    });
+  });
+
   it("fails closed when the metering plugin is disabled", async () => {
     const { capability } = setup({ isPluginEnabled: async () => false });
     const result = await capability.getConsumption({
@@ -170,13 +246,13 @@ describe("MeteringCapability", () => {
     expect(result).toMatchObject({ ok: false, code: "METERING_INVALID_DATA" });
   });
 
-  it("returns consumption rows with household attribution", async () => {
+  it("returns consumption rows with tenant attribution", async () => {
     const { capability } = setup(
       {
         getAssignmentLinks: async () => [
           {
             id: "link-1",
-            householdId: HH_ID,
+            tenantId: HH_ID,
             deviceId: DEV_ID,
             role: "primary_consumption_meter",
             effectiveFrom: "2026-01-01",
@@ -189,7 +265,7 @@ describe("MeteringCapability", () => {
     );
     const result = await capability.getConsumption({
       microgrid_id: MG_ID,
-      household_ids: [HH_ID],
+      tenant_ids: [HH_ID],
       start_date: "2026-09-01",
       end_date: "2026-09-30",
       provider: "fixture",
@@ -198,7 +274,7 @@ describe("MeteringCapability", () => {
     expect(result.data).toEqual([
       {
         deviceId: DEV_ID,
-        householdId: HH_ID,
+        tenantId: HH_ID,
         usageKwh: 42.5,
         source: "fixture",
         readAt: expect.any(String),
@@ -236,12 +312,93 @@ describe("MeteringCapability", () => {
     });
   });
 
+  describe("when a repository read fails", () => {
+    const throwing = (message: string) => async () => {
+      throw new Error(message);
+    };
+    const consumption = {
+      microgrid_id: MG_ID,
+      start_date: "2026-09-01",
+      end_date: "2026-09-30",
+      provider: "fixture",
+    };
+
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("answers consumption with 503 metering_devices_unavailable, not metering_no_devices", async () => {
+      const { capability, registry } = setup({ getManagedDevices: throwing("Could not read devices: timeout") });
+      const resolve = vi.spyOn(registry, "resolve");
+      const getReadings = vi.fn();
+      resolve.mockReturnValue({ getReadings });
+      expect(await capability.getConsumption(consumption)).toEqual({
+        ok: false,
+        status: 503,
+        code: "metering_devices_unavailable",
+        message: "This microgrid's meters could not be read. Try again shortly.",
+      });
+      expect(getReadings).not.toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledWith("MGM devices could not be read", {
+        name: "Error",
+        message: "Could not read devices: timeout",
+      });
+    });
+
+    it("answers consumption with 503 metering_timezone_unavailable, not the UTC fallback, when no zone is given", async () => {
+      const getManagedDevices = vi.fn(async () => []);
+      const { capability } = setup({
+        getMicrogridTimezone: throwing("Could not read the microgrid's timezone: timeout"),
+        getManagedDevices,
+      });
+      expect(await capability.getConsumption(consumption)).toMatchObject({
+        ok: false,
+        status: 503,
+        code: "metering_timezone_unavailable",
+      });
+      expect(getManagedDevices).not.toHaveBeenCalled();
+    });
+
+    it("does not read the stored zone when the query gives one", async () => {
+      const getMicrogridTimezone = vi.fn(throwing("not called"));
+      const { capability } = setup({ getMicrogridTimezone });
+      const result = await capability.getConsumption({ ...consumption, timezone: "Africa/Kampala" });
+      expect(result.ok).toBe(true);
+      expect(getMicrogridTimezone).not.toHaveBeenCalled();
+    });
+
+    it("answers assignment history with 503 metering_devices_unavailable, not ids for names", async () => {
+      const { capability } = setup({ getManagedDevices: throwing("Could not read edges: timeout") });
+      expect(await capability.getAssignmentHistory(HH_ID)).toMatchObject({
+        ok: false,
+        status: 503,
+        code: "metering_devices_unavailable",
+      });
+    });
+
+    it("answers discovery with 503 metering_devices_unavailable, not every meter unregistered", async () => {
+      const { capability } = setup(
+        { getManagedDevices: throwing("Could not read devices: timeout") },
+        { discover: async () => [{ edgeId: "edge0", online: true, components: [{ id: "meter0", name: "Meter" }] }] }
+      );
+      expect(await capability.discoverMeters(MG_ID)).toMatchObject({
+        ok: false,
+        status: 503,
+        code: "metering_devices_unavailable",
+      });
+    });
+  });
+
   it("computes assignment history with gaps and boundary evidence", async () => {
     const { capability } = setup({
       getAssignmentLinks: async () => [
         {
           id: "link-1",
-          householdId: HH_ID,
+          tenantId: HH_ID,
           deviceId: DEV_ID,
           role: "primary_consumption_meter",
           effectiveFrom: "2026-01-01",
@@ -249,7 +406,7 @@ describe("MeteringCapability", () => {
         },
         {
           id: "link-2",
-          householdId: HH_ID,
+          tenantId: HH_ID,
           deviceId: "660e8400-e29b-41d4-a716-44665544bbbb",
           role: "primary_consumption_meter",
           effectiveFrom: "2026-04-01",
@@ -348,5 +505,89 @@ describe("MeteringCapability", () => {
       ok: true,
       data: { ok: false, code: "auth_failed", message: "bad creds" },
     });
+  });
+});
+
+/**
+ * Every method that calls the capability's plugin re-check reads plugin state
+ * just before acting. The lookups that resolve the organization run first;
+ * anything else on the repository, the connection or the provider registry
+ * runs only once the re-check passes. Whether the wording matches the gate's
+ * is checked end to end, through the real repository, in
+ * runtime/__tests__/compose-fail-closed.test.ts.
+ */
+const READ_BEFORE_RECHECK = new Set<string>([
+  "getMicrogridOrganization",
+  "getDeviceOrganization",
+  "isPluginEnabled",
+]);
+
+const GATED: { method: string; run: (capability: MeteringCapability) => Promise<unknown> }[] = [
+  { method: "testConnection", run: (c) => c.testConnection(MG_ID) },
+  { method: "discoverMeters", run: (c) => c.discoverMeters(MG_ID) },
+  {
+    method: "getConsumption",
+    run: (c) =>
+      c.getConsumption({ microgrid_id: MG_ID, start_date: "2026-09-01", end_date: "2026-09-30" }),
+  },
+  {
+    method: "recordOpeningRegister",
+    run: (c) =>
+      c.recordOpeningRegister({ deviceId: DEV_ID, readingKwh: 10, readAt: "2026-09-01T00:00:00Z" }),
+  },
+  { method: "getSiteDay", run: (c) => c.getSiteDay({ microgrid_id: MG_ID, date: "2026-09-01" }) },
+  {
+    method: "getSiteDays",
+    run: (c) =>
+      c.getSiteDays({ microgrid_id: MG_ID, start_date: "2026-09-01", end_date: "2026-09-30" }),
+  },
+];
+
+function spiedSetup(isPluginEnabled: MeteringRepository["isPluginEnabled"]) {
+  const spyAll = <T extends object>(stub: T) =>
+    Object.fromEntries(
+      Object.entries(stub).map(([name, fn]) => [name, vi.fn(fn)])
+    ) as unknown as T & Record<string, ReturnType<typeof vi.fn>>;
+  const repo = spyAll(stubRepo({ isPluginEnabled }));
+  const connection = spyAll(stubConnection());
+  const registry = new MeteringRegistry();
+  const resolve = vi.spyOn(registry, "resolve");
+  const capability = new MeteringCapability(repo, scope, registry, connection, () => true);
+  const calledAfterRecheck = () => [
+    ...Object.entries(repo)
+      .filter(([name, spy]) => !READ_BEFORE_RECHECK.has(name) && spy.mock.calls.length > 0)
+      .map(([name]) => name),
+    ...Object.entries(connection)
+      .filter(([, spy]) => spy.mock.calls.length > 0)
+      .map(([name]) => `connection.${name}`),
+    ...(resolve.mock.calls.length > 0 ? ["registry.resolve"] : []),
+  ];
+  return { capability, repo, calledAfterRecheck };
+}
+
+describe("MeteringCapability plugin re-check", () => {
+  it.each(GATED)("$method answers 409 and acts on nothing when the plugin is disabled", async ({ run }) => {
+    const { capability, repo, calledAfterRecheck } = spiedSetup(async () => false);
+    const result = await run(capability);
+    expect(result).toMatchObject({ ok: false, status: 409, code: "metering_disabled" });
+    expect(repo.isPluginEnabled).toHaveBeenCalledWith(ORG_ID);
+    expect(calledAfterRecheck()).toEqual([]);
+  });
+
+  it.each(GATED)("$method answers 503 and acts on nothing when plugin state cannot be read", async ({ run }) => {
+    const { capability, repo, calledAfterRecheck } = spiedSetup(async () => {
+      throw new Error("canceling statement due to statement timeout");
+    });
+    const result = await run(capability);
+    expect(result).toMatchObject({ ok: false, status: 503, code: "metering_gate_unavailable" });
+    expect(repo.isPluginEnabled).toHaveBeenCalledWith(ORG_ID);
+    expect(calledAfterRecheck()).toEqual([]);
+  });
+
+  it.each(GATED)("$method goes on past the re-check when the plugin is enabled", async ({ run }) => {
+    // Keeps the two refusals above from passing vacuously.
+    const { capability, calledAfterRecheck } = spiedSetup(async () => true);
+    await run(capability);
+    expect(calledAfterRecheck()).not.toEqual([]);
   });
 });

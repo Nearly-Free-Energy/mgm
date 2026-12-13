@@ -6,6 +6,8 @@
  *   - DELETE: 403 unauthorized (not super_admin)
  *   - DELETE: 404 entity not found
  *   - DELETE: 204 happy path + asserts the structured log payload shape
+ *   - DELETE: 428 without the organization's name typed, or with another
+ *     (org.delete-organization is a typed action the route requires)
  *   - Preview: 200 happy path returns { entity, descendant_counts, as_of, parent }
  */
 
@@ -60,10 +62,15 @@ vi.mock("@/lib/plugins/state", () => ({
 // lookup (maybeSingle) result. Other .from() calls default to an empty
 // "no rows" shape — descendant counters and similar calls just come back
 // with `count: 0`.
-function configureEntityLookup(result: {
-  data: { id: string; name: string } | null;
-  error: { code?: string; message: string } | null;
-}) {
+function configureEntityLookup(
+  result: {
+    data: { id: string; name: string } | null;
+    error: { code?: string; message: string } | null;
+  },
+  // The descendant counters' non-count reads per table; every other read
+  // returns no rows.
+  rows: Record<string, unknown[]> = {}
+) {
   // Build a thenable stub that also supports unlimited `.eq()` chaining
   // and an `.in()` terminator. Both count-style (head:true) and non-count
   // calls resolve to an empty shape — exact counts don't affect the HTTP
@@ -78,6 +85,7 @@ function configureEntityLookup(result: {
     const stub: {
       eq: (...args: unknown[]) => typeof stub;
       in: (...args: unknown[]) => typeof stub;
+      or: (...args: unknown[]) => typeof stub;
       maybeSingle: () => Promise<unknown>;
       then: (
         onFulfilled: (v: unknown) => unknown
@@ -85,6 +93,7 @@ function configureEntityLookup(result: {
     } = {
       eq: () => stub,
       in: () => stub,
+      or: () => stub,
       maybeSingle: () => Promise.resolve(result),
       then: (onFulfilled) => Promise.resolve(result).then(onFulfilled),
     };
@@ -106,7 +115,7 @@ function configureEntityLookup(result: {
         if (opts?.head) {
           return chainable({ data: null, error: null, count: 0 });
         }
-        return chainable({ data: [], error: null });
+        return chainable({ data: rows[table] ?? [], error: null });
       },
     };
   });
@@ -114,9 +123,14 @@ function configureEntityLookup(result: {
 
 const VALID_UUID = "550e8400-e29b-41d4-a716-446655440000";
 
-function makeRequest(): NextRequest {
+/** A DELETE with no body at all. */
+const NO_BODY = Symbol("no body");
+
+/** The DELETE the organization page and the GUI host send: the name typed, as the route requires. */
+function makeRequest(body: unknown = { confirmation: { acknowledged: [], typed: "Example Energy Cooperative" } }): NextRequest {
   return new NextRequest(`http://localhost/api/organizations/${VALID_UUID}`, {
     method: "DELETE",
+    ...(body === NO_BODY ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
   });
 }
 
@@ -165,7 +179,7 @@ describe("DELETE /api/organizations/[id]", () => {
 
   it("returns 204 on happy path and logs entity.delete with the exact AC-LOG-1 payload shape", async () => {
     configureEntityLookup({
-      data: { id: VALID_UUID, name: "NFE" },
+      data: { id: VALID_UUID, name: "Example Energy Cooperative" },
       error: null,
     });
     mockRpcImpl.mockResolvedValueOnce({ data: 1, error: null });
@@ -188,7 +202,7 @@ describe("DELETE /api/organizations/[id]", () => {
     expect(logged.event).toBe("entity.delete");
     expect(logged.entity_kind).toBe("organization");
     expect(logged.entity_id).toBe(VALID_UUID);
-    expect(logged.entity_name).toBe("NFE");
+    expect(logged.entity_name).toBe("Example Energy Cooperative");
     expect(logged.actor_user_id).toBe("user-1");
     expect(logged.actor_role).toBe("super_admin");
     expect(logged.descendant_counts).toBeDefined();
@@ -198,9 +212,32 @@ describe("DELETE /api/organizations/[id]", () => {
     infoSpy.mockRestore();
   });
 
+  it("returns 409 that says why when the database keeps the organization's billing", async () => {
+    configureEntityLookup({
+      data: { id: VALID_UUID, name: "Example Energy Cooperative" },
+      error: null,
+    });
+    mockRpcImpl.mockResolvedValueOnce({
+      data: null,
+      error: {
+        code: "23514",
+        message: "billing_period_kept: an organization with recorded payments cannot be deleted",
+        details: "payment_activity",
+      },
+    });
+    const { DELETE } = await import("../[id]/route");
+    const res = await DELETE(makeRequest(), {
+      params: Promise.resolve({ id: VALID_UUID }),
+    });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(
+      "This organization has billing with recorded payments, which is kept with its payment records, so it cannot be deleted."
+    );
+  });
+
   it("returns 409 when community management is disabled — records are preserved", async () => {
     configureEntityLookup({
-      data: { id: VALID_UUID, name: "NFE" },
+      data: { id: VALID_UUID, name: "Example Energy Cooperative" },
       error: null,
     });
     pluginEnabled = false;
@@ -220,7 +257,7 @@ describe("DELETE /api/organizations/[id]", () => {
     // feet). Per AC-ROUTE-7 we map that to 404 so the UI can't blindly
     // retry a stale tab.
     configureEntityLookup({
-      data: { id: VALID_UUID, name: "NFE" },
+      data: { id: VALID_UUID, name: "Example Energy Cooperative" },
       error: null,
     });
     mockRpcImpl.mockResolvedValueOnce({ data: 0, error: null });
@@ -230,6 +267,47 @@ describe("DELETE /api/organizations/[id]", () => {
       params: Promise.resolve({ id: VALID_UUID }),
     });
     expect(res.status).toBe(404);
+  });
+
+  it("returns 428 without the name typed, naming it, and deletes nothing", async () => {
+    configureEntityLookup({ data: { id: VALID_UUID, name: " Example Energy Cooperative " }, error: null });
+    const { DELETE } = await import("../[id]/route");
+    for (const body of [NO_BODY, {}]) {
+      const res = await DELETE(makeRequest(body), { params: Promise.resolve({ id: VALID_UUID }) });
+      expect(res.status).toBe(428);
+      expect(await res.json()).toEqual({
+        error: "Type the organization's name, Example Energy Cooperative, to delete it.",
+        code: "organization_delete_confirmation_required",
+      });
+    }
+    expect(mockRpcImpl).not.toHaveBeenCalled();
+  });
+
+  it("returns 428 for another name, and takes the name in another case or spacing", async () => {
+    configureEntityLookup({ data: { id: VALID_UUID, name: "Example Energy Cooperative" }, error: null });
+    const { DELETE } = await import("../[id]/route");
+    const wrong = await DELETE(makeRequest({ confirmation: { acknowledged: [], typed: "Example Energy" } }), {
+      params: Promise.resolve({ id: VALID_UUID }),
+    });
+    expect(wrong.status).toBe(428);
+    expect(await wrong.json()).toMatchObject({ code: "organization_delete_name_mismatch", field: "confirmation" });
+    expect(mockRpcImpl).not.toHaveBeenCalled();
+
+    mockRpcImpl.mockResolvedValueOnce({ data: 1, error: null });
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const right = await DELETE(makeRequest({ confirmation: { acknowledged: [], typed: "  example   energy COOPERATIVE " } }), {
+      params: Promise.resolve({ id: VALID_UUID }),
+    });
+    expect(right.status).toBe(204);
+  });
+
+  it("answers a caller who is not a super admin 403 before asking for the name, and a malformed body 400", async () => {
+    isSuperAdminReturn = false;
+    const { DELETE } = await import("../[id]/route");
+    expect((await DELETE(makeRequest(NO_BODY), { params: Promise.resolve({ id: VALID_UUID }) })).status).toBe(403);
+    const bad = await DELETE(makeRequest({ name: "Example Energy Cooperative" }), { params: Promise.resolve({ id: VALID_UUID }) });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ code: "invalid_body" });
   });
 
   it("returns 409 when entity has an empty name (cannot type-to-confirm)", async () => {
@@ -276,7 +354,7 @@ describe("GET /api/organizations/[id]/delete-preview", () => {
 
   it("returns 200 with the expected response shape on happy path", async () => {
     configureEntityLookup({
-      data: { id: VALID_UUID, name: "NFE" },
+      data: { id: VALID_UUID, name: "Example Energy Cooperative" },
       error: null,
     });
 
@@ -289,11 +367,32 @@ describe("GET /api/organizations/[id]/delete-preview", () => {
     );
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.entity).toEqual({ id: VALID_UUID, name: "NFE" });
+    expect(json.entity).toEqual({ id: VALID_UUID, name: "Example Energy Cooperative" });
     expect(json.descendant_counts).toBeDefined();
     expect(json.descendant_counts.kind).toBe("organization");
     expect(typeof json.as_of).toBe("string");
     // parent is null for Org per AC-ROUTE-3.
     expect(json.parent).toBeNull();
+  });
+
+  it("returns 409 with the reason when the organization holds closed billing", async () => {
+    configureEntityLookup(
+      { data: { id: VALID_UUID, name: "Example Energy Cooperative" }, error: null },
+      {
+        communities: [{ id: "comm-1" }],
+        microgrids: [{ id: "mg-1" }],
+        billing_periods: [{ id: "period-1", status: "closed" }],
+      }
+    );
+
+    const { GET } = await import("../[id]/delete-preview/route");
+    const res = await GET(
+      new NextRequest(`http://localhost/api/organizations/${VALID_UUID}/delete-preview`),
+      { params: Promise.resolve({ id: VALID_UUID }) }
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(
+      "This organization has 1 closed billing period. Closed billing and billing with recorded payments are kept, so this organization cannot be deleted."
+    );
   });
 });

@@ -26,11 +26,12 @@ BEGIN
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public'
-    AND p.proname IN ('is_super_admin', 'user_can_access_org', 'user_can_access_microgrid');
+    AND p.proname IN ('is_super_admin', 'user_can_access_org', 'user_can_access_microgrid',
+                      'user_can_access_tenant', 'user_is_tenant_of_device');
 
-  ASSERT fn_count = 3,
-    format('Expected 3 helper functions, found %s', fn_count);
-  RAISE NOTICE 'OK: all 3 SECURITY DEFINER helpers exist (is_super_admin, user_can_access_org, user_can_access_microgrid)';
+  ASSERT fn_count = 5,
+    format('Expected 5 helper functions, found %s', fn_count);
+  RAISE NOTICE 'OK: all 5 SECURITY DEFINER helpers exist (is_super_admin, user_can_access_org, user_can_access_microgrid, user_can_access_tenant, user_is_tenant_of_device)';
 END;
 $$;
 
@@ -49,12 +50,18 @@ BEGIN
 
   SELECT user_can_access_microgrid('b0000000-0000-0000-0000-000000000001'::uuid) INTO result;
   RAISE NOTICE 'OK: user_can_access_microgrid(uuid) callable (returned %)', result;
+
+  SELECT user_can_access_tenant('b0000000-0000-0000-0000-000000000001'::uuid) INTO result;
+  RAISE NOTICE 'OK: user_can_access_tenant(uuid) callable (returned %)', result;
+
+  SELECT user_is_tenant_of_device('b0000000-0000-0000-0000-000000000001'::uuid) INTO result;
+  RAISE NOTICE 'OK: user_is_tenant_of_device(uuid) callable (returned %)', result;
 END;
 $$;
 
--- ── Section 2: RLS enabled on all 13 tables ───────────────────────────────
+-- ── Section 2: RLS enabled on all 12 tables ───────────────────────────────
 \echo ''
-\echo '-- [2] RLS enabled on all 13 tables'
+\echo '-- [2] RLS enabled on all 12 tables'
 
 DO $$
 DECLARE
@@ -64,9 +71,8 @@ DECLARE
     'microgrids',
     'edges',
     'devices',
-    'household_devices',
-    'households',
-    'household_users',
+    'tenant_devices',
+    'tenants',
     'user_roles',
     'billing_periods',
     'billing_line_items',
@@ -93,7 +99,18 @@ BEGIN
   ASSERT array_length(missing, 1) IS NULL,
     format('RLS check failed for: %s', array_to_string(missing, ', '));
 
-  RAISE NOTICE 'OK: RLS enabled on all 13 tables';
+  RAISE NOTICE 'OK: RLS enabled on all 12 tables';
+
+  -- Tenant access is carried by user_roles tenant rows (20261118100100),
+  -- which dropped tenant_users.
+  ASSERT to_regclass('public.tenant_users') IS NULL,
+    'tenant_users should not exist (dropped by 20261118100100)';
+  ASSERT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_roles'
+      AND column_name = 'scope_tenant_id'
+  ), 'user_roles.scope_tenant_id is missing';
+  RAISE NOTICE 'OK: tenant_users is gone and user_roles.scope_tenant_id exists';
 END;
 $$;
 
@@ -125,13 +142,13 @@ BEGIN
   ASSERT n >= 10, format('Expected >= 10 devices, found %s', n);
   RAISE NOTICE 'OK: devices = %', n;
 
-  SELECT COUNT(*) INTO n FROM households;
-  ASSERT n >= 10, format('Expected >= 10 households, found %s', n);
-  RAISE NOTICE 'OK: households = %', n;
+  SELECT COUNT(*) INTO n FROM tenants;
+  ASSERT n >= 10, format('Expected >= 10 tenants, found %s', n);
+  RAISE NOTICE 'OK: tenants = %', n;
 
-  SELECT COUNT(*) INTO n FROM household_devices;
-  ASSERT n >= 10, format('Expected >= 10 household_devices, found %s', n);
-  RAISE NOTICE 'OK: household_devices = %', n;
+  SELECT COUNT(*) INTO n FROM tenant_devices;
+  ASSERT n >= 10, format('Expected >= 10 tenant_devices, found %s', n);
+  RAISE NOTICE 'OK: tenant_devices = %', n;
 
   SELECT COUNT(*) INTO n FROM rate_schedules;
   ASSERT n >= 1, format('Expected >= 1 rate_schedule, found %s', n);
@@ -173,7 +190,7 @@ END;
 $$;
 ROLLBACK;
 
--- ── Section 5: partial unique index on household_devices ──────────────────
+-- ── Section 5: partial unique index on tenant_devices ──────────────────
 \echo ''
 \echo '-- [5] partial unique index fires for duplicate primary_consumption_meter'
 
@@ -183,12 +200,12 @@ DECLARE
   caught BOOLEAN := FALSE;
 BEGIN
   BEGIN
-  -- Attempt a second primary_consumption_meter for household 1 (already has one from seed).
-  -- Use a different device_id so the UNIQUE(household_id, device_id, role) row-constraint
+  -- Attempt a second primary_consumption_meter for tenant 1 (already has one from seed).
+  -- Use a different device_id so the UNIQUE(tenant_id, device_id, role) row-constraint
   -- doesn't fire first — only the overlap guard should fire.
-  INSERT INTO household_devices (household_id, device_id, role)
+  INSERT INTO tenant_devices (tenant_id, device_id, role)
   VALUES (
-    'f0000000-0000-0000-0000-000000000001',  -- household 1 (Block A, Unit 1)
+    'f0000000-0000-0000-0000-000000000001',  -- tenant 1 (Block A, Unit 1)
     'd0000000-0000-0000-0000-000000000002',  -- different device (Meter 02)
     'primary_consumption_meter'
   );
@@ -198,7 +215,7 @@ EXCEPTION
 END;
 
 ASSERT caught,
-  'Overlap guard fn_household_device_no_overlap did NOT fire — overlapping primary_consumption_meter was accepted';
+  'Overlap guard fn_tenant_device_no_overlap did NOT fire — overlapping primary_consumption_meter was accepted';
 RAISE NOTICE 'OK: overlap guard fired correctly (overlapping primary_consumption_meter rejected)';
 END;
 $$;

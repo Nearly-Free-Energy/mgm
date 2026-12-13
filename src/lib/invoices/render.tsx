@@ -43,12 +43,13 @@ import {
 import { formatCurrency, formatRate } from "@/components/format/currency";
 import { formatKwh } from "@/components/format/kwh";
 import { formatLocalDate } from "@/components/format/local-date";
+import { storedBillParts } from "@/lib/billing/bill-parts";
 import { formatTimezone } from "@/components/format/timezone";
 import type {
   BillingLineItem,
   Community,
   Device,
-  Household,
+  Tenant,
   Organization,
   RateSchedule,
 } from "@/lib/types/domain";
@@ -111,7 +112,7 @@ Font.registerHyphenationCallback((word) => [word]);
 export interface RenderInvoiceInput {
   /** The line item (BC1 columns include manual_reason / reading_source / entered_at). */
   lineItem: BillingLineItem;
-  household: Household;
+  tenant: Tenant;
   /** community.invoice_config + invoice_prefix drive most of the layout. */
   community: Community;
   organization: Organization;
@@ -120,9 +121,14 @@ export interface RenderInvoiceInput {
   paymentRedirectUrl: string | null;
   /** Pre-formatted via formatInvoiceNumber() (PDF1a's helper). */
   invoiceNumber: string;
+  /**
+   * The bill is not issued yet (its period is open): the document says it is
+   * a draft and shows no invoice number and no issue or due date.
+   */
+  draft?: boolean;
   /** Pre-fetched logo bytes (route uses service-role download). */
   logoBytes: Buffer | null;
-  /** Single meter device for the household (route picks first by created_at). */
+  /** Single meter device for the tenant (route picks first by created_at). */
   meterDevice: Device | null;
   /** Display name for `lineItem.entered_by_user_id` when reading_source='manual'. */
   enteredByUserName: string | null;
@@ -661,20 +667,20 @@ interface RenderProps {
 
 function InvoiceDocument(props: RenderProps): React.ReactElement {
   const { input, primary, accent } = props;
-  const { lineItem, household, ratesSchedule } = input;
+  const { lineItem, tenant, ratesSchedule } = input;
 
   const meterIdValue =
-    household.meter_serial?.trim() ||
+    tenant.meter_serial?.trim() ||
     input.meterDevice?.openems_component_id ||
     input.meterDevice?.name ||
     "—";
   const customerTypeValue =
-    (household.customer_type ?? "").length > 0
-      ? household.customer_type.charAt(0).toUpperCase() +
-        household.customer_type.slice(1)
+    (tenant.customer_type ?? "").length > 0
+      ? tenant.customer_type.charAt(0).toUpperCase() +
+        tenant.customer_type.slice(1)
       : "Residential";
   const meterTypeValue =
-    household.meter_type?.trim() || "Smart Submeter";
+    tenant.meter_type?.trim() || "Smart Submeter";
 
   const startKwh = lineItem.start_kwh;
   const endKwh = lineItem.end_kwh;
@@ -683,11 +689,11 @@ function InvoiceDocument(props: RenderProps): React.ReactElement {
   const totalAmount = lineItem.total_amount ?? 0;
 
   const serviceAddress = [
-    household.unit_label,
-    household.address_line1,
-    household.address_line2,
-    household.address_city,
-    household.address_country,
+    tenant.unit_label,
+    tenant.address_line1,
+    tenant.address_line2,
+    tenant.address_city,
+    tenant.address_country,
   ]
     .map((s) => (s ?? "").trim())
     .filter((s) => s.length > 0)
@@ -728,7 +734,7 @@ function InvoiceDocument(props: RenderProps): React.ReactElement {
 
   return (
     <Document
-      title={`${props.documentTitle} ${input.invoiceNumber}`}
+      title={input.draft ? `${props.documentTitle} (draft)` : `${props.documentTitle} ${input.invoiceNumber}`}
       author={props.legalName}
       creator="Metering & Billing Engine"
       producer="@react-pdf/renderer"
@@ -795,18 +801,18 @@ function InvoiceDocument(props: RenderProps): React.ReactElement {
             <View style={styles.headerRight}>
               <View style={styles.invoiceBox}>
                 <Text style={[styles.invoiceTitle, { color: primary }]}>
-                  {props.documentTitle}
+                  {input.draft ? `${props.documentTitle} (draft)` : props.documentTitle}
                 </Text>
                 <View style={styles.metaGrid}>
-                  <MetaItem label="Invoice No." value={input.invoiceNumber} />
+                  <MetaItem label="Invoice No." value={input.draft ? DRAFT_NOT_ISSUED : input.invoiceNumber} />
                   <MetaItem
                     label="Issue Date"
-                    value={formatLocalDate(props.issueDate, props.locale)}
+                    value={input.draft ? DRAFT_NOT_ISSUED : formatLocalDate(props.issueDate, props.locale)}
                   />
                   <MetaItem label="Billing Period" value={billingPeriodCell} />
                   <MetaItem
                     label="Due Date"
-                    value={formatLocalDate(props.dueDate, props.locale)}
+                    value={input.draft ? DRAFT_NOT_ISSUED : formatLocalDate(props.dueDate, props.locale)}
                   />
                   <MetaItem label="Tariff Plan" value={tariffPlan} />
                   <MetaItem label="Currency" value={props.currency} />
@@ -826,12 +832,12 @@ function InvoiceDocument(props: RenderProps): React.ReactElement {
                   <View style={styles.detailRow}>
                     <View style={styles.detailHalf}>
                       <Text style={styles.label}>Customer Name</Text>
-                      <Text style={styles.value}>{household.display_name}</Text>
+                      <Text style={styles.value}>{tenant.display_name}</Text>
                     </View>
                     <View style={styles.detailHalf}>
                       <Text style={styles.label}>Account Number</Text>
                       <Text style={styles.value}>
-                        {household.account_number?.trim() || "—"}
+                        {tenant.account_number?.trim() || "—"}
                       </Text>
                     </View>
                   </View>
@@ -1210,6 +1216,25 @@ function MetaItem({
 
 // ── Public render API ────────────────────────────────────────────────────────
 
+/** What a draft shows where an issued bill shows its number and dates. */
+const DRAFT_NOT_ISSUED = "Not issued";
+
+/**
+ * The date an invoice shows as its issue date: the bill's stored
+ * `issue_date`, a calendar day, taken at noon UTC so it stays that day when
+ * the date formatter runs in any zone from UTC-12 to just short of UTC+12
+ * (the server's is UTC). A bill drawn before it is issued
+ * (the settings preview) has none and shows the day its row was made.
+ */
+export function invoiceIssueDate(lineItem: {
+  issue_date?: string | null;
+  created_at: string;
+}): Date {
+  return lineItem.issue_date
+    ? new Date(`${lineItem.issue_date}T12:00:00Z`)
+    : new Date(lineItem.created_at);
+}
+
 /**
  * Render a billing line item as a one-page consumer-facing PDF invoice.
  *
@@ -1239,10 +1264,15 @@ export async function renderInvoicePdf(
   const accent = branding.accent_color ?? DEFAULTS.accentColor;
   const documentTitle = branding.document_title ?? DEFAULTS.documentTitle;
 
+  // The bill's own parts, when it stores them (20261212110000): the service
+  // charge, net, tax and rate its total was calculated with.
+  const parts = storedBillParts(input.lineItem);
+
   // D7: tax shown by default. The Zod schema's `show_section` is optional;
   // when absent, behave as `true` (show), then disable when explicit false
-  // OR rate is 0.
-  const taxRatePct = tax.rate_pct ?? DEFAULTS.taxRatePct;
+  // OR rate is 0. The rate is the bill's own; `tax.rate_pct` in the invoice
+  // settings is used only for a bill that stores no parts.
+  const taxRatePct = parts ? parts.taxRatePct : (tax.rate_pct ?? DEFAULTS.taxRatePct);
   const showSectionExplicit = tax.show_section;
   const showTax =
     (showSectionExplicit === undefined ? true : showSectionExplicit) &&
@@ -1259,26 +1289,29 @@ export async function renderInvoicePdf(
 
   // Totals math.
   const totalAmount = input.lineItem.total_amount ?? 0;
-  const serviceCharge = input.ratesSchedule.service_charge ?? 0;
+  const serviceCharge = parts ? parts.serviceCharge : (input.ratesSchedule.service_charge ?? 0);
   // tier_breakdown is BC1's authoritative per-line-item energy split.
   const energySubtotal = (input.lineItem.tier_breakdown ?? []).reduce(
     (acc, row) => acc + (row.amount ?? 0),
     0,
   );
-  const preTaxSubtotal = energySubtotal + serviceCharge;
-  // VAT-from-total derivation: taxable subtotal = total / (1 + rate/100).
-  // This matches the convention used in Aaron's URA filing (gross-inclusive
-  // displayed totals) — when the line item total already includes VAT, the
-  // renderer shows the implied net + tax for transparency.
-  const taxNetAmount = showTax
-    ? Math.round((totalAmount / (1 + taxRatePct / 100)) * 100) / 100
-    : preTaxSubtotal;
-  const taxAmount = showTax
-    ? Math.round((totalAmount - taxNetAmount) * 100) / 100
-    : 0;
+  const preTaxSubtotal = parts ? parts.net : energySubtotal + serviceCharge;
+  // A bill that stores no parts (its period is pinned to no tariff) falls
+  // back to the VAT-from-total derivation: taxable subtotal = total / (1 +
+  // rate/100), with the rate from the invoice settings.
+  const taxNetAmount = parts
+    ? parts.net
+    : showTax
+      ? Math.round((totalAmount / (1 + taxRatePct / 100)) * 100) / 100
+      : preTaxSubtotal;
+  const taxAmount = !showTax
+    ? 0
+    : parts
+      ? parts.tax
+      : Math.round((totalAmount - taxNetAmount) * 100) / 100;
 
   // Issue + due dates.
-  const issueDate = new Date(input.lineItem.created_at);
+  const issueDate = invoiceIssueDate(input.lineItem);
   const dueDays = payment.due_days_after_issue ?? DEFAULTS.dueDaysAfterIssue;
   const dueDate = new Date(issueDate);
   dueDate.setUTCDate(dueDate.getUTCDate() + dueDays);

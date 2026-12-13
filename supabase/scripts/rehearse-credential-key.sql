@@ -4,13 +4,15 @@ BEGIN;
 \ir rotate-credential-key.sql
 DO $$
 DECLARE org uuid:=gen_random_uuid(); manager uuid:=gen_random_uuid(); community uuid;
- grid uuid; tariff uuid; period uuid; household uuid; bill uuid; account uuid;
+ grid uuid; tariff uuid; period uuid; tenant uuid; bill uuid; account uuid;
  attempt payment_attempts; old_configuration jsonb; old_key text; before_versions integer;
 BEGIN
  INSERT INTO organizations(id,name) VALUES(org,'Credential rotation rehearsal');
  INSERT INTO auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data)
  VALUES(manager,'authenticated','authenticated',manager::text||'@test.local','{}','{}');
  INSERT INTO user_roles(user_id,role,scope_type,scope_id) VALUES(manager,'org_manager','org',org);
+ INSERT INTO organization_email_senders(org_id,host,port,username,password_encrypted,from_address)
+ VALUES(org,'smtp.example.test',587,'notices',fn_ems_encrypt_secret('sender-secret'),'notices@example.test');
  INSERT INTO communities(org_id,name,payment_provider_secret_encrypted)
  VALUES(org,'Rotation community',fn_ems_encrypt_secret('community-secret')) RETURNING id INTO community;
  INSERT INTO microgrids(community_id,name,currency,timezone,ems_bearer_token_encrypted)
@@ -19,8 +21,8 @@ BEGIN
  VALUES(grid,'[{"min_kwh":1,"max_kwh":null,"rate_per_kwh":100}]',0,0) RETURNING id INTO tariff;
  PERFORM set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',manager)::text,true);
  SELECT id INTO period FROM fn_create_billing_period(grid,'2026-09-01','2026-09-30');
- INSERT INTO households(microgrid_id,display_name,primary_phone) VALUES(grid,'Rotation customer','+256700000098') RETURNING id INTO household;
- INSERT INTO billing_line_items(billing_period_id,household_id,total_amount) VALUES(period,household,5000) RETURNING id INTO bill;
+ INSERT INTO tenants(microgrid_id,display_name,primary_phone) VALUES(grid,'Rotation customer','+256700000098') RETURNING id INTO tenant;
+ INSERT INTO billing_line_items(billing_period_id,tenant_id,total_amount) VALUES(period,tenant,5000) RETURNING id INTO bill;
  INSERT INTO payment_merchant_accounts(org_id,consumer_key,secret_encrypted,base_url,ipn_id,is_default,last_test_status)
  VALUES(org,'key-v1',fn_ems_encrypt_secret('merchant-v1'),'https://pay.example.test','ipn-v1',true,'success') RETURNING id INTO account;
  SELECT * INTO attempt FROM fn_payment_reserve_checkout(org,bill,community,account,1,5000,'UGX',
@@ -40,7 +42,8 @@ BEGIN
  END IF;
  IF fn_ems_decrypt_secret((SELECT ems_bearer_token_encrypted FROM microgrids WHERE id=grid))<>'meter-secret'
    OR fn_ems_decrypt_secret((SELECT payment_provider_secret_encrypted FROM communities WHERE id=community))<>'community-secret'
-   OR fn_ems_decrypt_secret((SELECT secret_encrypted FROM payment_merchant_accounts WHERE id=account))<>'merchant-v2' THEN
+   OR fn_ems_decrypt_secret((SELECT secret_encrypted FROM payment_merchant_accounts WHERE id=account))<>'merchant-v2'
+   OR fn_organization_email_sender_password(org,1,'smtp.example.test',587,'notices')<>'sender-secret' THEN
    RAISE EXCEPTION 'Active credentials did not survive rotation';
  END IF;
  RAISE NOTICE 'OK: historical identities, pending attempt, active credentials survive rotation';

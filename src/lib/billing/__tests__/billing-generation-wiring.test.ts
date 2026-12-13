@@ -13,10 +13,29 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { composeBilling } from "../compose";
 import { getMgmRuntime } from "@/lib/runtime/root";
 import type { MeteringProvider } from "@/lib/metering/types";
+import type { ExpectedBill } from "../repository";
 
 const ORG_ID = "550e8400-e29b-41d4-a716-446655440000";
 const MG_ID = "660e8400-e29b-41d4-a716-446655440000";
 const PERIOD_ID = "770e8400-e29b-41d4-a716-446655440000";
+const TENANT_ID = "880e8400-e29b-41d4-a716-446655440002";
+
+/** The bill a per-bill regeneration read: generateBills always takes one. */
+const EXPECTED_BILL: ExpectedBill = {
+  lineItemId: "990e8400-e29b-41d4-a716-446655440000",
+  tenantId: TENANT_ID,
+  paymentStatus: "unpaid",
+  totalAmount: 5000,
+  usageKwh: 50,
+  startKwh: 100,
+  endKwh: 150,
+  readingSource: "edge",
+  deviceId: null,
+  tierBreakdown: null,
+  enteredByUserId: null,
+  manualReason: null,
+};
+const regenerate = { billingPeriodId: PERIOD_ID, tenantIds: [TENANT_ID] };
 
 let capturedParams: Record<string, unknown> | null = null;
 
@@ -33,6 +52,7 @@ vi.mock("@/lib/auth/access", () => ({
 
 vi.mock("@/lib/plugins/state", () => ({
   isBillingEnabled: async () => true,
+  isPluginEnabledForOrg: async () => true,
 }));
 
 vi.mock("@/lib/billing/generate", () => ({
@@ -90,7 +110,7 @@ describe("billing generation wiring (assignment-date enforcement)", () => {
     capturedParams = null;
   });
 
-  it("generateBills reaches the engine with effective-dated assignments required", async () => {
+  it("generateBills reaches the engine as a per-bill regeneration, with effective-dated assignments required", async () => {
     const composed = await composeBilling({
       supabase: makeSupabase(),
       organizationId: ORG_ID,
@@ -98,9 +118,7 @@ describe("billing generation wiring (assignment-date enforcement)", () => {
     if (!composed.ok) throw new Error("expected composition");
 
     try {
-      const result = await composed.data.billing.generateBills({
-        billingPeriodId: PERIOD_ID,
-      });
+      const result = await composed.data.billing.generateBills(regenerate, { expectedBill: EXPECTED_BILL });
       expect(result).toMatchObject({ ok: true });
     } finally {
       await composed.data.dispose();
@@ -109,12 +127,80 @@ describe("billing generation wiring (assignment-date enforcement)", () => {
     expect(capturedParams).toMatchObject({
       periodId: PERIOD_ID,
       mode: "write",
+      tenantIds: [TENANT_ID],
+      expectedBill: EXPECTED_BILL,
       requireEffectiveDatedAssignments: true,
       allowUsageOnlyReadings: true,
     });
   });
 
-  it("previewBills reaches the engine with effective-dated assignments required", async () => {
+  it("generateFromMeters reaches the engine as a guarded whole-period run, with effective-dated assignments required", async () => {
+    const composed = await composeBilling({ supabase: makeSupabase(), organizationId: ORG_ID });
+    if (!composed.ok) throw new Error("expected composition");
+    try {
+      expect(await composed.data.billing.generateFromMeters(PERIOD_ID)).toMatchObject({ ok: true });
+    } finally {
+      await composed.data.dispose();
+    }
+    expect(capturedParams).toMatchObject({
+      periodId: PERIOD_ID,
+      mode: "write",
+      guardExistingBills: true,
+      requireEffectiveDatedAssignments: true,
+      allowUsageOnlyReadings: true,
+    });
+    expect(capturedParams?.tenantIds).toBeUndefined();
+    expect(capturedParams?.manualReadings).toBeUndefined();
+    expect(capturedParams?.expectedBill).toBeUndefined();
+  });
+
+  it("billFromReadings reaches the engine as a first-bill run for one tenant, with effective-dated assignments required", async () => {
+    const TENANT = "880e8400-e29b-41d4-a716-446655440001";
+    const composed = await composeBilling({ supabase: makeSupabase(), organizationId: ORG_ID });
+    if (!composed.ok) throw new Error("expected composition");
+    try {
+      expect(await composed.data.billing.billFromReadings(PERIOD_ID, TENANT, { startKwh: 1, endKwh: 2.5 })).toMatchObject({ ok: true });
+    } finally {
+      await composed.data.dispose();
+    }
+    expect(capturedParams).toMatchObject({
+      periodId: PERIOD_ID,
+      mode: "write",
+      newBillOnly: true,
+      tenantIds: [TENANT],
+      manualReadings: [{ tenantId: TENANT, startKwh: 1, endKwh: 2.5 }],
+      requireEffectiveDatedAssignments: true,
+      allowUsageOnlyReadings: true,
+    });
+    expect(capturedParams?.guardExistingBills).toBeUndefined();
+    expect(capturedParams?.expectedBill).toBeUndefined();
+  });
+
+  it("generateBills and generateFromMeters never set newBillOnly", async () => {
+    const composed = await composeBilling({ supabase: makeSupabase(), organizationId: ORG_ID });
+    if (!composed.ok) throw new Error("expected composition");
+    try {
+      await composed.data.billing.generateBills(regenerate, { expectedBill: EXPECTED_BILL });
+      expect(capturedParams?.newBillOnly).toBeUndefined();
+      await composed.data.billing.generateFromMeters(PERIOD_ID);
+      expect(capturedParams?.newBillOnly).toBeUndefined();
+    } finally {
+      await composed.data.dispose();
+    }
+  });
+
+  it("generateBills never sets guardExistingBills", async () => {
+    const composed = await composeBilling({ supabase: makeSupabase(), organizationId: ORG_ID });
+    if (!composed.ok) throw new Error("expected composition");
+    try {
+      await composed.data.billing.generateBills(regenerate, { expectedBill: EXPECTED_BILL });
+    } finally {
+      await composed.data.dispose();
+    }
+    expect(capturedParams?.guardExistingBills).toBeUndefined();
+  });
+
+  it("generateBills passes revertToEdgeTenantIds through to the engine", async () => {
     const composed = await composeBilling({
       supabase: makeSupabase(),
       organizationId: ORG_ID,
@@ -122,21 +208,20 @@ describe("billing generation wiring (assignment-date enforcement)", () => {
     if (!composed.ok) throw new Error("expected composition");
 
     try {
-      const result = await composed.data.billing.previewBills({
-        billingPeriodId: PERIOD_ID,
-      });
-      expect(result).toMatchObject({ ok: true });
+      await composed.data.billing.generateBills(
+        { ...regenerate, revertToEdgeTenantIds: [TENANT_ID] },
+        { expectedBill: EXPECTED_BILL },
+      );
     } finally {
       await composed.data.dispose();
     }
 
     expect(capturedParams).toMatchObject({
-      periodId: PERIOD_ID,
-      mode: "preview",
-      requireEffectiveDatedAssignments: true,
-      allowUsageOnlyReadings: true,
+      tenantIds: [TENANT_ID],
+      revertToEdgeTenantIds: [TENANT_ID],
     });
   });
+
   it("generation uses a newly registered provider for its configured microgrid", async () => {
     const runtime = await getMgmRuntime();
     const getReadings = vi.fn(async () => []);
@@ -146,7 +231,7 @@ describe("billing generation wiring (assignment-date enforcement)", () => {
     const composed = await composeBilling({ supabase: makeSupabase(), organizationId: ORG_ID });
     if (!composed.ok) throw new Error("expected composition");
     try {
-      await composed.data.billing.generateBills({ billingPeriodId: PERIOD_ID });
+      await composed.data.billing.generateBills(regenerate, { expectedBill: EXPECTED_BILL });
       const provider = (capturedParams as Record<string, unknown> | null)?.meteringProvider as MeteringProvider;
       await provider.getReadings({ microgridId: MG_ID, devices: [], startDate: "2026-09-01", endDate: "2026-09-30", timezone: "Africa/Kampala" });
       expect(getReadings).toHaveBeenCalledTimes(1);

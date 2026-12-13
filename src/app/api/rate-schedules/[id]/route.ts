@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { gateRoute } from "@/lib/runtime/gate";
+import { ReviseRateScheduleBody } from "@/lib/billing/schemas";
+import { parseJsonBody } from "@/lib/validation/parse-body";
 import type { TierConfig } from "@/lib/types/domain";
-import { validatePayload } from "../route";
 
 /**
  * PUT /api/rate-schedules/[id]
@@ -17,10 +18,24 @@ import { validatePayload } from "../route";
  *   tax_rate: number;        // [0, 1]
  * }
  *
- * RLS: rate_schedules FOR ALL policy (00002_rls.sql:161) enforces microgrid access
- * via user_can_access_microgrid(). No additional handler-side check needed.
+ * Parsed with `ReviseRateScheduleBody` (`@/lib/billing/schemas`), as the
+ * `billing.revise-rate-schedule` action: unknown top-level keys, a
+ * microgrid_id among them, are refused, and so is any key of a tier but
+ * label, min_kwh, max_kwh and rate_per_kwh. The microgrid is the existing
+ * schedule's. The body is checked before the plugin gate and the lookup, so
+ * a malformed body answers 400 whatever the caller's access.
  *
- * Returns the new RateSchedule row on success (200).
+ * Saved through fn_rate_schedule_save_version (migration 20261129130000),
+ * as the caller: when the microgrid's newest version already has exactly
+ * these figures, nothing is stored and that version is answered, so an
+ * identical second send writes nothing, whichever version the path names,
+ * and the function's per-microgrid lock makes two copies sent at the same
+ * moment store one version.
+ *
+ * RLS: rate_schedules FOR ALL policy (00002_rls.sql:161) enforces microgrid access
+ * via user_can_access_microgrid(), which the function also checks first.
+ *
+ * Returns the new RateSchedule row, or the newest one it matched, on success (200).
  */
 export async function PUT(
   request: NextRequest,
@@ -28,23 +43,11 @@ export async function PUT(
 ): Promise<NextResponse> {
   const { id } = await params;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-
-  if (!body || typeof body !== "object") {
-    return NextResponse.json({ error: "Request body must be an object" }, { status: 400 });
-  }
-
-  const { tiers, service_charge, tax_rate } = body as Record<string, unknown>;
-
-  const validationError = validatePayload(tiers, service_charge, tax_rate);
-  if (validationError) {
-    return NextResponse.json({ error: validationError }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, ReviseRateScheduleBody);
+  if (!parsed.ok) return parsed.response;
+  const { service_charge, tax_rate } = parsed.data;
+  // ReviseRateScheduleBody has checked each tier's numbers and contiguity.
+  const tiers = parsed.data.tiers as TierConfig[];
 
   const supabase = await createClient();
 
@@ -70,14 +73,12 @@ export async function PUT(
   }
 
   const { data, error } = await supabase
-    .from("rate_schedules")
-    .insert({
-      microgrid_id: existing.microgrid_id,
-      tiers: tiers as TierConfig[],
-      service_charge: service_charge as number,
-      tax_rate: tax_rate as number,
+    .rpc("fn_rate_schedule_save_version", {
+      _microgrid_id: existing.microgrid_id,
+      _tiers: tiers,
+      _service_charge: service_charge,
+      _tax_rate: tax_rate,
     })
-    .select("*")
     .single();
 
   if (error) {

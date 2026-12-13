@@ -27,9 +27,9 @@ import "server-only";
  *     The UI surfaces this as a "loses device linkage" line, NOT a
  *     destroyed-count. See AC-FK-AUDIT.
  *
- *   * For `edge.household_devices`: devices cascade-delete household_devices
- *     rows per 00001_schema.sql:191, so this count represents meter↔household
- *     links that will be severed (the households themselves survive since
+ *   * For `edge.tenant_devices`: devices cascade-delete tenant_devices
+ *     rows per 00001_schema.sql:191, so this count represents meter↔tenant
+ *     links that will be severed (the tenants themselves survive since
  *     they hang off `microgrid_id`, not edge).
  *
  *   * Billing periods are split into `billing_periods_draft` and
@@ -39,13 +39,30 @@ import "server-only";
  *     `billing_period_status` enum has no other values (see
  *     00001_schema.sql:49). Never use the word `'open'`.
  *
+ *   * `billing_periods_with_payments` counts the drafts with payment
+ *     activity. With `billing_periods_closed`, it tells the preview that
+ *     the database will refuse the delete (migration 20261103160000).
+ *
+ *   * For an `edge`, `readings_in_closed_periods` counts the meter
+ *     readings that go with its devices and were taken during a closed
+ *     billing period, so the dialog can warn about them.
+ *
  *   * `user_roles` counts (org-scoped only) rely on the FK+CASCADE from
  *     00015_entity_deletion_safeguards.sql; we filter by `scope_type='org'
  *     AND scope_id=<org_id>` which matches exactly the rows that will be
  *     cascade-deleted.
+ *
+ *   * `tenant_access` counts the tenant role rows (RFC mgm#197) of the
+ *     tenants under the entity. They cascade with their tenant through
+ *     `user_roles.scope_tenant_id` (migration 20261118100100). The caller's
+ *     RLS shows an org manager only their own role rows, so this one count
+ *     goes through `fn_tenant_access_count` rather than the table; if
+ *     managers are ever given SELECT on tenant role rows, it can go back to
+ *     `countTable`.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { addDaysToDateKey, startOfDayInZone } from "@/lib/timezone/day-key";
 
 // Types + pure helpers live in a client-safe module so client components
 // (BlastRadiusList, DeleteEntityButton) can import them without pulling
@@ -69,11 +86,27 @@ async function countTable(
   filter: { column: string; values: string[] }
 ): Promise<number> {
   if (filter.values.length === 0) return 0;
-  const query = supabase.from(table).select("id", { count: "exact", head: true });
+  // Selecting the filter column works for tables without an `id` column
+  // (microgrid_savings_settings is keyed by microgrid_id).
+  const query = supabase
+    .from(table)
+    .select(filter.column, { count: "exact", head: true });
   const { count } = await (filter.values.length === 1
     ? query.eq(filter.column, filter.values[0])
     : query.in(filter.column, filter.values));
   return n(count);
+}
+
+/** Tenant app access rows of the given tenants; see the module comment. */
+async function countTenantAccess(
+  supabase: SupabaseClient,
+  tenantIds: string[]
+): Promise<number> {
+  if (tenantIds.length === 0) return 0;
+  const { data } = await supabase.rpc("fn_tenant_access_count", {
+    _tenant_ids: tenantIds,
+  });
+  return typeof data === "number" ? data : 0;
 }
 
 async function countTableWith(
@@ -85,6 +118,91 @@ async function countTableWith(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const res = (await apply(qb as any)) as { count: number | null };
   return n(res.count);
+}
+
+/**
+ * How many of the given draft periods have payment activity: a bill whose
+ * payment_status is not 'unpaid' or whose paid_at is set, or a payment
+ * attempt or payment event for one of their bills. The same definition as
+ * the database guards in migration 20261103160000; change them together.
+ *
+ * Reads through the caller's RLS, so it can only undercount. The database
+ * guard is the authoritative check, and the DELETE route explains its
+ * refusal too.
+ */
+async function countDraftPeriodsWithPayments(
+  supabase: SupabaseClient,
+  draftPeriodIds: string[]
+): Promise<number> {
+  if (draftPeriodIds.length === 0) return 0;
+  const [paidBills, attempts, events] = await Promise.all([
+    supabase
+      .from("billing_line_items")
+      .select("billing_period_id")
+      .in("billing_period_id", draftPeriodIds)
+      .or("payment_status.neq.unpaid,paid_at.not.is.null"),
+    supabase
+      .from("payment_attempts")
+      .select("billing_line_items!inner(billing_period_id)")
+      .in("billing_line_items.billing_period_id", draftPeriodIds),
+    supabase
+      .from("payment_events")
+      .select("billing_line_items!inner(billing_period_id)")
+      .in("billing_line_items.billing_period_id", draftPeriodIds),
+  ]);
+  type Bill = { billing_period_id: string };
+  const periodIds = new Set<string>(
+    ((paidBills.data ?? []) as Bill[]).map((row) => row.billing_period_id)
+  );
+  // PostgREST embeds the bill of a payment row as one object (many-to-one);
+  // the untyped client cannot know that, so accept a list as well.
+  for (const row of [...(attempts.data ?? []), ...(events.data ?? [])] as unknown as {
+    billing_line_items: Bill | Bill[] | null;
+  }[]) {
+    for (const bill of [row.billing_line_items].flat()) {
+      if (bill) periodIds.add(bill.billing_period_id);
+    }
+  }
+  return periodIds.size;
+}
+
+/**
+ * Meter readings of `deviceIds` taken during a closed billing period of
+ * `microgridId`: from the first instant of the period's start date to the
+ * first instant after its end date, both included so the opening and
+ * closing registers count. The dates are read in the period's own
+ * `timezone`, the zone billing windows the period in (generate.ts, #355);
+ * if billing changes how it windows a period, change this to match.
+ */
+async function countReadingsInClosedPeriods(
+  supabase: SupabaseClient,
+  microgridId: string,
+  deviceIds: string[]
+): Promise<number> {
+  if (deviceIds.length === 0) return 0;
+  const { data: periods } = await supabase
+    .from("billing_periods")
+    .select("start_date, end_date, timezone")
+    .eq("microgrid_id", microgridId)
+    .eq("status", "closed");
+  const windows = (
+    (periods ?? []) as { start_date: string; end_date: string; timezone: string }[]
+  ).map((period) => {
+    const from = startOfDayInZone(period.start_date, period.timezone).toISOString();
+    const to = startOfDayInZone(
+      addDaysToDateKey(period.end_date, 1),
+      period.timezone
+    ).toISOString();
+    // Quoted: `.` and `:` in the timestamps are PostgREST reserved characters.
+    return `and(read_at.gte."${from}",read_at.lte."${to}")`;
+  });
+  if (windows.length === 0) return 0;
+  const { count } = await supabase
+    .from("meter_readings")
+    .select("id", { count: "exact", head: true })
+    .in("device_id", deviceIds)
+    .or(windows.join(","));
+  return n(count);
 }
 
 // ── Per-entity counters ──────────────────────────────────────────────────
@@ -115,10 +233,10 @@ async function countForOrganization(
     : { data: [] as { id: string }[] };
   const deviceIds = (devices ?? []).map((r) => r.id as string);
 
-  const { data: households } = microgridIds.length
-    ? await supabase.from("households").select("id").in("microgrid_id", microgridIds)
+  const { data: tenants } = microgridIds.length
+    ? await supabase.from("tenants").select("id").in("microgrid_id", microgridIds)
     : { data: [] as { id: string }[] };
-  const householdIds = (households ?? []).map((r) => r.id as string);
+  const tenantIds = (tenants ?? []).map((r) => r.id as string);
 
   const { data: billingPeriods } = microgridIds.length
     ? await supabase
@@ -129,26 +247,27 @@ async function countForOrganization(
   const billingPeriodIds = (billingPeriods ?? []).map((r) => r.id as string);
   const bpDraft = (billingPeriods ?? []).filter((r) => r.status === "draft").length;
   const bpClosed = (billingPeriods ?? []).filter((r) => r.status === "closed").length;
+  const draftPeriodIds = (billingPeriods ?? [])
+    .filter((r) => r.status === "draft")
+    .map((r) => r.id as string);
 
   const [
-    householdDevicesCount,
-    householdUsersCount,
+    tenantDevicesCount,
+    tenantAccessCount,
     billingLineItemsCount,
     rateSchedulesCount,
+    gridTariffsCount,
+    savingsSettingsCount,
     userRolesCount,
+    bpWithPayments,
   ] = await Promise.all([
-    householdIds.length
-      ? countTable(supabase, "household_devices", {
-          column: "household_id",
-          values: householdIds,
+    tenantIds.length
+      ? countTable(supabase, "tenant_devices", {
+          column: "tenant_id",
+          values: tenantIds,
         })
       : Promise.resolve(0),
-    householdIds.length
-      ? countTable(supabase, "household_users", {
-          column: "household_id",
-          values: householdIds,
-        })
-      : Promise.resolve(0),
+    countTenantAccess(supabase, tenantIds),
     billingPeriodIds.length
       ? countTable(supabase, "billing_line_items", {
           column: "billing_period_id",
@@ -161,10 +280,19 @@ async function countForOrganization(
           values: microgridIds,
         })
       : Promise.resolve(0),
+    countTable(supabase, "grid_tariffs", {
+      column: "microgrid_id",
+      values: microgridIds,
+    }),
+    countTable(supabase, "microgrid_savings_settings", {
+      column: "microgrid_id",
+      values: microgridIds,
+    }),
     countTableWith(supabase, "user_roles", (qb) =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (qb as any).eq("scope_type", "org").eq("scope_id", orgId)
     ),
+    countDraftPeriodsWithPayments(supabase, draftPeriodIds),
   ]);
 
   return {
@@ -173,13 +301,16 @@ async function countForOrganization(
     microgrids: microgridIds.length,
     edges: edgeIds.length,
     devices: deviceIds.length,
-    households: householdIds.length,
-    household_devices: householdDevicesCount,
-    household_users: householdUsersCount,
+    tenants: tenantIds.length,
+    tenant_devices: tenantDevicesCount,
+    tenant_access: tenantAccessCount,
     billing_periods_draft: bpDraft,
     billing_periods_closed: bpClosed,
+    billing_periods_with_payments: bpWithPayments,
     billing_line_items: billingLineItemsCount,
     rate_schedules: rateSchedulesCount,
+    grid_tariffs: gridTariffsCount,
+    microgrid_savings_settings: savingsSettingsCount,
     user_roles: userRolesCount,
   };
 }
@@ -204,10 +335,10 @@ async function countForCommunity(
     : { data: [] as { id: string }[] };
   const deviceIds = (devices ?? []).map((r) => r.id as string);
 
-  const { data: households } = microgridIds.length
-    ? await supabase.from("households").select("id").in("microgrid_id", microgridIds)
+  const { data: tenants } = microgridIds.length
+    ? await supabase.from("tenants").select("id").in("microgrid_id", microgridIds)
     : { data: [] as { id: string }[] };
-  const householdIds = (households ?? []).map((r) => r.id as string);
+  const tenantIds = (tenants ?? []).map((r) => r.id as string);
 
   const { data: billingPeriods } = microgridIds.length
     ? await supabase
@@ -218,25 +349,26 @@ async function countForCommunity(
   const billingPeriodIds = (billingPeriods ?? []).map((r) => r.id as string);
   const bpDraft = (billingPeriods ?? []).filter((r) => r.status === "draft").length;
   const bpClosed = (billingPeriods ?? []).filter((r) => r.status === "closed").length;
+  const draftPeriodIds = (billingPeriods ?? [])
+    .filter((r) => r.status === "draft")
+    .map((r) => r.id as string);
 
   const [
-    householdDevicesCount,
-    householdUsersCount,
+    tenantDevicesCount,
+    tenantAccessCount,
     billingLineItemsCount,
     rateSchedulesCount,
+    gridTariffsCount,
+    savingsSettingsCount,
+    bpWithPayments,
   ] = await Promise.all([
-    householdIds.length
-      ? countTable(supabase, "household_devices", {
-          column: "household_id",
-          values: householdIds,
+    tenantIds.length
+      ? countTable(supabase, "tenant_devices", {
+          column: "tenant_id",
+          values: tenantIds,
         })
       : Promise.resolve(0),
-    householdIds.length
-      ? countTable(supabase, "household_users", {
-          column: "household_id",
-          values: householdIds,
-        })
-      : Promise.resolve(0),
+    countTenantAccess(supabase, tenantIds),
     billingPeriodIds.length
       ? countTable(supabase, "billing_line_items", {
           column: "billing_period_id",
@@ -249,6 +381,15 @@ async function countForCommunity(
           values: microgridIds,
         })
       : Promise.resolve(0),
+    countTable(supabase, "grid_tariffs", {
+      column: "microgrid_id",
+      values: microgridIds,
+    }),
+    countTable(supabase, "microgrid_savings_settings", {
+      column: "microgrid_id",
+      values: microgridIds,
+    }),
+    countDraftPeriodsWithPayments(supabase, draftPeriodIds),
   ]);
 
   // For this scope we count edges/devices via the resolved id trees
@@ -258,13 +399,16 @@ async function countForCommunity(
     microgrids: microgridIds.length,
     edges: edgeIds.length,
     devices: deviceIds.length,
-    households: householdIds.length,
-    household_devices: householdDevicesCount,
-    household_users: householdUsersCount,
+    tenants: tenantIds.length,
+    tenant_devices: tenantDevicesCount,
+    tenant_access: tenantAccessCount,
     billing_periods_draft: bpDraft,
     billing_periods_closed: bpClosed,
+    billing_periods_with_payments: bpWithPayments,
     billing_line_items: billingLineItemsCount,
     rate_schedules: rateSchedulesCount,
+    grid_tariffs: gridTariffsCount,
+    microgrid_savings_settings: savingsSettingsCount,
   };
 }
 
@@ -283,11 +427,11 @@ async function countForMicrogrid(
     : { data: [] as { id: string }[] };
   const deviceIds = (devices ?? []).map((r) => r.id as string);
 
-  const { data: households } = await supabase
-    .from("households")
+  const { data: tenants } = await supabase
+    .from("tenants")
     .select("id")
     .eq("microgrid_id", microgridId);
-  const householdIds = (households ?? []).map((r) => r.id as string);
+  const tenantIds = (tenants ?? []).map((r) => r.id as string);
 
   const { data: billingPeriods } = await supabase
     .from("billing_periods")
@@ -296,25 +440,26 @@ async function countForMicrogrid(
   const billingPeriodIds = (billingPeriods ?? []).map((r) => r.id as string);
   const bpDraft = (billingPeriods ?? []).filter((r) => r.status === "draft").length;
   const bpClosed = (billingPeriods ?? []).filter((r) => r.status === "closed").length;
+  const draftPeriodIds = (billingPeriods ?? [])
+    .filter((r) => r.status === "draft")
+    .map((r) => r.id as string);
 
   const [
-    householdDevicesCount,
-    householdUsersCount,
+    tenantDevicesCount,
+    tenantAccessCount,
     billingLineItemsCount,
     rateSchedulesCount,
+    gridTariffsCount,
+    savingsSettingsCount,
+    bpWithPayments,
   ] = await Promise.all([
-    householdIds.length
-      ? countTable(supabase, "household_devices", {
-          column: "household_id",
-          values: householdIds,
+    tenantIds.length
+      ? countTable(supabase, "tenant_devices", {
+          column: "tenant_id",
+          values: tenantIds,
         })
       : Promise.resolve(0),
-    householdIds.length
-      ? countTable(supabase, "household_users", {
-          column: "household_id",
-          values: householdIds,
-        })
-      : Promise.resolve(0),
+    countTenantAccess(supabase, tenantIds),
     billingPeriodIds.length
       ? countTable(supabase, "billing_line_items", {
           column: "billing_period_id",
@@ -325,19 +470,31 @@ async function countForMicrogrid(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (qb as any).eq("microgrid_id", microgridId)
     ),
+    countTable(supabase, "grid_tariffs", {
+      column: "microgrid_id",
+      values: [microgridId],
+    }),
+    countTable(supabase, "microgrid_savings_settings", {
+      column: "microgrid_id",
+      values: [microgridId],
+    }),
+    countDraftPeriodsWithPayments(supabase, draftPeriodIds),
   ]);
 
   return {
     kind: "microgrid",
     edges: edgeIds.length,
     devices: deviceIds.length,
-    households: householdIds.length,
-    household_devices: householdDevicesCount,
-    household_users: householdUsersCount,
+    tenants: tenantIds.length,
+    tenant_devices: tenantDevicesCount,
+    tenant_access: tenantAccessCount,
     billing_periods_draft: bpDraft,
     billing_periods_closed: bpClosed,
+    billing_periods_with_payments: bpWithPayments,
     billing_line_items: billingLineItemsCount,
     rate_schedules: rateSchedulesCount,
+    grid_tariffs: gridTariffsCount,
+    microgrid_savings_settings: savingsSettingsCount,
   };
 }
 
@@ -345,32 +502,41 @@ async function countForEdge(
   supabase: SupabaseClient,
   edgeId: string
 ): Promise<Extract<DescendantCounts, { kind: "edge" }>> {
-  const { data: devices } = await supabase
-    .from("devices")
-    .select("id")
-    .eq("edge_id", edgeId);
+  const [{ data: devices }, { data: edge }] = await Promise.all([
+    supabase.from("devices").select("id").eq("edge_id", edgeId),
+    supabase
+      .from("edges")
+      .select("microgrid_id")
+      .eq("id", edgeId)
+      .maybeSingle<{ microgrid_id: string }>(),
+  ]);
   const deviceIds = (devices ?? []).map((r) => r.id as string);
 
-  const [householdDevicesCount, billingLineItemsNulled] = await Promise.all([
-    deviceIds.length
-      ? countTable(supabase, "household_devices", {
-          column: "device_id",
-          values: deviceIds,
-        })
-      : Promise.resolve(0),
-    deviceIds.length
-      ? countTable(supabase, "billing_line_items", {
-          column: "device_id",
-          values: deviceIds,
-        })
-      : Promise.resolve(0),
-  ]);
+  const [tenantDevicesCount, billingLineItemsNulled, readingsInClosedPeriods] =
+    await Promise.all([
+      deviceIds.length
+        ? countTable(supabase, "tenant_devices", {
+            column: "device_id",
+            values: deviceIds,
+          })
+        : Promise.resolve(0),
+      deviceIds.length
+        ? countTable(supabase, "billing_line_items", {
+            column: "device_id",
+            values: deviceIds,
+          })
+        : Promise.resolve(0),
+      edge
+        ? countReadingsInClosedPeriods(supabase, edge.microgrid_id, deviceIds)
+        : Promise.resolve(0),
+    ]);
 
   return {
     kind: "edge",
     devices: deviceIds.length,
-    household_devices: householdDevicesCount,
+    tenant_devices: tenantDevicesCount,
     billing_line_items_nulled: billingLineItemsNulled,
+    readings_in_closed_periods: readingsInClosedPeriods,
   };
 }
 

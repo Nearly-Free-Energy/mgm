@@ -1,13 +1,12 @@
 import type { DeviceConfig, DeviceDataAdapter, DeviceReading } from "@/lib/adapters/types";
 import { OpenEmsError } from "./errors";
-import { dayKeyInZone } from "@/lib/timezone/day-key";
 import { validateBackendUrl } from "./backend-url";
 import type { OpenEmsAuth } from "./auth";
 import type {
   ChannelValue,
-  DeviceEnergyResult,
   EdgeConfig,
   EdgeStatus,
+  JsonRpcErrorResponse,
   JsonRpcResponse,
 } from "./types";
 
@@ -21,6 +20,8 @@ function consumptionChannelAddress(componentId: string): string {
   return `${componentId}/ActiveConsumptionEnergy`;
 }
 
+type RpcOptions = { timeoutMs?: number; signal?: AbortSignal };
+
 export class OpenEmsClient implements DeviceDataAdapter {
   constructor(
     private readonly baseUrl: string,
@@ -32,7 +33,8 @@ export class OpenEmsClient implements DeviceDataAdapter {
    */
   private async rpc<T = Record<string, unknown>>(
     method: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    options: RpcOptions = {}
   ): Promise<T> {
     // INVARIANT: the same `body` string MUST be passed to both `auth.apply`
     // (which hashes it for the SigV4 signature) AND `fetch` (which transmits it).
@@ -66,7 +68,40 @@ export class OpenEmsClient implements DeviceDataAdapter {
     }
     const url = checked.url;
 
+    // The caller's signal (a deadline shared by several requests, say) and
+    // this request's own timeout, whichever ends first.
+    const ownTimeout = options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined;
+    const signals = [options.signal, ownTimeout].filter(
+      (signal): signal is AbortSignal => signal !== undefined
+    );
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    const timedOut = (cause: unknown) =>
+      new OpenEmsError(
+        `OpenEMS at ${this.baseUrl} did not answer within ` +
+          // Name the seconds only when it was this request's own timeout.
+          (options.timeoutMs && (ownTimeout?.aborted || !options.signal?.aborted)
+            ? `${Math.round(options.timeoutMs / 1000)} s`
+            : "the time allowed"),
+        "OPENEMS_UNREACHABLE",
+        503,
+        cause
+      );
+    // A transport failure, while sending or while reading the reply: a
+    // deadline ending is a timeout, anything else a failure to reach it.
+    const transportError = (err: unknown) =>
+      err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
+        ? timedOut(err)
+        : new OpenEmsError(
+            `Failed to reach OpenEMS at ${this.baseUrl}: ${err instanceof Error ? err.message : String(err)}`,
+            "OPENEMS_UNREACHABLE",
+            503,
+            err
+          );
+    // A deadline that has already passed starts no request.
+    if (signal?.aborted) throw timedOut(signal.reason);
+
     const headers = await this.auth.apply({ url, method: "POST", body });
+    if (signal?.aborted) throw timedOut(signal.reason);
 
     let response: Response;
     try {
@@ -84,14 +119,10 @@ export class OpenEmsClient implements DeviceDataAdapter {
         headers,
         body,
         redirect: "manual",
+        ...(signal ? { signal } : {}),
       });
     } catch (err) {
-      throw new OpenEmsError(
-        `Failed to reach OpenEMS at ${this.baseUrl}: ${err instanceof Error ? err.message : String(err)}`,
-        "OPENEMS_UNREACHABLE",
-        503,
-        err
-      );
+      throw transportError(err);
     }
 
     // A redirect is a configuration problem, not a transport detail. Checked
@@ -169,7 +200,14 @@ export class OpenEmsClient implements DeviceDataAdapter {
     // the stream, so a `response.text()` in the catch would read an already-
     // used body and yield "" — an error message promising the first bytes and
     // delivering none, which is worse than not offering them.
-    const raw = await response.text();
+    // The body arrives after the headers, under the same signal: a deadline
+    // that ends while it streams is a timeout, as it is during the fetch.
+    let raw: string;
+    try {
+      raw = await response.text();
+    } catch (err) {
+      throw transportError(err);
+    }
 
     let json: { error?: { message?: string } } & Record<string, unknown>;
     try {
@@ -200,12 +238,50 @@ export class OpenEmsClient implements DeviceDataAdapter {
   }
 
   /**
-   * Get online/offline status for a list of edges.
+   * Send a JSON-RPC request to one edge, through the backend's `edgeRpc`.
+   *
+   * The edge's own answer travels inside the backend's, so its error can come
+   * back there, in place of the result, inside a successful outer reply. That
+   * is an RPC error, as one in the outer reply is, and every edge method
+   * reports it the same way: OPENEMS_RPC_ERROR, with the edge's message.
    */
-  async getEdgesStatus(edgeIds: string[]): Promise<EdgeStatus[]> {
+  private async edgeRpc<T>(
+    edgeId: string,
+    method: string,
+    params: Record<string, unknown>,
+    options: RpcOptions = {}
+  ): Promise<T> {
+    const { payload } = await this.rpc<{
+      payload: JsonRpcResponse<T> | JsonRpcErrorResponse;
+    }>(
+      "edgeRpc",
+      {
+        edgeId,
+        payload: { jsonrpc: "2.0", id: crypto.randomUUID(), method, params },
+      },
+      options
+    );
+    if (payload !== null && typeof payload === "object" && "error" in payload) {
+      throw new OpenEmsError(
+        `OpenEMS RPC error: ${payload.error?.message}`,
+        "OPENEMS_RPC_ERROR",
+        502,
+        payload.error
+      );
+    }
+    return payload.result;
+  }
+
+  /**
+   * Get online/offline status for a list of edges. `options` as for
+   * queryHistoricSamples: a timeout of this request's own, or a signal to
+   * give up on; neither set waits as long as the platform allows.
+   */
+  async getEdgesStatus(edgeIds: string[], options: RpcOptions = {}): Promise<EdgeStatus[]> {
     const result = await this.rpc<Record<string, { online: boolean }>>(
       "getEdgesStatus",
-      { edgeIds }
+      { edgeIds },
+      options
     );
 
     return Object.entries(result).map(([edgeId, status]) => ({
@@ -218,19 +294,7 @@ export class OpenEmsClient implements DeviceDataAdapter {
    * Get the full configuration of an edge (components + factories).
    */
   async getEdgeConfig(edgeId: string): Promise<EdgeConfig> {
-    const result = await this.rpc<{
-      payload: JsonRpcResponse<EdgeConfig>;
-    }>("edgeRpc", {
-      edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "getEdgeConfig",
-        params: {},
-      },
-    });
-
-    return result.payload.result;
+    return this.edgeRpc<EdgeConfig>(edgeId, "getEdgeConfig", {});
   }
 
   /**
@@ -244,39 +308,29 @@ export class OpenEmsClient implements DeviceDataAdapter {
     toDate: string,
     timezone: string = "UTC"
   ): Promise<Record<string, number | null>> {
-    const result = await this.rpc<{
-      payload: JsonRpcResponse<{ data: Record<string, number | null> }>;
-    }>("edgeRpc", {
+    const result = await this.edgeRpc<{ data: Record<string, number | null> }>(
       edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "queryHistoricTimeseriesEnergy",
-        params: {
-          fromDate,
-          toDate,
-          channels,
-          timezone,
-        },
-      },
-    });
-
-    return result.payload.result.data;
+      "queryHistoricTimeseriesEnergy",
+      { fromDate, toDate, channels, timezone }
+    );
+    return result.data;
   }
 
   /**
-   * Get current channel values across multiple edges.
+   * Get current channel values across multiple edges. `options` as for
+   * getEdgesStatus.
    */
   async getEdgesChannelsValues(
     edgeIds: string[],
-    channels: string[]
+    channels: string[],
+    options: RpcOptions = {}
   ): Promise<ChannelValue[]> {
     const result = await this.rpc<
       Record<string, Record<string, number | null>>
     >("getEdgesChannelsValues", {
       ids: edgeIds,
       channels,
-    });
+    }, options);
 
     const values: ChannelValue[] = [];
     for (const [edgeId, channelData] of Object.entries(result)) {
@@ -373,150 +427,41 @@ export class OpenEmsClient implements DeviceDataAdapter {
   }
 
   /**
-   * Query historic energy and return detailed results with both Wh and kWh.
-   * (Formerly getMeterEnergy — renamed to getDeviceEnergy.)
+   * Energy per period (Wh) for each channel, as OpenEMS's
+   * queryHistoricTimeseriesEnergyPerPeriod returns it: one bucket per `unit`
+   * over whole local days `fromDate`..`toDate` (inclusive) in `timezone`, null
+   * where the backend has no value. Raw: no keying, summing or null dropping.
+   * `options` as for queryHistoricSamples.
    *
-   * Channel address: `${componentId}/ActiveConsumptionEnergy` (OpenEMS convention).
+   * What a stamp means is the backend's, not the zone's (NFE's backend,
+   * observed 19 November 2026): an hourly bucket is stamped at the END of its
+   * hour, and a daily bucket is stamped at local midnight but holds the UTC
+   * day. The tenant usage reads hours and handles this in
+   * `getDeviceEnergySeries` (`src/lib/metering/openems-provider.ts`).
    *
-   * `timezone` (IANA name, #359) is forwarded verbatim to
-   * `queryHistoricEnergy` — same threading as `getReadings` (#355) — so
-   * OpenEMS builds the local-day window from the zone name. Defaults to
-   * "UTC" for ambient callers with no period context.
+   * Stamps come back as the backend sent them, epoch or ISO: no method of
+   * this client reads one. Their readers use `toEpochMs` in that file, which
+   * refuses an ISO string with no `Z` or offset rather than read it in the
+   * server's zone; a method added here that reads stamps uses it too.
    */
-  async getDeviceEnergy(
-    devices: DeviceConfig[],
-    startDate: string,
-    endDate: string,
-    timezone: string = "UTC"
-  ): Promise<DeviceEnergyResult[]> {
-    const edgeGroups = new Map<
-      string,
-      { deviceId: string; channelAddress: string }[]
-    >();
-
-    for (const device of devices) {
-      if (!device.edgeOpenemsId || !device.componentId) {
-        throw new OpenEmsError(
-          `Device ${device.id} has invalid config: missing edgeOpenemsId or componentId`,
-          "DEVICE_INVALID_DATA_SOURCE",
-          400
-        );
-      }
-
-      const channelAddress = consumptionChannelAddress(device.componentId);
-      const group = edgeGroups.get(device.edgeOpenemsId) ?? [];
-      group.push({ deviceId: device.id, channelAddress });
-      edgeGroups.set(device.edgeOpenemsId, group);
-    }
-
-    const results: DeviceEnergyResult[] = [];
-    const edgeQueries = Array.from(edgeGroups.entries()).map(
-      async ([edgeId, deviceInfos]) => {
-        const channels = deviceInfos.map((d) => d.channelAddress);
-        const data = await this.queryHistoricEnergy(
-          edgeId,
-          channels,
-          startDate,
-          endDate,
-          timezone
-        );
-
-        for (const deviceInfo of deviceInfos) {
-          const whValue = data[deviceInfo.channelAddress] ?? null;
-          results.push({
-            deviceId: deviceInfo.deviceId,
-            edgeId,
-            channelAddress: deviceInfo.channelAddress,
-            energyWh: whValue,
-            energyKwh: whValue !== null ? whValue / 1000 : null,
-          });
-        }
-      }
-    );
-
-    await Promise.all(edgeQueries);
-    return results;
-  }
-
-  /**
-   * Query per-day energy totals for a single edge across a date range.
-   *
-   * Uses the OpenEMS `queryHistoricTimeseriesEnergyPerPeriod` method, which
-   * returns per-day energy consumption (Wh) for each channel.
-   *
-   * Returns a map of { date (YYYY-MM-DD) → totalKwh } summed across all channels.
-   * Days with no data for any channel are omitted from the result.
-   *
-   * The day-KEYS are bucketed in `timezone` (#359), not just the query
-   * window: OpenEMS returns period-start timestamps at local midnight in
-   * the requested zone, and `toISOString().slice(0, 10)` would name the
-   * UTC day — 21:00 the previous day for a Kampala midnight — so a
-   * tz-aware query with UTC binning still lands values in the wrong cell.
-   */
-  async queryDailyEnergy(
+  async queryEnergyPerPeriod(
     edgeId: string,
     channels: string[],
     fromDate: string,
     toDate: string,
-    timezone: string = "UTC"
-  ): Promise<Record<string, number>> {
-    const byChannel = await this.queryDailyEnergyByChannel(
-      edgeId, channels, fromDate, toDate, timezone
-    );
-    const byDate: Record<string, number> = {};
-    for (const days of Object.values(byChannel)) {
-      for (const [date, kwh] of Object.entries(days)) {
-        byDate[date] = (byDate[date] ?? 0) + kwh;
-      }
-    }
-    return byDate;
-  }
-
-  /** Per-channel daily coverage; absent dates are unavailable, never zero. */
-  async queryDailyEnergyByChannel(
-    edgeId: string,
-    channels: string[],
-    fromDate: string,
-    toDate: string,
-    timezone: string = "UTC"
-  ): Promise<Record<string, Record<string, number>>> {
-    const result = await this.rpc<{
-      payload: JsonRpcResponse<{
-        timestamps: number[];
-        data: Record<string, (number | null)[]>;
-      }>;
-    }>("edgeRpc", {
+    timezone: string,
+    unit: "Hours" | "Days",
+    options: RpcOptions = {}
+  ): Promise<{ timestamps: Array<number | string>; data: Record<string, (number | null)[]> }> {
+    return this.edgeRpc<{
+      timestamps: Array<number | string>;
+      data: Record<string, (number | null)[]>;
+    }>(
       edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "queryHistoricTimeseriesEnergyPerPeriod",
-        params: {
-          fromDate,
-          toDate,
-          channels,
-          timezone,
-          resolution: { value: 1, unit: "Days" },
-        },
-      },
-    });
-
-    const { timestamps, data } = result.payload.result;
-    const byChannel: Record<string, Record<string, number>> = {};
-
-    for (let i = 0; i < timestamps.length; i++) {
-      const dateStr = dayKeyInZone(new Date(timestamps[i]), timezone);
-      for (const [channel, channelValues] of Object.entries(data)) {
-        const wh = channelValues[i];
-        if (wh !== null && wh !== undefined) {
-          const days = byChannel[channel] ?? {};
-          days[dateStr] = (days[dateStr] ?? 0) + wh / 1000;
-          byChannel[channel] = days;
-        }
-      }
-    }
-
-    return byChannel;
+      "queryHistoricTimeseriesEnergyPerPeriod",
+      { fromDate, toDate, channels, timezone, resolution: { value: 1, unit } },
+      options
+    );
   }
 
   /** Fifteen-minute channel samples used only to prove billing coverage. */
@@ -527,26 +472,49 @@ export class OpenEmsClient implements DeviceDataAdapter {
     toDate: string,
     timezone: string
   ): Promise<{ timestamps: Array<number | string>; data: Record<string, (number | null)[]> }> {
-    const result = await this.rpc<{
-      payload: JsonRpcResponse<{
-        timestamps: Array<number | string>;
-        data: Record<string, (number | null)[]>;
-      }>;
-    }>("edgeRpc", {
+    return this.queryHistoricSamples(edgeId, channels, fromDate, toDate, timezone, 15);
+  }
+
+  /**
+   * How long a page's history read may wait for OpenEMS, all of its
+   * requests together.
+   */
+  static readonly PAGE_READ_TIMEOUT_MS = 20_000;
+
+  /**
+   * Channel samples at a fixed resolution in minutes, as OpenEMS aggregates
+   * them (the mean of each bin; `null` where the edge sent nothing). The
+   * dates are whole local days in `timezone`, `toDate` inclusive. Stamps
+   * come back raw, as for queryEnergyPerPeriod.
+   */
+  async queryHistoricSamples(
+    edgeId: string,
+    channels: string[],
+    fromDate: string,
+    toDate: string,
+    timezone: string,
+    resolutionMinutes: number,
+    /**
+     * `timeoutMs`: give up on this request after this long. `signal`: give
+     * up when it aborts (a deadline shared by several requests). Neither
+     * set waits as long as the platform allows.
+     */
+    options: RpcOptions = {}
+  ): Promise<{ timestamps: Array<number | string>; data: Record<string, (number | null)[]> }> {
+    return this.edgeRpc<{
+      timestamps: Array<number | string>;
+      data: Record<string, (number | null)[]>;
+    }>(
       edgeId,
-      payload: {
-        jsonrpc: "2.0",
-        id: crypto.randomUUID(),
-        method: "queryHistoricTimeseriesData",
-        params: {
-          fromDate,
-          toDate,
-          channels,
-          timezone,
-          resolution: { value: 15, unit: "Minutes" },
-        },
+      "queryHistoricTimeseriesData",
+      {
+        fromDate,
+        toDate,
+        channels,
+        timezone,
+        resolution: { value: resolutionMinutes, unit: "Minutes" },
       },
-    });
-    return result.payload.result;
+      options
+    );
   }
 }

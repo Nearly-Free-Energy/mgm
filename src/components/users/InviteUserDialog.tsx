@@ -18,6 +18,7 @@ import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Input } from "@/components/ui/input";
 import { Banner } from "@/components/ui/banner";
+import { DialogFooter, DialogOverlay, DialogPanel } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -42,7 +43,11 @@ export interface InviteUserDialogProps {
   orgs: OrgOption[];
   /** Fallback org ids for an org_manager caller (first item used). */
   callerOrgIds: string[];
-  onSuccess?: (payload: { email: string }) => void;
+  /**
+   * `emailSent` is false when the email belonged to an account that can
+   * already sign in: its access was restored and no invitation was sent.
+   */
+  onSuccess?: (payload: { email: string; emailSent: boolean }) => void;
 }
 
 type FieldErrors = Partial<Record<string, string>>;
@@ -126,6 +131,7 @@ export function InviteUserDialog(props: InviteUserDialogProps) {
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         field?: string;
+        email_sent?: boolean;
       };
 
       if (!res.ok) {
@@ -146,7 +152,10 @@ export function InviteUserDialog(props: InviteUserDialogProps) {
         return;
       }
 
-      props.onSuccess?.({ email: email.trim() });
+      props.onSuccess?.({
+        email: email.trim(),
+        emailSent: data.email_sent !== false,
+      });
       router.refresh();
       props.onOpenChange(false);
     } catch {
@@ -158,19 +167,13 @@ export function InviteUserDialog(props: InviteUserDialogProps) {
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/55" />
-        <Dialog.Content
-          aria-modal
-          className={cn(
-            "fixed left-1/2 top-1/2 z-50 w-[480px] max-w-[94%] -translate-x-1/2 -translate-y-1/2",
-            "max-h-[90vh] overflow-y-auto rounded-md border border-border bg-card shadow-elev-3 outline-none"
-          )}
-        >
+        <DialogOverlay />
+        <DialogPanel className="w-[480px]">
           <div className="px-6 pt-5">
             <Dialog.Title className="text-xl font-semibold tracking-tight text-foreground">
               Invite user
             </Dialog.Title>
-            <Dialog.Description className="mt-1 text-[13px] text-muted-foreground">
+            <Dialog.Description className="mt-1 text-dense text-muted-foreground">
               An invitation email with a magic-link sign-in will be sent.
             </Dialog.Description>
           </div>
@@ -318,11 +321,11 @@ export function InviteUserDialog(props: InviteUserDialogProps) {
               </p>
             )}
 
-            <div className="mt-4 flex items-center justify-end gap-2 bg-muted px-6 pb-[18px] pt-[14px] -mx-6 -mb-2">
+            <DialogFooter className="-mx-6 -mb-2 mt-4">
               <Dialog.Close asChild>
                 <button
                   type="button"
-                  className="inline-flex h-8 items-center rounded-md px-3.5 text-[13px] font-medium text-foreground hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-8 items-center rounded-md px-3.5 text-dense font-medium text-foreground hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   Cancel
                 </button>
@@ -330,13 +333,13 @@ export function InviteUserDialog(props: InviteUserDialogProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex h-8 items-center rounded-md border border-primary bg-primary px-3.5 text-[13px] font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
+                className="inline-flex h-8 items-center rounded-md border border-primary bg-primary px-3.5 text-dense font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {submitting ? "Sending..." : "Send invitation"}
               </button>
-            </div>
+            </DialogFooter>
           </form>
-        </Dialog.Content>
+        </DialogPanel>
       </Dialog.Portal>
     </Dialog.Root>
   );

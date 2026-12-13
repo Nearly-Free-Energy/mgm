@@ -10,9 +10,17 @@
  *      Only rendered if `canChangeRole` is true. PATCH
  *      /api/users/[id]/role.
  *
+ * Connected apps (#273) — the person's apps the caller may end, each with
+ * End app (<EndAppList>, POST /api/users/[id]/apps/end). Shown only when
+ * the page passes any: it passes only the apps fn_client_grants_visible
+ * lists the caller, the rule the route ends by.
+ *
  * Revoke access — destructive confirm at the bottom. Only rendered
  * when `canRevoke` is true. Uses <ConfirmDialog tone="destructive">
- * and surfaces the backend trigger's error message directly on last-
+ * asking for the person's email address, typed, and sends it to
+ * DELETE /api/users/[id] as `{ confirmation: { acknowledged: [], typed } }`,
+ * which the route requires (428 without it), as the GUI host's typed step
+ * sends it. Surfaces the backend trigger's error message directly on last-
  * super_admin / self-revoke attempts.
  */
 import * as React from "react";
@@ -21,6 +29,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Input } from "@/components/ui/input";
 import { Banner } from "@/components/ui/banner";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DialogFooter, DialogOverlay, DialogPanel } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -31,7 +40,8 @@ import {
 import { SUPER_ADMIN, ORG_MANAGER } from "@/lib/roles";
 import type { UserRole } from "@/lib/types/domain";
 import type { OrgOption } from "./InviteUserDialog";
-import { cn } from "@/lib/utils";
+import { EndAppList } from "@/components/connected-apps/EndAppList";
+import type { ConnectedApp } from "@/lib/auth/connected-apps";
 
 export interface EditUserDialogProps {
   open: boolean;
@@ -54,6 +64,8 @@ export interface EditUserDialogProps {
   callerRole: "super_admin" | "org_manager";
   canChangeRole: boolean;
   canRevoke: boolean;
+  /** The person's connected apps the caller may end (#273); none shows no section. */
+  apps?: ConnectedApp[];
   /** Orgs the caller can assign. */
   orgs: OrgOption[];
   onSuccess?: () => void;
@@ -193,7 +205,12 @@ export function EditUserDialog(props: EditUserDialogProps) {
   }
 
   async function handleRevoke() {
-    const res = await fetch(`/api/users/${t.user_id}`, { method: "DELETE" });
+    // The dialog enables Confirm only once the input, trimmed, is the address.
+    const res = await fetch(`/api/users/${t.user_id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmation: { acknowledged: [], typed: t.email } }),
+    });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(data.error ?? "Failed to revoke access.");
@@ -243,20 +260,14 @@ export function EditUserDialog(props: EditUserDialogProps) {
     <>
       <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/55" />
-          <Dialog.Content
-            aria-modal
-            className={cn(
-              "fixed left-1/2 top-1/2 z-50 w-[480px] max-w-[94%] -translate-x-1/2 -translate-y-1/2",
-              "max-h-[90vh] overflow-y-auto rounded-md border border-border bg-card shadow-elev-3 outline-none"
-            )}
-          >
+          <DialogOverlay />
+          <DialogPanel className="w-[480px]">
             <div className="px-6 pt-5">
               <Dialog.Title className="text-xl font-semibold tracking-tight text-foreground">
                 Edit user
               </Dialog.Title>
-              <Dialog.Description className="mt-1 text-[13px] text-muted-foreground">
-                Update profile and role. Contact admin to change email.
+              <Dialog.Description className="mt-1 text-dense text-muted-foreground">
+                Update profile and role.
               </Dialog.Description>
             </div>
 
@@ -287,8 +298,12 @@ export function EditUserDialog(props: EditUserDialogProps) {
                       readOnly
                       disabled
                     />
+                    {/* True for every role while no route changes an
+                        account's email (Supabase Auth's admin
+                        updateUserById); if one is added, revisit this and
+                        the profile form's copy (#238). */}
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Contact admin to change email.
+                      Sign-in address. It can&apos;t be changed in MGM.
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -437,7 +452,7 @@ export function EditUserDialog(props: EditUserDialogProps) {
                     type="button"
                     onClick={handleResend}
                     disabled={resending}
-                    className="inline-flex h-8 items-center rounded-md border border-border bg-card px-3.5 text-[13px] font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="inline-flex h-8 items-center rounded-md border border-border bg-card px-3.5 text-dense font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {resending ? "Sending…" : "Resend invitation"}
                   </button>
@@ -448,13 +463,24 @@ export function EditUserDialog(props: EditUserDialogProps) {
                 </div>
               )}
 
+              {/* Connected apps (#273) */}
+              {props.apps && props.apps.length > 0 && (
+                <div className="border-t border-border pt-4">
+                  <h3 className="text-dense font-semibold text-foreground">Connected apps</h3>
+                  <p className="mb-3 mt-1 text-caption text-muted-foreground">
+                    Apps that can sign in to MGM as this person. End one and MGM stops accepting it at once.
+                  </p>
+                  <EndAppList apps={props.apps} person={t.email} endPath={`/api/users/${t.user_id}/apps/end`} />
+                </div>
+              )}
+
               {/* Revoke */}
               {props.canRevoke && (
                 <div className="border-t border-border pt-4">
                   <button
                     type="button"
                     onClick={() => setConfirmOpen(true)}
-                    className="inline-flex h-8 items-center rounded-md border border-destructive bg-destructive-muted px-3.5 text-[13px] font-medium text-destructive-fg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex h-8 items-center rounded-md border border-destructive bg-destructive-muted px-3.5 text-dense font-medium text-destructive-fg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Revoke access
                   </button>
@@ -465,11 +491,11 @@ export function EditUserDialog(props: EditUserDialogProps) {
                 </div>
               )}
 
-              <div className="mt-4 flex items-center justify-end gap-2 bg-muted px-6 pb-[18px] pt-[14px] -mx-6 -mb-2">
+              <DialogFooter className="-mx-6 -mb-2 mt-4">
                 <Dialog.Close asChild>
                   <button
                     type="button"
-                    className="inline-flex h-8 items-center rounded-md px-3.5 text-[13px] font-medium text-foreground hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex h-8 items-center rounded-md px-3.5 text-dense font-medium text-foreground hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Cancel
                   </button>
@@ -477,13 +503,13 @@ export function EditUserDialog(props: EditUserDialogProps) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex h-8 items-center rounded-md border border-primary bg-primary px-3.5 text-[13px] font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="inline-flex h-8 items-center rounded-md border border-primary bg-primary px-3.5 text-dense font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {submitting ? "Saving..." : "Save"}
                 </button>
-              </div>
+              </DialogFooter>
             </form>
-          </Dialog.Content>
+          </DialogPanel>
         </Dialog.Portal>
       </Dialog.Root>
 
@@ -491,9 +517,13 @@ export function EditUserDialog(props: EditUserDialogProps) {
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title="Revoke access?"
-        description={`Remove ${t.email}'s access to MGM. They can be re-invited later.`}
+        description={`Remove ${t.email}'s access to MGM. They can be re-invited later. Type their email address to confirm.`}
         confirmLabel="Revoke access"
         tone="destructive"
+        requireTypedConfirmation={{
+          label: "Type their email address to confirm",
+          expected: t.email,
+        }}
         onConfirm={handleRevoke}
       />
     </>

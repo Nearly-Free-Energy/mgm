@@ -2,20 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { gateRoute } from "@/lib/runtime/gate";
-import { SYNTHETIC_EDGE_ID_PREFIX } from "@/lib/metering/synthetic/dataset";
+import { meteringFixturesEnabled } from "@/lib/config/metering-fixtures";
+import { firstDuplicateOpenEmsId } from "@/lib/openems/ids";
+import { OPENEMS_ID_FORMAT_HINT, parseOpenEmsId } from "@/lib/openems/ids";
+import {
+  SYNTHETIC_EDGE_ID_PREFIX,
+  isSyntheticEdgeId,
+} from "@/lib/metering/fixture-provider";
+import { RegisterEdgesBody } from "@/lib/metering/schemas";
+import { parseJsonBody } from "@/lib/validation/parse-body";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-type RegisterEdgeEntry = {
-  openems_edge_id: string;
-  name: string;
-  role?: string | null;
-};
-
-type RegisterRequestBody = {
-  edges: RegisterEdgeEntry[];
-};
 
 /**
  * POST /api/microgrids/[id]/edges/register — bulk-register discovered edges.
@@ -23,8 +21,25 @@ type RegisterRequestBody = {
  * Replaces the retired POST /api/edges manual-create path. Idempotent on
  * (microgrid_id, openems_edge_id) — ON CONFLICT DO UPDATE refreshes name/role.
  *
+ * The body is `RegisterEdgesBody` (`@/lib/metering/schemas`), the
+ * `metering.register-edges` action's input: a body of another shape answers
+ * 400 `invalid_body`, with the text below for a missing `edges` array or an
+ * entry without its id or name.
+ *
  * Permission: RLS-enforced (the edges INSERT policy runs
  * user_can_access_microgrid(microgrid_id)).
+ *
+ * Each openems_edge_id is trimmed and must fit OPENEMS_ID_PATTERN
+ * (`@/lib/openems/ids`), else 400 `invalid_edge_id` with
+ * `field: "openems_edge_id"` and the refused id (trimmed, cut to 100
+ * characters) in `openems_edge_id` and `error`. An id named twice in one
+ * body, after trimming, is refused the same way with 400
+ * `duplicate_edge_id`, before any database call.
+ *
+ * Ids starting with SYNTHETIC-EDGE- are refused (400) unless
+ * MGM_METERING_FIXTURES is on. That refusal comes after the route checks the
+ * session with Supabase Auth (401 otherwise), so only a caller with a live
+ * session can see it.
  *
  * Returns { inserted, updated, edges } where `inserted + updated` equals
  * the input edge count on success.
@@ -42,58 +57,71 @@ export async function POST(
     );
   }
 
-  let body: RegisterRequestBody;
-  try {
-    body = (await request.json()) as RegisterRequestBody;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-
-  if (!body || !Array.isArray(body.edges) || body.edges.length === 0) {
-    return NextResponse.json(
-      { error: "Request body must include a non-empty `edges` array" },
-      { status: 400 }
-    );
-  }
-
-  // Validate every entry before any DB write so we return all errors at once
-  // (or none, as we bail on the first malformed row).
+  // Every entry is checked before any DB write: its shape by the schema
+  // (a non-empty `edges` array of entries with a non-blank id and name),
+  // then its id's format, bailing on the first malformed row.
+  const parsed = await parseJsonBody(request, RegisterEdgesBody);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
   for (const entry of body.edges) {
-    if (
-      !entry ||
-      typeof entry.openems_edge_id !== "string" ||
-      !entry.openems_edge_id.trim() ||
-      typeof entry.name !== "string" ||
-      !entry.name.trim()
-    ) {
+    if (parseOpenEmsId(entry.openems_edge_id) === null) {
+      // Named, so an operator registering a batch of discovered edges can
+      // tell which one to leave out. Cut to 100 characters, as discovery cuts
+      // a skipped component id.
+      const shown = entry.openems_edge_id.trim().slice(0, 100);
       return NextResponse.json(
         {
-          error:
-            "Each edge must include non-empty openems_edge_id and name strings",
+          error: `Edge id '${shown}' cannot be registered: ids are ${OPENEMS_ID_FORMAT_HINT}.`,
+          field: "openems_edge_id",
+          reason: "invalid_edge_id",
+          openems_edge_id: shown,
         },
         { status: 400 }
       );
     }
   }
 
-  // Synthetic demonstration edges come only from the operator loader
-  // (supabase/scripts/load-synthetic-demo.sql). Registering one here would let
-  // a real microgrid be routed to synthetic readings (ADR-005).
-  if (
-    body.edges.some((e) =>
-      e.openems_edge_id.trim().toUpperCase().startsWith(SYNTHETIC_EDGE_ID_PREFIX)
-    )
-  ) {
+  const duplicateId = firstDuplicateOpenEmsId(body.edges.map((e) => e.openems_edge_id));
+  if (duplicateId !== null) {
     return NextResponse.json(
       {
-        error: `Edge ids starting with ${SYNTHETIC_EDGE_ID_PREFIX} are reserved for synthetic demonstration data.`,
-        code: "edge_id_reserved",
+        error: `Edge id '${duplicateId}' is named more than once (ids are trimmed before saving). Register each edge once.`,
+        field: "openems_edge_id",
+        reason: "duplicate_edge_id",
+        openems_edge_id: duplicateId,
       },
       { status: 400 }
     );
   }
 
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  // Reserved synthetic ids are registered only where they are read:
+  // FixtureMeteringPlugin registers the synthetic provider only while
+  // MGM_METERING_FIXTURES is on. If it registers by another rule, revisit.
+  // This route is the only place the prefix is refused. MGM_METERING_FIXTURES
+  // is an environment variable the database never sees, so a direct insert or
+  // update under RLS still accepts the prefix (docs/setup.md § "Synthetic site
+  // data"). The database's format CHECK on edges.openems_edge_id
+  // (20261124160100) accepts the prefix like any other id. If a migration adds
+  // a rule on the prefix itself, or another route starts writing the column,
+  // revisit.
+  if (!meteringFixturesEnabled() && body.edges.some((e) => isSyntheticEdgeId(e.openems_edge_id.trim()))) {
+    return NextResponse.json(
+      {
+        error: `Edge ids starting with ${SYNTHETIC_EDGE_ID_PREFIX} are reserved for synthetic data, which this installation does not generate.`,
+        field: "openems_edge_id",
+      },
+      { status: 400 }
+    );
+  }
+
   // MGM runtime gate: metering writes fail closed while the plugin is disabled.
   const pluginGate = await gateRoute(supabase, {
     plugin: "metering",

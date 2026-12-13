@@ -12,12 +12,14 @@ import "server-only";
 import type { Context, Plugin } from "cordis";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
+import { appUrl } from "@/lib/config/app-url";
 import {
   PAYMENTS_PLUGIN_VERSION,
   PESAPAL_PLUGIN_VERSION,
 } from "@/lib/plugins/bundled";
+import { clientIdOf } from "@/lib/runtime/caller";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
-import "@/lib/runtime/services";
+import { requireOrganizationAudience } from "@/lib/runtime/services";
 import { PaymentsCapability } from "./capability";
 import { createSupabasePaymentsRepository } from "./infrastructure/supabase-repository";
 import "./scope";
@@ -42,23 +44,12 @@ export const PAYMENTS_PLUGIN_NAME = "payments";
 export const PESAPAL_PROVIDER_PLUGIN_NAME = "pesapal";
 export { PAYMENTS_PLUGIN_VERSION, PESAPAL_PLUGIN_VERSION };
 
+/**
+ * Absolute application URL for payment links and the provider return URL,
+ * from the server-only MGM_APP_URL (#46). See src/lib/config/app-url.ts.
+ */
 export function defaultAppUrl(path: string): string {
-  const base = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "");
-  if (base) {
-    const url = new URL(base);
-    if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid application URL");
-    return `${url.origin}${path}`;
-  }
-  const callbackBase = (process.env.NEXT_PUBLIC_PAYMENT_CALLBACK_URL ?? "").replace(/\/+$/, "");
-  if (callbackBase) {
-    try {
-      const url = new URL(callbackBase);
-      return `${url.origin}${path}`;
-    } catch {
-      throw new Error("Invalid application URL");
-    }
-  }
-  throw new Error("Application URL is not configured");
+  return appUrl(path);
 }
 
 export type PaymentsPluginConfig = { repository: PaymentsRepository };
@@ -69,14 +60,23 @@ export const PaymentsPlugin = {
   inject: ["mgmRequest", "paymentProviderRegistry"],
   apply(ctx: Context, config: PaymentsPluginConfig) {
     const request = ctx.mgmRequest;
+    requireOrganizationAudience(request, "Payments");
     const scope: PaymentsScope = {
       organizationId: request.organizationId,
       userId: request.userId,
       roles: request.roles,
+      // From the client the request scope read its caller from, never from
+      // the composer (openOrganizationScope). If openOrganizationScope stops
+      // reading the caller from the client, revisit.
+      clientId: clientIdOf(request.caller),
     };
     const registry = ctx.paymentProviderRegistry;
     let active = true;
     const providers: ProviderFactory = {
+      testConfiguration: (input) => {
+        if (!active) throw new Error("Payment provider plugin unavailable");
+        return registry.testConfiguration(input);
+      },
       forAccount: (account) => {
         if (!active) throw new Error("Payment provider plugin unavailable");
         return registry.forAccount(account);
@@ -99,7 +99,7 @@ export const PaymentsPlugin = {
 } satisfies Plugin.Object<PaymentsPluginConfig>;
 
 async function loadPayments(input: {
-  request: PaymentsScope & { supabase: SupabaseClient };
+  request: Omit<PaymentsScope, "clientId"> & { supabase: SupabaseClient };
   repository: PaymentsRepository;
 }): Promise<PaymentsResult<PaymentsComposition>> {
   let requestScope: Awaited<ReturnType<typeof openOrganizationScope>> | null = null;

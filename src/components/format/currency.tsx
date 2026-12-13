@@ -13,7 +13,7 @@
 //     paste workflows where the cell value is digits only.
 //   - className is composable via cn() so callers can override sizing/tone.
 //
-// String helpers:
+// String helpers (in currency-text.ts, re-exported here):
 //   - `formatCurrency(value, locale, currency, opts?)` — pure function,
 //     no React context. Reuses the same getNF() cache. Returns "—" for null.
 //   - `formatRate(value, locale, opts?)` — pure function for unit-rate display
@@ -21,68 +21,15 @@
 //     rates are unit-rate calculation factors decoupled from the currency's
 //     minor-unit convention. Defaults: minDigits=2, maxDigits=4. No currency
 //     parameter — the column header carries the unit. Returns "—" for null.
+//   - `currencyFractionDigits(currency)` — the currency's minor-unit digits.
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { formatCurrency } from "./currency-text";
 import { useLocale } from "./locale-context";
 
-const cache = new Map<string, Intl.NumberFormat>();
-function getNF(locale: string, opts: Intl.NumberFormatOptions): Intl.NumberFormat {
-  const key = `${locale}|${JSON.stringify(opts)}`;
-  let nf = cache.get(key);
-  if (!nf) {
-    nf = new Intl.NumberFormat(locale, opts);
-    cache.set(key, nf);
-  }
-  return nf;
-}
-
-/** Pure string formatter — no React context. Pass locale/currency from useLocale(). */
-export function formatCurrency(
-  value: number | null,
-  locale: string,
-  currency: string,
-  opts: {
-    bareNumber?: boolean;
-    maxFractionDigits?: number;
-    minFractionDigits?: number;
-  } = {},
-): string {
-  if (value == null) return "—";
-  let nfOpts: Intl.NumberFormatOptions;
-  if (opts.bareNumber) {
-    nfOpts = { style: "decimal", maximumFractionDigits: 0, minimumFractionDigits: 0 };
-  } else {
-    nfOpts = { style: "currency", currency };
-    if (opts.maxFractionDigits !== undefined) nfOpts.maximumFractionDigits = opts.maxFractionDigits;
-    if (opts.minFractionDigits !== undefined) nfOpts.minimumFractionDigits = opts.minFractionDigits;
-  }
-  return getNF(locale, nfOpts).format(value);
-}
-
-/**
- * Pure string formatter for unit rates (e.g. UGX/kWh tariff rate).
- *
- * Unlike `formatCurrency`, rates are NOT subject to a currency's minor-unit
- * convention — a tariff rate of 756.20 needs to display as "756.20" even
- * when the currency (UGX) renders amounts as integers. Defaults
- * (minDigits=2, maxDigits=4) preserve typical tariff precision while
- * trimming runaway decimals in stored values.
- */
-export function formatRate(
-  value: number | null,
-  locale: string,
-  opts: { minDigits?: number; maxDigits?: number } = {},
-): string {
-  if (value == null) return "—";
-  const minDigits = opts.minDigits ?? 2;
-  const maxDigits = opts.maxDigits ?? 4;
-  return getNF(locale, {
-    style: "decimal",
-    minimumFractionDigits: minDigits,
-    maximumFractionDigits: maxDigits,
-  }).format(value);
-}
+// The string helpers live in currency-text.ts, which loads no React.
+export { currencyFractionDigits, formatCurrency, formatRate } from "./currency-text";
 
 export interface CurrencyProps extends React.HTMLAttributes<HTMLSpanElement> {
   value: number;
@@ -113,7 +60,7 @@ export function Currency({
   const cc = currency ?? ctx.currency;
 
   return (
-    <span className={cn("font-mono tabular-nums", className)} {...props}>
+    <span className={cn("tabular-nums", className)} {...props}>
       {formatCurrency(value, lc, cc, { bareNumber, maxFractionDigits, minFractionDigits })}
     </span>
   );

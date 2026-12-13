@@ -18,19 +18,27 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MgmPluginName } from "@/lib/plugins/bundled";
+import { DISABLED_MESSAGES } from "./disabled-messages";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { getMgmRuntime } from "./root";
 import type { MgmCatalog } from "./services";
 
+/**
+ * The records a route can gate on, one case per kind in CORE_ENTITY_KINDS
+ * (src/lib/plugins/bundled.ts). gate.test.ts fails while the two lists
+ * differ, so a kind is added to both in the same change.
+ */
 export type GateTarget =
   | { kind: "organization"; id: string }
   | { kind: "community"; id: string }
   | { kind: "microgrid"; id: string }
   | { kind: "edge"; id: string }
   | { kind: "device"; id: string }
+  | { kind: "tenant"; id: string }
   | { kind: "billingPeriod"; id: string }
   | { kind: "lineItem"; id: string }
-  | { kind: "rateSchedule"; id: string };
+  | { kind: "rateSchedule"; id: string }
+  | { kind: "paymentAttempt"; id: string };
 
 export type GateRequest = {
   plugin: MgmPluginName;
@@ -51,25 +59,15 @@ export type GateDecision =
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-/** Copy shown when a plugin is off; matches the capability composers. */
-const DISABLED_MESSAGES: Partial<Record<MgmPluginName, string>> = {
-  "community-management":
-    "Community management is disabled for this organization. Enable it in Settings → Plugins; existing records are preserved.",
-  metering:
-    "Metering is disabled for this organization. Enable it in Settings → Plugins; configuration, assignments, and readings are preserved.",
-  billing:
-    "Billing is disabled for this organization. Enable it in Settings → Plugins; tariffs, periods, bills, and payment history are preserved.",
-  payments:
-    "Payments are disabled for this organization. Enable them in Settings → Plugins; history and reconciliation are preserved.",
-  "synthetic-metering":
-    "Synthetic metering is disabled for this organization. Enable it in Settings → Plugins; stored data is preserved.",
-  pesapal:
-    "The Pesapal provider is disabled for this organization. Enable it in Settings → Plugins; history is preserved.",
-};
 
-/** Error-code prefix per plugin, e.g. `billing_disabled`. */
-function codePrefix(plugin: MgmPluginName): string {
-  return plugin === "community-management" ? "community_management" : plugin;
+/**
+ * Error-code prefix per plugin: its name with hyphens as underscores, e.g.
+ * `billing_disabled`, `community_management_disabled`, `tenant_app_disabled`.
+ * Exported so the GUI host names a gate that throws with the code of the
+ * gate's own 503 (gateRefusal in src/lib/gui/host/server/availability.ts).
+ */
+export function codePrefix(plugin: MgmPluginName): string {
+  return plugin.replaceAll("-", "_");
 }
 
 type Embedded<T> = T | T[] | null | undefined;
@@ -126,12 +124,41 @@ export async function resolveTargetOrganization(
       return one(one(row?.microgrids)?.communities)?.org_id ?? null;
     }
     case "device": {
+      // A tenant sees their own devices through "Tenants can read their own
+      // devices" (20261118100100) but not the edge, so the inner join drops
+      // the row and this returns null for them, as for a device they cannot
+      // see: the gate then decides nothing and the route's own access check
+      // refuses. That holds while no tenant policy exists on edges,
+      // microgrids or communities; if one is added, revisit.
       const row = await single<{ edges: Embedded<EdgeRow> }>(
         "devices",
         "id, edges!inner(microgrids!inner(communities!inner(org_id)))",
         target.id
       );
       return one(one(one(row?.edges)?.microgrids)?.communities)?.org_id ?? null;
+    }
+    case "tenant": {
+      // "Authorized users can access tenants" (00002_rls.sql) shows a
+      // tenant through user_can_access_microgrid(microgrid_id). The
+      // microgrid policy (00057_mgm_pilot_schema_bridge.sql) and the
+      // community policy (00002) decide on the same organization, so this
+      // join finds every tenant a member of staff can see. If any of the
+      // three policies stops deciding on that organization, revisit.
+      //
+      // A tenant also sees their own row, through "Tenants can read their own
+      // tenant" (20261118100100), which does not decide on the organization:
+      // they cannot see its microgrid, so the join drops the row and this
+      // returns null. A null here can therefore mean "the caller's own unit",
+      // and every route that targets a tenant must still refuse on the
+      // microgrid or organization check that follows. That holds while no
+      // tenant policy exists on microgrids or communities; if one is added,
+      // revisit.
+      const row = await single<{ microgrids: Embedded<MicrogridRow> }>(
+        "tenants",
+        "id, microgrids!inner(communities!inner(org_id))",
+        target.id
+      );
+      return one(one(row?.microgrids)?.communities)?.org_id ?? null;
     }
     case "billingPeriod": {
       const row = await single<{ microgrids: Embedded<MicrogridRow> }>(
@@ -158,6 +185,18 @@ export async function resolveTargetOrganization(
         target.id
       );
       return one(one(row?.microgrids)?.communities)?.org_id ?? null;
+    }
+    case "paymentAttempt": {
+      // payment_attempts_all (00065_payments_capability.sql) shows an attempt
+      // through user_can_access_org(org_id), so the gate reads that column
+      // rather than joining through the bill: it then names the organization
+      // the policy decides on. The payment_attempt_scope trigger
+      // (20261010202643_payments_integrity.sql) checks that org_id is the
+      // bill's organization when an attempt is written, and refuses changing
+      // it afterwards. If that policy stops deciding on org_id, change this
+      // lookup with it.
+      const row = await single<OrgRow>("payment_attempts", "id, org_id", target.id);
+      return row?.org_id ?? null;
     }
   }
 }

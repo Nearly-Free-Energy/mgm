@@ -5,7 +5,7 @@
  *
  * Renders a button; when clicked, opens the shared EntityForm in create mode.
  * Parent (server component) supplies the entity kind and any parent IDs.
- * Label defaults to "+ Add {Entity}" but can be overridden (empty-state CTA).
+ * Label defaults to "+ Add {entity}" but can be overridden (empty-state CTA).
  *
  * Multi-parent picker mode (#132):
  *   - entity="community": pass either `parentOrgId` (locked single-parent) OR
@@ -73,10 +73,10 @@ export function AddEntityButton(props: Props) {
 
   const defaultLabel =
     props.entity === "organization"
-      ? "+ Add Organization"
+      ? "+ Add organization"
       : props.entity === "community"
-        ? "+ Add Community"
-        : "+ Add Microgrid";
+        ? "+ Add community"
+        : "+ Add microgrid";
 
   const variant = props.variant ?? "primary";
   const btnCls =

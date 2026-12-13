@@ -19,6 +19,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { EntityForm } from "../EntityForm";
+import { CreateOrganizationBody } from "@/lib/organization-directory/schemas";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
@@ -76,6 +77,12 @@ describe("EntityForm", () => {
         address_city: "Kampala",
         address_country: "Uganda",
       });
+      // The route parses with CreateOrganizationBody, a strict object that
+      // refuses any key it does not name (400), so the form sends no other.
+      expect(Object.keys(body).sort()).toEqual(
+        Object.keys(CreateOrganizationBody.shape).sort()
+      );
+      expect(CreateOrganizationBody.safeParse(body).success).toBe(true);
     });
 
     it("shows inline field error on 422 response", async () => {

@@ -14,12 +14,14 @@
  *      - inline help card below dropdown (from DEVICE_TYPE_HELP) for selectable rows
  *      - observability-only note for rows with openemsChannelAddress === null
  *      - alreadyAdded → disabled row + "Already added" chip
- *   3. POSTing selected rows to /api/devices (server-side transactional upsert)
+ *      - a note naming any components the route skipped because MGM cannot
+ *        store their id (`skipped` in the response)
+ *   3. POSTing selected rows to /api/devices (server-side, in one insert;
+ *      the alreadyAdded rows are left out, and the route refuses the whole
+ *      list with 409 if a row is saved by then, which the error shows). On
+ *      success the list is cleared, so no saved row can be sent again from it.
  *      Selected rows with openemsChannelAddress: null are saved for observability
  *      (no billing channel) — previously these were silently excluded.
- *
- * DeviceManager.tsx is NOT modified — this is a separate component that renders
- * alongside the existing device list on the edge detail page.
  */
 
 import { useState, useCallback } from "react";
@@ -34,7 +36,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DEVICE_TYPE_HELP } from "@/lib/device-type-help";
-import type { DiscoveredDevice } from "@/lib/openems/types";
+import type { DiscoveredDevice, SkippedComponent } from "@/lib/openems/types";
 import type { DeviceType } from "@/lib/types/domain";
 
 const DEVICE_TYPE_OPTIONS: DeviceType[] = [
@@ -69,6 +71,7 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [devices, setDevices] = useState<DiscoveredDevice[]>([]);
+  const [skipped, setSkipped] = useState<SkippedComponent[]>([]);
 
   // Per-row editable state (name + deviceType override)
   const [rowState, setRowState] = useState<Record<string, RowState>>({});
@@ -85,6 +88,7 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
     setDiscoverError(null);
     setSaveError(null);
     setDevices([]);
+    setSkipped([]);
     setRowState({});
     setSelected({});
     setOpenHelp(null);
@@ -103,6 +107,7 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
 
       const discovered: DiscoveredDevice[] = data.devices ?? [];
       setDevices(discovered);
+      setSkipped(data.skipped ?? []);
 
       // Initialise editable row state and selection state from discovery results
       const initial: Record<string, RowState> = {};
@@ -167,6 +172,7 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
       router.refresh();
       setPhase("idle");
       setDevices([]);
+      setSkipped([]);
       setRowState({});
       setSelected({});
     } catch {
@@ -211,7 +217,7 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
           disabled={isDiscovering || isSaving}
           className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
-          {isDiscovering ? "Scanning…" : "Discover devices"}
+          {isDiscovering ? "Scanning…" : "Discover"}
         </button>
       </div>
 
@@ -238,6 +244,17 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
       {/* Results */}
       {showResults && (
         <>
+          {skipped.length > 0 && (
+            <p className="mb-3 rounded-md border border-border bg-muted p-3 text-caption text-muted-foreground">
+              Not listed: {skipped.length} component
+              {skipped.length !== 1 ? "s" : ""} whose OpenEMS id MGM cannot
+              store (ids are 1 to 64 letters, digits, &apos;_&apos;, &apos;.&apos;,
+              &apos;:&apos; or &apos;-&apos;):{" "}
+              <span className="font-mono break-all">
+                {skipped.map((s) => s.componentId).join(", ")}
+              </span>
+            </p>
+          )}
           {devices.length === 0 ? (
             <p className="rounded-md border border-border bg-muted p-4 text-sm text-muted-foreground">
               No new components found on this edge. (Make sure the edge is
@@ -317,7 +334,7 @@ export function DiscoverDevices({ edgeDbId, openemsEdgeId }: Props) {
                         {/* Observability-only note for null-channel devices */}
                         {hasNullChannel && (
                           <p className="mb-2 text-xs text-muted-foreground">
-                            No auto-billing channel for this device type — this device will be registered for observability but won&apos;t contribute to household billing.
+                            No auto-billing channel for this device type — this device will be registered for observability but won&apos;t contribute to tenant billing.
                           </p>
                         )}
 

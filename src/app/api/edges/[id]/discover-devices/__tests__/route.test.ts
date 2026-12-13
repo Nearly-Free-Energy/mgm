@@ -13,6 +13,14 @@
  *   (i) getEdgesStatus throws OPENEMS_AUTH_FAILED → 503 reason: "auth_failed"
  *   (j) getEdgesStatus throws OPENEMS_UNREACHABLE → 503 reason: "unreachable"
  *   (k) getEdgeConfig throws (edge offline) → 200 online: false, devices: []
+ *   (l) Hybrid inverter edge — ESS, grid meter, backup meter, battery
+ *       inverter, controller → battery, grid_meter, inverter; the rest unlisted
+ *   (m) Component ids outside the stored format → listed in `skipped`, left
+ *       out of `devices` and of the dedup query
+ *   (n) A skipped id is cut to 100 characters in the response
+ *   (o) Each skipped entry carries the type Discover suggests for it, every
+ *       type included, and listed devices keep the fields they had
+ *   (p) The dedup read fails → 503, not every device marked new
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -359,5 +367,272 @@ describe("GET /api/edges/[id]/discover-devices", () => {
     const json = await res.json();
     expect(json.devices).toHaveLength(1);
     expect(json.devices[0].alreadyAdded).toBe(true);
+  });
+
+  // (p) The saved devices cannot be read: answer 503, not every device as new.
+  it("(p) returns 503 when the saved devices cannot be read", async () => {
+    getMicrogridEmsConfigMock.mockResolvedValue(defaultEmsConfig);
+    registerEdgeLookup(true);
+    registerFrom(() => ({
+      select: () => ({
+        eq: () => ({
+          in: () =>
+            Promise.resolve({
+              data: null,
+              error: { code: "57014", message: "canceling statement due to statement timeout" },
+            }),
+        }),
+      }),
+    }));
+
+    getEdgesStatusMock.mockResolvedValue([{ edgeId: OPENEMS_EDGE_ID, online: true }]);
+    getEdgeConfigMock.mockResolvedValue(singleComponentConfig);
+
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), {
+      params: Promise.resolve({ id: EDGE_DB_ID }),
+    });
+    expect(res.status).toBe(503);
+    const json = await res.json();
+    expect(json).toEqual({
+      error: "Could not check which devices are already saved on this edge. Try again shortly.",
+    });
+  });
+
+  // (l) A hybrid-inverter edge, shaped like the SRNE driver's config: the ESS
+  // reports SymmetricEss/HybridEss (no plain `Ess` nature exists in OpenEMS),
+  // and the meters' factory ids separate words with a hyphen.
+  it("(l) lists an ESS as a battery and suggests the hybrid inverter's meters", async () => {
+    getMicrogridEmsConfigMock.mockResolvedValue(defaultEmsConfig);
+    registerEdgeLookup(true);
+    registerDedupQuery([]);
+
+    getEdgesStatusMock.mockResolvedValue([{ edgeId: OPENEMS_EDGE_ID, online: true }]);
+    getEdgeConfigMock.mockResolvedValue({
+      components: {
+        ess0: { alias: "Battery", factoryId: "Srne.Ess", properties: {} },
+        meter0: { alias: "Grid", factoryId: "Srne.Grid-Meter", properties: {} },
+        meter2: { alias: "Backup", factoryId: "Srne.Backup-Meter", properties: {} },
+        batteryInverter0: {
+          alias: "Inverter",
+          factoryId: "Srne.BatteryInverter",
+          properties: {},
+        },
+        ctrlBalancing0: {
+          alias: "Balancing",
+          factoryId: "Controller.Ess.Balancing",
+          properties: {},
+        },
+      },
+      factories: {
+        "Srne.Ess": {
+          natureIds: [
+            "io.openems.edge.ess.srne.ess.SrneEss",
+            "io.openems.edge.ess.srne.common.Srne",
+            "io.openems.edge.ess.api.HybridEss",
+            "io.openems.edge.ess.api.SymmetricEss",
+            "io.openems.edge.bridge.modbus.api.ModbusComponent",
+            "io.openems.edge.common.component.OpenemsComponent",
+          ],
+        },
+        "Srne.Grid-Meter": {
+          natureIds: [
+            "io.openems.edge.ess.srne.gridmeter.SrneGridMeter",
+            "io.openems.edge.meter.api.ElectricityMeter",
+            "io.openems.edge.common.component.OpenemsComponent",
+          ],
+        },
+        "Srne.Backup-Meter": {
+          natureIds: [
+            "io.openems.edge.ess.srne.backupmeter.SrneBackupMeter",
+            "io.openems.edge.meter.api.ElectricityMeter",
+            "io.openems.edge.common.component.OpenemsComponent",
+          ],
+        },
+        "Srne.BatteryInverter": {
+          natureIds: [
+            "io.openems.edge.batteryinverter.api.ManagedSymmetricBatteryInverter",
+            "io.openems.edge.batteryinverter.api.SymmetricBatteryInverter",
+            "io.openems.edge.common.component.OpenemsComponent",
+          ],
+        },
+        "Controller.Ess.Balancing": {
+          natureIds: [
+            "io.openems.edge.controller.api.Controller",
+            "io.openems.edge.common.component.OpenemsComponent",
+          ],
+        },
+      },
+    });
+
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), {
+      params: Promise.resolve({ id: EDGE_DB_ID }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const byId = Object.fromEntries(
+      json.devices.map((d: { componentId: string }) => [d.componentId, d])
+    );
+    expect(Object.keys(byId).sort()).toEqual(["ess0", "meter0", "meter2"]);
+
+    expect(byId.ess0.nature).toBe("io.openems.edge.ess.api.SymmetricEss");
+    expect(byId.ess0.suggestedDeviceType).toBe("battery");
+    expect(byId.ess0.openemsChannelAddress).toBeNull();
+    expect(byId.meter0.suggestedDeviceType).toBe("grid_meter");
+    expect(byId.meter2.suggestedDeviceType).toBe("inverter");
+  });
+
+  // (m) Ids the database would refuse are reported, not offered for saving.
+  it("(m) lists components whose id is outside the stored format in skipped", async () => {
+    getMicrogridEmsConfigMock.mockResolvedValue(defaultEmsConfig);
+    registerEdgeLookup(true);
+    let dedupIds: string[] | null = null;
+    registerFrom(() => ({
+      select: () => ({
+        eq: () => ({
+          in: (_col: string, ids: string[]) => {
+            dedupIds = ids;
+            return Promise.resolve({ data: [], error: null });
+          },
+        }),
+      }),
+    }));
+
+    const meterFactory = "io.openems.impl.meter.consumption.ConsumptionMeter";
+    const longId = "m".repeat(65);
+    getEdgesStatusMock.mockResolvedValue([{ edgeId: OPENEMS_EDGE_ID, online: true }]);
+    getEdgeConfigMock.mockResolvedValue({
+      components: {
+        meter0: { alias: "Fits", factoryId: meterFactory, properties: {} },
+        "meter 1": { alias: "Space", factoryId: meterFactory, properties: {} },
+        " meter2": { alias: "Leading space", factoryId: meterFactory, properties: {} },
+        "meter/3": { alias: "Slash", factoryId: meterFactory, properties: {} },
+        [longId]: { alias: "Too long", factoryId: meterFactory, properties: {} },
+      },
+      factories: {
+        [meterFactory]: {
+          natureIds: ["io.openems.edge.meter.api.ElectricityMeter"],
+        },
+      },
+    });
+
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), {
+      params: Promise.resolve({ id: EDGE_DB_ID }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.devices.map((d: { componentId: string }) => d.componentId)).toEqual([
+      "meter0",
+    ]);
+    expect(json.skipped).toEqual([
+      { componentId: "meter 1", reason: "invalid_component_id", suggestedDeviceType: "consumption_meter" },
+      { componentId: " meter2", reason: "invalid_component_id", suggestedDeviceType: "consumption_meter" },
+      { componentId: "meter/3", reason: "invalid_component_id", suggestedDeviceType: "consumption_meter" },
+      { componentId: longId, reason: "invalid_component_id", suggestedDeviceType: "consumption_meter" },
+    ]);
+    expect(dedupIds).toEqual(["meter0"]);
+  });
+
+  it("(n) cuts a skipped id to 100 characters in the response", async () => {
+    getMicrogridEmsConfigMock.mockResolvedValue(defaultEmsConfig);
+    registerEdgeLookup(true);
+
+    const meterFactory = "io.openems.impl.meter.consumption.ConsumptionMeter";
+    getEdgesStatusMock.mockResolvedValue([{ edgeId: OPENEMS_EDGE_ID, online: true }]);
+    getEdgeConfigMock.mockResolvedValue({
+      components: {
+        ["x".repeat(500)]: { alias: "Huge", factoryId: meterFactory, properties: {} },
+      },
+      factories: {
+        [meterFactory]: {
+          natureIds: ["io.openems.edge.meter.api.ElectricityMeter"],
+        },
+      },
+    });
+
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), {
+      params: Promise.resolve({ id: EDGE_DB_ID }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    // No dedup query runs: nothing is left to look up.
+    expect(json.devices).toEqual([]);
+    expect(json.skipped).toEqual([
+      {
+        componentId: "x".repeat(100),
+        reason: "invalid_component_id",
+        suggestedDeviceType: "consumption_meter",
+      },
+    ]);
+  });
+
+  // (o) A surface that offers one type (the meter wizard) names only the
+  // skipped components of that type, so each entry says what it would be.
+  it("(o) gives each skipped component the type Discover suggests for it", async () => {
+    getMicrogridEmsConfigMock.mockResolvedValue(defaultEmsConfig);
+    registerEdgeLookup(true);
+    registerFrom(() => ({
+      select: () => ({
+        eq: () => ({
+          in: () => Promise.resolve({ data: [], error: null }),
+        }),
+      }),
+    }));
+
+    const consumption = "io.openems.impl.meter.consumption.ConsumptionMeter";
+    const grid = "Srne.Grid-Meter";
+    const ess = "Ess.Generic.ManagedSymmetric";
+    const evcs = "Evcs.Keba.KeContact";
+    const acMeter = "Meter.Socomec.AcUniversal";
+    getEdgesStatusMock.mockResolvedValue([{ edgeId: OPENEMS_EDGE_ID, online: true }]);
+    getEdgeConfigMock.mockResolvedValue({
+      components: {
+        meter0: { alias: "House 1", factoryId: consumption, properties: {} },
+        "meter 1": { alias: "House 2", factoryId: consumption, properties: {} },
+        "grid meter": { alias: "Grid", factoryId: grid, properties: {} },
+        "ess 0": { alias: "Battery", factoryId: ess, properties: {} },
+        "evcs 0": { alias: "Charger", factoryId: evcs, properties: {} },
+        "meter/2": { alias: "Tenant load", factoryId: acMeter, properties: {} },
+        "meter/3": { alias: "Spare", factoryId: acMeter, properties: {} },
+      },
+      factories: {
+        [consumption]: { natureIds: ["io.openems.edge.meter.api.ElectricityMeter"] },
+        [grid]: { natureIds: ["io.openems.edge.meter.api.ElectricityMeter"] },
+        [ess]: { natureIds: ["io.openems.edge.ess.api.SymmetricEss"] },
+        [evcs]: { natureIds: ["io.openems.edge.evcs.api.Evcs"] },
+        [acMeter]: { natureIds: ["io.openems.edge.meter.api.ElectricityMeter"] },
+      },
+    });
+
+    const { GET } = await import("../route");
+    const res = await GET(makeReq(), {
+      params: Promise.resolve({ id: EDGE_DB_ID }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.skipped).toEqual([
+      { componentId: "meter 1", reason: "invalid_component_id", suggestedDeviceType: "consumption_meter" },
+      { componentId: "grid meter", reason: "invalid_component_id", suggestedDeviceType: "grid_meter" },
+      { componentId: "ess 0", reason: "invalid_component_id", suggestedDeviceType: "battery" },
+      { componentId: "evcs 0", reason: "invalid_component_id", suggestedDeviceType: "ev_charger" },
+      // The alias fallback applies to a skipped component as to a listed one.
+      { componentId: "meter/2", reason: "invalid_component_id", suggestedDeviceType: "consumption_meter" },
+      { componentId: "meter/3", reason: "invalid_component_id", suggestedDeviceType: "other" },
+    ]);
+    // The listed device is unchanged by the skipped entries' new field.
+    expect(json.devices).toEqual([
+      {
+        componentId: "meter0",
+        factoryId: consumption,
+        alias: "House 1",
+        nature: "io.openems.edge.meter.api.ElectricityMeter",
+        openemsChannelAddress: "meter0/ActiveConsumptionEnergy",
+        suggestedDeviceType: "consumption_meter",
+        alreadyAdded: false,
+      },
+    ]);
   });
 });

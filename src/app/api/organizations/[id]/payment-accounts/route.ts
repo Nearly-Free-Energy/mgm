@@ -2,20 +2,32 @@
  * GET /api/organizations/[id]/payment-accounts — list org merchant accounts
  * (redacted: readiness + test results, never saved secrets).
  *
- * POST — create/update the organization-default Pesapal account. Supports
- * sandbox/live mode, encrypted credentials, connection testing and
- * notification registration. Managers see readiness and test results, never
- * saved secrets.
- *
- * Body: { displayName?, consumerKey, consumerSecret?, sandbox }
- * - consumerSecret blank + existing account → preserve + re-test.
+ * POST — test and save a Pesapal merchant account: the organization
+ * default, the account `accountId` names, or a new one (`createOverride`).
+ * The action payments.save-merchant-account. The body is
+ * SaveMerchantAccountBody (src/lib/payments/schemas.ts), refused with the
+ * route's own answers (SAVE_MERCHANT_ACCOUNT_REFUSALS). The work is the
+ * Payments capability's saveMerchantAccount, which runs while Payments is
+ * off, since merchant setup comes before enabling it
+ * (docs/payments-rollout.md; the route's PaymentExemption in
+ * src/lib/runtime/__tests__/route-rules.ts):
+ * - consumerSecret blank + existing account → keep the saved secret.
  * - First configuration requires a secret.
+ * - A send that changes nothing the account holds asks Pesapal nothing and
+ *   saves nothing: 200 with `changed: false`, unless it sends `retest`,
+ *   which tests and registers an existing account again.
+ * Answers 200 { status: "success", message, accountId, changed }, else
+ * { error, reason?, field? } with the capability's status: 400, 403, 404 (no such
+ * account in the organization), 409 (the account changed meanwhile), 500,
+ * 503 (Pesapal refused the credentials or the notification URL, with the
+ * active configuration kept).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
-import { testMerchantConfiguration } from "@/lib/payments/infrastructure/merchant-configuration";
+import { composePayments } from "@/lib/payments/compose";
+import { SAVE_MERCHANT_ACCOUNT_REFUSALS, SaveMerchantAccountBody } from "@/lib/payments/schemas";
+import { parseJsonBody } from "@/lib/validation/parse-body";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -62,92 +74,32 @@ export async function POST(
   if (!UUID_RE.test(orgId)) {
     return NextResponse.json({ error: "Invalid organization id." }, { status: 400 });
   }
-  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body || typeof body !== "object") {
-    return NextResponse.json({ error: "Body must be an object." }, { status: 400 });
-  }
-  const consumerKey =
-    typeof body.consumerKey === "string" ? body.consumerKey.trim() : "";
-  if (typeof body.sandbox !== "boolean") return NextResponse.json({ error: "sandbox must be boolean" }, { status: 400 });
-  const sandbox = body.sandbox;
-  const displayName =
-    typeof body.displayName === "string" && body.displayName.trim()
-      ? body.displayName.trim().slice(0, 120)
-      : body.createOverride === true ? "Optional Pesapal account" : "Default Pesapal account";
-  const submittedSecret =
-    typeof body.consumerSecret === "string" ? body.consumerSecret : "";
-  if (!consumerKey) {
-    return NextResponse.json(
-      { error: "consumerKey must be a non-empty string.", reason: "invalid_config" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody(request, SaveMerchantAccountBody, { refusals: SAVE_MERCHANT_ACCOUNT_REFUSALS });
+  if (!parsed.ok) return parsed.response;
 
   const supabase = await createClient();
   if (!(await currentUserCanAccessOrg(supabase, orgId))) {
     return NextResponse.json({ error: "Not authorized." }, { status: 403 });
   }
-
-  const accountId = typeof body.accountId === "string" ? body.accountId : null;
-  if (accountId && !UUID_RE.test(accountId)) return NextResponse.json({ error: "Invalid account id" }, { status: 400 });
-  const query = supabase.from("payment_merchant_accounts").select("id, version, is_default").eq("org_id", orgId);
-  const { data: existing, error: accountError } = await (accountId ? query.eq("id", accountId) : body.createOverride === true ? query.eq("id", "00000000-0000-0000-0000-000000000000") : query.eq("is_default", true)).maybeSingle<{ id: string; version: number; is_default: boolean }>();
-  if (accountError || (accountId && !existing)) return NextResponse.json({ error: "Merchant account unavailable" }, { status: 404 });
-
-  let effectiveSecret = submittedSecret;
-  if (!effectiveSecret && existing) {
-    // Secret-preserve: decrypt via the service-role accessor after the
-    // RLS-gated read above authorized this caller.
-    const service = createServiceClient();
-    const { data: decrypted } = await service.rpc("fn_get_payment_merchant_secret", {
-      _account_id: existing.id,
-    });
-    if (typeof decrypted !== "string" || !decrypted) {
+  const composed = await composePayments({ supabase, organizationId: orgId });
+  if (!composed.ok) {
+    return NextResponse.json({ error: composed.message, reason: composed.code }, { status: composed.status });
+  }
+  try {
+    const saved = await composed.data.payments.saveMerchantAccount(parsed.data);
+    if (!saved.ok) {
       return NextResponse.json(
-        { error: "Could not retrieve the existing secret. Re-enter the consumer secret." },
-        { status: 500 }
+        { error: saved.message, reason: saved.code, ...(saved.field ? { field: saved.field } : {}) },
+        { status: saved.status }
       );
     }
-    effectiveSecret = decrypted;
+    return NextResponse.json({
+      status: "success",
+      message: saved.data.message,
+      accountId: saved.data.accountId,
+      changed: saved.data.changed,
+    });
+  } finally {
+    await composed.data.dispose();
   }
-  if (!effectiveSecret) {
-    return NextResponse.json(
-      { error: "A consumer secret is required for the first configuration." },
-      { status: 400 }
-    );
-  }
-
-  const tested = await testMerchantConfiguration({ consumerKey, consumerSecret: effectiveSecret, sandbox });
-  if (!tested.ok) return NextResponse.json({ error: tested.message, reason: tested.reason }, { status: 503 });
-  const { baseUrl, ipnId, ipnUrl } = tested;
-  // Encrypt + persist (version bump binds future attempts to this config).
-  const { data: enc, error: encErr } = await supabase.rpc("fn_ems_encrypt_secret", {
-    p_plaintext: effectiveSecret,
-  });
-  if (encErr || !enc) {
-    return NextResponse.json(
-      { error: `Failed to encrypt secret: ${encErr?.message ?? "no data"}` },
-      { status: 500 }
-    );
-  }
-  const service = createServiceClient();
-  const payload: Record<string, unknown> = {
-    org_id: orgId,
-    provider: "pesapal",
-    display_name: displayName,
-    is_default: existing?.is_default ?? body.createOverride !== true,
-    sandbox,
-    consumer_key: consumerKey,
-    secret_encrypted: enc,
-    base_url: baseUrl,
-    ipn_id: ipnId,
-    ipn_url: ipnUrl,
-    disabled: false,
-    last_tested_at: new Date().toISOString(),
-    last_test_status: "success",
-    last_test_message: "Connected. Pesapal authentication succeeded.",
-  };
-  const { data: saved, error: saveError } = await service.rpc("fn_payment_save_account", { _payload: payload, _account_id: existing?.id ?? null, _expected_version: existing?.version ?? null });
-  if (saveError) return NextResponse.json({ error: "Account changed or could not be saved. Reload and try again." }, { status: 409 });
-  return NextResponse.json({ status: "success", message: "Connected. Pesapal authentication succeeded.", accountId: saved });
 }

@@ -14,10 +14,12 @@ import "server-only";
 import type { Context, Fiber, Plugin } from "cordis";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { getCurrentUserRoles } from "@/lib/auth/access";
-import { ORG_MANAGER, SCOPE_ORG, SUPER_ADMIN } from "@/lib/roles";
+import { ORG_MANAGER, SCOPE_ORG, SCOPE_TENANT, SUPER_ADMIN, TENANT } from "@/lib/roles";
+import type { TenantUnit } from "@/lib/tenant-app/types";
 import type { UserRoleRecord } from "@/lib/types/domain";
+import { callerOf } from "./caller";
 import { getMgmRuntime, requireActive, type MgmRuntime } from "./root";
-import type { MgmRequest } from "./services";
+import type { MgmRequest, RequestAudience, WorkerIdentity } from "./services";
 
 export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,12 +37,27 @@ export const REQUEST_SERVICES = [
   "meteringScope",
   "meteringRegistry",
   "metering",
+  // Metering's site reader, provided into the monitoring-evaluate job's
+  // worker scope only (RFC #454 § 5.1).
+  "meteringSiteReader",
   "billingScope",
   "billing",
   "billingReview",
   "paymentsScope",
   "paymentProviders",
   "payments",
+  "tenantAppScope",
+  "tenantApp",
+  "operationsScope",
+  "operations",
+  "notifyingScope",
+  "notifying",
+  "notifyingDelivery",
+  "monitoringScope",
+  "monitoring",
+  // Monitoring's worker steps, provided into the monitoring-evaluate job's
+  // worker scope only (RFC #454 § 5.1).
+  "monitoringWorker",
 ] as const;
 
 export type OrganizationAccess =
@@ -61,7 +78,7 @@ export async function authorizeOrganization(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, reason: "unauthenticated" };
-  const roles = await getCurrentUserRoles(supabase);
+  const roles = await getCurrentUserRoles(supabase, user);
   const canAccess =
     roles.some((role) => role.role === SUPER_ADMIN) ||
     roles.some(
@@ -72,6 +89,101 @@ export async function authorizeOrganization(
     );
   if (!canAccess) return { ok: false, reason: "forbidden" };
   return { ok: true, user, roles };
+}
+
+export type TenantAccess =
+  | { ok: true; user: User; roles: UserRoleRecord[]; unit: TenantUnit }
+  | { ok: false; reason: "invalid_tenant" | "unauthenticated" | "forbidden" | "unavailable" };
+
+/** A row of `fn_tenant_home` (20261118100100_tenant_role_access.sql). */
+type TenantHomeRow = {
+  tenant_id: string;
+  display_name: string;
+  unit_label: string | null;
+  microgrid_id: string;
+  microgrid_name: string;
+  timezone: string;
+  currency: string;
+  organization_id: string;
+};
+
+/**
+ * The authorization step of a tenant's request (RFC mgm#197 § 3): UUID
+ * check, authenticated user, the caller's own `tenant` row for this tenant,
+ * then the unit from `fn_tenant_home`, which names its organization. Staff
+ * rows do not count: a super admin or org manager reads a unit through the
+ * staff pages, never as its tenant, as `user_can_access_tenant` decides.
+ *
+ * Everything is read with the caller's own client. The role row comes
+ * through "Users can view their own roles" (00002_rls.sql), and the unit
+ * through `fn_tenant_home`, which answers only a caller who holds a tenant
+ * row for it; it is the tenant's only view of the microgrid, since no tenant
+ * policy exists on `microgrids`. If either stops answering the tenant, this
+ * refuses every tenant. A failed read of either answers "unavailable", so a
+ * transient error is never read as a unit the caller does not hold.
+ *
+ * The plugin gate is the composer's next step (composeTenantApp), as it is
+ * after authorizeOrganization, so its codes and copy stay the gate's own.
+ */
+export async function authorizeTenant(
+  supabase: SupabaseClient,
+  tenantId: string
+): Promise<TenantAccess> {
+  if (!UUID_RE.test(tenantId)) return { ok: false, reason: "invalid_tenant" };
+  // Postgres returns uuids in lower case; an id from a URL may not be.
+  const unitId = tenantId.toLowerCase();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, reason: "unauthenticated" };
+  // Read here, not through getCurrentUserRoles, which answers a failed read
+  // with no rows: a tenant must be asked to retry, not told the unit is gone.
+  let roles: UserRoleRecord[];
+  try {
+    const { data, error } = await supabase
+      .from("user_roles")
+      .select("*")
+      .eq("user_id", user.id)
+      .returns<UserRoleRecord[]>();
+    if (error) return { ok: false, reason: "unavailable" };
+    roles = data ?? [];
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  const holdsUnit = roles.some(
+    (role) =>
+      role.role === TENANT &&
+      role.scope_type === SCOPE_TENANT &&
+      role.scope_id?.toLowerCase() === unitId
+  );
+  if (!holdsUnit) return { ok: false, reason: "forbidden" };
+
+  let rows: unknown;
+  try {
+    const { data, error } = await supabase.rpc("fn_tenant_home", { _tenant_id: unitId });
+    if (error) return { ok: false, reason: "unavailable" };
+    rows = data;
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  const row = (Array.isArray(rows) ? rows[0] : null) as TenantHomeRow | null | undefined;
+  // No row: the access was removed, or the unit deleted, since the role read.
+  if (!row || row.tenant_id.toLowerCase() !== unitId) return { ok: false, reason: "forbidden" };
+  return {
+    ok: true,
+    user,
+    roles,
+    unit: {
+      tenantId: row.tenant_id,
+      displayName: row.display_name,
+      unitLabel: row.unit_label,
+      microgridId: row.microgrid_id,
+      microgridName: row.microgrid_name,
+      timezone: row.timezone,
+      currency: row.currency,
+      organizationId: row.organization_id,
+    },
+  };
 }
 
 export const RequestScopePlugin = {
@@ -93,14 +205,74 @@ export type OrganizationScope = {
   dispose(): Promise<void>;
 };
 
-/** Low-level constructor: callers must authorize the request before opening it. */
+/**
+ * Low-level constructor: callers must authorize the request before opening
+ * it. For every composer but three, `request.organizationId` and `roles` are
+ * organization access the composer authorized with authorizeOrganization,
+ * and the capability plugins (community-management, metering, billing,
+ * payments) rely on that. composeBillingReview opens one with the caller's
+ * id and no roles, and its plugin reads only through RLS.
+ * composePaymentsPublic opens one with no user for the payment the request
+ * names. composeTenantApp opens one for a tenant, who may hold no access to
+ * the organization, with only their tenant rows and `audience: "tenant"`.
+ * Every capability plugin but the tenant app refuses to load into such a
+ * scope (requireOrganizationAudience), and the tenant app into any other.
+ * composeWorker (./worker.ts) opens one for one run of an application job,
+ * with no user, no roles, the service client and `audience: "worker"`, and
+ * names the worker and run in `options.worker`; every capability plugin
+ * refuses that scope unless it opts in for the job by name.
+ *
+ * The caller (MgmRequest.caller) is read from `request.supabase`: who the
+ * client createClient made on this request acts for.
+ *
+ * The audience comes from `options`, "organization" by default. A request
+ * object that already carries a different one is refused rather than
+ * relabelled, so a tenant's request never reopens as an organization's. The
+ * worker comes from `options.worker`, required for the "worker" audience
+ * and refused for any other, and a request object that already names
+ * another worker or run is refused in the same way.
+ */
 export async function openOrganizationScope(
-  request: MgmRequest,
+  request: Omit<MgmRequest, "audience" | "caller" | "worker"> & { audience?: RequestAudience; worker?: WorkerIdentity },
   options: {
     /** Extra request-level service names to isolate (tests, new plugins). */
     isolate?: readonly string[];
+    /** Who the request acts for (MgmRequest.audience); "organization" when omitted. */
+    audience?: RequestAudience;
+    /** The worker and run of a "worker" request (MgmRequest.worker); only with that audience. */
+    worker?: WorkerIdentity;
   } = {}
 ): Promise<OrganizationScope> {
+  const audience = options.audience ?? "organization";
+  if (request.audience !== undefined && request.audience !== audience) {
+    throw new Error(`A request for the ${request.audience} audience cannot open as one for the ${audience} audience`);
+  }
+  if ((audience === "worker") !== (options.worker !== undefined)) {
+    throw new Error("A worker request names its worker and run, and no other request does");
+  }
+  const worker = options.worker === undefined ? undefined : Object.freeze({ ...options.worker });
+  if (
+    request.worker !== undefined &&
+    (worker === undefined ||
+      request.worker.workerId !== worker.workerId ||
+      request.worker.job !== worker.job ||
+      request.worker.runId !== worker.runId)
+  ) {
+    throw new Error("A worker request cannot open for another worker or run");
+  }
+  // The caller is always read from the client, never taken from the
+  // composer, so no composer can relabel a client's request. For a worker
+  // request the client is the service client createClient did not make, so
+  // the caller reads as a browser session (callerOf); nothing grants by it,
+  // and the audience, not the caller, is what tells a worker's request apart.
+  const { worker: _given, ...rest } = request;
+  void _given;
+  const scoped: MgmRequest = {
+    ...rest,
+    audience,
+    ...(worker === undefined ? {} : { worker }),
+    caller: callerOf(request.supabase),
+  };
   const runtime = await getMgmRuntime();
   let ctx = runtime.root;
   for (const name of [...REQUEST_SERVICES, ...(options.isolate ?? [])]) {
@@ -129,7 +301,7 @@ export async function openOrganizationScope(
   };
 
   try {
-    await load(RequestScopePlugin, request);
+    await load(RequestScopePlugin, scoped);
   } catch (error) {
     await dispose();
     throw error;
@@ -138,7 +310,7 @@ export async function openOrganizationScope(
   return {
     runtime,
     ctx,
-    request,
+    request: scoped,
     load: load as OrganizationScope["load"],
     dispose,
   };

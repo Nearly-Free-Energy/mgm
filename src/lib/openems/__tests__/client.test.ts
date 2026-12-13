@@ -549,231 +549,6 @@ describe("OpenEmsClient", () => {
     });
   });
 
-  describe("getDeviceEnergy (formerly getMeterEnergy)", () => {
-    it("returns DeviceEnergyResult with both Wh and kWh values", async () => {
-      const devices: DeviceConfig[] = [
-        makeDeviceConfig("device-uuid-1", "edge0", "meter0"),
-      ];
-
-      fetchSpy.mockResolvedValue(
-        mockResponse({
-          jsonrpc: "2.0",
-          id: "id",
-          result: {
-            payload: {
-              jsonrpc: "2.0",
-              id: "id",
-              result: {
-                data: {
-                  "meter0/ActiveConsumptionEnergy": 5000, // 5 kWh
-                },
-              },
-            },
-          },
-        })
-      );
-
-      const results = await client.getDeviceEnergy(
-        devices,
-        "2026-03-01",
-        "2026-03-10"
-      );
-
-      expect(results).toHaveLength(1);
-      expect(results[0].deviceId).toBe("device-uuid-1");
-      expect(results[0].edgeId).toBe("edge0");
-      expect(results[0].channelAddress).toBe("meter0/ActiveConsumptionEnergy");
-      expect(results[0].energyWh).toBe(5000);
-      expect(results[0].energyKwh).toBe(5);
-    });
-
-    it("returns null Wh and kWh when channel value is null", async () => {
-      const devices: DeviceConfig[] = [
-        makeDeviceConfig("device-uuid-1", "edge0", "meter0"),
-      ];
-
-      fetchSpy.mockResolvedValue(
-        mockResponse({
-          jsonrpc: "2.0",
-          id: "id",
-          result: {
-            payload: {
-              jsonrpc: "2.0",
-              id: "id",
-              result: {
-                data: {
-                  "meter0/ActiveConsumptionEnergy": null,
-                },
-              },
-            },
-          },
-        })
-      );
-
-      const results = await client.getDeviceEnergy(
-        devices,
-        "2026-03-01",
-        "2026-03-10"
-      );
-
-      expect(results[0].energyWh).toBeNull();
-      expect(results[0].energyKwh).toBeNull();
-    });
-
-    it("groups devices by edgeOpenemsId and batches queries", async () => {
-      const devices: DeviceConfig[] = [
-        makeDeviceConfig("device-uuid-1", "edge0", "meter0"),
-        makeDeviceConfig("device-uuid-2", "edge0", "meter1"),
-      ];
-
-      fetchSpy.mockResolvedValue(
-        mockResponse({
-          jsonrpc: "2.0",
-          id: "id",
-          result: {
-            payload: {
-              jsonrpc: "2.0",
-              id: "id",
-              result: {
-                data: {
-                  "meter0/ActiveConsumptionEnergy": 10000,
-                  "meter1/ActiveConsumptionEnergy": 20000,
-                },
-              },
-            },
-          },
-        })
-      );
-
-      const results = await client.getDeviceEnergy(
-        devices,
-        "2026-03-01",
-        "2026-03-10"
-      );
-
-      // Both devices on the same edge → single fetch call
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(results).toHaveLength(2);
-
-      const r1 = results.find((r) => r.deviceId === "device-uuid-1");
-      expect(r1?.energyKwh).toBe(10);
-
-      const r2 = results.find((r) => r.deviceId === "device-uuid-2");
-      expect(r2?.energyKwh).toBe(20);
-    });
-  });
-
-  // ── #359: tz threading through getDeviceEnergy (the /api/openems/energy
-  // surface) + tz-aware DAY-BINNING in queryDailyEnergy. The binning tests
-  // are the load-bearing part: a tz-aware query with UTC day-keys still
-  // lands values in the wrong calendar cell.
-  describe("#359 timezone threading + day-binning", () => {
-    function energyPerPeriodResponse(
-      timestamps: number[],
-      data: Record<string, (number | null)[]>
-    ) {
-      return mockResponse({
-        jsonrpc: "2.0",
-        id: "id",
-        result: {
-          payload: { jsonrpc: "2.0", id: "id", result: { timestamps, data } },
-        },
-      });
-    }
-
-    it("getDeviceEnergy defaults the wire timezone to UTC", async () => {
-      fetchSpy.mockResolvedValue(
-        mockResponse({
-          jsonrpc: "2.0",
-          id: "id",
-          result: {
-            payload: {
-              jsonrpc: "2.0",
-              id: "id",
-              result: { data: { "meter0/ActiveConsumptionEnergy": 1000 } },
-            },
-          },
-        })
-      );
-
-      await client.getDeviceEnergy(
-        [makeDeviceConfig("device-uuid-1", "edge0", "meter0")],
-        "2026-03-01",
-        "2026-03-10"
-      );
-
-      const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-      expect(body.params.payload.params.timezone).toBe("UTC");
-    });
-
-    it("getDeviceEnergy forwards a caller-supplied IANA zone verbatim (no offset math)", async () => {
-      fetchSpy.mockResolvedValue(
-        mockResponse({
-          jsonrpc: "2.0",
-          id: "id",
-          result: {
-            payload: {
-              jsonrpc: "2.0",
-              id: "id",
-              result: { data: { "meter0/ActiveConsumptionEnergy": 1000 } },
-            },
-          },
-        })
-      );
-
-      await client.getDeviceEnergy(
-        [makeDeviceConfig("device-uuid-1", "edge0", "meter0")],
-        "2026-03-01",
-        "2026-03-10",
-        "Africa/Kampala"
-      );
-
-      const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-      expect(body.params.payload.params.timezone).toBe("Africa/Kampala");
-    });
-
-    it("queryDailyEnergy bins day-keys in the requested zone, not UTC", async () => {
-      // Kampala local midnight 2026-03-10 == 2026-03-09T21:00:00Z. A UTC
-      // slice of this timestamp names 2026-03-09 — the previous day.
-      const kampalaMidnight = Date.UTC(2026, 2, 9, 21, 0, 0);
-      fetchSpy.mockResolvedValue(
-        energyPerPeriodResponse([kampalaMidnight], {
-          "meter0/ActiveConsumptionEnergy": [5000],
-        })
-      );
-
-      const byDate = await client.queryDailyEnergy(
-        "edge0",
-        ["meter0/ActiveConsumptionEnergy"],
-        "2026-03-10",
-        "2026-03-10",
-        "Africa/Kampala"
-      );
-
-      const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
-      expect(body.params.payload.params.timezone).toBe("Africa/Kampala");
-      expect(byDate).toEqual({ "2026-03-10": 5 });
-    });
-
-    it("queryDailyEnergy keeps UTC day-keys under the default zone", async () => {
-      const utcNine = Date.UTC(2026, 2, 9, 21, 0, 0); // 2026-03-09 in UTC
-      fetchSpy.mockResolvedValue(
-        energyPerPeriodResponse([utcNine], {
-          "meter0/ActiveConsumptionEnergy": [2000],
-        })
-      );
-
-      const byDate = await client.queryDailyEnergy(
-        "edge0",
-        ["meter0/ActiveConsumptionEnergy"],
-        "2026-03-09",
-        "2026-03-09"
-      );
-
-      expect(byDate).toEqual({ "2026-03-09": 2 });
-    });
-  });
-
   describe("getEdgesChannelsValues", () => {
     it("parses channel values correctly", async () => {
       fetchSpy.mockResolvedValue(
@@ -1208,4 +983,502 @@ describe("OpenEmsClient", () => {
     });
   });
 
+  describe("queryHistoricSamples", () => {
+    const samplesResponse = (result: unknown) =>
+      mockResponse({
+        jsonrpc: "2.0",
+        id: "outer-id",
+        result: { payload: { jsonrpc: "2.0", id: "inner-id", result } },
+      });
+
+    it("sends queryHistoricTimeseriesData through edgeRpc with the requested resolution", async () => {
+      fetchSpy.mockResolvedValue(
+        samplesResponse({ timestamps: [], data: {} })
+      );
+
+      await client.queryHistoricSamples(
+        "edge7",
+        ["ess0/Soc", "meter0/ActivePower"],
+        "2026-11-01",
+        "2026-11-01",
+        "Africa/Kampala",
+        5
+      );
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
+      expect(body.jsonrpc).toBe("2.0");
+      expect(body.method).toBe("edgeRpc");
+      expect(body.params.edgeId).toBe("edge7");
+      const payload = body.params.payload;
+      expect(payload.jsonrpc).toBe("2.0");
+      expect(payload.id).toBeDefined();
+      expect(payload.method).toBe("queryHistoricTimeseriesData");
+      expect(payload.params).toEqual({
+        fromDate: "2026-11-01",
+        toDate: "2026-11-01",
+        channels: ["ess0/Soc", "meter0/ActivePower"],
+        timezone: "Africa/Kampala",
+        resolution: { value: 5, unit: "Minutes" },
+      });
+    });
+
+    it("returns the inner payload result unchanged, nulls and string timestamps included", async () => {
+      const result = {
+        timestamps: ["2026-11-01T00:00:00+03:00", "2026-11-01T00:05:00+03:00"],
+        data: { "ess0/Soc": [55, null] },
+      };
+      fetchSpy.mockResolvedValue(samplesResponse(result));
+
+      await expect(
+        client.queryHistoricSamples(
+          "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5
+        )
+      ).resolves.toEqual(result);
+    });
+
+    it("surfaces an OpenEMS HTTP 400 as OPENEMS_HTTP_ERROR carrying the status", async () => {
+      fetchSpy.mockResolvedValue(
+        mockRawResponse(
+          JSON.stringify({ error: { message: "Energy values are not available for query" } }),
+          400,
+          "application/json"
+        )
+      );
+
+      await expect(
+        client.queryHistoricSamples(
+          "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5
+        )
+      ).rejects.toMatchObject({
+        code: "OPENEMS_HTTP_ERROR",
+        details: { status: 400 },
+      });
+    });
+
+    it("exposes a 20-second page read timeout", () => {
+      expect(OpenEmsClient.PAGE_READ_TIMEOUT_MS).toBe(20_000);
+    });
+
+    it("passes no abort signal to fetch when no timeout is given", async () => {
+      fetchSpy.mockResolvedValue(samplesResponse({ timestamps: [], data: {} }));
+
+      await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5
+      );
+
+      const [, init] = fetchSpy.mock.calls[0];
+      expect(init?.signal).toBeUndefined();
+      expect(init && "signal" in init).toBe(false);
+    });
+
+    it("passes AbortSignal.timeout(timeoutMs) to fetch when a timeout is given", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchSpy.mockResolvedValue(samplesResponse({ timestamps: [], data: {} }));
+
+      await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5, { timeoutMs: 12_345 }
+      );
+
+      expect(timeoutSpy).toHaveBeenCalledTimes(1);
+      expect(timeoutSpy).toHaveBeenCalledWith(12_345);
+      const [, init] = fetchSpy.mock.calls[0];
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.signal).toBe(timeoutSpy.mock.results[0].value);
+      // The timeout does not change what is sent.
+      expect(init?.redirect).toBe("manual");
+    });
+
+    it.each([
+      ["a DOMException", () => new DOMException("The operation was aborted due to timeout", "TimeoutError")],
+      ["an Error", () => Object.assign(new Error("signal timed out"), { name: "TimeoutError" })],
+    ])("turns a TimeoutError (%s) into OPENEMS_UNREACHABLE 503 naming the seconds", async (_label, make) => {
+      const cause = make();
+      fetchSpy.mockRejectedValue(cause);
+
+      const error = await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5, { timeoutMs: 20_000 }
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(OpenEmsError);
+      expect(error).toMatchObject({ code: "OPENEMS_UNREACHABLE", statusCode: 503 });
+      expect((error as OpenEmsError).details).toBe(cause);
+      expect((error as OpenEmsError).message).toBe(
+        "OpenEMS at http://localhost:8075 did not answer within 20 s"
+      );
+    });
+
+    it("rounds the seconds in the timeout message", async () => {
+      fetchSpy.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+
+      await expect(
+        client.queryHistoricSamples(
+          "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5, { timeoutMs: 7_600 }
+        )
+      ).rejects.toThrow("did not answer within 8 s");
+    });
+
+    it("passes the caller's signal to fetch as it is when there is no timeout", async () => {
+      const controller = new AbortController();
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchSpy.mockResolvedValue(samplesResponse({ timestamps: [], data: {} }));
+
+      await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5,
+        { signal: controller.signal }
+      );
+
+      expect(fetchSpy.mock.calls[0][1]?.signal).toBe(controller.signal);
+      expect(timeoutSpy).not.toHaveBeenCalled();
+    });
+
+    it("combines the caller's signal with its own timeout, whichever ends first", async () => {
+      const controller = new AbortController();
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      const anySpy = vi.spyOn(AbortSignal, "any");
+      fetchSpy.mockResolvedValue(samplesResponse({ timestamps: [], data: {} }));
+
+      await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5,
+        { signal: controller.signal, timeoutMs: 5_000 }
+      );
+
+      expect(timeoutSpy).toHaveBeenCalledWith(5_000);
+      expect(anySpy).toHaveBeenCalledWith([controller.signal, timeoutSpy.mock.results[0].value]);
+      const signal = fetchSpy.mock.calls[0][1]?.signal as AbortSignal;
+      expect(signal).toBe(anySpy.mock.results[0].value);
+      expect(signal.aborted).toBe(false);
+      controller.abort();
+      expect(signal.aborted).toBe(true);
+    });
+
+    it("starts no request once the caller's signal has aborted", async () => {
+      const controller = new AbortController();
+      controller.abort(new DOMException("signal timed out", "TimeoutError"));
+
+      const error = await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5,
+        { signal: controller.signal }
+      ).catch((caught: unknown) => caught);
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(error).toMatchObject({ code: "OPENEMS_UNREACHABLE", statusCode: 503 });
+      expect((error as OpenEmsError).message).toBe(
+        "OpenEMS at http://localhost:8075 did not answer within the time allowed"
+      );
+    });
+
+    it.each([
+      ["a TimeoutError", () => new DOMException("signal timed out", "TimeoutError")],
+      ["an AbortError", () => new DOMException("This operation was aborted", "AbortError")],
+    ])("turns the caller's signal ending (%s) into OPENEMS_UNREACHABLE, never 'NaN s'", async (_label, make) => {
+      const controller = new AbortController();
+      fetchSpy.mockImplementation(async () => {
+        const reason = make();
+        controller.abort(reason);
+        throw reason;
+      });
+
+      const error = await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5,
+        { signal: controller.signal, timeoutMs: 20_000 }
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({ code: "OPENEMS_UNREACHABLE", statusCode: 503 });
+      const message = (error as OpenEmsError).message;
+      expect(message).toBe(
+        "OpenEMS at http://localhost:8075 did not answer within the time allowed"
+      );
+      expect(message).not.toContain("NaN");
+    });
+
+    it("says 'the time allowed', not 'NaN s', for a timeout with no timeout of its own", async () => {
+      fetchSpy.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+
+      const error = await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5
+      ).catch((caught: unknown) => caught);
+
+      expect((error as OpenEmsError).message).toBe(
+        "OpenEMS at http://localhost:8075 did not answer within the time allowed"
+      );
+    });
+
+    it("keeps other network failures as the generic OPENEMS_UNREACHABLE message", async () => {
+      fetchSpy.mockRejectedValue(new Error("ECONNREFUSED"));
+
+      const error = await client.queryHistoricSamples(
+        "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5, { timeoutMs: 20_000 }
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({ code: "OPENEMS_UNREACHABLE", statusCode: 503 });
+      expect((error as OpenEmsError).message).toBe(
+        "Failed to reach OpenEMS at http://localhost:8075: ECONNREFUSED"
+      );
+    });
+  });
+
+  describe("queryHistoricCoverageSamples", () => {
+    it("passes no timeout: fetch is called without an abort signal", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchSpy.mockResolvedValue(
+        mockResponse({
+          jsonrpc: "2.0",
+          result: { payload: { jsonrpc: "2.0", result: { timestamps: [], data: {} } } },
+        })
+      );
+
+      await client.queryHistoricCoverageSamples(
+        "edge0",
+        ["meter0/ActiveConsumptionEnergy"],
+        "2026-09-01",
+        "2026-09-30",
+        "Africa/Kampala"
+      );
+
+      const [, init] = fetchSpy.mock.calls[0];
+      expect(init?.signal).toBeUndefined();
+      expect(timeoutSpy).not.toHaveBeenCalled();
+    });
+
+    it("still requests fifteen-minute resolution after delegating to queryHistoricSamples", async () => {
+      fetchSpy.mockResolvedValue(
+        mockResponse({
+          jsonrpc: "2.0",
+          result: { payload: { jsonrpc: "2.0", result: { timestamps: [], data: {} } } },
+        })
+      );
+
+      await client.queryHistoricCoverageSamples(
+        "edge0",
+        ["meter0/ActiveConsumptionEnergy"],
+        "2026-09-01",
+        "2026-09-30",
+        "Africa/Kampala"
+      );
+
+      const payload = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string).params.payload;
+      expect(payload.method).toBe("queryHistoricTimeseriesData");
+      expect(payload.params.resolution).toEqual({ value: 15, unit: "Minutes" });
+      expect(payload.params.timezone).toBe("Africa/Kampala");
+      expect(payload.params.channels).toEqual(["meter0/ActiveConsumptionEnergy"]);
+    });
+  });
+
+  describe("queryEnergyPerPeriod", () => {
+    const perPeriodResponse = (result: unknown) =>
+      mockResponse({
+        jsonrpc: "2.0",
+        id: "outer-id",
+        result: { payload: { jsonrpc: "2.0", id: "inner-id", result } },
+      });
+
+    it.each([["Hours"], ["Days"]] as const)(
+      "sends queryHistoricTimeseriesEnergyPerPeriod through edgeRpc with a resolution of one %s",
+      async (unit) => {
+        fetchSpy.mockResolvedValue(perPeriodResponse({ timestamps: [], data: {} }));
+
+        await client.queryEnergyPerPeriod(
+          "edge7",
+          ["meter0/ActiveConsumptionEnergy", "meter1/ActiveConsumptionEnergy"],
+          "2026-11-04",
+          "2026-11-05",
+          "Africa/Kampala",
+          unit
+        );
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
+        expect(body.method).toBe("edgeRpc");
+        expect(body.params.edgeId).toBe("edge7");
+        expect(body.params.payload.method).toBe("queryHistoricTimeseriesEnergyPerPeriod");
+        expect(body.params.payload.params).toEqual({
+          fromDate: "2026-11-04",
+          toDate: "2026-11-05",
+          channels: ["meter0/ActiveConsumptionEnergy", "meter1/ActiveConsumptionEnergy"],
+          timezone: "Africa/Kampala",
+          resolution: { value: 1, unit },
+        });
+      }
+    );
+
+    it("returns the inner result raw: nulls, string timestamps and every bucket kept", async () => {
+      const result = {
+        timestamps: ["2026-11-04T00:00+03:00[Africa/Kampala]", 1_793_826_000_000],
+        data: { "meter0/ActiveConsumptionEnergy": [null, 120] },
+      };
+      fetchSpy.mockResolvedValue(perPeriodResponse(result));
+
+      await expect(
+        client.queryEnergyPerPeriod(
+          "edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Hours"
+        )
+      ).resolves.toEqual(result);
+    });
+
+    it("passes the caller's signal to fetch, and starts no request once it has aborted", async () => {
+      fetchSpy.mockResolvedValue(perPeriodResponse({ timestamps: [], data: {} }));
+      const controller = new AbortController();
+
+      await client.queryEnergyPerPeriod(
+        "edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Days",
+        { signal: controller.signal }
+      );
+      expect(fetchSpy.mock.calls[0][1]?.signal).toBe(controller.signal);
+
+      controller.abort(new DOMException("signal timed out", "TimeoutError"));
+      await expect(
+        client.queryEnergyPerPeriod(
+          "edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Days",
+          { signal: controller.signal }
+        )
+      ).rejects.toMatchObject({ code: "OPENEMS_UNREACHABLE" });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("turns an error inside the edge's reply payload into OPENEMS_RPC_ERROR, not a missing result", async () => {
+      fetchSpy.mockResolvedValue(mockResponse({
+        jsonrpc: "2.0",
+        id: "outer-id",
+        result: {
+          payload: { jsonrpc: "2.0", id: "inner-id", error: { code: 1, message: "Channel meter9 is not available" } },
+        },
+      }));
+
+      const error = await client.queryEnergyPerPeriod(
+        "edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Hours"
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(OpenEmsError);
+      expect(error).toMatchObject({
+        code: "OPENEMS_RPC_ERROR",
+        statusCode: 502,
+        message: "OpenEMS RPC error: Channel meter9 is not available",
+        details: { code: 1, message: "Channel meter9 is not available" },
+      });
+    });
+
+    it.each([
+      ["a TimeoutError", () => new DOMException("The operation was aborted due to timeout", "TimeoutError")],
+      ["an AbortError", () => new DOMException("This operation was aborted", "AbortError")],
+    ])("turns the deadline ending (%s) while the reply's body is read into OPENEMS_UNREACHABLE", async (_label, make) => {
+      const cause = make();
+      fetchSpy.mockResolvedValue({
+        ...mockResponse({}),
+        text: () => Promise.reject(cause),
+      } as Response);
+
+      const error = await client.queryEnergyPerPeriod(
+        "edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Days",
+        { signal: new AbortController().signal }
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(OpenEmsError);
+      expect(error).toMatchObject({ code: "OPENEMS_UNREACHABLE", statusCode: 503 });
+      expect((error as OpenEmsError).details).toBe(cause);
+      expect((error as OpenEmsError).message).toBe(
+        "OpenEMS at http://localhost:8075 did not answer within the time allowed"
+      );
+    });
+
+    it("names the seconds when the request's own timeout ends while the body is read", async () => {
+      fetchSpy.mockResolvedValue({
+        ...mockResponse({}),
+        text: () => Promise.reject(new DOMException("timed out", "TimeoutError")),
+      } as Response);
+
+      await expect(
+        client.queryHistoricSamples(
+          "edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5, { timeoutMs: 20_000 }
+        )
+      ).rejects.toMatchObject({
+        code: "OPENEMS_UNREACHABLE",
+        message: "OpenEMS at http://localhost:8075 did not answer within 20 s",
+      });
+    });
+
+    it("turns any other failure while the body is read into OPENEMS_UNREACHABLE", async () => {
+      fetchSpy.mockResolvedValue({
+        ...mockResponse({}),
+        text: () => Promise.reject(new TypeError("terminated")),
+      } as Response);
+
+      await expect(
+        client.queryEnergyPerPeriod(
+          "edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Days"
+        )
+      ).rejects.toMatchObject({
+        code: "OPENEMS_UNREACHABLE",
+        statusCode: 503,
+        message: "Failed to reach OpenEMS at http://localhost:8075: terminated",
+      });
+    });
+  });
+
+  describe("an error inside the edge's reply", () => {
+    const edgeError = { code: 1, message: "Edge edge0 is not connected" };
+    const edgeErrorResponse = () =>
+      mockResponse({
+        jsonrpc: "2.0",
+        id: "outer-id",
+        result: { payload: { jsonrpc: "2.0", id: "inner-id", error: edgeError } },
+      });
+
+    it.each([
+      ["getEdgeConfig", (c: OpenEmsClient) => c.getEdgeConfig("edge0")],
+      [
+        "queryHistoricEnergy",
+        (c: OpenEmsClient) =>
+          c.queryHistoricEnergy("edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-01", "2026-11-30", "Africa/Kampala"),
+      ],
+      [
+        "getReadings",
+        (c: OpenEmsClient) =>
+          c.getReadings([makeDeviceConfig("d1", "edge0", "meter0")], "2026-11-01", "2026-11-30", "Africa/Kampala"),
+      ],
+      [
+        "queryEnergyPerPeriod",
+        (c: OpenEmsClient) =>
+          c.queryEnergyPerPeriod("edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-04", "2026-11-05", "Africa/Kampala", "Hours"),
+      ],
+      [
+        "queryHistoricSamples",
+        (c: OpenEmsClient) =>
+          c.queryHistoricSamples("edge0", ["ess0/Soc"], "2026-11-01", "2026-11-01", "Africa/Kampala", 5),
+      ],
+      [
+        "queryHistoricCoverageSamples",
+        (c: OpenEmsClient) =>
+          c.queryHistoricCoverageSamples("edge0", ["meter0/ActiveConsumptionEnergy"], "2026-11-01", "2026-11-30", "Africa/Kampala"),
+      ],
+    ] as const)("%s reports it as OPENEMS_RPC_ERROR with the edge's message", async (_method, call) => {
+      fetchSpy.mockResolvedValue(edgeErrorResponse());
+
+      const error = await call(client).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(OpenEmsError);
+      expect(error).toMatchObject({
+        code: "OPENEMS_RPC_ERROR",
+        statusCode: 502,
+        message: "OpenEMS RPC error: Edge edge0 is not connected",
+        details: edgeError,
+      });
+      const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
+      expect(body.method).toBe("edgeRpc");
+      expect(body.params.edgeId).toBe("edge0");
+    });
+
+    it("returns getEdgeConfig's inner result when the edge answers", async () => {
+      const config = { components: {}, factories: {} };
+      fetchSpy.mockResolvedValue(mockResponse({
+        jsonrpc: "2.0",
+        id: "outer-id",
+        result: { payload: { jsonrpc: "2.0", id: "inner-id", result: config } },
+      }));
+
+      await expect(client.getEdgeConfig("edge0")).resolves.toEqual(config);
+      const payload = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string).params.payload;
+      expect(payload).toMatchObject({ jsonrpc: "2.0", method: "getEdgeConfig", params: {} });
+    });
+  });
 });

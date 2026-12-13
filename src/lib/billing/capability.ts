@@ -17,25 +17,56 @@ import type {
   BillingRepository,
   BillingResult,
   BillingScope,
+  ExpectedBill,
   GenerationFatal,
   GenerationOutput,
   ManualPaymentStatus,
   PeriodSummary,
   TierInput,
+  UnresolvedTenant,
 } from "./repository";
+import {
+  CLOSE_REFUSAL_COPY,
+  fractionalTotalsMessage,
+  missingAcknowledgements,
+  periodName,
+  typedNameMatches,
+  type CloseReview,
+} from "./close";
+import { isPeriodKeptError, PERIOD_KEPT_CLOSED_MESSAGE, periodDeleteErrorMessage } from "./period-delete";
+import { ClosePeriodBody, CreatePeriodBody, DeletePeriodBody, GenerateBillsBody } from "./schemas";
+
+/**
+ * 409: a bill's total is not a whole number, so the period cannot close until
+ * that bill is regenerated (fn_record_line_item_with_audit rounds it).
+ */
+function fractionalTotals(review: CloseReview | undefined) {
+  return {
+    ok: false as const,
+    status: 409 as const,
+    code: "billing_close_fractional_totals",
+    message: fractionalTotalsMessage(review?.fractionalTotals ?? []),
+    ...(review ? { review } : {}),
+  };
+}
+
+/** 409: the totals changed after the person reviewed them. Carries the current review when it could be read. */
+function totalsChanged(review: CloseReview | undefined) {
+  return {
+    ok: false as const,
+    status: 409 as const,
+    code: "billing_period_totals_changed",
+    message: CLOSE_REFUSAL_COPY.totalsChanged,
+    ...(review ? { review } : {}),
+  };
+}
+
+/** The gate's copy for billing off (DISABLED_MESSAGES in src/lib/runtime/disabled-messages.ts); if that changes, change this. */
+const BILLING_DISABLED_MESSAGE =
+  "Billing is disabled for this organization. Enable it in Settings → Plugins; tariffs, periods, bills, and payment history are preserved.";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function isRealDate(value: string): boolean {
-  if (!DATE_RE.test(value)) return false;
-  const [y, m, d] = value.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return (
-    dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
-  );
-}
 
 function tariffError(
   message: string,
@@ -92,141 +123,10 @@ function validateTiers(tiers: unknown): { tiers?: TierInput[]; error?: string } 
   return { tiers: out };
 }
 
-type GenerationBody = {
-  billingPeriodId: string;
-  householdIds?: string[];
-  manualReadings?: { householdId: string; startKwh: number; endKwh: number; reason?: string }[];
-  seedReadings?: { deviceId: string; dialReadingKwh: number; readAt: string; startKwh: number }[];
-};
-
-function parseGenerationBody(raw: unknown):
-  | { parsed: GenerationBody }
-  | { error: string; field?: string } {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { error: "Body must be an object" };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.billingPeriodId !== "string" || !UUID_RE.test(rec.billingPeriodId)) {
-    return { error: "billingPeriodId must be a UUID string", field: "billingPeriodId" };
-  }
-  let householdIds: string[] | undefined;
-  if (rec.householdIds !== undefined) {
-    if (!Array.isArray(rec.householdIds)) {
-      return { error: "householdIds must be an array of UUIDs", field: "householdIds" };
-    }
-    for (const h of rec.householdIds) {
-      if (typeof h !== "string" || !UUID_RE.test(h)) {
-        return { error: "householdIds entries must be UUID strings", field: "householdIds" };
-      }
-    }
-    householdIds = rec.householdIds as string[];
-  }
-  let manualReadings: GenerationBody["manualReadings"];
-  if (rec.manualReadings !== undefined) {
-    if (!Array.isArray(rec.manualReadings)) {
-      return { error: "manualReadings must be an array", field: "manualReadings" };
-    }
-    const out: NonNullable<GenerationBody["manualReadings"]> = [];
-    for (let i = 0; i < rec.manualReadings.length; i++) {
-      const m = rec.manualReadings[i] as Record<string, unknown>;
-      if (!m || typeof m !== "object") {
-        return { error: `manualReadings[${i}] must be an object`, field: "manualReadings" };
-      }
-      if (typeof m.householdId !== "string" || !UUID_RE.test(m.householdId)) {
-        return { error: `manualReadings[${i}].householdId must be a UUID`, field: "manualReadings" };
-      }
-      if (typeof m.startKwh !== "number" || !Number.isFinite(m.startKwh) || m.startKwh < 0) {
-        return {
-          error: `manualReadings[${i}].startKwh must be a non-negative finite number`,
-          field: "manualReadings",
-        };
-      }
-      if (typeof m.endKwh !== "number" || !Number.isFinite(m.endKwh) || m.endKwh < 0) {
-        return {
-          error: `manualReadings[${i}].endKwh must be a non-negative finite number`,
-          field: "manualReadings",
-        };
-      }
-      if ((m.endKwh as number) < (m.startKwh as number)) {
-        return { error: `manualReadings[${i}].endKwh must be >= startKwh`, field: "manualReadings" };
-      }
-      let reason: string | undefined;
-      if (m.reason !== undefined) {
-        if (typeof m.reason !== "string") {
-          return { error: `manualReadings[${i}].reason must be a string`, field: "manualReadings" };
-        }
-        if (m.reason.length > 500) {
-          return { error: `manualReadings[${i}].reason must be <= 500 chars`, field: "manualReadings" };
-        }
-        reason = m.reason;
-      }
-      out.push({
-        householdId: m.householdId as string,
-        startKwh: m.startKwh as number,
-        endKwh: m.endKwh as number,
-        ...(reason !== undefined ? { reason } : {}),
-      });
-    }
-    manualReadings = out;
-  }
-  let seedReadings: GenerationBody["seedReadings"];
-  if (rec.seedReadings !== undefined) {
-    if (!Array.isArray(rec.seedReadings)) {
-      return { error: "seedReadings must be an array", field: "seedReadings" };
-    }
-    const out: NonNullable<GenerationBody["seedReadings"]> = [];
-    const seen = new Set<string>();
-    for (let i = 0; i < rec.seedReadings.length; i++) {
-      const r = rec.seedReadings[i] as Record<string, unknown>;
-      if (!r || typeof r !== "object") {
-        return { error: `seedReadings[${i}] must be an object`, field: "seedReadings" };
-      }
-      if (typeof r.deviceId !== "string" || !UUID_RE.test(r.deviceId)) {
-        return { error: `seedReadings[${i}].deviceId must be a UUID`, field: "seedReadings" };
-      }
-      if (seen.has(r.deviceId)) {
-        return {
-          error: `seedReadings has more than one entry for device ${r.deviceId}`,
-          field: "seedReadings",
-        };
-      }
-      seen.add(r.deviceId);
-      for (const f of ["dialReadingKwh", "startKwh"] as const) {
-        const v = r[f];
-        if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
-          return {
-            error: `seedReadings[${i}].${f} must be a non-negative finite number`,
-            field: "seedReadings",
-          };
-        }
-      }
-      if (typeof r.readAt !== "string" || Number.isNaN(Date.parse(r.readAt))) {
-        return { error: `seedReadings[${i}].readAt must be an ISO timestamp`, field: "seedReadings" };
-      }
-      if ((r.startKwh as number) > (r.dialReadingKwh as number)) {
-        return {
-          error: `seedReadings[${i}].startKwh cannot exceed dialReadingKwh`,
-          field: "seedReadings",
-        };
-      }
-      out.push({
-        deviceId: r.deviceId,
-        dialReadingKwh: r.dialReadingKwh as number,
-        readAt: r.readAt as string,
-        startKwh: r.startKwh as number,
-      });
-    }
-    seedReadings = out;
-  }
-  return {
-    parsed: {
-      billingPeriodId: rec.billingPeriodId as string,
-      ...(householdIds !== undefined ? { householdIds } : {}),
-      ...(manualReadings !== undefined ? { manualReadings } : {}),
-      ...(seedReadings !== undefined ? { seedReadings } : {}),
-    },
-  };
-}
+/** What a failed organization lookup answers, per record (#366). */
+const MICROGRID_LOOKUP = { code: "billing_microgrid_unavailable", what: "microgrid" };
+const PERIOD_LOOKUP = { code: "billing_period_unavailable", what: "billing period" };
+const LINE_ITEM_LOOKUP = { code: "billing_line_item_unavailable", what: "bill" };
 
 export class BillingCapability implements BillingCapabilityContract {
   constructor(
@@ -256,17 +156,65 @@ export class BillingCapability implements BillingCapabilityContract {
     };
   }
 
+  /**
+   * Refuses a record outside this organization, or one whose lookup failed.
+   * A lookup that threw is a 503 a retry may clear, never the person's 403:
+   * the repository returns null only for a row that is not there (#366,
+   * as #365 did for metering). If a repository comes to return null for a
+   * failed read, this answers 403 for it again.
+   */
+  private async outsideScope(
+    lookup: () => Promise<{ orgId: string } | null>,
+    record: { code: string; what: string }
+  ): Promise<Extract<BillingResult<never>, { ok: false }> | null> {
+    let resolved: { orgId: string } | null;
+    try {
+      resolved = await lookup();
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        code: record.code,
+        message: `This ${record.what} could not be looked up. Try again shortly.`,
+      };
+    }
+    if (!resolved || resolved.orgId !== this.scope.organizationId) {
+      return this.scopeMismatch();
+    }
+    return null;
+  }
+
+  /**
+   * The plugin can be turned off between composition and a write, so each
+   * write reads its state again here, with composeBilling's policy. An
+   * unreadable state fails closed with the gate's 503 code and wording
+   * (`MgmGate.check`, src/lib/runtime/gate.ts); if the gate's codes or
+   * wording change, change them here. The 503 relies on the repository
+   * rejecting when it cannot read the state, as the Supabase repository does
+   * through `isPluginEnabledForOrg`; a repository that turns a failed read
+   * into `false` answers 409 `billing_disabled` instead.
+   */
   private async requirePlugin(): Promise<Extract<
     BillingResult<never>,
     { ok: false }
   > | null> {
-    if (await this.repo.isPluginEnabled(this.scope.organizationId)) return null;
+    let enabled: boolean;
+    try {
+      enabled = await this.repo.isPluginEnabled(this.scope.organizationId);
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        code: "billing_gate_unavailable",
+        message: "Could not verify whether Billing is enabled. Retry the request.",
+      };
+    }
+    if (enabled) return null;
     return {
       ok: false,
       status: 409,
       code: "billing_disabled",
-      message:
-        "Billing is disabled for this organization. Enable it in Settings → Plugins; tariffs, periods, bills, and payment history are preserved.",
+      message: BILLING_DISABLED_MESSAGE,
     };
   }
 
@@ -281,10 +229,8 @@ export class BillingCapability implements BillingCapabilityContract {
     if (!UUID_RE.test(microgridId)) {
       return tariffError("microgrid_id must be a valid UUID.", "microgrid_id");
     }
-    const resolved = await this.repo.getMicrogridOrganization(microgridId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getMicrogridOrganization(microgridId), MICROGRID_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
@@ -344,10 +290,8 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid microgrid id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getMicrogridOrganization(microgridId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getMicrogridOrganization(microgridId), MICROGRID_LOOKUP);
+    if (outside) return outside;
     // Reads stay available while the plugin is disabled — only scope applies.
     const row = await this.repo.getLatestRateSchedule(microgridId);
     return { ok: true as const, data: row ? [row] : [] };
@@ -356,43 +300,40 @@ export class BillingCapability implements BillingCapabilityContract {
   async createPeriod(input: unknown) {
     const inactive = this.ensureActive();
     if (inactive) return inactive;
-    if (!input || typeof input !== "object" || Array.isArray(input)) {
+    // The route parses with the same schema first; this keeps a direct
+    // caller to the codes it has always had. A fault in the body itself or
+    // in microgrid_id answers before the scope check; a fault in the dates,
+    // which CreatePeriodBody checks after microgrid_id, only after the scope
+    // and plugin checks, as before.
+    const body = CreatePeriodBody.safeParse(input);
+    const issue = body.success ? undefined : body.error.issues[0];
+    const field = typeof issue?.path[0] === "string" ? issue.path[0] : undefined;
+    if (issue && field !== "start_date" && field !== "end_date") {
       return {
         ok: false as const,
         status: 400 as const,
-        code: "billing_invalid_period",
-        message: "Body must be an object.",
+        code: field === "microgrid_id" ? "billing_invalid_microgrid" : "billing_invalid_period",
+        message: issue.message,
+        ...(field ? { field } : {}),
       };
     }
-    const rec = input as Record<string, unknown>;
-    const microgridId = typeof rec.microgrid_id === "string" ? rec.microgrid_id : "";
-    if (!UUID_RE.test(microgridId)) {
-      return {
-        ok: false as const,
-        status: 400 as const,
-        code: "billing_invalid_microgrid",
-        message: "microgrid_id must be a valid UUID.",
-        field: "microgrid_id",
-      };
-    }
-    const resolved = await this.repo.getMicrogridOrganization(microgridId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    // Past the check above, microgrid_id parsed: zod reports the shape's keys in order.
+    const microgridId = (input as { microgrid_id: string }).microgrid_id;
+    const outside = await this.outsideScope(() => this.repo.getMicrogridOrganization(microgridId), MICROGRID_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
-    const startDate = typeof rec.start_date === "string" ? rec.start_date : "";
-    const endDate = typeof rec.end_date === "string" ? rec.end_date : "";
-    if (!isRealDate(startDate) || !isRealDate(endDate) || startDate > endDate) {
+    if (!body.success) {
       return {
         ok: false as const,
         status: 422 as const,
         code: "billing_invalid_range",
-        message: "start_date and end_date must be YYYY-MM-DD with start_date <= end_date.",
-        field: "start_date",
+        message: body.error.issues[0].message,
+        field: field ?? "start_date",
       };
     }
+    const { start_date: startDate, end_date: endDate } = body.data;
     // The period timezone is stamped once from the microgrid and never
     // re-derived, so regenerating after a microgrid timezone change
     // reproduces the identical window.
@@ -457,10 +398,8 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid billing period id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getPeriodOrganization(periodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
     // Reads stay available while the plugin is disabled — only scope applies.
     const loaded = await this.loadPeriodSummary(periodId);
     if (!loaded.ok) return loaded;
@@ -468,6 +407,53 @@ export class BillingCapability implements BillingCapabilityContract {
     return { ok: true as const, data: summary };
   }
 
+  /**
+   * The close review, or a refusal. A period the caller cannot see is 404,
+   * like getPeriodSummary; a review that cannot be read is 503, so a failed
+   * read is never taken for a period with nothing to confirm.
+   */
+  private async loadCloseReview(periodId: string): Promise<BillingResult<CloseReview>> {
+    try {
+      const review = await this.repo.getCloseReview(periodId);
+      if (!review) return {
+        ok: false, status: 404, code: "billing_period_not_found",
+        message: "Billing period not found.",
+      };
+      return { ok: true, data: review };
+    } catch {
+      return {
+        ok: false, status: 503, code: "billing_review_unavailable",
+        message: CLOSE_REFUSAL_COPY.reviewUnavailable,
+      };
+    }
+  }
+
+  async getCloseReview(periodId: string) {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    if (!UUID_RE.test(periodId)) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        code: "billing_invalid_period",
+        message: "Invalid billing period id — expected UUID.",
+      };
+    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
+    // Reads stay available while the plugin is disabled — only scope applies.
+    return this.loadCloseReview(periodId);
+  }
+
+  /**
+   * Closes a period against the totals the person reviewed (#201). The body
+   * is ClosePeriodBody: without `confirmation` the answer is 428 with the
+   * review to confirm; with a digest of other totals it is 409 with the
+   * current review. The database checks the digest and acknowledgements
+   * again inside the write (fn_close_billing_period), so a change between
+   * this check and the write is still refused there; the typed name is
+   * checked here only, as it guards attention rather than data.
+   */
   async closePeriod(periodId: string, input?: unknown) {
     const inactive = this.ensureActive();
     if (inactive) return inactive;
@@ -479,53 +465,112 @@ export class BillingCapability implements BillingCapabilityContract {
         message: "Invalid billing period id — expected UUID.",
       };
     }
-    const resolved = await this.repo.getPeriodOrganization(periodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 
-    const loaded = await this.loadPeriodSummary(periodId);
+    const body = ClosePeriodBody.safeParse(input ?? {});
+    if (!body.success) {
+      const issue = body.error.issues[0];
+      return {
+        ok: false as const,
+        status: 400 as const,
+        code: "billing_invalid_body",
+        message: issue.message,
+        ...(typeof issue.path[0] === "string" ? { field: issue.path[0] } : {}),
+      };
+    }
+
+    const loaded = await this.loadCloseReview(periodId);
     if (!loaded.ok) return loaded;
-    const summary = loaded.data;
-    if (summary.period.status === "closed") {
+    const review = loaded.data;
+    if (review.status === "closed") {
       return {
         ok: false as const,
         status: 409 as const,
         code: "billing_period_closed",
-        message: "Billing period is already closed.",
+        message: CLOSE_REFUSAL_COPY.closed,
       };
     }
-    const confirmed =
-      !!input && typeof input === "object" && !Array.isArray(input)
-        ? (input as Record<string, unknown>).confirmed === true
-        : false;
-    if (summary.unresolved.length > 0 && !confirmed) {
+
+    if (review.fractionalTotals.length > 0) {
+      return fractionalTotals(review);
+    }
+
+    const confirmation = body.data.confirmation;
+    if (!confirmation) {
       return {
         ok: false as const,
-        status: 409 as const,
-        code: "billing_unresolved_households",
-        message: `Period has ${summary.unresolved.length} unresolved household(s). Confirm explicitly to close anyway.`,
-        unresolved: summary.unresolved,
+        status: 428 as const,
+        code: "billing_close_confirmation_required",
+        message: `Review the totals for ${review.name}, tick each acknowledgement and type the period's name to close it.`,
+        review,
       };
     }
-    const { row, error } = await this.repo.closeBillingPeriod(periodId, confirmed);
+    if (confirmation.digest !== review.digest) {
+      return totalsChanged(review);
+    }
+    const missing = missingAcknowledgements(review, confirmation.acknowledged);
+    if (missing.length > 0) {
+      return {
+        ok: false as const,
+        status: 428 as const,
+        code: "billing_close_acknowledgement_missing",
+        message: "Tick every acknowledgement to close the period.",
+        field: "confirmation",
+        review,
+      };
+    }
+    if (!typedNameMatches(confirmation.typed, review.name)) {
+      return {
+        ok: false as const,
+        status: 428 as const,
+        code: "billing_close_name_mismatch",
+        message: `Type the period's name, ${review.name}, to close it.`,
+        field: "confirmation",
+        review,
+      };
+    }
+
+    const { row, error } = await this.repo.closeBillingPeriod(periodId, {
+      digest: confirmation.digest,
+      acknowledged: confirmation.acknowledged,
+    });
     if (error || !row) {
-      if (error?.code === "23514") {
+      // The tokens are fn_close_billing_period's (migration 20261118130000).
+      const token = error?.message.split(":", 1)[0];
+      if (token === "billing_close_totals_changed") {
+        const current = await this.loadCloseReview(periodId);
+        return totalsChanged(current.ok ? current.data : undefined);
+      }
+      if (token === "billing_close_fractional_total") {
+        const current = await this.loadCloseReview(periodId);
+        return fractionalTotals(current.ok ? current.data : undefined);
+      }
+      if (token === "billing_close_acknowledgement_missing") {
         return {
           ok: false as const,
-          status: 409 as const,
-          code: "billing_unresolved_households",
-          message: "Period completeness changed while closing. Refresh the summary and confirm again.",
+          status: 428 as const,
+          code: "billing_close_acknowledgement_missing",
+          message: "Tick every acknowledgement to close the period.",
+          field: "confirmation",
         };
       }
-      if (error?.code === "P0002") {
+      if (token === "billing_period_closed") {
         return {
           ok: false as const,
           status: 409 as const,
           code: "billing_period_closed",
-          message: "Billing period is already closed or no longer exists.",
+          message: CLOSE_REFUSAL_COPY.closed,
+        };
+      }
+      if (token === "billing_period_not_found" || error?.code === "P0002") {
+        return {
+          ok: false as const,
+          status: 404 as const,
+          code: "billing_period_not_found",
+          message: "Billing period not found.",
         };
       }
       if (error && (error.code === "42501" || error.message.includes("row-level security"))) {
@@ -543,36 +588,200 @@ export class BillingCapability implements BillingCapabilityContract {
         message: `Could not close billing period: ${error?.message ?? "unknown error"}.`,
       };
     }
-    return { ok: true as const, data: { period: row, unresolved: summary.unresolved } };
+    const unresolved: UnresolvedTenant[] = review.unbilled.map((t) => ({
+      tenantId: t.tenantId,
+      tenantName: t.tenantName,
+      reason: "No bill generated for this tenant in this period.",
+    }));
+    return { ok: true as const, data: { period: row, unresolved } };
   }
 
-  private async runGeneration(input: unknown, mode: "write" | "preview") {
+  /**
+   * Deletes a draft period against the name the person typed (#201). The
+   * body is DeletePeriodBody: without `confirmation` the answer is 428 with
+   * the name to type. A closed period is refused before any name is asked.
+   * The typed name is checked here only, as it guards attention rather than
+   * data: fn_billing_period_before_delete_guard stays the authority on closed
+   * periods and payment activity, and its refusal is mapped below.
+   */
+  async deletePeriod(periodId: string, input?: unknown) {
     const inactive = this.ensureActive();
     if (inactive) return inactive;
-    const parsed = parseGenerationBody(input);
-    if ("error" in parsed) {
+    if (!UUID_RE.test(periodId)) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        code: "billing_invalid_period",
+        message: "Invalid billing period id — expected UUID.",
+      };
+    }
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(periodId), PERIOD_LOOKUP);
+    if (outside) return outside;
+    const gated = await this.requirePlugin();
+    if (gated) return gated;
+
+    const body = DeletePeriodBody.safeParse(input ?? {});
+    if (!body.success) {
+      const issue = body.error.issues[0];
       return {
         ok: false as const,
         status: 400 as const,
         code: "billing_invalid_body",
-        message: parsed.error,
-        ...(parsed.field ? { field: parsed.field } : {}),
+        message: issue.message,
+        ...(typeof issue.path[0] === "string" ? { field: issue.path[0] } : {}),
       };
     }
-    const resolved = await this.repo.getPeriodOrganization(parsed.parsed.billingPeriodId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
+
+    let period;
+    try {
+      period = await this.repo.getBillingPeriod(periodId);
+    } catch {
+      return {
+        ok: false as const,
+        status: 503 as const,
+        code: "billing_unavailable",
+        message: "Could not load the billing period. Try again shortly.",
+      };
     }
-    const gated = mode === "write" ? await this.requirePlugin() : null;
+    if (!period) {
+      return {
+        ok: false as const,
+        status: 404 as const,
+        code: "billing_period_not_found",
+        message: "Billing period not found.",
+      };
+    }
+    if (period.status === "closed") {
+      return {
+        ok: false as const,
+        status: 409 as const,
+        code: "billing_period_kept",
+        message: PERIOD_KEPT_CLOSED_MESSAGE,
+      };
+    }
+    const name = periodName(period.start_date, period.end_date);
+    if (name === null) {
+      return {
+        ok: false as const,
+        status: 500 as const,
+        code: "billing_unavailable",
+        message: "Could not name the billing period.",
+      };
+    }
+
+    const confirmation = body.data.confirmation;
+    if (!confirmation) {
+      return {
+        ok: false as const,
+        status: 428 as const,
+        code: "billing_delete_confirmation_required",
+        message: `Type the period's name, ${name}, to delete it.`,
+      };
+    }
+    if (!typedNameMatches(confirmation.typed, name)) {
+      return {
+        ok: false as const,
+        status: 428 as const,
+        code: "billing_delete_name_mismatch",
+        message: `Type the period's name, ${name}, to delete it.`,
+        field: "confirmation",
+      };
+    }
+
+    const { deleted, error } = await this.repo.deleteBillingPeriod(periodId);
+    if (error) {
+      if (isPeriodKeptError(error)) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          code: "billing_period_kept",
+          message: periodDeleteErrorMessage(error),
+        };
+      }
+      // fn_delete_draft_billing_period asks the plugin gate itself, for a
+      // call that skips the route; through the route it fires only when
+      // billing was turned off after the route's own gate check.
+      if (error.code === "55000" && error.message.startsWith("billing_disabled")) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          code: "billing_disabled",
+          message: BILLING_DISABLED_MESSAGE,
+        };
+      }
+      // pilot_import_batches.billing_period_id has no ON DELETE
+      // (migration 20261114222000): an imported period cannot be deleted.
+      if (error.code === "23503") {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          code: "billing_period_referenced",
+          message: "This period has imported pilot data and cannot be deleted.",
+        };
+      }
+      // A caller without EXECUTE on fn_delete_draft_billing_period (anon).
+      if (error.code === "42501" || error.message.includes("row-level security")) {
+        return {
+          ok: false as const,
+          status: 403 as const,
+          code: "billing_forbidden",
+          message: "Not authorized to delete this billing period.",
+        };
+      }
+      return {
+        ok: false as const,
+        status: 500 as const,
+        code: "billing_unavailable",
+        message: "Could not delete the billing period.",
+      };
+    }
+    if (!deleted) {
+      return {
+        ok: false as const,
+        status: 404 as const,
+        code: "billing_period_not_found",
+        message: "Billing period not found.",
+      };
+    }
+    return { ok: true as const, data: { periodId, microgridId: period.microgrid_id, name } };
+  }
+
+  /** Every run here writes, so each re-checks the plugin before the engine runs. */
+  private async runGeneration(
+    input: unknown,
+    options: { expectedBill?: ExpectedBill; guardExistingBills?: true; newBillOnly?: true } = {},
+  ) {
+    const { expectedBill, guardExistingBills, newBillOnly } = options;
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    // Parsing here holds every caller, route or not, to the same rules.
+    const body = GenerateBillsBody.safeParse(input);
+    if (!body.success) {
+      const issue = body.error.issues[0];
+      return {
+        ok: false as const,
+        status: 400 as const,
+        code: "billing_invalid_body",
+        message: issue.message,
+        ...(typeof issue.path[0] === "string" ? { field: issue.path[0] } : {}),
+      };
+    }
+    const parsed = body.data;
+    const outside = await this.outsideScope(() => this.repo.getPeriodOrganization(parsed.billingPeriodId), PERIOD_LOOKUP);
+    if (outside) return outside;
+    const gated = await this.requirePlugin();
     if (gated) return gated;
 
     const out = await this.generation.run({
-      periodId: parsed.parsed.billingPeriodId,
-      householdIds: parsed.parsed.householdIds,
-      manualReadings: parsed.parsed.manualReadings,
-      seedReadings: parsed.parsed.seedReadings,
-      mode,
+      periodId: parsed.billingPeriodId,
+      tenantIds: parsed.tenantIds,
+      manualReadings: parsed.manualReadings,
+      revertToEdgeTenantIds: parsed.revertToEdgeTenantIds,
+      mode: "write",
       actorUserId: this.scope.userId,
+      ...(expectedBill ? { expectedBill } : {}),
+      ...(guardExistingBills ? { guardExistingBills } : {}),
+      ...(newBillOnly ? { newBillOnly } : {}),
     });
     if ((out as GenerationFatal).kind === "fatal") {
       const fatal = out as GenerationFatal;
@@ -591,12 +800,66 @@ export class BillingCapability implements BillingCapabilityContract {
     return { ok: true as const, data: out as GenerationOutput };
   }
 
-  async previewBills(input: unknown) {
-    return this.runGeneration(input, "preview");
+  async generateBills(input: unknown, options: { expectedBill: ExpectedBill }) {
+    // The type requires the bill, but a cast could still omit it. The engine
+    // refuses a write with no guard too (unguarded_write, generate.ts step
+    // 0); this refuses first, in the capability's own code.
+    if (!options?.expectedBill) {
+      return {
+        ok: false as const,
+        status: 500 as const,
+        code: "billing_expected_bill_required",
+        message: "A bill can only be regenerated as it was read.",
+      };
+    }
+    return this.runGeneration(input, { expectedBill: options.expectedBill });
   }
 
-  async generateBills(input: unknown) {
-    return this.runGeneration(input, "write");
+  async generateFromMeters(periodId: string) {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    if (!UUID_RE.test(periodId)) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        code: "billing_invalid_period",
+        message: "Invalid billing period id — expected UUID.",
+      };
+    }
+    // Scope and the plugin re-check run in runGeneration, as for every write.
+    return this.runGeneration({ billingPeriodId: periodId }, { guardExistingBills: true });
+  }
+
+  async billFromReadings(periodId: string, tenantId: string, readings: { startKwh: number; endKwh: number; reason?: string }) {
+    const inactive = this.ensureActive();
+    if (inactive) return inactive;
+    if (!UUID_RE.test(periodId)) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        code: "billing_invalid_period",
+        message: "Invalid billing period id — expected UUID.",
+      };
+    }
+    if (!UUID_RE.test(tenantId)) {
+      return {
+        ok: false as const,
+        status: 400 as const,
+        code: "billing_invalid_tenant",
+        message: "Invalid tenant id — expected UUID.",
+      };
+    }
+    // Scope and the plugin re-check run in runGeneration, as for every write;
+    // GenerateBillsBody checks the readings there too.
+    const reason = readings.reason?.trim();
+    return this.runGeneration(
+      {
+        billingPeriodId: periodId,
+        tenantIds: [tenantId],
+        manualReadings: [{ tenantId, startKwh: readings.startKwh, endKwh: readings.endKwh, ...(reason ? { reason } : {}) }],
+      },
+      { newBillOnly: true },
+    );
   }
 
   async recordManualPayment(lineItemId: string, input: unknown) {
@@ -651,10 +914,8 @@ export class BillingCapability implements BillingCapabilityContract {
       }
       notes = trimmed.length === 0 ? null : trimmed;
     }
-    const resolved = await this.repo.getLineItemOrganization(lineItemId);
-    if (!resolved || resolved.orgId !== this.scope.organizationId) {
-      return this.scopeMismatch();
-    }
+    const outside = await this.outsideScope(() => this.repo.getLineItemOrganization(lineItemId), LINE_ITEM_LOOKUP);
+    if (outside) return outside;
     const gated = await this.requirePlugin();
     if (gated) return gated;
 

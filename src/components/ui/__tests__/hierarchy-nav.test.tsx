@@ -2,7 +2,7 @@
  * hierarchy-nav.test.tsx — component tests for <HierarchyNav>.
  *
  * Covers:
- *   - 1-level, 3-level, and 5-level (including Household) level arrays
+ *   - 1-level, 3-level, and 5-level (including Tenant) level arrays
  *   - count === 1 → plain link (no dropdown)
  *   - count > 1 AND siblings → DropdownMenu trigger (switcher)
  *   - aria-current="page" on the active segment
@@ -47,11 +47,11 @@ const edgeLevel: HierarchyLevel = {
   active: false,
 };
 
-const householdLevelActive: HierarchyLevel = {
-  kind: "Household",
-  label: "Household Alpha",
+const tenantLevelActive: HierarchyLevel = {
+  kind: "Tenant",
+  label: "Tenant Alpha",
   count: 1,
-  href: "/microgrids/mg-1/setup/households/hh-1",
+  href: "/microgrids/mg-1/setup/tenants/hh-1",
   active: true,
 };
 
@@ -145,15 +145,15 @@ describe("HierarchyNav — 3-level (Org → Community → Microgrid)", () => {
   });
 });
 
-// ── 5-level breadcrumb including Household ─────────────────────────────────────
+// ── 5-level breadcrumb including Tenant ─────────────────────────────────────
 
-describe("HierarchyNav — 5-level (Org → Community → Microgrid → Edge → Household)", () => {
+describe("HierarchyNav — 5-level (Org → Community → Microgrid → Edge → Tenant)", () => {
   const levels: HierarchyLevel[] = [
     orgLevel,
     communityLevel,
     { ...microgridLevelActive, active: false },
     edgeLevel,
-    householdLevelActive,
+    tenantLevelActive,
   ];
 
   it("renders five segments", () => {
@@ -162,15 +162,15 @@ describe("HierarchyNav — 5-level (Org → Community → Microgrid → Edge →
     expect(links.length).toBe(5);
   });
 
-  it("renders kind label Household", () => {
+  it("renders kind label Tenant", () => {
     render(<HierarchyNav levels={levels} />);
-    expect(screen.getByText("Household")).toBeDefined();
+    expect(screen.getByText("Tenant")).toBeDefined();
   });
 
-  it("Household segment is active (aria-current=page)", () => {
+  it("Tenant segment is active (aria-current=page)", () => {
     const { container } = render(<HierarchyNav levels={levels} />);
     const activeLink = container.querySelector('[aria-current="page"]');
-    expect(activeLink?.textContent).toContain("Household Alpha");
+    expect(activeLink?.textContent).toContain("Tenant Alpha");
   });
 
   it("renders 4 separators between 5 levels", () => {
@@ -224,6 +224,31 @@ describe("HierarchyNav — siblings branch (count > 1)", () => {
     const badges = container.querySelectorAll(".rounded-pill");
     expect(badges.length).toBe(1);
     expect(badges[0].textContent).toBe("2");
+  });
+});
+
+// ── A list level (#238) ─────────────────────────────────────────────────────
+
+describe("HierarchyNav — a list level with no kind", () => {
+  const listLevel: HierarchyLevel = { label: "Edges & devices", count: 3, href: "/microgrids/mg-1/setup/edges", active: true };
+
+  it("shows the label without a kind caption above it", () => {
+    render(<HierarchyNav levels={[orgLevel, listLevel]} />);
+    const link = screen.getByRole("link", { name: /Edges & devices/ });
+    expect(link.getAttribute("aria-current")).toBe("page");
+    expect(link.querySelector(".uppercase")).toBeNull();
+    expect(link.textContent).toBe("Edges & devices3");
+  });
+
+  it("still counts its siblings without a kind", () => {
+    render(<HierarchyNav levels={[{ ...listLevel, siblings: [{ label: "Other", href: "/x" }] }]} />);
+    expect(screen.getByLabelText("3 more")).toBeDefined();
+  });
+
+  it("names what its count badge counts, as the level says (#238)", () => {
+    render(<HierarchyNav levels={[orgLevel, { label: "Tenants", countNoun: "tenants", count: 9, href: "/microgrids/mg-1/setup/tenants", active: true }]} />);
+    expect(screen.getByLabelText("9 tenants").textContent).toBe("9");
+    expect(screen.queryByLabelText("9 more")).toBeNull();
   });
 });
 

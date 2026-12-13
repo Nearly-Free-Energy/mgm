@@ -9,123 +9,20 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { PaymentsCapability } from "../capability";
-import type { PaymentsRepository, PaymentsScope, ProviderFactory } from "../repository";
-
-const ORG = "11111111-1111-1111-1111-111111111111";
-const COMMUNITY = "22222222-2222-2222-2222-222222222222";
-const LINE_ITEM = "33333333-3333-3333-3333-333333333333";
-
-function scope(): PaymentsScope {
-  return { organizationId: ORG, userId: "user-1", roles: [] };
-}
-
-function baseRepo(overrides: Partial<PaymentsRepository> = {}): PaymentsRepository {
-  return {
-    isPaymentsEnabled: async () => true,
-    isPesapalEnabled: async () => true,
-    getLineItemOrganization: async () => ({ lineItemId: LINE_ITEM, orgId: ORG }),
-    loadBillSnapshot: async () => ({
-      lineItemId: LINE_ITEM,
-      orgId: ORG,
-      communityId: COMMUNITY,
-      totalAmount: 5000,
-      currency: "UGX",
-      updatedAt: null,
-      paymentStatus: "unpaid",
-      periodStatus: "draft",
-      contactEmail: "aaron@example.com",
-      contactPhone: null,
-      contactFirstName: "Aaron",
-      contactLastName: "NFE",
-      periodLabel: "2026-09-01 – 2026-09-30",
-    }),
-    resolveMerchantAccount: async () => ({
-      ok: true as const,
-      origin: "org_default" as const,
-      account: {
-        id: "acc-1",
-        org_id: ORG,
-        provider: "pesapal" as const,
-        display_name: "Default Pesapal account",
-        sandbox: true,
-        consumer_key: "key",
-        base_url: "https://cybqa.pesapal.com/pesapalv3",
-        ipn_id: "ipn-1",
-        ipn_url: null,
-        version: 1,
-        disabled: false,
-        last_tested_at: null,
-        last_test_status: "success",
-        last_test_message: null,
-        origin: "org_default" as const,
-        community_id: null,
-        secret: "shh",
-      },
-    }),
-    loadAttemptAccount: async () => { const account = await baseRepo().resolveMerchantAccount({ orgId: ORG, communityId: COMMUNITY }); return account.ok ? account.account : null; },
-    commitVerification: async () => ({ error: null }),
-    loadMerchantAccountPublic: async () => ({ ok: true as const, account: null, hasOverride: false }),
-    findActiveAttempt: async () => null,
-    findBlockedAttempt: async () => null,
-    createAttempt: async (input) => ({
-      attempt: {
-        id: "44444444-4444-4444-4444-444444444444",
-        org_id: input.orgId,
-        line_item_id: input.lineItemId,
-        community_id: input.communityId,
-        merchant_account_id: input.merchantAccountId,
-        merchant_account_version: input.merchantAccountVersion,
-        amount: input.amount,
-        currency: input.currency,
-        bill_revision_total: input.billRevisionTotal,
-        bill_revision_updated_at: input.billRevisionUpdatedAt,
-        merchant_reference: input.merchantReference,
-        provider_tracking_id: null,
-        provider: "pesapal" as const,
-        status: "pending" as const,
-        checkout_url: null,
-        failure_code: null,
-        failure_message: null,
-        created_at: new Date().toISOString(),
-      },
-      error: null,
-    }),
-    updateAttemptTracking: async () => null,
-    markAttemptStatus: async () => null,
-    getAttempt: async () => null,
-    listAttemptsForLineItem: async () => [],
-    recordReceipt: async () => ({ created: true, error: null }),
-    listExternalAdjustments: async () => [],
-    listReceiptsForAttempt: async () => [],
-    upsertNotification: async () => ({ id: "notif-1", error: null }),
-    markNotification: async () => null,
-    dueNotifications: async () => [],
-    findAttemptByReference: async () => null,
-    findAttemptByTracking: async () => null,
-    applyBillPayment: async () => ({ error: null }),
-    reconcileAttempt: async () => ({ error: null }),
-    ...overrides,
-  };
-}
-
-function providers(): ProviderFactory {
-  return {
-    forAccount: async () => ({
-      ok: true as const,
-      provider: {
-        provider: "pesapal" as const,
-        testConnection: async () => ({ ok: true, reason: "success", message: "ok" }),
-        createCheckout: async (req) => ({
-          redirectUrl: "https://pay.example/checkout",
-          providerTrackingId: "TRACK-1",
-          merchantReference: req.merchantReference,
-        }),
-        getTransaction: async () => ({ trackingId: "TRACK-1", status: "pending" as const, raw: {} }),
-        parseNotification: () => null,
-      },
-    }),
-  };
-}
+import { PaymentError } from "../errors";
+import { ATTEMPT_NOT_OPEN, type ProviderFactory } from "../repository";
+import { stablePaymentLinkPath } from "../payment-link";
+import {
+  ATTEMPT,
+  COMMUNITY,
+  LINE_ITEM,
+  ORG,
+  attempt,
+  baseRepo,
+  providers,
+  scope,
+  verifiedProvider,
+} from "./fixtures";
 
 describe("PaymentsCapability access gates", () => {
   it("stops new checkouts when payments is disabled but keeps history readable", async () => {
@@ -207,6 +104,61 @@ describe("PaymentsCapability access gates", () => {
     expect(createSpy).not.toHaveBeenCalled();
   });
 
+  // docs/payments-rollout.md tells operators what a link preview's checkout
+  // does once the bill's total changes. The attempt below is the state
+  // `fn_payment_bill_revision` (20261010202643_payments_integrity.sql) leaves
+  // an open checkout in; if that trigger stops flagging open checkouts, or
+  // ensureCheckout stops refusing on them, revisit that paragraph.
+  it("refuses a checkout after the total changes under one a link preview opened", async () => {
+    const repo = baseRepo({
+      loadBillSnapshot: async () => ({
+        lineItemId: LINE_ITEM,
+        orgId: ORG,
+        communityId: COMMUNITY,
+        totalAmount: 5500,
+        currency: "UGX",
+        updatedAt: "2026-11-19T10:00:00.000Z",
+        paymentStatus: "unpaid",
+        periodStatus: "draft",
+        contactEmail: "aaron@example.com",
+        contactPhone: null,
+        contactFirstName: "Aaron",
+        contactLastName: "NFE",
+        periodLabel: "2026-09-01 – 2026-09-30",
+      }),
+      listAttemptsForLineItem: async () => [
+        {
+          id: "66666666-6666-6666-6666-666666666666",
+          org_id: ORG,
+          line_item_id: LINE_ITEM,
+          community_id: COMMUNITY,
+          merchant_account_id: "acc-1",
+          merchant_account_version: 1,
+          amount: 5000,
+          currency: "UGX",
+          bill_revision_total: 5000,
+          bill_revision_updated_at: "2026-11-18T10:00:00.000Z",
+          merchant_reference: "INV-X-2",
+          provider_tracking_id: "TRACK-2",
+          provider: "pesapal",
+          status: "needs_reconciliation",
+          checkout_url: "https://pay.example/checkout/2",
+          failure_code: "bill_revised",
+          failure_message: "Bill amount changed after checkout was created",
+          created_at: new Date().toISOString(),
+        },
+      ],
+    });
+    const factory = providers();
+    const forAccount = vi.spyOn(factory, "forAccount");
+    const cap = new PaymentsCapability(repo, scope(), factory, () => true, (p) => p);
+    const createSpy = vi.spyOn(repo, "createAttempt");
+    const checkout = await cap.ensureCheckout(LINE_ITEM);
+    expect(checkout).toMatchObject({ ok: false, status: 409, code: "payments_needs_reconciliation" });
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(forAccount).not.toHaveBeenCalled();
+  });
+
   it("errors instead of falling back on a broken override", async () => {
     const repo = baseRepo({
       resolveMerchantAccount: async () => ({
@@ -222,24 +174,26 @@ describe("PaymentsCapability access gates", () => {
   });
 });
 
-const ATTEMPT = "44444444-4444-4444-4444-444444444444";
-function attempt(status: import("../repository").AttemptStatus = "pending"): import("../repository").PaymentAttempt {
-  return { id: ATTEMPT, org_id: ORG, line_item_id: LINE_ITEM, community_id: COMMUNITY,
-    merchant_account_id: "acc-1", merchant_account_version: 1, amount: 5000, currency: "UGX",
-    bill_revision_total: 5000, bill_revision_updated_at: null, merchant_reference: "MGM-test",
-    provider_tracking_id: "TRACK-1", provider: "pesapal", status, checkout_url: "https://pay.example/checkout",
-    failure_code: null, failure_message: null, created_at: "2026-10-01T00:00:00Z" };
-}
-function verifiedProvider(snapshot: Partial<import("../providers/types").TransactionSnapshot> = {}) {
-  const getTransaction = vi.fn(async () => ({ trackingId: "TRACK-1", status: "completed" as const, amount: 5000, currency: "UGX", merchantReference: "MGM-test", raw: {}, ...snapshot }));
-  const factory = providers();
-  const original = factory.forAccount;
-  const forAccount = vi.fn(async (account: import("../repository").MerchantAccountSecret) => {
-    const result = await original(account);
-    return result.ok ? { ...result, provider: { ...result.provider, getTransaction } } : result;
+describe("PaymentsCapability stable payment link", () => {
+  it("is the application URL of stablePaymentLinkPath, the path a billing view builds the same link from", async () => {
+    const repo = baseRepo({});
+    const create = vi.spyOn(repo, "createAttempt");
+    const cap = new PaymentsCapability(repo, scope(), providers(), () => true, (p) => `https://mgm.example.org${p}`);
+    expect(await cap.stablePaymentLink(LINE_ITEM)).toEqual({
+      ok: true,
+      data: { url: `https://mgm.example.org${stablePaymentLinkPath(LINE_ITEM)}` },
+    });
+    expect(stablePaymentLinkPath(LINE_ITEM)).toBe(`/api/billing-line-items/${LINE_ITEM}/pay`);
+    // Handing out the link starts no checkout.
+    expect(create).not.toHaveBeenCalled();
   });
-  return { factory: { forAccount }, getTransaction, forAccount };
-}
+
+  it("refuses a bill of another organization", async () => {
+    const repo = baseRepo({ getLineItemOrganization: async () => ({ lineItemId: LINE_ITEM, orgId: "99999999-9999-4999-8999-999999999999" }) });
+    const cap = new PaymentsCapability(repo, scope(), providers(), () => true, (p) => p);
+    expect(await cap.stablePaymentLink(LINE_ITEM)).toMatchObject({ ok: false, status: 403, code: "payments_scope_mismatch" });
+  });
+});
 
 describe("PaymentsCapability verified payment regressions", () => {
   it.each(["pending", "confirmation_pending"] as const)("never resubmits a %s attempt without a checkout URL, even with force", async status => {
@@ -295,6 +249,13 @@ describe("PaymentsCapability verified payment regressions", () => {
     expect((await new PaymentsCapability(repo, scope(), provider.factory, () => true, p => p).refreshPaymentStatus(ATTEMPT)).ok).toBe(true);
     expect(load).toHaveBeenCalledWith(saved); expect(resolve).not.toHaveBeenCalled();
   });
+  it("lets a failed receipts read fail the history, but still answers a refresh it has applied", async () => {
+    const saved = attempt();
+    const repo = baseRepo({ getAttempt: async () => saved, listAttemptsForLineItem: async () => [saved], listReceiptsForAttempt: async () => { throw new Error("Could not load payment receipts"); } });
+    const cap = new PaymentsCapability(repo, scope(), verifiedProvider().factory, () => true, p => p);
+    await expect(cap.listHistory(LINE_ITEM)).rejects.toThrow("Could not load payment receipts");
+    expect(await cap.refreshPaymentStatus(ATTEMPT)).toMatchObject({ ok: true, data: { receipts: [] } });
+  });
   it.each([{ amount: undefined }, { currency: undefined }, { merchantReference: undefined }])("rejects incomplete provider evidence %j", async missing => {
     const repo = baseRepo({ getAttempt: async () => attempt() }); const commit = vi.spyOn(repo, "commitVerification"); const provider = verifiedProvider(missing);
     expect(await new PaymentsCapability(repo, scope(), provider.factory, () => true, p => p).refreshPaymentStatus(ATTEMPT)).toMatchObject({ ok: false, code: "payments_incomplete_evidence" }); expect(commit).not.toHaveBeenCalled();
@@ -319,7 +280,254 @@ describe("PaymentsCapability verified payment regressions", () => {
     const reconcile = vi.spyOn(repo, "reconcileAttempt"); const cap = new PaymentsCapability(repo, scope(), providers(), () => true, p => p);
     expect((await cap.reconcile(ATTEMPT, { action: "record_external", externalReference: "receipt" })).ok).toBe(false);
     expect(reconcile).not.toHaveBeenCalled();
-    expect((await cap.reconcile(ATTEMPT, { action: "record_external", externalAmount: -500, externalReference: "refund", notes: "Completed externally" })).ok).toBe(true);
-    expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({ externalAmount: -500, actorUserId: "user-1" }));
+    expect((await cap.reconcile(ATTEMPT, { action: "record_external", externalAmount: -500, externalReference: "refund", notes: "Completed externally", confirmation: { acknowledged: [], typed: "Aaron NFE" } })).ok).toBe(true);
+    expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({ externalAmount: -500, actorUserId: "user-1", actorClientId: null }));
+  });
+  it("passes the client the person acts through to the reconcile write, for its payment event", async () => {
+    const clientId = "55555555-5555-4555-8555-555555555555";
+    const repo = baseRepo({ getAttempt: async () => attempt("needs_reconciliation") });
+    const reconcile = vi.spyOn(repo, "reconcileAttempt");
+    const cap = new PaymentsCapability(repo, { ...scope(), clientId }, providers(), () => true, p => p);
+    expect((await cap.reconcile(ATTEMPT, { action: "accept_exact" })).ok).toBe(true);
+    expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({ action: "accept_exact", actorUserId: "user-1", actorClientId: clientId }));
+  });
+});
+
+describe("PaymentsCapability reconcile", () => {
+  const RECORD = { action: "record_external", externalAmount: -500, externalReference: "refund", notes: "Completed externally" };
+  const named = (typed: string) => ({ ...RECORD, confirmation: { acknowledged: [], typed } });
+  const setup = (overrides: Parameters<typeof baseRepo>[0] = {}) => {
+    const repo = baseRepo({ getAttempt: async () => attempt("needs_reconciliation"), ...overrides });
+    const reconcileAttempt = vi.spyOn(repo, "reconcileAttempt");
+    return { cap: new PaymentsCapability(repo, scope(), providers(), () => true, (p) => p), reconcileAttempt };
+  };
+
+  it("names the first missing field of a completed adjustment, in the form's order", async () => {
+    const { cap, reconcileAttempt } = setup();
+    for (const [body, field] of [
+      [{ ...RECORD, externalAmount: undefined }, "externalAmount"],
+      [{ ...RECORD, externalAmount: undefined, externalReference: "" }, "externalAmount"],
+      [{ ...RECORD, externalReference: "  " }, "externalReference"],
+      [{ ...RECORD, notes: "" }, "notes"],
+    ] as const) {
+      expect(await cap.reconcile(ATTEMPT, body)).toMatchObject({ ok: false, status: 400, code: "payments_invalid_action", field });
+    }
+    expect(reconcileAttempt).not.toHaveBeenCalled();
+  });
+
+  it("refuses a completed adjustment without the tenant's name typed, before writing", async () => {
+    const { cap, reconcileAttempt } = setup();
+    for (const body of [RECORD, named(""), named("   ")]) {
+      expect(await cap.reconcile(ATTEMPT, body)).toEqual({
+        ok: false,
+        status: 428,
+        code: "payments_reconcile_name_required",
+        message: "Recording a completed adjustment needs the tenant's name typed: use Record completed adjustment.",
+      });
+    }
+    expect(reconcileAttempt).not.toHaveBeenCalled();
+  });
+
+  it("refuses another name, and accepts the tenant's name with any spacing", async () => {
+    const { cap, reconcileAttempt } = setup();
+    expect(await cap.reconcile(ATTEMPT, named("Aaron"))).toEqual({
+      ok: false,
+      status: 428,
+      code: "payments_reconcile_name_mismatch",
+      message: "The name typed does not match this bill's tenant.",
+    });
+    expect(reconcileAttempt).not.toHaveBeenCalled();
+    expect((await cap.reconcile(ATTEMPT, named("  Aaron   NFE "))).ok).toBe(true);
+    expect(reconcileAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it("compares the name to the bill's tenant as the snapshot splits it", async () => {
+    const { cap } = setup({
+      loadBillSnapshot: async () => ({ ...(await baseRepo().loadBillSnapshot(LINE_ITEM))!, contactFirstName: "Akello", contactLastName: "Grace Mary" }),
+    });
+    expect((await cap.reconcile(ATTEMPT, named("Akello Grace Mary"))).ok).toBe(true);
+  });
+
+  it("answers 404 when the bill cannot be read, and 500 with fixed copy when reading it fails", async () => {
+    expect(await setup({ loadBillSnapshot: async () => null }).cap.reconcile(ATTEMPT, named("Aaron NFE"))).toMatchObject({ ok: false, status: 404 });
+    const failed = await setup({
+      loadBillSnapshot: async () => {
+        throw new Error("Could not load bill");
+      },
+    }).cap.reconcile(ATTEMPT, named("Aaron NFE"));
+    expect(failed).toEqual({ ok: false, status: 500, code: "payments_unavailable", message: "Could not reconcile this attempt right now." });
+  });
+
+  it("accepts exact receipts without a name, whatever confirmation is sent", async () => {
+    const { cap, reconcileAttempt } = setup();
+    expect((await cap.reconcile(ATTEMPT, { action: "accept_exact" })).ok).toBe(true);
+    expect((await cap.reconcile(ATTEMPT, { action: "accept_exact", externalAmount: 0, confirmation: { acknowledged: [], typed: "Someone" } })).ok).toBe(true);
+    expect(reconcileAttempt).toHaveBeenCalledTimes(2);
+    expect(reconcileAttempt).toHaveBeenCalledWith(expect.objectContaining({ action: "accept_exact", externalAmount: 0 }));
+  });
+
+  it("refuses an amount on an exact acceptance", async () => {
+    const { cap, reconcileAttempt } = setup();
+    expect(await cap.reconcile(ATTEMPT, { action: "accept_exact", externalAmount: 5 })).toEqual({
+      ok: false,
+      status: 400,
+      code: "payments_accept_takes_no_amount",
+      message: "Accepting exact receipts takes no amount: record a completed adjustment instead.",
+      field: "externalAmount",
+    });
+    expect(reconcileAttempt).not.toHaveBeenCalled();
+  });
+
+  it("refuses an attempt that needs no reconciliation with fixed copy", async () => {
+    const { cap } = setup({ getAttempt: async () => attempt("verified") });
+    expect(await cap.reconcile(ATTEMPT, { action: "accept_exact" })).toMatchObject({ status: 409, message: "This attempt does not need reconciliation." });
+  });
+
+  it.each([
+    [{ message: "receipts are not exact settlement" }, 409, "payments_not_exact", "The verified receipts do not come to exactly the current bill: record a completed adjustment instead."],
+    [{ message: "external collection/refund must exactly reconcile balance and include reference and notes" }, 409, "payments_adjustment_inexact", "The amount must bring the received total to exactly the current bill, with a reference and notes."],
+    [{ message: "unknown submission outcome must be investigated with provider" }, 409, "payments_unknown_outcome", "A checkout for this bill has an unknown outcome: investigate its reference with the provider before reconciling."],
+    [{ message: "mixed receipt currencies require provider investigation" }, 409, "payments_mixed_currencies", "This bill's receipts are in more than one currency: investigate them with the provider before reconciling."],
+    [{ message: "nothing to reconcile" }, 409, "payments_nothing_to_reconcile", "This attempt does not need reconciliation."],
+    [{ code: "42501", message: "manager authorization required" }, 403, "payments_scope_mismatch", "Not authorized to act on this organization."],
+    [{ code: "XX000", message: "connection reset by peer at 10.0.0.1" }, 500, "payments_unavailable", "Could not reconcile this attempt right now."],
+  ])("answers the database's %o with fixed copy", async (error, status, code, message) => {
+    const { cap } = setup({ reconcileAttempt: async () => ({ error }) });
+    const result = await cap.reconcile(ATTEMPT, named("Aaron NFE"));
+    expect(result).toEqual({ ok: false, status, code, message });
+    expect(JSON.stringify(result)).not.toContain(error.message);
+  });
+});
+
+describe("PaymentsCapability checkout start failures", () => {
+  function failingProvider(error: unknown): ProviderFactory {
+    const factory = providers();
+    return {
+      testConfiguration: factory.testConfiguration,
+      forAccount: async account => {
+        const result = await factory.forAccount(account);
+        return result.ok
+          ? { ...result, provider: { ...result.provider, createCheckout: async () => { throw error; } } }
+          : result;
+      },
+    };
+  }
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const untracked = (createdAt: string) => ({ ...attempt("confirmation_pending"), provider_tracking_id: null, checkout_url: null, created_at: createdAt });
+
+  it("fails the attempt when no order was submitted, so the next tap reserves a fresh one", async () => {
+    const repo = baseRepo();
+    const mark = vi.spyOn(repo, "markAttemptStatus"); const track = vi.spyOn(repo, "updateAttemptTracking");
+    const cap = new PaymentsCapability(repo, scope(), failingProvider(new PaymentError("token refused", "PESAPAL_AUTH_FAILED", 401, undefined, "not_submitted")), () => true, p => p);
+    expect(await cap.ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, status: 503, code: "payments_checkout_unavailable" });
+    expect(mark).toHaveBeenCalledWith(expect.objectContaining({ attemptId: ATTEMPT, status: "failed", failureCode: "checkout_not_submitted" }));
+    expect(mark).not.toHaveBeenCalledWith(expect.objectContaining({ status: "confirmation_pending" }));
+    expect(track).not.toHaveBeenCalled();
+
+    repo.listAttemptsForLineItem = async () => [{ ...attempt("failed"), provider_tracking_id: null, checkout_url: null }];
+    const create = vi.spyOn(repo, "createAttempt");
+    const retried = await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM);
+    expect(retried).toMatchObject({ ok: true, data: { reused: false, redirectUrl: "https://pay.example/checkout" } });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an order request that may have arrived", new PaymentError("timed out", "PESAPAL_UNREACHABLE", 503, undefined, "unknown")],
+    ["an unclassified error", new Error("socket hang up")],
+  ])("holds %s for confirmation instead of failing it", async (_label, error) => {
+    const repo = baseRepo(); const mark = vi.spyOn(repo, "markAttemptStatus");
+    const cap = new PaymentsCapability(repo, scope(), failingProvider(error), () => true, p => p);
+    expect(await cap.ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, code: "payments_confirmation_pending" });
+    expect(mark).toHaveBeenCalledWith(expect.objectContaining({ status: "confirmation_pending" }));
+    expect(mark).not.toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+  });
+
+  it("writes the tracking ID on its own before the checkout URL", async () => {
+    const repo = baseRepo(); const track = vi.spyOn(repo, "updateAttemptTracking");
+    expect((await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).ok).toBe(true);
+    expect(track.mock.calls.map(([input]) => input)).toEqual([
+      { attemptId: ATTEMPT, providerTrackingId: "TRACK-1", requireOpen: true },
+      { attemptId: ATTEMPT, providerTrackingId: "TRACK-1", checkoutUrl: "https://pay.example/checkout", requireOpen: true },
+    ]);
+  });
+
+  it("retries a failed tracking write once", async () => {
+    const repo = baseRepo();
+    const track = vi.spyOn(repo, "updateAttemptTracking").mockResolvedValueOnce({ message: "connection reset" });
+    expect((await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).ok).toBe(true);
+    expect(track).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the tracking ID when the checkout URL cannot be saved, so the attempt can be refreshed", async () => {
+    const repo = baseRepo(); const mark = vi.spyOn(repo, "markAttemptStatus");
+    const track = vi.spyOn(repo, "updateAttemptTracking").mockImplementation(async input => (input.checkoutUrl ? { message: "write failed" } : null));
+    expect(await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, code: "payments_confirmation_pending" });
+    expect(track).toHaveBeenCalledWith({ attemptId: ATTEMPT, providerTrackingId: "TRACK-1", requireOpen: true });
+    expect(track).toHaveBeenCalledTimes(3);
+    expect(mark).toHaveBeenCalledWith(expect.objectContaining({ status: "confirmation_pending", failureMessage: "Checkout URL could not be persisted" }));
+  });
+
+  it("hands out no checkout URL when the attempt was superseded before the tracking write", async () => {
+    const repo = baseRepo(); const mark = vi.spyOn(repo, "markAttemptStatus");
+    const track = vi.spyOn(repo, "updateAttemptTracking").mockResolvedValue({ code: ATTEMPT_NOT_OPEN, message: "closed" });
+    const result = await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM);
+    expect(result).toMatchObject({ ok: false, status: 409, code: "payments_checkout_superseded" });
+    expect(JSON.stringify(result)).not.toContain("pay.example");
+    expect(track).toHaveBeenCalledTimes(1);
+    expect(track).not.toHaveBeenCalledWith(expect.objectContaining({ checkoutUrl: expect.anything() }));
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it("hands out no checkout URL when the attempt is closed between the tracking and URL writes", async () => {
+    const repo = baseRepo(); const mark = vi.spyOn(repo, "markAttemptStatus");
+    vi.spyOn(repo, "updateAttemptTracking").mockImplementation(async input =>
+      input.checkoutUrl ? { code: ATTEMPT_NOT_OPEN, message: "closed" } : null
+    );
+    const result = await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM);
+    expect(result).toMatchObject({ ok: false, status: 409, code: "payments_checkout_superseded" });
+    expect(JSON.stringify(result)).not.toContain("pay.example");
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it("holds for confirmation without a URL write when the tracking ID cannot be saved", async () => {
+    const repo = baseRepo(); const mark = vi.spyOn(repo, "markAttemptStatus");
+    const track = vi.spyOn(repo, "updateAttemptTracking").mockRejectedValue(new Error("network"));
+    expect(await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, code: "payments_confirmation_pending" });
+    expect(track).toHaveBeenCalledTimes(2);
+    expect(track).not.toHaveBeenCalledWith(expect.objectContaining({ checkoutUrl: expect.anything() }));
+    expect(mark).toHaveBeenCalledWith(expect.objectContaining({ status: "confirmation_pending", failureMessage: "Checkout tracking ID could not be persisted" }));
+  });
+
+  it("supersedes an old attempt that has neither a tracking ID nor a checkout URL", async () => {
+    const stale = { ...untracked(minutesAgo(20)), id: "66666666-6666-6666-6666-666666666666" };
+    const repo = baseRepo({ listAttemptsForLineItem: async () => [stale] });
+    const fail = vi.spyOn(repo, "failUnlinkedAttempt"); const create = vi.spyOn(repo, "createAttempt");
+    expect(await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).toMatchObject({ ok: true, data: { reused: false } });
+    expect(fail).toHaveBeenCalledWith(expect.objectContaining({ attemptId: stale.id, failureCode: "checkout_superseded" }));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps blocking such an attempt inside the window", async () => {
+    const repo = baseRepo({ listAttemptsForLineItem: async () => [untracked(minutesAgo(5))] });
+    const fail = vi.spyOn(repo, "failUnlinkedAttempt"); const create = vi.spyOn(repo, "createAttempt");
+    expect(await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, code: "payments_confirmation_pending" });
+    expect(fail).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled();
+  });
+
+  it("never supersedes an attempt that has a tracking ID", async () => {
+    const repo = baseRepo({ listAttemptsForLineItem: async () => [{ ...untracked(minutesAgo(60)), provider_tracking_id: "TRACK-1" }] });
+    const fail = vi.spyOn(repo, "failUnlinkedAttempt"); const create = vi.spyOn(repo, "createAttempt");
+    expect(await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, code: "payments_confirmation_pending" });
+    expect(fail).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the write fails", { failed: false, error: { message: "write failed" } }],
+    ["another request linked or closed the attempt first", { failed: false, error: null }],
+  ])("does not reserve a new checkout when superseding does not apply because %s", async (_label, outcome) => {
+    const repo = baseRepo({ listAttemptsForLineItem: async () => [untracked(minutesAgo(20))], failUnlinkedAttempt: async () => outcome });
+    const create = vi.spyOn(repo, "createAttempt");
+    expect(await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, code: "payments_confirmation_pending" });
+    expect(create).not.toHaveBeenCalled();
   });
 });

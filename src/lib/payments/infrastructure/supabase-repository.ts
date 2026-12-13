@@ -9,18 +9,59 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isPaymentsEnabled, isPesapalEnabled } from "@/lib/plugins/state";
+import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type {
+  AttentionAttempt,
   BillSnapshot,
   MerchantAccountPublic,
   MerchantAccountSecret,
+  MerchantAccountSetup,
   PaymentAttempt,
   PaymentReceipt,
   PaymentsRepository,
   RepositoryError,
 } from "../repository";
+import { ATTEMPT_NOT_OPEN } from "../repository";
+import { billCurrency, billPeriodLabel } from "../bill-label";
+
+/**
+ * How many worker passes check a notification before it is dead-lettered.
+ * `fn_payment_due_notifications` (newest definition in
+ * `20261010202643_payments_integrity.sql`) writes the same 12 twice: it
+ * leases only rows below it and dead-letters due rows at it. If that function
+ * is re-issued with another limit, change this with it.
+ */
+export const NOTIFICATION_TRY_LIMIT = 12;
+
+/**
+ * Seconds until a failed notification is due again after `tries` worker
+ * passes: doubling from a minute, at most an hour, and never less than the
+ * caller's `retryInSeconds` (five minutes by default, the worker's schedule).
+ * With one try counted per pass, the twelfth pass comes about seven hours
+ * after the first.
+ */
+export function notificationRetryDelaySeconds(tries: number, retryInSeconds?: number | null): number {
+  return Math.max(retryInSeconds ?? 300, Math.min(3600, 60 * 2 ** tries));
+}
 
 const ACCOUNT_COLUMNS = "id, org_id, provider, display_name, sandbox, consumer_key, base_url, ipn_id, ipn_url, version, disabled, last_tested_at, last_test_status, last_test_message";
+
+const SETUP_COLUMNS = "id, version, is_default, display_name, sandbox, consumer_key, ipn_id, ipn_url, disabled, last_test_status";
+
+function toSetup(row: Record<string, unknown>): MerchantAccountSetup {
+  return {
+    id: String(row.id),
+    version: Number(row.version ?? 1),
+    is_default: Boolean(row.is_default),
+    display_name: String(row.display_name ?? ""),
+    sandbox: Boolean(row.sandbox),
+    consumer_key: String(row.consumer_key ?? ""),
+    ipn_id: (row.ipn_id as string | null) ?? null,
+    ipn_url: (row.ipn_url as string | null) ?? null,
+    disabled: Boolean(row.disabled),
+    last_test_status: (row.last_test_status as string | null) ?? null,
+  };
+}
 
 function toError(error: { code?: string; message?: string }): RepositoryError {
   return { code: error.code, message: error.message ?? "Unknown database error" };
@@ -52,12 +93,17 @@ export function createSupabasePaymentsRepository(
   writer: SupabaseClient = supabase
 ): PaymentsRepository {
   return {
+    // Both reads reject when plugin state cannot be read, a database error
+    // included, so the capability can tell "off" from "unknown" and fail
+    // closed. They are not the plugins/state.ts helpers of the same names,
+    // which read a database error as `false`; checkout would then answer
+    // 409 where it must answer 503.
     async isPaymentsEnabled(organizationId: string) {
-      return isPaymentsEnabled(supabase, organizationId);
+      return isPluginEnabledForOrg(supabase, organizationId, "payments");
     },
 
     async isPesapalEnabled(organizationId: string) {
-      return isPesapalEnabled(supabase, organizationId);
+      return isPluginEnabledForOrg(supabase, organizationId, "pesapal");
     },
 
     async getLineItemOrganization(lineItemId: string) {
@@ -92,11 +138,11 @@ export function createSupabasePaymentsRepository(
     async loadBillSnapshot(lineItemId: string): Promise<BillSnapshot | null> {
       const { data: item, error: itemError } = await supabase
         .from("billing_line_items")
-        .select("id, household_id, total_amount, updated_at, payment_status, billing_period_id")
+        .select("id, tenant_id, total_amount, updated_at, payment_status, billing_period_id")
         .eq("id", lineItemId)
         .maybeSingle<{
           id: string;
-          household_id: string;
+          tenant_id: string;
           total_amount: number;
           payment_status: string;
           updated_at: string | null;
@@ -128,32 +174,32 @@ export function createSupabasePaymentsRepository(
         .eq("id", microgrid.community_id)
         .maybeSingle<{ id: string; org_id: string }>();
       if (!community) return null;
-      const { data: household } = await supabase
-        .from("households")
+      const { data: tenant } = await supabase
+        .from("tenants")
         .select("id, display_name, primary_email, primary_phone")
-        .eq("id", item.household_id)
+        .eq("id", item.tenant_id)
         .maybeSingle<{
           id: string;
           display_name: string;
           primary_email: string | null;
           primary_phone: string | null;
         }>();
-      if (!household) return null;
-      const parts = household.display_name.trim().split(/\s+/);
+      if (!tenant) return null;
+      const parts = tenant.display_name.trim().split(/\s+/);
       return {
         lineItemId: item.id,
         orgId: community.org_id,
         communityId: microgrid.community_id,
         totalAmount: Number(item.total_amount),
-        currency: microgrid.currency || "UGX",
+        currency: billCurrency(microgrid.currency),
         updatedAt: item.updated_at ?? null,
         paymentStatus: item.payment_status,
         periodStatus: period.status,
-        contactEmail: household.primary_email,
-        contactPhone: household.primary_phone,
+        contactEmail: tenant.primary_email,
+        contactPhone: tenant.primary_phone,
         contactFirstName: parts[0] ?? "",
         contactLastName: parts.slice(1).join(" "),
-        periodLabel: `${period.start_date} – ${period.end_date}`,
+        periodLabel: billPeriodLabel(period.start_date, period.end_date),
       };
     },
 
@@ -231,14 +277,34 @@ export function createSupabasePaymentsRepository(
     },
 
     async loadMerchantAccountPublic({ orgId, communityId }) {
-      const { data: community, error: scopeError } = await supabase.from("communities").select("id").eq("id", communityId).eq("org_id", orgId).maybeSingle();
+      // The scope check, the override and the org default are independent
+      // reads, so they load together. They are judged in the order below, so
+      // the outcome is the same as reading them one at a time; the default
+      // is used, and its error raised, only when the community has no
+      // override row.
+      const [
+        { data: community, error: scopeError },
+        { data: override, error: overrideError },
+        { data: defaultAccount, error: defaultAccountError },
+      ] = await Promise.all([
+        supabase.from("communities").select("id").eq("id", communityId).eq("org_id", orgId).maybeSingle(),
+        supabase
+          .from("community_payment_overrides")
+          .select("id, merchant_account_id")
+          .eq("community_id", communityId)
+          .maybeSingle<{ id: string; merchant_account_id: string | null }>(),
+        supabase
+          .from("payment_merchant_accounts")
+          .select(ACCOUNT_COLUMNS)
+          .eq("org_id", orgId)
+          .eq("provider", "pesapal")
+          .eq("is_default", true)
+          .order("created_at", { ascending: true })
+          .limit(1)
+          .maybeSingle<Record<string, unknown>>(),
+      ]);
       if (scopeError) throw new Error("Could not authorize community");
       if (!community) return { ok: false as const, code: "payments_scope_mismatch", message: "Community not available in this organization." };
-      const { data: override, error: overrideError } = await supabase
-        .from("community_payment_overrides")
-        .select("id, merchant_account_id")
-        .eq("community_id", communityId)
-        .maybeSingle<{ id: string; merchant_account_id: string | null }>();
       if (overrideError) throw new Error("Could not load community payment override");
       if (override?.merchant_account_id) {
         const { data: account, error: accountError } = await supabase
@@ -259,20 +325,11 @@ export function createSupabasePaymentsRepository(
       if (override && !override.merchant_account_id) {
         return { ok: true as const, account: null, hasOverride: true };
       }
-      const { data: account, error: accountError } = await supabase
-        .from("payment_merchant_accounts")
-        .select(ACCOUNT_COLUMNS)
-        .eq("org_id", orgId)
-        .eq("provider", "pesapal")
-        .eq("is_default", true)
-        .order("created_at", { ascending: true })
-        .limit(1)
-        .maybeSingle<Record<string, unknown>>();
-      if (accountError) throw new Error("Could not load payment account");
-      if (!account) return { ok: true as const, account: null, hasOverride: false };
+      if (defaultAccountError) throw new Error("Could not load payment account");
+      if (!defaultAccount) return { ok: true as const, account: null, hasOverride: false };
       return {
         ok: true as const,
-        account: toPublic(account as Record<string, unknown>, "org_default", null),
+        account: toPublic(defaultAccount, "org_default", null),
         hasOverride: false,
       };
     },
@@ -322,18 +379,30 @@ export function createSupabasePaymentsRepository(
     },
 
     async updateAttemptTracking(input) {
-      const { error } = await writer
+      const update = writer
         .from("payment_attempts")
         .update({
           provider_tracking_id: input.providerTrackingId,
-          checkout_url: input.checkoutUrl,
+          ...(input.checkoutUrl !== undefined ? { checkout_url: input.checkoutUrl } : {}),
           ...(input.status ? { status: input.status } : {}),
         })
         .eq("id", input.attemptId);
-      return error ? toError(error) : null;
+      if (!input.requireOpen) {
+        const { error } = await update;
+        return error ? toError(error) : null;
+      }
+      const { data, error } = await update
+        .in("status", ["pending", "confirmation_pending"])
+        .select("id");
+      if (error) return toError(error);
+      return (data ?? []).length > 0
+        ? null
+        : { code: ATTEMPT_NOT_OPEN, message: "Payment attempt is no longer open" };
     },
 
     async markAttemptStatus(input) {
+      // An attempt another request has already closed (superseded, settled)
+      // keeps its status; reopening it would block the bill again.
       const { error } = await writer
         .from("payment_attempts")
         .update({
@@ -341,8 +410,26 @@ export function createSupabasePaymentsRepository(
           failure_code: input.failureCode ?? null,
           failure_message: input.failureMessage ?? null,
         })
-        .eq("id", input.attemptId);
+        .eq("id", input.attemptId)
+        .in("status", ["pending", "confirmation_pending"]);
       return error ? toError(error) : null;
+    },
+
+    async failUnlinkedAttempt(input) {
+      const { data, error } = await writer
+        .from("payment_attempts")
+        .update({
+          status: "failed",
+          failure_code: input.failureCode,
+          failure_message: input.failureMessage,
+        })
+        .eq("id", input.attemptId)
+        .in("status", ["pending", "confirmation_pending"])
+        .is("provider_tracking_id", null)
+        .is("checkout_url", null)
+        .select("id");
+      if (error) return { failed: false, error: toError(error) };
+      return { failed: (data ?? []).length > 0, error: null };
     },
 
     async getAttempt(attemptId: string) {
@@ -363,6 +450,47 @@ export function createSupabasePaymentsRepository(
         .order("created_at", { ascending: true });
       if (error) throw new Error("Could not load payment history");
       return ((data ?? []) as unknown as PaymentAttempt[]) ?? [];
+    },
+
+    async listAttentionAttempts(input) {
+      // The tracking id and the receipts are read only to say whether the
+      // provider knows of the attempt; neither leaves this function.
+      let query = supabase
+        .from("payment_attempts")
+        .select("id, line_item_id, status, failure_code, updated_at, community_id, provider_tracking_id, payment_receipts(count)")
+        .eq("org_id", input.orgId)
+        .eq("status", input.status);
+      if (input.since !== undefined) query = query.gte("updated_at", input.since);
+      // NOT IN alone would also drop a row whose failure code is null. The
+      // codes are the capability's own constants, never request input.
+      if (input.exceptFailureCodes?.length) {
+        query = query.or(`failure_code.is.null,failure_code.not.in.(${input.exceptFailureCodes.join(",")})`);
+      }
+      if (input.onlyFailureCode !== undefined) query = query.eq("failure_code", input.onlyFailureCode);
+      const { data, error } = await query
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: true })
+        .limit(input.limit);
+      if (error) throw new Error("Could not load payment attempts");
+      type Row = {
+        id: string;
+        line_item_id: string;
+        status: AttentionAttempt["status"];
+        failure_code: string | null;
+        updated_at: string;
+        community_id: string | null;
+        provider_tracking_id: string | null;
+        payment_receipts: { count: number }[] | null;
+      };
+      return ((data ?? []) as unknown as Row[]).map((row) => ({
+        id: row.id,
+        lineItemId: row.line_item_id,
+        status: row.status,
+        failureCode: row.failure_code,
+        updatedAt: row.updated_at,
+        communityId: row.community_id,
+        reachedProvider: Boolean(row.provider_tracking_id) || (row.payment_receipts?.[0]?.count ?? 0) > 0,
+      }));
     },
 
     async recordReceipt(input) {
@@ -396,11 +524,15 @@ export function createSupabasePaymentsRepository(
     },
 
     async listReceiptsForAttempt(attemptId: string) {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("payment_receipts")
         .select("id, attempt_id, amount, currency, provider_status, provider_tracking_id, confirmation_code, payment_method, created_at")
         .eq("attempt_id", attemptId)
         .order("created_at", { ascending: true });
+      // Throws like the other history reads: listHistory's received total
+      // and difference are built from these, so a failed read must not
+      // read as "no receipts".
+      if (error) throw new Error("Could not load payment receipts");
       return ((data ?? []) as unknown as PaymentReceipt[]) ?? [];
     },
 
@@ -414,22 +546,24 @@ export function createSupabasePaymentsRepository(
 
     async markNotification(input) {
       if (input.status === "failed") {
+        // Reads the count and leaves it as it is: the worker's lease
+        // (fn_payment_due_notifications) has already counted this try, and
+        // counting it here too reached the limit after six passes. A failure
+        // handled inline, for Pesapal's notification or the payer's return,
+        // is not a worker pass and counts nothing.
         const { data: current } = await writer
           .from("payment_notifications")
           .select("attempt_count")
           .eq("id", input.id)
           .maybeSingle<{ attempt_count: number }>();
-        const nextCount = (current?.attempt_count ?? 0) + 1;
+        const tries = current?.attempt_count ?? 0;
         const { error } = await writer
           .from("payment_notifications")
           .update({
-            status: nextCount >= 12 ? "dead_letter" : "failed",
+            status: tries >= NOTIFICATION_TRY_LIMIT ? "dead_letter" : "failed",
             last_error: input.lastError ?? null,
             processed_attempt_id: input.processedAttemptId ?? null,
-            attempt_count: nextCount,
-            next_retry_at: new Date(
-              Date.now() + Math.max(input.retryInSeconds ?? 300, Math.min(3600, 60 * 2 ** nextCount)) * 1000
-            ).toISOString(),
+            next_retry_at: new Date(Date.now() + notificationRetryDelaySeconds(tries, input.retryInSeconds) * 1000).toISOString(),
           })
           .eq("id", input.id);
         return error ? toError(error) : null;
@@ -492,11 +626,118 @@ export function createSupabasePaymentsRepository(
       return { error: error ? toError(error) : null };
     },
 
+    // Merchant setup and community overrides read through the caller's own
+    // client, as the payment-accounts and override routes did, so row-level
+    // security decides which organization's rows they see.
+    async findSetupAccount(input) {
+      const query = supabase.from("payment_merchant_accounts").select(SETUP_COLUMNS).eq("org_id", input.orgId);
+      const { data, error } = await ("accountId" in input ? query.eq("id", input.accountId) : query.eq("is_default", true))
+        .maybeSingle<Record<string, unknown>>();
+      if (error) return { account: null, error: toError(error) };
+      return { account: data ? toSetup(data) : null, error: null };
+    },
+
+    async findOverrideAccounts({ orgId, consumerKey, sandbox }) {
+      const { data, error } = await supabase
+        .from("payment_merchant_accounts")
+        .select(SETUP_COLUMNS)
+        .eq("org_id", orgId)
+        .eq("is_default", false)
+        .eq("consumer_key", consumerKey)
+        .eq("sandbox", sandbox)
+        .order("created_at", { ascending: true });
+      if (error) return { accounts: [], error: toError(error) };
+      return { accounts: ((data ?? []) as Record<string, unknown>[]).map(toSetup), error: null };
+    },
+
+    async readSetupSecret(accountId) {
+      return readMerchantSecret(supabase, accountId);
+    },
+
+    async saveMerchantAccount(input) {
+      // Encrypted on the caller's own client, as the route did.
+      const { data: encrypted, error: encryptError } = await supabase.rpc("fn_ems_encrypt_secret", {
+        p_plaintext: input.secret,
+      });
+      if (encryptError || !encrypted) {
+        return { id: null, error: { code: "encrypt_failed", message: "Could not encrypt the secret" } };
+      }
+      const payload: Record<string, unknown> = {
+        org_id: input.orgId,
+        provider: "pesapal",
+        display_name: input.displayName,
+        is_default: input.isDefault,
+        sandbox: input.sandbox,
+        consumer_key: input.consumerKey,
+        secret_encrypted: encrypted,
+        base_url: input.baseUrl,
+        ipn_id: input.ipnId,
+        ipn_url: input.ipnUrl,
+        disabled: false,
+        last_tested_at: new Date().toISOString(),
+        last_test_status: "success",
+        last_test_message: "Connected. Pesapal authentication succeeded.",
+      };
+      const { data, error } = await writer.rpc("fn_payment_save_account", {
+        _payload: payload,
+        _account_id: input.accountId,
+        _expected_version: input.expectedVersion,
+      });
+      if (error) return { id: null, error: toError(error) };
+      return { id: typeof data === "string" ? data : null, error: null };
+    },
+
+    async getCommunityOrganization(communityId) {
+      const { data, error } = await supabase
+        .from("communities")
+        .select("id, org_id")
+        .eq("id", communityId)
+        .maybeSingle<{ id: string; org_id: string }>();
+      if (error) throw new Error("Could not load community");
+      return data?.org_id ?? null;
+    },
+
+    async getMerchantAccountOrganization(accountId) {
+      const { data, error } = await supabase
+        .from("payment_merchant_accounts")
+        .select("id, org_id")
+        .eq("id", accountId)
+        .maybeSingle<{ id: string; org_id: string }>();
+      if (error) throw new Error("Could not load merchant account");
+      return data?.org_id ?? null;
+    },
+
+    async getCommunityOverride(communityId) {
+      const { data, error } = await supabase
+        .from("community_payment_overrides")
+        .select("merchant_account_id")
+        .eq("community_id", communityId)
+        .maybeSingle<{ merchant_account_id: string | null }>();
+      if (error) throw new Error("Could not load community override");
+      return data ? { merchantAccountId: data.merchant_account_id } : null;
+    },
+
+    async saveCommunityOverride({ orgId, communityId, merchantAccountId }) {
+      const { error } = await supabase
+        .from("community_payment_overrides")
+        .upsert({ org_id: orgId, community_id: communityId, merchant_account_id: merchantAccountId }, { onConflict: "community_id" });
+      return error ? toError(error) : null;
+    },
+
+    async clearCommunityOverride(communityId) {
+      const { error } = await supabase.from("community_payment_overrides").delete().eq("community_id", communityId);
+      return error ? toError(error) : null;
+    },
+
     async reconcileAttempt(input) {
       const { error } = await writer.rpc("fn_payment_reconcile", {
         _attempt_id: input.attemptId, _action: input.action,
         _external_amount: input.externalAmount ?? 0, _reference: input.externalReference ?? null,
         _notes: input.notes ?? null, _actor: input.actorUserId,
+        // The service role's value is kept as given (20261126180000), so the
+        // person's client is passed here; omitted for a browser session. If
+        // that trigger starts filling the column for the service role, revisit.
+        _actor_client_id: input.actorClientId ?? undefined,
       });
       return { error: error ? toError(error) : null };
     },

@@ -1,13 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { gateRoute } from "@/lib/runtime/gate";
 import { currentUserCanAccessOrg } from "@/lib/auth/access";
-import {
-  parseInvoiceConfig,
-  INVOICE_PREFIX_RE,
-} from "@/lib/invoices/config-schema";
+import { SaveInvoiceSettingsBody } from "@/lib/billing/schemas";
+import { parseJsonBody } from "@/lib/validation/parse-body";
+import { logoInCommunity } from "@/lib/billing/invoice-logo";
 
 /**
  * PATCH /api/communities/[id]/invoice-config — Save invoice settings (#204 / PDF2).
@@ -16,7 +14,8 @@ import {
  *   - Different permission gate: invoice-config requires
  *     `currentUserCanAccessOrg` (org_manager-of-parent-org / super_admin)
  *     while the parent route uses `currentUserCanAccessCommunity`.
- *   - Different validation path (Zod via `parseInvoiceConfig` vs a hand-rolled
+ *   - Different validation path (`SaveInvoiceSettingsBody`, which parses
+ *     invoice_config with the Zod `InvoiceConfigSchema`, vs a hand-rolled
  *     allow-list).
  *   - Clean rollback boundary if the PDF workstream needs a partial revert.
  *
@@ -25,26 +24,27 @@ import {
  *   - Signals partial-resource semantics on the parent `communities` row.
  *   - Payment's PUT is the codebase outlier; don't mirror it blindly.
  *
- * Body shape:
+ * Body shape (`SaveInvoiceSettingsBody`, `@/lib/billing/schemas`):
  *   {
  *     invoice_prefix: string | null,    // null → DB column NULL (allowed by 00033)
  *     invoice_config: InvoiceConfig,    // Zod-validated JSONB
  *   }
+ * Unknown keys are refused, at the top level and inside invoice_config's
+ * sections (#310). This is the `billing.save-invoice-settings` action; the
+ * `billing.invoice-settings` view offers it with the stored settings as its
+ * prefill, since saving replaces both columns.
  *
- * Permission-check ordering (mirrors UX5b #184 + #196):
+ * Check ordering (mirrors UX5b #184 + #196):
  *   1. UUID check on [id] → 400.
- *   2. JSON parse the body → 400.
+ *   2. Parse the body → 400 { error, field?, code: "invalid_body" }. Before
+ *      the read and the permission check: the answer depends only on the
+ *      body the caller sent, so it reveals nothing about the community.
  *   3. Row read via user-bound client → NULL → 404 (don't leak existence).
  *   4. `currentUserCanAccessOrg(community.org_id)` → false → 403.
- *   5. Two-step body validation:
- *      (a) `parseInvoiceConfig(body.invoice_config)` (Zod).
- *      (b) Manual prefix check: null OR INVOICE_PREFIX_RE — invoice_prefix
- *          column is nullable, but `parseInvoiceUpdate` from PDF1a forbids
- *          null on the prefix. We allow null here per AC #3.
+ *   5. Billing plugin gate.
+ *   5a. A changed logo path outside the community's own folder → 400
+ *       { error, field: "invoice_config", code: "invalid_body" }.
  *   6. UPDATE both columns. On success: revalidatePath + 200 { status: "success" }.
- *
- * Errors return `{ error: string, fields?: { invoice_config?: ..., invoice_prefix?: string } }`
- * for client-side field-level error surfacing.
  */
 
 const UUID_RE =
@@ -64,13 +64,11 @@ export async function PATCH(
     );
   }
 
-  // (2) JSON parse.
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  // (2) Body.
+  const parsed = await parseJsonBody(request, SaveInvoiceSettingsBody);
+  if (!parsed.ok) return parsed.response;
+  const { invoice_prefix: invoicePrefix, invoice_config: invoiceConfig } =
+    parsed.data;
 
   const supabase = await createClient();
 
@@ -120,65 +118,24 @@ export async function PATCH(
   });
   if (billingGate) return billingGate;
 
-  // (5) Body shape + validation.
-  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
-    return NextResponse.json(
-      { error: "Request body must be an object." },
-      { status: 400 },
-    );
-  }
-  const body = rawBody as Record<string, unknown>;
-
-  // (5a) Invoice prefix — null OR a string matching INVOICE_PREFIX_RE.
-  // Hand-rolled (not via Zod's parseInvoiceUpdate) because that schema forbids
-  // null; the column allows null, the form allows clearing → null persists.
-  let invoicePrefix: string | null;
-  if (body.invoice_prefix === null) {
-    invoicePrefix = null;
-  } else if (typeof body.invoice_prefix === "string") {
-    if (!INVOICE_PREFIX_RE.test(body.invoice_prefix)) {
-      return NextResponse.json(
-        {
-          error:
-            "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01).",
-          fields: { invoice_prefix: "invalid-format" },
-        },
-        { status: 400 },
-      );
-    }
-    invoicePrefix = body.invoice_prefix;
-  } else {
+  // (5a) The logo path, when it changes, names a file in this community's
+  // own folder of the invoice-logos bucket (logoInCommunity), the rule
+  // trg_communities_invoice_logo_path (migration 20261129120000) holds the
+  // column to; answered here as a 400 rather than the trigger's error. A
+  // stored path sent back unchanged is taken as it is, as the trigger takes it.
+  const logoPath = invoiceConfig.branding?.logo_storage_path;
+  if (
+    typeof logoPath === "string" &&
+    logoPath.trim() !== "" &&
+    logoPath !== storedLogoPath(community.invoice_config) &&
+    !logoInCommunity(logoPath, community.id)
+  ) {
     return NextResponse.json(
       {
-        error: "invoice_prefix must be a string or null.",
-        fields: { invoice_prefix: "wrong-type" },
+        error: "The invoice logo must be one uploaded for this community.",
+        field: "invoice_config",
+        code: "invalid_body",
       },
-      { status: 400 },
-    );
-  }
-
-  // (5b) Invoice config — Zod via parseInvoiceConfig.
-  let invoiceConfig;
-  try {
-    invoiceConfig = parseInvoiceConfig(body.invoice_config);
-  } catch (err) {
-    if (err instanceof z.ZodError) {
-      const fieldErrors: Record<string, string> = {};
-      for (const issue of err.issues) {
-        const path = issue.path.join(".");
-        if (path) fieldErrors[path] = issue.message;
-      }
-      return NextResponse.json(
-        {
-          error:
-            "Invoice configuration is invalid. See the highlighted fields.",
-          fields: { invoice_config: fieldErrors },
-        },
-        { status: 400 },
-      );
-    }
-    return NextResponse.json(
-      { error: "Invoice configuration is invalid." },
       { status: 400 },
     );
   }
@@ -211,8 +168,16 @@ export async function PATCH(
     );
   }
 
-  // Bust the layout cache so the sub-nav + child pages re-fetch.
+  // Bust the layout cache so the community's pages re-fetch.
   revalidatePath(`/communities/${communityId}`, "layout");
 
   return NextResponse.json({ status: "success" }, { status: 200 });
+}
+
+/** The logo path a stored invoice_config names, or undefined. */
+function storedLogoPath(config: unknown): unknown {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return undefined;
+  const branding = (config as Record<string, unknown>).branding;
+  if (!branding || typeof branding !== "object" || Array.isArray(branding)) return undefined;
+  return (branding as Record<string, unknown>).logo_storage_path;
 }

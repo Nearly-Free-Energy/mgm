@@ -15,8 +15,11 @@
  *     sees that they're destroying in-progress work.
  *   * For `edge.billing_line_items_nulled` the copy explicitly calls out
  *     that rows SURVIVE (linkage severed, not destroyed). Same for
- *     `edge.household_devices` — households themselves are preserved
+ *     `edge.tenant_devices` — tenants themselves are preserved
  *     but their meter linkage breaks.
+ *   * `edge.readings_in_closed_periods` renders as a warning banner below
+ *     the list: those meter readings are deleted with the devices, while
+ *     the closed bills keep their own start and end readings and totals.
  *   * Numerals format via `Intl.NumberFormat` with `Accept-Language` or
  *     the default browser locale (pilot numbers <1000 render identically
  *     across locales — AC-UI-5 note). Do NOT hand-roll a formatter.
@@ -26,6 +29,7 @@
  */
 
 import * as React from "react";
+import { Banner } from "@/components/ui/banner";
 import type { DescendantCounts } from "@/lib/entity-descendants-types";
 import { descendantCountsAreEmpty } from "@/lib/entity-descendants-types";
 
@@ -83,24 +87,24 @@ function buildItems(counts: DescendantCounts): React.ReactNode[] {
             {fmt(counts.devices)} {pluralize(counts.devices, "device")}
           </li>
         );
-      if (counts.households > 0)
+      if (counts.tenants > 0)
         items.push(
-          <li key="households">
-            {fmt(counts.households)} {pluralize(counts.households, "household")}
+          <li key="tenants">
+            {fmt(counts.tenants)} {pluralize(counts.tenants, "tenant")}
           </li>
         );
-      if (counts.household_devices > 0)
+      if (counts.tenant_devices > 0)
         items.push(
           <li key="hd">
-            {fmt(counts.household_devices)} household↔meter{" "}
-            {pluralize(counts.household_devices, "link")}
+            {fmt(counts.tenant_devices)} tenant↔meter{" "}
+            {pluralize(counts.tenant_devices, "link")}
           </li>
         );
-      if (counts.household_users > 0)
+      if (counts.tenant_access > 0)
         items.push(
-          <li key="hu">
-            {fmt(counts.household_users)} household user{" "}
-            {pluralize(counts.household_users, "link")}
+          <li key="ta">
+            {fmt(counts.tenant_access)} tenant app{" "}
+            {pluralize(counts.tenant_access, "access grant")}
           </li>
         );
       if (counts.billing_periods_draft > 0)
@@ -130,6 +134,20 @@ function buildItems(counts: DescendantCounts): React.ReactNode[] {
           <li key="rs">
             {fmt(counts.rate_schedules)} rate{" "}
             {pluralize(counts.rate_schedules, "schedule")}
+          </li>
+        );
+      if (counts.grid_tariffs > 0)
+        items.push(
+          <li key="gt">
+            {fmt(counts.grid_tariffs)} grid tariff{" "}
+            {pluralize(counts.grid_tariffs, "version")}
+          </li>
+        );
+      if (counts.microgrid_savings_settings > 0)
+        items.push(
+          <li key="ss">
+            {fmt(counts.microgrid_savings_settings)} savings{" "}
+            {pluralize(counts.microgrid_savings_settings, "setting")}
           </li>
         );
       if (counts.user_roles > 0)
@@ -160,24 +178,24 @@ function buildItems(counts: DescendantCounts): React.ReactNode[] {
             {fmt(counts.devices)} {pluralize(counts.devices, "device")}
           </li>
         );
-      if (counts.households > 0)
+      if (counts.tenants > 0)
         items.push(
-          <li key="households">
-            {fmt(counts.households)} {pluralize(counts.households, "household")}
+          <li key="tenants">
+            {fmt(counts.tenants)} {pluralize(counts.tenants, "tenant")}
           </li>
         );
-      if (counts.household_devices > 0)
+      if (counts.tenant_devices > 0)
         items.push(
           <li key="hd">
-            {fmt(counts.household_devices)} household↔meter{" "}
-            {pluralize(counts.household_devices, "link")}
+            {fmt(counts.tenant_devices)} tenant↔meter{" "}
+            {pluralize(counts.tenant_devices, "link")}
           </li>
         );
-      if (counts.household_users > 0)
+      if (counts.tenant_access > 0)
         items.push(
-          <li key="hu">
-            {fmt(counts.household_users)} household user{" "}
-            {pluralize(counts.household_users, "link")}
+          <li key="ta">
+            {fmt(counts.tenant_access)} tenant app{" "}
+            {pluralize(counts.tenant_access, "access grant")}
           </li>
         );
       if (counts.billing_periods_draft > 0)
@@ -207,6 +225,20 @@ function buildItems(counts: DescendantCounts): React.ReactNode[] {
           <li key="rs">
             {fmt(counts.rate_schedules)} rate{" "}
             {pluralize(counts.rate_schedules, "schedule")}
+          </li>
+        );
+      if (counts.grid_tariffs > 0)
+        items.push(
+          <li key="gt">
+            {fmt(counts.grid_tariffs)} grid tariff{" "}
+            {pluralize(counts.grid_tariffs, "version")}
+          </li>
+        );
+      if (counts.microgrid_savings_settings > 0)
+        items.push(
+          <li key="ss">
+            {fmt(counts.microgrid_savings_settings)} savings{" "}
+            {pluralize(counts.microgrid_savings_settings, "setting")}
           </li>
         );
       break;
@@ -224,24 +256,24 @@ function buildItems(counts: DescendantCounts): React.ReactNode[] {
             {fmt(counts.devices)} {pluralize(counts.devices, "device")}
           </li>
         );
-      if (counts.households > 0)
+      if (counts.tenants > 0)
         items.push(
-          <li key="households">
-            {fmt(counts.households)} {pluralize(counts.households, "household")}
+          <li key="tenants">
+            {fmt(counts.tenants)} {pluralize(counts.tenants, "tenant")}
           </li>
         );
-      if (counts.household_devices > 0)
+      if (counts.tenant_devices > 0)
         items.push(
           <li key="hd">
-            {fmt(counts.household_devices)} household↔meter{" "}
-            {pluralize(counts.household_devices, "link")}
+            {fmt(counts.tenant_devices)} tenant↔meter{" "}
+            {pluralize(counts.tenant_devices, "link")}
           </li>
         );
-      if (counts.household_users > 0)
+      if (counts.tenant_access > 0)
         items.push(
-          <li key="hu">
-            {fmt(counts.household_users)} household user{" "}
-            {pluralize(counts.household_users, "link")}
+          <li key="ta">
+            {fmt(counts.tenant_access)} tenant app{" "}
+            {pluralize(counts.tenant_access, "access grant")}
           </li>
         );
       if (counts.billing_periods_draft > 0)
@@ -273,6 +305,20 @@ function buildItems(counts: DescendantCounts): React.ReactNode[] {
             {pluralize(counts.rate_schedules, "schedule")}
           </li>
         );
+      if (counts.grid_tariffs > 0)
+        items.push(
+          <li key="gt">
+            {fmt(counts.grid_tariffs)} grid tariff{" "}
+            {pluralize(counts.grid_tariffs, "version")}
+          </li>
+        );
+      if (counts.microgrid_savings_settings > 0)
+        items.push(
+          <li key="ss">
+            {fmt(counts.microgrid_savings_settings)} savings{" "}
+            {pluralize(counts.microgrid_savings_settings, "setting")}
+          </li>
+        );
       break;
 
     case "edge":
@@ -282,12 +328,12 @@ function buildItems(counts: DescendantCounts): React.ReactNode[] {
             {fmt(counts.devices)} {pluralize(counts.devices, "device")}
           </li>
         );
-      if (counts.household_devices > 0)
+      if (counts.tenant_devices > 0)
         items.push(
           <li key="hd">
-            {fmt(counts.household_devices)} household↔meter{" "}
-            {pluralize(counts.household_devices, "link")} will be severed
-            (households preserved but will need meter re-linking before next
+            {fmt(counts.tenant_devices)} tenant↔meter{" "}
+            {pluralize(counts.tenant_devices, "link")} will be severed
+            (tenants preserved but will need meter re-linking before next
             close)
           </li>
         );
@@ -328,6 +374,9 @@ export function BlastRadiusList({ counts, asOf }: BlastRadiusListProps) {
     asOfLabel = asOf;
   }
 
+  const closedPeriodReadings =
+    counts.kind === "edge" ? counts.readings_in_closed_periods : 0;
+
   return (
     <div>
       {empty ? (
@@ -337,7 +386,15 @@ export function BlastRadiusList({ counts, asOf }: BlastRadiusListProps) {
       ) : (
         <ul className="my-2 list-disc space-y-0.5 pl-5">{items}</ul>
       )}
-      <p className="mt-2 text-[11px] text-muted-foreground">
+      {closedPeriodReadings > 0 && (
+        <Banner tone="warn" title="Readings from closed billing periods" className="mt-3">
+          {fmt(closedPeriodReadings)} meter{" "}
+          {pluralize(closedPeriodReadings, "reading")} taken during closed
+          billing periods will be deleted with this edge’s devices. The
+          closed bills keep their recorded start and end readings and totals.
+        </Banner>
+      )}
+      <p className="mt-2 text-caption text-muted-foreground">
         Counts as of {asOfLabel}
       </p>
     </div>

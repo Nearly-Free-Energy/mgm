@@ -32,6 +32,20 @@ function getDF(locale: string, opts: Intl.DateTimeFormatOptions): Intl.DateTimeF
   return df;
 }
 
+/**
+ * Options for a calendar day stored as YYYY-MM-DD (a DATE column, a billing
+ * period's start or end). `new Date("2026-03-01")` is UTC midnight, so it is
+ * formatted in UTC to keep the same day in every time zone, as `fmt.date`
+ * does in src/lib/gui/fmt.ts. Not for instants: give those the microgrid's
+ * time zone instead.
+ */
+export const CALENDAR_DAY_OPTS = {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+} as const satisfies Intl.DateTimeFormatOptions;
+
 const DEFAULT_OPTS: Intl.DateTimeFormatOptions = {
   year: "numeric",
   month: "short",
@@ -71,7 +85,7 @@ export function LocalDate({ value, locale, opts, relative, className, ...props }
   const d = value instanceof Date ? value : new Date(value);
   const text = relative ? timeAgo(d, lc) : formatLocalDate(d, lc, opts);
   return (
-    <span className={cn("font-mono tabular-nums", className)} {...props}>
+    <span className={cn("tabular-nums", className)} {...props}>
       {text}
     </span>
   );

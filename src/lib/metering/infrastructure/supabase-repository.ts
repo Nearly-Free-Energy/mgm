@@ -11,7 +11,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getCurrentUserRoles } from "@/lib/auth/access";
-import { isMeteringEnabled } from "@/lib/plugins/state";
+import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type {
   AssignmentLink,
   ManagedDevice,
@@ -20,8 +20,20 @@ import type {
   StoredConnection,
 } from "../repository";
 
+/** A calendar day, as `getHouseMeterIds` puts it into a PostgREST filter. */
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Tenant link roles whose meter measures what the house itself used. */
+const HOUSE_METER_ROLES = ["primary_consumption_meter", "secondary_meter"];
+
 function toError(error: { code?: string; message?: string }): RepositoryError {
   return { code: error.code, message: error.message ?? "Unknown database error" };
+}
+
+/** A failed read as the error a repository method throws. */
+function readFailed(what: string, error: { code?: string; message?: string }): Error {
+  const { code, message } = toError(error);
+  return new Error(`Could not read ${what}: ${message}${code ? ` (${code})` : ""}`);
 }
 
 export function createSupabaseMeteringRepository(
@@ -39,22 +51,32 @@ export function createSupabaseMeteringRepository(
       return getCurrentUserRoles(supabase);
     },
 
+    // Rejects when plugin state cannot be read, a database error included,
+    // so the capability can tell "off" from "unknown" and fail closed.
     async isPluginEnabled(organizationId: string) {
-      return isMeteringEnabled(supabase, organizationId);
+      return isPluginEnabledForOrg(supabase, organizationId, "metering");
     },
 
+    // The three lookups below throw when a select fails and return null only
+    // for a row that is not there, so a database that did not answer is not
+    // mistaken for a refusal of the person (the capability answers 503 for a
+    // throw, 403 for null). If a lookup is changed to return null on an
+    // error, every caller that treats null as "not in your organization"
+    // starts refusing people for read failures; revisit them together.
     async getMicrogridOrganization(microgridId: string) {
-      const { data: microgrid } = await supabase
+      const { data: microgrid, error: microgridError } = await supabase
         .from("microgrids")
         .select("id, community_id")
         .eq("id", microgridId)
         .maybeSingle<{ id: string; community_id: string }>();
+      if (microgridError) throw readFailed("the microgrid", microgridError);
       if (!microgrid) return null;
-      const { data: community } = await supabase
+      const { data: community, error: communityError } = await supabase
         .from("communities")
         .select("id, org_id")
         .eq("id", microgrid.community_id)
         .maybeSingle<{ id: string; org_id: string }>();
+      if (communityError) throw readFailed("the microgrid's community", communityError);
       if (!community) return null;
       return {
         microgridId: microgrid.id,
@@ -63,34 +85,37 @@ export function createSupabaseMeteringRepository(
       };
     },
 
-    async getHouseholdOrganization(householdId: string) {
-      const { data: household } = await supabase
-        .from("households")
+    async getTenantOrganization(tenantId: string) {
+      const { data: tenant, error } = await supabase
+        .from("tenants")
         .select("id, microgrid_id")
-        .eq("id", householdId)
+        .eq("id", tenantId)
         .maybeSingle<{ id: string; microgrid_id: string }>();
-      if (!household) return null;
-      const org = await this.getMicrogridOrganization(household.microgrid_id);
+      if (error) throw readFailed("the tenant", error);
+      if (!tenant) return null;
+      const org = await this.getMicrogridOrganization(tenant.microgrid_id);
       if (!org) return null;
       return {
-        householdId: household.id,
-        microgridId: household.microgrid_id,
+        tenantId: tenant.id,
+        microgridId: tenant.microgrid_id,
         orgId: org.orgId,
       };
     },
 
     async getDeviceOrganization(deviceId: string) {
-      const { data: device } = await supabase
+      const { data: device, error: deviceError } = await supabase
         .from("devices")
         .select("id, edge_id")
         .eq("id", deviceId)
         .maybeSingle<{ id: string; edge_id: string }>();
+      if (deviceError) throw readFailed("the device", deviceError);
       if (!device) return null;
-      const { data: edge } = await supabase
+      const { data: edge, error: edgeError } = await supabase
         .from("edges")
         .select("id, microgrid_id")
         .eq("id", device.edge_id)
         .maybeSingle<{ id: string; microgrid_id: string }>();
+      if (edgeError) throw readFailed("the device's edge", edgeError);
       if (!edge) return null;
       const org = await this.getMicrogridOrganization(edge.microgrid_id);
       if (!org) return null;
@@ -134,25 +159,28 @@ export function createSupabaseMeteringRepository(
     },
 
     async getMicrogridTimezone(microgridId: string) {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("microgrids")
         .select("timezone")
         .eq("id", microgridId)
-        .maybeSingle<{ timezone: string }>();
+        .maybeSingle<{ timezone: string | null }>();
+      if (error) throw readFailed("the microgrid's timezone", error);
       return data?.timezone ?? null;
     },
 
     async getManagedDevices(microgridId: string) {
-      const { data: edges } = await supabase
+      const { data: edges, error: edgesError } = await supabase
         .from("edges")
         .select("id, openems_edge_id")
         .eq("microgrid_id", microgridId);
+      if (edgesError) throw readFailed("edges", edgesError);
       const edgeIds = (edges ?? []).map((e) => e.id);
       if (edgeIds.length === 0) return [];
-      const { data: devices } = await supabase
+      const { data: devices, error: devicesError } = await supabase
         .from("devices")
         .select("id, edge_id, name, device_type, openems_component_id")
         .in("edge_id", edgeIds);
+      if (devicesError) throw readFailed("devices", devicesError);
       const edgeOpenemsById = new Map(
         (edges ?? []).map((e) => [e.id, e.openems_edge_id as string])
       );
@@ -170,6 +198,34 @@ export function createSupabaseMeteringRepository(
         edgeOpenemsId: edgeOpenemsById.get(d.edge_id) ?? "",
         componentId: d.openems_component_id ?? "",
       })) satisfies ManagedDevice[];
+    },
+
+    async getHouseMeterIds(microgridId: string, date: string) {
+      if (!DATE_KEY_RE.test(date)) throw new Error(`Invalid date key: ${date}`);
+      const { data: edges, error: edgesError } = await supabase
+        .from("edges")
+        .select("id")
+        .eq("microgrid_id", microgridId);
+      if (edgesError) throw readFailed("edges", edgesError);
+      const edgeIds = (edges ?? []).map((e) => e.id as string);
+      if (edgeIds.length === 0) return [];
+      const { data: devices, error: devicesError } = await supabase
+        .from("devices")
+        .select("id")
+        .in("edge_id", edgeIds);
+      if (devicesError) throw readFailed("devices", devicesError);
+      const deviceIds = (devices ?? []).map((d) => d.id as string);
+      if (deviceIds.length === 0) return [];
+      // Links in force on `date`: half-open periods, as 00058 defines them.
+      const { data: links, error: linksError } = await supabase
+        .from("tenant_devices")
+        .select("device_id")
+        .in("device_id", deviceIds)
+        .in("role", HOUSE_METER_ROLES)
+        .lte("effective_from", date)
+        .or(`effective_to.is.null,effective_to.gt.${date}`);
+      if (linksError) throw readFailed("tenant meter links", linksError);
+      return [...new Set(((links ?? []) as { device_id: string }[]).map((l) => l.device_id))];
     },
 
     async getMicrogridEdges(microgridId: string) {
@@ -199,22 +255,22 @@ export function createSupabaseMeteringRepository(
       return data?.ems_known_edge_ids ?? [];
     },
 
-    async getAssignmentLinks(householdId: string) {
+    async getAssignmentLinks(tenantId: string) {
       const { data } = await supabase
-        .from("household_devices")
-        .select("id, household_id, device_id, role, effective_from, effective_to")
-        .eq("household_id", householdId)
+        .from("tenant_devices")
+        .select("id, tenant_id, device_id, role, effective_from, effective_to")
+        .eq("tenant_id", tenantId)
         .order("effective_from", { ascending: true });
       return ((data ?? []) as {
         id: string;
-        household_id: string;
+        tenant_id: string;
         device_id: string;
         role: string;
         effective_from: string;
         effective_to: string | null;
       }[]).map((row) => ({
         id: row.id,
-        householdId: row.household_id,
+        tenantId: row.tenant_id,
         deviceId: row.device_id,
         role: row.role,
         effectiveFrom: row.effective_from,

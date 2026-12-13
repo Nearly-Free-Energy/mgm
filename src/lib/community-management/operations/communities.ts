@@ -12,7 +12,9 @@ import {
   accessDenied,
   mapRlsError,
   readOptionalString,
+  requireCommunityPlugin,
   requireScopedAccess,
+  lookupOrganization,
   UUID_RE,
 } from "./shared";
 import {
@@ -177,7 +179,9 @@ export async function updateCommunityOperation(
 
   // Preserve the route contract: an inaccessible or missing community is a
   // 403 here because organization resolution cannot distinguish the two.
-  const orgId = await repo.getCommunityOrganizationId(id);
+  const lookup = await lookupOrganization("community", () => repo.getCommunityOrganizationId(id));
+  if (!lookup.ok) return lookup;
+  const orgId = lookup.value;
   if (!orgId) {
     return accessDenied("Not authorized to update this community.");
   }
@@ -213,13 +217,5 @@ export async function assertCommunityPluginForOrganization(
   repo: CommunityManagementRepository,
   organizationId: string
 ): Promise<CommunityManagementError | null> {
-  if (!(await repo.isPluginEnabled(organizationId))) {
-    return communityFailure({
-      status: 409,
-      code: "community_management_disabled",
-      message:
-        "Community management is disabled for this organization. Enable it in Settings → Plugins; existing records are preserved.",
-    });
-  }
-  return null;
+  return requireCommunityPlugin(repo, organizationId);
 }

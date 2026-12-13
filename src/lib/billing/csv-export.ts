@@ -8,7 +8,7 @@
  *   - RFC 4180 compliance (CRLF, double-quote escaping).
  *   - UTF-8 BOM (`0xEF 0xBB 0xBF`) so Excel for Mac / Windows detects
  *     UTF-8 without falling back to the system locale and mangling
- *     accents in household names.
+ *     accents in tenant names.
  *   - Locale-neutral raw decimal values — operators' spreadsheets do the
  *     display formatting. We do NOT call `Intl.NumberFormat` or
  *     `toLocaleString`.
@@ -19,21 +19,22 @@
  * `Issue Date`, `Meter Type`, composed `Address`) so a CSV row and a
  * PDF for the same line item are byte-consistent at the cell level.
  *
- * VAT derivation mirrors `src/lib/invoices/render.tsx:1226-1243` — the
- * VAT column is derived from `community.invoice_config.tax.rate_pct`
- * via the "VAT-from-total" formula. The `rate_schedules.tax_rate`
- * multiplier (informational on the input) is NOT used for column
- * derivation; PDFs and CSVs must agree on the same tax convention.
+ * Service Charge, Taxable Subtotal and VAT are each bill's own stored
+ * parts (`@/lib/billing/bill-parts`), which the PDF shows too. A bill that
+ * stores none falls back to the tariff's service charge and to VAT derived
+ * from the total with `community.invoice_config.tax.rate_pct`, as every
+ * bill did before parts were stored.
  *
  * Pure function — no I/O, no `Date.now()`, no DB access. All inputs are
  * explicit so the helper is fully unit-testable.
  */
 
 import { roundKwh, roundAmount } from "./precision";
+import { storedBillParts } from "./bill-parts";
 
 /** Per-row input to {@link buildBillingPeriodCsv}. */
 export interface CsvExportRow {
-  household: {
+  tenant: {
     display_name: string;
     account_number: string | null;
     meter_serial: string | null;
@@ -50,6 +51,13 @@ export interface CsvExportRow {
   lineItem: {
     id: string;
     invoice_number: string | null;
+    /** The day the bill was issued (`YYYY-MM-DD`), or null while it is not. */
+    issue_date: string | null;
+    /** The bill's stored parts; all null for a bill that stores none. */
+    service_charge_amount?: number | string | null;
+    net_amount?: number | string | null;
+    tax_amount?: number | string | null;
+    tax_rate?: number | string | null;
     created_at: string;
     start_kwh: number | null;
     end_kwh: number | null;
@@ -136,7 +144,7 @@ function csvCell(value: unknown): string {
 
 /** Compose the service Address from the same 5 fields as the PDF renderer
  * (`render.tsx:665-674`): filter empty/blank, comma-join the rest. */
-function composeAddress(h: CsvExportRow["household"]): string {
+function composeAddress(h: CsvExportRow["tenant"]): string {
   return [
     h.unit_label,
     h.address_line1,
@@ -155,7 +163,11 @@ function titleCaseCustomerType(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
 
-/** Issue Date is `created_at` rendered as ISO date `YYYY-MM-DD`. */
+/**
+ * Issue Date is the bill's stored `issue_date`, `YYYY-MM-DD`. A bill that is
+ * not issued yet (its period is open and nobody has downloaded it) has none,
+ * and its cell is empty, as its invoice number's is.
+ */
 function isoDate(iso: string | null): string {
   if (!iso) return "";
   // ISO timestamps from Postgres: `YYYY-MM-DDTHH:MM:SS…` — take the date prefix.
@@ -196,7 +208,7 @@ export const UTF8_BOM = "﻿";
  *     to bytes `0xEF 0xBB 0xBF`.
  *   - One header row + N data rows separated by `\r\n` (RFC 4180).
  *   - Per-tier columns are expanded in `rateSchedule.tiers` order.
- *   - Rows are sorted by `household.display_name` (case-insensitive,
+ *   - Rows are sorted by `tenant.display_name` (case-insensitive,
  *     locale-stable via `localeCompare`); ties broken by `lineItem.id`.
  *   - Empty rows array → header-only CSV.
  */
@@ -216,7 +228,7 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
   const header: string[] = [
     "Invoice Number",
     "Issue Date",
-    "Household",
+    "Tenant",
     "Account Number",
     "OpenEMS Meter ID",
     "Meter Serial",
@@ -247,8 +259,8 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
 
   // ── Sort rows (stable secondary by line-item id) ──────────────────────────
   const sortedRows = [...input.rows].sort((a, b) => {
-    const nameCmp = a.household.display_name.localeCompare(
-      b.household.display_name,
+    const nameCmp = a.tenant.display_name.localeCompare(
+      b.tenant.display_name,
     );
     if (nameCmp !== 0) return nameCmp;
     return a.lineItem.id.localeCompare(b.lineItem.id);
@@ -256,7 +268,7 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
 
   // ── Data rows ─────────────────────────────────────────────────────────────
   const dataRows: string[][] = sortedRows.map((row) => {
-    const { household: h, device, lineItem: li } = row;
+    const { tenant: h, device, lineItem: li } = row;
 
     // Tier lookup by label — handles tier_breakdown arrays that have
     // shifted order or omit unreached tiers entirely.
@@ -286,17 +298,27 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
       }
     }
 
-    // Derive Taxable Subtotal + VAT to MATCH the PDF (see
-    // `render.tsx:1226-1243`).
+    // Service Charge, Taxable Subtotal and VAT are the bill's own stored
+    // parts (20261212110000), as on the PDF. A bill that stores none (its
+    // period is pinned to no tariff) falls back to the tariff's service
+    // charge and the VAT-from-total derivation below.
+    const parts = storedBillParts(li);
     const totalAmount = li.total_amount ?? 0;
     const energySubtotal = (li.tier_breakdown ?? []).reduce(
       (acc, tb) => acc + (tb.amount ?? 0),
       0,
     );
-    const preTaxSubtotal = energySubtotal + serviceCharge;
+    const rowServiceCharge = parts ? roundAmount(parts.serviceCharge) : serviceCharge;
+    const preTaxSubtotal = energySubtotal + rowServiceCharge;
     let taxableSubtotal: number;
     let vatCell: string;
-    if (showTax) {
+    if (parts) {
+      taxableSubtotal = roundAmount(parts.net);
+      vatCell =
+        tax?.show_section !== false && parts.taxRatePct > 0
+          ? csvCell(roundAmount(parts.tax))
+          : "";
+    } else if (showTax) {
       const net = roundAmount(totalAmount / (1 + taxRatePct / 100));
       const vat = roundAmount(totalAmount - net);
       taxableSubtotal = net;
@@ -316,7 +338,7 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
 
     return [
       csvCell(li.invoice_number),
-      csvCell(isoDate(li.created_at)),
+      csvCell(isoDate(li.issue_date)),
       csvCell(h.display_name),
       csvCell(h.account_number),
       csvCell(device?.openems_component_id ?? null),
@@ -333,7 +355,7 @@ export function buildBillingPeriodCsv(input: CsvExportInput): string {
       csvCell(li.end_kwh == null ? null : roundKwh(li.end_kwh)),
       csvCell(li.usage_kwh == null ? null : roundKwh(li.usage_kwh)),
       ...tierCells,
-      csvCell(serviceCharge),
+      csvCell(rowServiceCharge),
       csvCell(taxableSubtotal),
       vatCell,
       csvCell(roundAmount(totalAmount)),

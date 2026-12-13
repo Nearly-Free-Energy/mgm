@@ -5,20 +5,23 @@
  *   (1) Happy path → 200 PDF stream with `Content-Disposition: inline`
  *   (2) 403 for cross-org caller — no renderer call
  *   (3) 404 for RLS-hidden / missing community
- *   (4) 400 for malformed UUID / JSON / Zod validation
+ *   (4) 400 for malformed UUID / JSON / Zod validation; a malformed body is
+ *       answered before the community is read
  *   (5) Permission gate runs BEFORE rendering (renderer NOT invoked on 403/404)
  *   (6) Preview does NOT call fn_next_invoice_number (RPC count = 0)
  *   (7) Empty invoice_prefix yields PREVIEW-{year}-PREVIEW invoice number
  *      (verified via the helper unit test below)
  *   (8) No-microgrid path uses the synthetic 1-tier rate schedule
  *      (verified via the helper unit test below)
+ *   (9) A posted logo path is signed only when it names a file in the
+ *       community's own folder
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 process.env.SUPABASE_SERVICE_ROLE_KEY ??= "service-role-test-key";
-process.env.NEXT_PUBLIC_SUPABASE_URL ??= "http://localhost:54321";
+process.env.MGM_PUBLIC_SUPABASE_URL ??= "http://localhost:54321";
 
 const COMMUNITY_ID = "550e8400-e29b-41d4-a716-446655440010";
 const ORG_ID = "550e8400-e29b-41d4-a716-446655440020";
@@ -51,12 +54,14 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ from: mockFrom, rpc: mockRpc }),
 }));
 
+const createSignedUrlMock = vi.fn<
+  (path: string, ttl: number) => Promise<{ data: { signedUrl: string }; error: null }>
+>(() => Promise.resolve({ data: { signedUrl: "" }, error: null }));
 vi.mock("@/lib/supabase/service", () => ({
   createServiceClient: () => ({
     storage: {
       from: () => ({
-        createSignedUrl: () =>
-          Promise.resolve({ data: { signedUrl: "" }, error: null }),
+        createSignedUrl: (path: string, ttl: number) => createSignedUrlMock(path, ttl),
       }),
     },
   }),
@@ -181,6 +186,40 @@ describe("POST /api/communities/[id]/invoice-preview", () => {
     );
   });
 
+  describe("(9) the posted logo path", () => {
+    const withLogo = (path: string) => ({
+      ...VALID_BODY,
+      invoice_config: {
+        ...VALID_BODY.invoice_config,
+        branding: { ...VALID_BODY.invoice_config.branding, logo_storage_path: path },
+      },
+    });
+
+    it("signs a file in the community's own folder", async () => {
+      const path = `${COMMUNITY_ID}/${"a".repeat(64)}.png`;
+      const { POST } = await import("../route");
+      const res = await POST(makeRequest(withLogo(path)), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status).toBe(200);
+      expect(createSignedUrlMock).toHaveBeenCalledWith(path, expect.any(Number));
+    });
+
+    it.each([
+      ["another community's folder", `550e8400-e29b-41d4-a716-446655449999/${"a".repeat(64)}.png`],
+      ["no folder", "logo.png"],
+      ["a climb out of the folder", `${COMMUNITY_ID}/../logo.png`],
+    ])("previews without a logo, signing nothing, for %s", async (_, path) => {
+      const { POST } = await import("../route");
+      const res = await POST(makeRequest(withLogo(path)), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status).toBe(200);
+      expect(createSignedUrlMock).not.toHaveBeenCalled();
+      expect((renderMock.mock.calls[0]![0] as Record<string, unknown>).logoBytes).toBeNull();
+    });
+  });
+
   it("(2) cross-org → 403 (renderer NOT invoked)", async () => {
     canAccessOrgReturn = false;
     const { POST } = await import("../route");
@@ -233,6 +272,37 @@ describe("POST /api/communities/[id]/invoice-preview", () => {
       { params: Promise.resolve({ id: COMMUNITY_ID }) },
     );
     expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Invoice configuration is invalid. Save your changes to see the field errors.",
+      field: "invoice_config",
+      code: "invalid_body",
+    });
+  });
+
+  it.each([
+    ["a lowercase prefix", { ...VALID_BODY, invoice_prefix: "nfe" }, "invoice_prefix", "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01)."],
+    ["a missing prefix", { invoice_config: VALID_BODY.invoice_config }, "invoice_prefix", "invoice_prefix must be a string or null."],
+    ["an unknown top-level key", { ...VALID_BODY, extra: 1 }, undefined, "Unknown field: extra"],
+    ["an array body", [VALID_BODY], undefined, "Request body must be an object"],
+  ])("(4d) %s → 400 invalid_body, before the community is read", async (_label, payload, field, error) => {
+    const { POST } = await import("../route");
+    const res = await POST(makeRequest(payload), {
+      params: Promise.resolve({ id: COMMUNITY_ID }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error, ...(field ? { field } : {}), code: "invalid_body" });
+    expect(mockFrom).not.toHaveBeenCalled();
+    expect(renderMock).not.toHaveBeenCalled();
+  });
+
+  it("(4e) an empty prefix is read as no prefix", async () => {
+    const { POST } = await import("../route");
+    const res = await POST(makeRequest({ ...VALID_BODY, invoice_prefix: "" }), {
+      params: Promise.resolve({ id: COMMUNITY_ID }),
+    });
+    expect(res.status).toBe(200);
+    const passed = renderMock.mock.calls[0]![0] as { invoiceNumber: string };
+    expect(passed.invoiceNumber).toMatch(/^PREVIEW-\d{4}-PREVIEW$/);
   });
 
   it("(6) preview does NOT call fn_next_invoice_number", async () => {

@@ -7,8 +7,8 @@
  *   1. Local Supabase CLI running: `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase start`
  *      (then `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset` to re-apply
  *      migrations), or `./setup.sh`
- *   2. SUPABASE_JWT_SECRET set in .env.local (get from: `supabase status | grep 'JWT secret'`)
- *   3. NEXT_PUBLIC_SUPABASE_ANON_KEY set in .env.local
+ *   2. SUPABASE_JWT_SECRET set in .env.local (get from: `supabase status -o env | grep '^JWT_SECRET='`)
+ *   3. MGM_PUBLIC_SUPABASE_ANON_KEY set in .env.local (written by ./setup.sh)
  *
  * Opt-out:
  *   SKIP_RLS_TESTS=1  — skips the suite cleanly (for CI without local Supabase)
@@ -20,7 +20,7 @@
  *
  * Tables covered (all 10 AC-required tables):
  *   organizations, communities, microgrids, edges, devices,
- *   household_devices, households, billing_periods, billing_line_items, user_roles
+ *   tenant_devices, tenants, billing_periods, billing_line_items, user_roles
  *
  * Helper functions tested:
  *   is_super_admin(), user_can_access_org(), user_can_access_microgrid()
@@ -36,6 +36,7 @@ import {
   cleanupTestData,
   LOCAL_SUPABASE_URL,
   type TestUser,
+  testAnonKey,
 } from "./rls.helpers";
 
 // ── Fixture IDs (deterministic — simplifies cleanup) ──────────────────────
@@ -63,9 +64,9 @@ const FIXTURE = {
   deviceA: "aaaaaaaa-aaaa-4000-8004-000000000001",
   deviceB: "bbbbbbbb-bbbb-4000-8004-000000000001",
 
-  // Households
-  householdA: "aaaaaaaa-aaaa-4000-8005-000000000001",
-  householdB: "bbbbbbbb-bbbb-4000-8005-000000000001",
+  // Tenants
+  tenantA: "aaaaaaaa-aaaa-4000-8005-000000000001",
+  tenantB: "bbbbbbbb-bbbb-4000-8005-000000000001",
 
   // Billing periods
   billingPeriodA: "aaaaaaaa-aaaa-4000-8006-000000000001",
@@ -75,7 +76,7 @@ const FIXTURE = {
   lineItemA: "aaaaaaaa-aaaa-4000-8007-000000000001",
   lineItemB: "bbbbbbbb-bbbb-4000-8007-000000000001",
 
-  // household_devices rows are created without explicit IDs (no AC requirement for deterministic IDs there)
+  // tenant_devices rows are created without explicit IDs (no AC requirement for deterministic IDs there)
 };
 
 // ── Test state ────────────────────────────────────────────────────────────
@@ -90,6 +91,8 @@ const testUserEmails = [
   "rls-test-userb@test.local",
   "rls-test-userc@test.local",
   "rls-test-userd@test.local",
+  // Created by the user_roles case for a manager who rents.
+  "rls-test-usere@test.local",
 ];
 
 // ── Setup / teardown ──────────────────────────────────────────────────────
@@ -107,7 +110,7 @@ beforeAll(async () => {
     userEmails: testUserEmails,
   });
 
-  // ── Insert fixture orgs, communities, microgrids, edges, devices, households ──
+  // ── Insert fixture orgs, communities, microgrids, edges, devices, tenants ──
 
   const { error: orgError } = await svc.from("organizations").insert([
     { id: FIXTURE.orgA, name: "Test Org NFE-A" },
@@ -171,36 +174,36 @@ beforeAll(async () => {
   ]);
   if (devError) throw new Error(`[fixture] devices: ${devError.message}`);
 
-  const { error: hhError } = await svc.from("households").insert([
+  const { error: hhError } = await svc.from("tenants").insert([
     {
-      id: FIXTURE.householdA,
+      id: FIXTURE.tenantA,
       microgrid_id: FIXTURE.microgridA,
-      display_name: "Household A",
+      display_name: "Tenant A",
       primary_phone: "+256700000001",
     },
     {
-      id: FIXTURE.householdB,
+      id: FIXTURE.tenantB,
       microgrid_id: FIXTURE.microgridB,
-      display_name: "Household B",
+      display_name: "Tenant B",
       primary_phone: "+256700000002",
     },
   ]);
-  if (hhError) throw new Error(`[fixture] households: ${hhError.message}`);
+  if (hhError) throw new Error(`[fixture] tenants: ${hhError.message}`);
 
-  // household_devices (one primary_consumption_meter per household)
-  const { error: hhdError } = await svc.from("household_devices").insert([
+  // tenant_devices (one primary_consumption_meter per tenant)
+  const { error: hhdError } = await svc.from("tenant_devices").insert([
     {
-      household_id: FIXTURE.householdA,
+      tenant_id: FIXTURE.tenantA,
       device_id: FIXTURE.deviceA,
       role: "primary_consumption_meter",
     },
     {
-      household_id: FIXTURE.householdB,
+      tenant_id: FIXTURE.tenantB,
       device_id: FIXTURE.deviceB,
       role: "primary_consumption_meter",
     },
   ]);
-  if (hhdError) throw new Error(`[fixture] household_devices: ${hhdError.message}`);
+  if (hhdError) throw new Error(`[fixture] tenant_devices: ${hhdError.message}`);
 
   // billing_periods
   const { error: bpError } = await svc.from("billing_periods").insert([
@@ -226,7 +229,7 @@ beforeAll(async () => {
     {
       id: FIXTURE.lineItemA,
       billing_period_id: FIXTURE.billingPeriodA,
-      household_id: FIXTURE.householdA,
+      tenant_id: FIXTURE.tenantA,
       device_id: FIXTURE.deviceA,
       usage_kwh: 100,
       total_amount: 25000,
@@ -234,7 +237,7 @@ beforeAll(async () => {
     {
       id: FIXTURE.lineItemB,
       billing_period_id: FIXTURE.billingPeriodB,
-      household_id: FIXTURE.householdB,
+      tenant_id: FIXTURE.tenantB,
       device_id: FIXTURE.deviceB,
       usage_kwh: 80,
       total_amount: 20000,
@@ -640,104 +643,104 @@ describe("RLS: devices", () => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════
-// 6. households
+// 6. tenants
 // ══════════════════════════════════════════════════════════════════════════
 
-describe("RLS: households", () => {
-  it("User A reads own household", async () => {
+describe("RLS: tenants", () => {
+  it("User A reads own tenant", async () => {
     if (skipIfRequested()) return;
     const { data, error } = await userA.client
-      .from("households")
+      .from("tenants")
       .select("id")
-      .eq("id", FIXTURE.householdA);
+      .eq("id", FIXTURE.tenantA);
     expect(error).toBeNull();
     expect(data?.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("User A cannot read Household B", async () => {
+  it("User A cannot read Tenant B", async () => {
     if (skipIfRequested()) return;
-    await expectZeroRows(userA.client, "households", {
+    await expectZeroRows(userA.client, "tenants", {
       column: "id",
-      value: FIXTURE.householdB,
+      value: FIXTURE.tenantB,
     });
   });
 
-  it("User C (no role) cannot read any household", async () => {
+  it("User C (no role) cannot read any tenant", async () => {
     if (skipIfRequested()) return;
-    await expectZeroRows(userC.client, "households", {
+    await expectZeroRows(userC.client, "tenants", {
       column: "id",
-      value: FIXTURE.householdA,
+      value: FIXTURE.tenantA,
     });
   });
 
-  it("User D (super_admin) reads both households", async () => {
+  it("User D (super_admin) reads both tenants", async () => {
     if (skipIfRequested()) return;
     const { data, error } = await userD.client
-      .from("households")
+      .from("tenants")
       .select("id")
-      .in("id", [FIXTURE.householdA, FIXTURE.householdB]);
+      .in("id", [FIXTURE.tenantA, FIXTURE.tenantB]);
     expect(error).toBeNull();
     expect(data?.length).toBe(2);
   });
 
-  it("User A cannot INSERT household into Microgrid B", async () => {
+  it("User A cannot INSERT tenant into Microgrid B", async () => {
     if (skipIfRequested()) return;
-    await expectWriteDenied(userA.client, "households", {
+    await expectWriteDenied(userA.client, "tenants", {
       microgrid_id: FIXTURE.microgridB,
-      display_name: "Unauthorized Household",
+      display_name: "Unauthorized Tenant",
     });
   });
 });
 
 // ══════════════════════════════════════════════════════════════════════════
-// 7. household_devices
+// 7. tenant_devices
 // ══════════════════════════════════════════════════════════════════════════
 
-describe("RLS: household_devices", () => {
-  it("User A reads own household_devices", async () => {
+describe("RLS: tenant_devices", () => {
+  it("User A reads own tenant_devices", async () => {
     if (skipIfRequested()) return;
     const { data, error } = await userA.client
-      .from("household_devices")
+      .from("tenant_devices")
       .select("id")
-      .eq("household_id", FIXTURE.householdA);
+      .eq("tenant_id", FIXTURE.tenantA);
     expect(error).toBeNull();
     expect(data?.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("User A cannot read Household B devices", async () => {
+  it("User A cannot read Tenant B devices", async () => {
     if (skipIfRequested()) return;
     const { data, error } = await userA.client
-      .from("household_devices")
+      .from("tenant_devices")
       .select("id")
-      .eq("household_id", FIXTURE.householdB);
+      .eq("tenant_id", FIXTURE.tenantB);
     const count = error ? 0 : (data ?? []).length;
     expect(count).toBe(0);
   });
 
-  it("User C (no role) cannot read any household_devices", async () => {
+  it("User C (no role) cannot read any tenant_devices", async () => {
     if (skipIfRequested()) return;
     const { data } = await userC.client
-      .from("household_devices")
+      .from("tenant_devices")
       .select("id")
-      .eq("household_id", FIXTURE.householdA);
+      .eq("tenant_id", FIXTURE.tenantA);
     expect((data ?? []).length).toBe(0);
   });
 
-  it("User D (super_admin) reads both household_devices", async () => {
+  it("User D (super_admin) reads both tenant_devices", async () => {
     if (skipIfRequested()) return;
     const { data, error } = await userD.client
-      .from("household_devices")
+      .from("tenant_devices")
       .select("id")
-      .in("household_id", [FIXTURE.householdA, FIXTURE.householdB]);
+      .in("tenant_id", [FIXTURE.tenantA, FIXTURE.tenantB]);
     expect(error).toBeNull();
     expect(data?.length).toBe(2);
   });
 
-  it("User A cannot INSERT household_device linking Household B to Device A", async () => {
+  it("User A cannot INSERT tenant_device linking Tenant B to Device A", async () => {
     if (skipIfRequested()) return;
-    // This would be a cross-org link — both RLS on household_devices AND the FK chain should block.
-    await expectWriteDenied(userA.client, "household_devices", {
-      household_id: FIXTURE.householdB,
+    // This would be a cross-org link — both RLS on tenant_devices AND the FK chain should block.
+    await expectWriteDenied(userA.client, "tenant_devices", {
+      tenant_id: FIXTURE.tenantB,
       device_id: FIXTURE.deviceA,
       role: "secondary_meter",
     });
@@ -841,7 +844,7 @@ describe("RLS: billing_line_items", () => {
     if (skipIfRequested()) return;
     await expectWriteDenied(userA.client, "billing_line_items", {
       billing_period_id: FIXTURE.billingPeriodB,
-      household_id: FIXTURE.householdB,
+      tenant_id: FIXTURE.tenantB,
       usage_kwh: 50,
       total_amount: 12500,
     });
@@ -903,9 +906,11 @@ describe("RLS: user_roles", () => {
     });
   });
 
-  it("User D (super_admin) can INSERT a user_roles row", async () => {
+  it("User D (super_admin) cannot INSERT a user_roles row directly", async () => {
     if (skipIfRequested()) return;
-    // Insert a temporary role row, then clean it up
+    // Role changes go through fn_change_user_role, which checks the change;
+    // a direct insert would skip those checks
+    // (20261114222000_chain_matches_production_grants.sql).
     const { data, error } = await userD.client
       .from("user_roles")
       .insert({
@@ -915,14 +920,44 @@ describe("RLS: user_roles", () => {
         scope_id: FIXTURE.orgA,
       })
       .select("id");
-    expect(error).toBeNull();
-    expect(data?.length).toBeGreaterThanOrEqual(1);
+    expect(error?.code).toBe("42501");
+    expect(data).toBeNull();
 
-    // Cleanup: delete the temporary row
-    if (data?.[0]?.id) {
-      const svc = await serviceClient();
-      await svc.from("user_roles").delete().eq("id", data[0].id);
-    }
+    const svc = await serviceClient();
+    const { data: rows } = await svc
+      .from("user_roles")
+      .select("id")
+      .eq("user_id", userC.userId)
+      .eq("scope_id", FIXTURE.orgA)
+      .eq("role", "org_manager");
+    expect(rows).toEqual([]);
+  });
+
+  it("User D (super_admin) removing a manager who rents, as DELETE /api/users/[id] does, removes only the staff row", async () => {
+    if (skipIfRequested()) return;
+    // The route's own query (src/app/api/users/[id]/route.ts), with the
+    // caller's client: a tenant row (RFC mgm#197) is the person's access to
+    // the unit they rent, given and removed from the tenant record.
+    const renter = await createTestUser({
+      email: testUserEmails[4],
+      role: "org_manager",
+      scopeId: FIXTURE.orgA,
+      extraRoles: [{ role: "tenant", scopeType: "tenant", scopeId: FIXTURE.tenantA }],
+    });
+    const svc = await serviceClient();
+    const rowsOf = async () =>
+      (await svc.from("user_roles").select("id, role, scope_type, scope_id").eq("user_id", renter.userId).order("role")).data;
+    const tenantRows = (await rowsOf())?.filter((r) => r.role === "tenant");
+    expect(tenantRows).toHaveLength(1);
+
+    const { error, count } = await userD.client
+      .from("user_roles")
+      .delete({ count: "exact" })
+      .eq("user_id", renter.userId)
+      .neq("role", "tenant");
+    expect(error).toBeNull();
+    expect(count).toBe(1);
+    expect(await rowsOf()).toEqual(tenantRows);
   });
 });
 
@@ -1224,52 +1259,52 @@ describe("RLS: /api/edges cross-org POST denied (#77)", () => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════
-// RLS: household creation via fn_create_household_with_meter RPC (#74)
+// RLS: tenant creation via fn_create_tenant_with_meter RPC (#74)
 // Verifies the wizard's server-side save path is denied cross-org.
-// The RPC is SECURITY INVOKER, so the underlying households INSERT RLS
+// The RPC is SECURITY INVOKER, so the underlying tenants INSERT RLS
 // policy is the authoritative gate. This test asserts that a cross-org
 // org_manager cannot invoke the RPC successfully against another org's
 // microgrid — either the RLS denies (42501) or one of the RPC's safety
 // guards trips.
 // ══════════════════════════════════════════════════════════════════════════
 
-describe("RLS: fn_create_household_with_meter cross-org denied (#74)", () => {
-  it("User A (org_manager for Org A) cannot create a household on Microgrid B via the RPC", async () => {
+describe("RLS: fn_create_tenant_with_meter cross-org denied (#74)", () => {
+  it("User A (org_manager for Org A) cannot create a tenant on Microgrid B via the RPC", async () => {
     if (skipIfRequested()) return;
 
     // User A calls the RPC targeting Microgrid B (belongs to Org B) and
-    // Device B (also Org B). RLS on households INSERT must deny.
+    // Device B (also Org B). RLS on tenants INSERT must deny.
     const { data, error } = await userA.client.rpc(
-      "fn_create_household_with_meter",
+      "fn_create_tenant_with_meter",
       {
         p_microgrid_id: FIXTURE.microgridB,
-        p_display_name: "Cross-org household attempt",
+        p_display_name: "Cross-org tenant attempt",
         p_device_id: FIXTURE.deviceB,
       }
     );
 
     // Must not succeed — either an error surfaces, or data is null, but
-    // critically there must NOT be a new household row for this call.
+    // critically there must NOT be a new tenant row for this call.
     const succeeded = !error && typeof data === "string" && data.length > 0;
     expect(
       succeeded,
-      `Expected cross-org RPC call to be denied but it returned household_id=${data}`
+      `Expected cross-org RPC call to be denied but it returned tenant_id=${data}`
     ).toBe(false);
 
-    // Belt-and-braces: confirm no household row was created by checking
+    // Belt-and-braces: confirm no tenant row was created by checking
     // via service client that the RPC's returned id (if any) doesn't exist.
     if (typeof data === "string" && data.length > 0) {
       const svc = await (await import("./rls.helpers")).serviceClient();
-      await svc.from("households").delete().eq("id", data);
+      await svc.from("tenants").delete().eq("id", data);
     }
   });
 
-  it("User A can create a household on Microgrid A (own org) via the RPC", async () => {
+  it("User A can create a tenant on Microgrid A (own org) via the RPC", async () => {
     if (skipIfRequested()) return;
 
     // Seed a fresh consumption_meter device on Edge A that has no
     // primary_consumption_meter assignment yet. We have to do this through
-    // service_role because the partial unique index on household_devices
+    // service_role because the partial unique index on tenant_devices
     // blocks reuse of FIXTURE.deviceA.
     const svc = await (await import("./rls.helpers")).serviceClient();
     const tmpDeviceId = "aaaaaaaa-aaaa-4000-8004-00000000007a";
@@ -1283,7 +1318,7 @@ describe("RLS: fn_create_household_with_meter cross-org denied (#74)", () => {
 
     try {
       const { data, error } = await userA.client.rpc(
-        "fn_create_household_with_meter",
+        "fn_create_tenant_with_meter",
         {
           p_microgrid_id: FIXTURE.microgridA,
           p_display_name: "rls-hh-rpc-own-success",
@@ -1298,9 +1333,9 @@ describe("RLS: fn_create_household_with_meter cross-org denied (#74)", () => {
         (error?.message ?? "").includes("row-level security");
       expect(isRlsError, `unexpected RLS error: ${error?.message}`).toBe(false);
 
-      // Cleanup: remove the created household (cascades household_devices).
+      // Cleanup: remove the created tenant (cascades tenant_devices).
       if (typeof data === "string" && data.length > 0) {
-        await svc.from("households").delete().eq("id", data);
+        await svc.from("tenants").delete().eq("id", data);
       }
     } finally {
       await svc.from("devices").delete().eq("id", tmpDeviceId);
@@ -1315,12 +1350,12 @@ describe("RLS: fn_create_household_with_meter cross-org denied (#74)", () => {
 // context applies to the underlying tables. An org_manager for Org A
 // must not be able to read activity rows belonging to Org B's microgrid.
 //
-// Test strategy:
-//   - User A (org_manager for Org A) queries the VIEW filtered to
-//     microgridB (belonging to Org B) → expects zero rows.
-//   - User A queries the VIEW filtered to microgridA (own org) → may get
-//     rows (non-zero is acceptable; we only assert no error AND zero for B).
-//   - User D (super_admin) can read both.
+// No application code reads this legacy view, and since
+// 20261114222000_chain_matches_production_grants.sql no API role holds a
+// grant on it, as on NFE's production database. Every read is refused with
+// 42501; the cross-org test below still passes because a refusal returns no
+// rows. If the view gets a grant again, the isolation test is the one that
+// matters.
 // ══════════════════════════════════════════════════════════════════════════
 
 describe("RLS: microgrid_recent_activity VIEW cross-org isolation (#73)", () => {
@@ -1332,7 +1367,7 @@ describe("RLS: microgrid_recent_activity VIEW cross-org isolation (#73)", () => 
       .select("microgrid_id, kind, description")
       .eq("microgrid_id", FIXTURE.microgridB);
 
-    // RLS via security_invoker: the underlying billing_periods, households, devices
+    // RLS via security_invoker: the underlying billing_periods, tenants, devices
     // tables all enforce org-scoped access. Zero rows (or error) expected.
     const count = error ? 0 : (data ?? []).length;
     expect(
@@ -1341,43 +1376,22 @@ describe("RLS: microgrid_recent_activity VIEW cross-org isolation (#73)", () => 
     ).toBe(0);
   });
 
-  it("User A can read activity for Microgrid A (own org)", async () => {
+  it("no API role can read the view, own org included", async () => {
     if (skipIfRequested()) return;
 
-    // This should not error — may return 0 rows if no events, but should not be denied.
-    const { error } = await userA.client
-      .from("microgrid_recent_activity")
-      .select("microgrid_id, kind")
-      .eq("microgrid_id", FIXTURE.microgridA);
-
-    // No RLS-block error expected for own org.
-    const isRlsError =
-      error?.code === "42501" ||
-      (error?.message ?? "").includes("row-level security");
-    expect(
-      isRlsError,
-      `Unexpected RLS block on own microgrid: ${error?.message}`
-    ).toBe(false);
-  });
-
-  it("User D (super_admin) can read activity for both microgrids", async () => {
-    if (skipIfRequested()) return;
-
-    // super_admin bypasses all RLS — should be able to query both.
-    const [resA, resB] = await Promise.all([
-      userD.client
+    const [ownOrg, superAdmin] = await Promise.all([
+      userA.client
         .from("microgrid_recent_activity")
-        .select("microgrid_id")
+        .select("microgrid_id, kind")
         .eq("microgrid_id", FIXTURE.microgridA),
       userD.client
         .from("microgrid_recent_activity")
         .select("microgrid_id")
-        .eq("microgrid_id", FIXTURE.microgridB),
+        .eq("microgrid_id", FIXTURE.microgridA),
     ]);
 
-    // No errors expected for super_admin.
-    expect(resA.error, `super_admin error on A: ${resA.error?.message}`).toBeNull();
-    expect(resB.error, `super_admin error on B: ${resB.error?.message}`).toBeNull();
+    expect(ownOrg.error?.code).toBe("42501");
+    expect(superAdmin.error?.code).toBe("42501");
   });
 });
 
@@ -1399,7 +1413,7 @@ const DELETE_FIXTURE = {
   microgrid: "cccccccc-0089-4000-8002-000000000001",
   edge: "cccccccc-0089-4000-8003-000000000001",
   device: "cccccccc-0089-4000-8004-000000000001",
-  household: "cccccccc-0089-4000-8005-000000000001",
+  tenant: "cccccccc-0089-4000-8005-000000000001",
   billingPeriod: "cccccccc-0089-4000-8006-000000000001",
   lineItem: "cccccccc-0089-4000-8007-000000000001",
 };
@@ -1438,13 +1452,13 @@ async function seedEntityDeleteFixture(): Promise<void> {
     device_type: "consumption_meter",
     openems_component_id: "rls-delete-meter",
   });
-  await svc.from("households").insert({
-    id: DELETE_FIXTURE.household,
+  await svc.from("tenants").insert({
+    id: DELETE_FIXTURE.tenant,
     microgrid_id: DELETE_FIXTURE.microgrid,
-    display_name: "UX6 Delete Household",
+    display_name: "UX6 Delete Tenant",
   });
-  await svc.from("household_devices").insert({
-    household_id: DELETE_FIXTURE.household,
+  await svc.from("tenant_devices").insert({
+    tenant_id: DELETE_FIXTURE.tenant,
     device_id: DELETE_FIXTURE.device,
     role: "primary_consumption_meter",
   });
@@ -1458,7 +1472,7 @@ async function seedEntityDeleteFixture(): Promise<void> {
   await svc.from("billing_line_items").insert({
     id: DELETE_FIXTURE.lineItem,
     billing_period_id: DELETE_FIXTURE.billingPeriod,
-    household_id: DELETE_FIXTURE.household,
+    tenant_id: DELETE_FIXTURE.tenant,
     device_id: DELETE_FIXTURE.device,
     usage_kwh: 10,
     total_amount: 2500,
@@ -1548,11 +1562,11 @@ describe("UX6 (#89) entity-deletion cascade + permission matrix", () => {
         { table: "microgrids", column: "id", id: DELETE_FIXTURE.microgrid },
         { table: "edges", column: "id", id: DELETE_FIXTURE.edge },
         { table: "devices", column: "id", id: DELETE_FIXTURE.device },
-        { table: "households", column: "id", id: DELETE_FIXTURE.household },
+        { table: "tenants", column: "id", id: DELETE_FIXTURE.tenant },
         {
-          table: "household_devices",
-          column: "household_id",
-          id: DELETE_FIXTURE.household,
+          table: "tenant_devices",
+          column: "tenant_id",
+          id: DELETE_FIXTURE.tenant,
         },
         {
           table: "billing_periods",
@@ -1847,67 +1861,16 @@ describe("RLS: OpenEMS Backend (#101)", () => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════
-// RLS: Community payment provider (#115, #196)
-// Exercises the fn_get_community_payment_secret truth table + encryption
-// round-trip via fn_ems_encrypt_secret (shared DEK).
-//
-// Post-#196: org_managers scoped to the community's parent org now receive
-// the plaintext secret (previously redacted to NULL). Cross-org callers
-// continue to receive NULL via the user_can_access_org gate.
+// RLS: Community payment provider (#115) and merchant credentials
+// The communities.payment_provider* columns remain with their CHECK
+// constraint. Payments read merchant credentials from
+// payment_merchant_accounts through fn_get_payment_merchant_secret and
+// fn_payment_account_version, which serve the service role only (00065,
+// 20261010202643); the community-level accessor was dropped in
+// 20261110114033.
 // ══════════════════════════════════════════════════════════════════════════
 
 describe("RLS: Community payment provider (#115)", () => {
-  const PAYMENT_SECRET_PLAINTEXT = "cs_live_abcdefghijklmnopqrstuvwxyz";
-
-  async function setupPaymentConfig() {
-    const svc = await serviceClient();
-    const { data: encrypted } = await svc.rpc("fn_ems_encrypt_secret", {
-      p_plaintext: PAYMENT_SECRET_PLAINTEXT,
-    });
-    await svc
-      .from("communities")
-      .update({
-        payment_provider: "pesapal",
-        payment_provider_config: {
-          consumer_key: "ck_live_xyz",
-          base_url: "https://pay.pesapal.com/v3",
-          ipn_id: "ipn-abc",
-        },
-        payment_provider_secret_encrypted: encrypted,
-        payment_last_configured_at: new Date().toISOString(),
-      })
-      .eq("id", FIXTURE.communityA);
-  }
-
-  async function clearPaymentConfig() {
-    const svc = await serviceClient();
-    // CHECK constraint requires the four fields to be NULLed together.
-    await svc
-      .from("communities")
-      .update({
-        payment_provider: null,
-        payment_provider_config: null,
-        payment_provider_secret_encrypted: null,
-        payment_last_configured_at: null,
-      })
-      .eq("id", FIXTURE.communityA);
-  }
-
-  it("AC: encryption round-trip — setup + fn_get_community_payment_secret as super_admin returns plaintext", async () => {
-    if (skipIfRequested()) return;
-    await setupPaymentConfig();
-    try {
-      const { data, error } = await userD.client.rpc(
-        "fn_get_community_payment_secret",
-        { _community_id: FIXTURE.communityA }
-      );
-      expect(error).toBeNull();
-      expect(data).toBe(PAYMENT_SECRET_PLAINTEXT);
-    } finally {
-      await clearPaymentConfig();
-    }
-  });
-
   it("AC: CHECK constraint rejects payment_provider set with NULL last_configured_at", async () => {
     if (skipIfRequested()) return;
     const svc = await serviceClient();
@@ -1926,129 +1889,110 @@ describe("RLS: Community payment provider (#115)", () => {
     );
   });
 
-  describe("fn_get_community_payment_secret truth table", () => {
-    it("super_admin gets NULL when secret is not set", async () => {
-      if (skipIfRequested()) return;
-      await clearPaymentConfig();
-      const { data, error } = await userD.client.rpc(
-        "fn_get_community_payment_secret",
-        { _community_id: FIXTURE.communityA }
+  it("has no community-level payment accessor", async () => {
+    if (skipIfRequested()) return;
+    const svc = await serviceClient();
+    for (const client of [userA.client, svc]) {
+      const { data, error } = await client.rpc(
+        "fn_get_community_payment_secret" as never,
+        { _community_id: FIXTURE.communityA } as never
       );
-      expect(error).toBeNull();
       expect(data).toBeNull();
-    });
+      expect(error?.code, JSON.stringify(error)).toBe("PGRST202");
+    }
+  });
+});
 
-    it("org_manager (owner org) gets plaintext (#196 — widened)", async () => {
-      if (skipIfRequested()) return;
-      await setupPaymentConfig();
-      try {
-        const { data, error } = await userA.client.rpc(
-          "fn_get_community_payment_secret",
-          { _community_id: FIXTURE.communityA }
-        );
-        expect(error).toBeNull();
-        expect(data).toBe(PAYMENT_SECRET_PLAINTEXT);
-      } finally {
-        await clearPaymentConfig();
-      }
-    });
+describe("Merchant credentials (#115)", () => {
+  const MERCHANT_ID = "aaaaaaaa-aaaa-4000-8000-0000000000c1";
+  const MERCHANT_SECRET = "cs_test_merchant_probe_value";
 
-    it("org_manager (owner org) gets NULL when secret is not set (#196)", async () => {
-      if (skipIfRequested()) return;
-      // Setup with provider null (no secret) — org_manager can read the
-      // community row via RLS but the function returns NULL because there
-      // is no ciphertext to decrypt. Distinct from "no permission".
-      await clearPaymentConfig();
-      const { data, error } = await userA.client.rpc(
-        "fn_get_community_payment_secret",
-        { _community_id: FIXTURE.communityA }
-      );
-      expect(error).toBeNull();
-      expect(data).toBeNull();
-    });
+  // A grant-layer refusal surfaces as 42501 / "permission denied", or as
+  // PGRST202 once PostgREST's schema cache filters the function out for the
+  // role (CLAUDE.md, "PostgREST surface varies by REVOKE pattern").
+  function expectRefused(error: { code?: string; message?: string } | null): void {
+    expect(
+      error?.code === "42501" ||
+        (error?.message?.toLowerCase().includes("permission denied") ?? false) ||
+        error?.code === "PGRST202",
+      `Expected a grant-layer refusal; got ${JSON.stringify(error)}`
+    ).toBe(true);
+  }
 
-    it("org_manager (different org) gets NULL — blocked by user_can_access_org gate", async () => {
-      if (skipIfRequested()) return;
-      await setupPaymentConfig();
-      try {
-        const { data, error } = await userB.client.rpc(
-          "fn_get_community_payment_secret",
-          { _community_id: FIXTURE.communityA }
-        );
-        expect(error).toBeNull();
-        expect(data).toBeNull();
-      } finally {
-        await clearPaymentConfig();
-      }
-    });
+  async function removeMerchant(): Promise<void> {
+    const svc = await serviceClient();
+    // payment_merchant_versions references the account ON DELETE RESTRICT.
+    const versions = await svc.from("payment_merchant_versions").delete().eq("account_id", MERCHANT_ID);
+    if (versions.error) throw new Error(versions.error.message);
+    const account = await svc.from("payment_merchant_accounts").delete().eq("id", MERCHANT_ID);
+    if (account.error) throw new Error(account.error.message);
+  }
 
-    it("service_role gets plaintext (server-side path)", async () => {
-      if (skipIfRequested()) return;
-      await setupPaymentConfig();
-      try {
-        const svc = await serviceClient();
-        const { data, error } = await svc.rpc(
-          "fn_get_community_payment_secret",
-          { _community_id: FIXTURE.communityA }
-        );
-        expect(error).toBeNull();
-        expect(data).toBe(PAYMENT_SECRET_PLAINTEXT);
-      } finally {
-        await clearPaymentConfig();
-      }
+  it("serves merchant credentials only to the service role", async () => {
+    if (skipIfRequested()) return;
+    const svc = await serviceClient();
+    const { data: encrypted, error: encErr } = await svc.rpc("fn_ems_encrypt_secret", {
+      p_plaintext: MERCHANT_SECRET,
     });
-
-    it("userC (no role) gets NULL", async () => {
-      if (skipIfRequested()) return;
-      await setupPaymentConfig();
-      try {
-        const { data, error } = await userC.client.rpc(
-          "fn_get_community_payment_secret",
-          { _community_id: FIXTURE.communityA }
-        );
-        expect(error).toBeNull();
-        expect(data).toBeNull();
-      } finally {
-        await clearPaymentConfig();
-      }
+    expect(encErr).toBeNull();
+    // The payment_account_snapshot trigger writes version 1.
+    const { error: insErr } = await svc.from("payment_merchant_accounts").insert({
+      id: MERCHANT_ID,
+      org_id: FIXTURE.orgA,
+      display_name: "RLS merchant probe",
+      consumer_key: "ck_test_probe",
+      base_url: "https://cybqa.pesapal.com/pesapalv3",
+      secret_encrypted: encrypted,
     });
-
-    it("anon (no Authorization header) is denied at the grant layer (#196 + #270)", async () => {
-      if (skipIfRequested()) return;
-      await setupPaymentConfig();
-      try {
-        // Anon client: anon key only, no user JWT. As of migration 00047
-        // (#270 B2), anon has EXECUTE revoked on fn_get_community_payment_secret
-        // — the call fails at the GRANT layer with SQLSTATE 42501 BEFORE
-        // the function body runs. This is a stronger guarantee than the
-        // body-side NULL-return defense-in-depth (#196) that the function
-        // also retains. Either outcome (NULL with no error, OR 42501 error)
-        // means anon got nothing back, which is the load-bearing property.
-        // src/middleware.ts:57-64 also 401s anon /api/* requests upstream.
-        const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        if (!anonKey) throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY not set");
-        const anonClient = createClient(LOCAL_SUPABASE_URL, anonKey, {
-          auth: { persistSession: false, autoRefreshToken: false },
+    expect(insErr).toBeNull();
+    try {
+      const versionArgs = { _account_id: MERCHANT_ID, _version: 1, _org_id: FIXTURE.orgA };
+      for (const user of [userA, userD]) {
+        const secret = await user.client.rpc("fn_get_payment_merchant_secret", {
+          _account_id: MERCHANT_ID,
         });
-        const { data, error } = await anonClient.rpc(
-          "fn_get_community_payment_secret",
-          { _community_id: FIXTURE.communityA }
-        );
-        // Post-#270: grant-layer denial (42501). Pre-#270 contract (NULL
-        // with no error) is preserved as an accepted alternative for any
-        // future revert / partial rollback scenario.
-        const deniedAtGrant =
-          error?.code === "42501" ||
-          (error?.message?.toLowerCase().includes("permission denied") ?? false);
-        const deniedAtBody = error === null && data === null;
-        expect(
-          deniedAtGrant || deniedAtBody,
-          `Expected anon to be denied (grant-layer 42501 or body-layer NULL). Got error=${JSON.stringify(error)} data=${JSON.stringify(data)}`
-        ).toBe(true);
-      } finally {
-        await clearPaymentConfig();
+        expect(secret.data).toBeNull();
+        expectRefused(secret.error);
+        const version = await user.client.rpc("fn_payment_account_version", versionArgs);
+        expect(version.data).toBeNull();
+        expectRefused(version.error);
       }
-    });
+
+      // The address a merchant secret is sent to is not the caller's to set:
+      // the save route takes it from the sandbox flag (one of two fixed
+      // Pesapal addresses) and writes on the service role through
+      // fn_payment_save_account. Signed-in clients can't write the table.
+      for (const user of [userA, userD]) {
+        const moved = await user.client
+          .from("payment_merchant_accounts")
+          .update({ base_url: "https://merchant-moved.example.com" })
+          .eq("id", MERCHANT_ID);
+        expectRefused(moved.error);
+        const inserted = await user.client.from("payment_merchant_accounts").insert({
+          org_id: FIXTURE.orgA,
+          display_name: "RLS merchant insert probe",
+          consumer_key: "ck_test_insert",
+          base_url: "https://merchant-moved.example.com",
+          secret_encrypted: encrypted,
+        });
+        expectRefused(inserted.error);
+      }
+      const { data: unmoved } = await svc
+        .from("payment_merchant_accounts")
+        .select("base_url")
+        .eq("id", MERCHANT_ID)
+        .single();
+      expect(unmoved?.base_url).toBe("https://cybqa.pesapal.com/pesapalv3");
+
+      const secret = await svc.rpc("fn_get_payment_merchant_secret", { _account_id: MERCHANT_ID });
+      expect(secret.error).toBeNull();
+      expect(secret.data).toBe(MERCHANT_SECRET);
+      const version = await svc.rpc("fn_payment_account_version", versionArgs);
+      expect(version.error).toBeNull();
+      expect((version.data as { secret?: string } | null)?.secret).toBe(MERCHANT_SECRET);
+    } finally {
+      await removeMerchant();
+    }
   });
 });
 
@@ -2060,8 +2004,8 @@ describe("RLS: Community payment provider (#115)", () => {
 // functions and re-GRANTs to authenticated + service_role. The tests below
 // assert the REVOKE fires at the grant layer (PostgreSQL returns SQLSTATE
 // 42501) BEFORE the function body runs. This is structurally different from
-// the body-side defense pattern used by `fn_get_community_payment_secret`
-// (which returns NULL with no error) — these REVOKEs surface as an error.
+// a body-side defense that returns NULL with no error — these REVOKEs
+// surface as an error.
 //
 // Authenticated happy-paths are exercised by existing tests
 // (payment_state_machine.test.ts for fn_apply_payment_event;
@@ -2079,8 +2023,8 @@ describe("B1 #268 — anon REVOKE on SECURITY DEFINER mutators", () => {
   }
 
   function buildAnonClient(): SupabaseClient {
-    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!anonKey) throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY not set");
+    const anonKey = testAnonKey();
+    if (!anonKey) throw new Error("MGM_PUBLIC_SUPABASE_ANON_KEY not set");
     return createClient(LOCAL_SUPABASE_URL, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
@@ -2139,9 +2083,11 @@ describe("B1 #268 — anon REVOKE on SECURITY DEFINER mutators", () => {
 //
 //   Secret-handling (4):  fn_ems_encrypt_secret, fn_ems_decrypt_secret,
 //                         fn_get_ems_secret, fn_get_community_payment_secret
+//                         (the last dropped in 20261110114033)
 //   RLS helpers (5):      is_super_admin, user_can_access_{org,community,
 //                         microgrid}, user_can_see_user_profile
-//   Customerapp flag (1): customerapp_enabled_for_org
+//   Customerapp flag (1): customerapp_enabled_for_org (dropped in
+//                         20261124090000)
 //   Trigger fn (1):       fn_create_profile_on_auth_user
 //
 // For each fn: anon-RPC must be denied at the grant layer (42501); authenticated
@@ -2166,8 +2112,8 @@ describe("B2 #270 — SECURITY DEFINER anon REVOKE", () => {
   }
 
   function buildAnonClient(): SupabaseClient {
-    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!anonKey) throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY not set");
+    const anonKey = testAnonKey();
+    if (!anonKey) throw new Error("MGM_PUBLIC_SUPABASE_ANON_KEY not set");
     return createClient(LOCAL_SUPABASE_URL, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
@@ -2199,15 +2145,6 @@ describe("B2 #270 — SECURITY DEFINER anon REVOKE", () => {
     const anonClient = buildAnonClient();
     const { error } = await anonClient.rpc("fn_get_ems_secret", {
       _microgrid_id: "00000000-0000-4000-8000-000000000010",
-    });
-    expectAnonDenied(error);
-  });
-
-  it("anon RPC to fn_get_community_payment_secret is denied (42501)", async () => {
-    if (skipIfRequested()) return;
-    const anonClient = buildAnonClient();
-    const { error } = await anonClient.rpc("fn_get_community_payment_secret", {
-      _community_id: "00000000-0000-4000-8000-000000000011",
     });
     expectAnonDenied(error);
   });
@@ -2323,29 +2260,6 @@ describe("B2 #270 — SECURITY DEFINER anon REVOKE", () => {
     });
     expect(error).toBeNull();
     expect(data).toBe(true);
-  });
-
-  // ── 2c. customerapp_enabled_for_org ─────────────────────────────────────
-
-  it("anon RPC to customerapp_enabled_for_org is denied (42501)", async () => {
-    if (skipIfRequested()) return;
-    const anonClient = buildAnonClient();
-    const { error } = await anonClient.rpc("customerapp_enabled_for_org", {
-      _org_id: FIXTURE.orgA,
-    });
-    expectAnonDenied(error);
-  });
-
-  it("authenticated RPC to customerapp_enabled_for_org succeeds (returns boolean)", async () => {
-    if (skipIfRequested()) return;
-    const { data, error } = await userA.client.rpc("customerapp_enabled_for_org", {
-      _org_id: FIXTURE.orgA,
-    });
-    expect(error).toBeNull();
-    // Default for fixture orgs is FALSE (column default in 00044); the
-    // load-bearing assertion is "no 42501" + "boolean returned" — confirms
-    // authenticated retains EXECUTE.
-    expect(typeof data).toBe("boolean");
   });
 
   // ── 2d. Trigger function ────────────────────────────────────────────────

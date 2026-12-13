@@ -1,0 +1,34 @@
+{
+  "id": "msg_01FixtureReply",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "",
+      "signature": "EqQBCkYIARgCKkBsynthetic-signature-not-a-real-one=="
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_01FixtureParA",
+      "name": "read_investigation",
+      "input": {}
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_01FixtureParB",
+      "name": "investigate_stored",
+      "input": {}
+    }
+  ],
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 2200,
+    "output_tokens": 120,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "service_tier": "standard"
+  }
+}

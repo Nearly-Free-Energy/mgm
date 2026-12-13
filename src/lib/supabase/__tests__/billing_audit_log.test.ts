@@ -48,9 +48,12 @@ const FIXTURE = {
   deviceA: "dddddddd-dddd-4000-8004-00000000000a",
   hhA: "dddddddd-dddd-4000-8005-00000000000a",
   periodA: "dddddddd-dddd-4000-8006-00000000000a",
+  // Closed from the start: a closed period stays closed (20261103160000),
+  // so the period_was_closed case cannot close periodA and reopen it.
+  periodAClosed: "dddddddd-dddd-4000-8006-00000000002a",
   rateA: "dddddddd-dddd-4000-8007-00000000000a",
 
-  // Extra households on mgA, isolated from hhA so the link-invalidation
+  // Extra tenants on mgA, isolated from hhA so the link-invalidation
   // tests (#217 / 00037) can run against fresh rows without contaminating
   // the existing hhA-based assertions.
   hhA_inv1: "dddddddd-dddd-4000-8005-00000000001a",
@@ -67,7 +70,7 @@ const FIXTURE = {
   // #218: isolated fixture for previous_snapshot tests. Distinct from A
   // because the AC #242 UPDATE-via-CONFLICT test mutates periodA/hhA row
   // state and downstream assertions would couple to ordering. C is
-  // un-metered (no household_devices row, no edge/device) so
+  // un-metered (no tenant_devices row, no edge/device) so
   // runGenerationFor routes through the manual-override path without
   // contacting OpenEMS.
   orgC: "dddddddd-dddd-4000-8000-00000000000c",
@@ -100,7 +103,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       userEmails: [EMAIL_SUPER, EMAIL_ORGA, EMAIL_ORGB],
     });
 
-    // Org / community / microgrid / edge / device / household / period — A
+    // Org / community / microgrid / edge / device / tenant / period — A
     await svc.from("organizations").insert({ id: FIXTURE.orgA, name: "BC1 Org A" });
     await svc.from("communities").insert({ id: FIXTURE.commA, org_id: FIXTURE.orgA, name: "BC1 Comm A" });
     await svc.from("microgrids").insert({
@@ -122,30 +125,30 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       device_type: "consumption_meter",
       openems_component_id: "bc1-meter-a",
     });
-    await svc.from("households").insert({
+    await svc.from("tenants").insert({
       id: FIXTURE.hhA,
       microgrid_id: FIXTURE.mgA,
-      display_name: "BC1 Household A",
+      display_name: "BC1 Tenant A",
       primary_phone: "+256700000001",
     });
-    // Three extra households for the #217 link-invalidation cases (A/B/C).
-    await svc.from("households").insert([
+    // Three extra tenants for the #217 link-invalidation cases (A/B/C).
+    await svc.from("tenants").insert([
       {
         id: FIXTURE.hhA_inv1,
         microgrid_id: FIXTURE.mgA,
-        display_name: "BC1 Household A-inv1",
+        display_name: "BC1 Tenant A-inv1",
         primary_phone: "+256700001001",
       },
       {
         id: FIXTURE.hhA_inv2,
         microgrid_id: FIXTURE.mgA,
-        display_name: "BC1 Household A-inv2",
+        display_name: "BC1 Tenant A-inv2",
         primary_phone: "+256700001002",
       },
       {
         id: FIXTURE.hhA_inv3,
         microgrid_id: FIXTURE.mgA,
-        display_name: "BC1 Household A-inv3",
+        display_name: "BC1 Tenant A-inv3",
         primary_phone: "+256700001003",
       },
     ]);
@@ -163,8 +166,16 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       end_date: "2026-04-30",
       status: "draft",
     });
+    await svc.from("billing_periods").insert({
+      id: FIXTURE.periodAClosed,
+      microgrid_id: FIXTURE.mgA,
+      start_date: "2026-03-01",
+      end_date: "2026-03-31",
+      status: "closed",
+      closed_at: new Date().toISOString(),
+    });
 
-    // Org / community / microgrid / household / period — B (cross-org)
+    // Org / community / microgrid / tenant / period — B (cross-org)
     await svc.from("organizations").insert({ id: FIXTURE.orgB, name: "BC1 Org B" });
     await svc.from("communities").insert({ id: FIXTURE.commB, org_id: FIXTURE.orgB, name: "BC1 Comm B" });
     await svc.from("microgrids").insert({
@@ -173,10 +184,10 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       name: "BC1 MG B",
       currency: "UGX",
     });
-    await svc.from("households").insert({
+    await svc.from("tenants").insert({
       id: FIXTURE.hhB,
       microgrid_id: FIXTURE.mgB,
-      display_name: "BC1 Household B",
+      display_name: "BC1 Tenant B",
       primary_phone: "+256700000002",
     });
     await svc.from("billing_periods").insert({
@@ -188,7 +199,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     });
 
     // ── Fixture C — #218 previous_snapshot isolated fixture ──────────────
-    // Un-metered household: NO household_devices row, NO edge/device.
+    // Un-metered tenant: NO tenant_devices row, NO edge/device.
     // runGenerationFor routes through the manual-override path so OpenEMS
     // is never contacted. A rate_schedules row is required (un-metered or
     // not) — runGenerationFor returns fatal 400 without one.
@@ -208,10 +219,10 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       service_charge: 0,
       tax_rate: 0,
     });
-    await svc.from("households").insert({
+    await svc.from("tenants").insert({
       id: FIXTURE.hhC,
       microgrid_id: FIXTURE.mgC,
-      display_name: "BC1 Household C",
+      display_name: "BC1 Tenant C",
       primary_phone: "+256700000003",
     });
     await svc.from("billing_periods").insert({
@@ -263,7 +274,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const { error } = await svc.from("billing_line_items").insert({
       id,
       billing_period_id: FIXTURE.periodA,
-      household_id: FIXTURE.hhA,
+      tenant_id: FIXTURE.hhA,
       device_id: FIXTURE.deviceA,
       usage_kwh: 10,
       total_amount: 1000,
@@ -290,7 +301,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA,
+      _tenant_id: FIXTURE.hhA,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 50,
       _start_kwh: 0,
@@ -302,7 +313,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _manual_reason: null,
       _actor_user_id: alejandroSuperAdmin.userId,
       _audit_details: {
-        household_name: "BC1 Household A",
+        tenant_name: "BC1 Tenant A",
         previous_total_amount: null,
         new_total_amount: 25000,
         previous_reading_source: null,
@@ -315,7 +326,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       .from("billing_line_items")
       .select("id, total_amount, reading_source, payment_status")
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA);
+      .eq("tenant_id", FIXTURE.hhA);
     expect(lis?.length).toBe(1);
     expect(lis?.[0]?.total_amount).toBe(25000);
     expect(lis?.[0]?.reading_source).toBe("edge");
@@ -342,7 +353,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       .from("billing_line_items")
       .select("id")
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA)
+      .eq("tenant_id", FIXTURE.hhA)
       .single<{ id: string }>();
     const lineItemId = existing!.id;
 
@@ -378,7 +389,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA,
+      _tenant_id: FIXTURE.hhA,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 80,
       _start_kwh: 0,
@@ -390,7 +401,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _manual_reason: null,
       _actor_user_id: alejandroSuperAdmin.userId,
       _audit_details: {
-        household_name: "BC1 Household A",
+        tenant_name: "BC1 Tenant A",
         previous_total_amount: 25000,
         new_total_amount: 40000,
         previous_reading_source: "edge",
@@ -438,16 +449,10 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
   it("fn_record_line_item_with_audit: appends details.period_was_closed=true when period is closed", async () => {
     const svc = await serviceClient();
 
-    // Flip period A to closed.
-    await svc
-      .from("billing_periods")
-      .update({ status: "closed", closed_at: new Date().toISOString() })
-      .eq("id", FIXTURE.periodA);
-
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
-      _billing_period_id: FIXTURE.periodA,
+      _billing_period_id: FIXTURE.periodAClosed,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA,
+      _tenant_id: FIXTURE.hhA,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 90,
       _start_kwh: 0,
@@ -459,7 +464,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _manual_reason: null,
       _actor_user_id: alejandroSuperAdmin.userId,
       _audit_details: {
-        household_name: "BC1 Household A",
+        tenant_name: "BC1 Tenant A",
         previous_total_amount: 40000,
         new_total_amount: 45000,
         previous_reading_source: "edge",
@@ -471,22 +476,16 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const { data: lastAudit } = await svc
       .from("billing_audit_log")
       .select("details")
-      .eq("billing_period_id", FIXTURE.periodA)
+      .eq("billing_period_id", FIXTURE.periodAClosed)
       .order("created_at", { ascending: false })
       .limit(1);
     const details = lastAudit?.[0]?.details as Record<string, unknown>;
     expect(details?.period_was_closed).toBe(true);
-
-    // Reset for downstream tests.
-    await svc
-      .from("billing_periods")
-      .update({ status: "draft", closed_at: null })
-      .eq("id", FIXTURE.periodA);
   });
 
   // ── #217 / 00037 — payment-link auto-invalidation on amount change ────────
   //
-  // Each case uses a distinct household so the post-state on one case does
+  // Each case uses a distinct tenant so the post-state on one case does
   // not contaminate the next. The seed for each case is INSERT-via-RPC for
   // the `total_amount` baseline, then a direct UPDATE on the row to plant
   // the cached payment fields (payment_status / paid_at / paid_by_user_id /
@@ -503,7 +502,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA_inv1,
+      _tenant_id: FIXTURE.hhA_inv1,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 10,
       _start_kwh: 0,
@@ -514,7 +513,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: null,
       _manual_reason: null,
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: { household_name: "BC1 Household A-inv1" },
+      _audit_details: { tenant_name: "BC1 Tenant A-inv1" },
     });
     const failedAt = new Date().toISOString();
     await svc
@@ -526,13 +525,13 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
         // payment_status remains 'unpaid' (default)
       })
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA_inv1);
+      .eq("tenant_id", FIXTURE.hhA_inv1);
 
     // Re-key with a different total_amount.
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA_inv1,
+      _tenant_id: FIXTURE.hhA_inv1,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 15,
       _start_kwh: 0,
@@ -543,7 +542,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: alejandroSuperAdmin.userId,
       _manual_reason: "operator correction",
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: { household_name: "BC1 Household A-inv1" },
+      _audit_details: { tenant_name: "BC1 Tenant A-inv1" },
     });
     expect(error).toBeNull();
 
@@ -553,7 +552,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
         "total_amount, pesapal_redirect_url, pesapal_order_id, payment_failed_at, payment_status",
       )
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA_inv1)
+      .eq("tenant_id", FIXTURE.hhA_inv1)
       .single<{
         total_amount: number;
         pesapal_redirect_url: string | null;
@@ -575,7 +574,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA_inv2,
+      _tenant_id: FIXTURE.hhA_inv2,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 20,
       _start_kwh: 0,
@@ -586,7 +585,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: null,
       _manual_reason: null,
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: { household_name: "BC1 Household A-inv2" },
+      _audit_details: { tenant_name: "BC1 Tenant A-inv2" },
     });
     const failedAt = new Date().toISOString();
     await svc
@@ -597,13 +596,13 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
         payment_failed_at: failedAt,
       })
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA_inv2);
+      .eq("tenant_id", FIXTURE.hhA_inv2);
 
     // Re-run with the SAME total_amount — auto-invalidation must NOT fire.
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA_inv2,
+      _tenant_id: FIXTURE.hhA_inv2,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 20,
       _start_kwh: 0,
@@ -614,7 +613,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: null,
       _manual_reason: null,
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: { household_name: "BC1 Household A-inv2" },
+      _audit_details: { tenant_name: "BC1 Tenant A-inv2" },
     });
     expect(error).toBeNull();
 
@@ -624,7 +623,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
         "total_amount, pesapal_redirect_url, pesapal_order_id, payment_failed_at",
       )
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA_inv2)
+      .eq("tenant_id", FIXTURE.hhA_inv2)
       .single<{
         total_amount: number;
         pesapal_redirect_url: string | null;
@@ -646,7 +645,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA_inv3,
+      _tenant_id: FIXTURE.hhA_inv3,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 30,
       _start_kwh: 0,
@@ -657,13 +656,13 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: null,
       _manual_reason: null,
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: { household_name: "BC1 Household A-inv3" },
+      _audit_details: { tenant_name: "BC1 Tenant A-inv3" },
     });
     const { data: row } = await svc
       .from("billing_line_items")
       .select("id")
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA_inv3)
+      .eq("tenant_id", FIXTURE.hhA_inv3)
       .single<{ id: string }>();
     const liId = row!.id;
 
@@ -699,7 +698,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA_inv3,
+      _tenant_id: FIXTURE.hhA_inv3,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 35,
       _start_kwh: 0,
@@ -710,7 +709,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: alejandroSuperAdmin.userId,
       _manual_reason: "dispute reread",
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: { household_name: "BC1 Household A-inv3" },
+      _audit_details: { tenant_name: "BC1 Tenant A-inv3" },
     });
     expect(error).toBeNull();
 
@@ -740,41 +739,45 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     expect(after?.payment_notes).toBe(paidBefore?.payment_notes);
   });
 
-  // ── #218: previous_snapshot capture (RPC pass-through, builder, absence) ───
+  // ── #218: previous_snapshot capture (function-built, builder, absence) ─────
   //
   // Three orthogonal axes:
-  //   (a) RPC pass-through — caller-built JSONB lands byte-for-byte in
-  //       billing_audit_log.details (the RPC treats the blob as opaque).
-  //   (b) Builder end-to-end — runGenerationFor (real, no mock) populates
-  //       previous_snapshot from the prior row on UPDATE; naming-clash
-  //       contract (top-level manual_reason = NEW; previous_snapshot.
-  //       manual_reason = PREVIOUS) is preserved.
+  //   (a) The function builds previous_snapshot from the row it replaces,
+  //       read under its lock in the same transaction (20261124170000), when
+  //       it is given no details.
+  //   (b) Builder end-to-end — runGenerationFor (real, no mock) sends no
+  //       details, and the audit row's previous_snapshot is the prior row as
+  //       stored; naming-clash contract (top-level manual_reason = NEW;
+  //       previous_snapshot.manual_reason = PREVIOUS) is preserved.
   //   (c) Absence — fresh INSERT (no prior) does NOT include
   //       previous_snapshot.
+  // A signed-in caller's forged details, and service_role's details written
+  // as given, are in billing_audit_log_writers.test.ts.
 
-  it("fn_record_line_item_with_audit: round-trips _audit_details.previous_snapshot byte-for-byte (RPC pass-through, #218)", async () => {
+  /** A bill as stored, in the shape of details.previous_snapshot. */
+  async function storedSnapshot(periodId: string, tenantId: string) {
+    const svc = await serviceClient();
+    const { data, error } = await svc
+      .from("billing_line_items")
+      .select("start_kwh, end_kwh, usage_kwh, tier_breakdown, device_id, entered_by_user_id, entered_at, manual_reason")
+      .eq("billing_period_id", periodId)
+      .eq("tenant_id", tenantId)
+      .single();
+    expect(error).toBeNull();
+    return data;
+  }
+
+  it("fn_record_line_item_with_audit: builds previous_snapshot from the row it replaces (#218, 20261124170000)", async () => {
     const svc = await serviceClient();
 
-    // Build a hand-crafted previous_snapshot JSONB. We use the existing A
-    // fixture's deviceA UUID inside the snapshot just so the value is a
-    // realistic UUID; the snapshot is just data — the RPC doesn't FK-check
-    // device_id inside the JSONB.
-    const seededEnteredAt = "2026-04-15T08:30:00.000Z";
-    const seededSnapshot = {
-      start_kwh: 100,
-      end_kwh: 350,
-      usage_kwh: 250,
-      tier_breakdown: [{ label: "T1", kwh: 250, amount: 12500 }],
-      device_id: FIXTURE.deviceA,
-      entered_by_user_id: alejandroSuperAdmin.userId,
-      entered_at: seededEnteredAt,
-      manual_reason: "initial estimate",
-    };
+    // The bill the earlier cases left for (periodA, hhA), as stored.
+    const prior = await storedSnapshot(FIXTURE.periodA, FIXTURE.hhA);
+    expect(prior).toBeTruthy();
 
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA,
+      _tenant_id: FIXTURE.hhA,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 300,
       _start_kwh: 100,
@@ -785,15 +788,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: alejandroSuperAdmin.userId,
       _manual_reason: "corrected",
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: {
-        household_name: "BC1 Household A",
-        previous_total_amount: 12500,
-        new_total_amount: 15000,
-        previous_reading_source: "manual",
-        new_reading_source: "manual",
-        manual_reason: "corrected",
-        previous_snapshot: seededSnapshot,
-      },
+      _audit_details: null,
     });
     expect(error).toBeNull();
 
@@ -806,34 +801,20 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const details = lastAudit?.[0]?.details as Record<string, unknown>;
     const snap = details?.previous_snapshot as Record<string, unknown>;
 
-    expect(snap).toBeTruthy();
-    expect(snap.start_kwh).toBe(100);
-    expect(snap.end_kwh).toBe(350);
-    expect(snap.usage_kwh).toBe(250);
-    expect(snap.device_id).toBe(FIXTURE.deviceA);
-    expect(snap.entered_by_user_id).toBe(alejandroSuperAdmin.userId);
-    expect(snap.manual_reason).toBe("initial estimate");
-    expect(snap.tier_breakdown).toEqual([
-      { label: "T1", kwh: 250, amount: 12500 },
-    ]);
-    // TIMESTAMPTZ → JSON; Postgres may add microsecond precision absent in
-    // JS Date.toISOString(). Compare via Date round-trip equality.
-    expect(new Date(snap.entered_at as string).toISOString()).toBe(
-      new Date(seededEnteredAt).toISOString()
-    );
+    // Every key, as the row stood before this write.
+    expect(snap).toEqual(prior);
 
-    // Top-level keys (humanizer reads these, not the snapshot's keys) are
-    // preserved alongside the additive previous_snapshot field.
+    // Top-level keys (humanizer reads these, not the snapshot's keys).
+    expect(details.tenant_name).toBe("BC1 Tenant A");
     expect(details.new_total_amount).toBe(15000);
-    expect(details.previous_total_amount).toBe(12500);
+    expect(details.new_reading_source).toBe("manual");
     expect(details.manual_reason).toBe("corrected");
 
     // Naming-clash contract: top-level manual_reason is the NEW reason;
     // previous_snapshot.manual_reason is the PREVIOUS reason. Distinct keys.
     expect(details.manual_reason).not.toBe(snap.manual_reason);
 
-    // Payment keys are NOT present in the snapshot — the test caller didn't
-    // put them in, and the RPC doesn't add them.
+    // Payment keys are NOT in the snapshot.
     expect(snap).not.toHaveProperty("payment_status");
     expect(snap).not.toHaveProperty("paid_at");
     expect(snap).not.toHaveProperty("paid_by_user_id");
@@ -852,7 +833,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       .from("billing_line_items")
       .insert({
         billing_period_id: FIXTURE.periodC,
-        household_id: FIXTURE.hhC,
+        tenant_id: FIXTURE.hhC,
         device_id: null,
         usage_kwh: 250,
         start_kwh: 100,
@@ -864,10 +845,11 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
         entered_at: priorEnteredAt,
         manual_reason: "initial estimate",
       })
-      .select("id")
-      .single<{ id: string }>();
+      .select("id, payment_status")
+      .single<{ id: string; payment_status: "unpaid" }>();
     expect(priorErr).toBeNull();
     const priorLineItemId = priorRow!.id;
+    const prior = await storedSnapshot(FIXTURE.periodC, FIXTURE.hhC);
 
     // Now call runGenerationFor (the real function) as the super_admin so
     // the RPC's SECURITY INVOKER + RLS-INSERT-WITH-CHECK fires under a
@@ -877,10 +859,10 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const out = await runGenerationFor({
       supabase: alejandroSuperAdmin.client,
       periodId: FIXTURE.periodC,
-      householdIds: [FIXTURE.hhC],
+      tenantIds: [FIXTURE.hhC],
       manualReadings: [
         {
-          householdId: FIXTURE.hhC,
+          tenantId: FIXTURE.hhC,
           startKwh: 100,
           endKwh: 400,
           reason: "corrected",
@@ -888,14 +870,30 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       ],
       mode: "write",
       actorUserId: alejandroSuperAdmin.userId,
+      // A per-bill regeneration: the seeded row as read, which every write
+      // of an existing bill names (#247).
+      expectedBill: {
+        lineItemId: priorLineItemId,
+        tenantId: FIXTURE.hhC,
+        paymentStatus: priorRow!.payment_status,
+        totalAmount: 12500,
+        usageKwh: 250,
+        startKwh: 100,
+        endKwh: 350,
+        readingSource: "manual",
+        deviceId: null,
+        tierBreakdown: [{ label: "T1", kwh: 250, amount: 12500 }],
+        enteredByUserId: alejandroSuperAdmin.userId,
+        manualReason: "initial estimate",
+      },
     });
     if ("kind" in out && out.kind === "fatal") {
       throw new Error(
         `runGenerationFor returned fatal ${out.status}: ${out.body.error}`
       );
     }
-    const results = (out as { results: { kind: string; householdId: string }[] }).results;
-    const written = results.find((r) => r.householdId === FIXTURE.hhC);
+    const results = (out as { results: { kind: string; tenantId: string }[] }).results;
+    const written = results.find((r) => r.tenantId === FIXTURE.hhC);
     expect(written?.kind).toBe("written");
 
     // Read back the latest audit row for this line item.
@@ -910,9 +908,9 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const details = lastAudit?.[0]?.details as Record<string, unknown>;
     const snap = details?.previous_snapshot as Record<string, unknown>;
 
-    // Snapshot reflects the seeded prior row (pre-overwrite state).
-    expect(snap).toBeTruthy();
-    // Numeric coercion: builder uses Number(x)-or-null.
+    // Snapshot is the seeded prior row as stored (pre-overwrite state),
+    // built by the write function (20261124170000).
+    expect(snap).toEqual(prior);
     expect(snap.start_kwh).toBe(100);
     expect(snap.end_kwh).toBe(350);
     expect(snap.usage_kwh).toBe(250);
@@ -946,16 +944,18 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const out = await runGenerationFor({
       supabase: alejandroSuperAdmin.client,
       periodId: FIXTURE.periodC2,
-      householdIds: [FIXTURE.hhC],
+      tenantIds: [FIXTURE.hhC],
       manualReadings: [
         {
-          householdId: FIXTURE.hhC,
+          tenantId: FIXTURE.hhC,
           startKwh: 0,
           endKwh: 100,
           reason: "first reading",
         },
       ],
       mode: "write",
+      // The tenant's first bill in the period, from readings typed by hand.
+      newBillOnly: true,
       actorUserId: alejandroSuperAdmin.userId,
     });
     if ("kind" in out && out.kind === "fatal") {
@@ -997,7 +997,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const { error, data } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA_inv1,
+      _tenant_id: FIXTURE.hhA_inv1,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 178.3500000000002,
       _start_kwh: 83.57,
@@ -1010,7 +1010,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: alejandroSuperAdmin.userId,
       _manual_reason: "#227 dust regression",
       _actor_user_id: alejandroSuperAdmin.userId,
-      _audit_details: { household_name: "BC1 Household A-inv1" },
+      _audit_details: { tenant_name: "BC1 Tenant A-inv1" },
     });
     expect(error).toBeNull();
     // RPC returns the persisted row as a composite. PostgREST may wrap
@@ -1044,7 +1044,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       .from("billing_line_items")
       .select("usage_kwh, start_kwh, end_kwh, total_amount, tier_breakdown")
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA_inv1)
+      .eq("tenant_id", FIXTURE.hhA_inv1)
       .single<{
         usage_kwh: number | string;
         start_kwh: number | string;
@@ -1069,7 +1069,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       .from("billing_line_items")
       .select("total_amount")
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA)
+      .eq("tenant_id", FIXTURE.hhA)
       .single<{ total_amount: number }>();
     const totalBefore = Number(before?.total_amount);
 
@@ -1080,7 +1080,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
     const { error } = await svc.rpc("fn_record_line_item_with_audit", {
       _billing_period_id: FIXTURE.periodA,
       _rate_schedule_id: FIXTURE.rateA,
-      _household_id: FIXTURE.hhA,
+      _tenant_id: FIXTURE.hhA,
       _device_id: FIXTURE.deviceA,
       _usage_kwh: 999,
       _start_kwh: 0,
@@ -1091,7 +1091,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       _entered_by_user_id: null,
       _manual_reason: null,
       _actor_user_id: fakeActor,
-      _audit_details: { household_name: "BC1 Household A" },
+      _audit_details: { tenant_name: "BC1 Tenant A" },
     });
     expect(error).toBeTruthy();
 
@@ -1100,7 +1100,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       .from("billing_line_items")
       .select("total_amount")
       .eq("billing_period_id", FIXTURE.periodA)
-      .eq("household_id", FIXTURE.hhA)
+      .eq("tenant_id", FIXTURE.hhA)
       .single<{ total_amount: number }>();
     expect(Number(after?.total_amount)).toBe(totalBefore);
   });
@@ -1123,7 +1123,7 @@ desc("00029_billing_line_item_source_and_audit.sql (#173)", () => {
       billing_period_id: FIXTURE.periodB,
       event_type: "period_created",
       actor_user_id: bobOrgManagerB.userId,
-      details: { household_name: "BC1 Household B" },
+      details: { tenant_name: "BC1 Tenant B" },
     });
 
     const { data, error } = await aaronOrgManagerA.client

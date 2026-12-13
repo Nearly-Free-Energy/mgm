@@ -26,6 +26,12 @@ export interface BannerProps {
   className?: string;
   /** HTML id — useful for aria-describedby linkage from related controls. */
   id?: string;
+  /**
+   * The title's element, h3 by default. A banner that is not a section of
+   * the document, such as a page's status notice right under its h1, passes
+   * "p" so the outline skips no level (#238).
+   */
+  titleAs?: "h2" | "h3" | "h4" | "p";
 }
 
 const toneClasses: Record<BannerTone, string> = {
@@ -35,7 +41,7 @@ const toneClasses: Record<BannerTone, string> = {
   destructive: "bg-destructive-muted text-destructive-fg border-l-4 border-destructive",
 };
 
-export function Banner({ tone, title, children, action, className, id }: BannerProps) {
+export function Banner({ tone, title, children, action, className, id, titleAs: Title = "h3" }: BannerProps) {
   // Destructive banners are alert-level; others are status (or neutral informational).
   const role = tone === "destructive" ? "alert" : "status";
 
@@ -46,9 +52,9 @@ export function Banner({ tone, title, children, action, className, id }: BannerP
       className={cn("p-4 rounded-md", toneClasses[tone], className)}
     >
       {/* Title */}
-      <h3 className="text-sm font-semibold leading-snug">
+      <Title className="text-sm font-semibold leading-snug">
         {title}
-      </h3>
+      </Title>
 
       {/* Body */}
       <div className="mt-1 text-sm leading-relaxed">

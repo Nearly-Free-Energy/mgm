@@ -1,4 +1,5 @@
 import { PaymentError } from "../errors";
+import type { CheckoutSubmission } from "../providers/types";
 
 /**
  * Pesapal-specific errors. Extends `PaymentError` so the route handler only
@@ -15,8 +16,9 @@ export class PesapalError extends PaymentError {
     code: string,
     statusCode: number = 500,
     details?: unknown,
+    submission?: CheckoutSubmission,
   ) {
-    super(message, code, statusCode, details);
+    super(message, code, statusCode, details, submission);
     this.name = "PesapalError";
   }
 }
@@ -26,13 +28,13 @@ export class PesapalError extends PaymentError {
 // "PESAPAL_AUTH_FAILED"           (401) — auth token request failed
 // "PESAPAL_HTTP_ERROR"            (502) — non-2xx from Pesapal
 // "PESAPAL_NO_IPN"                (400) — no IPN registrations on the account
-//                                          (legacy; post-#121 parsePesapalConfig
-//                                          rejects upstream with PAYMENT_INVALID_CONFIG)
+//                                          (legacy; a config without ipn_id is
+//                                          refused before a provider is built)
 // "PESAPAL_REGISTER_IPN_FAILED"   (502) — RegisterIPN endpoint failed or returned no ipn_id
-// "PESAPAL_UNREACHABLE"           (503) — network/fetch failure
-// "PESAPAL_MISSING_CONTACT"       (400) — household has neither email nor phone
+// "PESAPAL_UNREACHABLE"           (503) — network/fetch failure or request timeout
+// "PESAPAL_MISSING_CONTACT"       (400) — tenant has neither email nor phone
 // "PESAPAL_ZERO_AMOUNT"           (400) — line item total is <= 0
 // "PESAPAL_LINE_ITEM_NOT_FOUND"   (404) — line item lookup returned no row
 // "PESAPAL_PERIOD_NOT_FOUND"      (404) — billing_periods join returned no row
-// "PESAPAL_HOUSEHOLD_NOT_FOUND"   (404) — household lookup returned no row
+// "PESAPAL_TENANT_NOT_FOUND"   (404) — tenant lookup returned no row
 // "PESAPAL_NO_REDIRECT"           (502) — submit order succeeded but redirect_url missing

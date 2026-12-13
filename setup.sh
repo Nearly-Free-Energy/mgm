@@ -98,9 +98,20 @@ else
     fi
 
     check_command "supabase" "brew install supabase/tap/supabase"
-    # envsubst (from GNU gettext) is NOT installed by default on macOS — fail fast
-    # with a clear install hint so the migration-seed generation step doesn't surprise.
-    check_command "envsubst" "brew install gettext  (then: echo 'export PATH=\"/usr/local/opt/gettext/bin:\$PATH\"' >> ~/.zshrc)"
+
+    # supabase/config.toml is written for CLI 3 ([local_smtp], [auth.email]
+    # enabled), and 3.4.0, the version package-lock.json pins, runs the Auth
+    # version ADR-008 needs. An older 2.x CLI can start the stack without a
+    # word, on an older Auth. If the pin in package-lock.json moves, move
+    # this floor and docs/setup.md's with it.
+    supabase_version=$(supabase --version 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+    supabase_major=${supabase_version%%.*}
+    supabase_minor=${supabase_version#*.}; supabase_minor=${supabase_minor%%.*}
+    if [ -z "$supabase_version" ] || [ "$supabase_major" -lt 3 ] || { [ "$supabase_major" -eq 3 ] && [ "$supabase_minor" -lt 4 ]; }; then
+      err "Supabase CLI ${supabase_version:-of unknown version} is older than 3.4.0, which this repository needs."
+      err "  Upgrade: brew upgrade supabase (docs/setup.md, \"Upgrading to Supabase CLI 3\")"
+      exit 1
+    fi
   fi
 fi
 
@@ -114,9 +125,11 @@ generate_env_local() {
   local service_role_key="$3"
 
   cat > .env.local <<ENVEOF
-NEXT_PUBLIC_SUPABASE_URL=${supabase_url}
-NEXT_PUBLIC_SUPABASE_ANON_KEY=${anon_key}
+# Request-time runtime configuration (docs/setup.md "Runtime configuration")
+MGM_PUBLIC_SUPABASE_URL=${supabase_url}
+MGM_PUBLIC_SUPABASE_ANON_KEY=${anon_key}
 SUPABASE_SERVICE_ROLE_KEY=${service_role_key}
+MGM_APP_URL=http://localhost:3000
 
 # OpenEMS B2B REST API
 OPENEMS_B2B_URL=http://localhost:8075
@@ -129,53 +142,45 @@ ENVEOF
 check_existing_env() {
   if [ -f .env.local ] && [ "$FORCE" = false ]; then
     local existing_url
-    existing_url=$(grep '^NEXT_PUBLIC_SUPABASE_URL=' .env.local | cut -d= -f2- || echo "")
-    if echo "$existing_url" | grep -qE '(localhost|127\.0\.0\.1)'; then
+    existing_url=$(grep -E '^MGM_PUBLIC_SUPABASE_URL=' .env.local | head -n 1 | cut -d= -f2- || echo "")
+    if [ -z "$existing_url" ]; then
+      warn ".env.local already exists but does not set MGM_PUBLIC_SUPABASE_URL"
+    elif echo "$existing_url" | grep -qE '(localhost|127\.0\.0\.1)'; then
       warn ".env.local already exists (pointing at local Supabase)"
     else
       warn ".env.local already exists (pointing at ${existing_url})"
     fi
-    warn "Use --force to overwrite"
+    # Names v0.0.1/v0.0.2 accepted and later releases no longer read (#79;
+    # src/lib/config/retired-names.ts holds the same list - if that list changes, revisit).
+    local pair old new retired=false
+    for pair in NEXT_PUBLIC_SUPABASE_URL:MGM_PUBLIC_SUPABASE_URL \
+                NEXT_PUBLIC_SUPABASE_ANON_KEY:MGM_PUBLIC_SUPABASE_ANON_KEY \
+                NEXT_PUBLIC_SUPABASE_COOKIE_NAME:MGM_PUBLIC_SUPABASE_COOKIE_NAME \
+                NEXT_PUBLIC_APP_URL:MGM_APP_URL \
+                NEXT_PUBLIC_PAYMENT_CALLBACK_URL:MGM_APP_URL; do
+      old=${pair%%:*}; new=${pair##*:}
+      if grep -qE "^${old}=." .env.local && ! grep -qE "^${new}=." .env.local; then
+        warn ".env.local sets ${old}, which is no longer read; rename it to ${new} (docs/setup.md, \"Upgrading from v0.0.1 or v0.0.2\")"
+        retired=true
+      fi
+    done
+    if [ "$retired" = true ]; then
+      warn "Or use --force to overwrite (in local mode --force also resets the local database)"
+    else
+      warn "Use --force to overwrite"
+    fi
     return 1
   fi
   return 0
 }
 
 # ── Seed-migration generation (shared helper, used by local + docker modes) ──
-# Reads SEED_ADMIN_PASSWORD and SEED_AARON_PASSWORD from environment or .env.local
-# and runs envsubst to produce supabase/migrations/00003_seed.sql (gitignored).
-# Uses a bcrypt hash of 'admin123' as the default if vars are unset.
+# Copies supabase/migrations/00003_seed.sql.template to the gitignored
+# supabase/migrations/00003_seed.sql. The seed users have no password: MGM
+# signs people in by email link (RFC #186).
 generate_seed_migration() {
-  # Fail fast if envsubst is missing (docker mode doesn't check prereqs for envsubst yet).
-  if ! command -v envsubst >/dev/null 2>&1; then
-    err "envsubst is required to generate supabase/migrations/00003_seed.sql."
-    err "  Install: brew install gettext"
-    exit 1
-  fi
-  local seed_admin_password="${SEED_ADMIN_PASSWORD:-}"
-  local seed_aaron_password="${SEED_AARON_PASSWORD:-}"
-  if [ -f .env.local ]; then
-    if [ -z "$seed_admin_password" ]; then
-      seed_admin_password=$(grep -E '^SEED_ADMIN_PASSWORD=' .env.local | sed -E 's/^SEED_ADMIN_PASSWORD=//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/' || true)
-    fi
-    if [ -z "$seed_aaron_password" ]; then
-      seed_aaron_password=$(grep -E '^SEED_AARON_PASSWORD=' .env.local | sed -E 's/^SEED_AARON_PASSWORD=//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/' || true)
-    fi
-  fi
-  if [ -z "$seed_admin_password" ]; then
-    seed_admin_password='$2y$10$4bDaHdlixW.Y5evWx6qlu.trIo9vOAHTpLJrn2iObUG1rtdv9citG'
-    warn "SEED_ADMIN_PASSWORD unset; using default (admin123). Set in .env.local to override."
-  fi
-  if [ -z "$seed_aaron_password" ]; then
-    seed_aaron_password='$2y$10$4bDaHdlixW.Y5evWx6qlu.trIo9vOAHTpLJrn2iObUG1rtdv9citG'
-    warn "SEED_AARON_PASSWORD unset; using default (admin123). Set in .env.local to override."
-  fi
   log "Generating supabase/migrations/00003_seed.sql from template..."
-  SEED_ADMIN_PASSWORD="$seed_admin_password" \
-  SEED_AARON_PASSWORD="$seed_aaron_password" \
-    envsubst '${SEED_ADMIN_PASSWORD} ${SEED_AARON_PASSWORD}' \
-    < supabase/migrations/00003_seed.sql.template \
-    > supabase/migrations/00003_seed.sql
+  cp supabase/migrations/00003_seed.sql.template supabase/migrations/00003_seed.sql
 }
 
 # ── Docker mode ──────────────────────────────────────────────────────
@@ -210,7 +215,7 @@ if [ "$MODE" = "docker" ]; then
   log "  App:         http://localhost:3000"
   log "  Supabase:    http://localhost:54321"
   log ""
-  log "  Login:       admin@eiot.energy / admin123"
+  log "  Sign in as:  admin@example.org (email link; docs/setup.md)"
   log ""
   log "Useful commands:"
   log "  docker compose logs -f         Follow logs"
@@ -250,22 +255,34 @@ elif [ "$MODE" = "local" ]; then
 
     # Map supabase status env var names to the names our app expects
     supabase status -o env 2>/dev/null | awk -F= '
-      /^API_URL=/ { print "NEXT_PUBLIC_SUPABASE_URL=" substr($0, index($0,"=")+1) }
-      /^ANON_KEY=/ { print "NEXT_PUBLIC_SUPABASE_ANON_KEY=" substr($0, index($0,"=")+1) }
+      /^API_URL=/ { print "MGM_PUBLIC_SUPABASE_URL=" substr($0, index($0,"=")+1) }
+      /^ANON_KEY=/ { print "MGM_PUBLIC_SUPABASE_ANON_KEY=" substr($0, index($0,"=")+1) }
       /^SERVICE_ROLE_KEY=/ { print "SUPABASE_SERVICE_ROLE_KEY=" substr($0, index($0,"=")+1) }
     ' > .env.local
 
     # Validate we got all three values
-    if ! grep -q '^NEXT_PUBLIC_SUPABASE_URL=' .env.local || \
-       ! grep -q '^NEXT_PUBLIC_SUPABASE_ANON_KEY=' .env.local || \
+    if ! grep -q '^MGM_PUBLIC_SUPABASE_URL=' .env.local || \
+       ! grep -q '^MGM_PUBLIC_SUPABASE_ANON_KEY=' .env.local || \
        ! grep -q '^SUPABASE_SERVICE_ROLE_KEY=' .env.local; then
       err "Failed to extract Supabase credentials from 'supabase status'"
       rm -f .env.local
       exit 1
     fi
 
-    # Append OpenEMS defaults
+    # Append the application origin, the mail settings and OpenEMS defaults.
+    # MGM signs people in by email link and the mail sender has no default, so
+    # local mode points it at the local Supabase's mail catcher: the SMTP port
+    # is [local_smtp] smtp_port in supabase/config.toml (if that port moves,
+    # move it here and in .env.local.example), and the two values are the ones
+    # .env.local.example gives (scripts/tests/test_setup_local_env.py fails
+    # while either differs). Cloud mode writes neither: it starts no local
+    # Supabase, so no mail catcher listens on this machine.
     cat >> .env.local <<'ENVEOF'
+MGM_APP_URL=http://localhost:3000
+
+# Mail for sign-in links: the local mail catcher (read it at http://127.0.0.1:54324)
+MGM_SMTP_URL=smtp://127.0.0.1:54325
+MGM_MAIL_FROM=MGM <no-reply@localhost.test>
 
 # OpenEMS B2B REST API
 OPENEMS_B2B_URL=http://localhost:8075
@@ -286,10 +303,10 @@ ENVEOF
   log ""
   log "  App:         http://localhost:3000"
   log "  Studio:      http://127.0.0.1:54323"
-  log "  Inbucket:    http://127.0.0.1:54324"
+  log "  Mailpit:     http://127.0.0.1:54324"
   log "  Database:    postgresql://postgres:postgres@127.0.0.1:54322/postgres"
   log ""
-  log "  Login:       admin@eiot.energy / admin123"
+  log "  Sign in as:  admin@example.org (email link; docs/setup.md)"
   log ""
   log "Next steps:"
   log "  npm run dev"

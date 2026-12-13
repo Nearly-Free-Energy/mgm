@@ -8,9 +8,12 @@
  *   (4) Invalid invoice_prefix regex → 400
  *   (5) Cross-org caller → 403
  *   (6) RLS-hidden / missing community → 404 (also covers no-session)
- *   (7) Malformed JSON body → 400
+ *   (7) Malformed JSON body → 400; other malformed bodies → 400 invalid_body,
+ *       before the community is read
  *   (8) Malformed UUID → 400
  *   (9) revalidatePath called on success
+ *   (10) A changed logo path outside the community's own folder → 400;
+ *        one in the folder, or the stored one sent back, is saved
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -135,7 +138,7 @@ describe("PATCH /api/communities/[id]/invoice-config", () => {
     expect(updatePayloadCapture!.invoice_prefix).toBeNull();
   });
 
-  it("(3) invalid hex color → 400 (Zod field error)", async () => {
+  it("(3) invalid hex color → 400 under invoice_config", async () => {
     const { PATCH } = await import("../route");
     const badBody = {
       ...VALID_BODY,
@@ -149,7 +152,11 @@ describe("PATCH /api/communities/[id]/invoice-config", () => {
     });
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.fields).toBeDefined();
+    expect(body).toEqual({
+      error: "Invoice configuration is invalid. See the highlighted fields.",
+      field: "invoice_config",
+      code: "invalid_body",
+    });
     expect(updatePayloadCapture).toBeNull();
   });
 
@@ -161,7 +168,11 @@ describe("PATCH /api/communities/[id]/invoice-config", () => {
     );
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.fields).toMatchObject({ invoice_prefix: "invalid-format" });
+    expect(body).toEqual({
+      error: "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01).",
+      field: "invoice_prefix",
+      code: "invalid_body",
+    });
     expect(updatePayloadCapture).toBeNull();
   });
 
@@ -200,6 +211,51 @@ describe("PATCH /api/communities/[id]/invoice-config", () => {
     expect(res.status).toBe(400);
   });
 
+  it.each([
+    ["an empty prefix", { ...VALID_BODY, invoice_prefix: "" }, "invoice_prefix", "Invoice prefix must be 2-8 uppercase letters or digits (e.g. NFE, ACME01)."],
+    ["a missing prefix", { invoice_config: VALID_BODY.invoice_config }, "invoice_prefix", "invoice_prefix must be a string or null."],
+    ["a missing invoice_config", { invoice_prefix: "NFE" }, "invoice_config", "Invoice configuration is invalid. See the highlighted fields."],
+    ["an unknown top-level key", { ...VALID_BODY, extra: 1 }, undefined, "Unknown field: extra"],
+    ["an array body", [VALID_BODY], undefined, "Request body must be an object"],
+  ])("(7b) %s → 400 invalid_body", async (_label, payload, field, error) => {
+    const { PATCH } = await import("../route");
+    const res = await PATCH(makePatchRequest(payload), {
+      params: Promise.resolve({ id: COMMUNITY_ID }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error, ...(field ? { field } : {}), code: "invalid_body" });
+    expect(updatePayloadCapture).toBeNull();
+  });
+
+  it("(7c) a malformed body answers 400 before the community is read or access checked", async () => {
+    canAccessOrgReturn = false;
+    const { PATCH } = await import("../route");
+    const res = await PATCH(
+      makePatchRequest({ ...VALID_BODY, invoice_prefix: 7 }),
+      { params: Promise.resolve({ id: COMMUNITY_ID }) },
+    );
+    expect(res.status).toBe(400);
+    expect(mockFrom).not.toHaveBeenCalled();
+  });
+
+  it("(7d) an unknown key inside an invoice_config section is refused, nothing stored (#310)", async () => {
+    const { PATCH } = await import("../route");
+    const res = await PATCH(
+      makePatchRequest({
+        ...VALID_BODY,
+        invoice_config: { ...VALID_BODY.invoice_config, payment: { due_days_after_issue: 8, extra: 1 } },
+      }),
+      { params: Promise.resolve({ id: COMMUNITY_ID }) },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Invoice configuration is invalid. See the highlighted fields.",
+      field: "invoice_config",
+      code: "invalid_body",
+    });
+    expect(updatePayloadCapture).toBeNull();
+  });
+
   it("(8) malformed UUID → 400", async () => {
     const { PATCH } = await import("../route");
     const res = await PATCH(makePatchRequest(VALID_BODY, "not-a-uuid"), {
@@ -217,5 +273,66 @@ describe("PATCH /api/communities/[id]/invoice-config", () => {
       `/communities/${COMMUNITY_ID}`,
       "layout",
     );
+  });
+
+  describe("(10) the logo path", () => {
+    const withLogo = (path: string | null) => ({
+      ...VALID_BODY,
+      invoice_config: {
+        ...VALID_BODY.invoice_config,
+        branding: { ...VALID_BODY.invoice_config.branding, logo_storage_path: path },
+      },
+    });
+    const OTHER = "550e8400-e29b-41d4-a716-446655440011";
+
+    it.each([
+      ["another community's folder", `${OTHER}/${"a".repeat(64)}.png`],
+      ["no folder", "logo.png"],
+      ["a folder below the community's", `${COMMUNITY_ID}/x/logo.png`],
+      ["a climb out of the folder", `${COMMUNITY_ID}/../${OTHER}/logo.png`],
+    ])("refuses %s, writing nothing", async (_, path) => {
+      const { PATCH } = await import("../route");
+      const res = await PATCH(makePatchRequest(withLogo(path)), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: "The invoice logo must be one uploaded for this community.",
+        field: "invoice_config",
+        code: "invalid_body",
+      });
+      expect(updatePayloadCapture).toBeNull();
+    });
+
+    it.each([
+      ["a file in the community's folder", `${COMMUNITY_ID}/${"a".repeat(64)}.png`],
+      ["no logo", null],
+      ["a blank path", ""],
+    ])("saves %s", async (_, path) => {
+      const { PATCH } = await import("../route");
+      const res = await PATCH(makePatchRequest(withLogo(path)), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status).toBe(200);
+      expect(updatePayloadCapture).toBeTruthy();
+    });
+
+    it("saves the stored path sent back unchanged, whatever it names", async () => {
+      const stored = `${OTHER}/legacy.png`;
+      communitySelectResp = {
+        data: {
+          id: COMMUNITY_ID,
+          org_id: ORG_ID,
+          invoice_config: { branding: { logo_storage_path: stored } },
+          invoice_prefix: null,
+        },
+        error: null,
+      };
+      const { PATCH } = await import("../route");
+      const res = await PATCH(makePatchRequest(withLogo(stored)), {
+        params: Promise.resolve({ id: COMMUNITY_ID }),
+      });
+      expect(res.status).toBe(200);
+    });
   });
 });

@@ -12,10 +12,17 @@ import type { Context, Plugin } from "cordis";
 import "@/lib/runtime/services";
 import type { MerchantAccountSecret, ProviderFactory } from "../../repository";
 import { PesapalPaymentProvider, baseUrlForSandbox } from "./provider";
+import { testMerchantConfiguration } from "../../infrastructure/merchant-configuration";
 
 export const PESAPAL_PROVIDER = "pesapal";
 
 export const pesapalProviderFactory: ProviderFactory = {
+  async testConfiguration(input) {
+    if (input.provider !== PESAPAL_PROVIDER) {
+      return { ok: false, reason: "payments_unknown_provider", message: `Unknown provider: ${input.provider}` };
+    }
+    return testMerchantConfiguration({ consumerKey: input.consumerKey, consumerSecret: input.consumerSecret, sandbox: input.sandbox });
+  },
   async forAccount(account: MerchantAccountSecret) {
     if (account.provider !== PESAPAL_PROVIDER) {
       return { ok: false, code: "payments_unknown_provider", message: `Unknown provider: ${account.provider}` };

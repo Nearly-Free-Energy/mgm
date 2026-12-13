@@ -15,6 +15,8 @@ import type {
   DeviceConsumption,
   DiscoveredMeter,
 } from "./types";
+import type { SiteDayOperations, SiteDayRead } from "./site-operations";
+import type { SiteDayCapture, SiteDayWindow } from "./site-day-evidence";
 export type { MeteringProviderName } from "./registry";
 
 export type MeteringScope = {
@@ -65,7 +67,7 @@ export type ManagedDevice = DeviceConfig & {
 /** Assignment link row with effective dates. */
 export type AssignmentLink = {
   id: string;
-  householdId: string;
+  tenantId: string;
   deviceId: string;
   role: string;
   effectiveFrom: string;
@@ -75,24 +77,49 @@ export type AssignmentLink = {
 export interface MeteringRepository {
   getAuthenticatedUserId(): Promise<string | null>;
   getUserRoles(): Promise<UserRoleRecord[]>;
+  /** Rejects when plugin state cannot be read; the capability answers 503. */
   isPluginEnabled(organizationId: string): Promise<boolean>;
+  /**
+   * The three organization lookups return null only for a row that is not
+   * there (the capability refuses it as outside the organization) and throw
+   * when a read fails (the capability answers 503), so a database that did
+   * not answer is not taken for a refusal of the person.
+   */
   getMicrogridOrganization(
     microgridId: string
   ): Promise<{ microgridId: string; communityId: string; orgId: string } | null>;
-  getHouseholdOrganization(
-    householdId: string
-  ): Promise<{ householdId: string; microgridId: string; orgId: string } | null>;
+  getTenantOrganization(
+    tenantId: string
+  ): Promise<{ tenantId: string; microgridId: string; orgId: string } | null>;
   getDeviceOrganization(
     deviceId: string
   ): Promise<{ deviceId: string; microgridId: string; orgId: string } | null>;
   getStoredConnection(microgridId: string): Promise<StoredConnection | null>;
+  /**
+   * The microgrid's stored zone, as stored (not validated); null when the
+   * microgrid has none or is not found. Throws when the read fails, so a
+   * failed read is not mistaken for a microgrid without a zone.
+   */
   getMicrogridTimezone(microgridId: string): Promise<string | null>;
+  /**
+   * The microgrid's devices with their OpenEMS ids. Empty when it has none;
+   * throws when a read fails, so a failed read is not mistaken for a
+   * microgrid without devices.
+   */
   getManagedDevices(microgridId: string): Promise<ManagedDevice[]>;
+  /**
+   * Ids of this microgrid's devices linked to a tenant as its primary or
+   * secondary consumption meter on `date` (YYYY-MM-DD): links whose
+   * half-open period [effective_from, effective_to) contains the day. Empty
+   * when there are none; throws when a read fails, so a failed read is not
+   * mistaken for a site without tenant meters.
+   */
+  getHouseMeterIds(microgridId: string, date: string): Promise<string[]>;
   getMicrogridEdges(
     microgridId: string
   ): Promise<{ id: string; openemsEdgeId: string; name: string }[]>;
   getKnownEdgeIds(microgridId: string): Promise<string[]>;
-  getAssignmentLinks(householdId: string): Promise<AssignmentLink[]>;
+  getAssignmentLinks(tenantId: string): Promise<AssignmentLink[]>;
   insertMeterReading(input: {
     deviceId: string;
     readingKwh: number;
@@ -137,7 +164,7 @@ export interface MeteringCapabilityContract {
     query: unknown
   ): Promise<MeteringResult<DeviceConsumption[]>>;
   getAssignmentHistory(
-    householdId: string
+    tenantId: string
   ): Promise<
     MeteringResult<{
       entries: AssignmentHistoryEntry[];
@@ -147,6 +174,25 @@ export interface MeteringCapabilityContract {
   recordOpeningRegister(
     input: unknown
   ): Promise<MeteringResult<{ id: string }>>;
+  getSiteDay(query: unknown): Promise<MeteringResult<SiteDayRead>>;
+  /** Query `{ microgrid_id, start_date, end_date }`; one entry per day, in order. */
+  getSiteDays(query: unknown): Promise<MeteringResult<SiteDayOperations[]>>;
+  /**
+   * One site day as investigation evidence, `site-day-evidence/1`
+   * (docs/investigation-evidence.md §4): what getSiteDay reads, plus every
+   * fact and calculated item the snapshot stores. Query as getSiteDay's; its
+   * date must be the window's. `window` is the operation's (evidence §3 O2,
+   * "a date and a zone, fixed at creation"): every refused snapshot takes its
+   * date, and its zone too when the read is refused before or at its zone
+   * read (then `zoneRead` is null). Every refusal but an access refusal comes
+   * back as a refused snapshot, and so does MGM's own defect in building the
+   * snapshot, whether one of the builder's checks or any other throw from
+   * building it; an access refusal comes back with no snapshot. It throws
+   * (a SiteDayEvidenceDefect) only when even the refused snapshot built from
+   * constants and `window` fails its schema, which means `window` itself is
+   * not a valid operation window.
+   */
+  captureSiteDay(query: unknown, window: SiteDayWindow): Promise<SiteDayCapture>;
 }
 
 /** Candidate connection for test-without-save (never persisted). */

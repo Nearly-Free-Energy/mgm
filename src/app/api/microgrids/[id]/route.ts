@@ -6,10 +6,17 @@ import {
   composeCommunityManagement,
   type CommunityManagementError,
 } from "@/lib/community-management";
+import {
+  DeleteMicrogridBody,
+  UPDATE_MICROGRID_REFUSALS,
+  UpdateMicrogridBody,
+} from "@/lib/community-management/schemas";
+import { deleteFailureCode } from "@/lib/community-management/delete-codes";
 import { countEntityDescendants } from "@/lib/entity-descendants";
 import { gateRoute } from "@/lib/runtime/gate";
+import { parseJsonBody } from "@/lib/validation/parse-body";
+import { typedNameMatches } from "@/lib/validation/typed-name";
 import {
-  errorBody,
   mapPgError,
   resolveActorRole,
   UUID_RE,
@@ -31,11 +38,15 @@ function mapError(error: CommunityManagementError): NextResponse {
 }
 
 /**
- * PATCH /api/microgrids/[id] — update a microgrid (#76).
+ * PATCH /api/microgrids/[id] — update a microgrid (#76), as
+ * `community.update-microgrid`.
  *
- * Dirty-fields semantics: only keys present in body are applied.
- * Re-parenting via `community_id` is NOT supported through this endpoint —
- * ignored if present (would be a "move" feature, deferred).
+ * Dirty-fields semantics: only keys present in body are applied. The body
+ * is UpdateMicrogridBody (src/lib/community-management/schemas.ts), refused
+ * with this route's own answers (UPDATE_MICROGRID_REFUSALS). Re-parenting
+ * via `community_id` is NOT supported through this endpoint (it would be a
+ * "move" feature, deferred): the schema refuses the key, which the route
+ * ignored before it parsed with a schema.
  *
  * Released mutations route through the community-management Cordis
  * capability. The route resolves the parent organization needed for the
@@ -47,6 +58,11 @@ function mapError(error: CommunityManagementError): NextResponse {
  * Area/Location id that Intl.DateTimeFormat resolves; stored in canonical
  * form (422 otherwise, #357 — see src/lib/validation/timezone.ts).
  * Duplicate rename (same community → same name) → 409 with exact copy.
+ * A currency change once any of the microgrid's billing periods is closed
+ * → 409 `microgrid_currency_locked` on the currency field, as bills store
+ * no currency and would be relabelled; the same currency again passes
+ * (currencyChangeRefusal in src/lib/community-management/operations/
+ * microgrids.ts says why, and what would move it into the database).
  */
 export async function PATCH(
   request: NextRequest,
@@ -56,17 +72,14 @@ export async function PATCH(
 
   if (!UUID_RE.test(id)) {
     return NextResponse.json(
-      { error: "Invalid microgrid id — expected UUID." },
+      { error: "Invalid microgrid id — expected UUID.", code: "microgrid_invalid_id" },
       { status: 400 }
     );
   }
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, UpdateMicrogridBody, { refusals: UPDATE_MICROGRID_REFUSALS });
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
 
   const supabase = await createClient();
   const { data: microgrid } = await supabase
@@ -80,7 +93,7 @@ export async function PATCH(
     }>();
   if (!microgrid) {
     return NextResponse.json(
-      { error: "Not authorized to update this microgrid." },
+      { error: "Not authorized to update this microgrid.", code: "community_forbidden" },
       { status: 403 }
     );
   }
@@ -120,29 +133,53 @@ export async function PATCH(
  * surfaces draft vs closed counts distinctly and the operator committed
  * to "destroy everything under {name}" by typing the name.
  *
+ * Closed billing and billing with recorded payments are never deleted: the
+ * database refuses the delete while the microgrid holds either (migration
+ * 20261103160000), the delete preview reports it before the dialog opens,
+ * and `mapPgError` turns a refusal here into a 409 that says why.
+ *
  * Idempotency: first-delete wins, repeats 404 (AC-ROUTE-7).
+ *
+ * Confirmation: `community.delete-microgrid` is a typed action. The body is
+ * DeleteMicrogridBody (src/lib/community-management/schemas.ts), and a
+ * DELETE often has none, so an empty one is read as `{}`. The route checks
+ * the confirmation on every request, as billing's period delete does:
+ *   - no `confirmation`: 428 `microgrid_delete_confirmation_required`,
+ *     naming the microgrid to type. Nothing is deleted.
+ *   - a name that is not the microgrid's, or none typed: 428
+ *     `microgrid_delete_name_mismatch`.
+ * The GUI host sends the name typed in its step. No page deletes a
+ * microgrid today; if one comes to (DeleteEntityButton), it sends the name
+ * its dialog asked for.
  *
  * Revalidation (AC-UI-6): both `/communities/<community_id>` and
  * `/microgrids` layouts are busted.
  */
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ): Promise<NextResponse> {
   const { id } = await params;
 
   if (!UUID_RE.test(id)) {
     return NextResponse.json(
-      errorBody("Invalid microgrid id — expected UUID."),
+      { error: "Invalid microgrid id — expected UUID.", code: "microgrid_invalid_id" },
       { status: 400 }
     );
   }
+
+  // A DELETE often has no body; an empty one is read as `{}`, which asks for the name.
+  const empty = (await request.clone().text()).trim() === "";
+  const parsed = empty
+    ? ({ ok: true, data: DeleteMicrogridBody.parse({}) } as const)
+    : await parseJsonBody(request, DeleteMicrogridBody);
+  if (!parsed.ok) return parsed.response;
 
   const supabase = await createClient();
 
   if (!(await currentUserCanAccessMicrogrid(supabase, id))) {
     return NextResponse.json(
-      errorBody("You do not have permission to delete this microgrid."),
+      { error: "You do not have permission to delete this microgrid.", code: "community_forbidden" },
       { status: 403 }
     );
   }
@@ -155,10 +192,16 @@ export async function DELETE(
 
   if (fetchErr) {
     const mapped = mapPgError(fetchErr, "microgrid");
-    return NextResponse.json(errorBody(mapped.message), { status: mapped.status });
+    return NextResponse.json(
+      { error: mapped.message, code: deleteFailureCode("microgrid", mapped.failure) },
+      { status: mapped.status }
+    );
   }
   if (!microgrid) {
-    return NextResponse.json(errorBody("Microgrid not found."), { status: 404 });
+    return NextResponse.json(
+      { error: "Microgrid not found.", code: "microgrid_not_found" },
+      { status: 404 }
+    );
   }
   const { data: parent } = await supabase
     .from("communities")
@@ -175,8 +218,22 @@ export async function DELETE(
   }
   if (!microgrid.name || !microgrid.name.trim()) {
     return NextResponse.json(
-      errorBody("Unnamed entity cannot be typed-to-confirm."),
+      { error: "Unnamed entity cannot be typed-to-confirm.", code: "microgrid_unnamed" },
       { status: 409 }
+    );
+  }
+  const { confirmation } = parsed.data;
+  const typeTheName = `Type the microgrid's name, ${microgrid.name.trim()}, to delete it.`;
+  if (!confirmation) {
+    return NextResponse.json(
+      { error: typeTheName, code: "microgrid_delete_confirmation_required" },
+      { status: 428 }
+    );
+  }
+  if (!typedNameMatches(confirmation.typed, microgrid.name)) {
+    return NextResponse.json(
+      { error: typeTheName, code: "microgrid_delete_name_mismatch", field: "confirmation" },
+      { status: 428 }
     );
   }
 
@@ -188,7 +245,7 @@ export async function DELETE(
   const actorRole = await resolveActorRole(supabase);
   if (!user || !actorRole) {
     return NextResponse.json(
-      errorBody("You do not have permission to delete this microgrid."),
+      { error: "You do not have permission to delete this microgrid.", code: "community_forbidden" },
       { status: 403 }
     );
   }
@@ -200,10 +257,16 @@ export async function DELETE(
 
   if (delErr) {
     const mapped = mapPgError(delErr, "microgrid");
-    return NextResponse.json(errorBody(mapped.message), { status: mapped.status });
+    return NextResponse.json(
+      { error: mapped.message, code: deleteFailureCode("microgrid", mapped.failure) },
+      { status: mapped.status }
+    );
   }
   if ((rowsDeleted ?? 0) === 0) {
-    return NextResponse.json(errorBody("Microgrid not found."), { status: 404 });
+    return NextResponse.json(
+      { error: "Microgrid not found.", code: "microgrid_not_found" },
+      { status: 404 }
+    );
   }
 
   const payload: EntityDeleteLogPayload = {

@@ -4,6 +4,7 @@
  * All Supabase I/O + auth are mocked. Covers:
  *   - POST: 422 missing address_city / address_country
  *   - POST: 403 when not super_admin
+ *   - POST: the body checked before the role, with CreateOrganizationBody
  *   - POST: 201 happy path
  *   - PATCH: dirty-fields — sending {address_city} does NOT clobber name
  *   - PATCH: 422 when clearing required address_city
@@ -92,6 +93,28 @@ describe("POST /api/organizations", () => {
     expect(res.status).toBe(403);
   });
 
+  it("checks the body before the caller's role, as org.create-organization's schema reads it", async () => {
+    isSuperAdminReturn = false;
+    const { POST } = await import("../route");
+    const res = await POST(makeRequest({ address_city: "Kampala", address_country: "Uganda" }));
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "Name is required.", field: "name" });
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses a field it does not take, and a body that is not JSON, writing nothing", async () => {
+    const { POST } = await import("../route");
+    const unknown = await POST(makeRequest({ name: "NFE", address_city: "Kampala", address_country: "Uganda", org_id: "x" }));
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toMatchObject({ code: "invalid_body", error: "Unknown field: org_id" });
+    const notJson = await POST(
+      new NextRequest("http://localhost/api/organizations", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" })
+    );
+    expect(notJson.status).toBe(400);
+    expect(await notJson.json()).toEqual({ error: "Invalid JSON body" });
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
   it("returns 422 with field='address_city' when city is missing", async () => {
     const { POST } = await import("../route");
     const res = await POST(
@@ -148,6 +171,15 @@ describe("POST /api/organizations", () => {
     expect(res.status).toBe(201);
     const json = await res.json();
     expect(json.organization.id).toBe("o1");
+    expect(mockInsert).toHaveBeenCalledWith({
+      name: "NFE",
+      address_line1: null,
+      address_line2: null,
+      address_city: "Kampala",
+      address_region: null,
+      address_country: "Uganda",
+      address_postal_code: null,
+    });
 
     expect(mockRevalidatePath).toHaveBeenCalledWith("/organizations", "layout");
   });
