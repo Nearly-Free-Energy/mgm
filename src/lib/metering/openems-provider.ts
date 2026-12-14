@@ -676,6 +676,9 @@ async function getOpenEmsSiteSamples(
   };
 }
 
+/** A meter's phase voltage channels, in mV. */
+const PHASES = ["VoltageL1", "VoltageL2", "VoltageL3"] as const;
+
 /** The deadline of one present read: its configuration read, the status request and every gateway's values. */
 export const SITE_NOW_TIMEOUT_MS = 10_000;
 
@@ -748,6 +751,29 @@ export const BATTERY_IDLE_W = 50;
  *   (battery-voltage.ts), which the detector counts as no reading and the
  *   rules page warns about, never as a low battery. Not yet checked
  *   against a live pilot reading (MON 7 skipped the pilot reads).
+ * - Meter voltage (MON 7, #474): `VoltageL1`..`L3` of each house meter, in
+ *   mV, read as V, and the highest phase that reported is the meter's
+ *   voltage, as grid-outage reads the grid meter's phases. Not the meter's
+ *   `Voltage`: OpenEMS's ElectricityMeter declares `Voltage` in mV, and
+ *   a single-phase driver (SinglePhaseMeter, the Eastron SDM120's
+ *   MeterEastronSdm120Impl, say) reads it from the meter and copies it to
+ *   its configured phase, leaving the other two phases null, so its highest
+ *   phase is its `Voltage`; but a three-phase driver that fills `Voltage`
+ *   through ElectricityMeter.calculateAverageVoltageFromPhases averages the
+ *   phases, and a single-phase house on such a meter, with its unused
+ *   phases at 0 V, would read a third of its supply and look low on every
+ *   check. The highest phase is right for both (read from NFE's OpenEMS
+ *   source, Nearly-Free-Energy/openems at 57a7c6da, io.openems.edge.meter.api
+ *   ElectricityMeter.java and SinglePhaseMeter.java). Which driver the
+ *   pilot's tenant meters run is not known here: MGM's device rows keep no
+ *   factory id, and MON 7 skipped the pilot reads, so the channel and its
+ *   unit must be checked against the pilot in MON 9's parallel run. A value
+ *   in another unit (V, read as mV, is under 1 V) falls outside
+ *   METER_PLAUSIBLE_V (src/lib/monitoring/detectors/meter-voltage.ts) and is
+ *   no reading, which the rules page warns about.
+ *   Each meter adds three channels to its gateway's one values request, so
+ *   SITE_NOW_METERS_MAX meters cost channels, not requests; how long a read
+ *   of a full site takes against SITE_NOW_TIMEOUT_MS has not been measured.
  *
  * Values are asked only of gateways the status answer calls online: the
  * backend can keep an offline gateway's last values, which are not present
@@ -761,6 +787,7 @@ async function getOpenEmsSiteNow(
   request: SiteNowRequest
 ): Promise<SiteNow> {
   const { gateways, battery, gridMeter } = request.sources;
+  const meters = request.sources.meters ?? [];
   const readable = (device: DeviceConfig | null) =>
     device?.edgeOpenemsId && device.componentId ? device : null;
   const grid = readable(gridMeter);
@@ -780,6 +807,7 @@ async function getOpenEmsSiteNow(
   };
   want(grid, ["VoltageL1", "VoltageL2", "VoltageL3"]);
   want(ess, ["Soc", "BatteryVoltage", "ActivePower"]);
+  for (const meter of meters) want(readable(meter), [...PHASES]);
 
   const edgeIds = [...new Set([
     ...gateways.map((gateway) => gateway.edgeOpenemsId),
@@ -787,7 +815,7 @@ async function getOpenEmsSiteNow(
   ])];
   if (edgeIds.length === 0) {
     // Nothing to read: no configuration is resolved, no credential decrypted.
-    return { readAt: Date.now(), gateways: [], grid: {}, battery: {} };
+    return { readAt: Date.now(), gateways: [], grid: {}, battery: {}, meters: meters.map((meter) => ({ deviceId: meter.id })) };
   }
 
   // One deadline for the whole read (#456 review note 4): the configuration
@@ -841,6 +869,13 @@ async function getOpenEmsSiteNow(
     return found ? { value: found.value / divisor, at: found.at } : undefined;
   };
   const power = read(ess, "ActivePower");
+  /** The highest phase a meter reported, with its time; absent when none did. */
+  const highestPhase = (meter: DeviceConfig) => {
+    const device = readable(meter);
+    return PHASES.map((phase) => read(device, phase, 1000))
+      .filter((value): value is SiteValue => value !== undefined)
+      .reduce<SiteValue | undefined>((high, value) => (high === undefined || value.value > high.value ? value : high), undefined);
+  };
   return {
     readAt: Date.now(),
     gateways: gateways.map((gateway) => ({
@@ -861,6 +896,10 @@ async function getOpenEmsSiteNow(
         direction:
           power.value >= BATTERY_IDLE_W ? "discharging" : power.value <= -BATTERY_IDLE_W ? "charging" : "idle",
       },
+    }),
+    meters: meters.map((meter) => {
+      const voltageV = highestPhase(meter);
+      return voltageV ? { deviceId: meter.id, voltageV } : { deviceId: meter.id };
     }),
   };
 }

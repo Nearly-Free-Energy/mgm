@@ -69,6 +69,15 @@ export const MONITORING_CASES: CaseModule = {
         firstAnswer: { detector: "battery-voltage", enabled: true },
         second: 200,
       },
+      // Meter voltage's levels (#474), sharing warn_v, critical_v and restore_v: stored, then the same again, nothing written.
+      {
+        as: "manager",
+        params: { id: MG },
+        body: () => ({ detector: "meter-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 207, critical_v: 196, restore_v: 216 }),
+        first: 200,
+        firstAnswer: { detector: "meter-voltage", enabled: true },
+        second: 200,
+      },
     ],
   },
 

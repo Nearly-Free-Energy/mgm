@@ -40,9 +40,10 @@ import { batteryCharge } from "@/lib/monitoring/detectors/battery-charge";
 import { batteryVoltage } from "@/lib/monitoring/detectors/battery-voltage";
 import { gatewayOffline } from "@/lib/monitoring/detectors/gateway-offline";
 import { gridOutage } from "@/lib/monitoring/detectors/grid-outage";
+import { meterVoltage } from "@/lib/monitoring/detectors/meter-voltage";
 import { BUNDLED_DETECTORS } from "@/lib/monitoring/registry";
 import type { Detector, DetectorState, Facts, MonitoringReading, Transition } from "@/lib/monitoring/types";
-import { T0, TICK, answered, play, unreadable } from "@/lib/monitoring/__tests__/helpers";
+import { T0, TICK, answered, meterVolts, play, playMeters, unreadable } from "@/lib/monitoring/__tests__/helpers";
 import {
   assertEnvironmentReady,
   shouldSkip,
@@ -664,6 +665,9 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     expect(levels).toMatchObject({ details: "monitoring_params_invalid", hint: "levelsPct:order" });
     const volts = await detail(setRule(managerA.client, F.mgA, "battery-voltage", { ...PACK, criticalV: 44 }));
     expect(volts).toMatchObject({ details: "monitoring_params_invalid", hint: "criticalV:cannot_fire" });
+    // meter-voltage is accepted (20261213110000), its 20 V floor judged in its own words.
+    const meters = await detail(setRule(managerA.client, F.mgA, "meter-voltage", { warnV: 30, criticalV: 15, restoreV: 40, confirmations: 3, quietMinutes: 30 }));
+    expect(meters).toMatchObject({ details: "monitoring_params_invalid", hint: "criticalV:cannot_fire" });
     expect(ownerRows(`SELECT 1 FROM public.monitoring_rules WHERE microgrid_id IN ('${F.mgA}', '${F.mgB}')`)).toEqual([]);
   });
 
@@ -979,6 +983,29 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["battery-voltage", '{"warnV": 48, "criticalV": 50, "cutoffV": 52, "confirmations": 3, "quietMinutes": 30}'],
       ["battery-voltage", '{"warnV": 48, "criticalV": 46, "cutoffV": 44, "confirmations": 3, "quietMinutes": 30, "levelsPct": []}'],
       ["battery-voltage", '{"warnV": 48, "criticalV": 46, "cutoffV": 44, "confirmations": 11, "quietMinutes": 30}'],
+      // meter-voltage (20261213110000): fractions allowed, each at its edges and one past them, then its ordering and the 20 V floor.
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 216, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207.5, "criticalV": 196.25, "restoreV": 216.1, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 399, "criticalV": 398.5, "restoreV": 400, "confirmations": 10, "quietMinutes": 1440}'],
+      ["meter-voltage", '{"warnV": 22, "criticalV": 20.5, "restoreV": 23, "confirmations": 2, "quietMinutes": 5}'],
+      ["meter-voltage", '{"warnV": 22, "criticalV": 20, "restoreV": 23, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 15, "criticalV": 10, "restoreV": 16, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 2, "criticalV": 1, "restoreV": 3, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 0.5, "restoreV": 216, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 401, "criticalV": 196, "restoreV": 216, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 400.5, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": "207", "criticalV": 196, "restoreV": 216, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": null, "restoreV": 216, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 207, "restoreV": 216, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 210, "restoreV": 216, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 207, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 200, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 210, "restoreV": 200, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 216, "confirmations": 3, "quietMinutes": 30, "floorV": 50}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 216, "cutoffV": 180, "confirmations": 3, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 216, "confirmations": 1, "quietMinutes": 30}'],
+      ["meter-voltage", '{"warnV": 207, "criticalV": 196, "restoreV": 216, "confirmations": 3, "quietMinutes": 4}'],
     ];
     const sql = ownerRows<{ i: number; problem: string | null }>(
       `SELECT i, public.fn_monitoring_rule_params_error(d, p) AS problem
@@ -1068,6 +1095,41 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
         Array.from({ length: confirmations }, (_, i) => frame(at(step * confirmations + i))),
       );
       record("battery-voltage", play(batteryVoltage, { warnV: 1000, criticalV: 999.5, cutoffV: 2, confirmations, quietMinutes: 5 }, high));
+      // A meter's voltage under the warn level, then the critical one, then back, with fractions read, at the
+      // 20 V floor and the 500 V top; and the summary over three meters (20261213110000).
+      const meterParams = { warnV: 207, criticalV: 196.5, restoreV: 216, confirmations, quietMinutes: 5 };
+      const one = (v: number) => (t: number) => meterVolts(t, { [F.deviceA]: v });
+      const sagged = [one(206.95), one(20), one(500)].flatMap((frame, step) =>
+        Array.from({ length: confirmations }, (_, i) => frame(at(step * confirmations + i))),
+      );
+      record("meter-voltage", play(meterVoltage, meterParams, sagged, { kind: "meter", deviceId: F.deviceA }));
+      const three = (a: number, b: number, c: number) => ({ m1: a, m2: b, m3: c });
+      const summary = playMeters(
+        [three(230, 230, 230), three(200, 230, 230), three(200, 200, 230), three(200, 190.5, 230), three(240, 240, 240)].flatMap((v, step) =>
+          Array.from({ length: confirmations }, (_, i) => ({ reading: meterVolts(at(step * confirmations + i), v), covered: ["m1", "m2", "m3"] })),
+        ),
+        meterParams,
+      );
+      expect(summary.summary.map((t) => t.kind), `summary ${confirmations}`).toEqual(["opened", "escalated", "escalated", "resolved"]);
+      summary.events.forEach((t) => transitions.push(["meter-voltage", t.kind, t.facts]));
+      // The summary reopened after its quiet period on a check on which its low meter gave no reading:
+      // its facts carry no voltage.
+      const pair = (a: number, b: number | undefined) => ({ m1: a, m2: b });
+      // A quiet period of confirmations + 1 checks: meter 2 opens inside it, and it ends on the check after.
+      const reopenParams = { ...meterParams, quietMinutes: ((confirmations + 1) * TICK) / 60_000 };
+      const reopen = playMeters(
+        [
+          ...[pair(200, 230), pair(200, 230), pair(230, 230)].flatMap((v, step) =>
+            Array.from({ length: confirmations }, (_, i) => ({ reading: meterVolts(at(step * confirmations + i), v), covered: ["m1", "m2"] })),
+          ),
+          ...Array.from({ length: confirmations }, (_, i) => ({ reading: meterVolts(at(3 * confirmations + i), pair(230, 200)), covered: ["m1", "m2"] })),
+          { reading: meterVolts(at(4 * confirmations), pair(230, undefined)), covered: ["m1", "m2"] },
+        ],
+        reopenParams,
+      );
+      const unread = reopen.summary.at(-1)!;
+      expect([unread.kind, unread.check, unread.facts.voltageV], `reopened ${confirmations}`).toEqual(["opened", 4 * confirmations, undefined]);
+      reopen.events.forEach((t) => transitions.push(["meter-voltage", t.kind, t.facts]));
     }
     // A condition back inside the quiet period: it reopens once the quiet
     // period ends, reporting no more readings than its confirmations.
@@ -1104,6 +1166,9 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       "gateway-offline:resolved",
       "grid-outage:opened",
       "grid-outage:resolved",
+      "meter-voltage:escalated",
+      "meter-voltage:opened",
+      "meter-voltage:resolved",
     ]);
     expect(Math.max(...transitions.map(([, , f]) => f.durationMs ?? 0))).toBeGreaterThan(days * 24 * 3_600_000 - 3_600_000);
 
@@ -1152,6 +1217,31 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["battery-voltage", '{"packV": 47, "levelV": 1000.5, "readings": 3}', "levelV:out_of_range"],
       ["battery-voltage", '{"packV": 1, "levelV": 2, "readings": 1}', null],
       ["battery-voltage", '{"packV": 1500, "readings": 10, "durationMs": 0}', null],
+      // meter-voltage: a meter's shapes, the summary's with its count, and nothing mixed (20261213110000).
+      ["meter-voltage", '{"voltageV": 200, "levelV": 207, "readings": 3}', null],
+      ["meter-voltage", '{"voltageV": 220, "restoreV": 216, "readings": 3, "durationMs": 0}', null],
+      ["meter-voltage", '{"meters": 40, "voltageV": 199, "levelV": 207, "readings": 3}', null],
+      // The summary's opening or escalation with no voltage (no counted meter read below the level on that check); a meter's never.
+      ["meter-voltage", '{"meters": 2, "levelV": 207, "readings": 3}', null],
+      ["meter-voltage", '{"levelV": 207, "readings": 3}', "facts:shape"],
+      ["meter-voltage", '{"meters": 200, "metersSilent": 0, "restoreV": 216, "readings": 3, "durationMs": 0}', null],
+      ["meter-voltage", '{"meters": 1, "metersSilent": 200, "restoreV": 216, "readings": 3, "durationMs": 0}', null],
+      ["meter-voltage", '{"meters": 1, "metersSilent": 201, "restoreV": 216, "readings": 3, "durationMs": 0}', "metersSilent:out_of_range"],
+      ["meter-voltage", '{"meters": 1, "metersSilent": -1, "restoreV": 216, "readings": 3, "durationMs": 0}', "metersSilent:out_of_range"],
+      ["meter-voltage", '{"meters": 1, "metersSilent": 0.5, "restoreV": 216, "readings": 3, "durationMs": 0}', "metersSilent:not_a_number"],
+      // The summary's resolution must say how many stopped reporting.
+      ["meter-voltage", '{"meters": 200, "restoreV": 216, "readings": 3, "durationMs": 0}', "facts:shape"],
+      ["meter-voltage", '{"meters": 1, "metersSilent": 0, "voltageV": 199, "levelV": 207, "readings": 3}', "facts:shape"],
+      ["meter-voltage", '{"meters": 1, "voltageV": 0, "levelV": 2, "readings": 1}', null],
+      ["meter-voltage", '{"meters": 0, "voltageV": 199, "levelV": 207, "readings": 3}', "meters:out_of_range"],
+      ["meter-voltage", '{"meters": 201, "metersSilent": 0, "restoreV": 216, "readings": 3, "durationMs": 0}', "meters:out_of_range"],
+      ["meter-voltage", '{"meters": 1.5, "voltageV": 199, "levelV": 207, "readings": 3}', "meters:not_a_number"],
+      ["meter-voltage", '{"meters": 3, "voltageV": 220, "restoreV": 216, "readings": 3, "durationMs": 0}', "facts:shape"],
+      ["meter-voltage", '{"meters": 3, "restoreV": 216, "readings": 3}', "facts:shape"],
+      ["meter-voltage", '{"voltageV": 200, "floorV": 50, "readings": 3}', "facts:shape"],
+      ["meter-voltage", '{"packV": 47, "levelV": 48, "readings": 3}', "facts:shape"],
+      ["meter-voltage", '{"voltageV": 501, "levelV": 207, "readings": 3}', "voltageV:out_of_range"],
+      ["meter-voltage", '{"voltageV": 200, "levelV": 207, "readings": 3, "deviceId": 1}', "facts:shape"],
       ["no-such-detector", '{"readings": 3}', "detector:unknown"],
     ];
     const answers = ownerRows<{ i: number; problem: string | null }>(
@@ -1199,6 +1289,41 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
     expect(r.info_severity).toMatchObject({ ok: false, constraint: "monitoring_incidents_severity_known" });
     expect(r.unknown_detector).toMatchObject({ ok: false, constraint: "monitoring_incidents_detector_known" });
     expect(r.opened_before_started).toMatchObject({ ok: false, constraint: "monitoring_incidents_started_before_opened" });
+  });
+
+  it("a meter voltage incident is the summary, about the site with a count of meters, or a meter's, about the device with none, and a resolved summary keeps its count (20261213110000)", () => {
+    const I = (n: number) => `a4710000-0000-4000-800c-${String(n).padStart(12, "0")}`;
+    const low = '{"voltageV": 200, "levelV": 207, "readings": 3}';
+    const summary = '{"meters": 2, "voltageV": 199, "levelV": 207, "readings": 3}';
+    const r = ownerReport<Record<string, unknown>>(
+      [
+        step("summary", incident({ id: I(1), detector: "meter-voltage", facts: summary })),
+        step("meter", incident({ id: I(2), detector: "meter-voltage", device: F.deviceA, facts: low })),
+        step("summary_without_count", incident({ id: I(3), mg: F.mgB, org: F.orgB, detector: "meter-voltage", facts: low })),
+        step("device_with_count", incident({ id: I(4), detector: "meter-voltage", device: F.deviceA, facts: summary })),
+        step("edge_subject", incident({ id: I(6), mg: F.mgB, org: F.orgB, detector: "meter-voltage", edge: F.edgeB, facts: summary })),
+        // A count update at the same severity, then the summary's resolution, which apply writes with its count.
+        step("count_grows", `UPDATE public.monitoring_incidents SET escalated_at = now(), facts = '{"meters": 3, "voltageV": 198, "levelV": 207, "readings": 3}' WHERE id = '${I(1)}'`),
+        step("summary_resolved", `UPDATE public.monitoring_incidents SET resolved_at = now() + interval '1 second', resolution = 'recovered', facts = '{"meters": 3, "metersSilent": 1, "restoreV": 216, "readings": 3, "durationMs": 600000}' WHERE id = '${I(1)}'`),
+        step("meter_resolved_with_count", `UPDATE public.monitoring_incidents SET resolved_at = now(), resolution = 'recovered', facts = '{"meters": 1, "metersSilent": 0, "restoreV": 216, "readings": 3, "durationMs": 0}' WHERE id = '${I(2)}'`),
+        step("meter_resolved", `UPDATE public.monitoring_incidents SET resolved_at = now(), resolution = 'recovered', facts = '{"voltageV": 220, "restoreV": 216, "readings": 3, "durationMs": 0}' WHERE id = '${I(2)}'`),
+        // A meter's open incident goes with its device.
+        step("meter_again", incident({ id: I(5), detector: "meter-voltage", device: F.deviceA, facts: low })),
+        `  DELETE FROM public.devices WHERE id = '${F.deviceA}';`,
+        val("after_device", `SELECT jsonb_agg(id ORDER BY id) FROM public.monitoring_incidents WHERE detector = 'meter-voltage'`),
+      ].join("\n"),
+    );
+    expect(r.summary).toEqual({ ok: true });
+    expect(r.meter).toEqual({ ok: true });
+    expect(r.summary_without_count).toMatchObject({ ok: false, constraint: "monitoring_incidents_meter_voltage_subject" });
+    expect(r.device_with_count).toMatchObject({ ok: false, constraint: "monitoring_incidents_meter_voltage_subject" });
+    expect(r.edge_subject).toMatchObject({ ok: false, constraint: "monitoring_incidents_meter_voltage_subject" });
+    expect(r.count_grows).toEqual({ ok: true });
+    expect(r.summary_resolved).toEqual({ ok: true });
+    expect(r.meter_resolved_with_count).toMatchObject({ ok: false, constraint: "monitoring_incidents_meter_voltage_subject" });
+    expect(r.meter_resolved).toEqual({ ok: true });
+    expect(r.meter_again).toEqual({ ok: true });
+    expect(r.after_device).toEqual([I(1)]);
   });
 
   it("an incident changes only by escalation and resolution, and a resolved one never", () => {

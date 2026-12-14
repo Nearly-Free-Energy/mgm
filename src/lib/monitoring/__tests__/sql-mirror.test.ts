@@ -15,12 +15,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { BUNDLED_DETECTORS, createDetectorRegistry } from "../registry";
 import { SET_RULE_DETECTORS } from "../schemas";
+import { APPLY_EVALUATIONS_MAX } from "../evaluate";
 
 /**
  * Registered detectors the database does not accept yet, with why. Empty
- * since 20261213100000 (MON 7, #474) added both battery detectors to every
- * list below. A detector registered before its migration (meter-voltage,
- * MON 7's second part) goes here with the work item that adds it, and
+ * since 20261213100000 and 20261213110000 (MON 7, #474) added the battery
+ * detectors and meter-voltage to every list below. A detector registered
+ * before its migration goes here with the work item that adds it, and
  * leaves in the commit that adds it there.
  */
 const PENDING_SQL_DETECTORS: Readonly<Record<string, string>> = {};
@@ -62,7 +63,7 @@ describe("the database's detector lists", () => {
       expect(registered, name).toContain(name);
       expect(reason.length, name).toBeGreaterThan(0);
     }
-    expect(expected).toEqual(["battery-charge", "battery-voltage", "gateway-offline", "grid-outage"]);
+    expect(expected).toEqual(["battery-charge", "battery-voltage", "gateway-offline", "grid-outage", "meter-voltage"]);
   });
 
   it.each([
@@ -84,6 +85,13 @@ describe("the database's detector lists", () => {
 
   it("the monitoring.set-rule action's body offers exactly those detectors (#473)", () => {
     expect([...SET_RULE_DETECTORS].sort()).toEqual(expected);
+  });
+
+  it("fn_monitoring_apply's cap on evaluations is the plan's APPLY_EVALUATIONS_MAX (#474)", () => {
+    const { file, body } = functionBody("fn_monitoring_apply");
+    const cap = /jsonb_array_length\(_evaluations\)\s*>\s*(\d+)/.exec(body);
+    if (!cap) throw new Error(`${file}: fn_monitoring_apply no longer caps its evaluations`);
+    expect(Number(cap[1]), file).toBe(APPLY_EVALUATIONS_MAX);
   });
 
   it("fn_monitoring_incident_facts_error knows exactly those detectors", () => {

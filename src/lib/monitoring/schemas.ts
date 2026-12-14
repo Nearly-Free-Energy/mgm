@@ -19,7 +19,12 @@
  * The capability (setRule) and the database (fn_monitoring_rule_params_error)
  * judge the settings again, in the detector's own words; this holds the
  * shape and the ranges, which come from the detectors (../params.ts,
- * GRID_OUTAGE_FIELDS, BATTERY_CHARGE_FIELDS, BATTERY_VOLTAGE_FIELDS).
+ * GRID_OUTAGE_FIELDS, BATTERY_CHARGE_FIELDS, BATTERY_VOLTAGE_FIELDS,
+ * METER_VOLTAGE_FIELDS). Two detectors share a field where it means the
+ * same thing for both: battery voltage and meter voltage take `warn_v` and
+ * `critical_v`, grid outage and meter voltage `restore_v`; the field's range
+ * is then the widest of the two, and each detector's check (and the
+ * database's) narrows it.
  *
  * The detectors are those the database accepts a rule for
  * (SET_RULE_DETECTORS; __tests__/sql-mirror.test.ts holds it to the SQL
@@ -32,17 +37,18 @@ import { z } from "zod";
 import { BATTERY_CHARGE_FIELDS, BATTERY_CHARGE_LISTS } from "./detectors/battery-charge";
 import { BATTERY_VOLTAGE_FIELDS } from "./detectors/battery-voltage";
 import { GRID_OUTAGE_FIELDS } from "./detectors/grid-outage";
+import { METER_VOLTAGE_FIELDS } from "./detectors/meter-voltage";
 import { COMMON_FIELDS } from "./params";
 
 /** The detectors a rule may be set for: the database's list (20261209110000 header item 2). */
-export const SET_RULE_DETECTORS = ["gateway-offline", "grid-outage", "battery-charge", "battery-voltage"] as const;
+export const SET_RULE_DETECTORS = ["gateway-offline", "grid-outage", "battery-charge", "battery-voltage", "meter-voltage"] as const;
 export type SetRuleDetector = (typeof SET_RULE_DETECTORS)[number];
 
 /**
- * A grid outage's restore level above this many volts gets a caution: about
- * the top of a 230 V supply's normal range, so a site's supply may never
- * reach it, and an outage whose restore level is never reached would not end
- * on its own. The level was chosen in the review of #490. The restore_v
+ * A grid outage's or a meter voltage rule's restore level above this many
+ * volts gets a caution: about the top of a 230 V supply's normal range, so a
+ * site's supply may never reach it, and an incident whose restore level is
+ * never reached would not end on its own. The level was chosen in the review of #490. The restore_v
  * field's description below says it, and the rules page warns from it
  * (./surface/rules-model.ts). MGM stores no supply voltage; if it comes to,
  * warn against the site's own instead.
@@ -70,6 +76,12 @@ const percent = (range: { min: number; max: number }, title: string, description
 
 const LEVELS = BATTERY_CHARGE_LISTS.levelsPct;
 
+/** The widest of two detectors' ranges for a field they share. */
+const either = (a: { min: number; max: number }, b: { min: number; max: number }) => ({
+  min: Math.min(a.min, b.min),
+  max: Math.max(a.max, b.max),
+});
+
 const volts = (range: { min: number; max: number }, title: string, description: string) =>
   z
     .number({ error: `${title} must be a number of volts from ${range.min} to ${range.max}.` })
@@ -85,11 +97,11 @@ const volts = (range: { min: number; max: number }, title: string, description: 
 export const SetRuleBody = z.strictObject(
   {
     detector: z
-      .enum(SET_RULE_DETECTORS, { error: "detector must be gateway-offline, grid-outage, battery-charge or battery-voltage." })
+      .enum(SET_RULE_DETECTORS, { error: "detector must be gateway-offline, grid-outage, battery-charge, battery-voltage or meter-voltage." })
       .meta({
         title: "Condition",
         description:
-          "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging",
+          "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging; meter-voltage: the supply voltage at the tenants' meters is low",
       }),
     enabled: z
       .boolean({ error: "enabled must be true or false." })
@@ -110,9 +122,9 @@ export const SetRuleBody = z.strictObject(
       "Grid outage only: the grid is lost when every phase is below this voltage",
     ),
     restore_v: volts(
-      GRID_OUTAGE_FIELDS.restoreV,
+      either(GRID_OUTAGE_FIELDS.restoreV, METER_VOLTAGE_FIELDS.restoreV),
       "Back at (V)",
-      `Grid outage only: the grid is back when any phase is at or above this voltage, which is above the outage level; above ${RESTORE_V_WARN_ABOVE} V, a site's supply may never reach it`,
+      `Grid outage and meter voltage only: the grid is back when any phase is at or above this voltage, which is above the outage level; a meter is back when it reads at or above it, which is above the warn level; above ${RESTORE_V_WARN_ABOVE} V, a site's supply may never reach it`,
     ),
     warn_levels: z
       .array(
@@ -144,14 +156,14 @@ export const SetRuleBody = z.strictObject(
       "Battery charge only: an incident ends once the charge is this far above the highest level",
     ).optional(),
     warn_v: volts(
-      BATTERY_VOLTAGE_FIELDS.warnV,
+      either(BATTERY_VOLTAGE_FIELDS.warnV, METER_VOLTAGE_FIELDS.warnV),
       "Warn below (V)",
-      "Battery voltage only: a pack voltage below this while the battery is not charging warns",
+      "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging warns; a meter voltage below this warns",
     ),
     critical_v: volts(
-      BATTERY_VOLTAGE_FIELDS.criticalV,
+      either(BATTERY_VOLTAGE_FIELDS.criticalV, METER_VOLTAGE_FIELDS.criticalV),
       "Critical below (V)",
-      "Battery voltage only: a pack voltage below this while the battery is not charging is critical; below the warn level and above the cut-off",
+      "Battery voltage and meter voltage only: a pack voltage below this while the battery is not charging is critical, below the warn level and above the cut-off; a meter voltage below this is critical, below the warn level and above 20 V",
     ),
     cutoff_v: volts(
       BATTERY_VOLTAGE_FIELDS.cutoffV,
@@ -161,7 +173,7 @@ export const SetRuleBody = z.strictObject(
   },
   { error: bodyError },
 );
-export const SET_RULE_BODY_VERSION = 2;
+export const SET_RULE_BODY_VERSION = 3;
 
 export type SetRuleInput = z.infer<typeof SetRuleBody>;
 
@@ -186,6 +198,7 @@ const DETECTOR_FIELDS: Readonly<Record<SetRuleDetector, readonly OwnField[]>> = 
   "grid-outage": ["floor_v", "restore_v"],
   "battery-charge": ["reserve_pct", "cutoff_pct", "margin_pct", "warn_levels"],
   "battery-voltage": ["warn_v", "critical_v", "cutoff_v"],
+  "meter-voltage": ["warn_v", "critical_v", "restore_v"],
 };
 const MISSING: Readonly<Record<OwnField, string>> = {
   floor_v: "A grid outage rule needs the voltage the outage is below.",
@@ -198,15 +211,21 @@ const MISSING: Readonly<Record<OwnField, string>> = {
   critical_v: "A battery voltage rule needs the voltage that is critical below.",
   cutoff_v: "A battery voltage rule needs the inverter's cut-off voltage.",
 };
+/** What a meter voltage rule is missing, where its words differ from MISSING's. */
+const MISSING_METER: Readonly<Partial<Record<OwnField, string>>> = {
+  warn_v: "A meter voltage rule needs the voltage it warns below.",
+  critical_v: "A meter voltage rule needs the voltage that is critical below.",
+  restore_v: "A meter voltage rule needs the voltage a meter is back at.",
+};
 const OWNER: Readonly<Record<OwnField, string>> = {
   floor_v: "Only a grid outage rule takes voltages.",
-  restore_v: "Only a grid outage rule takes voltages.",
+  restore_v: "Only a grid outage or meter voltage rule takes the voltage a condition ends at.",
   warn_levels: "Only a battery charge rule takes warn levels.",
   reserve_pct: "Only a battery charge rule takes charge levels.",
   cutoff_pct: "Only a battery charge rule takes charge levels.",
   margin_pct: "Only a battery charge rule takes charge levels.",
-  warn_v: "Only a battery voltage rule takes pack voltages.",
-  critical_v: "Only a battery voltage rule takes pack voltages.",
+  warn_v: "Only a battery voltage or meter voltage rule takes a warn voltage.",
+  critical_v: "Only a battery voltage or meter voltage rule takes a critical voltage.",
   cutoff_v: "Only a battery voltage rule takes pack voltages.",
 };
 const OWN_FIELDS = Object.keys(OWNER) as OwnField[];
@@ -234,7 +253,10 @@ export function ruleInputOf(body: SetRuleInput): { ok: true; input: RuleInput } 
     if (!own.includes(field) && gives(body, field)) return { ok: false, problem: { field, message: OWNER[field] } };
   }
   for (const field of own) {
-    if (field !== "warn_levels" && body[field] === undefined) return { ok: false, problem: { field, message: MISSING[field] } };
+    if (field !== "warn_levels" && body[field] === undefined) {
+      const message = (body.detector === "meter-voltage" ? MISSING_METER[field] : undefined) ?? MISSING[field];
+      return { ok: false, problem: { field, message } };
+    }
   }
   const params: Record<string, number | number[]> = { confirmations: body.confirmations, quietMinutes: body.quiet_minutes };
   if (body.detector === "grid-outage") Object.assign(params, { floorV: body.floor_v, restoreV: body.restore_v });
@@ -247,6 +269,7 @@ export function ruleInputOf(body: SetRuleInput): { ok: true; input: RuleInput } 
     });
   }
   if (body.detector === "battery-voltage") Object.assign(params, { warnV: body.warn_v, criticalV: body.critical_v, cutoffV: body.cutoff_v });
+  if (body.detector === "meter-voltage") Object.assign(params, { warnV: body.warn_v, criticalV: body.critical_v, restoreV: body.restore_v });
   return { ok: true, input: { detector: body.detector, enabled: body.enabled, params } };
 }
 

@@ -85,7 +85,15 @@ const F = {
   // The changed-rule case's own microgrid and gateway.
   mgBatteryRule: "a4720000-0000-4000-8002-0000000000bc",
   edgeBatteryRule: "a4720000-0000-4000-8003-0000000000bc",
+  // The meter voltage cases' own microgrids and gateways (#474): one with 200 meters, one with 40.
+  mgCap: "a4720000-0000-4000-8002-0000000000cd",
+  edgeCap: "a4720000-0000-4000-8003-0000000000cd",
+  mgMeters: "a4720000-0000-4000-8002-0000000000cc",
+  edgeMeters: "a4720000-0000-4000-8003-0000000000cc",
 };
+/** The n-th meter (1-based) of the cap's microgrid, and of the sag's. */
+const capMeter = (n: number) => `a4720000-0000-4000-800a-${String(n).padStart(12, "0")}`;
+const sagMeter = (n: number) => `a4720000-0000-4000-800b-${String(n).padStart(12, "0")}`;
 
 const STAMP = Date.now();
 const EMAIL = {
@@ -815,6 +823,7 @@ desc("monitoring-evaluate (20261209140000)", () => {
           microgridId: F.mgA,
           reading: { at: start + i * 2 * MIN, site: null },
           gatewayEdgeIds: [F.edgeA],
+          meterDeviceIds: [],
           conditions: due!.conditions,
           rules: due!.rules,
           detectors: [BUNDLED_DETECTORS["gateway-offline"], BUNDLED_DETECTORS["grid-outage"]],
@@ -895,8 +904,9 @@ desc("monitoring-evaluate (20261209140000)", () => {
         expect(due, `check ${i}`).toBeDefined();
         const plan = planEvaluation({
           microgridId: F.mgBattery,
-          reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } } } },
+          reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } }, meters: [] } },
           gatewayEdgeIds: [F.edgeBattery],
+          meterDeviceIds: [],
           conditions: due!.conditions,
           rules: due!.rules,
           detectors: [BUNDLED_DETECTORS["battery-charge"]],
@@ -982,8 +992,9 @@ desc("monitoring-evaluate (20261209140000)", () => {
       expect(due, `check ${i}`).toBeDefined();
       const plan = planEvaluation({
         microgridId: F.mgBatteryRule,
-        reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } } } },
+        reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } }, meters: [] } },
         gatewayEdgeIds: [F.edgeBatteryRule],
+        meterDeviceIds: [],
         conditions: due!.conditions,
         rules: due!.rules,
         detectors: [BUNDLED_DETECTORS["battery-charge"]],
@@ -1021,4 +1032,190 @@ desc("monitoring-evaluate (20261209140000)", () => {
     );
     expect(incidents).toEqual([expect.objectContaining({ severity: "critical", facts: expect.objectContaining({ levelPct: 10 }) })]);
   });
+
+  /** A microgrid of A with a gateway and `count` consumption meters, inserted as a case's own. */
+  async function meterMicrogrid(mg: string, edge: string, name: string, meter: (n: number) => string, count: number) {
+    const svc = await serviceClient();
+    await insertOrThrow(svc, "microgrids", { id: mg, community_id: F.communityA, name, currency: "UGX", timezone: "Africa/Kampala" });
+    await insertOrThrow(svc, "edges", { id: edge, microgrid_id: mg, name: `${name} gateway`, openems_edge_id: `evaluate-${edge.slice(-2)}` });
+    await insertOrThrow(
+      svc,
+      "devices",
+      Array.from({ length: count }, (_, i) => ({ id: meter(i + 1), edge_id: edge, name: `Meter ${i + 1}`, device_type: "consumption_meter", openems_component_id: `meter${i + 10}` })),
+    );
+    return svc;
+  }
+
+  /** A meter voltage evaluation of a meter with no transition, as the job writes it. */
+  const quietMeter = (device: string) =>
+    evaluationToJson({
+      detector: "meter-voltage",
+      subjectEdgeId: null,
+      subjectDeviceId: device,
+      readEvaluatedAt: null,
+      state: { open: null, run: null, lastAt: T, lastUsableAt: T, resolvedAt: null },
+      transition: null,
+    });
+
+  it("applies a microgrid's 200 meters beside its site checks, and refuses more than 256 evaluations (#474, 20261213110000)", async () => {
+    await meterMicrogrid(F.mgCap, F.edgeCap, "Evaluate MG cap", capMeter, 200);
+    const labels = { microgridName: "Evaluate MG cap", timeZone: "Africa/Kampala" };
+    const site = (detector: string) => ({ ...quietMeter(capMeter(1)), detector, subject_device_id: null });
+    const two = [...Array.from({ length: 200 }, (_, i) => quietMeter(capMeter(i + 1))), site("meter-voltage"), site("gateway-offline")];
+    // 257 evaluations of distinct (unknown) devices: refused by the cap before anything is read.
+    const over = Array.from({ length: 257 }, (_, i) => quietMeter(`a4720000-0000-4000-80ff-${String(i).padStart(12, "0")}`));
+    const r = leased<Record<string, unknown>>(
+      [
+        apply("two_hundred", { mg: F.mgCap, labels, evaluations: two }),
+        counts("rows", `public.monitoring_detector_state WHERE microgrid_id = '${F.mgCap}'`),
+        apply("over", { mg: F.mgCap, labels, evaluations: over }),
+      ].join("\n"),
+    );
+    expect(r.two_hundred).toMatchObject({ disposition: "applied" });
+    expect(r.rows).toBe(202);
+    expect(r.over).toMatchObject({ ok: false, sqlstate: "22023", detail: "monitoring_apply_arguments" });
+  });
+
+  it("refuses a meter's transition that carries notice facts, rolling the microgrid back, and writes one with none as an incident that hands no notice over (#474, decision 10)", async () => {
+    await meterMicrogrid(F.mgMeters, F.edgeMeters, "Evaluate MG meters", sagMeter, 40);
+    const labels = { microgridName: "Evaluate MG meters", timeZone: "Africa/Kampala" };
+    const incident = "a4720000-0000-4000-800c-000000000001";
+    const facts = { voltageV: 200, levelV: 207, readings: 2 };
+    const opened = (noticeFacts: Record<string, string | number> | null) =>
+      evaluationToJson({
+        detector: "meter-voltage",
+        subjectEdgeId: null,
+        subjectDeviceId: sagMeter(1),
+        readEvaluatedAt: null,
+        state: { open: { depth: 1, severity: "warn", openedAt: T + 2 * MIN, since: T }, run: null, lastAt: T + 2 * MIN, lastUsableAt: T + 2 * MIN, resolvedAt: null },
+        transition: { kind: "opened", severity: "warn", at: T + 2 * MIN, since: T, facts, incidentId: incident, noticeFacts },
+      });
+    const withNotice = opened({ ...facts, microgridId: F.mgMeters, incidentId: incident, detector: "meter-voltage", subject: "site", startedAt: T, at: T + 2 * MIN });
+    const withoutKey = opened(null);
+    delete ((withoutKey.transition as Record<string, unknown>).notice_facts);
+    // A summary (the site's) must still carry its notice's facts.
+    const summaryWithout = { ...opened(null), subject_device_id: null };
+    const r = leased<Record<string, unknown>>(
+      [
+        `  ${pluginRow(F.orgA, "notifying", true)};`,
+        `  INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+           VALUES ('${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'info') ON CONFLICT DO NOTHING;`,
+        apply("with_notice", { mg: F.mgMeters, labels, evaluations: [quietMeter(sagMeter(2)), withNotice] }),
+        apply("without_key", { mg: F.mgMeters, labels, evaluations: [withoutKey] }),
+        apply("summary_without", { mg: F.mgMeters, labels, evaluations: [summaryWithout] }),
+        counts("after_refusals", `public.monitoring_detector_state WHERE microgrid_id = '${F.mgMeters}'`),
+        apply("null_notice", { mg: F.mgMeters, labels, evaluations: [opened(null)] }),
+        val("incident", `SELECT jsonb_build_object('device', subject_device_id, 'facts', facts) FROM public.monitoring_incidents WHERE id = '${incident}'`),
+        counts("notices", `public.notifying_notices WHERE source_id = '${incident}'`),
+      ].join("\n"),
+    );
+    for (const name of ["with_notice", "without_key", "summary_without"]) {
+      expect(r[name], name).toMatchObject({ ok: false, sqlstate: "22023", detail: "monitoring_apply_arguments" });
+    }
+    expect(r.after_refusals).toBe(0);
+    expect(r.null_notice).toEqual({ disposition: "applied", opened: 1, escalated: 0, resolved: 0, unchecked: 0, notices: 0 });
+    expect(r.incident).toEqual({ device: sagMeter(1), facts });
+    expect(r.notices).toBe(0);
+  });
+
+  it("a sag across 40 meters opens 40 silent meter incidents and one summary, and mails three notices: opened, critical, resolved; the summary resolves with its count (#474)", async () => {
+    const svc = await serviceClient();
+    // The meters exist from the case before; this case writes the microgrid's rows for good.
+    ownerExec(pluginRow(F.orgA, "notifying", true));
+    ownerExec(
+      `INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+       SELECT '${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'warn'
+        WHERE NOT EXISTS (SELECT 1 FROM public.notifying_subscriptions
+                           WHERE user_id = '${managerA.userId}' AND org_id = '${F.orgA}' AND topic = 'monitoring.incident' AND channel = 'email')`,
+    );
+    const rule = { warnV: 207, criticalV: 196, restoreV: 216, confirmations: 2, quietMinutes: 5 };
+    const set = await managerA.client.rpc("fn_monitoring_set_rule", { _microgrid_id: F.mgMeters, _detector: "meter-voltage", _enabled: true, _params: rule });
+    expect(set.error).toBeNull();
+
+    ownerExec(
+      `UPDATE public.mgm_worker_runs r SET outcome = 'failed', ended_at = now(), error_code = 'test_cleared'
+         FROM public.mgm_workers w WHERE w.id = r.worker_id AND w.job = 'monitoring-evaluate' AND r.outcome IS NULL`,
+    );
+    const leasedRun = await leaseWorkerRun(svc, "monitoring-evaluate");
+    expect(leasedRun.status).toBe("leased");
+    if (leasedRun.status !== "leased") return;
+    const repository = createMonitoringWorkerRepository(svc, leasedRun.lease);
+    const answers: { disposition: string; opened: number; escalated: number; resolved: number; notices: number }[] = [];
+    const meters = Array.from({ length: 40 }, (_, i) => sagMeter(i + 1));
+    let ids = 0;
+    try {
+      const start = Date.now();
+      // Half the meters sag first, then all, then below critical, then back.
+      const checks: ((i: number) => number)[] = [
+        () => 230,
+        (m) => (m < 20 ? 200 : 230),
+        () => 200,
+        () => 200,
+        () => 190,
+        () => 190,
+        () => 220,
+        () => 220,
+      ];
+      for (const [i, voltOf] of checks.entries()) {
+        const at = start + i * 2 * MIN;
+        const due = (await repository.due(200)).find((m) => m.microgridId === F.mgMeters);
+        expect(due, `check ${i}`).toBeDefined();
+        const plan = planEvaluation({
+          microgridId: F.mgMeters,
+          reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: {}, meters: meters.map((deviceId, m) => ({ deviceId, voltageV: { value: voltOf(m), at } })) } },
+          gatewayEdgeIds: [F.edgeMeters],
+          meterDeviceIds: meters,
+          conditions: due!.conditions,
+          rules: due!.rules,
+          detectors: [BUNDLED_DETECTORS["meter-voltage"]],
+          newIncidentId: () => `a4720000-0000-4000-800d-${String(++ids).padStart(12, "0")}`,
+        });
+        for (const e of plan.evaluations) {
+          if (e.transition?.noticeFacts) expect(IncidentNoticeFacts.safeParse(e.transition.noticeFacts).success, `notice ${i}`).toBe(true);
+        }
+        answers.push(
+          (await repository.apply({ microgridId: F.mgMeters, turnedOnAt: due!.turnedOnAt, labels: due!.labels, evaluations: plan.evaluations })) as never,
+        );
+      }
+    } finally {
+      await settleWorkerRun(svc, leasedRun.lease, "succeeded", { counts: { test: 1 } });
+    }
+
+    expect(answers.every((a) => a.disposition === "applied")).toBe(true);
+    const sum = (key: "opened" | "escalated" | "resolved" | "notices") => answers.reduce((n, a) => n + a[key], 0);
+    // 40 meters and the summary each open and resolve; each meter escalates to critical once, and the
+    // summary twice (20 more meters low at warn, then critical); only the summary's three are mailed.
+    expect({ opened: sum("opened"), escalated: sum("escalated"), resolved: sum("resolved"), notices: sum("notices") }).toEqual({
+      opened: 41,
+      escalated: 42,
+      resolved: 41,
+      notices: 3,
+    });
+    const summary = ownerRows<{ id: string; severity: string; resolution: string; facts: Record<string, number> }>(
+      `SELECT id, severity, resolution, facts FROM public.monitoring_incidents WHERE microgrid_id = '${F.mgMeters}' AND subject_device_id IS NULL`,
+    );
+    expect(summary).toHaveLength(1);
+    expect(summary[0]).toMatchObject({ severity: "critical", resolution: "recovered" });
+    expect(summary[0].facts).toMatchObject({ meters: 40, metersSilent: 0, restoreV: 216, readings: 2 });
+    const notices = ownerRows<{ event: string; severity: string; facts: Record<string, unknown>; deliveries: number }>(
+      `SELECT n.event, n.severity, n.facts, (SELECT count(*) FROM public.notifying_deliveries d WHERE d.notice_id = n.id)::int AS deliveries
+         FROM public.notifying_notices n
+         JOIN public.monitoring_incidents i ON i.id = n.source_id
+        WHERE i.microgrid_id = '${F.mgMeters}' ORDER BY n.created_at, n.event`,
+    );
+    expect(notices.map((n) => [n.event, n.severity])).toEqual([
+      ["opened", "warn"],
+      ["escalated", "critical"],
+      ["resolved", "critical"],
+    ]);
+    expect(notices[0].facts).toMatchObject({ detector: "meter-voltage", subject: "site", meters: 20 });
+    expect(notices[1].facts).toMatchObject({ meters: 40, levelV: 196 });
+    for (const n of notices) for (const meter of meters) expect(JSON.stringify(n.facts)).not.toContain(meter);
+    expect(notices.every((n) => n.deliveries === 1)).toBe(true);
+    const perMeter = ownerRows<{ n: number; severities: string[] }>(
+      `SELECT count(*)::int AS n, array_agg(DISTINCT severity) AS severities FROM public.monitoring_incidents
+        WHERE microgrid_id = '${F.mgMeters}' AND subject_device_id IS NOT NULL AND resolution = 'recovered'`,
+    );
+    expect(perMeter).toEqual([{ n: 40, severities: ["critical"] }]);
+  }, 60_000);
 });
