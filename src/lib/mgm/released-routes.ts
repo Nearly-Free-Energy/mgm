@@ -259,6 +259,12 @@ const MONITORING_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/(?:incidents(?:\/[^/]+)?|
 // Set one rule of a microgrid (PUT, #473).
 const MONITORING_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/monitoring\/rules$/];
 
+// Save an organization's ERPNext connection (PUT) and test it (POST),
+// erpnext.save-connection and erpnext.test-connection (RFC #494 § 4.3, § 14
+// amendment 10). The plugin is off for every organization until a manager
+// turns it on.
+const ERPNEXT_API_ROUTES = [/^\/api\/organizations\/[^/]+\/erpnext\/(?:connection|test)$/];
+
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the
 // terminal its sign-in code, and Connected apps for everyone, staff and
@@ -309,6 +315,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...INVESTIGATION_API_ROUTES,
     ...NOTIFYING_API_ROUTES,
     ...MONITORING_API_ROUTES,
+    ...ERPNEXT_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
     ...WORKERS_API_ROUTES,
     ...WORKER_JOB_API_ROUTES,

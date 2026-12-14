@@ -93,6 +93,8 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `monitoringScope` | Monitoring |
 | `monitoring` | Monitoring |
 | `monitoringWorker` | Monitoring, in the `monitoring-evaluate` job's worker scope only |
+| `erpnextScope` | ERPNext |
+| `erpnext` | ERPNext |
 
 `mgmSurface` and the provider registries are root services and stay out of this list: a request scope that isolated one of them would see it empty.
 

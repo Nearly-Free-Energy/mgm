@@ -58,6 +58,8 @@ export const REQUEST_SERVICES = [
   // Monitoring's worker steps, provided into the monitoring-evaluate job's
   // worker scope only (RFC #454 § 5.1).
   "monitoringWorker",
+  "erpnextScope",
+  "erpnext",
 ] as const;
 
 export type OrganizationAccess =

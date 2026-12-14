@@ -1,0 +1,105 @@
+/**
+ * What the ERPNext capability answers for the gate and for a refusal of the
+ * database's functions (20261214100000 header item 4, 20261214110000).
+ *
+ * The functions raise with DETAIL the code. PostgREST returns it as the
+ * error's `details` and puts its own HTTP status on the answer (500 for
+ * SQLSTATE class 55, `erpnext_disabled`), so the capability maps by the
+ * DETAIL and never by that status: each known code gets a typed answer
+ * here. An error with no known DETAIL is `erpnext_unavailable`.
+ *
+ * These are MGM's own refusals. What the books answer is ./errors.ts, a
+ * closed list of its own, never mixed with these.
+ *
+ * Pure: no clock, no database, no server-only import.
+ */
+
+export type ErpnextResult<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      status: 400 | 401 | 403 | 409 | 500 | 503;
+      code: string;
+      message: string;
+      field?: string;
+    };
+
+export type ErpnextFailure = Extract<ErpnextResult<never>, { ok: false }>;
+
+export function erpnextFailure(error: Omit<ErpnextFailure, "ok">): ErpnextFailure {
+  return { ok: false, ...error };
+}
+
+/**
+ * The gate's copy for a disabled ERPNext plugin (DISABLED_MESSAGES in
+ * src/lib/runtime/disabled-messages.ts): compose-fail-closed.test.ts compares
+ * the composer's refusal with the gate's, so change both together.
+ */
+export const ERPNEXT_DISABLED_MESSAGE =
+  "The ERPNext plugin is turned off for this organization. An organization manager turns it on in Settings → Plugins; the connection and the record of what was posted are preserved.";
+
+/** The gate's 503 wording, with the catalog's display name (MgmGate.check). */
+export const ERPNEXT_GATE_UNAVAILABLE_MESSAGE = "Could not verify whether ERPNext is enabled. Retry the request.";
+
+export function erpnextDisabled(): ErpnextFailure {
+  return erpnextFailure({ status: 409, code: "erpnext_disabled", message: ERPNEXT_DISABLED_MESSAGE });
+}
+
+export function erpnextGateUnavailable(): ErpnextFailure {
+  return erpnextFailure({ status: 503, code: "erpnext_gate_unavailable", message: ERPNEXT_GATE_UNAVAILABLE_MESSAGE });
+}
+
+/** A database error as the capability reads it; `details` is the DETAIL the function raised. */
+export type ErpnextDatabaseError = { code?: string; details?: string | null; message: string };
+
+/**
+ * Every DETAIL code the ERPNext functions raise with. If a migration adds a
+ * code, add it here: refusals.test.ts reads the codes the ERPNext migrations
+ * raise and fails while one is missing.
+ */
+export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok" | "code">>> = {
+  erpnext_unauthenticated: { status: 401, message: "Authentication required." },
+  erpnext_forbidden: { status: 403, message: "Not authorized to act on this organization." },
+  erpnext_disabled: { status: 409, message: ERPNEXT_DISABLED_MESSAGE },
+  erpnext_invalid_base_url: {
+    status: 400,
+    message: "Enter the books' https address, with no user name, query or fragment.",
+    field: "base_url",
+  },
+  erpnext_invalid_company: { status: 400, message: "Enter the company's name, 1 to 140 characters.", field: "company" },
+  erpnext_invalid_api_key: {
+    status: 400,
+    message: "The API key is 1 to 200 letters, digits, hyphens or underscores.",
+    field: "api_key",
+  },
+  erpnext_invalid_api_secret: {
+    status: 400,
+    message: "The API secret is 1 to 200 letters, digits, hyphens or underscores.",
+    field: "api_secret",
+  },
+  erpnext_secret_required: { status: 400, message: "Enter the API secret for this address.", field: "api_secret" },
+  erpnext_connection_in_use: {
+    status: 409,
+    message: "Documents were recorded in these books, so the address and the company cannot change.",
+  },
+  erpnext_invalid_selection: { status: 400, message: "Customers are off or on, and invoices off or draft." },
+  erpnext_not_connected: { status: 409, message: "Save the ERPNext connection first." },
+  erpnext_not_verified: { status: 409, message: "Test the ERPNext connection first." },
+  erpnext_invoices_need_customers: { status: 400, message: "Recording invoices needs customers recorded too." },
+  erpnext_cutover_required: { status: 400, message: "Recording invoices needs the day it starts from." },
+  erpnext_connection_changed: {
+    status: 409,
+    message: "The ERPNext connection changed while it was being tested. Test it again.",
+  },
+};
+
+export function erpnextRefusal(error: ErpnextDatabaseError): ErpnextFailure {
+  const detail = error.details ?? "";
+  const known = ERPNEXT_REFUSALS[detail];
+  if (known) return erpnextFailure({ code: detail, ...known });
+  return erpnextFailure({
+    status: 503,
+    code: "erpnext_unavailable",
+    message: "Could not reach ERPNext's records in MGM. Retry the request.",
+  });
+}

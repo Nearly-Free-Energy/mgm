@@ -15,8 +15,10 @@
  * `composeOperations` is in COMPOSERS: it reads plugin state at compose time,
  * and the operations capability re-checks it before each write.
  * `composeNotifying` likewise, with the Notifying capability's re-check
- * before a subscribe or unsubscribe, and `composeMonitoring`, with the
- * Monitoring capability's re-check before a rule is set.
+ * before a subscribe or unsubscribe, `composeMonitoring`, with the
+ * Monitoring capability's re-check before a rule is set, and
+ * `composeErpnext`, with the ERPNext capability's re-check before a
+ * connection is saved or tested.
  * `composeMonitoringReader` reads no plugin state, so none of this applies
  * to it.
  *
@@ -52,6 +54,7 @@ import { composeMetering } from "@/lib/metering/compose";
 import { composeOperations } from "@/lib/operations/compose";
 import { composeNotifying } from "@/lib/notifying/compose";
 import { composeMonitoring } from "@/lib/monitoring/compose";
+import { composeErpnext } from "@/lib/erpnext/compose";
 import { composePayments, composePaymentsPublic } from "@/lib/payments/compose";
 import { openOrganizationScope } from "@/lib/runtime/scope";
 
@@ -169,6 +172,19 @@ vi.mock("@/lib/monitoring/capability", async (importOriginal) => {
     MonitoringCapability: class extends actual.MonitoringCapability {
       constructor(...args: ConstructorParameters<typeof actual.MonitoringCapability>) {
         failToConstruct("monitoring");
+        super(...args);
+      }
+    },
+  };
+});
+
+vi.mock("@/lib/erpnext/capability", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/erpnext/capability")>();
+  return {
+    ...actual,
+    ErpnextCapability: class extends actual.ErpnextCapability {
+      constructor(...args: ConstructorParameters<typeof actual.ErpnextCapability>) {
+        failToConstruct("erpnext");
         super(...args);
       }
     },
@@ -328,6 +344,20 @@ const COMPOSERS: {
           detector: "grid-outage",
           enabled: true,
           params: { floorV: 50, restoreV: 100, confirmations: 3, quietMinutes: 30 },
+        })
+      ),
+  },
+  {
+    plugin: "erpnext",
+    compose: (supabase) => composeErpnext({ supabase, organizationId: ORG }),
+    failed: "erpnext_composition_failed",
+    write: async (supabase) =>
+      afterComposing(await composeErpnext({ supabase, organizationId: ORG }), (data) =>
+        data.erpnext.saveConnection({
+          base_url: "https://books.example.test",
+          company: "Example Company Ltd",
+          api_key: "key",
+          api_secret: "secret",
         })
       ),
   },

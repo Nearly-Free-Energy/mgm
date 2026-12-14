@@ -175,6 +175,21 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
   },
+  "src/lib/erpnext/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
+  "src/lib/erpnext/infrastructure/connection-secret.ts": {
+    privilegedExports: "all",
+    reason:
+      "Decrypts the ERPNext connection's API secret (fn_erpnext_connection_secret) and records a connection test's result (fn_erpnext_connection_verified) on the service role; it authorizes nothing itself, so its only importer is composeErpnext, which makes the store after authorizeOrganization (getUser) and the plugin gate.",
+  },
+  "src/lib/erpnext/compose.ts": {
+    privilegedExports: [],
+    reason:
+      "composeErpnext runs authorizeOrganization (getUser) and the plugin gate before it makes the service store (infrastructure/connection-secret.ts) and loads ErpnextPlugin with it; ErpnextPlugin builds nothing privileged itself, it is handed the store. Its other exports pass nothing on. If ErpnextPlugin comes to build the store or a service client itself, list it here.",
+  },
   "src/lib/metering/compose.ts": {
     privilegedExports: ["MeteringPlugin"],
     reason:
@@ -310,6 +325,7 @@ const SESSION_CHECKS = new Set([
   "composeMetering",
   "composeOperations",
   "composeNotifying",
+  "composeErpnext",
   "composePayments",
   "composeTenantApp",
   // src/lib/auth/access.ts: getUser() and the caller's role rows.

@@ -87,6 +87,7 @@ describe("MGM root runtime", () => {
       "operations-surface",
       "notifying-surface",
       "monitoring-surface",
+      "erpnext-surface",
       "metering-providers",
       "openems-metering",
       "fixture-metering",
