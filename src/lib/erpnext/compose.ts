@@ -19,9 +19,11 @@
  * changes, revisit src/lib/__tests__/service-role-session-check.test.ts,
  * which lists this composer as a session check.
  *
- * ERPNext's plugin loads into an organization's request
- * (requireOrganizationAudience) and no other audience; the erpnext-sync
- * job, when it is built, opts its worker scope in by name.
+ * ERPNext's plugin loads into an organization's request and, by name,
+ * into the erpnext-sync job's worker scope only (requireOrganizationAudience,
+ * RFC #494 § 4.4): there it provides `erpnextSync` (./sync.ts), the job's
+ * steps bound to the scope's organization, and not the capability, which
+ * needs a person.
  */
 import "server-only";
 
@@ -31,6 +33,7 @@ import { ERPNEXT_PLUGIN_NAME, ERPNEXT_PLUGIN_VERSION } from "@/lib/plugins/bundl
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
 import { requireOrganizationAudience } from "@/lib/runtime/services";
+import { ERPNEXT_SYNC_JOB } from "@/lib/runtime/worker-jobs";
 import { ErpnextCapability, type ErpnextCapabilityContract, type ErpnextClientFactory } from "./capability";
 import { createServiceRoleErpnextStore } from "./infrastructure/connection-secret";
 import { createSupabaseErpnextRepository } from "./infrastructure/supabase-repository";
@@ -42,6 +45,8 @@ import {
   type ErpnextResult,
 } from "./refusals";
 import type { ErpnextRepository, ErpnextScope, ErpnextServiceStore } from "./repository";
+import { ErpnextSync } from "./sync";
+import type { ErpnextSyncRepository } from "./sync-repository";
 import "./scope";
 
 export { ERPNEXT_PLUGIN_NAME, ERPNEXT_PLUGIN_VERSION };
@@ -53,10 +58,17 @@ export type ErpnextComposition = {
 };
 
 export type ErpnextPluginConfig = {
-  repository: ErpnextRepository;
-  service: ErpnextServiceStore;
+  /** The person's repository, on their own client; required in an organization's request. */
+  repository?: ErpnextRepository;
+  /** The service store composeErpnext makes after authorizing the person; required in an organization's request. */
+  service?: ErpnextServiceStore;
   /** For tests: the client the connection test calls the books with. */
   makeClient?: ErpnextClientFactory;
+  /**
+   * In the erpnext-sync job's worker scope only: the job's repository, on
+   * the route's service client with the leased worker and run.
+   */
+  sync?: { repository: ErpnextSyncRepository };
 };
 
 /**
@@ -70,8 +82,20 @@ export const ErpnextPlugin = {
   inject: ["mgmRequest"],
   apply(ctx: Context, config: ErpnextPluginConfig) {
     const request = ctx.mgmRequest;
-    requireOrganizationAudience(request, "ERPNext");
+    requireOrganizationAudience(request, "ERPNext", { workerJobs: [ERPNEXT_SYNC_JOB] });
+    if (request.audience === "worker") {
+      if (!config.sync) throw new Error("ERPNext in a worker scope needs the job's repository");
+      let running = true;
+      ctx.provide("erpnextSync", new ErpnextSync(config.sync.repository, request.organizationId, () => running));
+      ctx.effect(() => () => {
+        running = false;
+      });
+      return;
+    }
     if (!request.userId) throw new Error("ERPNext requires an authenticated user");
+    if (!config.repository || !config.service) {
+      throw new Error("ERPNext in an organization's request needs its repository and service store");
+    }
     const scope: ErpnextScope = {
       organizationId: request.organizationId,
       userId: request.userId,

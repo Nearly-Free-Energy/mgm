@@ -202,7 +202,7 @@ describe("capability plugins in a worker's scope", () => {
     }
   );
 
-  it("loads billing and community management into the erpnext-sync job's scope, each with its one reader and no capability", async () => {
+  it("loads billing, community management and ERPNext into the erpnext-sync job's scope, each with its one narrow service and no capability", async () => {
     const supabase = { from: () => ({}) } as never;
     const scope = await openOrganizationScope({ ...workerRequest(), supabase }, {
       audience: "worker",
@@ -212,11 +212,17 @@ describe("capability plugins in a worker's scope", () => {
     try {
       await scope.load(BillingPlugin, {});
       await scope.load(CommunityManagementPlugin);
+      await scope.load(ErpnextPlugin, { sync: { repository: {} as never } });
       reader = scope.ctx.get("issuedInvoices");
       expect(reader).toBeDefined();
       expect(scope.ctx.get("customerAccounts")).toBeDefined();
-      // Neither capability: each needs a person (RFC #494 § 3.2).
-      for (const name of ["billing", "billingScope", "communityManagement", "organizationScope"] as const) {
+      expect(scope.ctx.get("erpnextSync")?.organizationId).toBe(ORG);
+      // A posting this scope did not claim is not written.
+      await expect(scope.ctx.get("erpnextSync")!.settle("p1", { outcome: "release", code: null })).rejects.toThrow(
+        "not one this scope claimed"
+      );
+      // No capability: each needs a person (RFC #494 § 3.2).
+      for (const name of ["billing", "billingScope", "communityManagement", "organizationScope", "erpnext", "erpnextScope"] as const) {
         expect(scope.ctx.get(name), name).toBeUndefined();
       }
     } finally {
