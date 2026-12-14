@@ -61,7 +61,7 @@ export const TEST_DEADLINE_MS = 20_000;
 export const TEST_CALL_TIMEOUT_MS = 8_000;
 
 /**
- * The longest reading the option lists spends calling the books, its seven
+ * The longest reading the option lists spends calling the books, its eight
  * calls at once, each with TEST_CALL_TIMEOUT_MS. No route reads them yet:
  * the setup page's pull request sets its view's time limit above this.
  */

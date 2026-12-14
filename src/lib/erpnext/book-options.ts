@@ -6,8 +6,13 @@
  * Seven lists, each one `get_list` of the records that qualify for a field
  * of the mapping, by the rules checkMapping holds a saved mapping to
  * (./mapping-check.ts): change both together, so whatever is picked from a
- * list passes the check. Each list is in name order and holds at most
- * BOOK_OPTIONS_LIMIT records; `complete` says whether that was all of them.
+ * list passes the check. An account in a currency other than the
+ * company's is left out after it is read, since the books' list cannot
+ * say "this currency or none" in one filter: the company's currency is
+ * read beside the lists, with the same call the check makes. Each list is
+ * in name order and holds at most BOOK_OPTIONS_LIMIT records as read, so a
+ * list cut to the limit may hold fewer once those accounts are left out;
+ * `complete` says whether what was read was all of them.
  *
  * The names and labels are the books' own, shown to staff of the
  * organization whose books they are, which is what the lists are for. A
@@ -110,6 +115,28 @@ function option(row: Record<string, unknown>): BookOption {
   return out;
 }
 
+/**
+ * The company's currency, as checkMapping reads it: null when the books hold
+ * no company of exactly this name (the account lists, filtered by it, are
+ * then empty, and the check reports the company missing).
+ */
+async function readCompanyCurrency(client: BookOptionsClient, company: string, options: CallOptions): Promise<string | null> {
+  const rows = await client.list("Company", { fields: ["name", "default_currency"], filters: { name: company }, limit: 2 }, options);
+  const named = rows.filter((row) => row.name === company);
+  if (named.length > 1) throw new ErpnextError("erpnext_bad_response");
+  if (named.length === 0) return null;
+  const currency = named[0].default_currency;
+  if (typeof currency !== "string" || !CURRENCY.test(currency)) throw new ErpnextError("erpnext_bad_response");
+  return currency;
+}
+
+const ACCOUNT_LISTS: ReadonlySet<BookListName> = new Set(["receivableAccounts", "incomeAccounts", "taxAccounts"]);
+
+/** An account in another currency than the company's; one with none of its own is in the company's. */
+function inCompanyCurrency(option: BookOption, currency: string | null): boolean {
+  return currency === null || option.currency === undefined || option.currency === currency;
+}
+
 async function readList(client: BookOptionsClient, query: Query, options: CallOptions): Promise<BookList> {
   // One more than the limit, to tell a full list from a longer one.
   const rows = await client.list(
@@ -121,9 +148,10 @@ async function readList(client: BookOptionsClient, query: Query, options: CallOp
 }
 
 /**
- * Reads the seven lists at once. A failed call answers its code; when
- * several fail, the first in BOOK_LISTS's order is answered, so an answer
- * does not depend on which call came back first.
+ * Reads the company's currency and the seven lists at once. A failed call
+ * answers its code; when several fail, the company's is answered first,
+ * then the first in BOOK_LISTS's order, so an answer does not depend on
+ * which call came back first.
  */
 export async function listBookOptions(
   client: BookOptionsClient,
@@ -131,14 +159,24 @@ export async function listBookOptions(
 ): Promise<BookOptionsResult> {
   const options: CallOptions = input.signal ? { signal: input.signal } : {};
   const queries = bookQueries(input.company);
-  const settled = await Promise.allSettled(BOOK_LISTS.map((list) => readList(client, queries[list], options)));
-  const out: Partial<BookOptions> = {};
-  for (const [i, outcome] of settled.entries()) {
+  const [currency, ...lists] = await Promise.allSettled([
+    readCompanyCurrency(client, input.company, options),
+    ...BOOK_LISTS.map((list) => readList(client, queries[list], options)),
+  ]);
+  for (const outcome of [currency, ...lists]) {
     if (outcome.status === "rejected") {
       if (outcome.reason instanceof ErpnextError) return { error: { code: outcome.reason.code } };
       throw outcome.reason;
     }
-    out[BOOK_LISTS[i]] = outcome.value;
+  }
+  const companyCurrency = currency.status === "fulfilled" ? currency.value : null;
+  const out: Partial<BookOptions> = {};
+  for (const [i, outcome] of lists.entries()) {
+    if (outcome.status !== "fulfilled") continue;
+    const list = BOOK_LISTS[i];
+    out[list] = ACCOUNT_LISTS.has(list)
+      ? { ...outcome.value, options: outcome.value.options.filter((o) => inCompanyCurrency(o, companyCurrency)) }
+      : outcome.value;
   }
   return { options: out as BookOptions };
 }

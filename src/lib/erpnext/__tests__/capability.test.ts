@@ -68,7 +68,8 @@ describe("ErpnextCapability.listBookOptions", () => {
       { baseUrl: CONNECTION.base_url, apiKey: CONNECTION.api_key, apiSecret: "s3cret-value" },
       TEST_CALL_TIMEOUT_MS
     );
-    expect(list).toHaveBeenCalledTimes(BOOK_LISTS.length);
+    // The company's currency, then each list.
+    expect(list).toHaveBeenCalledTimes(BOOK_LISTS.length + 1);
     expect(service.recordVerification).not.toHaveBeenCalled();
   });
 

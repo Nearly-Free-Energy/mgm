@@ -1,7 +1,8 @@
 /**
- * listBookOptions (../book-options.ts): the seven lists' exact queries, in
- * name order and one past the limit; a longer list cut to the limit and
- * marked incomplete; a row MGM does not read answered as a bad response;
+ * listBookOptions (../book-options.ts): the company's currency and the seven
+ * lists' exact queries, in name order and one past the limit; an account in
+ * another currency than the company's left out; a longer list cut to the
+ * limit and marked incomplete; a row MGM does not read answered as a bad response;
  * the first failed call in a fixed order; and the lists' filters agreeing
  * with what checkMapping accepts.
  */
@@ -34,6 +35,7 @@ describe("listBookOptions", () => {
       options: Object.fromEntries(BOOK_LISTS.map((name) => [name, { options: [], complete: true }])),
     });
     expect(list.mock.calls).toEqual([
+      ["Company", { fields: ["name", "default_currency"], filters: { name: COMPANY }, limit: 2 }, { signal }],
       ["Account", { fields: ["name", "account_currency"], filters: { company: COMPANY, is_group: 0, disabled: 0, account_type: "Receivable" }, limit: 501, orderBy: "name asc" }, { signal }],
       ["Account", { fields: ["name", "account_currency"], filters: { company: COMPANY, is_group: 0, disabled: 0, root_type: "Income" }, limit: 501, orderBy: "name asc" }, { signal }],
       ["Account", { fields: ["name", "account_currency"], filters: { company: COMPANY, is_group: 0, disabled: 0, account_type: ["in", ["Tax", "Chargeable"]] }, limit: 501, orderBy: "name asc" }, { signal }],
@@ -65,6 +67,43 @@ describe("listBookOptions", () => {
     expect(result.options.territories).toEqual({ options: [{ name: "Territory One" }], complete: true });
   });
 
+  it("leaves out an account in another currency than the company's, and keeps one with none of its own", async () => {
+    const { client } = clientWith((doctype) =>
+      doctype === "Company"
+        ? [{ name: COMPANY.toUpperCase(), default_currency: "KES" }, { name: COMPANY, default_currency: "UGX" }]
+        : doctype === "Account"
+          ? [
+              { name: "Debtors - EE", account_currency: "UGX" },
+              { name: "Debtors USD - EE", account_currency: "USD" },
+              { name: "Old - EE", account_currency: null },
+            ]
+          : []
+    );
+    const result = await listBookOptions(client, { company: COMPANY });
+    if (!("options" in result)) throw new Error("expected options");
+    for (const list of ["receivableAccounts", "incomeAccounts", "taxAccounts"] as const) {
+      expect(result.options[list]).toEqual({ options: [{ name: "Debtors - EE", currency: "UGX" }, { name: "Old - EE" }], complete: true });
+    }
+  });
+
+  it("leaves every account in when the books hold no company of exactly this name", async () => {
+    const { client } = clientWith((doctype) =>
+      doctype === "Account" ? [{ name: "Debtors USD - EE", account_currency: "USD" }] : []
+    );
+    const result = await listBookOptions(client, { company: COMPANY });
+    if (!("options" in result)) throw new Error("expected options");
+    expect(result.options.receivableAccounts.options).toEqual([{ name: "Debtors USD - EE", currency: "USD" }]);
+  });
+
+  it.each([
+    ["a currency that is not a code", [{ name: COMPANY, default_currency: "Uganda shillings" }]],
+    ["no currency", [{ name: COMPANY }]],
+    ["the company twice", [{ name: COMPANY, default_currency: "UGX" }, { name: COMPANY, default_currency: "UGX" }]],
+  ])("answers a company with %s as a bad response", async (_label, rows) => {
+    const { client } = clientWith((doctype) => (doctype === "Company" ? rows : []));
+    expect(await listBookOptions(client, { company: COMPANY })).toEqual({ error: { code: "erpnext_bad_response" } });
+  });
+
   it("keeps the first 500 of a longer list and says it is incomplete", async () => {
     const rows = Array.from({ length: BOOK_OPTIONS_LIMIT + 1 }, (_, n) => ({ name: `CC ${String(n).padStart(4, "0")}` }));
     const { client } = clientWith((doctype) => (doctype === "Cost Center" ? rows : rows.slice(0, BOOK_OPTIONS_LIMIT)));
@@ -89,6 +128,8 @@ describe("listBookOptions", () => {
   it("answers the first failed list in its fixed order, whichever came back first", async () => {
     const { client } = clientWith(() => [], { Territory: "erpnext_forbidden", "Account:Income": "erpnext_timeout" });
     expect(await listBookOptions(client, { company: COMPANY })).toEqual({ error: { code: "erpnext_timeout" } });
+    const company = clientWith(() => [], { Territory: "erpnext_forbidden", Company: "erpnext_unreachable" });
+    expect(await listBookOptions(company.client, { company: COMPANY })).toEqual({ error: { code: "erpnext_unreachable" } });
   });
 
   it("lists only what checkMapping accepts: a mapping of each list's records passes it", async () => {
