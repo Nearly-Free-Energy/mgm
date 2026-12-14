@@ -727,9 +727,11 @@ export const BATTERY_IDLE_W = 50;
  *   `DcDischargePower` here and in getSiteSamples together.
  *   The battery current channel's own text in SrneEss.java says the
  *   opposite sign ("positive for charge and negative for discharge"); the
- *   Impl's validated comment is followed here, and the sign, like the mV
- *   reading below, is not yet checked against a live pilot reading (MON 7
- *   skipped the pilot reads; a check for the first pilot run).
+ *   Impl's validated comment is followed here, and a live reading at the
+ *   pilot bore it out (#510, 14 December 2026: `ActivePower` and
+ *   `BatteryCurrent` both negative while Soc rose, from the grid and from
+ *   PV, and both positive while it fell). If the pilot's SRNE driver or
+ *   firmware changes, check the sign again.
  *   battery-voltage takes its direction from this sign alone: a charging
  *   reading resolves its incident and breaks an opening run, so a sign the
  *   wrong way round would keep a draining pack from ever opening one.
@@ -749,8 +751,9 @@ export const BATTERY_IDLE_W = 50;
  *   nature calls it `Voltage`) or given in another unit, this must change.
  *   Until then its pack voltage is absent or outside the rule's band
  *   (battery-voltage.ts), which the detector counts as no reading and the
- *   rules page warns about, never as a low battery. Not yet checked
- *   against a live pilot reading (MON 7 skipped the pilot reads).
+ *   rules page warns about, never as a low battery. Checked live at the
+ *   pilot (#510, 14 December 2026): `ess0/BatteryVoltage` read 51171 to
+ *   54464 over a day.
  * - Meter voltage (MON 7, #474): `VoltageL1`..`L3` of each house meter, in
  *   mV, read as V, and the highest phase that reported is the meter's
  *   voltage, as grid-outage reads the grid meter's phases. Not the meter's
@@ -764,10 +767,11 @@ export const BATTERY_IDLE_W = 50;
  *   phases at 0 V, would read a third of its supply and look low on every
  *   check. The highest phase is right for both (read from NFE's OpenEMS
  *   source, Nearly-Free-Energy/openems at 57a7c6da, io.openems.edge.meter.api
- *   ElectricityMeter.java and SinglePhaseMeter.java). Which driver the
- *   pilot's tenant meters run is not known here: MGM's device rows keep no
- *   factory id, and MON 7 skipped the pilot reads, so the channel and its
- *   unit must be checked against the pilot in MON 9's parallel run. A value
+ *   ElectricityMeter.java and SinglePhaseMeter.java). MGM's device rows
+ *   keep no factory id, so which driver a site's tenant meters run is not
+ *   known here. At the pilot they are CHINT DDSU666 (single-phase): read
+ *   live on 14 December 2026 (#476), each meter's `VoltageL1` equalled its
+ *   `Voltage`, in mV, and `VoltageL2`/`L3` had no value. A value
  *   in another unit (V, read as mV, is under 1 V) falls outside
  *   METER_PLAUSIBLE_V (src/lib/monitoring/detectors/meter-voltage.ts) and is
  *   no reading, which the rules page warns about.

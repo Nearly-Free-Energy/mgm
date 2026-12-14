@@ -473,11 +473,13 @@ device connectivity (Metering, unchanged), diagnosing device faults
     source (#456 review notes 1 and 2); the OpenEMS provider now reads the
     pack voltage as mV. Its sign, positive while discharging, follows the
     validated comment in `SrneEssImpl.java`; the battery current channel's
-    own text in `SrneEss.java` says the opposite. Neither the sign nor the
-    mV reading has been checked against a live pilot reading yet, and
-    `battery-voltage` takes its direction from that sign alone, so both
-    are to be checked on the first pilot run. The comment on
-    `getOpenEmsSiteNow` gives the source paths.
+    own text in `SrneEss.java` says the opposite. `battery-voltage` takes
+    its direction from that sign alone. A live reading at the pilot on
+    14 December 2026 (#510) confirmed both: `ess0/BatteryVoltage` read
+    51 171 to 54 464 mV over the day, and `ActivePower` and
+    `BatteryCurrent` were negative while the battery charged and positive
+    while it discharged. The comment on `getOpenEmsSiteNow` gives the
+    source paths and the readings.
 
 - **MON 7b (#474, migration `20261213110000`): how meter voltage is
   built, for review on its pull request.** These follow from RFC #454 and
@@ -496,9 +498,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
     three-phase driver averages over phases a single-phase house leaves at
     0 V. A reading outside 20 to 500 V is no reading, so the detector finds
     low voltage, not houses without power (`gateway-offline` and
-    `grid-outage` cover a site gone dark). Which driver the pilot's tenant
-    meters run, and the channel's unit, are not yet checked against the
-    pilot; MON 9's parallel run checks them.
+    `grid-outage` cover a site gone dark). The pilot's tenant meters run
+    CHINT DDSU666, a single-phase driver: read live on 14 December 2026
+    (#476), each meter's `VoltageL1` equalled its `Voltage`, in mV, and
+    the other two phases had no value.
   - Decision 10's count: each meter is its own condition and its own
     incident, which hands no notice over; `fn_monitoring_apply` refuses a
     meter's transition that carries notice facts, so the database holds
