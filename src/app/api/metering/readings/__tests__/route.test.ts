@@ -88,9 +88,35 @@ describe("POST /api/metering/readings", () => {
       start_date: "2026-09-01",
       end_date: "2026-09-30",
       timezone: undefined,
-      provider: "openems",
     });
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("names no provider, so the capability reads the microgrid's own; a caller cannot choose one", async () => {
+    mocks.getConsumption.mockResolvedValue({ ok: true, data: [] });
+    const { POST } = await import("../route");
+    const res = await POST(makePost({ ...BODY, provider: "fixture" }));
+    expect(res.status).toBe(200);
+    const [query] = mocks.getConsumption.mock.calls[0] as [Record<string, unknown>];
+    expect(query).not.toHaveProperty("provider");
+  });
+
+  it("passes synthetic rows through with their marker", async () => {
+    const rows = [
+      {
+        deviceId: "dev-1",
+        tenantId: null,
+        usageKwh: 31.2,
+        source: "synthetic",
+        readAt: "2026-10-01T00:00:00Z",
+        synthetic: true,
+      },
+    ];
+    mocks.getConsumption.mockResolvedValue({ ok: true, data: rows });
+    const { POST } = await import("../route");
+    const res = await POST(makePost(BODY));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ readings: rows });
   });
 
   it("maps capability errors and still disposes", async () => {

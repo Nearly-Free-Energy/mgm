@@ -230,6 +230,8 @@ export type DeviceConsumption = {
   usageKwh: number | null;
   source: MeteringProviderName;
   readAt: string;
+  /** Present when the provider generated the figure (the fixture provider). */
+  synthetic?: true;
 };
 
 /** One effective-dated assignment link with its meter identity. */
