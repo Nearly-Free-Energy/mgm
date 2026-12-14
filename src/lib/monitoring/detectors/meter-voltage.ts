@@ -45,8 +45,10 @@
  *     `meters` the number of counted open meters at the level reported or
  *     deeper (so at critical, the meters below the critical level, not
  *     every low one), `voltageV` the lowest voltage read on the reading
- *     among them (or, when none of them gave one, among the counted open
- *     meters read, or among the meters read), `levelV` the level.
+ *     among them, absent when none of them read on it (the summary still
+ *     opens or escalates then, as step decides, so its stored state and its
+ *     incident never part; it names no other meter's voltage, which could
+ *     be a healthy meter's), `levelV` the level.
  *     Resolved: `meters` the number of meters read on the resolving
  *     reading, `metersSilent` the open meters not counted (0 when every low
  *     meter recovered), `restoreV`. Counts are 1 (0 for metersSilent) to
@@ -165,16 +167,17 @@ function summarize({
   const since = open.reduce((earliest, m) => Math.min(earliest, m.state.open!.since), reading.at);
   // The facts of a level: the counted open meters at that level or deeper,
   // never every open meter, so the count matches the level the copy names
-  // ("N meters are below the critical level"); the lowest voltage read among
-  // them, or, when none of them gave one on this reading, among the open
-  // meters read, or among the meters read.
+  // ("N meters are below the critical level"); and the lowest voltage read
+  // among them on this reading, left out when none of them gave one (a
+  // counted meter need not have read on this check: it counts while it read
+  // within MAX_GAP_MS). Never a voltage from another meter, which may be a
+  // healthy one or one above the level named.
   const lowFacts = (level: number): Facts => {
     const atLevel = open.filter((m) => m.state.open!.depth >= level);
-    const among = (list: readonly { deviceId: string }[]) => read.filter((m) => list.some((o) => o.deviceId === m.deviceId));
-    const pool = [among(atLevel), among(open), read].find((list) => list.length > 0) ?? read;
+    const readAtLevel = read.filter((m) => atLevel.some((o) => o.deviceId === m.deviceId));
     return {
       meters: Math.min(atLevel.length, METER_SUBJECTS_MAX),
-      voltageV: Math.min(...pool.map((m) => m.volts)),
+      ...(readAtLevel.length ? { voltageV: Math.min(...readAtLevel.map((m) => m.volts)) } : {}),
       levelV: levelOf(level, params),
     };
   };

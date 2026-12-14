@@ -200,6 +200,10 @@ describe("monitoring.incident", () => {
     expect(ended.body.sections.flatMap((s) => s.fields).find((f) => f.key === "meters_silent")).toMatchObject({ label: "Low meters that stopped reporting", value: { text: "1" } });
     expect(keysOf(ended).every((k) => (INCIDENT_KEYS as readonly string[]).includes(k))).toBe(true);
     expect(model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "voltage")?.label).toBe("Lowest meter voltage");
+    // Opened on a check on which none of its low meters read: no voltage is shown, and none is made up.
+    const unread = build({ incident: { ...summary, facts: { meters: 1, levelV: 207, readings: 2 } }, meters: [] });
+    expect(keysOf(unread)).not.toContain("voltage");
+    expect(fieldOf(unread, "meters_low")?.text).toBe("1");
     // No meter's name is in the title, the condition or the fields above its own section.
     expect(model.body.sections[0].fields.map((f) => f.value.text).join(" ")).not.toMatch(/Unit/);
     // With none overlapping any more, the section says so.

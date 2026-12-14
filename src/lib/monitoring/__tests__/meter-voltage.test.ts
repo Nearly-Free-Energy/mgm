@@ -159,6 +159,79 @@ describe("meter-voltage: the summary", () => {
     expect(run.summary[2].since).toBe(at(4));
   });
 
+  it("never names a healthy meter's voltage as the lowest: a counted low meter that did not read on the check opens the summary with no voltage", () => {
+    const quiet = { ...PARAMS, quietMinutes: 10 };
+    const pair = (one: number, two: number | undefined) => ({ [meter(1)]: one, [meter(2)]: two });
+    const checks = [
+      // Meter 1 is low, then back: the summary opens and resolves at check 3.
+      ...[pair(200, 231), pair(200, 231), pair(231, 231), pair(231, 231)].map((v, i) => ({ reading: volts(at(i), v), covered: ids(2) })),
+      // Inside the summary's quiet period meter 2 goes low and opens its own incident.
+      ...[4, 5, 6, 7].map((i) => ({ reading: volts(at(i), pair(231, 200)), covered: ids(2) })),
+      // The quiet period ends on a check on which meter 2 gives no reading (it read two minutes ago, so it
+      // still counts) and only the healthy meter 1 reads, at 231 V.
+      { reading: volts(at(8), pair(231, undefined)), covered: ids(2) },
+    ];
+    const run = simulate(checks, quiet);
+    expect(run.summary.map((e) => [e.kind, e.check])).toEqual([
+      ["opened", 1],
+      ["resolved", 3],
+      ["opened", 8],
+    ]);
+    const reopened = run.summary[2];
+    expect(reopened.facts).toEqual({ meters: 1, levelV: 207, readings: 2 });
+    expect(reopened.facts.voltageV).toBeUndefined();
+    const mail = renderIncidentNotice({ event: "opened", severity: "warn", facts: IncidentNoticeFacts.parse(reopened.noticeFacts), labels: LABELS });
+    expect(mail.body).toContain("1 meter at Site A has read below 207 V on 2 readings in a row");
+    expect(mail.body).not.toContain("231");
+    expect(mail.body).not.toContain("lowest voltage");
+    // The summary's stored state is the open incident step decided: it holds, and resolves when meter 1 is back.
+    expect(run.conditions.get("site")!.state!.open).toMatchObject({ depth: 1, severity: "warn" });
+  });
+
+  it("names at critical only a critical meter's voltage, never a warn meter's, and none when no critical meter read", () => {
+    const quiet = { ...PARAMS, quietMinutes: 10 };
+    const three = (a: number, b: number | undefined, c: number) => ({ [meter(1)]: a, [meter(2)]: b, [meter(3)]: c });
+    const checks = [
+      // Meter 1 is low, then back: the summary opens and resolves at check 3.
+      ...[three(200, 231, 231), three(200, 231, 231), three(231, 231, 231), three(231, 231, 231)].map((v, i) => ({ reading: volts(at(i), v), covered: ids(3) })),
+      // Inside the quiet period meter 2 goes critical and meter 3 low at warn.
+      ...[4, 5, 6, 7].map((i) => ({ reading: volts(at(i), three(231, 190, 200)), covered: ids(3) })),
+      // The quiet period ends on a check on which the critical meter gives no reading; the warn meter reads 200 V.
+      { reading: volts(at(8), three(231, undefined, 200)), covered: ids(3) },
+      // Meter 2 reads again, lower: the count at critical holds, so nothing is recorded; then meter 3 goes critical too.
+      { reading: volts(at(9), three(231, 185, 200)), covered: ids(3) },
+      ...[10, 11].map((i) => ({ reading: volts(at(i), three(231, 185, 192)), covered: ids(3) })),
+    ];
+    const run = simulate(checks, quiet);
+    expect(run.summary.map((e) => [e.kind, e.severity, e.check, e.facts.meters, e.facts.voltageV])).toEqual([
+      ["opened", "warn", 1, 1, 200],
+      ["resolved", "warn", 3, 3, undefined],
+      // Opened straight at critical: one meter below 196 V, and the warn meter's 200 V is not named.
+      ["opened", "critical", 8, 1, undefined],
+      // Two meters below the critical level: the lowest of the critical meters read.
+      ["escalated", "critical", 11, 2, 185],
+    ]);
+    const opened = renderIncidentNotice({ event: "opened", severity: "critical", facts: IncidentNoticeFacts.parse(run.summary[2].noticeFacts), labels: LABELS });
+    expect(opened.body).toContain("1 meter at Site A has read below 196 V on 2 readings in a row, since");
+    expect(opened.body).not.toContain("200 V");
+    expect(opened.body).not.toContain("lowest voltage");
+    // The rise to critical, when its meter read, names its voltage; without one the sentence is left out.
+    const rise = simulate(
+      [three(200, 231, 200), three(200, 231, 200), three(190, 231, 200), three(190, 231, 200)].map((v, i) => ({ reading: volts(at(i), v), covered: ids(3) }))
+    );
+    expect(rise.summary.map((e) => [e.kind, e.severity, e.facts.meters, e.facts.voltageV])).toEqual([
+      ["opened", "warn", 2, 200],
+      ["escalated", "critical", 1, 190],
+    ]);
+    const named = renderIncidentNotice({ event: "escalated", severity: "critical", facts: IncidentNoticeFacts.parse(rise.summary[1].noticeFacts), labels: LABELS });
+    expect(named.body).toContain("1 meter at Site A is below the critical level of 196 V, on 2 readings in a row. The lowest voltage read was 190 V. The low voltage began");
+    const unread: Record<string, unknown> = { ...rise.summary[1].noticeFacts };
+    delete unread.voltageV;
+    const none = renderIncidentNotice({ event: "escalated", severity: "critical", facts: IncidentNoticeFacts.parse(unread), labels: LABELS });
+    expect(none.body).toContain("1 meter at Site A is below the critical level of 196 V, on 2 readings in a row. The low voltage began");
+    expect(none.body).not.toContain("voltage read");
+  });
+
   it("holds while no meter gives a usable voltage, and does not count a meter silent for longer than MAX_GAP_MS", () => {
     const run = simulate([
       { reading: volts(at(0), { [meter(1)]: 200, [meter(2)]: 230 }), covered: ids(2) },

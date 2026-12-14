@@ -504,7 +504,8 @@ device connectivity (Metering, unchanged), diagnosing device faults
     voltage within ten minutes (`MAX_GAP_MS`) is open, critical once any
     such meter is critical, ended when none is. Its facts give how many
     meters are at the level it names (at critical, the meters below the
-    critical level) and the lowest voltage, never a meter; more meters at
+    critical level) and the lowest voltage read among them on that check
+    (none when none of them read on it), never a meter; more meters at
     its level than on the previous check is a same-severity escalation,
     recorded and not mailed (decision 2 as amended), and its page calls
     `escalated_at` "Last change of level or count". So a sag across a site

@@ -1112,6 +1112,24 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       );
       expect(summary.summary.map((t) => t.kind), `summary ${confirmations}`).toEqual(["opened", "escalated", "escalated", "resolved"]);
       summary.events.forEach((t) => transitions.push(["meter-voltage", t.kind, t.facts]));
+      // The summary reopened after its quiet period on a check on which its low meter gave no reading:
+      // its facts carry no voltage.
+      const pair = (a: number, b: number | undefined) => ({ m1: a, m2: b });
+      // A quiet period of confirmations + 1 checks: meter 2 opens inside it, and it ends on the check after.
+      const reopenParams = { ...meterParams, quietMinutes: ((confirmations + 1) * TICK) / 60_000 };
+      const reopen = playMeters(
+        [
+          ...[pair(200, 230), pair(200, 230), pair(230, 230)].flatMap((v, step) =>
+            Array.from({ length: confirmations }, (_, i) => ({ reading: meterVolts(at(step * confirmations + i), v), covered: ["m1", "m2"] })),
+          ),
+          ...Array.from({ length: confirmations }, (_, i) => ({ reading: meterVolts(at(3 * confirmations + i), pair(230, 200)), covered: ["m1", "m2"] })),
+          { reading: meterVolts(at(4 * confirmations), pair(230, undefined)), covered: ["m1", "m2"] },
+        ],
+        reopenParams,
+      );
+      const unread = reopen.summary.at(-1)!;
+      expect([unread.kind, unread.check, unread.facts.voltageV], `reopened ${confirmations}`).toEqual(["opened", 4 * confirmations, undefined]);
+      reopen.events.forEach((t) => transitions.push(["meter-voltage", t.kind, t.facts]));
     }
     // A condition back inside the quiet period: it reopens once the quiet
     // period ends, reporting no more readings than its confirmations.
@@ -1203,6 +1221,9 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["meter-voltage", '{"voltageV": 200, "levelV": 207, "readings": 3}', null],
       ["meter-voltage", '{"voltageV": 220, "restoreV": 216, "readings": 3, "durationMs": 0}', null],
       ["meter-voltage", '{"meters": 40, "voltageV": 199, "levelV": 207, "readings": 3}', null],
+      // The summary's opening or escalation with no voltage (no counted meter read on that check); a meter's never.
+      ["meter-voltage", '{"meters": 2, "levelV": 207, "readings": 3}', null],
+      ["meter-voltage", '{"levelV": 207, "readings": 3}', "facts:shape"],
       ["meter-voltage", '{"meters": 200, "metersSilent": 0, "restoreV": 216, "readings": 3, "durationMs": 0}', null],
       ["meter-voltage", '{"meters": 1, "metersSilent": 200, "restoreV": 216, "readings": 3, "durationMs": 0}', null],
       ["meter-voltage", '{"meters": 1, "metersSilent": 201, "restoreV": 216, "readings": 3, "durationMs": 0}', "metersSilent:out_of_range"],

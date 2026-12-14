@@ -42,10 +42,13 @@
 --                resolved           durationMs, readings, restoreV, voltageV
 --       facts, the summary (the site subject, the one that mails):
 --                opened, escalated  levelV, meters, readings, voltageV
+--                                   (or without voltageV)
 --                resolved           durationMs, meters, metersSilent,
 --                                   readings, restoreV
---       voltageV 0 to 500 (a meter's voltage read, the lowest open one's for
---       the summary; the detector reads 20 to 500 V only), levelV 2 to 1000
+--       voltageV 0 to 500 (a meter's voltage read; for the summary the
+--       lowest read on that check among the meters it counts, absent when
+--       none of them read on it, since a counted meter need only have read
+--       within ten minutes; the detector reads 20 to 500 V only), levelV 2 to 1000
 --       (warnV or criticalV, which checkParams keeps above 20), restoreV 1 to
 --       400, meters whole, 1 to 200 (SITE_NOW_METERS_MAX: the meters low at
 --       the level reported, or, on the summary's resolution, the meters read
@@ -255,7 +258,8 @@ $$;
 -- produce: as 20261213100000 has them, and meter-voltage's (header item 3):
 --   meter-voltage    a meter   opened    levelV, readings, voltageV (escalated alike)
 --                              resolved  durationMs, readings, restoreV, voltageV
---                    summary   opened    levelV, meters, readings, voltageV (escalated alike)
+--                    summary   opened    levelV, meters, readings, voltageV (escalated alike;
+--                                        voltageV absent when no meter counted read on the check)
 --                              resolved  durationMs, meters, metersSilent, readings, restoreV
 -- meters is whole, 1 to 200, and metersSilent whole, 0 to 200. If a detector's facts change, change this with
 -- it; monitoring_records.test.ts fails until both agree.
@@ -293,6 +297,7 @@ BEGIN
     OR (_detector = 'meter-voltage' AND v_keys IN (ARRAY['levelV', 'readings', 'voltageV'],
                                                    ARRAY['durationMs', 'readings', 'restoreV', 'voltageV'],
                                                    ARRAY['levelV', 'meters', 'readings', 'voltageV'],
+                                                   ARRAY['levelV', 'meters', 'readings'],
                                                    ARRAY['durationMs', 'meters', 'metersSilent', 'readings', 'restoreV']))
   ) THEN
     RETURN 'facts:shape';
