@@ -296,8 +296,9 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
 
     // 4. The connection's result, for the version read, unless it says
     //    nothing certain (verificationOf says why a passing failure records
-    //    nothing). The mapping's is not recorded: it is checked again
-    //    before each run.
+    //    nothing). The mapping's is not recorded, whatever it found: the
+    //    erpnext-sync job (not yet built) is to check it again before each
+    //    run (./mapping-check.ts). If that job does not, revisit this.
     const ok = verificationOf(result);
     if (ok !== null) {
       const recorded = await this.service.recordVerification(

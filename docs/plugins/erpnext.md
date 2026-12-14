@@ -72,7 +72,7 @@ When the connection passes, the test checks the saved mapping. The connection st
 | `wrong_currency` | The account is in a currency other than the company's. |
 | `wrong_unit` | With *quantity* tier lines, the energy item or a tier item is not sold in kWh: its sales unit, or its stock unit where it has none, is not *kWh* or *Kilowatt-Hour* (see [the table above](#mapping-the-books)). |
 
-When a call fails while the mapping is checked, the reason is given as for the connection, and nothing is recorded.
+When a call fails while the mapping is checked, the reason is given as for the connection. The connection is still recorded as tested, and nothing about the mapping is recorded.
 
 ## Mapping the books
 
