@@ -273,6 +273,8 @@ desc("20261214100000_erpnext_records.sql", () => {
     ["a key with a space", { _api_key: "abc 123" }, "erpnext_invalid_api_key"],
     ["an empty secret", { _api_secret: "" }, "erpnext_invalid_api_secret"],
     ["a secret over 200 characters", { _api_secret: "s".repeat(201) }, "erpnext_invalid_api_secret"],
+    ["a secret with a trailing space", { _api_secret: "s3cret-value " }, "erpnext_invalid_api_secret"],
+    ["a secret with a character outside a key's", { _api_secret: "s3cret/value" }, "erpnext_invalid_api_secret"],
     ["no secret on the first save", { _api_secret: null }, "erpnext_secret_required"],
   ])("refuses %s", async (_label, args, detail) => {
     const { error } = await save(manager.client, F.org, args as Record<string, unknown>);
