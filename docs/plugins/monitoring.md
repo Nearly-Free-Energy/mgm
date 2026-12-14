@@ -1,7 +1,7 @@
 ---
 plugin: monitoring
 category: Capability
-summary: Checks an organization's sites on a schedule and records an incident when a site loses the grid, stops reporting, runs low on battery or its tenants' supply voltage drops, and when it recovers.
+summary: Checks sites on a schedule and records an incident when one loses the grid, stops reporting, or runs low on battery or supply voltage, and when it recovers.
 ---
 
 # Monitoring
