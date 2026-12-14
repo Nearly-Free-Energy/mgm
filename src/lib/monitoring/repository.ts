@@ -10,7 +10,7 @@
  * item 6), so nothing here uses the service role. MON 5's worker reads and
  * writes through its own functions, not this interface.
  */
-import type { MonitoringHealthRow, MonitoringIncident, MonitoringRule, UserRoleRecord } from "@/lib/types/domain";
+import type { MonitoringCoverageRow, MonitoringHealthRow, MonitoringIncident, MonitoringRule, UserRoleRecord } from "@/lib/types/domain";
 import type { MonitoringDatabaseError, MonitoringResult } from "./errors";
 
 export type MonitoringScope = {
@@ -60,6 +60,20 @@ export interface MonitoringCapabilityContract {
   /** Each microgrid's last evaluation and attempt, times only. */
   health(): Promise<MonitoringResult<MonitoringHealthRow[]>>;
   /**
+   * What each detector has read on one microgrid since Monitoring was last
+   * turned on (fn_monitoring_coverage, 20261213100000): per detector, its
+   * subjects, how many had a usable reading, and the latest reading and
+   * usable reading; counts and times only. The rules page warns from it
+   * while a battery rule has had no usable reading (MON 7, #474).
+   */
+  coverage(microgridId: string): Promise<MonitoringResult<MonitoringCoverageRow[]>>;
+  /**
+   * Whether the microgrid has a battery device the scheduled check can read
+   * (MON 7, #474): the cheap check behind the warning shown as soon as a
+   * battery rule is saved on a microgrid without one, with no vendor read.
+   */
+  hasBatterySource(microgridId: string): Promise<MonitoringResult<boolean>>;
+  /**
    * The stored rules of every microgrid of the organization, so the
    * monitoring.checking watcher (MON 6, #473) can leave out a microgrid the
    * scheduled check runs no detector on (../rules-on.ts). Stored rows only,
@@ -101,4 +115,7 @@ export interface MonitoringRepository {
   getIncident(incidentId: string): Promise<MonitoringOutcome<MonitoringIncident | null>>;
   setRule(input: SetRuleInput): Promise<MonitoringOutcome<MonitoringRule>>;
   health(organizationId: string): Promise<MonitoringOutcome<MonitoringHealthRow[]>>;
+  coverage(microgridId: string): Promise<MonitoringOutcome<MonitoringCoverageRow[]>>;
+  /** Whether the microgrid has a readable battery device; throws when it cannot be read. */
+  hasBatterySource(microgridId: string): Promise<boolean>;
 }

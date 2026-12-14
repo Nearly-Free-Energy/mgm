@@ -17,6 +17,9 @@
  */
 import type { MonitoringReading, DetectorResult, DetectorState, Facts, Severity, TransitionKind } from "./types";
 
+/** Severities in the order they rise; an incident's severity never falls. */
+const SEVERITY_RANK: Record<Severity, number> = { warn: 0, critical: 1 };
+
 /**
  * Readings further apart than this never combine into one run. Ten minutes
  * is five missed checks on the two-minute schedule RFC #454 § 5 proposes,
@@ -165,8 +168,28 @@ export function step(
     };
   }
 
-  if (observation.depth > open.depth) {
-    const run = extend("escalate", observation.depth);
+  // An escalation never lowers the severity, and a rise in severity is one
+  // whatever the depth. For one rule both follow from depth, since a deeper
+  // level is never less severe; they differ only when the rule changed while
+  // the incident was open (battery-charge's levels, say), so the stored depth
+  // counts levels the rule no longer has. A deeper reading whose severity is
+  // below the incident's is then not an escalation, and a severity above it
+  // is one at any depth. fn_monitoring_apply relies on this: the guard
+  // trigger on monitoring_incidents (20261209110000) refuses a severity that
+  // falls, which would roll back every detector of the microgrid on every
+  // check, and it mails an escalation only when the severity rises
+  // (20261213100000 header item 4). If severities stop being ordered as
+  // SEVERITY_RANK orders them, revisit both.
+  const escalates = (depth: number) => {
+    const rank = SEVERITY_RANK[rules.severityOf(depth)];
+    const held = SEVERITY_RANK[open.severity];
+    return rank > held || (depth > open.depth && rank === held);
+  };
+  if (escalates(observation.depth)) {
+    let run = extend("escalate", observation.depth);
+    // A run begun under the rule before a change may carry a depth that is
+    // no escalation under this one; it starts again from this reading.
+    if (!escalates(run.depth)) run = { toward: "escalate", count: 1, depth: observation.depth, since: at };
     if (run.count < rules.confirmations) return { state: { ...state, run }, transition: null };
     const severity = rules.severityOf(run.depth);
     return {

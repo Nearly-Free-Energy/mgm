@@ -4,13 +4,22 @@
  * § 7.1).
  *
  * Pure: no server-only import, no clock, no I/O. A section per detector a
- * rule may be set for (SET_RULE_DETECTORS in ../schemas.ts, the two whose
- * rules suit any site; the battery and meter detectors are MON 7's): whether
- * it is checked, its settings and when they were last changed, from its
- * stored rule or, where none is stored, its defaults, which the scheduled
- * check uses for a microgrid with no rule (20261209110000 header item 7).
- * The view offers `monitoring.set-rule` once per detector, its form
- * starting at what that section shows.
+ * rule may be set for (SET_RULE_DETECTORS in ../schemas.ts): whether it is
+ * checked, its settings and when they were last changed, from its stored
+ * rule or, where none is stored, its defaults, which the scheduled check
+ * uses for a microgrid with no rule (20261209110000 header item 7). A
+ * detector with no defaults (the battery detectors) and no rule is shown
+ * off, "no levels entered" (RFC § 4.4: nothing runs until someone saves),
+ * and its form starts with no levels, never suggested ones. The view offers
+ * `monitoring.set-rule` once per detector, its form starting at what that
+ * section shows.
+ *
+ * While the battery charge rule is on with its reserve less than
+ * RESERVE_CUTOFF_CAUTION_PCT points above the inverter's cut-off, the
+ * warning notice says the site may shut down before the critical incident
+ * is confirmed, which takes the rule's confirmations of checks; a warning,
+ * never a refusal (checkParams refuses only a reserve at or under the
+ * cut-off).
  *
  * While the grid outage rule is on (as the page shows it: stored on, or on
  * its defaults) and its restore level is above RESTORE_V_WARN_ABOVE, the
@@ -24,6 +33,22 @@
  * (SetRuleBody.restore_v in ../schemas.ts) and the notice appears once such
  * a rule is saved. A rule turned off ends no outage and opens none, so it
  * gets no warning.
+ *
+ * While a battery rule is on, two more warnings, never refusals (#456
+ * review note 2, decided with MON 7's plan on #474), each from what is
+ * stored or set up, with no read of the site:
+ *   - at once, from the microgrid's devices: it has no battery device the
+ *     scheduled check can read (the capability's hasBatterySource, the
+ *     choice Metering's pickSiteSources makes), so the rule cannot open an
+ *     incident;
+ *   - once the check has run, from fn_monitoring_coverage: it has read the
+ *     site for NO_USABLE_AFTER_MS or more since the rule was last changed,
+ *     or since its last usable reading if later, and had none usable since.
+ *     A battery voltage reading outside the rule's own band (half the
+ *     cut-off to twice the warn level) is not usable, so a pack voltage in
+ *     another unit, or levels entered for another pack, show here too.
+ *     A metering backend or gateway that cannot be read gives no usable
+ *     reading either; the notice points to that incident.
  *
  * While the scheduled check would run no detector on the microgrid (every
  * rule off, as ../rules-on.ts decides it), the notice says Monitoring is off
@@ -44,7 +69,7 @@
  * (gui-surface.test.ts check 7).
  */
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
-import type { MonitoringRule } from "@/lib/types/domain";
+import type { MonitoringCoverageRow, MonitoringRule } from "@/lib/types/domain";
 import { anyDetectorRuns } from "../rules-on";
 import { bodyFieldsOf, RESTORE_V_WARN_ABOVE, SET_RULE_DETECTORS, type SetRuleDetector, type SetRuleInput } from "../schemas";
 import type { Detector } from "../types";
@@ -68,6 +93,65 @@ export const RULES_KEYS = [
 export const restoreVWarning = (restoreV: number) =>
   `The grid outage rule counts the grid as back only at ${restoreV} V or above. If the site's supply never reaches that, an outage won't end on its own.`;
 
+/**
+ * A battery charge reserve fewer points than this above the cut-off gets a
+ * caution: the critical incident is confirmed only after the rule's
+ * confirmations of checks (two minutes apart), and the gateway goes silent
+ * when the inverter cuts the site off, so a reserve close to the cut-off
+ * may never be confirmed. Ten points is a round margin chosen for MON 7
+ * (#474), not a measured drain; if a site's charge falls faster, raise it.
+ */
+export const RESERVE_CUTOFF_CAUTION_PCT = 10;
+
+/** The notice for a battery charge rule that is on with its reserve close to the cut-off. */
+export const reserveCloseWarning = (reservePct: number, cutoffPct: number) =>
+  `The battery charge rule's reserve (${reservePct}%) is less than ${RESERVE_CUTOFF_CAUTION_PCT} points above the inverter's cut-off (${cutoffPct}%). The critical incident is confirmed only after several checks in a row, so the site may shut down before it is.`;
+
+/** The battery detectors: no defaults, and read from the microgrid's battery device. */
+export const BATTERY_DETECTORS: readonly string[] = ["battery-charge", "battery-voltage"];
+
+export const NO_BATTERY_DEVICE_NOTICE =
+  "A battery rule is on, but this microgrid has no battery device MGM can read (a device of type battery, with its component id, on a gateway with its OpenEMS id), so the rule cannot open an incident. Set the battery device up in Setup › Edges.";
+
+/**
+ * How long the check may read a site with no usable battery reading, since
+ * a battery rule was last changed or since its last usable reading, before
+ * the rules page warns: fifteen checks on the two-minute schedule, longer
+ * than a gateway's restart, so a short gap does not warn.
+ */
+export const NO_USABLE_AFTER_MS = 30 * 60_000;
+
+const NO_USABLE_WHAT: Readonly<Record<string, string>> = {
+  "battery-charge": "The battery charge rule has had no usable charge reading",
+  "battery-voltage": "The battery voltage rule has had no usable pack voltage and battery power",
+};
+const NO_USABLE_CHECK: Readonly<Record<string, string>> = {
+  "battery-charge": "Check the battery device in Setup › Edges.",
+  "battery-voltage":
+    "Check the battery device in Setup › Edges (its component and the unit of its pack voltage) or the rule's levels: a pack voltage under half the cut-off or over twice the warn level counts as no reading.",
+};
+
+/** The notice for a battery rule that has read the site and had nothing usable. */
+export const noUsableWarning = (detector: string) =>
+  `${NO_USABLE_WHAT[detector] ?? "A battery rule has had no usable reading"} for ${NO_USABLE_AFTER_MS / 60_000} minutes or more, since the rule was last changed or since its last usable reading, so it cannot open an incident. ${NO_USABLE_CHECK[detector] ?? NO_USABLE_CHECK["battery-charge"]} If a gateway is offline or the metering backend cannot be read, its incident says so.`;
+
+/** Where a form for a detector with no rule and no defaults starts: the checks and quiet period gateway-offline and grid-outage default to. */
+export const FORM_START_COMMON = { confirmations: 3, quietMinutes: 30 } as const;
+
+/**
+ * Whether a battery rule that is on has read the site for NO_USABLE_AFTER_MS
+ * or more since it was last changed, or since its last usable reading if
+ * later, with nothing usable since. Times only; null coverage (none read
+ * yet, or unreadable) never warns.
+ */
+export function noUsableReading(rule: Pick<MonitoringRule, "updated_at">, coverage: MonitoringCoverageRow | undefined): boolean {
+  if (!coverage?.last_reading_at) return false;
+  const changed = Date.parse(rule.updated_at);
+  const usable = coverage.last_usable_at ? Date.parse(coverage.last_usable_at) : Number.NEGATIVE_INFINITY;
+  const since = Math.max(changed, usable);
+  return Date.parse(coverage.last_reading_at) - since >= NO_USABLE_AFTER_MS;
+}
+
 export const RULES_TITLE = "Monitoring rules";
 
 export const NOTIFYING_OFF_TEXT = "Notifying is off for this organization, so incidents show only in MGM and nobody is told by email.";
@@ -79,6 +163,9 @@ export const ALL_RULES_OFF_NOTICE =
 
 type Field = LoadedModel<"record">["body"]["sections"][number]["fields"][number];
 
+/** What a detector with no defaults and no rule shows as its settings. */
+export const UNSET_SETTINGS_TEXT = "No levels entered: not checked until this site's levels are saved";
+
 /** A rule's settings in a sentence: its levels, how many checks confirm a change, and the quiet period. */
 export function settingsText(detector: string, params: Readonly<Record<string, unknown>>): string {
   const f = bodyFieldsOf(params);
@@ -86,9 +173,26 @@ export function settingsText(detector: string, params: Readonly<Record<string, u
   if (detector === "grid-outage" && f.floor_v !== undefined && f.restore_v !== undefined) {
     parts.push(`Outage below ${f.floor_v} V, back at ${f.restore_v} V`);
   }
+  if (detector === "battery-charge" && f.reserve_pct !== undefined && f.cutoff_pct !== undefined && f.margin_pct !== undefined) {
+    const levels = (f.warn_levels ?? []).map((row) => row.level_pct);
+    if (levels.length) parts.push(`Warn at ${levels.map((level) => `${level}%`).join(", ")}`);
+    parts.push(`${levels.length ? "critical" : "Critical"} at the ${f.reserve_pct}% reserve`);
+    parts.push(`inverter cut-off ${f.cutoff_pct}%`);
+    parts.push(`ends above ${(levels[0] ?? f.reserve_pct) + f.margin_pct}%`);
+  }
+  if (detector === "battery-voltage" && f.warn_v !== undefined && f.critical_v !== undefined && f.cutoff_v !== undefined) {
+    parts.push(`Warn below ${f.warn_v} V, critical below ${f.critical_v} V while not charging; inverter cut-off ${f.cutoff_v} V`);
+  }
   if (f.confirmations !== undefined) parts.push(`${f.confirmations} checks in a row`);
   if (f.quiet_minutes !== undefined) parts.push(`${f.quiet_minutes} min quiet after an incident`);
   return parts.join("; ");
+}
+
+/** A battery charge rule's reserve and cut-off when they are fewer than RESERVE_CUTOFF_CAUTION_PCT points apart, else null. */
+export function reserveTooClose(detector: string, params: Readonly<Record<string, unknown>>): { reservePct: number; cutoffPct: number } | null {
+  const f = bodyFieldsOf(params);
+  if (detector !== "battery-charge" || f.reserve_pct === undefined || f.cutoff_pct === undefined) return null;
+  return f.reserve_pct - f.cutoff_pct < RESERVE_CUTOFF_CAUTION_PCT ? { reservePct: f.reserve_pct, cutoffPct: f.cutoff_pct } : null;
 }
 
 /** A grid outage rule's restore level when it is above RESTORE_V_WARN_ABOVE, else null. */
@@ -106,6 +210,8 @@ export function buildRulesModel({
   notifyingOn,
   hasGateway,
   lastCheckedAt,
+  batterySource = null,
+  coverage = null,
   fmt,
 }: {
   organizationId: string;
@@ -120,6 +226,10 @@ export function buildRulesModel({
   hasGateway: boolean;
   /** The microgrid's last evaluation (fn_monitoring_health), or null when it has none. */
   lastCheckedAt: string | null;
+  /** Whether it has a battery device the check can read; null when that could not be read (no warning then). */
+  batterySource?: boolean | null;
+  /** What each detector has read on it (fn_monitoring_coverage); null when that could not be read (no warning then). */
+  coverage?: readonly MonitoringCoverageRow[] | null;
   fmt: Fmt;
 }): LoadedModel<"record"> {
   const zone = zoneOf(timezone);
@@ -130,20 +240,46 @@ export function buildRulesModel({
 
   const perDetector = SET_RULE_DETECTORS.map((detector) => {
     const rule = stored.get(detector);
-    const values = (rule?.params as Record<string, unknown> | undefined) ?? defaultsOf(detector) ?? {};
-    const enabled = rule ? rule.enabled : true;
-    const prefill: Partial<SetRuleInput> = { detector, enabled, ...bodyFieldsOf(values) };
+    const defaults = defaultsOf(detector);
+    const values = (rule?.params as Record<string, unknown> | undefined) ?? defaults ?? {};
+    // A detector with no rule runs on its defaults, and one with none stays
+    // off (20261209110000 header item 7); its form then starts on, with no
+    // levels, so saving it is what turns it on.
+    const enabled = rule ? rule.enabled : defaults !== null;
+    // A detector with no rule and no defaults (the battery detectors) starts
+    // its form on the checks and quiet period the others default to, with no
+    // levels: a form's start only, so nothing runs until it is saved.
+    const formValues = rule || defaults ? values : FORM_START_COMMON;
+    const prefill: Partial<SetRuleInput> = { detector, enabled: rule ? rule.enabled : true, ...bodyFieldsOf(formValues) };
     const title = detectorTitle(detector);
     const tooHigh = enabled ? restoreTooHigh(detector, values) : null;
+    const tooClose = enabled ? reserveTooClose(detector, values) : null;
+    const battery = BATTERY_DETECTORS.includes(detector) && enabled;
+    const unusable =
+      battery && rule && batterySource !== false && noUsableReading(rule, coverage?.find((row) => row.detector === detector));
+    const status = rule ? (rule.enabled ? "on" : "off") : defaults !== null ? "default" : "unset";
     const fields: Field[] = [
-      { key: keyOf(detector, "checked"), label: "Checked", value: fmt.status("monitoringRule", rule ? (rule.enabled ? "on" : "off") : "default") },
-      { key: keyOf(detector, "settings"), label: "Settings", value: fmt.text(settingsText(detector, values)) },
-      { key: keyOf(detector, "changed"), label: "Last changed", value: rule ? fmt.datetime(rule.updated_at, zone) : fmt.text("Never: the defaults") },
+      { key: keyOf(detector, "checked"), label: "Checked", value: fmt.status("monitoringRule", status) },
+      {
+        key: keyOf(detector, "settings"),
+        label: "Settings",
+        value: fmt.text(status === "unset" ? UNSET_SETTINGS_TEXT : settingsText(detector, values)),
+      },
+      {
+        key: keyOf(detector, "changed"),
+        label: "Last changed",
+        value: rule ? fmt.datetime(rule.updated_at, zone) : fmt.text(status === "unset" ? "Never" : "Never: the defaults"),
+      },
     ];
     return {
       section: { title, fields },
       action: { action: SET_RULE_ACTION.id, params, prefill, label: `Change: ${title}` },
-      warning: tooHigh === null ? null : restoreVWarning(tooHigh),
+      warnings: [
+        ...(tooHigh === null ? [] : [restoreVWarning(tooHigh)]),
+        ...(tooClose === null ? [] : [reserveCloseWarning(tooClose.reservePct, tooClose.cutoffPct)]),
+        ...(unusable ? [noUsableWarning(detector)] : []),
+      ],
+      battery,
     };
   });
 
@@ -170,14 +306,15 @@ export function buildRulesModel({
 
   const notices = [
     ...(anyDetectorRuns(rules, detectors) ? [] : [ALL_RULES_OFF_NOTICE]),
-    ...perDetector.flatMap((d) => (d.warning ? [d.warning] : [])),
+    ...(batterySource === false && perDetector.some((d) => d.battery) ? [NO_BATTERY_DEVICE_NOTICE] : []),
+    ...perDetector.flatMap((d) => d.warnings),
     ...(hasGateway ? [] : [NO_GATEWAY_NOTICE]),
     ...(notifyingOn ? [] : [NOTIFYING_OFF_NOTICE]),
   ];
   return {
     title: RULES_TITLE,
     subtitle:
-      "What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site.",
+      "What Monitoring checks on this microgrid. An incident opens after several checks in a row find the condition, and ends after as many find it gone. A rule nobody has changed uses defaults that suit any site. The battery rules have no defaults: they stay off until this site's levels are entered.",
     actions: perDetector.map((d) => d.action),
     links: monitoringLinks({ microgridId, incidents: true, rules: false }),
     ...(notices.length ? { notice: { tone: "warning" as const, text: notices.join("\n") } } : {}),

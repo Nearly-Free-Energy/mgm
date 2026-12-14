@@ -61,6 +61,10 @@ export const INCIDENT_KEYS = [
   "voltage",
   "floor",
   "restore",
+  "charge",
+  "pack_voltage",
+  "level",
+  "ends_above",
   "readings",
   "notices",
   ...EVENTS.map((e) => e.key),
@@ -100,6 +104,15 @@ function noticeFields(shown: NoticesShown, fmt: Fmt): Field[] {
   return fields.length ? fields : [{ key: "notices", label: "Notices", value: fmt.text(NO_NOTICES_TEXT) }];
 }
 
+/**
+ * What escalated_at means on the page. A battery charge incident escalates
+ * at each level it falls through, warn ones included, and each moves
+ * escalated_at (fn_monitoring_apply, 20261213100000 header item 4), so for
+ * it the time is the last level change, not when it became critical; its
+ * severity says that. Other detectors escalate at most once.
+ */
+export const escalatedLabel = (detector: string) => (detector === "battery-charge" ? "Last level change" : "Escalated");
+
 const number = (facts: Record<string, unknown>, key: string): number | null =>
   typeof facts[key] === "number" && Number.isFinite(facts[key]) ? (facts[key] as number) : null;
 
@@ -113,6 +126,16 @@ function factFields(incident: MonitoringIncident, fmt: Fmt): Field[] {
   if (floor !== null) fields.push({ key: "floor", label: "Outage below", value: fmt.number(floor, "V") });
   const restore = number(facts, "restoreV");
   if (restore !== null) fields.push({ key: "restore", label: "Back at", value: fmt.number(restore, "V") });
+  const charge = number(facts, "socPct");
+  if (charge !== null) fields.push({ key: "charge", label: "Charge read", value: fmt.percent(charge) });
+  const packV = number(facts, "packV");
+  if (packV !== null) fields.push({ key: "pack_voltage", label: "Pack voltage", value: fmt.number(packV, "V") });
+  const levelPct = number(facts, "levelPct");
+  if (levelPct !== null) fields.push({ key: "level", label: "Level crossed", value: fmt.percent(levelPct) });
+  const levelV = number(facts, "levelV");
+  if (levelV !== null) fields.push({ key: "level", label: "Level crossed", value: fmt.number(levelV, "V") });
+  const endsAbove = number(facts, "restorePct");
+  if (endsAbove !== null) fields.push({ key: "ends_above", label: "Ends above", value: fmt.percent(endsAbove) });
   const readings = number(facts, "readings");
   if (readings !== null) fields.push({ key: "readings", label: "Checks in a row", value: fmt.number(readings) });
   return fields;
@@ -152,7 +175,9 @@ export function buildIncidentModel({
     { key: "condition", label: "Condition", value: fmt.text(condition) },
     { key: "started", label: "Began", value: fmt.datetime(incident.started_at, zone) },
     { key: "opened", label: "Opened", value: fmt.datetime(incident.opened_at, zone) },
-    ...(incident.escalated_at ? [{ key: "escalated", label: "Escalated", value: fmt.datetime(incident.escalated_at, zone) }] : []),
+    ...(incident.escalated_at
+      ? [{ key: "escalated", label: escalatedLabel(incident.detector), value: fmt.datetime(incident.escalated_at, zone) }]
+      : []),
     ...(incident.resolved_at ? [{ key: "ended", label: "Ended", value: fmt.datetime(incident.resolved_at, zone) }] : []),
     ...(length !== null ? [{ key: "length", label: "Lasted", value: fmt.text(durationText(length)) }] : []),
     ...(state === "open"

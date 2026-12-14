@@ -8,29 +8,34 @@
  * to its JSON Schema is a new input version: bump SET_RULE_BODY_VERSION
  * (__tests__/schemas.test.ts pins its shape).
  *
- * Flat, one field per setting, because the kit's form draws flat fields only
- * (fieldsOf in src/lib/gui/kit/action-form.tsx): a rule's settings differ by
- * detector, and a nested `params` object would leave the action with no form.
- * So the grid outage's two levels are optional fields, which `ruleInputOf`
- * requires for that detector and refuses for the other. The capability
- * (setRule) and the database (fn_monitoring_rule_params_error) judge the
- * settings again, in the detector's own words; this holds the shape and the
- * ranges, which come from the detectors (../params.ts, GRID_OUTAGE_FIELDS).
+ * Flat, one field per setting, because the kit's form draws flat fields and
+ * lists of rows only (fieldsOf in src/lib/gui/kit/action-form.tsx): a rule's
+ * settings differ by detector, and a nested `params` object would leave the
+ * action with no form. So each detector's own settings are optional fields,
+ * which `ruleInputOf` requires for that detector and refuses for the others
+ * (DETECTOR_FIELDS). Battery charge's warn levels are rows of one field
+ * (`warn_levels: [{ level_pct }]`), the one list a rule holds, since the kit
+ * draws a list of objects as rows and has no form for a list of numbers.
+ * The capability (setRule) and the database (fn_monitoring_rule_params_error)
+ * judge the settings again, in the detector's own words; this holds the
+ * shape and the ranges, which come from the detectors (../params.ts,
+ * GRID_OUTAGE_FIELDS, BATTERY_CHARGE_FIELDS, BATTERY_VOLTAGE_FIELDS).
  *
  * The detectors are those the database accepts a rule for
  * (SET_RULE_DETECTORS; __tests__/sql-mirror.test.ts holds it to the SQL
- * lists), which are the two whose rules suit any site: MON 7 (#474) adds the
- * battery detectors with their own fields.
+ * lists).
  *
  * Client-safe: its runtime imports are zod and the pure detector modules.
  * If either gains a server-only or side-effecting runtime import, revisit.
  */
 import { z } from "zod";
+import { BATTERY_CHARGE_FIELDS, BATTERY_CHARGE_LISTS } from "./detectors/battery-charge";
+import { BATTERY_VOLTAGE_FIELDS } from "./detectors/battery-voltage";
 import { GRID_OUTAGE_FIELDS } from "./detectors/grid-outage";
 import { COMMON_FIELDS } from "./params";
 
 /** The detectors a rule may be set for: the database's list (20261209110000 header item 2). */
-export const SET_RULE_DETECTORS = ["gateway-offline", "grid-outage"] as const;
+export const SET_RULE_DETECTORS = ["gateway-offline", "grid-outage", "battery-charge", "battery-voltage"] as const;
 export type SetRuleDetector = (typeof SET_RULE_DETECTORS)[number];
 
 /**
@@ -55,6 +60,16 @@ const whole = (range: { min: number; max: number }, title: string, description: 
     .max(range.max, { error: `${title} must be a whole number from ${range.min} to ${range.max}.` })
     .meta({ title, description });
 
+const percent = (range: { min: number; max: number }, title: string, description: string) =>
+  z
+    .number({ error: `${title} must be a whole percentage from ${range.min} to ${range.max}.` })
+    .int({ error: `${title} must be a whole percentage from ${range.min} to ${range.max}.` })
+    .min(range.min, { error: `${title} must be a whole percentage from ${range.min} to ${range.max}.` })
+    .max(range.max, { error: `${title} must be a whole percentage from ${range.min} to ${range.max}.` })
+    .meta({ title, description });
+
+const LEVELS = BATTERY_CHARGE_LISTS.levelsPct;
+
 const volts = (range: { min: number; max: number }, title: string, description: string) =>
   z
     .number({ error: `${title} must be a number of volts from ${range.min} to ${range.max}.` })
@@ -70,8 +85,12 @@ const volts = (range: { min: number; max: number }, title: string, description: 
 export const SetRuleBody = z.strictObject(
   {
     detector: z
-      .enum(SET_RULE_DETECTORS, { error: "detector must be gateway-offline or grid-outage." })
-      .meta({ title: "Condition", description: "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost" }),
+      .enum(SET_RULE_DETECTORS, { error: "detector must be gateway-offline, grid-outage, battery-charge or battery-voltage." })
+      .meta({
+        title: "Condition",
+        description:
+          "gateway-offline: a gateway or the metering backend stops reporting; grid-outage: the grid is lost; battery-charge: the battery's charge is low; battery-voltage: the battery pack's voltage is low while it is not charging",
+      }),
     enabled: z
       .boolean({ error: "enabled must be true or false." })
       .meta({ title: "Checked", description: "Whether Monitoring checks this condition on this microgrid" }),
@@ -95,35 +114,140 @@ export const SetRuleBody = z.strictObject(
       "Back at (V)",
       `Grid outage only: the grid is back when any phase is at or above this voltage, which is above the outage level; above ${RESTORE_V_WARN_ABOVE} V, a site's supply may never reach it`,
     ),
+    warn_levels: z
+      .array(
+        z.strictObject(
+          { level_pct: percent(LEVELS, "Warn at (%)", "A charge at or under this warns") },
+          { error: bodyError },
+        ),
+        { error: `Warn levels must be a list of at most ${LEVELS.maxLength} levels.` },
+      )
+      .max(LEVELS.maxLength, { error: `Warn levels must be a list of at most ${LEVELS.maxLength} levels.` })
+      .meta({
+        title: "Warn levels",
+        description: `Battery charge only: up to ${LEVELS.maxLength} levels, highest first, each above the reserve; with none, only the reserve is checked`,
+      })
+      .optional(),
+    reserve_pct: percent(
+      BATTERY_CHARGE_FIELDS.reservePct,
+      "Reserve (%)",
+      "Battery charge only: a charge at or under this is critical; above the inverter's cut-off",
+    ).optional(),
+    cutoff_pct: percent(
+      BATTERY_CHARGE_FIELDS.cutoffPct,
+      "Inverter cut-off (%)",
+      "Battery charge only: the charge at which the inverter shuts the site down",
+    ).optional(),
+    margin_pct: percent(
+      BATTERY_CHARGE_FIELDS.marginPct,
+      "Margin (%)",
+      "Battery charge only: an incident ends once the charge is this far above the highest level",
+    ).optional(),
+    warn_v: volts(
+      BATTERY_VOLTAGE_FIELDS.warnV,
+      "Warn below (V)",
+      "Battery voltage only: a pack voltage below this while the battery is not charging warns",
+    ),
+    critical_v: volts(
+      BATTERY_VOLTAGE_FIELDS.criticalV,
+      "Critical below (V)",
+      "Battery voltage only: a pack voltage below this while the battery is not charging is critical; below the warn level and above the cut-off",
+    ),
+    cutoff_v: volts(
+      BATTERY_VOLTAGE_FIELDS.cutoffV,
+      "Inverter cut-off (V)",
+      "Battery voltage only: the pack voltage at which the inverter shuts the site down; a reading under half of it, or over twice the warn level, counts as no reading",
+    ),
   },
   { error: bodyError },
 );
-export const SET_RULE_BODY_VERSION = 1;
+export const SET_RULE_BODY_VERSION = 2;
 
 export type SetRuleInput = z.infer<typeof SetRuleBody>;
 
 /** What the capability's setRule takes: the detector, whether it is on, and its params in the detector's own names. */
-export type RuleInput = { detector: SetRuleDetector; enabled: boolean; params: Record<string, number> };
+export type RuleInput = { detector: SetRuleDetector; enabled: boolean; params: Record<string, number | number[]> };
+
+/** A body field only some detectors take. */
+type OwnField = "floor_v" | "restore_v" | "warn_levels" | "reserve_pct" | "cutoff_pct" | "margin_pct" | "warn_v" | "critical_v" | "cutoff_v";
 
 /** A body field the route refuses, with fixed copy. */
-export type RuleFieldProblem = { field: "floor_v" | "restore_v"; message: string };
+export type RuleFieldProblem = { field: OwnField; message: string };
+
+/**
+ * Each detector's own body fields, in the order a missing one is named, and
+ * the copy for each: what is missing, and whose field it is when another
+ * detector's body holds it. `warn_levels` is never missing: a battery charge
+ * rule with none checks the reserve alone (BATTERY_CHARGE_LISTS allows an
+ * empty list).
+ */
+const DETECTOR_FIELDS: Readonly<Record<SetRuleDetector, readonly OwnField[]>> = {
+  "gateway-offline": [],
+  "grid-outage": ["floor_v", "restore_v"],
+  "battery-charge": ["reserve_pct", "cutoff_pct", "margin_pct", "warn_levels"],
+  "battery-voltage": ["warn_v", "critical_v", "cutoff_v"],
+};
+const MISSING: Readonly<Record<OwnField, string>> = {
+  floor_v: "A grid outage rule needs the voltage the outage is below.",
+  restore_v: "A grid outage rule needs the voltage the grid is back at.",
+  warn_levels: "",
+  reserve_pct: "A battery charge rule needs its reserve level.",
+  cutoff_pct: "A battery charge rule needs the inverter's cut-off.",
+  margin_pct: "A battery charge rule needs the margin above its highest level at which an incident ends.",
+  warn_v: "A battery voltage rule needs the voltage it warns below.",
+  critical_v: "A battery voltage rule needs the voltage that is critical below.",
+  cutoff_v: "A battery voltage rule needs the inverter's cut-off voltage.",
+};
+const OWNER: Readonly<Record<OwnField, string>> = {
+  floor_v: "Only a grid outage rule takes voltages.",
+  restore_v: "Only a grid outage rule takes voltages.",
+  warn_levels: "Only a battery charge rule takes warn levels.",
+  reserve_pct: "Only a battery charge rule takes charge levels.",
+  cutoff_pct: "Only a battery charge rule takes charge levels.",
+  margin_pct: "Only a battery charge rule takes charge levels.",
+  warn_v: "Only a battery voltage rule takes pack voltages.",
+  critical_v: "Only a battery voltage rule takes pack voltages.",
+  cutoff_v: "Only a battery voltage rule takes pack voltages.",
+};
+const OWN_FIELDS = Object.keys(OWNER) as OwnField[];
+
+/**
+ * Whether the body gives a field. An empty list of warn levels gives none:
+ * the kit's form draws every field of the one set-rule action, warn levels
+ * included, and sends a list with no rows as `[]` whatever the detector
+ * (collect in src/lib/gui/kit/action-form.tsx), so another detector's form
+ * saved unchanged holds one. If the form comes to leave an empty list out,
+ * this still reads it the same.
+ */
+const gives = (body: SetRuleInput, field: OwnField): boolean =>
+  field === "warn_levels" ? (body.warn_levels?.length ?? 0) > 0 : body[field] !== undefined;
 
 /**
  * The capability's input for a parsed body, or the field that does not fit
- * its detector: the grid outage takes both levels, and the gateway check
- * takes neither.
+ * its detector: each detector takes its own fields (DETECTOR_FIELDS), all of
+ * them but battery charge's warn levels required, and no other detector's
+ * (an empty list of warn levels is no field; see `gives`).
  */
 export function ruleInputOf(body: SetRuleInput): { ok: true; input: RuleInput } | { ok: false; problem: RuleFieldProblem } {
-  const common = { confirmations: body.confirmations, quietMinutes: body.quiet_minutes };
-  if (body.detector === "grid-outage") {
-    if (body.floor_v === undefined) return { ok: false, problem: { field: "floor_v", message: "A grid outage rule needs the voltage the outage is below." } };
-    if (body.restore_v === undefined) return { ok: false, problem: { field: "restore_v", message: "A grid outage rule needs the voltage the grid is back at." } };
-    return { ok: true, input: { detector: body.detector, enabled: body.enabled, params: { ...common, floorV: body.floor_v, restoreV: body.restore_v } } };
+  const own = DETECTOR_FIELDS[body.detector];
+  for (const field of OWN_FIELDS) {
+    if (!own.includes(field) && gives(body, field)) return { ok: false, problem: { field, message: OWNER[field] } };
   }
-  for (const field of ["floor_v", "restore_v"] as const) {
-    if (body[field] !== undefined) return { ok: false, problem: { field, message: "Only a grid outage rule takes voltages." } };
+  for (const field of own) {
+    if (field !== "warn_levels" && body[field] === undefined) return { ok: false, problem: { field, message: MISSING[field] } };
   }
-  return { ok: true, input: { detector: body.detector, enabled: body.enabled, params: common } };
+  const params: Record<string, number | number[]> = { confirmations: body.confirmations, quietMinutes: body.quiet_minutes };
+  if (body.detector === "grid-outage") Object.assign(params, { floorV: body.floor_v, restoreV: body.restore_v });
+  if (body.detector === "battery-charge") {
+    Object.assign(params, {
+      levelsPct: (body.warn_levels ?? []).map((row) => row.level_pct),
+      reservePct: body.reserve_pct,
+      cutoffPct: body.cutoff_pct,
+      marginPct: body.margin_pct,
+    });
+  }
+  if (body.detector === "battery-voltage") Object.assign(params, { warnV: body.warn_v, criticalV: body.critical_v, cutoffV: body.cutoff_v });
+  return { ok: true, input: { detector: body.detector, enabled: body.enabled, params } };
 }
 
 /**
@@ -136,16 +260,39 @@ const BODY_FIELDS: Readonly<Record<string, string>> = {
   "params.quietMinutes": "quiet_minutes",
   "params.floorV": "floor_v",
   "params.restoreV": "restore_v",
+  "params.levelsPct": "warn_levels",
+  "params.reservePct": "reserve_pct",
+  "params.cutoffPct": "cutoff_pct",
+  "params.marginPct": "margin_pct",
+  "params.warnV": "warn_v",
+  "params.criticalV": "critical_v",
+  "params.cutoffV": "cutoff_v",
 };
 export const bodyFieldOf = (field: string): string => BODY_FIELDS[field] ?? field;
 
+/** The body fields a stored rule's params give its form. */
+export type RuleBodyFields = Partial<Omit<SetRuleInput, "detector" | "enabled">>;
+
 /** A stored rule's params as the body's fields: the starting values of its form. */
-export function bodyFieldsOf(params: Readonly<Record<string, unknown>>): Partial<Pick<SetRuleInput, "confirmations" | "quiet_minutes" | "floor_v" | "restore_v">> {
-  const out: Partial<Pick<SetRuleInput, "confirmations" | "quiet_minutes" | "floor_v" | "restore_v">> = {};
+export function bodyFieldsOf(params: Readonly<Record<string, unknown>>): RuleBodyFields {
+  const out: RuleBodyFields = {};
   const n = (key: string) => (typeof params[key] === "number" && Number.isFinite(params[key]) ? (params[key] as number) : undefined);
-  if (n("confirmations") !== undefined) out.confirmations = n("confirmations");
-  if (n("quietMinutes") !== undefined) out.quiet_minutes = n("quietMinutes");
-  if (n("floorV") !== undefined) out.floor_v = n("floorV");
-  if (n("restoreV") !== undefined) out.restore_v = n("restoreV");
+  const set = <K extends keyof RuleBodyFields>(field: K, value: RuleBodyFields[K] | undefined) => {
+    if (value !== undefined) out[field] = value;
+  };
+  set("confirmations", n("confirmations"));
+  set("quiet_minutes", n("quietMinutes"));
+  set("floor_v", n("floorV"));
+  set("restore_v", n("restoreV"));
+  const levels = params.levelsPct;
+  if (Array.isArray(levels) && levels.every((level) => typeof level === "number" && Number.isFinite(level))) {
+    out.warn_levels = (levels as number[]).map((level) => ({ level_pct: level }));
+  }
+  set("reserve_pct", n("reservePct"));
+  set("cutoff_pct", n("cutoffPct"));
+  set("margin_pct", n("marginPct"));
+  set("warn_v", n("warnV"));
+  set("critical_v", n("criticalV"));
+  set("cutoff_v", n("cutoffV"));
   return out;
 }

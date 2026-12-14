@@ -3,7 +3,9 @@
  * one place in the Monitoring capability that touches a Supabase client or
  * plugin state. It is handed the caller's own client by the composers;
  * nothing here builds a service-role client, and it writes only through
- * fn_monitoring_set_rule (`__tests__/boundary.test.ts`).
+ * fn_monitoring_set_rule (`__tests__/boundary.test.ts`). Its reads of edges
+ * and devices (hasBatterySource) are made under those tables' staff
+ * policies, as a person reading the microgrid's setup sees them.
  */
 import "server-only";
 
@@ -141,6 +143,35 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
 
     async health(organizationId) {
       return outcome(await supabase.rpc("fn_monitoring_health", { _org_id: organizationId }));
+    },
+
+    async coverage(microgridId) {
+      return outcome(await supabase.rpc("fn_monitoring_coverage", { _microgrid_id: microgridId }));
+    },
+
+    // A battery device the scheduled check reads: of type battery, with a
+    // component id, on a gateway of the microgrid with its source id, the
+    // devices Metering's pickSiteSources (and so pickSiteNowSources and
+    // readSiteNow) counts as readable (isReadable in
+    // src/lib/metering/capability.ts). If that choice changes (another
+    // type, the storable-ids filter), change this with it.
+    async hasBatterySource(microgridId) {
+      const { data: edges, error: edgesError } = await supabase
+        .from("edges")
+        .select("id, openems_edge_id")
+        .eq("microgrid_id", microgridId);
+      if (edgesError) throw new Error("Monitoring could not read the microgrid's gateways");
+      const readable = ((edges ?? []) as { id: string; openems_edge_id: string | null }[])
+        .filter((edge) => edge.openems_edge_id)
+        .map((edge) => edge.id);
+      if (!readable.length) return false;
+      const { data: devices, error: devicesError } = await supabase
+        .from("devices")
+        .select("id, openems_component_id")
+        .in("edge_id", readable)
+        .eq("device_type", "battery");
+      if (devicesError) throw new Error("Monitoring could not read the microgrid's devices");
+      return ((devices ?? []) as { openems_component_id: string | null }[]).some((device) => Boolean(device.openems_component_id));
     },
   };
 }

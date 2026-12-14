@@ -3162,6 +3162,16 @@ export type Database = {
           unchecked: number
         }[]
       }
+      fn_monitoring_coverage: {
+        Args: { _microgrid_id: string }
+        Returns: {
+          detector: string
+          last_reading_at: string
+          last_usable_at: string
+          subjects: number
+          usable: number
+        }[]
+      }
       fn_monitoring_due: {
         Args: { _limit: number; _run: string; _worker: string }
         Returns: {

@@ -74,6 +74,8 @@ vi.mock("../infrastructure/supabase-repository", () => {
       setRule: track("setRule", { data: null, error: { message: "x" } }),
       health: track("health", { data: [], error: null }),
       listOrganizationRules: track("listOrganizationRules", { data: [], error: null }),
+      coverage: track("coverage", { data: [], error: null }),
+      hasBatterySource: track("hasBatterySource", true),
     }),
   };
 });
