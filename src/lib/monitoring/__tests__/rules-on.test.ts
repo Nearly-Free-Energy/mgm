@@ -28,6 +28,8 @@ describe("detectorRuns", () => {
   it("does not run one whose rule is off, one with no defaults and no rule, or one whose stored params its check refuses", () => {
     expect(detectorRuns(detector("grid-outage"), { detector: "grid-outage", enabled: false, params: GRID })).toBe(false);
     expect(detectorRuns(detector("battery-charge"), undefined)).toBe(false);
+    // A rule saved with only the reserve (no warn levels) runs too.
+    expect(detectorRuns(detector("battery-charge"), { detector: "battery-charge", enabled: true, params: { ...BATTERY, levelsPct: [] } })).toBe(true);
     expect(detectorRuns(detector("grid-outage"), { detector: "grid-outage", enabled: true, params: { ...GRID, restoreV: 40 } })).toBe(false);
   });
 });

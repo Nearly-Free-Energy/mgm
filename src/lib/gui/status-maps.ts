@@ -281,6 +281,9 @@ export const STATUS_MAPS = {
     on:      { label: "On",               tone: "success", dot: true },
     off:     { label: "Off",              tone: "neutral"            },
     default: { label: "On, with defaults", tone: "success"            },
+    // A detector with no defaults and no rule (the battery detectors): off
+    // until a site's levels are entered (RFC #454 § 4.4, MON 7 #474).
+    unset:   { label: "Off: no levels entered", tone: "neutral"       },
   },
   // Operations day tile statuses: a grid cut, the battery at its discharge
   // floor, houses without power.

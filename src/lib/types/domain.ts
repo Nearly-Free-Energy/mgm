@@ -100,6 +100,18 @@ export type MonitoringIncident =
 /** A row of fn_monitoring_health: one microgrid's last evaluation and attempt, times only. */
 export type MonitoringHealthRow =
   Database["public"]["Functions"]["fn_monitoring_health"]["Returns"][number];
+/**
+ * A row of fn_monitoring_coverage (migration 20261213100000): what one
+ * detector has read on a microgrid since Monitoring was last turned on,
+ * counts and times only. Codegen types a function's returned columns as
+ * never null, but both times are NULL when nothing qualifies (no reading
+ * since, or none usable), so they are typed nullable here; if codegen
+ * comes to type them so, this override is a no-op.
+ */
+export type MonitoringCoverageRow = Omit<
+  Database["public"]["Functions"]["fn_monitoring_coverage"]["Returns"][number],
+  "last_reading_at" | "last_usable_at"
+> & { last_reading_at: string | null; last_usable_at: string | null };
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over

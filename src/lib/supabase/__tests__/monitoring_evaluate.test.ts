@@ -1,5 +1,5 @@
 /**
- * monitoring_evaluate.test.ts (migration 20261209140000)
+ * monitoring_evaluate.test.ts (migrations 20261209140000 and 20261213100000)
  *
  * Monitoring's scheduled check (#472, MON 5; RFC #454 § 4.3, § 4.9, § 5.1,
  * § 5.3, § 5.4, § 8), against a live local Supabase:
@@ -78,6 +78,13 @@ const F = {
   incident2: "a4720000-0000-4000-8006-000000000002",
   incident3: "a4720000-0000-4000-8006-000000000003",
   incident4: "a4720000-0000-4000-8006-000000000004",
+  incident5: "a4720000-0000-4000-8006-000000000005",
+  // The battery drain's own microgrid and gateway, added by its end-to-end case.
+  mgBattery: "a4720000-0000-4000-8002-0000000000bb",
+  edgeBattery: "a4720000-0000-4000-8003-0000000000bb",
+  // The changed-rule case's own microgrid and gateway.
+  mgBatteryRule: "a4720000-0000-4000-8002-0000000000bc",
+  edgeBatteryRule: "a4720000-0000-4000-8003-0000000000bc",
 };
 
 const STAMP = Date.now();
@@ -228,6 +235,46 @@ function siteEvaluation(o: {
   if (!o.transition) evaluation.state = { ...evaluation.state, open: null };
   const json = evaluationToJson(evaluation);
   if (o.read === "__READ__") json.read_evaluated_at = "__READ__";
+  return json;
+}
+
+/** v_read := the last_evaluated_at of A's battery-charge site row, as jsonb prints it. */
+const READ_BATTERY_ROW = `  v_read := (SELECT to_jsonb(s.last_evaluated_at) #>> '{}' FROM public.monitoring_detector_state s
+                WHERE s.microgrid_id = '${F.mgA}' AND s.detector = 'battery-charge' AND s.subject_edge_id IS NULL);`;
+
+/**
+ * A battery-charge site evaluation of A with a transition (evaluationToJson):
+ * opened warn at the first level, or escalated to `depth` of the four levels
+ * [60, 40, 30] and the reserve 20, warn above it and critical at it.
+ */
+function batteryEvaluation(o: { kind: "opened" | "escalated"; depth: number; read?: string }): Record<string, unknown> {
+  const levels = [60, 40, 30, 20];
+  const severity = o.depth >= levels.length ? "critical" : "warn";
+  const at = T + (2 + 2 * o.depth) * MIN;
+  const facts = { socPct: levels[o.depth - 1] - 1, levelPct: levels[o.depth - 1], readings: 2 };
+  const json = evaluationToJson({
+    detector: "battery-charge",
+    subjectEdgeId: null,
+    subjectDeviceId: null,
+    readEvaluatedAt: null,
+    state: {
+      open: { depth: o.depth, severity, openedAt: T + 4 * MIN, since: T + 2 * MIN },
+      run: null,
+      lastAt: at,
+      lastUsableAt: at,
+      resolvedAt: null,
+    },
+    transition: {
+      kind: o.kind,
+      severity,
+      at,
+      since: at - 2 * MIN,
+      facts,
+      incidentId: F.incident5,
+      noticeFacts: { ...facts, microgridId: F.mgA, incidentId: F.incident5, detector: "battery-charge", subject: "site", startedAt: T + 2 * MIN, at },
+    },
+  });
+  if (o.read) json.read_evaluated_at = o.read;
   return json;
 }
 
@@ -567,6 +614,44 @@ desc("monitoring-evaluate (20261209140000)", () => {
     expect(r.notices).toBe(2);
   });
 
+  it("updates the incident on every escalation, and hands Notifying an escalation only when it raises the severity (20261213100000)", () => {
+    const r = leased<Record<string, unknown>>(
+      [
+        `  ${pluginRow(F.orgA, "notifying", true)};`,
+        `  INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+           VALUES ('${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'warn');`,
+        apply("opened", { evaluations: [batteryEvaluation({ kind: "opened", depth: 1 })] }),
+        // A further warn level: the incident moves, nothing is mailed.
+        READ_BATTERY_ROW,
+        apply("warn", { evaluations: [batteryEvaluation({ kind: "escalated", depth: 2, read: "__READ__" })] }),
+        val("after_warn", `SELECT jsonb_build_object('severity', severity, 'escalated', escalated_at = '${new Date(T + 6 * MIN).toISOString()}'::timestamptz, 'facts', facts)
+                             FROM public.monitoring_incidents WHERE id = '${F.incident5}'`),
+        READ_BATTERY_ROW,
+        apply("warn_again", { evaluations: [batteryEvaluation({ kind: "escalated", depth: 3, read: "__READ__" })] }),
+        counts("notices_warn", `public.notifying_notices WHERE source_id = '${F.incident5}'`),
+        // The reserve: warn to critical, mailed once.
+        READ_BATTERY_ROW,
+        apply("critical", { evaluations: [batteryEvaluation({ kind: "escalated", depth: 4, read: "__READ__" })] }),
+        val("after_critical", `SELECT jsonb_build_object('severity', severity, 'escalated', escalated_at = '${new Date(T + 10 * MIN).toISOString()}'::timestamptz, 'level', facts -> 'levelPct')
+                                 FROM public.monitoring_incidents WHERE id = '${F.incident5}'`),
+        // One transaction, one created_at: ordered by event.
+        val("events", `SELECT jsonb_agg(jsonb_build_object('event', event, 'severity', severity, 'dedupe', dedupe_key) ORDER BY event)
+                         FROM public.notifying_notices WHERE source_id = '${F.incident5}'`),
+      ].join("\n"),
+    );
+    expect(r.opened).toEqual({ disposition: "applied", opened: 1, escalated: 0, resolved: 0, unchecked: 0, notices: 1 });
+    expect(r.warn).toEqual({ disposition: "applied", opened: 0, escalated: 1, resolved: 0, unchecked: 0, notices: 0 });
+    expect(r.after_warn).toEqual({ severity: "warn", escalated: true, facts: { socPct: 39, levelPct: 40, readings: 2 } });
+    expect(r.warn_again).toEqual({ disposition: "applied", opened: 0, escalated: 1, resolved: 0, unchecked: 0, notices: 0 });
+    expect(r.notices_warn).toBe(1);
+    expect(r.critical).toEqual({ disposition: "applied", opened: 0, escalated: 1, resolved: 0, unchecked: 0, notices: 1 });
+    expect(r.after_critical).toEqual({ severity: "critical", escalated: true, level: 20 });
+    expect(r.events).toEqual([
+      { event: "escalated", severity: "critical", dedupe: `${F.incident5}:escalated` },
+      { event: "opened", severity: "warn", dedupe: `${F.incident5}:opened` },
+    ]);
+  });
+
   it("writes nothing, as stale, when a state row, the turned-on time or the labels differ from what the route read, and nothing while Monitoring is off", () => {
     const r = leased<Record<string, unknown>>(
       [
@@ -766,5 +851,174 @@ desc("monitoring-evaluate (20261209140000)", () => {
       { subject_edge_id: null, open: true },
       { subject_edge_id: F.edgeA, open: false },
     ]);
+  });
+  it("a battery drained through three warn levels to its reserve and charged again opens, escalates three times and resolves, and hands over three notices: opened, escalated critical, resolved (#474)", async () => {
+    const svc = await serviceClient();
+    // Its own microgrid and gateway in A, so the incidents and notices counted are the drain's alone.
+    await insertOrThrow(svc, "microgrids", {
+      id: F.mgBattery,
+      community_id: F.communityA,
+      name: "Evaluate MG battery",
+      currency: "UGX",
+      timezone: "Africa/Kampala",
+    });
+    await insertOrThrow(svc, "edges", { id: F.edgeBattery, microgrid_id: F.mgBattery, name: "Evaluate edge battery", openems_edge_id: "evaluate-edge-battery" });
+    // Notifying on for A, and A's manager told of warnings and worse.
+    ownerExec(pluginRow(F.orgA, "notifying", true));
+    ownerExec(
+      `INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+       SELECT '${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'warn'
+        WHERE NOT EXISTS (SELECT 1 FROM public.notifying_subscriptions
+                           WHERE user_id = '${managerA.userId}' AND org_id = '${F.orgA}' AND topic = 'monitoring.incident' AND channel = 'email')`,
+    );
+    // The rule, set as a person sets it.
+    const rule = { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 2, quietMinutes: 5 };
+    const set = await managerA.client.rpc("fn_monitoring_set_rule", { _microgrid_id: F.mgBattery, _detector: "battery-charge", _enabled: true, _params: rule });
+    expect(set.error).toBeNull();
+
+    ownerExec(
+      `UPDATE public.mgm_worker_runs r SET outcome = 'failed', ended_at = now(), error_code = 'test_cleared'
+         FROM public.mgm_workers w WHERE w.id = r.worker_id AND w.job = 'monitoring-evaluate' AND r.outcome IS NULL`,
+    );
+    const leased = await leaseWorkerRun(svc, "monitoring-evaluate");
+    expect(leased.status).toBe("leased");
+    if (leased.status !== "leased") return;
+    const repository = createMonitoringWorkerRepository(svc, leased.lease);
+    const answers: { disposition: string; opened: number; escalated: number; resolved: number; notices: number }[] = [];
+    let ids = 0;
+    try {
+      const start = Date.now();
+      const charges = [70, 55, 55, 35, 35, 25, 25, 15, 15, 70, 70];
+      for (const [i, socPct] of charges.entries()) {
+        const at = start + i * 2 * MIN;
+        const due = (await repository.due(200)).find((m) => m.microgridId === F.mgBattery);
+        expect(due, `check ${i}`).toBeDefined();
+        const plan = planEvaluation({
+          microgridId: F.mgBattery,
+          reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } } } },
+          gatewayEdgeIds: [F.edgeBattery],
+          conditions: due!.conditions,
+          rules: due!.rules,
+          detectors: [BUNDLED_DETECTORS["battery-charge"]],
+          newIncidentId: () => `a4720000-0000-4000-8008-00000000000${++ids}`,
+        });
+        for (const e of plan.evaluations) {
+          if (e.transition) expect(IncidentNoticeFacts.safeParse(e.transition.noticeFacts).success, `notice ${i}`).toBe(true);
+        }
+        answers.push(
+          (await repository.apply({ microgridId: F.mgBattery, turnedOnAt: due!.turnedOnAt, labels: due!.labels, evaluations: plan.evaluations })) as never,
+        );
+      }
+    } finally {
+      await settleWorkerRun(svc, leased.lease, "succeeded", { counts: { test: 1 } });
+    }
+
+    expect(answers.every((a) => a.disposition === "applied")).toBe(true);
+    const sum = (key: "opened" | "escalated" | "resolved" | "notices") => answers.reduce((n, a) => n + a[key], 0);
+    // Every escalation is applied; only the one to the reserve is handed over.
+    expect({ opened: sum("opened"), escalated: sum("escalated"), resolved: sum("resolved"), notices: sum("notices") }).toEqual({
+      opened: 1,
+      escalated: 3,
+      resolved: 1,
+      notices: 3,
+    });
+    const incidents = ownerRows<{ id: string; severity: string; resolution: string; escalated: boolean }>(
+      `SELECT id, severity, resolution, escalated_at IS NOT NULL AS escalated FROM public.monitoring_incidents WHERE microgrid_id = '${F.mgBattery}'`,
+    );
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({ severity: "critical", resolution: "recovered", escalated: true });
+    const notices = ownerRows<{ event: string; severity: string; facts: { levelPct?: number }; deliveries: number }>(
+      `SELECT n.event, n.severity, n.facts, (SELECT count(*) FROM public.notifying_deliveries d WHERE d.notice_id = n.id)::int AS deliveries
+         FROM public.notifying_notices n WHERE n.source_id = '${incidents[0].id}' ORDER BY n.created_at, n.event`,
+    );
+    expect(notices.map((n) => [n.event, n.severity])).toEqual([
+      ["opened", "warn"],
+      ["escalated", "critical"],
+      ["resolved", "critical"],
+    ]);
+    // The escalation mailed is the one to the reserve.
+    expect(notices[1].facts.levelPct).toBe(20);
+    expect(notices.every((n) => n.deliveries === 1)).toBe(true);
+  });
+
+  it("a battery rule changed while its critical incident is open never plans a lower severity, so the microgrid keeps applying, and mails nothing for an escalation that stays critical (#474)", async () => {
+    const svc = await serviceClient();
+    await insertOrThrow(svc, "microgrids", {
+      id: F.mgBatteryRule,
+      community_id: F.communityA,
+      name: "Evaluate MG battery rule",
+      currency: "UGX",
+      timezone: "Africa/Kampala",
+    });
+    await insertOrThrow(svc, "edges", { id: F.edgeBatteryRule, microgrid_id: F.mgBatteryRule, name: "Evaluate edge battery rule", openems_edge_id: "evaluate-edge-battery-rule" });
+    ownerExec(pluginRow(F.orgA, "notifying", true));
+    ownerExec(
+      `INSERT INTO public.notifying_subscriptions (user_id, org_id, topic, channel, minimum_severity)
+       SELECT '${managerA.userId}', '${F.orgA}', 'monitoring.incident', 'email', 'warn'
+        WHERE NOT EXISTS (SELECT 1 FROM public.notifying_subscriptions
+                           WHERE user_id = '${managerA.userId}' AND org_id = '${F.orgA}' AND topic = 'monitoring.incident' AND channel = 'email')`,
+    );
+    const setRule = async (params: Record<string, unknown>) => {
+      const set = await managerA.client.rpc("fn_monitoring_set_rule", { _microgrid_id: F.mgBatteryRule, _detector: "battery-charge", _enabled: true, _params: params });
+      expect(set.error).toBeNull();
+    };
+    // The reserve its only level: 18% opens critical.
+    await setRule({ levelsPct: [], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 2, quietMinutes: 5 });
+
+    ownerExec(
+      `UPDATE public.mgm_worker_runs r SET outcome = 'failed', ended_at = now(), error_code = 'test_cleared'
+         FROM public.mgm_workers w WHERE w.id = r.worker_id AND w.job = 'monitoring-evaluate' AND r.outcome IS NULL`,
+    );
+    const leased = await leaseWorkerRun(svc, "monitoring-evaluate");
+    expect(leased.status).toBe("leased");
+    if (leased.status !== "leased") return;
+    const repository = createMonitoringWorkerRepository(svc, leased.lease);
+    const answers: { disposition: string; opened: number; escalated: number; resolved: number; notices: number }[] = [];
+    let ids = 0;
+    const start = Date.now();
+    const check = async (i: number, socPct: number) => {
+      const at = start + i * 2 * MIN;
+      const due = (await repository.due(200)).find((m) => m.microgridId === F.mgBatteryRule);
+      expect(due, `check ${i}`).toBeDefined();
+      const plan = planEvaluation({
+        microgridId: F.mgBatteryRule,
+        reading: { at, site: { readAt: at, gateways: [], grid: {}, battery: { socPct: { value: socPct, at } } } },
+        gatewayEdgeIds: [F.edgeBatteryRule],
+        conditions: due!.conditions,
+        rules: due!.rules,
+        detectors: [BUNDLED_DETECTORS["battery-charge"]],
+        newIncidentId: () => `a4720000-0000-4000-8009-00000000000${++ids}`,
+      });
+      answers.push(
+        (await repository.apply({ microgridId: F.mgBatteryRule, turnedOnAt: due!.turnedOnAt, labels: due!.labels, evaluations: plan.evaluations })) as never,
+      );
+    };
+    try {
+      await check(0, 18);
+      await check(1, 18);
+      // Four warn levels over a reserve of 10%: 18% is now four warn levels deep.
+      await setRule({ levelsPct: [60, 50, 40, 30], reservePct: 10, cutoffPct: 5, marginPct: 5, confirmations: 2, quietMinutes: 5 });
+      await check(2, 18);
+      await check(3, 18);
+      await check(4, 9);
+      await check(5, 9);
+    } finally {
+      await settleWorkerRun(svc, leased.lease, "succeeded", { counts: { test: 1 } });
+    }
+
+    expect(answers.map((a) => a.disposition)).toEqual(Array(6).fill("applied"));
+    expect(answers.map((a) => [a.opened, a.escalated, a.notices])).toEqual([
+      [0, 0, 0],
+      [1, 0, 1],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      // At the new reserve: an escalation at the severity it held, applied and not mailed.
+      [0, 1, 0],
+    ]);
+    const incidents = ownerRows<{ severity: string; facts: { levelPct?: number } }>(
+      `SELECT severity, facts FROM public.monitoring_incidents WHERE microgrid_id = '${F.mgBatteryRule}'`,
+    );
+    expect(incidents).toEqual([expect.objectContaining({ severity: "critical", facts: expect.objectContaining({ levelPct: 10 }) })]);
   });
 });

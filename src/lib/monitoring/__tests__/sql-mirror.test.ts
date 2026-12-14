@@ -17,16 +17,13 @@ import { BUNDLED_DETECTORS, createDetectorRegistry } from "../registry";
 import { SET_RULE_DETECTORS } from "../schemas";
 
 /**
- * Registered detectors the database does not accept yet, with why. A battery
- * rule's params and a battery incident's facts are MON 7's to settle (#474):
- * its migration adds both detectors to every list below, and their entries
- * leave this map in the same commit.
+ * Registered detectors the database does not accept yet, with why. Empty
+ * since 20261213100000 (MON 7, #474) added both battery detectors to every
+ * list below. A detector registered before its migration (meter-voltage,
+ * MON 7's second part) goes here with the work item that adds it, and
+ * leaves in the commit that adds it there.
  */
-const PENDING_SQL_DETECTORS: Readonly<Record<string, string>> = {
-  "battery-charge": "MON 7 (#474) settles its rule's levels and its incident's facts",
-  "battery-voltage":
-    "MON 7 (#474) settles its rule's levels and its incident's facts, and makes saving a battery-voltage rule refuse or warn when the site gives no plausible voltageV (#456 note 2)",
-};
+const PENDING_SQL_DETECTORS: Readonly<Record<string, string>> = {};
 
 const MIGRATIONS_DIR = join(process.cwd(), "supabase", "migrations");
 const migrations = readdirSync(MIGRATIONS_DIR)
@@ -65,7 +62,7 @@ describe("the database's detector lists", () => {
       expect(registered, name).toContain(name);
       expect(reason.length, name).toBeGreaterThan(0);
     }
-    expect(expected).toEqual(["gateway-offline", "grid-outage"]);
+    expect(expected).toEqual(["battery-charge", "battery-voltage", "gateway-offline", "grid-outage"]);
   });
 
   it.each([

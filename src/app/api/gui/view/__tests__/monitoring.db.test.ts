@@ -54,7 +54,13 @@ vi.mock("@/lib/supabase/server", () => ({
 import { PUT as setRuleRoute } from "@/app/api/microgrids/[id]/monitoring/rules/route";
 import { MONITORING_DISABLED_MESSAGE } from "@/lib/monitoring/errors";
 import { NOTIFYING_OFF_TEXT } from "@/lib/monitoring/surface/incident-model";
-import { ALL_RULES_OFF_NOTICE, NO_GATEWAY_NOTICE, NOTIFYING_OFF_NOTICE } from "@/lib/monitoring/surface/rules-model";
+import {
+  ALL_RULES_OFF_NOTICE,
+  NO_BATTERY_DEVICE_NOTICE,
+  NO_GATEWAY_NOTICE,
+  noUsableWarning,
+  NOTIFYING_OFF_NOTICE,
+} from "@/lib/monitoring/surface/rules-model";
 import { GET as signalsRoute } from "../../signals/route";
 import { GET } from "../route";
 
@@ -218,7 +224,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(on.has("last_checked")).toBe(false);
   });
 
-  it("offers the rule action for the gateway check and the grid outage only, and says when incidents show only in MGM", async () => {
+  it("offers the rule action for each detector the database accepts, battery charge off with no levels, and says when incidents show only in MGM", async () => {
     await setPlugin("notifying", null);
     const res = await view(manager, `/microgrids/${MG}/setup/monitoring`);
     expect(res.status).toBe(200);
@@ -227,7 +233,10 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(model.actions.map((a) => [a.action, a.enabled, a.prefill?.detector])).toEqual([
       ["monitoring.set-rule", true, "gateway-offline"],
       ["monitoring.set-rule", true, "grid-outage"],
+      ["monitoring.set-rule", true, "battery-charge"],
+      ["monitoring.set-rule", true, "battery-voltage"],
     ]);
+    expect(fields(model).get("battery_charge_checked")?.text).toBe("Off: no levels entered");
     // The microgrid has a gateway (pi2), its rules are their defaults, and Notifying is off.
     expect(model.notice?.text).toBe(NOTIFYING_OFF_NOTICE);
     expect(fields(model).get("gateways")?.ref?.href).toBe(`/microgrids/${MG}/setup/openems-backend`);
@@ -306,5 +315,35 @@ describe.skipIf(shouldSkip())("GET /api/gui/view: Monitoring's pages (live datab
     expect(again.top.filter((s) => s.source === "monitoring.checking").map((s) => s.href).sort()).toEqual(
       [`/microgrids/${MG}/setup/monitoring`, `/microgrids/${OTHER_MG}/setup/monitoring`].sort(),
     );
+  });
+
+  it("warns about a battery rule saved on a microgrid with no readable battery device at once, and about one with no usable pack voltage once checked, and refuses neither (#474)", async () => {
+    await setPlugin("monitoring", true);
+    const body = { detector: "battery-voltage", enabled: true, confirmations: 3, quiet_minutes: 30, warn_v: 48, critical_v: 46, cutoff_v: 44 };
+    // No battery device: saved, and said so at once, on the answer and on the page.
+    const saved = await putRule(manager, MG, body);
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { message: string }).message).toMatch(/no battery device MGM can read/);
+    const before = (await (await view(manager, `/microgrids/${MG}/setup/monitoring`)).json()) as Model;
+    expect(before.notice?.text).toContain(NO_BATTERY_DEVICE_NOTICE);
+    // A battery device with its component id on the gateway: that warning goes, under the person's own read.
+    owner(
+      `INSERT INTO public.devices (id, edge_id, name, device_type, openems_component_id)
+         VALUES ('e4730000-0000-4000-8106-000000000001', '${EDGE}', 'Battery', 'battery', 'ess0')`,
+    );
+    const withDevice = await putRule(manager, MG, body);
+    expect(((await withDevice.json()) as { message: string }).message).toMatch(/warns if the site gives no usable pack voltage/);
+    expect(((await (await view(manager, `/microgrids/${MG}/setup/monitoring`)).json()) as Model).notice?.text ?? "").not.toContain(
+      NO_BATTERY_DEVICE_NOTICE,
+    );
+    // The check has read the site for 30 minutes since the rule was saved and found nothing usable.
+    owner(
+      `INSERT INTO public.monitoring_detector_state (microgrid_id, detector, last_reading_at, last_usable_at, last_evaluated_at, last_attempt_at)
+         SELECT '${MG}', 'battery-voltage', r.updated_at + interval '31 minutes', NULL, now(), now()
+           FROM public.monitoring_rules r WHERE r.microgrid_id = '${MG}' AND r.detector = 'battery-voltage'`,
+    );
+    const after = (await (await view(manager, `/microgrids/${MG}/setup/monitoring`)).json()) as Model;
+    expect(after.notice?.text).toContain(noUsableWarning("battery-voltage"));
+    expect(fields(after).get("battery_voltage_checked")?.text).toBe("On");
   });
 });

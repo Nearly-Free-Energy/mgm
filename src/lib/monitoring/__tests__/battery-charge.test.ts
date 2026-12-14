@@ -52,6 +52,58 @@ describe("battery-charge", () => {
     expect(transitions[3].facts).toMatchObject({ socPct: 50, durationMs: 9 * TICK });
   });
 
+  it("drains through three warn levels to the reserve: opened warn, escalated warn twice, escalated critical, resolved; only the last escalation raises the severity", () => {
+    const params = { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 2, quietMinutes: 5 };
+    // 70 (nothing), then 55, 35, 25 and 15 two readings each, then 70.
+    const { transitions } = play(batteryCharge, params, readings([70, 55, 55, 35, 35, 25, 25, 15, 15, 70, 70]));
+    expect(transitions.map((t) => [t.kind, t.severity, t.facts.levelPct ?? t.facts.restorePct])).toEqual([
+      ["opened", "warn", 60],
+      ["escalated", "warn", 40],
+      ["escalated", "warn", 30],
+      ["escalated", "critical", 20],
+      ["resolved", "critical", 65],
+    ]);
+    // What fn_monitoring_apply hands to Notifying (20261213100000 header item
+    // 4): each opening and resolution, and an escalation only where it
+    // raises the severity. Three notices, not five.
+    let severity: string | null = null;
+    const handed = transitions.filter((t) => {
+      const raises = t.kind !== "escalated" || t.severity !== severity;
+      severity = t.severity;
+      return raises;
+    });
+    expect(handed.map((t) => `${t.kind}:${t.severity}`)).toEqual(["opened:warn", "escalated:critical", "resolved:critical"]);
+  });
+
+  describe("a rule changed while its incident is open", () => {
+    const reserveOnly = { levelsPct: [], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 2, quietMinutes: 5 };
+    const fourLevels = { levelsPct: [60, 50, 40, 30], reservePct: 10, cutoffPct: 5, marginPct: 5, confirmations: 2, quietMinutes: 5 };
+
+    it("never lowers the severity: a critical incident under the new rule's deeper warn level is not escalated, and is at its reserve", () => {
+      const before = play(batteryCharge, reserveOnly, readings([18, 18]));
+      expect(before.transitions.map((t) => [t.kind, t.severity])).toEqual([["opened", "critical"]]);
+      // 18% is four levels deep under the new rule, all warn: no escalation to warn.
+      const after = play(batteryCharge, fourLevels, readings([18, 18, 18, 9, 9], T0 + 2 * TICK), undefined, before.state);
+      expect(after.transitions.map((t) => [t.kind, t.severity, t.facts.levelPct, t.index])).toEqual([["escalated", "critical", 10, 4]]);
+      expect(after.state?.open).toMatchObject({ severity: "critical", depth: 5 });
+    });
+
+    it("raises the severity when the new rule puts the charge at its reserve, at a shallower depth", () => {
+      const before = play(batteryCharge, fourLevels, readings([35, 35]));
+      expect(before.transitions.map((t) => [t.kind, t.severity, t.facts.levelPct])).toEqual([["opened", "warn", 40]]);
+      // 35% is the reserve-only rule's one level, its reserve.
+      const after = play(batteryCharge, { ...reserveOnly, reservePct: 40 }, readings([35, 35], T0 + 2 * TICK), undefined, before.state);
+      expect(after.transitions.map((t) => [t.kind, t.severity, t.facts.levelPct])).toEqual([["escalated", "critical", 40]]);
+      expect(after.state?.open).toMatchObject({ severity: "critical", depth: 1 });
+    });
+  });
+
+  it("never gives facts without the charge read", () => {
+    const { transitions } = play(batteryCharge, PARAMS, readings([38, 38, 38, null, 28, 28, 28, 50, 50, 50]));
+    expect(transitions).toHaveLength(3);
+    for (const t of transitions) expect(typeof t.facts.socPct, t.kind).toBe("number");
+  });
+
   it("opens at the shallowest level the whole run reached", () => {
     const { transitions } = play(batteryCharge, PARAMS, readings([15, 28, 15]));
     expect(transitions[0]).toMatchObject({ kind: "opened", severity: "warn", facts: { levelPct: 30, socPct: 15 } });
@@ -71,6 +123,11 @@ describe("battery-charge", () => {
     expect(batteryCharge.defaults).toBeNull();
     expect(batteryCharge.checkParams(PARAMS)).toEqual({ ok: true, params: PARAMS });
     expect(batteryCharge.checkParams({ ...PARAMS, levelsPct: [] }).ok).toBe(true);
+    // With no warn levels, the reserve is the highest level the margin is added to.
+    expect(batteryCharge.checkParams({ ...PARAMS, levelsPct: [], reservePct: 95, marginPct: 5 })).toEqual({
+      ok: false,
+      problems: [{ field: "marginPct", problem: "cannot_resolve" }],
+    });
   });
 
   it.each([
