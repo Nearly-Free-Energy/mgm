@@ -16,6 +16,16 @@
 export const SOURCE_ID_FIELD = "mgm_source_id";
 export const INVOICE_NUMBER_FIELD = "mgm_invoice_number";
 
+/**
+ * The naming series reserved for the sales invoices MGM records (§ 14
+ * amendment 5), one series for every organization: the books' accountant
+ * adds it to Sales Invoice's series once, with the custom fields, and the
+ * connection test checks that it is there. Frappe expands `.YYYY.` to the
+ * year and appends a counter. docs/plugins/erpnext.md tells the accountant
+ * this value; change both together.
+ */
+export const MGM_INVOICE_SERIES = "MGM-.YYYY.-";
+
 /** The kinds of document MGM records, as `erpnext_postings.kind` names them. */
 export type PostingKind = "customer" | "sales_invoice";
 
