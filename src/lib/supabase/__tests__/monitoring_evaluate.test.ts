@@ -852,6 +852,11 @@ desc("monitoring-evaluate (20261209140000)", () => {
       { subject_edge_id: F.edgeA, open: false },
     ]);
   });
+  // Each battery case runs the evaluation several times and reads the
+  // database as its owner between runs, one `supabase db query` process per
+  // read: 3.6 to 4.6 seconds on a quiet machine, so the default 5 seconds
+  // failed it on a busy CI runner (#511's Database tests).
+  const BATTERY_RUN_TIMEOUT_MS = 30_000;
   it("a battery drained through three warn levels to its reserve and charged again opens, escalates three times and resolves, and hands over three notices: opened, escalated critical, resolved (#474)", async () => {
     const svc = await serviceClient();
     // Its own microgrid and gateway in A, so the incidents and notices counted are the drain's alone.
@@ -939,7 +944,7 @@ desc("monitoring-evaluate (20261209140000)", () => {
     // The escalation mailed is the one to the reserve.
     expect(notices[1].facts.levelPct).toBe(20);
     expect(notices.every((n) => n.deliveries === 1)).toBe(true);
-  });
+  }, BATTERY_RUN_TIMEOUT_MS);
 
   it("a battery rule changed while its critical incident is open never plans a lower severity, so the microgrid keeps applying, and mails nothing for an escalation that stays critical (#474)", async () => {
     const svc = await serviceClient();
@@ -1020,5 +1025,5 @@ desc("monitoring-evaluate (20261209140000)", () => {
       `SELECT severity, facts FROM public.monitoring_incidents WHERE microgrid_id = '${F.mgBatteryRule}'`,
     );
     expect(incidents).toEqual([expect.objectContaining({ severity: "critical", facts: expect.objectContaining({ levelPct: 10 }) })]);
-  });
+  }, BATTERY_RUN_TIMEOUT_MS);
 });
