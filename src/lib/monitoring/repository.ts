@@ -47,8 +47,10 @@ export interface MonitoringCapabilityContract {
   /**
    * For a meter voltage summary incident (MON 7, #474): the meters' own
    * incidents behind it, those whose open span overlaps the summary's,
-   * oldest first, at most 200; none for any other incident. Stored rows
-   * under the incidents policy, as getIncident reads them.
+   * open ones first, then the newest opened, at most 200 (so the limit drops
+   * the oldest resolved ones, never a meter still low); none for any other
+   * incident. Stored rows under the incidents policy, as getIncident reads
+   * them.
    */
   listMeterIncidents(summary: MonitoringIncident): Promise<MonitoringResult<MonitoringIncident[]>>;
   /**
