@@ -50,6 +50,7 @@ The encrypted secrets depend on the installation's credential encryption key. Se
 - **MGM sends no payment email.** A manager copies each bill's link and shares it, or uses the same link in an invoice. Whoever holds a link can start a checkout for that bill, so send it only to the bill's tenant.
 - **Share a link once the bill's total is final.** Opening a link shows the bill's amount and period with a Pay button; pressing Pay starts a checkout. If the total changes after a checkout started, open checkouts for the bill are flagged for reconciliation and new checkouts are refused until a manager reconciles.
 - **MGM does not execute refunds.** A verified reversal updates the accounts. A reconciliation records the amount collected or refunded outside MGM, with its reference and notes.
+- **Bills from synthetic readings cannot be paid online.** A bill for a demonstration meter (on a `SYNTHETIC-EDGE-` edge) is marked synthetic, and only a synthetic payment provider can settle it; Pesapal is refused, and the pay page tells the tenant to pay the operator the usual way. MGM has no synthetic payment provider yet. See [Synthetic billing demonstration](/setup#synthetic-billing-demonstration).
 - **A large backlog hides signals.** A payments signal that would have to read more than 500 attempts is listed as not checked and reports nothing. Reconcile from each period's Payments tab until the backlog is under 500.
 
 ::: warning Test in the sandbox first

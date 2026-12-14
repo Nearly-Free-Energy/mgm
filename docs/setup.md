@@ -1160,9 +1160,16 @@ merchant account, and one that already holds the dataset.
 What to expect: the microgrid's overview has no OpenEMS backend, so its
 health banner and OpenEMS wording do not apply to it. A tenant's usage
 views show other generated figures (`meter-energy.ts`), which do not add up
-to the bill. The community has a payment override with no merchant account
-on purpose, so its bills cannot be paid through a real checkout; payments
-show it as a broken override. Changing the seed or the generator in the code
+to the bill. Each of these bills is marked synthetic
+(`billing_line_items.synthetic`), because its meter is on the
+`SYNTHETIC-EDGE-` edge, and only a synthetic payment provider can settle a
+marked bill; a real one, such as Pesapal, is refused, both by Payments
+(`payments_synthetic_bill`, so the tenant's pay page says to pay the operator
+the usual way) and by the database. MGM has no synthetic payment provider
+yet, so these bills cannot be paid online at all; you can still record a
+payment by hand. The marker cannot be cleared, so changing the community's
+payment override does not open a real checkout either. The loader also gives
+the community a payment override with no merchant account. Changing the seed or the generator in the code
 changes these bills when they are regenerated, closed periods included.
 `POST /api/metering/readings` still reads only OpenEMS, so it answers 503
 for this microgrid.

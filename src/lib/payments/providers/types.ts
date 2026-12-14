@@ -9,6 +9,24 @@
 
 export type PaymentProviderKind = "pesapal";
 
+/**
+ * The provider name of a synthetic payment provider, the only kind that may
+ * collect for a bill built from synthetic readings (ADR-005, #506). None is
+ * registered yet, and payment_merchant_accounts admits 'pesapal' only, so a
+ * synthetic bill cannot be paid online at all today. The database holds the
+ * same rule (trg_payment_attempt_synthetic_guard, 20261214120000); if this
+ * name changes, change it there in a new migration.
+ */
+export const SYNTHETIC_PAYMENT_PROVIDER = "synthetic";
+
+/**
+ * Whether a merchant account of `provider` may collect for a bill: any for
+ * a real bill, only the synthetic provider for a synthetic one.
+ */
+export function providerMayCollect(bill: { synthetic: boolean }, provider: string): boolean {
+  return !bill.synthetic || provider === SYNTHETIC_PAYMENT_PROVIDER;
+}
+
 export interface ContactDetails {
   email?: string;
   phone?: string;

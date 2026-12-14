@@ -12,6 +12,7 @@ import { PaymentsCapability } from "../capability";
 import { PaymentError } from "../errors";
 import { ATTEMPT_NOT_OPEN, type ProviderFactory } from "../repository";
 import { stablePaymentLinkPath } from "../payment-link";
+import { providerMayCollect, SYNTHETIC_PAYMENT_PROVIDER } from "../providers/types";
 import {
   ATTEMPT,
   COMMUNITY,
@@ -60,6 +61,7 @@ describe("PaymentsCapability access gates", () => {
         contactFirstName: "",
         contactLastName: "",
         periodLabel: "2026-09-01 – 2026-09-30",
+        synthetic: false,
       }),
     });
     const cap = new PaymentsCapability(repo, scope(), providers(), () => true, (p) => p);
@@ -125,6 +127,7 @@ describe("PaymentsCapability access gates", () => {
         contactFirstName: "Aaron",
         contactLastName: "NFE",
         periodLabel: "2026-09-01 – 2026-09-30",
+        synthetic: false,
       }),
       listAttemptsForLineItem: async () => [
         {
@@ -529,5 +532,68 @@ describe("PaymentsCapability checkout start failures", () => {
     const create = vi.spyOn(repo, "createAttempt");
     expect(await new PaymentsCapability(repo, scope(), providers(), () => true, p => p).ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, code: "payments_confirmation_pending" });
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("PaymentsCapability bills built from synthetic readings (#506)", () => {
+  const syntheticBill = async () => {
+    const bill = await baseRepo().loadBillSnapshot(LINE_ITEM);
+    if (!bill) throw new Error("fixture bill missing");
+    return { ...bill, synthetic: true };
+  };
+
+  it("refuses a real provider's checkout, before any attempt is reused or reserved", async () => {
+    const repo = baseRepo({ loadBillSnapshot: syntheticBill });
+    const findActive = vi.spyOn(repo, "findActiveAttempt");
+    const create = vi.spyOn(repo, "createAttempt");
+    const factory = providers();
+    const forAccount = vi.spyOn(factory, "forAccount");
+    const cap = new PaymentsCapability(repo, scope(), factory, () => true, (p) => p);
+    const checkout = await cap.ensureCheckout(LINE_ITEM);
+    expect(checkout).toMatchObject({ ok: false, status: 409, code: "payments_synthetic_bill" });
+    expect(findActive).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(forAccount).not.toHaveBeenCalled();
+  });
+
+  it("refuses it as synthetic, not as a broken override, when no account would collect", async () => {
+    const repo = baseRepo({
+      loadBillSnapshot: syntheticBill,
+      resolveMerchantAccount: async () => ({ ok: false as const, code: "override_broken" as const, message: "No account." }),
+    });
+    const cap = new PaymentsCapability(repo, scope(), providers(), () => true, (p) => p);
+    expect(await cap.ensureCheckout(LINE_ITEM)).toMatchObject({ ok: false, status: 409, code: "payments_synthetic_bill" });
+  });
+
+  it("lets a synthetic payment provider's account collect for it", async () => {
+    const real = baseRepo();
+    const repo = baseRepo({
+      loadBillSnapshot: syntheticBill,
+      resolveMerchantAccount: async (input) => {
+        const resolved = await real.resolveMerchantAccount(input);
+        if (!resolved.ok) return resolved;
+        // No synthetic provider is registered yet; the account type names
+        // only the real one, hence the cast.
+        return { ...resolved, account: { ...resolved.account, provider: SYNTHETIC_PAYMENT_PROVIDER as never } };
+      },
+    });
+    const create = vi.spyOn(repo, "createAttempt");
+    const cap = new PaymentsCapability(repo, scope(), providers(), () => true, (p) => p);
+    const checkout = await cap.ensureCheckout(LINE_ITEM);
+    expect(checkout.ok).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a real bill to a real provider, as before", async () => {
+    const repo = baseRepo();
+    const cap = new PaymentsCapability(repo, scope(), providers(), () => true, (p) => p);
+    expect((await cap.ensureCheckout(LINE_ITEM)).ok).toBe(true);
+  });
+
+  it("providerMayCollect: any provider for a real bill, only the synthetic one for a synthetic bill", () => {
+    expect(providerMayCollect({ synthetic: false }, "pesapal")).toBe(true);
+    expect(providerMayCollect({ synthetic: true }, "pesapal")).toBe(false);
+    expect(providerMayCollect({ synthetic: true }, SYNTHETIC_PAYMENT_PROVIDER)).toBe(true);
+    expect(SYNTHETIC_PAYMENT_PROVIDER).toBe("synthetic");
   });
 });

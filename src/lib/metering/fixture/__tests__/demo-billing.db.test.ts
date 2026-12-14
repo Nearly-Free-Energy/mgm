@@ -9,6 +9,11 @@
  * become bills: 001 to 006 at the usage docs/setup.md states, with no meter
  * start or end reading, and no bill for 007 and 008, never zero.
  *
+ * Each of those bills is marked synthetic (billing_line_items.synthetic,
+ * 20261214120000, #506), the marker cannot be cleared, and the database
+ * refuses a payment attempt for one through a real provider's merchant
+ * account; a bill on no synthetic meter is not marked and still takes one.
+ *
  * Self-fixturing. Requires a running local Supabase (same harness as
  * rls.test.ts).
  */
@@ -44,6 +49,8 @@ const SCHEDULE = "de3b0000-0000-4000-8006-000000000001";
 const PERIOD = "de3b0000-0000-4000-8003-000000000001";
 const tenant = (n: number) => `de3b0000-0000-4000-8004-${String(n).padStart(12, "0")}`;
 const device = (n: number) => `de3b0000-0000-4000-8007-${String(n).padStart(12, "0")}`;
+const MERCHANT = "de3b0000-0000-4000-8008-000000000001";
+const REAL_BILL = "de3b0000-0000-4000-8005-000000000001";
 const EMAIL = "demo-billing-db-manager@test.local";
 /** UGX per kWh, one tier, no fixed charge or tax. */
 const RATE = 1000;
@@ -63,6 +70,7 @@ const generate = () =>
 async function cleanup() {
   const svc = await serviceClient();
   await svc.from("mgm_plugins").delete().eq("org_id", ORG);
+  await svc.from("payment_merchant_versions").delete().eq("org_id", ORG);
   await cleanupTestData({ orgIds: [ORG], userEmails: [EMAIL] });
 }
 
@@ -149,7 +157,7 @@ describe.skipIf(shouldSkip())("the synthetic billing demonstration (live databas
     const svc = await serviceClient();
     const { data, error } = await svc
       .from("billing_line_items")
-      .select("tenant_id, start_kwh, end_kwh, usage_kwh, total_amount, reading_source")
+      .select("tenant_id, start_kwh, end_kwh, usage_kwh, total_amount, reading_source, synthetic")
       .eq("billing_period_id", PERIOD);
     if (error) throw new Error(`[demo-billing.db] billing_line_items: ${error.message}`);
     const bills = new Map((data ?? []).map((b) => [b.tenant_id as string, b]));
@@ -162,9 +170,89 @@ describe.skipIf(shouldSkip())("the synthetic billing demonstration (live databas
         expect(bill, meter.componentId).toBeUndefined();
         return;
       }
-      expect(bill, meter.componentId).toMatchObject({ start_kwh: null, end_kwh: null, reading_source: "edge" });
+      expect(bill, meter.componentId).toMatchObject({ start_kwh: null, end_kwh: null, reading_source: "edge", synthetic: true });
       expect(Number(bill!.usage_kwh)).toBeCloseTo(usage, 3);
       expect(Number(bill!.total_amount)).toBeCloseTo(usage * RATE, 2);
+    });
+  });
+
+  describe("bills built from synthetic readings (#506)", () => {
+    const attemptFor = (id: string, lineItem: string, amount: number) => ({
+      id,
+      org_id: ORG,
+      line_item_id: lineItem,
+      community_id: COMMUNITY,
+      merchant_account_id: MERCHANT,
+      merchant_account_version: 1,
+      amount,
+      currency: "UGX",
+      bill_revision_total: amount,
+      merchant_reference: `MGM-${id}`,
+    });
+
+    it("keeps the marker whatever a writer sends, and refuses a real provider's attempt", async () => {
+      const svc = await serviceClient();
+      const account = await svc.from("payment_merchant_accounts").insert({
+        id: MERCHANT,
+        org_id: ORG,
+        provider: "pesapal",
+        is_default: true,
+        sandbox: true,
+        last_test_status: "success",
+        ipn_id: "ipn-test",
+      });
+      if (account.error) throw new Error(`[demo-billing.db] payment_merchant_accounts: ${account.error.message}`);
+
+      const { data: bill, error } = await svc
+        .from("billing_line_items")
+        .select("id, total_amount, synthetic")
+        .eq("billing_period_id", PERIOD)
+        .eq("tenant_id", tenant(1))
+        .single();
+      if (error) throw new Error(`[demo-billing.db] billing_line_items: ${error.message}`);
+      expect(bill.synthetic).toBe(true);
+
+      // Not even the service role clears it.
+      const cleared = await svc.from("billing_line_items").update({ synthetic: false }).eq("id", bill.id);
+      expect(cleared.error).toBeNull();
+      const { data: after } = await svc.from("billing_line_items").select("synthetic").eq("id", bill.id).single();
+      expect(after?.synthetic).toBe(true);
+
+      const refused = await svc
+        .from("payment_attempts")
+        .insert(attemptFor("de3b0000-0000-4000-800a-000000000001", bill.id, Number(bill.total_amount)));
+      expect(refused.error?.message).toContain("synthetic_bill");
+      const { count } = await svc
+        .from("payment_attempts")
+        .select("id", { count: "exact", head: true })
+        .eq("line_item_id", bill.id);
+      expect(count).toBe(0);
+    });
+
+    it("does not mark a bill on no synthetic meter, which a real provider can still collect for", async () => {
+      const svc = await serviceClient();
+      // Meter 008's tenant has no bill from readings; this one is typed in
+      // with no meter, so nothing makes it synthetic. A writer cannot set
+      // the marker either.
+      const inserted = await svc.from("billing_line_items").insert({
+        id: REAL_BILL,
+        billing_period_id: PERIOD,
+        tenant_id: tenant(8),
+        start_kwh: 0,
+        end_kwh: 10,
+        usage_kwh: 10,
+        total_amount: 10 * RATE,
+        reading_source: "manual",
+        synthetic: true,
+      });
+      if (inserted.error) throw new Error(`[demo-billing.db] billing_line_items: ${inserted.error.message}`);
+      const { data: bill } = await svc.from("billing_line_items").select("synthetic").eq("id", REAL_BILL).single();
+      expect(bill?.synthetic).toBe(false);
+
+      const accepted = await svc
+        .from("payment_attempts")
+        .insert(attemptFor("de3b0000-0000-4000-800a-000000000002", REAL_BILL, 10 * RATE));
+      expect(accepted.error).toBeNull();
     });
   });
 });
