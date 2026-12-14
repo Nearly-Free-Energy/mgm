@@ -244,6 +244,7 @@ describe("MgmGate", () => {
       assistant: "assistant_disabled",
       notifying: "notifying_disabled",
       monitoring: "monitoring_disabled",
+      erpnext: "erpnext_disabled",
     });
   });
 

@@ -64,10 +64,24 @@ export const CREDENTIAL_COLUMNS = {
   communities: ["payment_provider_secret_encrypted"],
   payment_merchant_accounts: ["secret_encrypted"],
   organization_email_senders: ["password_encrypted"],
+  // The ERPNext plugin's API secret (20261214100000). No API role reads or
+  // writes this table, the service role included, so the seed and the
+  // self-test reach it as the database owner (OWNER_ONLY_TABLES).
+  erpnext_connection_secrets: ["secret_encrypted"],
 } as const;
 
 /** The key column of a credential table whose key is not `id`. */
-export const ROW_KEY: Readonly<Record<string, string>> = { organization_email_senders: "org_id" };
+export const ROW_KEY: Readonly<Record<string, string>> = {
+  organization_email_senders: "org_id",
+  erpnext_connection_secrets: "org_id",
+};
+
+/**
+ * Credential tables no API role holds a privilege on, so the service client
+ * can neither seed nor read them back: both go through the database owner.
+ * If one of them is ever granted to the service role, take it off this list.
+ */
+export const OWNER_ONLY_TABLES: ReadonlySet<string> = new Set(["erpnext_connection_secrets"]);
 
 /** `table.column` for every `*_encrypted` column of a public table in database.gen.ts. */
 export function encryptedColumnsInSchema(): string[] {
@@ -440,6 +454,17 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
     const { error } = await svc.from(table).insert(row);
     if (error) throw new Error(`[canary] ${table}: ${error.message}`);
   }
+  // The organization's ERPNext connection and its secret, as the owner: no
+  // API role writes either table. The ciphertext is the bytea's own text
+  // form (\x followed by hex), which the cast below reads.
+  const erpnext = await secret("erpnext_connection_secrets", "secret_encrypted", ids.orgId);
+  const seeded = runAsDatabaseOwner(
+    `INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
+     VALUES ('${ids.orgId}', 'https://books.canary.invalid', 'Canary Company', 'canarykey');
+     INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
+     VALUES ('${ids.orgId}', '${String(erpnext.secret_encrypted).replace(/'/g, "''")}'::bytea);`,
+  );
+  if (!seeded.ok) throw new Error(`[canary] erpnext_connection_secrets: ${seeded.output}`);
   return canaries;
 }
 

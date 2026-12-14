@@ -407,6 +407,13 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // request (RFC #454 non-goals), which moves this to "per view" against
   // ADR-007 decisions 6 and 7; until then, refused.
   monitoring: "refused",
+  // It contributes no views or watchers yet (RFC #494; ERP 7 adds its
+  // records only). What it will show is an organization's customers,
+  // invoices and their postings to its books, which are billing records
+  // under another name, so it is refused as billing is (ADR-007 decision 6).
+  // If a view of it that carries none of those is ever to be read, that is
+  // its own pull request against decisions 6 and 7.
+  erpnext: "refused",
 };
 
 /**

@@ -96,6 +96,7 @@ import {
   MGM_BUNDLED_PLUGINS,
   ASSISTANT_PLUGIN_NAME,
   MONITORING_PLUGIN_NAME,
+  ERPNEXT_PLUGIN_NAME,
   NOTIFYING_PLUGIN_NAME,
   BILLING_PLUGIN_NAME,
   BILLING_PLUGIN_VERSION,
@@ -418,6 +419,20 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
      END $$`,
   );
   if (!monitoring.ok) throw new Error(`[fixture] monitoring: ${monitoring.output}`);
+  // No API role writes the ERPNext plugin's tables (20261214100000), so the
+  // owner does: the organization's connection, its secret and a posting for
+  // the tenant's own bill. They go with the organization by cascade.
+  const erpnext = runAsDatabaseOwner(
+    `DO $$ BEGIN
+       INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
+       VALUES ('${F.org}', 'https://books.example.test', 'Example Company', 'fixturekey');
+       INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
+       VALUES ('${F.org}', public.fn_ems_encrypt_secret('fixture-secret'));
+       INSERT INTO public.erpnext_postings (org_id, kind, source_id)
+       VALUES ('${F.org}', 'sales_invoice', '${F.lineItem}');
+     END $$`,
+  );
+  if (!erpnext.ok) throw new Error(`[fixture] erpnext: ${erpnext.output}`);
 }
 
 beforeAll(async () => {
@@ -621,6 +636,9 @@ desc("a tenant reads nothing staff-only", () => {
     community_payment_overrides: `community_id = '${F.community}'`,
     devices: `id = '${F.deviceShared}'`,
     edges: `microgrid_id = '${F.microgrid}'`,
+    erpnext_connection_secrets: `org_id = '${F.org}'`,
+    erpnext_connections: `org_id = '${F.org}'`,
+    erpnext_postings: `org_id = '${F.org}'`,
     grid_tariffs: `microgrid_id = '${F.microgrid}'`,
     invoice_counters: `community_id = '${F.community}'`,
     meter_readings: `device_id = '${F.deviceA}'`,
@@ -1208,7 +1226,7 @@ desc("the tenant-app plugin's state", () => {
 
   // default-off-plugins.test.ts compares the migration text with the
   // catalog; this asks the database itself.
-  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant, notifying and monitoring off, the rest on", async () => {
+  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant, notifying, monitoring and erpnext off, the rest on", async () => {
     const svc = await serviceClient();
     const rows = await svc.from("mgm_plugins").select("plugin_name").eq("org_id", F.otherOrg);
     expect(rows.data).toEqual([]);
@@ -1222,7 +1240,8 @@ desc("the tenant-app plugin's state", () => {
     expect(answers[ASSISTANT_PLUGIN_NAME]).toBe(false);
     expect(answers[NOTIFYING_PLUGIN_NAME]).toBe(false);
     expect(answers[MONITORING_PLUGIN_NAME]).toBe(false);
-    expect(Object.values(answers).filter((on) => !on)).toHaveLength(5);
+    expect(answers[ERPNEXT_PLUGIN_NAME]).toBe(false);
+    expect(Object.values(answers).filter((on) => !on)).toHaveLength(6);
   });
 
   it("is off for the tenant's organization until its manager turns it on; the tenant cannot", async () => {

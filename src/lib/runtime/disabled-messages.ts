@@ -44,5 +44,7 @@ export const DISABLED_MESSAGES: Readonly<Partial<Record<MgmPluginName, string>>>
   // Off by default, like the tenant app, so it says who turns it on.
   // MONITORING_DISABLED_MESSAGE in src/lib/monitoring/errors.ts repeats it.
   monitoring:
-    "Monitoring is turned off for this organization. An organization manager turns it on in Settings → Plugins; rules and incidents are preserved.",
+    "Monitoring is turned off for this organization. An organization manager turns it on in Settings → Plugins; rules and incidents are preserved.",  // Off by default, like the tenant app, so it says who turns it on.
+  erpnext:
+    "The ERPNext plugin is turned off for this organization. An organization manager turns it on in Settings → Plugins; the connection and the record of what was posted are preserved.",
 };

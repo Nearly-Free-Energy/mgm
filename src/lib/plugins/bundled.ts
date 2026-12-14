@@ -22,6 +22,7 @@ export const OPERATIONS_PLUGIN_NAME = "operations" as const;
 export const ASSISTANT_PLUGIN_NAME = "assistant" as const;
 export const NOTIFYING_PLUGIN_NAME = "notifying" as const;
 export const MONITORING_PLUGIN_NAME = "monitoring" as const;
+export const ERPNEXT_PLUGIN_NAME = "erpnext" as const;
 
 export type MgmPluginName =
   | typeof ORGANIZATION_DIRECTORY_PLUGIN_NAME
@@ -34,7 +35,8 @@ export type MgmPluginName =
   | typeof OPERATIONS_PLUGIN_NAME
   | typeof ASSISTANT_PLUGIN_NAME
   | typeof NOTIFYING_PLUGIN_NAME
-  | typeof MONITORING_PLUGIN_NAME;
+  | typeof MONITORING_PLUGIN_NAME
+  | typeof ERPNEXT_PLUGIN_NAME;
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_VERSION = "0.1.0";
 export const COMMUNITY_MANAGEMENT_PLUGIN_VERSION = "0.1.0";
@@ -47,6 +49,7 @@ export const OPERATIONS_PLUGIN_VERSION = "0.1.0";
 export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
 export const NOTIFYING_PLUGIN_VERSION = "0.1.0";
 export const MONITORING_PLUGIN_VERSION = "0.1.0";
+export const ERPNEXT_PLUGIN_VERSION = "0.1.0";
 
 /**
  * The capabilities a catalog entry may list in `provides`. Each is named as a
@@ -767,6 +770,36 @@ export const MONITORING_PLUGIN: BundledPlugin = {
   tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents", "monitoring_microgrid_attempts"],
 };
 
+export const ERPNEXT_PLUGIN: BundledPlugin = {
+  name: ERPNEXT_PLUGIN_NAME,
+  // Its gate code is erpnext_disabled (RFC #494 § 1).
+  alias: "erpnext",
+  version: ERPNEXT_PLUGIN_VERSION,
+  displayName: "ERPNext",
+  description:
+    "For an organization that keeps its books in ERPNext: records the organization's customers and the invoices it issues there. The organization chooses what ERPNext does for it; MGM sends, and ERPNext never calls MGM. Off until an organization manager turns it on.",
+  // Billing, whose issued invoices it records (and with it metering and
+  // community management, whose customer accounts it reads). Not Payments:
+  // recording receipts is a later feature, and when it comes it must not
+  // stop an organization turning Payments off while invoices are recorded;
+  // decide the dependency then.
+  dependencies: [BILLING_PLUGIN_NAME],
+  core: false,
+  // Off without a state row (RFC #494 § 12 decision 1): turning it on lets
+  // MGM send an organization's customers and sales to another system, which
+  // a missing row must not do for every organization.
+  defaultEnabled: false,
+  // A provider of capabilities other plugins own, named for the system that
+  // implements them, as Pesapal is (RFC #494 § 1). It lists the two it takes
+  // part in today; Collect Payments joins them with the receipts feature.
+  provides: ["Manage Customer Accounts", "Issue Invoices"],
+  // None yet: its records only (ERP 7). The setup routes, the job's worker
+  // route and the pages come with the work items that build them.
+  routes: [],
+  pages: [],
+  tables: ["erpnext_connections", "erpnext_connection_secrets", "erpnext_postings"],
+};
+
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   ORGANIZATION_DIRECTORY_PLUGIN,
   COMMUNITY_MANAGEMENT_PLUGIN,
@@ -779,6 +812,7 @@ export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   ASSISTANT_PLUGIN,
   NOTIFYING_PLUGIN,
   MONITORING_PLUGIN,
+  ERPNEXT_PLUGIN,
 ] as const;
 
 /** Whether `plugin` is on for an organization with no `mgm_plugins` row for it. */

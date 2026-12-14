@@ -153,6 +153,7 @@ const plugins: DefaultTheme.SidebarItem[] = [
       { text: "Assistant", link: "/plugins/assistant" },
       { text: "Notifying", link: "/plugins/notifying" },
       { text: "Monitoring", link: "/plugins/monitoring" },
+      { text: "ERPNext", link: "/plugins/erpnext" },
     ],
   },
 ];
