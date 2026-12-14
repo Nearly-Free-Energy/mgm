@@ -36,6 +36,7 @@ import {
   createTestUser,
   LOCAL_SUPABASE_URL,
   mintServiceRoleJwt,
+  runAsDatabaseOwner,
   serviceClient,
   shouldSkip,
   type TestUser,
@@ -68,6 +69,7 @@ import {
   NOWHERE,
   OPENEMS_PATHS,
   ROW_KEY,
+  OWNER_ONLY_TABLES,
   prepareEveryAction,
   repeatedCanaryIds,
   seedCanaries,
@@ -280,6 +282,17 @@ const scanAll = (results: { output: string }[]) => () => results.forEach((r) => 
 /** A canary read back as a loader with the service role could: the stored row, decrypted. */
 async function decrypted(c: Canary): Promise<string> {
   const svc = await serviceClient();
+  if (OWNER_ONLY_TABLES.has(c.table)) {
+    // No API role reads the table, so the owner does, in one statement.
+    const read = runAsDatabaseOwner(
+      `SELECT public.fn_ems_decrypt_secret(${c.field}) AS plaintext FROM public.${c.table} WHERE ${ROW_KEY[c.table] ?? "id"} = '${c.rowId}'`,
+    );
+    if (!read.ok) throw new Error(`[self-test] read ${c.column}: ${read.output}`);
+    const parsed = JSON.parse(read.stdout) as { plaintext: string }[] | { rows?: { plaintext: string }[] };
+    const rows = Array.isArray(parsed) ? parsed : (parsed.rows ?? []);
+    if (rows.length !== 1) throw new Error(`[self-test] read ${c.column}: ${rows.length} rows`);
+    return rows[0].plaintext;
+  }
   const { data: row, error: readError } = await svc.from(c.table).select(c.field).eq(ROW_KEY[c.table] ?? "id", c.rowId).single();
   if (readError) throw new Error(`[self-test] read ${c.column}: ${readError.message}`);
   const stored = (row as unknown as Record<string, unknown>)[c.field];

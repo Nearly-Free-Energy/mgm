@@ -33,14 +33,16 @@ An organization starts with no stored plugin state. A plugin with no stored stat
 | [Assistant](/plugins/assistant) | Off until turned on | Nothing |
 | [Notifying](/plugins/notifying) | Off until turned on | Organization directory |
 | [Monitoring](/plugins/monitoring) | Off until turned on | Community management and metering |
+| [ERPNext](/plugins/erpnext) | Off until turned on | Billing |
 
-Five plugins stay off until someone turns them on for the organization. The catalog gives a reason for each:
+Six plugins stay off until someone turns them on for the organization. The catalog gives a reason for each:
 
 - **Tenant app.** A missing setting must not give every organization's tenants an app that nobody switched on. An operator turns it on for the organizations whose tenants get the app.
 - **Investigations.** Investigations share one installation-wide evidence budget and retention pass across organizations, so each organization opts in.
 - **Assistant.** Sending an organization's data to a model provider is that organization's choice. The plugin's description in Settings says what is sent and to whom. Read it before you turn the plugin on: the switch is the organization's consent.
 - **Notifying.** It makes MGM send mail in the organization's name on a schedule, which a missing setting must not do for every organization.
 - **Monitoring.** It makes MGM read the organization's metering backend on a schedule, which a missing setting must not do for every organization.
+- **ERPNext.** It lets MGM send the organization's customers and invoices to another system, which a missing setting must not do for every organization.
 
 Because the other plugins are on by default, an organization that existed before a plugin was added needs no change to keep working.
 

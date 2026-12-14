@@ -502,6 +502,153 @@ export type Database = {
           },
         ]
       }
+      erpnext_connection_secrets: {
+        Row: {
+          org_id: string
+          secret_encrypted: string
+        }
+        ComputedFields: never
+        Insert: {
+          org_id: string
+          secret_encrypted: string
+        }
+        Update: {
+          org_id?: string
+          secret_encrypted?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_connection_secrets_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "erpnext_connections"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
+      erpnext_connections: {
+        Row: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at?: string
+          customers_mode?: string
+          cutover_date?: string | null
+          invoices_mode?: string
+          org_id: string
+          updated_at?: string
+          updated_by?: string | null
+          verified_at?: string | null
+          verified_version?: number | null
+          version?: number
+        }
+        Update: {
+          api_key?: string
+          base_url?: string
+          company?: string
+          created_at?: string
+          customers_mode?: string
+          cutover_date?: string | null
+          invoices_mode?: string
+          org_id?: string
+          updated_at?: string
+          updated_by?: string | null
+          verified_at?: string | null
+          verified_version?: number | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_connections_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      erpnext_postings: {
+        Row: {
+          attempt_count: number
+          connection_version: number | null
+          created_at: string
+          id: string
+          kind: string
+          last_error_code: string | null
+          lease_expires_at: string | null
+          next_retry_at: string | null
+          org_id: string
+          posted_at: string | null
+          posted_total: number | null
+          remote_doctype: string | null
+          remote_name: string | null
+          source_id: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempt_count?: number
+          connection_version?: number | null
+          created_at?: string
+          id?: string
+          kind: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          next_retry_at?: string | null
+          org_id: string
+          posted_at?: string | null
+          posted_total?: number | null
+          remote_doctype?: string | null
+          remote_name?: string | null
+          source_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          attempt_count?: number
+          connection_version?: number | null
+          created_at?: string
+          id?: string
+          kind?: string
+          last_error_code?: string | null
+          lease_expires_at?: string | null
+          next_retry_at?: string | null
+          org_id?: string
+          posted_at?: string | null
+          posted_total?: number | null
+          remote_doctype?: string | null
+          remote_name?: string | null
+          source_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_postings_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       grid_tariffs: {
         Row: {
           bands: NonNullable<Json>
@@ -2800,6 +2947,98 @@ export type Database = {
       fn_entity_delete_edge: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_microgrid: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_org: { Args: { p_id: string }; Returns: number }
+      fn_erpnext_connection_verified: {
+        Args: {
+          _actor: string
+          _ok: boolean
+          _org_id: string
+          _version: number
+        }
+        Returns: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_connections"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_erpnext_require_staff: {
+        Args: { _org_id: string }
+        Returns: undefined
+      }
+      fn_erpnext_save_connection: {
+        Args: {
+          _api_key: string
+          _api_secret?: string
+          _base_url: string
+          _company: string
+          _org_id: string
+        }
+        Returns: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_connections"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_erpnext_save_selection: {
+        Args: {
+          _customers_mode: string
+          _cutover_date?: string
+          _invoices_mode: string
+          _org_id: string
+        }
+        Returns: {
+          api_key: string
+          base_url: string
+          company: string
+          created_at: string
+          customers_mode: string
+          cutover_date: string | null
+          invoices_mode: string
+          org_id: string
+          updated_at: string
+          updated_by: string | null
+          verified_at: string | null
+          verified_version: number | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_connections"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       fn_finalize_user_invitation: {
         Args: {
           p_first_name: string
