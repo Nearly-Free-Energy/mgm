@@ -21,7 +21,7 @@ import type { TenantUnit } from "@/lib/tenant-app/types";
 import { getMgmRuntime, resetMgmRuntimeForTests } from "../root";
 import { openOrganizationScope } from "../scope";
 import { requireOrganizationAudience, type MgmRequest } from "../services";
-import { MONITORING_EVALUATE_JOB } from "../worker-jobs";
+import { ERPNEXT_SYNC_JOB, MONITORING_EVALUATE_JOB } from "../worker-jobs";
 
 const ORG = "550e8400-e29b-41d4-a716-44665544000a";
 const UNIT = "550e8400-e29b-41d4-a716-4466554400a1";
@@ -196,6 +196,45 @@ describe("capability plugins in a worker's scope", () => {
       });
       try {
         await expect(scope.load(plugin, config as never)).rejects.toThrow("not one for audience worker (job monitoring-evaluate)");
+      } finally {
+        await scope.dispose();
+      }
+    }
+  );
+
+  it("loads billing and community management into the erpnext-sync job's scope, each with its one reader and no capability", async () => {
+    const supabase = { from: () => ({}) } as never;
+    const scope = await openOrganizationScope({ ...workerRequest(), supabase }, {
+      audience: "worker",
+      worker: { ...RUN, job: ERPNEXT_SYNC_JOB },
+    });
+    let reader: unknown;
+    try {
+      await scope.load(BillingPlugin, {});
+      await scope.load(CommunityManagementPlugin);
+      reader = scope.ctx.get("issuedInvoices");
+      expect(reader).toBeDefined();
+      expect(scope.ctx.get("customerAccounts")).toBeDefined();
+      // Neither capability: each needs a person (RFC #494 § 3.2).
+      for (const name of ["billing", "billingScope", "communityManagement", "organizationScope"] as const) {
+        expect(scope.ctx.get(name), name).toBeUndefined();
+      }
+    } finally {
+      await scope.dispose();
+    }
+    // A reader kept past its scope answers nothing.
+    await expect((reader as { get(ids: string[]): Promise<unknown> }).get(["x"])).rejects.toThrow("scope has ended");
+  });
+
+  it.each(ORGANIZATION_PLUGINS.filter(([name]) => !["billing", "community-management", "erpnext"].includes(name)))(
+    "refuses %s in the erpnext-sync job's scope",
+    async (_name, plugin, config) => {
+      const scope = await openOrganizationScope(workerRequest(), {
+        audience: "worker",
+        worker: { ...RUN, job: ERPNEXT_SYNC_JOB },
+      });
+      try {
+        await expect(scope.load(plugin, config as never)).rejects.toThrow("not one for audience worker (job erpnext-sync)");
       } finally {
         await scope.dispose();
       }

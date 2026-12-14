@@ -79,6 +79,8 @@ export type WorkerJob = DatabaseWorkerJob | ApplicationWorkerJob;
 export const MONITORING_EVALUATE_JOB = "monitoring-evaluate";
 /** The name of Notifying's delivery job. */
 export const NOTIFYING_DELIVER_JOB = "notifying-deliver";
+/** The ERPNext plugin's job, which records customers and invoices in an organization's books (RFC #494 § 4.4). */
+export const ERPNEXT_SYNC_JOB = "erpnext-sync";
 
 /**
  * Every job, by name. A name is lower-case words joined by hyphens, as
