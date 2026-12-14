@@ -232,6 +232,38 @@ describe("meter-voltage: the summary", () => {
     expect(none.body).not.toContain("voltage read");
   });
 
+  it("never names a voltage at or above the level it names: an open meter reading back up when the summary reopens gives none", () => {
+    const quiet = { ...PARAMS, quietMinutes: 10 };
+    const pair = (one: number, two: number) => ({ [meter(1)]: one, [meter(2)]: two });
+    // Meter 1 is low, then back: the summary opens and resolves at check 3. Inside the quiet period meter 2
+    // goes low (at `low`) and opens its own incident; the quiet period ends on a check on which meter 2
+    // reads `back`, its first reading at or above that level. Meter 2 is still open (its depth never
+    // falls, and it waits for the restore level to be confirmed), so the summary reopens.
+    const play = (low: number, back: number) =>
+      simulate(
+        [
+          ...[pair(200, 231), pair(200, 231), pair(231, 231), pair(231, 231)].map((v, i) => ({ reading: volts(at(i), v), covered: ids(2) })),
+          ...[4, 5, 6, 7].map((i) => ({ reading: volts(at(i), pair(231, low)), covered: ids(2) })),
+          { reading: volts(at(8), pair(231, back)), covered: ids(2) },
+        ],
+        quiet
+      );
+    for (const [low, back, severity, levelV] of [
+      // At warn, back above the restore level.
+      [200, 225, "warn", 207],
+      // At critical, back between the critical and warn levels.
+      [190, 205, "critical", 196],
+    ] as const) {
+      const run = play(low, back);
+      const reopened = run.summary.find((e) => e.kind === "opened" && e.check === 8)!;
+      expect([reopened.severity, reopened.facts]).toEqual([severity, { meters: 1, levelV, readings: 2 }]);
+      const mail = renderIncidentNotice({ event: "opened", severity, facts: IncidentNoticeFacts.parse(reopened.noticeFacts), labels: LABELS });
+      expect(mail.body).toContain(`1 meter at Site A has read below ${levelV} V on 2 readings in a row`);
+      expect(mail.body).not.toContain(`${back} V`);
+      expect(mail.body).not.toContain("lowest voltage");
+    }
+  });
+
   it("holds while no meter gives a usable voltage, and does not count a meter silent for longer than MAX_GAP_MS", () => {
     const run = simulate([
       { reading: volts(at(0), { [meter(1)]: 200, [meter(2)]: 230 }), covered: ids(2) },

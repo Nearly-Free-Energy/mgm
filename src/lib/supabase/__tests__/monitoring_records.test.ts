@@ -1221,7 +1221,7 @@ desc("20261209110000_monitoring_records.sql and 20261212180000_monitoring_surfac
       ["meter-voltage", '{"voltageV": 200, "levelV": 207, "readings": 3}', null],
       ["meter-voltage", '{"voltageV": 220, "restoreV": 216, "readings": 3, "durationMs": 0}', null],
       ["meter-voltage", '{"meters": 40, "voltageV": 199, "levelV": 207, "readings": 3}', null],
-      // The summary's opening or escalation with no voltage (no counted meter read on that check); a meter's never.
+      // The summary's opening or escalation with no voltage (no counted meter read below the level on that check); a meter's never.
       ["meter-voltage", '{"meters": 2, "levelV": 207, "readings": 3}', null],
       ["meter-voltage", '{"levelV": 207, "readings": 3}', "facts:shape"],
       ["meter-voltage", '{"meters": 200, "metersSilent": 0, "restoreV": 216, "readings": 3, "durationMs": 0}', null],

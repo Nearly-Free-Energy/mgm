@@ -168,17 +168,21 @@ function summarize({
   // The facts of a level: the counted open meters at that level or deeper,
   // never every open meter, so the count matches the level the copy names
   // ("N meters are below the critical level"); and the lowest voltage read
-  // among them on this reading, left out when none of them gave one (a
-  // counted meter need not have read on this check: it counts while it read
-  // within MAX_GAP_MS). Never a voltage from another meter, which may be a
-  // healthy one or one above the level named.
+  // below the level among them on this reading, left out when none of them
+  // gave one. A counted meter need not have read on this check (it counts
+  // while it read within MAX_GAP_MS), and one that did may have read at or
+  // above the level: its open depth never falls (step.ts), and it stays open
+  // on readings between the warn and restore levels, and on its first ones
+  // at or above the restore level until they confirm. Never a voltage from
+  // another meter, nor one at or above the level named.
   const lowFacts = (level: number): Facts => {
     const atLevel = open.filter((m) => m.state.open!.depth >= level);
-    const readAtLevel = read.filter((m) => atLevel.some((o) => o.deviceId === m.deviceId));
+    const below = levelOf(level, params);
+    const readAtLevel = read.filter((m) => m.volts < below && atLevel.some((o) => o.deviceId === m.deviceId));
     return {
       meters: Math.min(atLevel.length, METER_SUBJECTS_MAX),
       ...(readAtLevel.length ? { voltageV: Math.min(...readAtLevel.map((m) => m.volts)) } : {}),
-      levelV: levelOf(level, params),
+      levelV: below,
     };
   };
 

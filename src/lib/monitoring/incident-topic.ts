@@ -43,7 +43,8 @@
  *
  * Meter voltage (MON 7, #474; decision 10): only its summary incident, about
  * the site, hands a notice over, and its facts hold a count of meters and,
- * when one of those meters read on that check, the lowest voltage among them,
+ * when one of those meters read below the level on that check, the lowest
+ * voltage read below it among them,
  * never a meter's id or name; a meter's own incident hands none
  * over (fn_monitoring_apply refuses one that carries notice facts,
  * 20261213110000). The copy says how many meters are low and that the
@@ -82,7 +83,8 @@ export const IncidentNoticeFacts = z.strictObject({
   /**
    * The highest readable grid phase, in V (grid-outage); the lowest voltage
    * read at a low meter, in V (meter-voltage: on the summary's opening and
-   * escalation, absent when none of the meters counted read on that check).
+   * escalation, the lowest read below the level among the meters counted,
+   * absent when none of them read below it on that check).
    */
   voltageV: z.number().min(0).max(500).optional(),
   /** The rule's floor, in V (grid-outage, opened and escalated). */
@@ -231,8 +233,9 @@ function copy(facts: IncidentNoticeFacts, labels: IncidentNoticeLabels): {
     const silent = facts.metersSilent ?? 0;
     const silentCount = meterCount(silent);
     const [silentWas, silentIt, silentIts, silentThem] = silent === 1 ? ["was", "it", "its", "it"] : ["were", "they", "their", "them"];
-    // Absent when none of the meters counted read on the check that opened
-    // or escalated the summary (meter-voltage.ts): then no voltage is named.
+    // Absent when none of the meters counted read below the level on the
+    // check that opened or escalated the summary (meter-voltage.ts): then no
+    // voltage is named.
     const lowest = facts.voltageV === undefined ? "" : ` The lowest voltage read was ${volts(facts.voltageV)}.`;
     return {
       condition: "the low meter voltage",
