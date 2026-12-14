@@ -167,6 +167,80 @@ describe("ErpnextClient", () => {
     expect(await codeOf(stopped.client.loggedUser({ signal: controller.signal }))).toBe("erpnext_unreachable");
   });
 
+  it("reads a doctype's meta from getdoctype's docs, in a POST body with no query string", async () => {
+    const { client, calls } = clientWith(() =>
+      json({
+        docs: [
+          {
+            name: "Sales Invoice",
+            autoname: "naming_series:",
+            __js: SECRET_TEXT,
+            fields: [
+              { fieldname: "naming_series", fieldtype: "Select", options: "ACC-SINV-.YYYY.-\nMGM-.YYYY.-", reqd: 1 },
+              { fieldname: "mgm_source_id", fieldtype: "Data", unique: 1, no_copy: 1, is_custom_field: 1, label: SECRET_TEXT },
+              { fieldname: "mgm_invoice_number", fieldtype: "Data", unique: 0, is_custom_field: true },
+              { fieldtype: "Column Break" },
+              { fieldname: "", fieldtype: "Section Break" },
+            ],
+          },
+          { name: "Sales Invoice Item", fields: [{ fieldname: "item_code", fieldtype: "Link" }] },
+        ],
+        user_settings: SECRET_TEXT,
+      })
+    );
+    const meta = await client.doctypeMeta("Sales Invoice");
+    expect(calls[0].url).toBe("https://books.example.com/api/method/frappe.desk.form.load.getdoctype");
+    expect(calls[0].url).not.toContain("?");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ doctype: "Sales Invoice" });
+    expect(meta).toEqual({
+      autoname: "naming_series:",
+      fields: [
+        {
+          fieldname: "naming_series",
+          fieldtype: "Select",
+          unique: false,
+          options: "ACC-SINV-.YYYY.-\nMGM-.YYYY.-",
+          isCustom: false,
+          noCopy: false,
+        },
+        { fieldname: "mgm_source_id", fieldtype: "Data", unique: true, options: null, isCustom: true, noCopy: true },
+        { fieldname: "mgm_invoice_number", fieldtype: "Data", unique: false, options: null, isCustom: true, noCopy: false },
+      ],
+    });
+    // Only the keys named above leave the client.
+    expect(JSON.stringify(meta)).not.toContain(SECRET_TEXT);
+  });
+
+  it("refuses a meta that is not the doctype asked for, or not in the form it expects", async () => {
+    for (const body of [
+      { message: { name: "Customer", fields: [] } },
+      { docs: [] },
+      { docs: [{ name: "Supplier", fields: [] }] },
+      { docs: [{ name: "Customer" }] },
+      { docs: [{ name: "Customer", fields: ["mgm_source_id"] }] },
+      { docs: [{ name: "Customer", fields: [{ fieldname: "mgm_source_id" }] }] },
+      { docs: [{ name: "Customer", fields: [{ fieldname: "mgm_source_id", fieldtype: "Data", unique: "yes" }] }] },
+      { docs: [{ name: "Customer", fields: [{ fieldname: "x", fieldtype: "Select", options: 3 }] }] },
+      { docs: [{ name: "Customer", autoname: 1, fields: [] }] },
+    ]) {
+      const { client } = clientWith(() => json(body));
+      expect(await codeOf(client.doctypeMeta("Customer")), JSON.stringify(body)).toBe("erpnext_bad_response");
+    }
+  });
+
+  it("answers a caller's own deadline as a timeout", async () => {
+    const hanging = ((_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      })) as unknown as typeof fetch;
+    const client = new ErpnextClient(
+      { baseUrl: "https://books.example.com", apiKey: "key", apiSecret: "secret" },
+      { fetch: hanging, timeoutMs: 10_000 }
+    );
+    expect(await codeOf(client.loggedUser({ signal: AbortSignal.timeout(20) }))).toBe("erpnext_timeout");
+  });
+
   it("retries only what a later run can get past alone", () => {
     const transient = (Object.keys(ERPNEXT_ERROR_MESSAGES) as ErpnextErrorCode[]).filter(isTransient);
     expect(transient.sort()).toEqual(["erpnext_timeout", "erpnext_unavailable", "erpnext_unreachable"]);

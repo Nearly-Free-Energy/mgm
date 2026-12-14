@@ -49,10 +49,45 @@ export type CallOptions = { signal?: AbortSignal };
 /** A document as the books return it. */
 export type ErpnextDoc = Record<string, unknown> & { name: string };
 
+/** One field of a doctype, as `doctypeMeta` hands it out. */
+export type ErpnextField = {
+  fieldname: string;
+  fieldtype: string;
+  unique: boolean;
+  /** A Select's choices, one a line, or a Link's doctype; null when unset. */
+  options: string | null;
+  /** Added in the books (a Custom Field), not shipped with the doctype. */
+  isCustom: boolean;
+  /** Left out when the desk duplicates or amends a document. */
+  noCopy: boolean;
+};
+
+/**
+ * What `doctypeMeta` hands out of a doctype's meta: how its documents are
+ * named and its fields' names and kinds, and nothing else the books send
+ * with it (scripts, templates, translations, child tables).
+ */
+export type ErpnextDoctypeMeta = {
+  autoname: string | null;
+  fields: ErpnextField[];
+};
+
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
 /** The largest answer read. A list here asks for a few fields of a few rows. */
 const MAX_RESPONSE_CHARS = 2_000_000;
+
+/**
+ * The largest doctype meta read. `getdoctype` answers with the doctype's
+ * scripts, templates and translations and its child tables' metas beside
+ * the fields, which for Sales Invoice was estimated, not measured, at
+ * 0.5 to 1.5 MB, and grows with the books' language. Measure it on real
+ * books before lowering this.
+ */
+const MAX_META_RESPONSE_CHARS = 8_000_000;
+
+/** Where a successful answer is read from. */
+type AnswerKey = "data" | "message" | "docs";
 
 /** Frappe's exception classes for a unique field that already holds the value. */
 const DUPLICATE_EXCEPTIONS = new Set(["DuplicateEntryError", "UniqueValidationError"]);
@@ -63,6 +98,49 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isDoc(value: unknown): value is ErpnextDoc {
   return isRecord(value) && typeof value.name === "string" && value.name !== "";
+}
+
+/** Frappe's checkboxes: 0 or 1, sometimes a boolean, absent when unset. */
+function flag(value: unknown): boolean {
+  if (value === undefined || value === null || value === 0 || value === false) return false;
+  if (value === 1 || value === true) return true;
+  throw new ErpnextError("erpnext_bad_response");
+}
+
+function optionalText(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") throw new ErpnextError("erpnext_bad_response");
+  return value;
+}
+
+/**
+ * The meta of `doctype` out of `getdoctype`'s `docs`, whose first entry is
+ * the doctype asked for and the rest its child tables. Only the keys
+ * `ErpnextDoctypeMeta` names are copied. An entry with no field name (some
+ * layout breaks in older books have none) cannot be one MGM checks, so it
+ * is left out; every other entry must have the kinds Frappe gives.
+ */
+function parseMeta(doctype: string, docs: unknown): ErpnextDoctypeMeta {
+  if (!Array.isArray(docs) || docs.length === 0) throw new ErpnextError("erpnext_bad_response");
+  const [meta] = docs;
+  if (!isRecord(meta) || meta.name !== doctype || !Array.isArray(meta.fields)) {
+    throw new ErpnextError("erpnext_bad_response");
+  }
+  const fields: ErpnextField[] = [];
+  for (const field of meta.fields) {
+    if (!isRecord(field)) throw new ErpnextError("erpnext_bad_response");
+    if (typeof field.fieldname !== "string" || field.fieldname === "") continue;
+    if (typeof field.fieldtype !== "string") throw new ErpnextError("erpnext_bad_response");
+    fields.push({
+      fieldname: field.fieldname,
+      fieldtype: field.fieldtype,
+      unique: flag(field.unique),
+      options: optionalText(field.options),
+      isCustom: flag(field.is_custom_field),
+      noCopy: flag(field.no_copy),
+    });
+  }
+  return { autoname: optionalText(meta.autoname), fields };
 }
 
 export class ErpnextClient {
@@ -82,6 +160,25 @@ export class ErpnextClient {
     const user = await this.call("GET", "/api/method/frappe.auth.get_logged_user", undefined, options);
     if (typeof user !== "string" || user === "") throw new ErpnextError("erpnext_bad_response");
     return user;
+  }
+
+  /**
+   * How a doctype's documents are named and what fields it has, custom
+   * fields and the books' own changes to a field (Property Setters, such as
+   * the naming series added in Document Naming Settings) included. Read
+   * through `frappe.desk.form.load.getdoctype`, which any signed-in user may
+   * call, so the integration user needs no read of Custom Field or Property
+   * Setter. It answers under `docs`, not `message`.
+   */
+  async doctypeMeta(doctype: string, options: CallOptions = {}): Promise<ErpnextDoctypeMeta> {
+    const docs = await this.call(
+      "POST",
+      "/api/method/frappe.desk.form.load.getdoctype",
+      { doctype },
+      options,
+      { answer: "docs", maxChars: MAX_META_RESPONSE_CHARS }
+    );
+    return parseMeta(doctype, docs);
   }
 
   /** One document by its name in the books. */
@@ -184,7 +281,8 @@ export class ErpnextClient {
     method: "GET" | "POST" | "PUT",
     path: string,
     body: unknown,
-    options: CallOptions
+    options: CallOptions,
+    read: { answer?: AnswerKey; maxChars?: number } = {}
   ): Promise<unknown> {
     const checked = validateBackendUrl(this.connection.baseUrl.replace(/\/+$/, "") + path);
     if (!checked.ok || !checked.url.startsWith("https://")) throw new ErpnextError("erpnext_url_refused");
@@ -209,10 +307,16 @@ export class ErpnextClient {
       text = await response.text();
     } catch {
       // The cause is dropped on purpose: a fetch error can quote the address.
-      throw new ErpnextError(ownTimeout.aborted ? "erpnext_timeout" : "erpnext_unreachable");
+      // A caller's own deadline (an AbortSignal.timeout it passed) is a
+      // timeout too; a caller that stopped the call for another reason is not.
+      const callerTimedOut =
+        options.signal?.aborted === true &&
+        options.signal.reason instanceof Error &&
+        options.signal.reason.name === "TimeoutError";
+      throw new ErpnextError(ownTimeout.aborted || callerTimedOut ? "erpnext_timeout" : "erpnext_unreachable");
     }
 
-    if (text.length > MAX_RESPONSE_CHARS) throw new ErpnextError("erpnext_bad_response");
+    if (text.length > (read.maxChars ?? MAX_RESPONSE_CHARS)) throw new ErpnextError("erpnext_bad_response");
 
     let parsed: unknown;
     try {
@@ -223,8 +327,10 @@ export class ErpnextClient {
 
     if (response.status >= 200 && response.status < 300) {
       if (!isRecord(parsed)) throw new ErpnextError("erpnext_bad_response");
-      // A resource call answers under `data`, a method call under `message`.
-      return path.startsWith("/api/resource/") ? parsed.data : parsed.message;
+      // A resource call answers under `data`, a method call under `message`,
+      // unless the method answers under a key of its own (getdoctype: `docs`).
+      const answer = read.answer ?? (path.startsWith("/api/resource/") ? "data" : "message");
+      return parsed[answer];
     }
 
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
