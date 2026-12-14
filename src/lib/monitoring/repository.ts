@@ -45,6 +45,15 @@ export interface MonitoringCapabilityContract {
   /** One incident of this request's organization. */
   getIncident(incidentId: string): Promise<MonitoringResult<MonitoringIncident>>;
   /**
+   * For a meter voltage summary incident (MON 7, #474): the meters' own
+   * incidents behind it, those whose open span overlaps the summary's,
+   * open ones first (newest opened first), then the resolved ones, most
+   * recently resolved first, at most 200 (so the limit drops the earliest
+   * resolved ones, never a meter still low); none for any other incident.
+   * Stored rows under the incidents policy, as getIncident reads them.
+   */
+  listMeterIncidents(summary: MonitoringIncident): Promise<MonitoringResult<MonitoringIncident[]>>;
+  /**
    * The organization's open incidents across its microgrids, critical first,
    * then the longest open first (MON 6, #473: the monitoring.incidents
    * watcher, RFC #454 § 7.1).
@@ -83,7 +92,8 @@ export interface MonitoringCapabilityContract {
 }
 
 /**
- * The read of stored incidents, of when each microgrid was last checked
+ * The read of stored incidents (a meter voltage summary's meters' among
+ * them), of when each microgrid was last checked
  * (times only) and of the organization's stored rules, and nothing that
  * writes: what composeMonitoringReader hands out (./compose.ts), with no
  * gate. Every member reads rows that stay readable while Monitoring is off
@@ -92,7 +102,7 @@ export interface MonitoringCapabilityContract {
  */
 export type MonitoringReaderContract = Pick<
   MonitoringCapabilityContract,
-  "listIncidents" | "getIncident" | "listOpenIncidents" | "health" | "listOrganizationRules"
+  "listIncidents" | "getIncident" | "listMeterIncidents" | "listOpenIncidents" | "health" | "listOrganizationRules"
 >;
 
 export interface MonitoringRepository {
@@ -113,6 +123,17 @@ export interface MonitoringRepository {
   listOpenIncidents(organizationId: string, limit: number): Promise<MonitoringOutcome<MonitoringIncident[]>>;
   /** One incident, or null when there is none the caller can see. */
   getIncident(incidentId: string): Promise<MonitoringOutcome<MonitoringIncident | null>>;
+  /**
+   * The meters' own meter voltage incidents of a microgrid whose open span
+   * overlaps [openedAt, resolvedAt] (resolvedAt null: still open), open
+   * ones first (newest opened first), then the resolved ones, most recently
+   * resolved first, at most `limit`.
+   */
+  listMeterIncidents(
+    microgridId: string,
+    span: { openedAt: string; resolvedAt: string | null },
+    limit: number
+  ): Promise<MonitoringOutcome<MonitoringIncident[]>>;
   setRule(input: SetRuleInput): Promise<MonitoringOutcome<MonitoringRule>>;
   health(organizationId: string): Promise<MonitoringOutcome<MonitoringHealthRow[]>>;
   coverage(microgridId: string): Promise<MonitoringOutcome<MonitoringCoverageRow[]>>;

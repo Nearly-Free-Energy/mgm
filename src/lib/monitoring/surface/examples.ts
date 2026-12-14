@@ -80,6 +80,41 @@ const LOW_CHARGE = incident(5, {
   escalated_at: "2026-12-09T05:40:00Z",
   facts: { socPct: 19, levelPct: 20, readings: 3 },
 });
+/**
+ * A meter voltage summary (MON 7, #474) and three synthetic meters' own
+ * incidents behind it, named "Meter 1" to "Meter 3": one critical, one
+ * still low at warn, one back.
+ */
+const meterDevice = (n: number) => `0e730000-0000-4000-8004-${String(n).padStart(12, "0")}`;
+const LOW_METERS = incident(6, {
+  detector: "meter-voltage",
+  severity: "critical",
+  started_at: "2026-12-09T06:02:00Z",
+  opened_at: "2026-12-09T06:06:00Z",
+  escalated_at: "2026-12-09T06:30:00Z",
+  facts: { meters: 3, voltageV: 191.2, levelV: 196, readings: 2 },
+});
+const meterIncident = (n: number, over: Partial<MonitoringIncident>) =>
+  incident(10 + n, {
+    detector: "meter-voltage",
+    subject_device_id: meterDevice(n),
+    started_at: "2026-12-09T06:02:00Z",
+    opened_at: "2026-12-09T06:06:00Z",
+    facts: { voltageV: 203.5, levelV: 207, readings: 2 },
+    ...over,
+  });
+const SUMMARY_METERS = [
+  { incident: meterIncident(1, { severity: "critical", escalated_at: "2026-12-09T06:30:00Z", facts: { voltageV: 191.2, levelV: 196, readings: 2 } }), name: "Meter 1" },
+  { incident: meterIncident(2, {}), name: "Meter 2" },
+  {
+    incident: meterIncident(3, {
+      resolved_at: "2026-12-09T08:10:00Z",
+      resolution: "recovered",
+      facts: { voltageV: 222.4, restoreV: 216, readings: 2, durationMs: 7_200_000 },
+    }),
+    name: "Meter 3",
+  },
+];
 const GATEWAYS = new Map([[EDGE, "pi2"]]);
 
 const RULE_IDS: Readonly<Record<string, string>> = {
@@ -87,6 +122,7 @@ const RULE_IDS: Readonly<Record<string, string>> = {
   "gateway-offline": "000000000002",
   "battery-charge": "000000000003",
   "battery-voltage": "000000000004",
+  "meter-voltage": "000000000005",
 };
 const rule = (detector: string, enabled: boolean, params: Record<string, number | number[]>): MonitoringRule => ({
   id: `0e730000-0000-4000-8006-${RULE_IDS[detector]}`,
@@ -189,8 +225,9 @@ export const INCIDENTS_EXAMPLES: readonly ModelOf<"collection">[] = [
 /**
  * One incident as the loader returns it: open with its notices, ended with
  * its length, ended unchecked with Notifying off, counts that could not be
- * read, and a battery charge incident at its reserve, whose escalation time
- * is its last level change.
+ * read, a battery charge incident at its reserve, whose escalation time
+ * is its last level change, and a meter voltage summary listing its three
+ * synthetic meters (MON 7, #474).
  */
 export const INCIDENT_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
   buildIncidentModel({
@@ -260,6 +297,24 @@ export const INCIDENT_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     notifyingOn: true,
     fmt,
   }),
+  buildIncidentModel({
+    organizationId: ORG,
+    microgridId: MG.id,
+    timezone: MG.timezone,
+    incident: LOW_METERS,
+    gatewayName: null,
+    lastCheckedAt: "2026-12-09T11:58:00Z",
+    notices: {
+      kind: "counts",
+      rows: [
+        { event: "opened", notices: 1, pending: 0, sent: 2, failed: 0, dropped: 0 },
+        { event: "escalated", notices: 1, pending: 0, sent: 2, failed: 0, dropped: 0 },
+      ],
+    },
+    notifyingOn: true,
+    meters: SUMMARY_METERS,
+    fmt,
+  }),
 ];
 
 export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
@@ -268,6 +323,7 @@ export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[2], incidentEntity(UNCHECKED.id, "Metering backend unreadable")),
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[3], incidentEntity(OPEN_OUTAGE.id, "Grid outage")),
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[4], incidentEntity(LOW_CHARGE.id, "Low battery charge")),
+  recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[5], incidentEntity(LOW_METERS.id, "Low meter voltage")),
   // While Monitoring is off: a stored incident is still shown, with the gate's notice.
   recordReceived(INCIDENT_VIEW, INCIDENT_LOADED_EXAMPLES[1], incidentEntity(RECOVERED.id, "Grid outage"), true),
 ];
@@ -277,7 +333,7 @@ export const INCIDENT_EXAMPLES: readonly ModelOf<"record">[] = [
  * gateway check on its defaults and the battery rules with no levels
  * entered; every rule off, with no gateway and Notifying off; a grid outage
  * whose restore level is above what a site's supply may reach, with its
- * warning; stored battery rules, the voltage one warned that the check has
+ * warning; stored battery rules and a meter voltage rule, the battery voltage one warned that the check has
  * had no usable pack voltage since it was saved; and a battery rule on a
  * microgrid with no battery device the check can read.
  */
@@ -325,6 +381,7 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     rules: [
       rule("battery-charge", true, { levelsPct: [60, 40, 30], reservePct: 20, cutoffPct: 10, marginPct: 5, confirmations: 3, quietMinutes: 30 }),
       rule("battery-voltage", true, { warnV: 48, criticalV: 46, cutoffV: 44, confirmations: 3, quietMinutes: 30 }),
+      rule("meter-voltage", true, { warnV: 207, criticalV: 196, restoreV: 216, confirmations: 3, quietMinutes: 30 }),
     ],
     detectors,
     notifyingOn: true,
@@ -334,6 +391,7 @@ export const RULES_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
     coverage: [
       { detector: "battery-charge", subjects: 1, usable: 1, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: "2026-12-09T11:58:00Z" },
       { detector: "battery-voltage", subjects: 1, usable: 0, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: null },
+      { detector: "meter-voltage", subjects: 4, usable: 4, last_reading_at: "2026-12-09T11:58:00Z", last_usable_at: "2026-12-09T11:58:00Z" },
     ],
     fmt,
   }),

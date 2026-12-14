@@ -52,7 +52,23 @@
 --     new connection, which needs the postings table to tell connections
 --     apart first.
 --   * A change to the address, the company, the key or the secret makes the
---     connection unverified, and the selection needs a verified connection.
+--     connection unverified, and turning a feature on needs a verified
+--     connection. An unverified connection keeps its selection, so the
+--     selection alone does not say a connection may be used: the job takes
+--     no organization whose verified_version differs from its version, and
+--     posts nothing for it until a connection test passes again.
+--   * The address and the company stay fixed while a document is in flight
+--     (amendment 6). The in-use check above sees only postings whose
+--     remote_name is recorded, and a run that has created a document in the
+--     books but not yet recorded its name, or was cut off before recording
+--     it, leaves none. So the job's write of a posting's remote name locks
+--     the connection row first (FOR SHARE), and the repair (RFC § 5.3) reads
+--     a document back only against the connection_version its attempt
+--     recorded, and marks the posting blocked when the version has moved.
+--   * Any save that passes a secret makes the connection unverified, the
+--     same secret included. The setup action leaves the secret out of its
+--     body unless the person typed a new one, or a second send of the same
+--     save unverifies the connection and the action cannot be repeat-safe.
 --   * Invoices have two modes here, off and draft. Posting (submitting what
 --     was drafted) arrives with its own migration, which also decides the
 --     rule of amendment 1: invoices may post only together with receipts, or
@@ -380,7 +396,9 @@ REVOKE EXECUTE ON FUNCTION public.fn_erpnext_require_staff(UUID) FROM PUBLIC, an
 --   erpnext_invalid_base_url   22023  not an https address of the held shape
 --   erpnext_invalid_company    22023  empty, padded or over 140 characters
 --   erpnext_invalid_api_key    22023  empty or not a key's characters
---   erpnext_invalid_api_secret 22023  empty, or over 200 characters
+--   erpnext_invalid_api_secret 22023  empty or not a secret's characters (the
+--                                     key's: a pasted space is refused here,
+--                                     not at the connection test)
 --   erpnext_secret_required    22023  no secret given and none to keep
 --   erpnext_connection_in_use  23514  the address or company would change
 --                                     after something was posted
@@ -422,8 +440,8 @@ BEGIN
     RAISE EXCEPTION 'erpnext_invalid_api_key: the API key is 1 to 200 letters, digits, hyphens or underscores'
       USING ERRCODE = '22023', DETAIL = 'erpnext_invalid_api_key';
   END IF;
-  IF _api_secret IS NOT NULL AND char_length(_api_secret) NOT BETWEEN 1 AND 200 THEN
-    RAISE EXCEPTION 'erpnext_invalid_api_secret: the API secret is 1 to 200 characters'
+  IF _api_secret IS NOT NULL AND _api_secret !~ '^[A-Za-z0-9_-]{1,200}$' THEN
+    RAISE EXCEPTION 'erpnext_invalid_api_secret: the API secret is 1 to 200 letters, digits, hyphens or underscores'
       USING ERRCODE = '22023', DETAIL = 'erpnext_invalid_api_secret';
   END IF;
 

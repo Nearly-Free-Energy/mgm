@@ -200,6 +200,7 @@ describe("FixtureMeteringProvider.readSiteNow", () => {
     ],
     battery: { id: "battery-1", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}1`, componentId: "ess0" },
     gridMeter: { id: "grid-1", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}1`, componentId: "meter0" },
+    meters: [{ id: "house-1", edgeOpenemsId: `${SYNTHETIC_EDGE_ID_PREFIX}1`, componentId: "meter5" }],
   };
   const nowRequest = (overrides: Partial<SiteNowRequest["sources"]> = {}): SiteNowRequest => ({
     microgridId: "microgrid-1",
@@ -221,15 +222,16 @@ describe("FixtureMeteringProvider.readSiteNow", () => {
           voltageV: { value: 52, at: AT },
           powerW: { value: 400, at: AT, direction: "discharging" },
         },
+        meters: [{ deviceId: "house-1", voltageV: { value: 228, at: AT } }],
       },
     ],
     [
       "a disabled battery, whose values are absent, not zero",
-      { readAt: AT, gateways: [{ edgeId: "gw-1", state: "online", at: AT }], grid: { l1: { value: 230, at: AT } }, battery: {} },
+      { readAt: AT, gateways: [{ edgeId: "gw-1", state: "online", at: AT }], grid: { l1: { value: 230, at: AT } }, battery: {}, meters: [{ deviceId: "house-1" }] },
     ],
     [
       "an offline gateway",
-      { readAt: AT, gateways: [{ edgeId: "gw-1", state: "offline", at: AT }], grid: {}, battery: {} },
+      { readAt: AT, gateways: [{ edgeId: "gw-1", state: "offline", at: AT }], grid: {}, battery: {}, meters: [{ deviceId: "house-1" }] },
     ],
   ])("gives %s as its generator gives it", async (_label, site) => {
     const generator = vi.fn(() => site);
@@ -252,6 +254,7 @@ describe("FixtureMeteringProvider.readSiteNow", () => {
     ["a gateway", { gateways: [{ edgeId: "gw-real", edgeOpenemsId: "edge0" }] }],
     ["a battery", { battery: { id: "battery-real", edgeOpenemsId: "edge0", componentId: "ess0" } }],
     ["a grid meter", { gridMeter: { id: "grid-real", edgeOpenemsId: "edge0", componentId: "meter0" } }],
+    ["a meter", { meters: [{ id: "house-real", edgeOpenemsId: "edge0", componentId: "meter5" }] }],
   ])("refuses %s on a real edge, so it never stands in for a real site", async (_label, overrides) => {
     const generator = vi.fn();
     const provider = new FixtureMeteringProvider([], { siteNow: generator });

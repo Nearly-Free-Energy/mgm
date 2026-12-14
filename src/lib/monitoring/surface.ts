@@ -93,7 +93,10 @@ export const MONITORING_SURFACE: Contribution = {
       params: { id: "microgrid", incidentId: MONITORING_INCIDENT_ENTITY_KIND },
       entity: "incidentId",
       cost: "db",
-      declares: { keys: INCIDENT_KEYS },
+      // One field per meter of a meter voltage summary, `meter_<device id>`
+      // (MON 7, #474). A view that declares a prefix can carry no assistant
+      // mark, which keeps the meters' names out of any assistant read.
+      declares: { keys: INCIDENT_KEYS, prefixes: ["meter_"] },
       examples: INCIDENT_EXAMPLES,
       load: loadIncident,
     },

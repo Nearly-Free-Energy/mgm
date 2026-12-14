@@ -158,7 +158,7 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // device can be read (#474, its battery warnings). setRule writes and is not listed. composeMonitoringReader hands
   // out the incident reads, the checking health and the organization's rules alone (MonitoringReaderContract), so
   // they run while the plugin is off; coverage and hasBatterySource are the rules page's, through composeMonitoring.
-  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listOpenIncidents", "listRules", "health", "listOrganizationRules", "coverage", "hasBatterySource"],
+  MonitoringCapabilityContract: ["listIncidents", "getIncident", "listMeterIncidents", "listOpenIncidents", "listRules", "health", "listOrganizationRules", "coverage", "hasBatterySource"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

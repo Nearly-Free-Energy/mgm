@@ -32,10 +32,24 @@ interface CatalogFunction {
 // fn_ems_encrypt_secret reads the key to encrypt and returns only
 // ciphertext; the settings routes encrypt as the caller, who must hold a
 // staff row (20261118100100; tenant_access.test.ts asserts a tenant cannot).
-// If it ever returns
-// anything derived from plaintext or the key, or a second entry is needed,
-// that is a change to the credential model, not to this list.
-const ALLOWED = [{ signature: "fn_ems_encrypt_secret(text)", authenticated: true, anon: false }];
+//
+// fn_erpnext_save_connection (20261214100000, RFC #494) reaches the key only
+// by calling fn_ems_encrypt_secret on the secret it is given, writes the
+// ciphertext to erpnext_connection_secrets, which no API role can read, and
+// returns the erpnext_connections row, which holds no secret. It encrypts
+// inside the function rather than taking ciphertext from the caller on
+// purpose: a caller who could store any ciphertext could store another
+// stored credential's and have the ERPNext job send its plaintext to an
+// address they chose. If it ever returns the secrets row, takes ciphertext,
+// or calls anything that decrypts, it leaves this list.
+//
+// Any other entry, or either of these returning anything derived from
+// plaintext or the key, is a change to the credential model, not to this
+// list.
+const ALLOWED = [
+  { signature: "fn_ems_encrypt_secret(text)", authenticated: true, anon: false },
+  { signature: "fn_erpnext_save_connection(uuid,text,text,text,text)", authenticated: true, anon: false },
+];
 
 const PRIMITIVE =
   /\bpgp_(?:sym|pub)_decrypt\w*\s*\(|\bdecrypt(?:_iv)?\s*\(|\bdecrypted_secrets\b|\bcrypto_\w*decrypt\w*\s*\(/i;

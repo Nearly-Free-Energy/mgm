@@ -114,6 +114,7 @@ describe("MGM root runtime", () => {
       "battery-voltage",
       "gateway-offline",
       "grid-outage",
+      "meter-voltage",
     ]);
     expect(runtime.noticeChannels.ids()).toEqual(["email"]);
     // No model provider without the installation's credential (ADR-007 decision 5).

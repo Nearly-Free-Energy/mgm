@@ -134,6 +134,7 @@ INSERT INTO public.mgm_plugins (org_id, plugin_name, version, enabled) VALUES
   ('00000000-0000-4000-8000-0000000c00a0', 'assistant', '0.1.0', false),
   ('00000000-0000-4000-8000-0000000c00a0', 'notifying', '0.1.0', false),
   ('00000000-0000-4000-8000-0000000c00a0', 'monitoring', '0.1.0', false),
+  ('00000000-0000-4000-8000-0000000c00a0', 'erpnext', '0.1.0', false),
   ('00000000-0000-4000-8000-0000000c00b0', 'organization-directory', '0.1.0', true),
   ('00000000-0000-4000-8000-0000000c00b0', 'community-management', '0.1.0', true),
   ('00000000-0000-4000-8000-0000000c00b0', 'metering', '0.1.0', false),
@@ -144,7 +145,8 @@ INSERT INTO public.mgm_plugins (org_id, plugin_name, version, enabled) VALUES
   ('00000000-0000-4000-8000-0000000c00b0', 'operations', '0.1.0', true),
   ('00000000-0000-4000-8000-0000000c00b0', 'assistant', '0.1.0', false),
   ('00000000-0000-4000-8000-0000000c00b0', 'notifying', '0.1.0', false),
-  ('00000000-0000-4000-8000-0000000c00b0', 'monitoring', '0.1.0', false);
+  ('00000000-0000-4000-8000-0000000c00b0', 'monitoring', '0.1.0', false),
+  ('00000000-0000-4000-8000-0000000c00b0', 'erpnext', '0.1.0', false);
 
 -- ── 3. Communities ──────────────────────────────────────────────────────────
 INSERT INTO public.communities (id, org_id, name) VALUES

@@ -37,3 +37,19 @@ export function anyDetectorRuns(rules: readonly RuleOnInput[], detectors: readon
     )
   );
 }
+
+/**
+ * Whether the scheduled check runs a detector that judges the tenants'
+ * meters on a microgrid with these stored rules: one with `summarize`, the
+ * mark of a detector that judges meters (./types.ts; meter-voltage, MON 7
+ * #474). The job reads the meters' links and voltages only when this holds
+ * (./run.ts, src/lib/metering/site-reader.ts). If a detector comes to judge
+ * meters without a summary, mark it another way and revisit this, or it
+ * gets no meters to judge.
+ */
+export function meterDetectorRuns(rules: readonly RuleOnInput[], detectors: readonly Detector<unknown>[]): boolean {
+  return anyDetectorRuns(
+    rules,
+    detectors.filter((detector) => detector.summarize !== undefined)
+  );
+}
