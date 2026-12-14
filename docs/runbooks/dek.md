@@ -17,6 +17,7 @@ This runbook covers creating, backing up, recovering, and rotating it.
 | `payment_merchant_versions` | `configuration.secret_encrypted` | Historical credentials used by existing payment attempts |
 | `communities` | `payment_provider_secret_encrypted` | Legacy per-community payment secret |
 | `organization_email_senders` | `password_encrypted` | Organization mail server (SMTP) password, for notices |
+| `erpnext_connection_secrets` | `secret_encrypted` | API secret of an organization's ERPNext integration user |
 
 Values are encrypted with `pgp_sym_encrypt` through `fn_ems_encrypt_secret`
 and decrypted by `fn_ems_decrypt_secret`, which only `service_role` may
@@ -188,7 +189,8 @@ the scheduled jobs send to MGM's worker routes; see `docs/setup.md`) and
 `/api/workers/notifying-deliver` URL, which Notifying's delivery job calls)
 and `mgm_monitoring_evaluate_url` (the deployment's
 `/api/workers/monitoring-evaluate` URL, which Monitoring's scheduled check
-posts to).
+posts to) and `mgm_erpnext_sync_url` (the deployment's
+`/api/workers/erpnext-sync` URL, which the ERPNext job posts to).
 
 Never paste the key into an issue, PR, chat, or log.
 
@@ -202,8 +204,8 @@ comes back:
   recovery): Vault is restored with it; nothing to do.
 - **Supabase's "Restore to a new project":** Supabase copies the root key,
   so Vault stays readable. If the new project will serve a different
-  deployment, update `payments_worker_url`, `mgm_notifying_deliver_url` and
-  `mgm_monitoring_evaluate_url`.
+  deployment, update `payments_worker_url`, `mgm_notifying_deliver_url`,
+  `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url`.
 - **Logical restore into a new project** (`supabase db dump` or `pg_dump`
   files restored with psql): the new project has its own root key, so the
   restored Vault entries cannot be decrypted, and neither can any stored
@@ -222,7 +224,8 @@ comes back:
     ```sql
     DELETE FROM vault.secrets WHERE name IN
       ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-       'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
+       'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+       'mgm_erpnext_sync_url');
     \prompt 'Credential key: ' dek
     SELECT vault.create_secret(:'dek', 'mgm_ems_dek', 'MGM credential encryption key');
     \unset dek
@@ -231,6 +234,7 @@ comes back:
     SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
     SELECT vault.create_secret('<https://…/api/workers/notifying-deliver>', 'mgm_notifying_deliver_url');
     SELECT vault.create_secret('<https://…/api/workers/monitoring-evaluate>', 'mgm_monitoring_evaluate_url');
+    SELECT vault.create_secret('<https://…/api/workers/erpnext-sync>', 'mgm_erpnext_sync_url');
     ```
 
   Then run **Test connection** on one microgrid, and **Save and test

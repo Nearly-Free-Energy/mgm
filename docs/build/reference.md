@@ -79,6 +79,8 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `meteringSiteReader` | Metering, in the `monitoring-evaluate` job's worker scope only |
 | `billingScope` | Billing |
 | `billing` | Billing |
+| `issuedInvoices` | Billing, in the `erpnext-sync` job's worker scope only |
+| `customerAccounts` | Community management, in the `erpnext-sync` job's worker scope only |
 | `billingReview` | Billing review |
 | `paymentsScope` | Payments |
 | `paymentProviders` | Payments |
@@ -95,6 +97,7 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `monitoringWorker` | Monitoring, in the `monitoring-evaluate` job's worker scope only |
 | `erpnextScope` | ERPNext |
 | `erpnext` | ERPNext |
+| `erpnextSync` | ERPNext, in the `erpnext-sync` job's worker scope only |
 
 `mgmSurface` and the provider registries are root services and stay out of this list: a request scope that isolated one of them would see it empty.
 

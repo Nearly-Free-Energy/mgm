@@ -364,6 +364,26 @@ notes. Before the job's first run, set its Vault entry
 `MGM_SCHEDULER_SECRET`, as `docs/setup.md` describes ("Heartbeats for
 Monitoring and Notifying"); until then its cron entry calls nothing.
 
+A release that includes the ERPNext job (`POST /api/workers/erpnext-sync`,
+migration `20261215100000`; RFC #494 § 14 amendment 8) needs a function
+duration limit of at least 100 seconds, the route's `maxDuration`: its run
+takes no new posting after its time bound, 60 seconds (`WORKER_JOBS`), a
+posting or mapping check in flight then ends within 20 seconds
+(`SYNC_TIMING` in `src/lib/erpnext/sync.ts`), and the run records itself
+before the limit. The host must stop the route before its lease ends, the
+time bound plus 60 seconds, or a second run could lease while it still
+calls the books. If the limit where the installation runs is lower, lower
+the route's `maxDuration` and the job's time bound together, keeping
+`maxDuration` at or above the time bound plus 30 seconds and below the time
+bound plus 60 (`route.test.ts` beside the route pins both); a run cut off
+between creating a document in the books and recording it is repaired by
+the next run, which finds the document by its source id. Before the job's
+first run, set its Vault entry `mgm_erpnext_sync_url` and the scheduler's
+secret, as `docs/setup.md` describes ("The ERPNext job"); until then its
+cron entry calls nothing. Pause it on the Workers page (job `erpnext-sync`)
+before applying a release's migrations that change the ERPNext plugin's
+tables or functions, and resume it once the new deployment is promoted.
+
 **Pausing Monitoring's check for a release.** `monitoring-evaluate` is a duty
 (RFC #398 § 4.1): nobody ends it, and a super admin may pause it for at most
 24 hours. Pause it before applying a release's migrations when they change
