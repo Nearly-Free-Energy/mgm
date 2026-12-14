@@ -142,6 +142,20 @@ describe("salesInvoiceFields", () => {
     ["cost_center_unmapped", { mapping: { ...mapping, costCenters: {} } }],
     ["tier_item_unmapped", { mapping: { ...mapping, tierItems: { "First 15 kWh": "ELEC-T1" } } }],
     [
+      "invoice_empty",
+      {
+        invoice: {
+          ...invoice,
+          lines: [{ label: "First 15 kWh", quantityKwh: 0, ratePerKwh: 250, amount: 0 }],
+          net: 0,
+          tax: 0,
+          taxRatePct: 0,
+          serviceCharge: 0,
+          total: 0,
+        },
+      },
+    ],
+    [
       "tier_rate_unknown",
       { invoice: { ...invoice, lines: [{ label: "First 15 kWh", quantityKwh: 15, ratePerKwh: null, amount: 3750 }] } },
     ],

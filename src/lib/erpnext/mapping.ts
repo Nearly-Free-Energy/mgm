@@ -57,7 +57,11 @@ export type MappingRefusal =
   | "currency_mismatch"
   | "cost_center_unmapped"
   | "tier_item_unmapped"
-  | "tier_rate_unknown";
+  | "tier_rate_unknown"
+  // A bill with nothing to charge (no usage, no service charge). The books
+  // refuse a Sales Invoice with no items, and there is nothing to record,
+  // so the job settles such a bill as skipped, not as needing attention.
+  | "invoice_empty";
 
 export type Mapped<T> = { ok: true; fields: T } | { ok: false; code: MappingRefusal };
 
@@ -161,6 +165,8 @@ export function salesInvoiceFields(input: SalesInvoiceInput): Mapped<Fields> {
       rate: invoice.serviceCharge,
     });
   }
+
+  if (items.length === 0) return { ok: false, code: "invoice_empty" };
 
   const remarks = [
     `MGM invoice ${invoice.number} for ${invoice.period.startDate} to ${invoice.period.endDate}.`,
