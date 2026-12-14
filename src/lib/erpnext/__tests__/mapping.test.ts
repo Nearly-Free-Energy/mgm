@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { IssuedInvoice } from "@/lib/billing/issued-invoices";
 import type { CustomerAccount } from "@/lib/community-management/customer-accounts";
-import { customerFields, customerUpdate, salesInvoiceFields, totalsAgree, type ErpnextMapping } from "../mapping";
+import {
+  customerFields,
+  customerUpdate,
+  salesInvoiceFields,
+  toErpnextMapping,
+  totalsAgree,
+  type ErpnextMapping,
+  type StoredMapping,
+} from "../mapping";
 import { sourceId } from "../source-id";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
@@ -11,19 +19,23 @@ const MICROGRID = "44444444-4444-4444-8444-444444444444";
 const INVOICE_SOURCE = sourceId(ORG, "sales_invoice", BILL);
 const CUSTOMER_SOURCE = sourceId(ORG, "customer", TENANT);
 
-const mapping: ErpnextMapping = {
-  company: "Example Energy Ltd",
-  companyCurrency: "UGX",
-  invoiceNamingSeries: "MGM-.YYYY.-",
+const stored: StoredMapping = {
+  version: 3,
   receivableAccount: "Debtors - EE",
   incomeAccount: "Sales - EE",
   taxAccount: "VAT - EE",
-  costCenters: { [MICROGRID]: "Site One - EE" },
-  tierItems: { "First 15 kWh": "ELEC-T1", "16 to 80 kWh": "ELEC-T2" },
+  energyItem: "ELEC",
   serviceChargeItem: "ELEC-SERVICE",
-  energyUom: "kWh",
   lineShape: "quantity",
+  customerGroup: null,
+  territory: null,
+  customerContact: false,
+  costCenters: { [MICROGRID]: "Site One - EE" },
+  // The first tier, the lifeline, sold as an item of its own; the rest as the energy item.
+  tierItems: { 1: "ELEC-T1" },
 };
+
+const mapping: ErpnextMapping = toErpnextMapping(stored, "Example Energy Ltd", "UGX");
 
 // 15 kWh at 250 and 30.5 kWh at 779.4, a service charge of 3,000; 18% tax.
 const invoice: IssuedInvoice = {
@@ -56,6 +68,17 @@ function fieldsOf(result: ReturnType<typeof salesInvoiceFields>): Record<string,
   return result.fields;
 }
 
+describe("toErpnextMapping", () => {
+  it("adds the connection's company, the books' currency and MGM's naming series to the stored mapping", () => {
+    expect(mapping).toEqual({
+      ...stored,
+      company: "Example Energy Ltd",
+      companyCurrency: "UGX",
+      invoiceNamingSeries: "MGM-.YYYY.-",
+    });
+  });
+});
+
 describe("salesInvoiceFields", () => {
   it("maps a bill to a draft with the bill's dates, accounts and source id", () => {
     const fields = fieldsOf(salesInvoiceFields({ ...input, billUrl: "https://mgm.example.com/go/bill" }));
@@ -79,7 +102,7 @@ describe("salesInvoiceFields", () => {
     expect(fields).not.toHaveProperty("docstatus");
   });
 
-  it("writes a row per tier with usage, the service charge, and the stored tax as an actual amount", () => {
+  it("writes a row per tier with usage, each tier's item by position or the energy item, the service charge, and the stored tax as an actual amount", () => {
     const fields = fieldsOf(salesInvoiceFields(input));
     expect(fields.items).toEqual([
       {
@@ -88,16 +111,14 @@ describe("salesInvoiceFields", () => {
         cost_center: "Site One - EE",
         description: "First 15 kWh",
         qty: 15,
-        uom: "kWh",
         rate: 250,
       },
       {
-        item_code: "ELEC-T2",
+        item_code: "ELEC",
         income_account: "Sales - EE",
         cost_center: "Site One - EE",
         description: "16 to 80 kWh",
         qty: 30.5,
-        uom: "kWh",
         rate: 779.4,
       },
       { item_code: "ELEC-SERVICE", income_account: "Sales - EE", cost_center: "Site One - EE", qty: 1, rate: 3000 },
@@ -134,13 +155,48 @@ describe("salesInvoiceFields", () => {
     expect(fields.items).toHaveLength(2);
   });
 
+  it("keys a tier's item by its position, so a renamed or unlabelled tier keeps its item", () => {
+    const renamed = {
+      ...invoice,
+      lines: [
+        { ...invoice.lines[0], label: "" },
+        { ...invoice.lines[1], label: "Standard" },
+      ],
+    };
+    const items = fieldsOf(salesInvoiceFields({ ...input, invoice: renamed })).items as Array<Record<string, unknown>>;
+    expect(items.map((row) => [row.item_code, row.description])).toEqual([
+      ["ELEC-T1", "Tier 1"],
+      ["ELEC", "Standard"],
+      ["ELEC-SERVICE", undefined],
+    ]);
+    const amounts = fieldsOf(
+      salesInvoiceFields({ ...input, invoice: renamed, mapping: { ...mapping, lineShape: "amount" } })
+    ).items as Array<Record<string, unknown>>;
+    expect(amounts[0].description).toBe("Tier 1: 15 kWh at 250 per kWh");
+  });
+
+  it("sends no unit, so each row takes its item's own", () => {
+    const items = fieldsOf(salesInvoiceFields(input)).items as Array<Record<string, unknown>>;
+    expect(items.every((row) => !("uom" in row))).toBe(true);
+  });
+
+  it("needs no tax account for a bill with no tax, nor a service charge item for a bill with none", () => {
+    const bare = { ...mapping, taxAccount: null, serviceChargeItem: null };
+    const fields = fieldsOf(
+      salesInvoiceFields({ ...input, mapping: bare, invoice: { ...invoice, tax: 0, taxRatePct: 0, serviceCharge: 0 } })
+    );
+    expect(fields.taxes).toEqual([]);
+    expect(fields.items).toHaveLength(2);
+  });
+
   it.each([
     ["invoice_not_ready", { invoice: { ...invoice, readiness: "parts_inconsistent" as const } }],
     ["invoice_not_ready", { invoice: { ...invoice, number: null } }],
     ["invoice_not_ready", { invoice: { ...invoice, net: null } }],
     ["currency_mismatch", { invoice: { ...invoice, currency: "KES" } }],
     ["cost_center_unmapped", { mapping: { ...mapping, costCenters: {} } }],
-    ["tier_item_unmapped", { mapping: { ...mapping, tierItems: { "First 15 kWh": "ELEC-T1" } } }],
+    ["tax_account_unmapped", { mapping: { ...mapping, taxAccount: null } }],
+    ["service_charge_item_unmapped", { mapping: { ...mapping, serviceChargeItem: null } }],
     [
       "invoice_empty",
       {
@@ -163,9 +219,9 @@ describe("salesInvoiceFields", () => {
     expect(salesInvoiceFields({ ...input, ...change })).toEqual({ ok: false, code });
   });
 
-  it("needs no item for a tier with no usage", () => {
-    expect(salesInvoiceFields(input).ok).toBe(true);
-    expect(mapping.tierItems).not.toHaveProperty("81 to 150 kWh");
+  it("writes no row for a tier with no usage", () => {
+    const items = fieldsOf(salesInvoiceFields(input)).items as Array<Record<string, unknown>>;
+    expect(items.map((row) => row.description)).not.toContain("81 to 150 kWh");
   });
 });
 
@@ -220,10 +276,12 @@ describe("customers", () => {
     });
   });
 
-  it("adds contact details only when the account carries them, and the mapped group and territory", () => {
+  it("adds contact details only when the mapping turns them on and the account carries them, and the mapped group and territory", () => {
+    const withContact = { ...account, customerType: "residential" as const, taxId: null, contact: { email: "k@example.com", phone: null } };
+    expect(customerFields(withContact, mapping, CUSTOMER_SOURCE)).not.toHaveProperty("email_id");
     const fields = customerFields(
-      { ...account, customerType: "residential", taxId: null, contact: { email: "k@example.com", phone: null } },
-      { ...mapping, customerGroup: "Electricity", territory: "Uganda" },
+      withContact,
+      { ...mapping, customerGroup: "Electricity", territory: "Uganda", customerContact: true },
       CUSTOMER_SOURCE
     );
     expect(fields).toEqual({
