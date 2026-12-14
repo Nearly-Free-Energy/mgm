@@ -11,15 +11,18 @@ import "server-only";
  * (§ 4.9); the host shows the gate's notice then. While it is open, the
  * page shows when the microgrid was last checked (the reader's `health`,
  * times only). Its notices are Notifying's counts, read with the person's
- * own client (./reads.ts): "Notifying is off" while it is. Nothing is read
- * live and nothing is written.
+ * own client (./reads.ts): "Notifying is off" while it is. A meter voltage
+ * summary lists its meters' own incidents (the reader's listMeterIncidents,
+ * stored rows) and their names (readDeviceNames, the person's own client
+ * under the devices staff policy); a meter's own incident names its meter
+ * the same way (MON 7, #474). Nothing is read live and nothing is written.
  */
 import type { InstallationRequest, Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { NOTIFYING_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { UUID_RE } from "@/lib/plugins/state";
 import { composeMonitoringReader } from "../compose";
 import { buildIncidentModel } from "./incident-model";
-import { pluginOn, readGatewayNames, readMicrogrid, readNotices } from "./reads";
+import { pluginOn, readDeviceNames, readGatewayNames, readMicrogrid, readNotices } from "./reads";
 import { MONITORING_REFUSALS, monitoringLoadRefusal } from "./refusals";
 
 export async function loadIncident(req: SurfaceRequest): Promise<Loaded<LoadedModel<"record">>> {
@@ -37,11 +40,18 @@ export async function loadIncident(req: SurfaceRequest): Promise<Loaded<LoadedMo
     const incident = found.data;
     if (incident.microgrid_id !== req.params.id.toLowerCase()) return MONITORING_REFUSALS.notFound;
 
+    // A meter voltage summary's meters (none for any other incident).
+    const listed = await composed.data.monitoring.listMeterIncidents(incident);
+    if (!listed.ok) return monitoringLoadRefusal(listed);
+    const meterIds = [...listed.data.map((m) => m.subject_device_id!), ...(incident.subject_device_id ? [incident.subject_device_id] : [])];
+
     let microgrid;
     let gatewayNames;
+    let meterNames;
     try {
       microgrid = await readMicrogrid(req.supabase, incident.microgrid_id);
       gatewayNames = await readGatewayNames(req.supabase, incident.subject_edge_id ? [incident.subject_edge_id] : []);
+      meterNames = await readDeviceNames(req.supabase, meterIds);
     } catch {
       return MONITORING_REFUSALS.unavailable;
     }
@@ -67,6 +77,8 @@ export async function loadIncident(req: SurfaceRequest): Promise<Loaded<LoadedMo
         lastCheckedAt,
         notices: await readNotices(req.supabase, req.organizationId, incident.id, notifyingOn),
         notifyingOn: notifyingOn === true,
+        meters: listed.data.map((m) => ({ incident: m, name: meterNames.get(m.subject_device_id!) ?? null })),
+        meterName: incident.subject_device_id ? meterNames.get(incident.subject_device_id) ?? null : null,
         fmt: req.fmt,
       }),
     };

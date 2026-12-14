@@ -52,6 +52,7 @@ const NO_SOURCE_SENTENCE =
 const WARNS_SENTENCE: Readonly<Record<string, string>> = {
   "battery-charge": " The rules page warns if the site gives no usable charge reading.",
   "battery-voltage": " The rules page warns if the site gives no usable pack voltage.",
+  "meter-voltage": " The rules page warns if no meter it reads gives a usable voltage.",
 };
 
 /**

@@ -34,11 +34,11 @@
  * The counts are the run's record (mgm_worker_runs.counts, RFC § 5.4):
  * numbers only, small, and keyed by what they count.
  */
-import type { SiteNowRead } from "@/lib/metering/site-reader";
+import type { SiteNowRead, SiteNowReadOptions } from "@/lib/metering/site-reader";
 import type { NoticeTopic } from "@/lib/notifying/topics";
 import { planEvaluation, type PlannedEvaluation } from "./evaluate";
 import type { DueMicrogrid, MonitoringWorkerRepository } from "./infrastructure/worker-repository";
-import { anyDetectorRuns } from "./rules-on";
+import { anyDetectorRuns, meterDetectorRuns } from "./rules-on";
 import type { Detector, MonitoringReading } from "./types";
 import type { MonitoringWorkerContract } from "./worker";
 
@@ -56,6 +56,13 @@ export type MonitoringRunCounts = {
   microgrids_failed: number;
   microgrids_deferred: number;
   incidents_opened: number;
+  /**
+   * Every escalation applied, whether or not it was mailed: a rise in
+   * severity, and an update at the same severity, which fn_monitoring_apply
+   * records on the incident and hands no notice for (a further battery
+   * charge level; more meters low under a meter voltage summary, MON 7
+   * #474). `notices_handed_over` counts what was mailed.
+   */
   incidents_escalated: number;
   incidents_resolved: number;
   incidents_unchecked: number;
@@ -74,7 +81,7 @@ export type MonitoringRunResult = {
 
 /** What one organization's worker scope gives the run. */
 export type OrganizationWork = {
-  siteReader: { readSiteNow(microgridId: string, options?: { signal?: AbortSignal }): Promise<SiteNowRead> };
+  siteReader: { readSiteNow(microgridId: string, options?: SiteNowReadOptions): Promise<SiteNowRead> };
   worker: MonitoringWorkerContract;
 };
 
@@ -129,15 +136,20 @@ function logFailure(step: string, error: unknown): void {
   });
 }
 
-/** Whether every notice of `evaluations` parses against the topic's shape, with the labels. */
+/**
+ * Whether every notice of `evaluations` parses against the topic's shape,
+ * with the labels. A meter's transition hands no notice over (its
+ * `noticeFacts` is null, decision 10), so it has none to parse.
+ */
 function noticesParse(
   evaluations: readonly PlannedEvaluation[],
   labels: unknown,
   topic: MonitoringRunDeps["topic"]
 ): boolean {
-  if (!evaluations.some((e) => e.transition)) return true;
+  const notices = evaluations.flatMap((e) => (e.transition && e.transition.noticeFacts !== null ? [e.transition.noticeFacts] : []));
+  if (!notices.length) return true;
   if (!topic.labels.safeParse(labels).success) return false;
-  return evaluations.every((e) => !e.transition || topic.facts.safeParse(e.transition.noticeFacts).success);
+  return notices.every((facts) => topic.facts.safeParse(facts).success);
 }
 
 export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<MonitoringRunResult> {
@@ -204,8 +216,12 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
         let read: SiteNowRead;
         try {
           // A timer holds at most about 24.8 days; the job's bound is seconds.
+          // The tenants' meters (their links and voltages) are read only
+          // while a detector that judges them runs here (meter-voltage):
+          // otherwise planEvaluation runs nothing that reads them.
           read = await siteReader.readSiteNow(microgrid.microgridId, {
             signal: AbortSignal.timeout(Math.min(remaining, 2_147_483_647)),
+            meters: meterDetectorRuns(microgrid.rules, deps.detectors),
           });
         } catch (error) {
           // The reader answers its failures; a throw is a fault in MGM.
@@ -233,6 +249,7 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
           microgridId: microgrid.microgridId,
           reading,
           gatewayEdgeIds: read.gatewayEdgeIds,
+          meterDeviceIds: read.meterDeviceIds,
           conditions: microgrid.conditions,
           rules: microgrid.rules,
           detectors: deps.detectors,
@@ -244,6 +261,12 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
           console.error("[monitoring] a notice does not parse against monitoring.incident's shape");
           await markAttempt(microgrid.microgridId);
           continue;
+        }
+        if (plan.metersLeftOut > 0) {
+          // The evaluation was full (APPLY_EVALUATIONS_MAX): the order is
+          // fixed (open meters first, then the read's order), so the same
+          // meters stay left out until fewer meters are open or covered.
+          console.warn("[monitoring] meters left out of a full evaluation", { count: plan.metersLeftOut });
         }
         evaluations = plan.evaluations;
         unreadable = read.status === "unreadable";

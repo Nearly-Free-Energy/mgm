@@ -95,6 +95,27 @@ describe("the job's state conversions", () => {
     });
   });
 
+  it("writes a meter's transition with its device and its notice facts as JSON null, so apply hands none over (#474)", () => {
+    const json = evaluationToJson({
+      detector: "meter-voltage",
+      subjectEdgeId: null,
+      subjectDeviceId: "33333333-3333-4333-8333-333333333333",
+      readEvaluatedAt: null,
+      state: STATE,
+      transition: {
+        kind: "opened",
+        severity: "warn",
+        at: T + 240_000,
+        since: T,
+        facts: { readings: 3, voltageV: 190, levelV: 207 },
+        incidentId: "22222222-2222-4222-8222-222222222222",
+        noticeFacts: null,
+      },
+    });
+    expect(json).toMatchObject({ subject_device_id: "33333333-3333-4333-8333-333333333333", transition: { notice_facts: null } });
+    expect(JSON.parse(JSON.stringify(json)).transition).toHaveProperty("notice_facts", null);
+  });
+
   it("names the leased worker and run in every call, and raises a refusal with its DETAIL", async () => {
     const rpc = vi.fn(async () => ({ data: null, error: { message: "no", details: "worker_lease_not_live" } }));
     const repository = createMonitoringWorkerRepository({ rpc } as never, { workerId: "w", runId: "r" });

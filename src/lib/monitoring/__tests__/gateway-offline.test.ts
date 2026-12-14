@@ -95,7 +95,7 @@ describe("gateway-offline: the backend", () => {
 
 describe("gateway-offline: subjects and parameters", () => {
   it("judges the site and each stored gateway", () => {
-    expect(gatewayOffline.subjects(["a", "b"])).toEqual([
+    expect(gatewayOffline.subjects({ gatewayEdgeIds: ["a", "b"], meterDeviceIds: ["m"] })).toEqual([
       { kind: "site" },
       { kind: "gateway", edgeId: "a" },
       { kind: "gateway", edgeId: "b" },

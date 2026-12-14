@@ -61,7 +61,27 @@ export type SiteNowSources = {
   battery: DeviceConfig | null;
   /** The meter read for the grid's voltage per phase. */
   gridMeter: DeviceConfig | null;
+  /**
+   * The tenants' meters read for their supply voltage: the house meters
+   * pickSiteSources chooses for the daily operations view on the
+   * microgrid's day of the read (the readable consumption meters linked to
+   * a tenant that day), by device id, at most SITE_NOW_METERS_MAX
+   * (pickSiteNowSources in capability.ts). Device ids and the source's ids
+   * only: nothing of the tenant.
+   */
+  meters: DeviceConfig[];
 };
+
+/**
+ * The most meters one present read covers on a microgrid. Each one adds
+ * three channels to its gateway's one request, and Monitoring's evaluation
+ * of a microgrid judges each as its own subject within fn_monitoring_apply's
+ * cap (APPLY_EVALUATIONS_MAX in src/lib/monitoring/evaluate.ts, 256 since
+ * 20261213110000). Monitoring's METER_SUBJECTS_MAX and its incidents'
+ * `meters` fact (1 to 200) mirror it; a test ties them. If it changes,
+ * change them and the cap together.
+ */
+export const SITE_NOW_METERS_MAX = 200;
 
 export type SiteNowRequest = {
   microgridId: string;
@@ -101,6 +121,14 @@ export type SiteNow = {
      */
     powerW?: SiteValue & { direction: "charging" | "discharging" | "idle" };
   };
+  /**
+   * One entry per requested meter (`SiteNowSources.meters`), in the order
+   * requested: the voltage of the supply it measures, in V, where the
+   * source gave one. For OpenEMS that is the highest of its phase voltages
+   * (`VoltageL1`..`L3`), so a single-phase meter's unused phases, absent or
+   * 0 V, never lower it (getOpenEmsSiteNow in openems-provider.ts).
+   */
+  meters: { deviceId: string; voltageV?: SiteValue }[];
 };
 
 /** The width of one bucket of an energy series. */

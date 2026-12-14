@@ -2,6 +2,8 @@
  * Synthetic readings for the detector tests: no real site's values.
  */
 import type { SiteNow } from "@/lib/metering/types";
+import { meterVoltage, type MeterVoltageParams } from "../detectors/meter-voltage";
+import { planEvaluation, type PlannedTransition, type StoredCondition } from "../evaluate";
 import type { MonitoringReading, Detector, DetectorState, Subject, Transition } from "../types";
 
 /** A fixed start, and the two-minute schedule RFC #454 § 5 proposes. */
@@ -14,7 +16,7 @@ export const SITE: Subject = { kind: "site" };
 export function answered(at: number, parts: Partial<Omit<SiteNow, "readAt">> = {}): MonitoringReading {
   return {
     at,
-    site: { readAt: at, gateways: [], grid: {}, battery: {}, ...parts },
+    site: { readAt: at, gateways: [], grid: {}, battery: {}, meters: [], ...parts },
   };
 }
 
@@ -50,3 +52,58 @@ export function play<P>(
 
 /** The kinds and indexes only, for compact expectations. */
 export const kinds = (played: Played) => played.transitions.map((t) => `${t.kind}@${t.index}`);
+
+/** A reading in which each meter given reads its voltage, stamped at the reading's time (absent where undefined). */
+export const meterVolts = (at: number, values: Record<string, number | undefined>): MonitoringReading =>
+  answered(at, {
+    meters: Object.entries(values).map(([deviceId, value]) => (value === undefined ? { deviceId } : { deviceId, voltageV: { value, at } })),
+  });
+
+export type MeterEvent = PlannedTransition & { detector: string; subjectDeviceId: string | null; check: number };
+
+/**
+ * Plays meter-voltage's checks through planEvaluation, as the job does: the
+ * stored conditions and open incidents carried from one check to the next.
+ * Every transition, with the check that made it: the summary's (no device)
+ * and the meters'.
+ */
+export function playMeters(checks: { reading: MonitoringReading; covered: string[] }[], params: MeterVoltageParams) {
+  const microgridId = "11111111-1111-4111-8111-111111111111";
+  let ids = 0;
+  const conditions = new Map<string, StoredCondition>();
+  const events: MeterEvent[] = [];
+  checks.forEach(({ reading, covered }, check) => {
+    const plan = planEvaluation({
+      microgridId,
+      reading,
+      gatewayEdgeIds: [],
+      meterDeviceIds: covered,
+      conditions: [...conditions.values()],
+      rules: [{ detector: "meter-voltage", enabled: true, params }],
+      detectors: [meterVoltage as Detector<unknown>],
+      newIncidentId: () => `44444444-4444-4444-8444-${String(++ids).padStart(12, "0")}`,
+    });
+    for (const e of plan.evaluations) {
+      const key = e.subjectDeviceId ?? "site";
+      let open = conditions.get(key)?.openIncidentId ?? null;
+      if (e.transition) {
+        events.push({ ...e.transition, detector: e.detector, subjectDeviceId: e.subjectDeviceId, check });
+        open = e.transition.kind === "resolved" ? null : e.transition.incidentId;
+      }
+      conditions.set(key, {
+        detector: e.detector,
+        subjectEdgeId: null,
+        subjectDeviceId: e.subjectDeviceId,
+        state: e.state,
+        readEvaluatedAt: `t${check}`,
+        openIncidentId: open,
+      });
+    }
+  });
+  return {
+    events,
+    summary: events.filter((e) => e.subjectDeviceId === null),
+    meters: events.filter((e) => e.subjectDeviceId !== null),
+    conditions,
+  };
+}

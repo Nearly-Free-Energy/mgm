@@ -57,6 +57,7 @@ function repo(overrides: Partial<MonitoringRepository> = {}): MonitoringReposito
     listRules: vi.fn(async () => ({ data: [rule], error: null })),
     listIncidents: vi.fn(async () => ({ data: [incident()], error: null })),
     getIncident: vi.fn(async () => ({ data: incident(), error: null })),
+    listMeterIncidents: vi.fn(async () => ({ data: [], error: null })),
     listOpenIncidents: vi.fn(async () => ({ data: [incident()], error: null })),
     setRule: vi.fn(async () => ({ data: rule, error: null })),
     health: vi.fn(async () => ({ data: [], error: null })),
@@ -118,11 +119,18 @@ describe("MonitoringCapability.setRule", () => {
 
   it("refuses a detector the registry does not hold, and names the first field the detector's own check refuses", async () => {
     const r = repo();
-    expect(await capability(r).setRule(MICROGRID, { detector: "meter-voltage", enabled: true, params: {} })).toMatchObject({
+    expect(await capability(r).setRule(MICROGRID, { detector: "no-such-detector", enabled: true, params: {} })).toMatchObject({
       ok: false,
       status: 400,
       code: "monitoring_detector_unknown",
       field: "detector",
+    });
+    // meter-voltage is held to its own check since MON 7 (#474).
+    expect(await capability(r).setRule(MICROGRID, { detector: "meter-voltage", enabled: true, params: {} })).toMatchObject({
+      ok: false,
+      status: 400,
+      code: "monitoring_params_invalid",
+      field: "params.confirmations",
     });
     expect(
       await capability(r).setRule(MICROGRID, { detector: "grid-outage", enabled: true, params: { ...GRID, restoreV: 40 } })
