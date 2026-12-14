@@ -17,6 +17,8 @@ function raisedCodes(): string[] {
   for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f.includes("erpnext"))) {
     const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
     for (const match of sql.matchAll(/DETAIL\s*=\s*'(erpnext_[a-z_]+)'/g)) codes.add(match[1]);
+    // A code fn_erpnext_mapping_name raises is its third argument (20261214120000).
+    for (const match of sql.matchAll(/fn_erpnext_mapping_name\([^;]*?'(erpnext_[a-z_]+)'\)/g)) codes.add(match[1]);
   }
   return [...codes].sort();
 }
@@ -25,6 +27,8 @@ describe("ERPNext's refusal codes", () => {
   it("places every code the migrations raise", () => {
     const codes = raisedCodes();
     expect(codes.length).toBeGreaterThan(0);
+    // The mapping's names, raised through fn_erpnext_mapping_name, are read too.
+    expect(codes).toEqual(expect.arrayContaining(["erpnext_invalid_receivable_account", "erpnext_invalid_territory"]));
     expect(codes.filter((code) => !Object.hasOwn(ERPNEXT_REFUSALS, code))).toEqual([]);
   });
 

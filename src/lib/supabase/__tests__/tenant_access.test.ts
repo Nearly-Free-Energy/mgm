@@ -419,9 +419,11 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
      END $$`,
   );
   if (!monitoring.ok) throw new Error(`[fixture] monitoring: ${monitoring.output}`);
-  // No API role writes the ERPNext plugin's tables (20261214100000), so the
-  // owner does: the organization's connection, its secret and a posting for
-  // the tenant's own bill. They go with the organization by cascade.
+  // No API role writes the ERPNext plugin's tables (20261214100000,
+  // 20261214120000), so the owner does: the organization's connection, its
+  // secret, a posting for the tenant's own bill and the account mapping,
+  // with the cost centre of the tenant's own microgrid and a tier's item.
+  // They go with the organization by cascade.
   const erpnext = runAsDatabaseOwner(
     `DO $$ BEGIN
        INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
@@ -430,6 +432,12 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
        VALUES ('${F.org}', public.fn_ems_encrypt_secret('fixture-secret'));
        INSERT INTO public.erpnext_postings (org_id, kind, source_id)
        VALUES ('${F.org}', 'sales_invoice', '${F.lineItem}');
+       INSERT INTO public.erpnext_mappings (org_id, receivable_account, income_account, energy_item, line_shape)
+       VALUES ('${F.org}', 'Debtors - EC', 'Sales - EC', 'ELEC', 'quantity');
+       INSERT INTO public.erpnext_mapping_cost_centers (org_id, microgrid_id, cost_center)
+       VALUES ('${F.org}', '${F.microgrid}', 'Site - EC');
+       INSERT INTO public.erpnext_mapping_tier_items (org_id, tier, item)
+       VALUES ('${F.org}', 1, 'ELEC-T1');
      END $$`,
   );
   if (!erpnext.ok) throw new Error(`[fixture] erpnext: ${erpnext.output}`);
@@ -638,6 +646,9 @@ desc("a tenant reads nothing staff-only", () => {
     edges: `microgrid_id = '${F.microgrid}'`,
     erpnext_connection_secrets: `org_id = '${F.org}'`,
     erpnext_connections: `org_id = '${F.org}'`,
+    erpnext_mapping_cost_centers: `org_id = '${F.org}'`,
+    erpnext_mapping_tier_items: `org_id = '${F.org}'`,
+    erpnext_mappings: `org_id = '${F.org}'`,
     erpnext_postings: `org_id = '${F.org}'`,
     grid_tariffs: `microgrid_id = '${F.microgrid}'`,
     invoice_counters: `community_id = '${F.community}'`,

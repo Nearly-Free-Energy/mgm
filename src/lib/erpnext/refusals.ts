@@ -1,6 +1,7 @@
 /**
  * What the ERPNext capability answers for the gate and for a refusal of the
- * database's functions (20261214100000 header item 4, 20261214110000).
+ * database's functions (20261214100000 header item 4, 20261214110000,
+ * 20261214120000).
  *
  * The functions raise with DETAIL the code. PostgREST returns it as the
  * error's `details` and puts its own HTTP status on the answer (500 for
@@ -90,6 +91,65 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
   erpnext_connection_changed: {
     status: 409,
     message: "The ERPNext connection changed while it was being tested. Test it again.",
+  },
+  erpnext_mapping_required: { status: 409, message: "Save the ERPNext account mapping first." },
+  // The mapping's (20261214120000). A name is one in the books: 1 to 140
+  // characters with no control character; whether the books hold it is the
+  // connection test's to say.
+  erpnext_invalid_receivable_account: {
+    status: 400,
+    message: "Enter the receivable account's name, 1 to 140 characters.",
+    field: "receivable_account",
+  },
+  erpnext_invalid_income_account: {
+    status: 400,
+    message: "Enter the income account's name, 1 to 140 characters.",
+    field: "income_account",
+  },
+  erpnext_invalid_tax_account: {
+    status: 400,
+    message: "The tax account's name is 1 to 140 characters, or blank for none.",
+    field: "tax_account",
+  },
+  erpnext_invalid_energy_item: {
+    status: 400,
+    message: "Enter the energy item's name, 1 to 140 characters.",
+    field: "energy_item",
+  },
+  erpnext_invalid_service_charge_item: {
+    status: 400,
+    message: "The service charge item's name is 1 to 140 characters, or blank for none.",
+    field: "service_charge_item",
+  },
+  erpnext_invalid_customer_group: {
+    status: 400,
+    message: "The customer group's name is 1 to 140 characters, or blank for the books' default.",
+    field: "customer_group",
+  },
+  erpnext_invalid_territory: {
+    status: 400,
+    message: "The territory's name is 1 to 140 characters, or blank for the books' default.",
+    field: "territory",
+  },
+  erpnext_invalid_line_shape: {
+    status: 400,
+    message: "A tier's line is written by quantity or by amount.",
+    field: "line_shape",
+  },
+  erpnext_invalid_cost_centers: {
+    status: 400,
+    message: "Give each microgrid at most one cost centre, 1 to 140 characters, for at most 500 microgrids.",
+    field: "cost_centers",
+  },
+  erpnext_microgrid_not_in_org: {
+    status: 400,
+    message: "A cost centre names a microgrid that is not one of this organization's.",
+    field: "cost_centers",
+  },
+  erpnext_invalid_tier_items: {
+    status: 400,
+    message: "Give each tier, 1 to 20, at most one item, 1 to 140 characters.",
+    field: "tier_items",
   },
 };
 
