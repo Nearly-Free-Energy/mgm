@@ -1,6 +1,6 @@
 /**
- * erpnext_records.test.ts (migration 20261214100000, RFC #494 § 3.1, § 4.3,
- * § 5.1)
+ * erpnext_records.test.ts (migrations 20261214100000 and 20261214110000, RFC
+ * #494 § 3.1, § 4.3, § 5.1)
  *
  * Verifies, against a live local Supabase through PostgREST, the ERPNext
  * plugin's records:
@@ -18,7 +18,10 @@
  *     actor, and marks only the version that was tested;
  *   - fn_erpnext_save_selection needs a connection, a verified one to turn
  *     anything on, customers for invoices and a cut-over date for invoices,
- *     and takes neither a mode outside its list nor "post".
+ *     and takes neither a mode outside its list nor "post";
+ *   - fn_erpnext_connection_secret (20261214110000) is the service role's
+ *     alone, answers the secret only for the version, address and key that
+ *     are stored, NULL otherwise, and refuses while the plugin is off.
  *
  * Self-fixturing; honors `SKIP_RLS_TESTS=1` for runs without local Supabase.
  */
@@ -109,6 +112,15 @@ function select(client: SupabaseClient, orgId: string, customers: string, invoic
 
 function verified(client: SupabaseClient, orgId: string, version: number, ok: boolean, actor: string) {
   return client.rpc("fn_erpnext_connection_verified", { _org_id: orgId, _version: version, _ok: ok, _actor: actor });
+}
+
+function secretOf(client: SupabaseClient, orgId: string, version: number, baseUrl: string, apiKey: string) {
+  return client.rpc("fn_erpnext_connection_secret", {
+    _org_id: orgId,
+    _version: version,
+    _base_url: baseUrl,
+    _api_key: apiKey,
+  });
 }
 
 async function connection(orgId: string): Promise<Connection | null> {
@@ -337,6 +349,47 @@ desc("20261214100000_erpnext_records.sql", () => {
     expectRefused((await verified(svc, F.orgEmpty, 1, true, emptyManager.userId)).error, "55000", "erpnext_not_connected");
     expectRefused((await verified(svc, F.org, 2, true, manager.userId)).error, "55000", "erpnext_connection_changed");
     expect((await connection(F.org))?.verified_version).toBeNull();
+  });
+
+  // ── Reading the secret ─────────────────────────────────────────────────────
+
+  it("only the service role may run fn_erpnext_connection_secret", async () => {
+    const [grants] = ownerRows<Record<string, boolean>>(
+      `SELECT ${["anon", "authenticated", "service_role", "mgm_agent"]
+        .map((r) => `has_function_privilege('${r}', 'public.fn_erpnext_connection_secret(uuid,integer,text,text)', 'EXECUTE') AS ${r}`)
+        .join(", ")}`,
+    );
+    expect(grants).toEqual({ anon: false, authenticated: false, service_role: true, mgm_agent: false });
+    const args: [number, string, string] = [1, GOOD._base_url, GOOD._api_key];
+    expectDenied((await secretOf(manager.client, F.org, ...args)).error);
+    expectDenied((await secretOf(clientAs(testAnonKey()!), F.org, ...args)).error);
+    expectDenied((await secretOf(clientAs(await mintAgentJwt(manager.userId)), F.org, ...args)).error);
+  });
+
+  it("answers the secret for the stored version, address and key, and NULL for anything else", async () => {
+    const stored = await connection(F.org);
+    expect(stored).toMatchObject({ version: 1, base_url: GOOD._base_url, api_key: GOOD._api_key });
+    const match = await secretOf(svc, F.org, 1, GOOD._base_url, GOOD._api_key);
+    expect(match.error).toBeNull();
+    expect(match.data).toBe(GOOD._api_secret);
+    for (const [version, baseUrl, apiKey] of [
+      [2, GOOD._base_url, GOOD._api_key],
+      [1, "https://other.example.test", GOOD._api_key],
+      [1, `${GOOD._base_url}/`, GOOD._api_key],
+      [1, GOOD._base_url, "another-key"],
+    ] as const) {
+      const mismatch = await secretOf(svc, F.org, version, baseUrl, apiKey);
+      expect(mismatch.error).toBeNull();
+      expect(mismatch.data).toBeNull();
+    }
+    // An organization with the plugin on and no connection saved.
+    const none = await secretOf(svc, F.orgEmpty, 1, GOOD._base_url, GOOD._api_key);
+    expect(none.error).toBeNull();
+    expect(none.data).toBeNull();
+  });
+
+  it("refuses while the plugin is off", async () => {
+    expectRefused((await secretOf(svc, F.orgOff, 1, GOOD._base_url, GOOD._api_key)).error, "55000", "erpnext_disabled");
   });
 
   // ── The selection ──────────────────────────────────────────────────────────

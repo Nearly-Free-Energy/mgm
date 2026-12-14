@@ -2947,6 +2947,15 @@ export type Database = {
       fn_entity_delete_edge: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_microgrid: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_org: { Args: { p_id: string }; Returns: number }
+      fn_erpnext_connection_secret: {
+        Args: {
+          _api_key: string
+          _base_url: string
+          _org_id: string
+          _version: number
+        }
+        Returns: string
+      }
       fn_erpnext_connection_verified: {
         Args: {
           _actor: string
