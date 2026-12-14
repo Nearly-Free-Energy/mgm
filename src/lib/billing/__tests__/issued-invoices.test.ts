@@ -47,8 +47,8 @@ describe("toIssuedInvoice", () => {
       taxRatePct: 18,
     });
     expect(invoice.lines).toEqual([
-      { label: "T1", quantityKwh: 15, ratePerKwh: 250, amount: 3750 },
-      { label: "T2", quantityKwh: 38.214, ratePerKwh: 779.4, amount: 29784 },
+      { tier: 1, label: "T1", quantityKwh: 15, ratePerKwh: 250, amount: 3750 },
+      { tier: 2, label: "T2", quantityKwh: 38.214, ratePerKwh: 779.4, amount: 29784 },
     ]);
     // The parts add up, on the invoice as on the bill.
     const lines = invoice.lines.reduce((sum, l) => sum + l.amount, 0);
@@ -115,9 +115,35 @@ describe("toIssuedInvoice", () => {
     expect(invoice.currency).toBe("UGX");
   });
 
-  it("a line whose label the tariff does not name has no rate", () => {
+  it("a line whose tier the tariff does not have, at its position and with its label, has no rate", () => {
     const invoice = toIssuedInvoice(source(20, { tariffTiers: [{ label: "T1", rate_per_kwh: 250 }] }));
     expect(invoice.lines.map((l) => l.ratePerKwh)).toEqual([250, null]);
+    const renamed = toIssuedInvoice(source(20, { tariffTiers: [TIERS[0], { label: "T2 renamed", rate_per_kwh: 779.4 }] }));
+    expect(renamed.lines.map((l) => l.ratePerKwh)).toEqual([250, null]);
+  });
+
+  it("numbers each line by its tier's position, and takes the rate of that tier even where labels repeat or are absent", () => {
+    const same = [
+      { label: "Energy", min_kwh: 1, max_kwh: 15, rate_per_kwh: 250 },
+      { label: "Energy", min_kwh: 16, max_kwh: null, rate_per_kwh: 779.4 },
+    ];
+    const calc = calculateTieredCost(20, same, 7320, 0.18);
+    const repeated = toIssuedInvoice(source(20, { tariffTiers: same, tier_breakdown: calc.tierBreakdown }));
+    expect(repeated.lines.map((l) => [l.tier, l.label, l.ratePerKwh])).toEqual([
+      [1, "Energy", 250],
+      [2, "Energy", 779.4],
+    ]);
+    // A tier saved without a label (TierEditor sends one back as it was): its line has none either.
+    const unlabelled = [
+      { min_kwh: 1, max_kwh: 15, rate_per_kwh: 250 },
+      { min_kwh: 16, max_kwh: null, rate_per_kwh: 779.4 },
+    ];
+    const bare = calculateTieredCost(20, unlabelled as typeof TIERS, 7320, 0.18);
+    const absent = toIssuedInvoice(source(20, { tariffTiers: unlabelled as typeof TIERS, tier_breakdown: bare.tierBreakdown }));
+    expect(absent.lines.map((l) => [l.tier, l.label, l.ratePerKwh])).toEqual([
+      [1, "", 250],
+      [2, "", 779.4],
+    ]);
   });
 });
 

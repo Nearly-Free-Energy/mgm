@@ -38,9 +38,9 @@ const invoice: IssuedInvoice = {
   period: { id: "66666666-6666-4666-8666-666666666666", startDate: "2026-11-01", endDate: "2026-11-30" },
   currency: "UGX",
   lines: [
-    { label: "First 15 kWh", quantityKwh: 15, ratePerKwh: 250, amount: 3750 },
-    { label: "16 to 80 kWh", quantityKwh: 30.5, ratePerKwh: 779.4, amount: 23772 },
-    { label: "81 to 150 kWh", quantityKwh: 0, ratePerKwh: 900, amount: 0 },
+    { tier: 1, label: "First 15 kWh", quantityKwh: 15, ratePerKwh: 250, amount: 3750 },
+    { tier: 2, label: "16 to 80 kWh", quantityKwh: 30.5, ratePerKwh: 779.4, amount: 23772 },
+    { tier: 3, label: "81 to 150 kWh", quantityKwh: 0, ratePerKwh: 900, amount: 0 },
   ],
   serviceCharge: 3000,
   net: 30522,
@@ -146,7 +146,7 @@ describe("salesInvoiceFields", () => {
       {
         invoice: {
           ...invoice,
-          lines: [{ label: "First 15 kWh", quantityKwh: 0, ratePerKwh: 250, amount: 0 }],
+          lines: [{ tier: 1, label: "First 15 kWh", quantityKwh: 0, ratePerKwh: 250, amount: 0 }],
           net: 0,
           tax: 0,
           taxRatePct: 0,
@@ -157,7 +157,7 @@ describe("salesInvoiceFields", () => {
     ],
     [
       "tier_rate_unknown",
-      { invoice: { ...invoice, lines: [{ label: "First 15 kWh", quantityKwh: 15, ratePerKwh: null, amount: 3750 }] } },
+      { invoice: { ...invoice, lines: [{ tier: 1, label: "First 15 kWh", quantityKwh: 15, ratePerKwh: null, amount: 3750 }] } },
     ],
   ])("refuses with %s", (code, change) => {
     expect(salesInvoiceFields({ ...input, ...change })).toEqual({ ok: false, code });

@@ -42,11 +42,26 @@ import { storedBillParts, type BillPartColumns } from "./bill-parts";
  * bill's total. The rate and the quantity are there to be shown.
  */
 export type IssuedInvoiceLine = {
-  /** The tier's label, as the tariff names it. */
+  /**
+   * The tier's position in the bill's tariff, 1 for the first. A bill's
+   * tier breakdown is written in tier order from the first tier with no
+   * gap (calculateTieredCost in ./calculations.ts), so its line i is tier
+   * i + 1. A tier has no id and its label is optional and not unique, so a
+   * recorder that keys anything by tier keys it by this (the ERPNext
+   * mapping's tier items, RFC #494 § 7). If the breakdown ever skips a
+   * tier or changes its order, this is no longer the tier's position.
+   */
+  tier: number;
+  /** The tier's label, as the tariff names it; may be empty, since a tier's label is optional. */
   label: string;
   /** Energy in the line, in kWh. */
   quantityKwh: number;
-  /** The tariff's rate for the tier, per kWh; null if the tariff no longer names the label. */
+  /**
+   * The tariff's rate for the tier, per kWh: the rate of the tariff's tier
+   * at the line's position, when that tier has the line's label (or both
+   * have none); null otherwise, as when the tariff the period is pinned to
+   * no longer has that tier there.
+   */
   ratePerKwh: number | null;
   /** The line's amount, in the currency's major unit. */
   amount: number;
@@ -115,7 +130,7 @@ export function addDays(date: string, days: number): string {
 export function toIssuedInvoice(source: IssuedInvoiceSource): IssuedInvoice {
   const parts = storedBillParts(source);
   const total = Number(source.total_amount);
-  const rateByLabel = new Map((source.tariffTiers ?? []).map((t) => [t.label, t.rate_per_kwh]));
+  const tariffTiers = source.tariffTiers ?? [];
   const issued = source.issue_date !== null && source.invoice_number !== null;
 
   let readiness: IssuedInvoiceReadiness = "ready";
@@ -136,12 +151,19 @@ export function toIssuedInvoice(source: IssuedInvoiceSource): IssuedInvoice {
     communityId: source.microgrid.community_id,
     period: { id: source.period.id, startDate: source.period.start_date, endDate: source.period.end_date },
     currency: source.microgrid.currency?.trim() || "UGX",
-    lines: (source.tier_breakdown ?? []).map((line) => ({
-      label: line.label,
-      quantityKwh: line.kwh,
-      ratePerKwh: rateByLabel.get(line.label) ?? null,
-      amount: line.amount,
-    })),
+    // By position, not by label: two tiers may share a label, and a label
+    // may be absent. The label must agree too, so a line read against a
+    // tariff it was not calculated with has no rate rather than another's.
+    lines: (source.tier_breakdown ?? []).map((line, i) => {
+      const tier = tariffTiers[i];
+      return {
+        tier: i + 1,
+        label: line.label ?? "",
+        quantityKwh: line.kwh,
+        ratePerKwh: tier && (tier.label ?? "") === (line.label ?? "") ? tier.rate_per_kwh : null,
+        amount: line.amount,
+      };
+    }),
     serviceCharge: parts?.serviceCharge ?? null,
     net: parts?.net ?? null,
     tax: parts?.tax ?? null,
