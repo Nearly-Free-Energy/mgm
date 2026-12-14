@@ -148,8 +148,9 @@ export function createSupabaseMonitoringRepository(supabase: SupabaseClient): Mo
         .not("subject_device_id", "is", null)
         .or(`resolved_at.is.null,resolved_at.gte.${new Date(span.openedAt).toISOString()}`);
       if (span.resolvedAt !== null) query = query.lte("opened_at", new Date(span.resolvedAt).toISOString());
-      // Open ones first, then the newest, so the limit drops the oldest
-      // resolved ones of a long summary, never a meter still low.
+      // Open ones first (newest opened first), then the resolved ones, most
+      // recently resolved first, so the limit drops the earliest resolved
+      // ones of a long summary, never a meter still low.
       return outcome(
         await query
           .order("resolved_at", { ascending: false, nullsFirst: true })

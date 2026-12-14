@@ -47,10 +47,10 @@ export interface MonitoringCapabilityContract {
   /**
    * For a meter voltage summary incident (MON 7, #474): the meters' own
    * incidents behind it, those whose open span overlaps the summary's,
-   * open ones first, then the newest opened, at most 200 (so the limit drops
-   * the oldest resolved ones, never a meter still low); none for any other
-   * incident. Stored rows under the incidents policy, as getIncident reads
-   * them.
+   * open ones first (newest opened first), then the resolved ones, most
+   * recently resolved first, at most 200 (so the limit drops the earliest
+   * resolved ones, never a meter still low); none for any other incident.
+   * Stored rows under the incidents policy, as getIncident reads them.
    */
   listMeterIncidents(summary: MonitoringIncident): Promise<MonitoringResult<MonitoringIncident[]>>;
   /**
@@ -126,7 +126,8 @@ export interface MonitoringRepository {
   /**
    * The meters' own meter voltage incidents of a microgrid whose open span
    * overlaps [openedAt, resolvedAt] (resolvedAt null: still open), open
-   * ones first, then the newest, at most `limit`.
+   * ones first (newest opened first), then the resolved ones, most recently
+   * resolved first, at most `limit`.
    */
   listMeterIncidents(
     microgridId: string,
