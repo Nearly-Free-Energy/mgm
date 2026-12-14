@@ -261,9 +261,10 @@ const MONITORING_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/monitoring\/rules$/];
 
 // Save an organization's ERPNext connection (PUT) and test it (POST),
 // erpnext.save-connection and erpnext.test-connection (RFC #494 § 4.3, § 14
-// amendment 10). The plugin is off for every organization until a manager
+// amendment 10), and save its account mapping (PUT), erpnext.save-mapping
+// (RFC #494 § 7). The plugin is off for every organization until a manager
 // turns it on.
-const ERPNEXT_API_ROUTES = [/^\/api\/organizations\/[^/]+\/erpnext\/(?:connection|test)$/];
+const ERPNEXT_API_ROUTES = [/^\/api\/organizations\/[^/]+\/erpnext\/(?:connection|test|mapping)$/];
 
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the

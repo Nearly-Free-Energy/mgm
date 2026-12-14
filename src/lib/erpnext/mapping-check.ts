@@ -247,3 +247,47 @@ export async function checkMapping(client: MappingCheckClient, input: MappingChe
     throw error;
   }
 }
+
+/**
+ * Each field as a test's answer names it, and, for the two kept per
+ * microgrid or tier, its plural. Short on purpose: a test's `error` must
+ * reach a person whole within the GUI host's 300 characters (failureOf in
+ * src/lib/gui/host/client/invoke.ts), which __tests__/responses.test.ts
+ * checks for every set of fields at their largest counts. The findings
+ * themselves say which entry and what is wrong with it; the plugin page
+ * (docs/plugins/erpnext.md) says what each problem means.
+ */
+export const MAPPING_FIELD_WORDS: Record<MappingField, { one: string; many?: string }> = {
+  company: { one: "the company" },
+  receivable_account: { one: "the receivable account" },
+  income_account: { one: "the income account" },
+  tax_account: { one: "the tax account" },
+  energy_item: { one: "the energy item" },
+  service_charge_item: { one: "the service charge item" },
+  tier_item: { one: "1 tier item", many: "tier items" },
+  cost_center: { one: "1 cost centre", many: "cost centres" },
+  customer_group: { one: "the customer group" },
+  territory: { one: "the territory" },
+};
+
+/** "a", "a and b", "a, b and c". */
+function listed(items: string[]): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * The fields the findings are about, in field order, each once, with a
+ * count for tier items and cost centres: "the receivable account, 2 tier
+ * items and 3 cost centres". Empty for no findings.
+ */
+export function describeMappingFindings(findings: readonly MappingFinding[]): string {
+  const counts = new Map<MappingField, number>();
+  for (const finding of findings) counts.set(finding.field, (counts.get(finding.field) ?? 0) + 1);
+  return listed(
+    MAPPING_FIELDS.filter((field) => counts.has(field)).map((field) => {
+      const words = MAPPING_FIELD_WORDS[field];
+      const count = counts.get(field) ?? 0;
+      return count > 1 && words.many ? `${count} ${words.many}` : words.one;
+    })
+  );
+}

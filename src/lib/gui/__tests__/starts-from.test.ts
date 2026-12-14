@@ -53,6 +53,7 @@ const STARTS_FROM: Readonly<Record<Id, StartsFrom>> = {
   "community.update-tenant": "any",
   "erpnext.save-connection": "any",
   "erpnext.test-connection": "any",
+  "erpnext.save-mapping": "any",
   "metering.check-connection": "any",
   "metering.delete-edge": "any",
   "metering.edit-device": "any",

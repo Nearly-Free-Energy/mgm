@@ -95,6 +95,7 @@ const ACTION_IDS = [
   "community.update-microgrid",
   "community.update-tenant",
   "erpnext.save-connection",
+  "erpnext.save-mapping",
   "erpnext.test-connection",
   "metering.check-connection",
   "metering.delete-edge",
