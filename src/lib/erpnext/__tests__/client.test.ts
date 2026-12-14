@@ -151,6 +151,75 @@ describe("ErpnextClient", () => {
     );
   });
 
+  it("stops reading an answer once it passes the limit, and refuses a larger declared length unread", async () => {
+    // Books that stream without end: each pull hands out 64 KiB more.
+    let pulled = 0;
+    let cancelled = false;
+    const endless = clientWith(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulled += 1;
+              controller.enqueue(new Uint8Array(64 * 1024).fill(0x20));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 200 }
+        )
+    );
+    expect(await codeOf(endless.client.loggedUser())).toBe("erpnext_bad_response");
+    expect(cancelled).toBe(true);
+    // 2,000,000 bytes is passed on the 31st chunk; a pull or two may run ahead.
+    expect(pulled).toBeLessThanOrEqual(34);
+
+    // A doctype's meta may be larger, up to its own limit.
+    pulled = 0;
+    cancelled = false;
+    expect(await codeOf(endless.client.doctypeMeta("Sales Invoice"))).toBe("erpnext_bad_response");
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeGreaterThan(34);
+    expect(pulled).toBeLessThanOrEqual(126);
+
+    // Pulled only when read (highWaterMark 0), so `read` says whether it was.
+    let read = false;
+    const declared = clientWith(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                read = true;
+                controller.close();
+              },
+            },
+            { highWaterMark: 0 }
+          ),
+          { status: 200, headers: { "Content-Length": "2000001" } }
+        )
+    );
+    expect(await codeOf(declared.client.loggedUser())).toBe("erpnext_bad_response");
+    expect(read).toBe(false);
+
+    // An answer within the limit, in many chunks, is read whole.
+    const body = new TextEncoder().encode(JSON.stringify({ message: "mgm@books.example.com" }));
+    const chunked = clientWith(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              for (const byte of body) controller.enqueue(Uint8Array.of(byte));
+              controller.close();
+            },
+          }),
+          { status: 200 }
+        )
+    );
+    await expect(chunked.client.loggedUser()).resolves.toBe("mgm@books.example.com");
+  });
+
   it("tells a timeout from books that cannot be reached", async () => {
     const slow = clientWith(
       (call) =>

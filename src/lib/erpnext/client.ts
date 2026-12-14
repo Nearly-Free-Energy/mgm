@@ -74,8 +74,8 @@ export type ErpnextDoctypeMeta = {
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
-/** The largest answer read. A list here asks for a few fields of a few rows. */
-const MAX_RESPONSE_CHARS = 2_000_000;
+/** The largest answer read, in bytes. A list here asks for a few fields of a few rows. */
+const MAX_RESPONSE_BYTES = 2_000_000;
 
 /**
  * The largest doctype meta read. `getdoctype` answers with the doctype's
@@ -84,13 +84,45 @@ const MAX_RESPONSE_CHARS = 2_000_000;
  * 0.5 to 1.5 MB, and grows with the books' language. Measure it on real
  * books before lowering this.
  */
-const MAX_META_RESPONSE_CHARS = 8_000_000;
+const MAX_META_RESPONSE_BYTES = 8_000_000;
 
 /** Where a successful answer is read from. */
 type AnswerKey = "data" | "message" | "docs";
 
 /** Frappe's exception classes for a unique field that already holds the value. */
 const DUPLICATE_EXCEPTIONS = new Set(["DuplicateEntryError", "UniqueValidationError"]);
+
+/**
+ * A body as text, or null when it is longer than `maxBytes`. A declared
+ * Content-Length over the limit is refused before any of the body is read;
+ * otherwise the bytes are counted as they arrive and the read is cancelled
+ * as soon as the count passes the limit, so books that stream without end
+ * leave no more than the limit in memory, whatever the call's time limit.
+ * No body reads as empty.
+ */
+async function readCapped(response: Response, maxBytes: number): Promise<string | null> {
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let count = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    count += value.byteLength;
+    if (count > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -176,7 +208,7 @@ export class ErpnextClient {
       "/api/method/frappe.desk.form.load.getdoctype",
       { doctype },
       options,
-      { answer: "docs", maxChars: MAX_META_RESPONSE_CHARS }
+      { answer: "docs", maxBytes: MAX_META_RESPONSE_BYTES }
     );
     return parseMeta(doctype, docs);
   }
@@ -282,7 +314,7 @@ export class ErpnextClient {
     path: string,
     body: unknown,
     options: CallOptions,
-    read: { answer?: AnswerKey; maxChars?: number } = {}
+    read: { answer?: AnswerKey; maxBytes?: number } = {}
   ): Promise<unknown> {
     const checked = validateBackendUrl(this.connection.baseUrl.replace(/\/+$/, "") + path);
     if (!checked.ok || !checked.url.startsWith("https://")) throw new ErpnextError("erpnext_url_refused");
@@ -291,7 +323,7 @@ export class ErpnextClient {
     const signal = options.signal ? AbortSignal.any([options.signal, ownTimeout]) : ownTimeout;
 
     let response: Response;
-    let text: string;
+    let text: string | null;
     try {
       response = await this.fetchImpl(checked.url, {
         method,
@@ -304,7 +336,7 @@ export class ErpnextClient {
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      text = await response.text();
+      text = await readCapped(response, read.maxBytes ?? MAX_RESPONSE_BYTES);
     } catch {
       // The cause is dropped on purpose: a fetch error can quote the address.
       // A caller's own deadline (an AbortSignal.timeout it passed) is a
@@ -316,7 +348,7 @@ export class ErpnextClient {
       throw new ErpnextError(ownTimeout.aborted || callerTimedOut ? "erpnext_timeout" : "erpnext_unreachable");
     }
 
-    if (text.length > (read.maxChars ?? MAX_RESPONSE_CHARS)) throw new ErpnextError("erpnext_bad_response");
+    if (text === null) throw new ErpnextError("erpnext_bad_response");
 
     let parsed: unknown;
     try {
