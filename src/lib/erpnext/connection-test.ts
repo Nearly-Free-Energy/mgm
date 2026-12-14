@@ -17,20 +17,56 @@ import type { CallOptions, ErpnextClient, ErpnextDoctypeMeta } from "./client";
 import { ErpnextError, type ErpnextErrorCode } from "./errors";
 import { INVOICE_NUMBER_FIELD, SOURCE_ID_FIELD } from "./source-id";
 
-/** Each way the books can be set up short of what MGM needs, and what it means. */
+/**
+ * Each way the books can be set up short of what MGM needs, in the words a
+ * test's answer is built from (describeFindings). A finding about one
+ * doctype says what that doctype still needs, so an answer names the
+ * doctype once for all of its findings; the other two are sentences of
+ * their own. They are short on purpose: a failed test's `error` must reach
+ * a person whole, and the GUI host keeps only its first 300 characters
+ * (failureOf in src/lib/gui/host/client/invoke.ts), so
+ * __tests__/responses.test.ts checks every combination a test can report
+ * against that limit; if the host keeps more or fewer, revisit both. The
+ * plugin page (docs/plugins/erpnext.md) says what to do about each.
+ */
 export const CONNECTION_FINDINGS = {
-  integration_user_is_administrator:
-    "The API key signs in as Administrator. Make a key for an integration user of its own.",
-  company_missing: "The books have no company with this exact name that the integration user may read.",
-  customer_source_id_missing: "Customer has no Data field named mgm_source_id.",
-  customer_source_id_not_unique: "Customer's mgm_source_id field is not marked unique.",
-  invoice_source_id_missing: "Sales Invoice has no Data field named mgm_source_id.",
-  invoice_source_id_not_unique: "Sales Invoice's mgm_source_id field is not marked unique.",
-  invoice_number_missing: "Sales Invoice has no field named mgm_invoice_number.",
-  invoice_naming_series_missing: "Sales Invoice is not named by a series that includes MGM's series.",
-} as const;
+  integration_user_is_administrator: { of: null, words: "Use an integration user's key, not Administrator's." },
+  company_missing: { of: null, words: "That user reads no company of exactly this name." },
+  customer_source_id_missing: { of: "Customer", words: "a Data field mgm_source_id" },
+  customer_source_id_not_unique: { of: "Customer", words: "mgm_source_id marked unique" },
+  invoice_source_id_missing: { of: "Sales Invoice", words: "a Data field mgm_source_id" },
+  invoice_source_id_not_unique: { of: "Sales Invoice", words: "mgm_source_id marked unique" },
+  invoice_number_missing: { of: "Sales Invoice", words: "a field mgm_invoice_number" },
+  invoice_naming_series_missing: { of: "Sales Invoice", words: "MGM's naming series" },
+} as const satisfies Record<string, { of: string | null; words: string }>;
 
 export type ConnectionFinding = keyof typeof CONNECTION_FINDINGS;
+
+/** "a", "a and b", "a, b and c". */
+function listed(items: string[]): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * The findings as sentences, in the order given: each finding of its own
+ * as written, and each doctype's findings as one sentence of what it needs
+ * ("Sales Invoice needs a field mgm_invoice_number and MGM's naming
+ * series."), where its first finding falls. Empty for no findings.
+ */
+export function describeFindings(findings: readonly ConnectionFinding[]): string {
+  const parts: ({ sentence: string } | { of: string; needs: string[] })[] = [];
+  for (const finding of findings) {
+    const { of, words } = CONNECTION_FINDINGS[finding];
+    if (of === null) {
+      parts.push({ sentence: words });
+      continue;
+    }
+    const part = parts.find((p) => "of" in p && p.of === of);
+    if (part && "needs" in part) part.needs.push(words);
+    else parts.push({ of, needs: [words] });
+  }
+  return parts.map((p) => ("sentence" in p ? p.sentence : `${p.of} needs ${listed(p.needs)}.`)).join(" ");
+}
 
 /** Where a test stopped on an error: signing in, or reading the setup after it. */
 export type ConnectionTestStep = "login" | "setup";

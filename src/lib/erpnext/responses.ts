@@ -13,7 +13,7 @@
  * Pure: no clock, no database, no server-only import.
  */
 import type { ConnectionSummary, ConnectionTestAnswer } from "./capability";
-import { CONNECTION_FINDINGS } from "./connection-test";
+import { describeFindings } from "./connection-test";
 import { ERPNEXT_ERROR_MESSAGES } from "./errors";
 import type { ErpnextFailure } from "./refusals";
 
@@ -74,7 +74,9 @@ export function testAnswer(answer: ConnectionTestAnswer): RouteAnswer {
       },
     };
   }
-  const found = findings.map((f) => CONNECTION_FINDINGS[f]).join(" ");
+  // Whole within the host's 300 characters for every combination a test
+  // can report (CONNECTION_FINDINGS, __tests__/responses.test.ts).
+  const found = describeFindings(findings);
   if (answer.error) {
     return {
       status: 502,
@@ -82,7 +84,7 @@ export function testAnswer(answer: ConnectionTestAnswer): RouteAnswer {
         passed: false,
         findings,
         recorded,
-        error: [ERPNEXT_ERROR_MESSAGES[answer.error], found].filter(Boolean).join(" "),
+        error: found ? `${ERPNEXT_ERROR_MESSAGES[answer.error]} Found before it stopped: ${found}` : ERPNEXT_ERROR_MESSAGES[answer.error],
         code: "erpnext_test_failed",
         reason: answer.error,
       },
