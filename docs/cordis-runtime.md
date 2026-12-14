@@ -121,6 +121,8 @@ its composer does not:
 | `composeCommunityManagement`, `composeMetering` | yes (`authorizeOrganization`) | yes: `409`, or `503` when plugin state cannot be read |
 | `composeBilling` | yes | yes: `409`, or `503` when plugin state cannot be read |
 | `composeOperations` | yes | yes, reads included: `409 operations_disabled`, or `503` when plugin state cannot be read |
+| `composeNotifying`, `composeMonitoring` | yes | yes, reads included: `409`, or `503` when plugin state cannot be read |
+| `composeErpnext` | yes | yes: `409 erpnext_disabled`, or `503` when plugin state cannot be read |
 | `composePayments` | yes | new checkouts only, in the Payments capability (see "Payments" below) |
 | `composePaymentsPublic` | no — no user session; see below | new checkouts only, in the Payments capability |
 | `composeBillingReview` | no | no |
@@ -251,6 +253,28 @@ was last checked, stay readable while Monitoring is off; it is not in
 `monitoringWorker` (the job's two per-microgrid steps, in
 `REQUEST_SERVICES`) and not the capability, which needs a person. Both
 composers take the detectors from the root's `monitoringDetectors`.
+
+`composeErpnext` (`src/lib/erpnext/compose.ts`, RFC #494 § 4.3, § 14
+amendment 10) is built the same way: `authorizeOrganization`, then
+`isPluginEnabledForOrg` (`409 erpnext_disabled`, `503
+erpnext_gate_unavailable`), then one scope in which `ErpnextPlugin` loads
+after `requireOrganizationAudience` and provides `erpnextScope` and
+`erpnext` (both in `REQUEST_SERVICES`). It is in `COMPOSERS`. Only after
+those checks does it make the service store
+(`src/lib/erpnext/infrastructure/connection-secret.ts`, the plugin's only
+reach for the service role), which builds its client on its first call. The
+capability saves a connection with `fn_erpnext_save_connection` on the
+caller's own client, and tests one by reading it on the caller's own client,
+decrypting its secret on the service role with
+`fn_erpnext_connection_secret` bound to the version, address and key it
+read, calling the books, and recording the result with
+`fn_erpnext_connection_verified`, the caller as `_actor`; it re-reads the
+plugin's state before either. Its GUI contribution
+(`src/lib/erpnext/surface.ts`, registered by `ErpnextSurfacePlugin`) is two
+actions and no view yet: `erpnext.save-connection` (`PUT
+/api/organizations/[id]/erpnext/connection`) and `erpnext.test-connection`
+(`POST /api/organizations/[id]/erpnext/test`), both composing
+`composeErpnext`.
 
 Monitoring's GUI contribution (`src/lib/monitoring/surface.ts`, registered by
 `MonitoringSurfacePlugin`, MON 6, #473) is the `monitoring.incidents` list,
