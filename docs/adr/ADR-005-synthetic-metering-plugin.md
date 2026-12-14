@@ -36,7 +36,7 @@ was left: billing readings and a dataset to bill.
    provider exists only while `MGM_METERING_FIXTURES` is on, serves only a
    microgrid whose edges are all synthetic, and refuses a microgrid that mixes
    synthetic and real edges (409). Production never sets the variable. There
-   is no per-organization switch, no plugin row and no migration.
+   is no per-organization switch and no plugin row.
 3. **Readings only for the demonstration meters.** The generator answers only
    for the eight `SYNTHETIC-METER-001..008` meters of the dataset
    (`src/lib/metering/fixture/demo-dataset.ts`). Any other device on a
@@ -69,15 +69,39 @@ was left: billing readings and a dataset to bill.
    is off, and if it is turned on later a microgrid that mixes it with real
    edges is refused (409). The loader runs as the database owner and is the
    intended way to create the demonstration edge.
+7. **Bills from synthetic readings are marked, and only a synthetic payment
+   provider may settle them** (#506). `billing_line_items.synthetic` is true
+   for a bill whose meter is on a `SYNTHETIC-EDGE-` edge. A trigger
+   (`trg_billing_line_item_mark_synthetic`, migration `20261214120000`) sets
+   it on every insert and update, whatever the writer sends, and once true it
+   stays true, even when the device or edge is later deleted. The marker is by
+   meter, not by reading source, so a bill typed in by hand for a
+   demonstration meter is marked too. A second trigger
+   (`trg_payment_attempt_synthetic_guard`) refuses a payment attempt for a
+   marked bill unless its merchant account's provider is `synthetic`. Every
+   online settlement goes through an attempt (reserve, verify, reconcile), so
+   no real provider can collect for or settle such a bill. The Payments
+   capability refuses the same case first, before it reuses or reserves an
+   attempt, with `payments_synthetic_bill` (409), which the pay page shows as
+   "pay your operator the usual way" (`providerMayCollect`,
+   `SYNTHETIC_PAYMENT_PROVIDER` in `src/lib/payments/providers/types.ts`). No
+   synthetic payment provider exists yet, and `payment_merchant_accounts`
+   admits `pesapal` only, so today a marked bill cannot be paid online at all;
+   a synthetic payment provider adds its name to that constraint and to the
+   registry, and the guard needs no change. Recording a payment by hand
+   (`PATCH .../payment-status`) is a person recording money received, not a
+   provider, and is not restricted. If decision 6's direct insert puts a
+   `SYNTHETIC-EDGE-` edge on a real microgrid, its meters' bills are marked and
+   cannot be paid online: it fails closed.
 
 ## Consequences
 
 - Better: an evaluator can generate a reproducible sample bill, including
   missing-data cases, with no external credentials, and check it against the
   figures in docs/setup.md § "Synthetic billing demonstration".
-- Better: no new provider, plugin, route, table or migration; the per-
-  organization plugin row and its "missing row means off" special case are
-  gone.
+- Better: no new provider, plugin, route or table; the per-organization
+  plugin row and its "missing row means off" special case are gone. The one
+  migration (`20261214120000`, decision 7) adds a column and two triggers.
 - Worse: a demonstration tenant's usage views (`meter-energy.ts`, keyed on the
   microgrid's and device's UUIDs) and its bill (`demo-readings.ts`, keyed on
   the component id) show different generated figures. Both are marked or
@@ -89,11 +113,13 @@ was left: billing readings and a dataset to bill.
   usage). `POST /api/metering/readings` still selects only OpenEMS, so it
   answers 503 for the demonstration microgrid; reading it through the
   registry's selection is a follow-up for the tutorial.
-- Follow-up, not done here because it touches billing and payments: bills
-  computed from synthetic readings are not marked synthetic. The rule to add
-  is that they can only be settled by the synthetic payment provider (OSS 15,
-  #252). Until then the loader's refusals and the community's empty payment
-  override keep them away from a real checkout.
+- Better: a bill from synthetic readings cannot reach a real checkout even if
+  an operator changes the demonstration community's payment override, since
+  the marker and the attempt guard are in the database (decision 7, #506).
+- Watch: the edge prefix is written in the migration as well as in
+  `SYNTHETIC_EDGE_ID_PREFIX`; if it ever changes, a new migration changes the
+  triggers. A synthetic payment provider, when one is built, needs its
+  merchant-account provider name to be exactly `synthetic`.
 - Coverage: the unit tests stop at the provider. A database-backed test that
   generates the September bills from the loaded rows, or a recorded manual
   run of the walkthrough, is still owed before OSS 14 closes.

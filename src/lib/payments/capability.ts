@@ -27,7 +27,7 @@ import type {
   SaveMerchantAccountInput,
 } from "./repository";
 import { ATTEMPT_NOT_OPEN, CHECKOUT_NOT_SUBMITTED, MAX_ATTENTION_ATTEMPTS, PAYMENT_NOTIFICATION_PATH } from "./repository";
-import { checkoutWasNotSubmitted, snapshotToAttemptOutcome } from "./providers/types";
+import { checkoutWasNotSubmitted, providerMayCollect, snapshotToAttemptOutcome } from "./providers/types";
 import type { CheckoutResult } from "./providers/types";
 import { stablePaymentLinkPath } from "./payment-link";
 import { RECONCILE_COPY } from "./schemas";
@@ -369,6 +369,27 @@ export class PaymentsCapability implements PaymentsCapabilityContract {
     }
     if (bill.paymentStatus === "paid" || bill.paymentStatus === "refunded") {
       return { ok: false as const, status: 409 as const, code: "payments_already_settled", message: "This bill is already settled. Ask the manager to reconcile any balance." };
+    }
+    // A bill built from synthetic readings (ADR-005, #506): only a synthetic
+    // payment provider may collect for it, so it is refused here, before any
+    // attempt is reused or reserved, unless the account that would collect
+    // is one. The database refuses the attempt as well
+    // (trg_payment_attempt_synthetic_guard); this answers first, with a code
+    // the pay page shows as "pay your operator".
+    if (bill.synthetic) {
+      const collecting = await this.repo.resolveMerchantAccount({
+        orgId: this.scope.organizationId,
+        communityId: bill.communityId,
+      });
+      if (!collecting.ok || !providerMayCollect(bill, collecting.account.provider)) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          code: "payments_synthetic_bill",
+          message:
+            "This bill was built from synthetic readings for a demonstration. Only a synthetic payment provider can collect for it; no real payment can be taken.",
+        };
+      }
     }
     // Draft and closed bills are payable.
     if (!bill.contactEmail && !bill.contactPhone) {

@@ -138,6 +138,9 @@ const ONLINE_PAYMENT_OFF: ReadonlySet<string> = new Set([
   "pesapal_disabled",
   "payments_not_configured",
   "payments_account_disabled",
+  // A bill built from synthetic readings, which no real provider may collect
+  // for (ADR-005, #506).
+  "payments_synthetic_bill",
 ]);
 
 type PayEvent = "payment.pay_page" | "payment.pay_redirect";

@@ -185,6 +185,11 @@ export type BillSnapshot = {
   contactFirstName: string;
   contactLastName: string;
   periodLabel: string;
+  /**
+   * The bill was built from synthetic readings (billing_line_items.synthetic,
+   * ADR-005): only a synthetic payment provider may collect for it.
+   */
+  synthetic: boolean;
 };
 
 /**
