@@ -98,10 +98,13 @@ export function createIssuedInvoiceReader(options: {
       const period = one(billing_periods);
       const microgrid = one(period?.microgrids);
       const community = one(microgrid?.communities);
-      // The inner joins and their filters already hold these; checked again
-      // here so a row is never returned on the join's word alone.
-      if (!period || !microgrid || !community) continue;
-      if (period.status !== "closed" || community.org_id !== organizationId) continue;
+      // The inner joins and their filters already hold these. They are
+      // checked again so a row is never returned on the join's word alone,
+      // and a row that fails is an error, not a row left out: a page that
+      // came back short would read as the end of the list.
+      if (!period || !microgrid || !community || period.status !== "closed" || community.org_id !== organizationId) {
+        throw new Error(`issued invoices: bill ${bill.id} is outside the organization's closed periods`);
+      }
       const schedule = one(period.rate_schedules);
       invoices.push(
         toIssuedInvoice({

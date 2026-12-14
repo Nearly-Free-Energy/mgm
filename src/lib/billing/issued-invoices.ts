@@ -12,7 +12,8 @@
  * Everything here comes from what the bill stores (migrations
  * 20261212100000, 20261212110000 and 20261212190000): a bill is issued when
  * its period is closed, stores its own net, tax and rate, and does not
- * change after that. So an invoice read twice is the same invoice.
+ * change after that. So an invoice read twice is the same invoice, except
+ * for its due date (see `dueDate`).
  *
  * A bill of a closed period is not always ready to be recorded. `readiness`
  * says why not, in a closed list, and a reader of this contract records only
@@ -33,6 +34,13 @@
 import { roundAmount } from "./precision";
 import { storedBillParts, type BillPartColumns } from "./bill-parts";
 
+/**
+ * One tier's line. A recorder posts the line's `amount` as it is and never
+ * works it out again from the rate and the quantity: the amount is rounded
+ * to the currency's unit, so `ratePerKwh` times `quantityKwh` does not always
+ * equal it, and an invoice recomputed from its lines would not add up to the
+ * bill's total. The rate and the quantity are there to be shown.
+ */
 export type IssuedInvoiceLine = {
   /** The tier's label, as the tariff names it. */
   label: string;
@@ -54,7 +62,14 @@ export type IssuedInvoice = {
   number: string | null;
   /** The day the bill was issued, `YYYY-MM-DD`; null while `not_issued`. */
   issueDate: string | null;
-  /** The issue date plus the community's days to pay; null while `not_issued`. */
+  /**
+   * The issue date plus the community's days to pay; null while `not_issued`.
+   * Unlike the rest of an invoice it is not stored: it follows the
+   * community's current setting, so an invoice read again after a manager
+   * changes that setting has another due date. A recorder that posts an
+   * invoice once is unaffected. If a reader ever needs it fixed, store it
+   * on the bill at issue, beside the issue date.
+   */
   dueDate: string | null;
   tenantId: string;
   microgridId: string;

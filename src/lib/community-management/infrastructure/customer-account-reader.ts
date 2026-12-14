@@ -31,6 +31,17 @@ const SCOPE = "microgrids!inner ( communities!inner ( org_id ) )";
 const BASE_COLUMNS = `id, microgrid_id, display_name, customer_type, tax_id, ${SCOPE}`;
 const CONTACT_COLUMNS = `id, microgrid_id, display_name, customer_type, tax_id, primary_email, primary_phone, ${SCOPE}`;
 
+type Joined<T> = T | T[] | null;
+type ScopedRow = CustomerAccountSource & {
+  microgrids: Joined<{ communities: Joined<{ org_id: string }> }>;
+};
+
+/** PostgREST returns a to-one join as an object or a one-element array. */
+function one<T>(value: Joined<T> | undefined): T | null {
+  if (value == null) return null;
+  return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
 export function createCustomerAccountReader(options: {
   client: SupabaseClient;
   organizationId: string;
@@ -47,7 +58,15 @@ export function createCustomerAccountReader(options: {
         .eq("microgrids.communities.org_id", organizationId)
         .order("id", { ascending: true });
       if (error) throw new Error(`customer accounts: tenants: ${error.message}`);
-      return ((data ?? []) as unknown as CustomerAccountSource[]).map((row) => toCustomerAccount(row, withContact));
+      return ((data ?? []) as unknown as ScopedRow[]).map((row) => {
+        // The inner joins and their filter already hold this. It is checked
+        // again, as the issued-invoice reader checks it, so a tenant is never
+        // returned on the join's word alone if the filter is ever moved.
+        if (one(one(row.microgrids)?.communities)?.org_id !== organizationId) {
+          throw new Error(`customer accounts: tenant ${row.id} is outside the organization`);
+        }
+        return toCustomerAccount(row, withContact);
+      });
     },
   };
 }
