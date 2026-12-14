@@ -60,7 +60,13 @@ describe("ErpnextCapability.listBookOptions", () => {
     const answer = await capability.listBookOptions();
     expect(answer).toEqual({
       ok: true,
-      data: { options: Object.fromEntries(BOOK_LISTS.map((name) => [name, { options: [{ name: "One" }], complete: true }])) },
+      data: {
+        options: {
+          ...Object.fromEntries(BOOK_LISTS.map((name) => [name, { options: [{ name: "One" }], complete: true }])),
+          // "One" has no unit, so it is not sold in kWh.
+          energyItems: { options: [], complete: true },
+        },
+      },
     });
     expect(order).toEqual(["readConnection", "readSecret", "makeClient"]);
     expect(service.readSecret).toHaveBeenCalledWith(ORG, CONNECTION);

@@ -44,9 +44,10 @@ function books(overrides: Partial<Record<string, Row[]>> = {}): Record<string, R
       { name: "VAT - EE", company: COMPANY, is_group: 0, disabled: 0, root_type: "Liability", account_type: "Tax", account_currency: "" },
     ],
     Item: [
-      { name: "ELEC", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0 },
-      { name: "ELEC-SERVICE", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0 },
-      { name: "ELEC-T3", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0 },
+      { name: "ELEC", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "kWh", sales_uom: null },
+      // A service charge is one line of quantity 1: its unit is not asked.
+      { name: "ELEC-SERVICE", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "Nos" },
+      { name: "ELEC-T3", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "Nos", sales_uom: "Kilowatt-Hour" },
     ],
     "Cost Center": [
       { name: "Site One - EE", company: COMPANY, is_group: 0, disabled: 0 },
@@ -96,7 +97,7 @@ describe("checkMapping", () => {
       limit: 3,
     });
     expect(calls.Item.query).toEqual({
-      fields: ["name", "disabled", "is_sales_item", "has_variants", "is_stock_item"],
+      fields: ["name", "disabled", "is_sales_item", "has_variants", "is_stock_item", "stock_uom", "sales_uom"],
       filters: { name: ["in", ["ELEC", "ELEC-SERVICE", "ELEC-T3"]] },
       limit: 3,
     });
@@ -195,9 +196,27 @@ describe("checkMapping", () => {
     ["a service charge item that is not sold", item(1, { is_sales_item: 0 }), [{ field: "service_charge_item", problem: "wrong_type" }]],
     ["a tier item that is a template of variants", item(2, { has_variants: 1 }), [{ field: "tier_item", problem: "wrong_type", tier: 3 }]],
     ["a tier item kept in stock", item(2, { is_stock_item: 1 }), [{ field: "tier_item", problem: "wrong_type", tier: 3 }]],
+    ["an energy item not sold in kWh", item(0, { stock_uom: "Nos" }), [{ field: "energy_item", problem: "wrong_unit" }, { field: "tier_item", problem: "wrong_unit", tier: 1 }]],
+    ["an energy item with no unit", item(0, { stock_uom: null }), [{ field: "energy_item", problem: "wrong_unit" }, { field: "tier_item", problem: "wrong_unit", tier: 1 }]],
+    ["a tier item whose sales unit is not kWh, whatever its stock unit", item(2, { stock_uom: "kWh", sales_uom: "Nos" }), [{ field: "tier_item", problem: "wrong_unit", tier: 3 }]],
+    ["a tier item not sold and not in kWh: the first problem only", item(2, { is_sales_item: 0, sales_uom: "Nos" }), [{ field: "tier_item", problem: "wrong_type", tier: 3 }]],
   ])("finds %s", async (_label, data, findings) => {
     const { client } = clientOver(data);
     expect((await checkMapping(client, { company: COMPANY, mapping: MAPPING })).findings).toEqual(findings);
+  });
+
+  it("takes kWh in any capitals, and asks no unit of any item when tier lines are amounts", async () => {
+    const upper = item(0, { stock_uom: "KWH" });
+    expect((await checkMapping(clientOver(upper).client, { company: COMPANY, mapping: MAPPING })).findings).toEqual([]);
+    const nos = books();
+    nos.Item = nos.Item.map((row) => ({ ...row, stock_uom: "Nos", sales_uom: null }));
+    const amounts: StoredMapping = { ...MAPPING, lineShape: "amount" };
+    expect((await checkMapping(clientOver(nos).client, { company: COMPANY, mapping: amounts })).findings).toEqual([]);
+    expect((await checkMapping(clientOver(nos).client, { company: COMPANY, mapping: MAPPING })).findings).toEqual([
+      { field: "energy_item", problem: "wrong_unit" },
+      { field: "tier_item", problem: "wrong_unit", tier: 1 },
+      { field: "tier_item", problem: "wrong_unit", tier: 3 },
+    ]);
   });
 
   it("finds a cost centre of another company, a group or a disabled one, for each microgrid it is mapped to", async () => {
@@ -241,6 +260,7 @@ describe("checkMapping", () => {
     ["a row with no name", books({ Item: [{ disabled: 0 }] })],
     ["a name twice", books({ Territory: [{ name: "Uganda", is_group: 0 }, { name: "Uganda", is_group: 0 }] })],
     ["a checkbox that is not one", books({ "Customer Group": [{ name: "Electricity", is_group: "yes" }] })],
+    ["a unit that is not text", books({ Item: [{ name: "ELEC-SERVICE", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: 3 }] })],
     ["a company's currency that is not a code", books({ Company: [{ name: COMPANY, default_currency: SECRET_TEXT }] })],
     ["a company with no currency", books({ Company: [{ name: COMPANY }] })],
   ])("answers %s as a bad response, without the books' words", async (_label, data) => {

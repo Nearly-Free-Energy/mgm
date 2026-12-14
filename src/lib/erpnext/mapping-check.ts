@@ -20,12 +20,19 @@
  *   - an item (the energy item, the service charge item, a tier's item):
  *     there, not disabled, a sales item, not a template of variants and not
  *     a stock item (an invoice that does not update stock leaves a stock
- *     item waiting for a delivery note);
+ *     item waiting for a delivery note); and, for the energy item and a
+ *     tier's item when tier lines are `quantity`, sold in kWh: its sales
+ *     unit, or its stock unit where it has none, is one of KWH_UNITS.
+ *     mapping.ts sends a tier's kWh as the quantity and no unit, so the
+ *     books take the item's own; if it ever sends a unit, revisit this;
  *   - a cost centre: there, the company's, not a group, not disabled;
  *   - a customer group or territory: there, not a group.
  *
  * The book-options lists (./book-options.ts) filter by the same rules, so
  * whatever a person picks from them passes here; change both together.
+ * Their `energyItems` are the items sold in kWh, for the energy item and
+ * the tier items; `items` serve the service charge item, and the others
+ * too when tier lines are `amount`.
  *
  * Pure apart from the client it is handed: no database, no clock, no
  * server-only import. Names are compared exactly, here, since the books'
@@ -52,7 +59,7 @@ export const MAPPING_FIELDS = [
 export type MappingField = (typeof MAPPING_FIELDS)[number];
 
 /** What can be wrong with one entry, in the order it is judged: an entry is reported for its first. */
-export const MAPPING_PROBLEMS = ["missing", "wrong_company", "is_group", "disabled", "wrong_type", "wrong_currency"] as const;
+export const MAPPING_PROBLEMS = ["missing", "wrong_company", "is_group", "disabled", "wrong_type", "wrong_currency", "wrong_unit"] as const;
 export type MappingProblem = (typeof MAPPING_PROBLEMS)[number];
 
 /** One entry of the mapping the books cannot use, with the microgrid or tier it is for. */
@@ -84,6 +91,20 @@ export type MappingCheckInput = {
 };
 
 type Row = Record<string, unknown>;
+
+/**
+ * The unit names an energy item may be sold in for `quantity` tier lines,
+ * compared ignoring case, as the books' database compares names: "kWh",
+ * and "Kilowatt-Hour", the name ERPNext's own list of units gives it.
+ */
+export const KWH_UNITS = ["kWh", "Kilowatt-Hour"] as const;
+
+/** Whether a unit name is kWh. */
+export function isKwhUnit(unit: string | null | undefined): boolean {
+  if (!unit) return false;
+  const lower = unit.toLowerCase();
+  return KWH_UNITS.some((name) => name.toLowerCase() === lower);
+}
 
 const CURRENCY = /^[A-Z]{3}$/;
 
@@ -146,10 +167,19 @@ function accountProblem(row: Row | undefined, kind: AccountKind, company: string
   return null;
 }
 
-function itemProblem(row: Row | undefined): MappingProblem | null {
+/** The unit an item is sold in: its sales unit, or its stock unit where it has none, as the books choose. */
+export function soldUnit(row: Row): string | null {
+  return optionalText(row.sales_uom) ?? optionalText(row.stock_uom);
+}
+
+/** `inKwh`: the item's quantity is a tier's kWh, so it must be sold in kWh. */
+function itemProblem(row: Row | undefined, inKwh: boolean): MappingProblem | null {
   if (!row) return "missing";
   if (flag(row.disabled)) return "disabled";
   if (!flag(row.is_sales_item) || flag(row.has_variants) || flag(row.is_stock_item)) return "wrong_type";
+  // Read whether or not it is asked, so a malformed unit is a bad response either way.
+  const unit = soldUnit(row);
+  if (inKwh && !isKwhUnit(unit)) return "wrong_unit";
   return null;
 }
 
@@ -196,7 +226,7 @@ export async function checkMapping(client: MappingCheckClient, input: MappingChe
   const settled = await Promise.allSettled([
     client.list("Company", { fields: ["name", "default_currency"], filters: { name: company }, limit: 2 }, options),
     read(client, "Account", accounts, ["name", "company", "is_group", "disabled", "root_type", "account_type", "account_currency"], options),
-    read(client, "Item", items, ["name", "disabled", "is_sales_item", "has_variants", "is_stock_item"], options),
+    read(client, "Item", items, ["name", "disabled", "is_sales_item", "has_variants", "is_stock_item", "stock_uom", "sales_uom"], options),
     read(client, "Cost Center", costCenters, ["name", "company", "is_group", "disabled"], options),
     read(client, "Customer Group", groups, ["name", "is_group"], options),
     read(client, "Territory", territories, ["name", "is_group"], options),
@@ -233,9 +263,11 @@ export async function checkMapping(client: MappingCheckClient, input: MappingChe
     if (mapping.taxAccount) {
       add("tax_account", accountProblem(accountRows.get(mapping.taxAccount), "tax_account", company, companyCurrency));
     }
-    add("energy_item", itemProblem(itemRows.get(mapping.energyItem)));
-    if (mapping.serviceChargeItem) add("service_charge_item", itemProblem(itemRows.get(mapping.serviceChargeItem)));
-    for (const { tier, item } of tierEntries) add("tier_item", itemProblem(itemRows.get(item)), { tier });
+    // A service charge line is always quantity 1, so its item's unit is not asked.
+    const inKwh = mapping.lineShape === "quantity";
+    add("energy_item", itemProblem(itemRows.get(mapping.energyItem), inKwh));
+    if (mapping.serviceChargeItem) add("service_charge_item", itemProblem(itemRows.get(mapping.serviceChargeItem), false));
+    for (const { tier, item } of tierEntries) add("tier_item", itemProblem(itemRows.get(item), inKwh), { tier });
     for (const { microgridId, costCenter } of costEntries) {
       add("cost_center", costCenterProblem(costCenterRows.get(costCenter), company), { microgridId });
     }

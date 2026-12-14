@@ -6,7 +6,10 @@
  * Seven lists, each one `get_list` of the records that qualify for a field
  * of the mapping, by the rules checkMapping holds a saved mapping to
  * (./mapping-check.ts): change both together, so whatever is picked from a
- * list passes the check. An account in a currency other than the
+ * list passes the check. `energyItems` is no read of its own: the items
+ * sold in kWh, which the energy item and tier items must be when tier lines
+ * are `quantity`; the service charge item, and in `amount` the others, may
+ * be any of `items`. An account in a currency other than the
  * company's is left out after it is read, since the books' list cannot
  * say "this currency or none" in one filter: the company's currency is
  * read beside the lists, with the same call the check makes. Each list is
@@ -23,6 +26,7 @@
  */
 import type { CallOptions, ErpnextClient, ListFilter } from "./client";
 import { ErpnextError, type ErpnextErrorCode } from "./errors";
+import { isKwhUnit } from "./mapping-check";
 
 /** The most records a list holds. A list with more says it is incomplete. */
 export const BOOK_OPTIONS_LIMIT = 500;
@@ -35,7 +39,7 @@ export type BookOption = {
   label?: string;
   /** An account's currency. */
   currency?: string;
-  /** An item's stock unit, so a person sees which energy item is sold in kWh. */
+  /** The unit an item is sold in: its sales unit, or its stock unit where it has none. */
   uom?: string;
 };
 
@@ -52,7 +56,8 @@ export const BOOK_LISTS = [
 ] as const;
 export type BookListName = (typeof BOOK_LISTS)[number];
 
-export type BookOptions = Record<BookListName, BookList>;
+/** Each list read, and `energyItems`: those of `items` sold in kWh. */
+export type BookOptions = Record<BookListName | "energyItems", BookList>;
 
 export type BookOptionsResult = { options: BookOptions } | { error: { code: ErpnextErrorCode } };
 
@@ -79,7 +84,7 @@ export function bookQueries(company: string): Record<BookListName, Query> {
     },
     items: {
       doctype: "Item",
-      fields: ["name", "item_name", "stock_uom"],
+      fields: ["name", "item_name", "stock_uom", "sales_uom"],
       filters: { disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0 },
     },
     costCenters: { doctype: "Cost Center", fields: ["name"], filters: { company, ...NOT_GROUP_ENABLED } },
@@ -110,7 +115,8 @@ function option(row: Record<string, unknown>): BookOption {
   if (label !== undefined && label !== out.name) out.label = label;
   const currency = optional(row.account_currency, (v) => CURRENCY.test(v));
   if (currency !== undefined) out.currency = currency;
-  const uom = optional(row.stock_uom, shortText);
+  const stockUom = optional(row.stock_uom, shortText);
+  const uom = optional(row.sales_uom, shortText) ?? stockUom;
   if (uom !== undefined) out.uom = uom;
   return out;
 }
@@ -178,5 +184,7 @@ export async function listBookOptions(
       ? { ...outcome.value, options: outcome.value.options.filter((o) => inCompanyCurrency(o, companyCurrency)) }
       : outcome.value;
   }
+  const items = out.items as BookList;
+  out.energyItems = { options: items.options.filter((o) => isKwhUnit(o.uom)), complete: items.complete };
   return { options: out as BookOptions };
 }

@@ -3,8 +3,8 @@
  * lists' exact queries, in name order and one past the limit; an account in
  * another currency than the company's left out; a longer list cut to the
  * limit and marked incomplete; a row MGM does not read answered as a bad response;
- * the first failed call in a fixed order; and the lists' filters agreeing
- * with what checkMapping accepts.
+ * the first failed call in a fixed order; `energyItems`, the items sold in
+ * kWh; and the lists agreeing with what checkMapping accepts.
  */
 import { describe, expect, it, vi } from "vitest";
 import { ErpnextError, type ErpnextErrorCode } from "../errors";
@@ -32,25 +32,27 @@ describe("listBookOptions", () => {
     const signal = AbortSignal.timeout(10_000);
     const result = await listBookOptions(client, { company: COMPANY, signal });
     expect(result).toEqual({
-      options: Object.fromEntries(BOOK_LISTS.map((name) => [name, { options: [], complete: true }])),
+      options: Object.fromEntries([...BOOK_LISTS, "energyItems"].map((name) => [name, { options: [], complete: true }])),
     });
     expect(list.mock.calls).toEqual([
       ["Company", { fields: ["name", "default_currency"], filters: { name: COMPANY }, limit: 2 }, { signal }],
       ["Account", { fields: ["name", "account_currency"], filters: { company: COMPANY, is_group: 0, disabled: 0, account_type: "Receivable" }, limit: 501, orderBy: "name asc" }, { signal }],
       ["Account", { fields: ["name", "account_currency"], filters: { company: COMPANY, is_group: 0, disabled: 0, root_type: "Income" }, limit: 501, orderBy: "name asc" }, { signal }],
       ["Account", { fields: ["name", "account_currency"], filters: { company: COMPANY, is_group: 0, disabled: 0, account_type: ["in", ["Tax", "Chargeable"]] }, limit: 501, orderBy: "name asc" }, { signal }],
-      ["Item", { fields: ["name", "item_name", "stock_uom"], filters: { disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0 }, limit: 501, orderBy: "name asc" }, { signal }],
+      ["Item", { fields: ["name", "item_name", "stock_uom", "sales_uom"], filters: { disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0 }, limit: 501, orderBy: "name asc" }, { signal }],
       ["Cost Center", { fields: ["name"], filters: { company: COMPANY, is_group: 0, disabled: 0 }, limit: 501, orderBy: "name asc" }, { signal }],
       ["Customer Group", { fields: ["name"], filters: { is_group: 0 }, limit: 501, orderBy: "name asc" }, { signal }],
       ["Territory", { fields: ["name"], filters: { is_group: 0 }, limit: 501, orderBy: "name asc" }, { signal }],
     ]);
   });
 
-  it("hands out each record's name, an item's own name and unit, and an account's currency", async () => {
+  it("hands out each record's name, an item's own name and the unit it is sold in, and an account's currency", async () => {
     const { client } = clientWith((doctype) =>
       doctype === "Item"
         ? [
             { name: "ELEC", item_name: "Electricity", stock_uom: "kWh" },
+            { name: "ELEC-NIGHT", stock_uom: "Nos", sales_uom: "Kilowatt-Hour" },
+            { name: "ELEC-PACK", stock_uom: "kWh", sales_uom: "Nos" },
             { name: "ELEC-SERVICE", item_name: "ELEC-SERVICE", stock_uom: null },
           ]
         : doctype === "Account"
@@ -61,8 +63,18 @@ describe("listBookOptions", () => {
     if (!("options" in result)) throw new Error("expected options");
     expect(result.options.items.options).toEqual([
       { name: "ELEC", label: "Electricity", uom: "kWh" },
+      { name: "ELEC-NIGHT", uom: "Kilowatt-Hour" },
+      { name: "ELEC-PACK", uom: "Nos" },
       { name: "ELEC-SERVICE" },
     ]);
+    // The energy item and tier items, for quantity lines: only those sold in kWh.
+    expect(result.options.energyItems).toEqual({
+      options: [
+        { name: "ELEC", label: "Electricity", uom: "kWh" },
+        { name: "ELEC-NIGHT", uom: "Kilowatt-Hour" },
+      ],
+      complete: true,
+    });
     expect(result.options.receivableAccounts.options).toEqual([{ name: "Debtors - EE", currency: "UGX" }, { name: "Old - EE" }]);
     expect(result.options.territories).toEqual({ options: [{ name: "Territory One" }], complete: true });
   });
@@ -111,6 +123,12 @@ describe("listBookOptions", () => {
     if (!("options" in result)) throw new Error("expected options");
     expect(result.options.costCenters.options).toHaveLength(BOOK_OPTIONS_LIMIT);
     expect(result.options.costCenters.complete).toBe(false);
+    // energyItems is complete exactly when items is.
+    const items = clientWith((doctype) => (doctype === "Item" ? rows.map((r) => ({ ...r, stock_uom: "kWh" })) : []));
+    const cut = await listBookOptions(items.client, { company: COMPANY });
+    if (!("options" in cut)) throw new Error("expected options");
+    expect(cut.options.energyItems.options).toHaveLength(BOOK_OPTIONS_LIMIT);
+    expect(cut.options.energyItems.complete).toBe(false);
     // Exactly the limit is all of them.
     expect(result.options.territories.complete).toBe(true);
   });
@@ -120,6 +138,7 @@ describe("listBookOptions", () => {
     ["a name over 140 characters", { name: "n".repeat(141) }],
     ["a currency that is not a code", { name: "A", account_currency: "Uganda shillings" }],
     ["a unit that is not text", { name: "A", stock_uom: 3 }],
+    ["a sales unit that is not text", { name: "A", sales_uom: ["kWh"] }],
   ])("answers %s as a bad response", async (_label, row) => {
     const { client } = clientWith(() => [row]);
     expect(await listBookOptions(client, { company: COMPANY })).toEqual({ error: { code: "erpnext_bad_response" } });
@@ -137,7 +156,7 @@ describe("listBookOptions", () => {
     // shape the check reads; if a filter and the check's rule part, this fails.
     const queries = bookQueries(COMPANY);
     const asRecord = (filters: Record<string, unknown>, name: string): Row => {
-      const row: Row = { name, company: COMPANY, account_currency: "UGX", root_type: "Asset", is_sales_item: 0 };
+      const row: Row = { name, company: COMPANY, account_currency: "UGX", root_type: "Asset", is_sales_item: 0, stock_uom: "kWh" };
       for (const [key, value] of Object.entries(filters)) row[key] = Array.isArray(value) ? value[1][0] : value;
       return row;
     };
@@ -174,5 +193,109 @@ describe("listBookOptions", () => {
       tierItems: { 1: "ELEC" },
     };
     expect(await checkMapping(client, { company: COMPANY, mapping })).toEqual({ findings: [], companyCurrency: "UGX" });
+  });
+
+  it("offers nothing checkMapping refuses: every record of every list passes for its field, in either tier line shape", async () => {
+    // Books holding records that qualify and records that each fail one
+    // rule, served to both modules by a client that filters as the books do.
+    const account = (name: string, change: Row = {}): Row => ({
+      name,
+      company: COMPANY,
+      is_group: 0,
+      disabled: 0,
+      root_type: "Asset",
+      account_type: "",
+      account_currency: "UGX",
+      ...change,
+    });
+    const item = (name: string, change: Row = {}): Row => ({
+      name,
+      disabled: 0,
+      is_sales_item: 1,
+      has_variants: 0,
+      is_stock_item: 0,
+      stock_uom: "kWh",
+      sales_uom: null,
+      ...change,
+    });
+    const data: Record<string, Row[]> = {
+      Company: [{ name: COMPANY, default_currency: "UGX" }],
+      Account: [
+        account("Debtors - EE", { account_type: "Receivable" }),
+        account("Debtors USD - EE", { account_type: "Receivable", account_currency: "USD" }),
+        account("Debtors Old - EE", { account_type: "Receivable", account_currency: null }),
+        account("Debtors Other - EE", { account_type: "Receivable", company: "Other Ltd" }),
+        account("Sales - EE", { root_type: "Income", account_type: "Income Account" }),
+        account("Sales KES - EE", { root_type: "Income", account_currency: "KES" }),
+        account("Sales Group - EE", { root_type: "Income", is_group: 1 }),
+        account("VAT - EE", { root_type: "Liability", account_type: "Tax" }),
+        account("Levy - EE", { root_type: "Liability", account_type: "Chargeable", account_currency: "" }),
+        account("VAT USD - EE", { root_type: "Liability", account_type: "Tax", account_currency: "USD" }),
+        account("VAT Off - EE", { root_type: "Liability", account_type: "Tax", disabled: 1 }),
+      ],
+      Item: [
+        item("ELEC"),
+        item("ELEC-NIGHT", { stock_uom: "Nos", sales_uom: "Kilowatt-Hour" }),
+        item("ELEC-PACK", { sales_uom: "Nos" }),
+        item("SERVICE", { stock_uom: "Nos" }),
+        item("METER", { is_stock_item: 1 }),
+        item("ELEC-TEMPLATE", { has_variants: 1 }),
+      ],
+      "Cost Center": [
+        { name: "Site - EE", company: COMPANY, is_group: 0, disabled: 0 },
+        { name: "Sites - EE", company: COMPANY, is_group: 1, disabled: 0 },
+      ],
+      "Customer Group": [{ name: "Electricity", is_group: 0 }, { name: "All Customer Groups", is_group: 1 }],
+      Territory: [{ name: "Uganda", is_group: 0 }, { name: "All Territories", is_group: 1 }],
+    };
+    const matches = (row: Row, key: string, want: unknown): boolean => {
+      if (Array.isArray(want) && want[0] === "in") return (want[1] as unknown[]).includes(row[key]);
+      if (want === 0) return !row[key];
+      return row[key] === want;
+    };
+    const client = {
+      list: async (doctype: string, query: { filters: Record<string, unknown> }) =>
+        data[doctype].filter((row) => Object.entries(query.filters).every(([key, want]) => matches(row, key, want))),
+    } as unknown as BookOptionsClient & MappingCheckClient;
+
+    const result = await listBookOptions(client, { company: COMPANY });
+    if (!("options" in result)) throw new Error("expected options");
+    const names = (list: keyof typeof result.options) => result.options[list].options.map((o) => o.name);
+    // Each list holds what qualifies, so the check below is not vacuous.
+    expect(names("receivableAccounts")).toEqual(["Debtors - EE", "Debtors Old - EE"]);
+    expect(names("incomeAccounts")).toEqual(["Sales - EE"]);
+    expect(names("taxAccounts")).toEqual(["VAT - EE", "Levy - EE"]);
+    expect(names("items")).toEqual(["ELEC", "ELEC-NIGHT", "ELEC-PACK", "SERVICE"]);
+    expect(names("energyItems")).toEqual(["ELEC", "ELEC-NIGHT"]);
+
+    const base: StoredMapping = {
+      version: 1,
+      receivableAccount: names("receivableAccounts")[0],
+      incomeAccount: names("incomeAccounts")[0],
+      taxAccount: names("taxAccounts")[0],
+      energyItem: names("energyItems")[0],
+      serviceChargeItem: names("items")[0],
+      lineShape: "quantity",
+      customerGroup: names("customerGroups")[0],
+      territory: names("territories")[0],
+      customerContact: false,
+      costCenters: { "11111111-1111-4111-8111-111111111111": names("costCenters")[0] },
+      tierItems: {},
+    };
+    const picks: StoredMapping[] = [
+      ...names("receivableAccounts").map((receivableAccount) => ({ ...base, receivableAccount })),
+      ...names("incomeAccounts").map((incomeAccount) => ({ ...base, incomeAccount })),
+      ...names("taxAccounts").map((taxAccount) => ({ ...base, taxAccount })),
+      ...names("items").map((serviceChargeItem) => ({ ...base, serviceChargeItem })),
+      ...names("energyItems").map((energyItem) => ({ ...base, energyItem, tierItems: { 1: energyItem } })),
+      // In amount, any item will do for the energy item and the tiers.
+      ...names("items").map((energyItem) => ({ ...base, lineShape: "amount" as const, energyItem, tierItems: { 2: energyItem } })),
+      ...names("costCenters").map((costCenter) => ({ ...base, costCenters: { "11111111-1111-4111-8111-111111111111": costCenter } })),
+      ...names("customerGroups").map((customerGroup) => ({ ...base, customerGroup })),
+      ...names("territories").map((territory) => ({ ...base, territory })),
+    ];
+    for (const mapping of picks) {
+      expect(await checkMapping(client, { company: COMPANY, mapping })).toEqual({ findings: [], companyCurrency: "UGX" });
+    }
   });
 });

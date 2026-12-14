@@ -154,7 +154,7 @@ const BOOKS: Record<string, Record<string, unknown>[]> = {
     { name: "Debtors - EC", company: CONNECTION.company, is_group: 0, disabled: 0, root_type: "Asset", account_type: "Receivable", account_currency: "UGX" },
     { name: "Sales - EC", company: CONNECTION.company, is_group: 0, disabled: 0, root_type: "Income", account_type: "", account_currency: "UGX" },
   ],
-  Item: [{ name: "ELEC", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0 }],
+  Item: [{ name: "ELEC", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "kWh" }],
   "Cost Center": [{ name: "Site - EC", company: CONNECTION.company, is_group: 0, disabled: 0 }],
 };
 async function booksList(doctype: string, query: { filters: Record<string, unknown> }) {

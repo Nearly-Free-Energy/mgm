@@ -183,7 +183,8 @@ export function salesInvoiceFields(input: SalesInvoiceInput): Mapped<Fields> {
     if (mapping.lineShape === "quantity") {
       if (line.ratePerKwh === null) return { ok: false, code: "tier_rate_unknown" };
       // No unit is sent: the books take the item's own (its sales unit, or
-      // its stock unit), which docs/plugins/erpnext.md says to set to kWh.
+      // its stock unit), which checkMapping holds to kWh for quantity lines
+      // (./mapping-check.ts, wrong_unit); if a unit is ever sent, revisit it.
       Object.assign(row, { description: label, qty: line.quantityKwh, rate: line.ratePerKwh });
     } else {
       const rate = line.ratePerKwh === null ? "" : ` at ${line.ratePerKwh} per kWh`;
