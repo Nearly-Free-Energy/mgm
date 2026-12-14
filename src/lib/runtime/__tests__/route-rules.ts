@@ -231,7 +231,7 @@ export const UNDESCRIBED_WRITES: Readonly<Record<string, UndescribedWrite>> = {
   "POST /api/metering/readings": {
     kind: "permanent",
     reason:
-      "A read: each meter's consumption over a date range, from the vendor system through the metering capability, sent as a POST for its body of ids. It writes nothing and no page calls it. Wrong once it writes a row.",
+      "A read: each meter's consumption over a date range, from the microgrid's metering source through the metering capability, sent as a POST for its body of ids. It writes nothing and no page calls it. Wrong once it writes a row.",
   },
   "POST /api/mgm/bootstrap": {
     kind: "permanent",

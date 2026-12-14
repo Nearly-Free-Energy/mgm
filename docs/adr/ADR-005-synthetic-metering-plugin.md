@@ -85,10 +85,14 @@ was left: billing readings and a dataset to bill.
 - Watch: changing `DEMO_READINGS_SEED` or the generator changes every
   demonstration bill on its next regeneration, closed periods included, and
   the expected figures in docs/setup.md and the generator's test.
-- Scope: provider selection here covers billing (generation and line-item
-  usage). `POST /api/metering/readings` still selects only OpenEMS, so it
-  answers 503 for the demonstration microgrid; reading it through the
-  registry's selection is a follow-up for the tutorial.
+- Scope: provider selection covers billing (generation and line-item usage)
+  and `POST /api/metering/readings` (#507). That route names no provider, so
+  the metering capability reads the microgrid's own through the same
+  selection: the eight demonstration meters come from the `synthetic`
+  provider, each row marked `synthetic: true`, and any other meter on the
+  demonstration microgrid is refused (400). A mixed microgrid gets 409;
+  every other microgrid keeps OpenEMS. A caller still cannot choose a
+  provider.
 - Follow-up, not done here because it touches billing and payments: bills
   computed from synthetic readings are not marked synthetic. The rule to add
   is that they can only be settled by the synthetic payment provider (OSS 15,

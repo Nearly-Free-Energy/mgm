@@ -1164,8 +1164,10 @@ to the bill. The community has a payment override with no merchant account
 on purpose, so its bills cannot be paid through a real checkout; payments
 show it as a broken override. Changing the seed or the generator in the code
 changes these bills when they are regenerated, closed periods included.
-`POST /api/metering/readings` still reads only OpenEMS, so it answers 503
-for this microgrid.
+`POST /api/metering/readings` answers this microgrid from the same
+generator: the figures in the table above for the eight meters, each row
+with `"source": "synthetic"` and `"synthetic": true`. It refuses any other
+meter you add to this microgrid (400).
 
 To remove the dataset, delete the community "Synthetic Demo Community". That
 also deletes its microgrid, edge, meters and tenants, and its billing

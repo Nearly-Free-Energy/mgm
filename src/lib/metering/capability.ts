@@ -537,11 +537,28 @@ export class MeteringCapability implements MeteringCapabilityContract {
       }
     }
 
-    const providerName =
-      q.provider === undefined || q.provider === null
-        ? ("openems" as MeteringProviderName)
-        : q.provider;
-    if (providerName !== "openems" && providerName !== "fixture") {
+    // No provider named: the microgrid's own, as its site day selects it
+    // (`selectProvider`), so a synthetic demonstration microgrid reads the
+    // `synthetic` provider and every other microgrid keeps OpenEMS. A
+    // selection that fails (none configured, or a microgrid that mixes
+    // synthetic and real edges, 409) is answered as it is, never by falling
+    // back to another provider.
+    let providerName: MeteringProviderName;
+    if (q.provider === undefined || q.provider === null) {
+      try {
+        providerName = await this.selectProvider(microgridId);
+      } catch (error) {
+        if (error instanceof MeteringError) return this.fromMeteringError(error);
+        return {
+          ok: false as const,
+          status: 503 as const,
+          code: "METERING_CONFIGURATION",
+          message: "Metering provider is not available.",
+        };
+      }
+    } else if (q.provider === "openems" || q.provider === "fixture") {
+      providerName = q.provider;
+    } else {
       return {
         ok: false as const,
         status: 422 as const,
@@ -550,7 +567,7 @@ export class MeteringCapability implements MeteringCapabilityContract {
         field: "provider",
       };
     }
-    let provider;
+    let provider: MeteringProvider;
     try {
       provider = this.registry.resolve(providerName);
     } catch {
@@ -637,6 +654,7 @@ export class MeteringCapability implements MeteringCapabilityContract {
       usageKwh: reading.usageKwh,
       source: providerName,
       readAt,
+      ...(provider.synthetic ? { synthetic: true as const } : {}),
     }));
     return { ok: true as const, data: out };
   }
