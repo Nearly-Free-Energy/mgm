@@ -151,7 +151,10 @@ const NO_USABLE_CHECK: Readonly<Record<string, string>> = {
 
 /** The notice for a battery rule that has read the site and had nothing usable. */
 export const noUsableWarning = (detector: string) =>
-  `${NO_USABLE_WHAT[detector] ?? "A battery rule has had no usable reading"} for 30 minutes or more, since the rule was last changed or since its last usable reading, so it cannot open an incident. ${NO_USABLE_CHECK[detector] ?? NO_USABLE_CHECK["battery-charge"]} If a gateway is offline or the metering backend cannot be read, its incident says so.`;
+  `${NO_USABLE_WHAT[detector] ?? "A battery rule has had no usable reading"} for ${NO_USABLE_AFTER_MS / 60_000} minutes or more, since the rule was last changed or since its last usable reading, so it cannot open an incident. ${NO_USABLE_CHECK[detector] ?? NO_USABLE_CHECK["battery-charge"]} If a gateway is offline or the metering backend cannot be read, its incident says so.`;
+
+/** Where a form for a detector with no rule and no defaults starts: the checks and quiet period gateway-offline and grid-outage default to. */
+export const FORM_START_COMMON = { confirmations: 3, quietMinutes: 30 } as const;
 
 /** The detectors whose rules page warns when the check has had no usable reading for them. */
 const COVERAGE_WARNED: readonly string[] = ["battery-charge", "battery-voltage", "meter-voltage"];
@@ -162,9 +165,6 @@ const COVERAGE_WARNED: readonly string[] = ["battery-charge", "battery-voltage",
  * later, with nothing usable since. Times only; null coverage (none read
  * yet, or unreadable) never warns.
  */
-/** Where a form for a detector with no rule and no defaults starts: the checks and quiet period gateway-offline and grid-outage default to. */
-export const FORM_START_COMMON = { confirmations: 3, quietMinutes: 30 } as const;
-
 export function noUsableReading(rule: Pick<MonitoringRule, "updated_at">, coverage: MonitoringCoverageRow | undefined): boolean {
   if (!coverage?.last_reading_at) return false;
   const changed = Date.parse(rule.updated_at);
