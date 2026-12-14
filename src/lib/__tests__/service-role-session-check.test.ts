@@ -557,7 +557,7 @@ const ENTRIES: Record<string, Entry> = {
     kind: "worker",
     path: "/api/workers/monitoring-evaluate",
     reason:
-      "Monitoring's scheduled check (RFC #454 § 5.1). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due microgrid's present values through Metering's site reader, which decrypts the microgrid's stored OpenEMS credential and reads the microgrid's time zone and the meters linked to a tenant that day, by device id only (getHouseMeterIds), and writes incidents through Monitoring's lease-checked worker functions. It takes no id from its request: the microgrids are those fn_monitoring_due names, of organizations with Monitoring on.",
+      "Monitoring's scheduled check (RFC #454 § 5.1). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due microgrid's present values through Metering's site reader, which decrypts the microgrid's stored OpenEMS credential and, only while the microgrid's meter voltage rule runs (meterDetectorRuns), reads the microgrid's time zone and the meters linked to a tenant that day, by device id only (getHouseMeterIds), and writes incidents through Monitoring's lease-checked worker functions. It takes no id from its request: the microgrids are those fn_monitoring_due names, of organizations with Monitoring on.",
   },
 
   // ── Unreleased routes (404 in middleware) ────────────────────────────────

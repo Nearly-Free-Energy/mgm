@@ -34,11 +34,11 @@
  * The counts are the run's record (mgm_worker_runs.counts, RFC § 5.4):
  * numbers only, small, and keyed by what they count.
  */
-import type { SiteNowRead } from "@/lib/metering/site-reader";
+import type { SiteNowRead, SiteNowReadOptions } from "@/lib/metering/site-reader";
 import type { NoticeTopic } from "@/lib/notifying/topics";
 import { planEvaluation, type PlannedEvaluation } from "./evaluate";
 import type { DueMicrogrid, MonitoringWorkerRepository } from "./infrastructure/worker-repository";
-import { anyDetectorRuns } from "./rules-on";
+import { anyDetectorRuns, meterDetectorRuns } from "./rules-on";
 import type { Detector, MonitoringReading } from "./types";
 import type { MonitoringWorkerContract } from "./worker";
 
@@ -81,7 +81,7 @@ export type MonitoringRunResult = {
 
 /** What one organization's worker scope gives the run. */
 export type OrganizationWork = {
-  siteReader: { readSiteNow(microgridId: string, options?: { signal?: AbortSignal }): Promise<SiteNowRead> };
+  siteReader: { readSiteNow(microgridId: string, options?: SiteNowReadOptions): Promise<SiteNowRead> };
   worker: MonitoringWorkerContract;
 };
 
@@ -216,8 +216,12 @@ export async function runMonitoringEvaluate(deps: MonitoringRunDeps): Promise<Mo
         let read: SiteNowRead;
         try {
           // A timer holds at most about 24.8 days; the job's bound is seconds.
+          // The tenants' meters (their links and voltages) are read only
+          // while a detector that judges them runs here (meter-voltage):
+          // otherwise planEvaluation runs nothing that reads them.
           read = await siteReader.readSiteNow(microgrid.microgridId, {
             signal: AbortSignal.timeout(Math.min(remaining, 2_147_483_647)),
+            meters: meterDetectorRuns(microgrid.rules, deps.detectors),
           });
         } catch (error) {
           // The reader answers its failures; a throw is a fault in MGM.

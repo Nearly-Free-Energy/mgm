@@ -171,6 +171,43 @@ describe("the site reader", () => {
     }
   });
 
+  it("reads no tenant meter links, zone or meter when the caller asks for no meters (meter-voltage does not run)", async () => {
+    enabled.mockResolvedValue(true);
+    const { siteReader, readSiteNow, repository } = reader({ linksError: true });
+    expect(await siteReader.readSiteNow(MG, { meters: false })).toEqual({ status: "read", gatewayEdgeIds: [EDGE], meterDeviceIds: [], site: SITE });
+    expect(repository.getHouseMeterIds).not.toHaveBeenCalled();
+    expect(repository.getMicrogridTimezone).not.toHaveBeenCalled();
+    expect(readSiteNow.mock.calls[0][0].sources).toMatchObject({ gateways: [{ edgeId: EDGE }], meters: [] });
+    // Asked for them, it reads them.
+    const asked = reader();
+    expect(await asked.siteReader.readSiteNow(MG, { meters: true })).toMatchObject({ status: "read", meterDeviceIds: ["d-house"] });
+    expect(asked.repository.getHouseMeterIds).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers no meters when their links or zone cannot be read, and still reads the rest of the site, logging no text", async () => {
+    enabled.mockResolvedValue(true);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const links = reader({ linksError: true });
+    expect(await links.siteReader.readSiteNow(MG, { meters: true })).toEqual({ status: "read", gatewayEdgeIds: [EDGE], meterDeviceIds: [], site: SITE });
+    expect(links.readSiteNow.mock.calls[0][0].sources).toMatchObject({ gateways: [{ edgeId: EDGE }], battery: { id: "d-ess" }, meters: [] });
+    expect(errors).toHaveBeenCalledWith("[metering] site read failed", { step: "meter_links", code: "METERING_UNAVAILABLE" });
+    const zone = reader();
+    zone.repository.getMicrogridTimezone.mockRejectedValue(new Error("zone read failed"));
+    expect(await zone.siteReader.readSiteNow(MG)).toMatchObject({ status: "read", gatewayEdgeIds: [EDGE], meterDeviceIds: [] });
+    expect(zone.repository.getHouseMeterIds).not.toHaveBeenCalled();
+    // A backend that cannot be read still covers the gateways, with no meters.
+    const down = reader({
+      linksError: true,
+      provider: {
+        readSiteNow: async () => {
+          throw new MeteringError("unreachable", "METERING_UNAVAILABLE", 503);
+        },
+      },
+    });
+    expect(await down.siteReader.readSiteNow(MG)).toEqual({ status: "unreadable", gatewayEdgeIds: [EDGE], meterDeviceIds: [] });
+    expect(JSON.stringify(errors.mock.calls)).not.toMatch(/links read failed|zone read failed/);
+  });
+
   it("reads the day in UTC for a microgrid with no zone stored, as the daily view does", async () => {
     enabled.mockResolvedValue(true);
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -328,7 +365,6 @@ describe("the site reader", () => {
     enabled.mockResolvedValue(true);
     expect(await reader({ edgesError: true }).siteReader.readSiteNow(MG)).toEqual({ status: "failed", reason: "unavailable" });
     expect(await reader({ devicesError: true }).siteReader.readSiteNow(MG)).toEqual({ status: "failed", reason: "unavailable" });
-    expect(await reader({ linksError: true }).siteReader.readSiteNow(MG)).toEqual({ status: "failed", reason: "unavailable" });
 
     const controller = new AbortController();
     const slow = reader({

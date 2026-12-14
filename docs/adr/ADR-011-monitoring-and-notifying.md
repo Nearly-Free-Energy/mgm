@@ -487,7 +487,10 @@ device connectivity (Metering, unchanged), diagnosing device faults
     readable consumption meters linked to a tenant that day), by id, at
     most 200, so an incident and that day's chart read the same devices.
     The worker reads the day's tenant links as device ids only, on the
-    job's client, and stores only device ids.
+    job's client, and stores only device ids. It reads them, and the
+    meters, only on a microgrid where this rule runs; a failed read of the
+    links costs this detector its meters for that check (judged as no
+    data), not the rest of the site's read.
   - A meter's voltage is the highest of its phases (`VoltageL1`..`L3`, as
     `grid-outage` reads the grid meter), not OpenEMS's `Voltage`, which a
     three-phase driver averages over phases a single-phase house leaves at

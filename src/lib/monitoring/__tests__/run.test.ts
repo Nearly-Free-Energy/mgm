@@ -56,10 +56,12 @@ function harness(o: {
   retain?: () => Promise<{ deleted: number; oldestEligibleSeconds: number | null }>;
 }) {
   const calls: string[] = [];
+  const readOptions: Record<string, unknown> = {};
   const work = (org: string): OrganizationWork => ({
     siteReader: {
-      readSiteNow: vi.fn(async (id: string) => {
+      readSiteNow: vi.fn(async (id: string, options?: unknown) => {
         calls.push(`read ${id}`);
+        readOptions[id] = options;
         const answer = o.reads?.[id] ?? read();
         if (answer instanceof Error) throw answer;
         return answer;
@@ -106,10 +108,31 @@ function harness(o: {
     now: o.clock ?? (() => T),
     newIncidentId: () => "99999999-9999-4999-8999-999999999999",
   };
-  return { deps, calls };
+  return { deps, calls, readOptions };
 }
 
 describe("runMonitoringEvaluate", () => {
+  it("asks for the tenants' meters only on a microgrid where meter-voltage runs", async () => {
+    const levels = { warnV: 207, criticalV: 196, restoreV: 216, confirmations: 3, quietMinutes: 30 };
+    const { deps, readOptions } = harness({
+      due: [
+        // No rule: meter-voltage has no defaults, so it does not run; gateway-offline does.
+        due(1),
+        due(2, ORG_A, { rules: [{ detector: "meter-voltage", enabled: true, params: levels }] }),
+        due(3, ORG_A, { rules: [{ detector: "meter-voltage", enabled: false, params: levels }] }),
+        // Stored levels its own check refuses turn it off too.
+        due(4, ORG_A, { rules: [{ detector: "meter-voltage", enabled: true, params: { ...levels, criticalV: 210 } }] }),
+      ],
+    });
+    await runMonitoringEvaluate(deps);
+    expect(Object.fromEntries(Object.entries(readOptions).map(([id, options]) => [id, (options as { meters?: boolean }).meters]))).toEqual({
+      [mg(1)]: false,
+      [mg(2)]: true,
+      [mg(3)]: false,
+      [mg(4)]: false,
+    });
+  });
+
   it("runs retention first, even when nothing is due, and succeeds", async () => {
     const { deps, calls } = harness({ retain: async () => ({ deleted: 3, oldestEligibleSeconds: 120 }) });
     const result = await runMonitoringEvaluate(deps);
