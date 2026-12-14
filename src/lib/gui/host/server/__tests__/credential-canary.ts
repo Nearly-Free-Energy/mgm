@@ -459,10 +459,13 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
   // form (\x followed by hex), which the cast below reads.
   const erpnext = await secret("erpnext_connection_secrets", "secret_encrypted", ids.orgId);
   const seeded = runAsDatabaseOwner(
-    `INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
-     VALUES ('${ids.orgId}', 'https://books.canary.invalid', 'Canary Company', 'canarykey');
-     INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
-     VALUES ('${ids.orgId}', '${String(erpnext.secret_encrypted).replace(/'/g, "''")}'::bytea);`,
+    // One DO block: the CLI sends a prepared statement, which takes one command.
+    `DO $$ BEGIN
+       INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
+       VALUES ('${ids.orgId}', 'https://books.canary.invalid', 'Canary Company', 'canarykey');
+       INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
+       VALUES ('${ids.orgId}', '${String(erpnext.secret_encrypted).replace(/'/g, "''")}'::bytea);
+     END $$`,
   );
   if (!seeded.ok) throw new Error(`[canary] erpnext_connection_secrets: ${seeded.output}`);
   return canaries;
