@@ -53,8 +53,9 @@
  * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
  * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
  * super admin, and the routes that pause and resume a duty. They act on the
- * workers that exist: notifying-deliver (#469) and monitoring-evaluate
- * (#472), each a duty a super admin can pause for at most 24 hours, so
+ * workers that exist: notifying-deliver (#469), monitoring-evaluate
+ * (#472) and erpnext-sync (RFC #494), each a duty a super admin can pause
+ * for at most 24 hours, so
  * releasing these can pause them. If a job's worker is added or removed,
  * revisit this.
  * Notifying (RFC #454 § 7.2, #470): a person's own subscriptions in an
@@ -284,9 +285,12 @@ const WORKERS_PAGE_ROUTES = [/^\/workers$/];
 const WORKERS_API_ROUTES = [/^\/api\/mgm\/workers\/(?:pause|resume)$/];
 
 // The application jobs' routes (WORKER_ROUTES), each POST only: Notifying's
-// delivery (#469) and Monitoring's scheduled check (#472), which pg_cron
-// calls with the scheduler's header secret.
-const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/(?:notifying-deliver|monitoring-evaluate)$/];
+// delivery (#469), Monitoring's scheduled check (#472) and the ERPNext
+// plugin's job (RFC #494), which pg_cron calls with the scheduler's header
+// secret. The ERPNext job takes nothing from an organization until a
+// manager turns the plugin on, saves and verifies a connection and turns a
+// mode on, so releasing its route sends nothing anywhere by itself.
+const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/(?:notifying-deliver|monitoring-evaluate|erpnext-sync)$/];
 
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";

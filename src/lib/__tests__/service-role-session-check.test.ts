@@ -576,6 +576,13 @@ const ENTRIES: Record<string, Entry> = {
       "Monitoring's scheduled check (RFC #454 § 5.1). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due microgrid's present values through Metering's site reader, which decrypts the microgrid's stored OpenEMS credential and, only while the microgrid's meter voltage rule runs (meterDetectorRuns), reads the microgrid's time zone and the meters linked to a tenant that day, by device id only (getHouseMeterIds), and writes incidents through Monitoring's lease-checked worker functions. It takes no id from its request: the microgrids are those fn_monitoring_due names, of organizations with Monitoring on.",
   },
 
+  "src/app/api/workers/erpnext-sync/route.ts": {
+    kind: "worker",
+    path: "/api/workers/erpnext-sync",
+    reason:
+      "The ERPNext plugin's job (RFC #494 § 4.4). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due organization's issued invoices and customer accounts through billing's and community management's readers (filtered to the organization in the query), decrypts the organization's ERPNext secret through fn_erpnext_connection_secret bound to the connection version, address and key the run read, and records postings through the job's lease-checked worker functions. It takes no id from its request: the organizations are those fn_erpnext_sync_due names, with ERPNext on and a verified connection.",
+  },
+
   // ── Unreleased routes (404 in middleware) ────────────────────────────────
   "src/app/api/openems/status/route.ts": {
     kind: "unreleased",

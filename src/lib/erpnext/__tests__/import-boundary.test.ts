@@ -46,7 +46,8 @@ describe("the ERPNext plugin's boundaries", () => {
 
   it("the job's repository builds no client of its own", () => {
     const repository = files.find(({ file }) => file === "infrastructure/sync-repository.ts");
-    if (!repository) return; // comes with the job's migration
+    expect(repository, "infrastructure/sync-repository.ts").toBeDefined();
+    if (!repository) return;
     expect(repository.text).not.toMatch(/createClient|createServiceClient|createBrowserClient/);
   });
 

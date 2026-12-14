@@ -20,7 +20,7 @@ export const MAPPING_COLUMNS =
   "customer_group, territory, customer_contact, " +
   "erpnext_mapping_cost_centers(microgrid_id, cost_center), erpnext_mapping_tier_items(tier, item)";
 
-type MappingRead = {
+export type MappingRead = {
   version: number;
   receivable_account: string;
   income_account: string;
@@ -35,7 +35,7 @@ type MappingRead = {
   erpnext_mapping_tier_items: { tier: number; item: string }[] | null;
 };
 
-function storedMapping(row: MappingRead): StoredMapping {
+export function storedMapping(row: MappingRead): StoredMapping {
   return {
     version: row.version,
     receivableAccount: row.receivable_account,

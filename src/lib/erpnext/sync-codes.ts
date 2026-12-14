@@ -139,3 +139,30 @@ export function isOrganizationCode(code: ErpnextErrorCode): code is Organization
 export function isHeldCode(code: PostingCode): code is HeldCode {
   return (HELD_CODES as readonly string[]).includes(code);
 }
+
+/**
+ * The DETAIL codes the job's own database functions raise (migration
+ * 20261215100000). No person sees them: they come back to the job's route
+ * only, which logs the code and counts the organization failed, so they
+ * have no entry in ERPNEXT_REFUSALS (./refusals.ts), whose test reads every
+ * code the ERPNext migrations raise and places each in one list or the
+ * other.
+ */
+export const SYNC_DATABASE_CODES = [
+  "erpnext_sync_due_arguments",
+  "erpnext_sync_begin_arguments",
+  "erpnext_enqueue_arguments",
+  "erpnext_enqueue_foreign",
+  "erpnext_claim_arguments",
+  "erpnext_begin_create_arguments",
+  "erpnext_record_remote_arguments",
+  "erpnext_settle_arguments",
+  "erpnext_release_unstarted_arguments",
+  "erpnext_sync_mark_arguments",
+  "erpnext_posting_not_found",
+  "erpnext_posting_not_claimed",
+  "erpnext_posting_settled",
+  "erpnext_posting_unrecorded",
+  "erpnext_remote_conflict",
+  "erpnext_sync_not_configured",
+] as const;

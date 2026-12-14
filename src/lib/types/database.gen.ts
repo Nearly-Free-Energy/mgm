@@ -709,16 +709,19 @@ export type Database = {
           attempt_count: number
           connection_version: number | null
           created_at: string
+          customer_posting_id: string | null
           id: string
           kind: string
           last_error_code: string | null
           lease_expires_at: string | null
+          mapping_version: number | null
           next_retry_at: string | null
           org_id: string
           posted_at: string | null
           posted_total: number | null
           remote_doctype: string | null
           remote_name: string | null
+          run_id: string | null
           source_id: string
           status: string
           updated_at: string
@@ -728,16 +731,19 @@ export type Database = {
           attempt_count?: number
           connection_version?: number | null
           created_at?: string
+          customer_posting_id?: string | null
           id?: string
           kind: string
           last_error_code?: string | null
           lease_expires_at?: string | null
+          mapping_version?: number | null
           next_retry_at?: string | null
           org_id: string
           posted_at?: string | null
           posted_total?: number | null
           remote_doctype?: string | null
           remote_name?: string | null
+          run_id?: string | null
           source_id: string
           status?: string
           updated_at?: string
@@ -746,27 +752,70 @@ export type Database = {
           attempt_count?: number
           connection_version?: number | null
           created_at?: string
+          customer_posting_id?: string | null
           id?: string
           kind?: string
           last_error_code?: string | null
           lease_expires_at?: string | null
+          mapping_version?: number | null
           next_retry_at?: string | null
           org_id?: string
           posted_at?: string | null
           posted_total?: number | null
           remote_doctype?: string | null
           remote_name?: string | null
+          run_id?: string | null
           source_id?: string
           status?: string
           updated_at?: string
         }
         Relationships: [
           {
+            foreignKeyName: "erpnext_postings_customer_posting_id_fkey"
+            columns: ["customer_posting_id"]
+            isOneToOne: false
+            referencedRelation: "erpnext_postings"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "erpnext_postings_org_id_fkey"
             columns: ["org_id"]
             isOneToOne: false
             referencedRelation: "organizations"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      erpnext_sync_state: {
+        Row: {
+          last_attempt_at: string
+          last_code: string | null
+          last_ok_at: string | null
+          org_id: string
+          scan_after_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          last_attempt_at: string
+          last_code?: string | null
+          last_ok_at?: string | null
+          org_id: string
+          scan_after_id?: string | null
+        }
+        Update: {
+          last_attempt_at?: string
+          last_code?: string | null
+          last_ok_at?: string | null
+          org_id?: string
+          scan_after_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_sync_state_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "erpnext_connections"
+            referencedColumns: ["org_id"]
           },
         ]
       }
@@ -3068,6 +3117,36 @@ export type Database = {
       fn_entity_delete_edge: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_microgrid: { Args: { p_id: string }; Returns: number }
       fn_entity_delete_org: { Args: { p_id: string }; Returns: number }
+      fn_erpnext_begin_create: {
+        Args: {
+          _connection_version: number
+          _posting: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_erpnext_claim: {
+        Args: {
+          _connection_version: number
+          _kind: string
+          _limit: number
+          _mapping_version: number
+          _org: string
+          _run: string
+          _worker: string
+        }
+        Returns: {
+          attempt_count: number
+          create_connection_version: number
+          customer_remote_name: string
+          disposition: string
+          error_code: string
+          posting_id: string
+          remote_name: string
+          source_id: string
+        }[]
+      }
       fn_erpnext_connection_secret: {
         Args: {
           _api_key: string
@@ -3106,9 +3185,44 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_erpnext_enqueue: {
+        Args: { _bills: string[]; _org: string; _run: string; _worker: string }
+        Returns: {
+          claimable: number
+          customers_added: number
+          invoices_added: number
+          skipped_before_cutover: number
+        }[]
+      }
       fn_erpnext_mapping_name: {
         Args: { _code: string; _required: boolean; _value: string }
         Returns: string
+      }
+      fn_erpnext_posting_due: {
+        Args: {
+          _cutover: string
+          _mapping_version: number
+          _p: Omit<
+            Database["public"]["Tables"]["erpnext_postings"]["Row"],
+            Database["public"]["Tables"]["erpnext_postings"]["ComputedFields"]
+          >
+        }
+        Returns: boolean
+      }
+      fn_erpnext_record_remote: {
+        Args: {
+          _base_url: string
+          _company: string
+          _posting: string
+          _remote_name: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_erpnext_release_unstarted: {
+        Args: { _postings: string[]; _run: string; _worker: string }
+        Returns: number
       }
       fn_erpnext_require_staff: {
         Args: { _org_id: string }
@@ -3210,6 +3324,50 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      fn_erpnext_settle: {
+        Args: {
+          _code?: string
+          _outcome: string
+          _posted_total?: number
+          _posting: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
+      fn_erpnext_sync_begin: {
+        Args: { _org: string; _run: string; _worker: string }
+        Returns: undefined
+      }
+      fn_erpnext_sync_due: {
+        Args: { _limit: number; _run: string; _worker: string }
+        Returns: {
+          api_key: string
+          base_url: string
+          claimable: number
+          company: string
+          connection_version: number
+          customers_mode: string
+          cutover_date: string
+          invoices_mode: string
+          org_id: string
+          scan_after_id: string
+        }[]
+      }
+      fn_erpnext_sync_mark: {
+        Args: {
+          _code: string
+          _org: string
+          _run: string
+          _scan_after_id: string
+          _worker: string
+        }
+        Returns: undefined
+      }
+      fn_erpnext_sync_tick: {
+        Args: Record<PropertyKey, never>
+        Returns: number
       }
       fn_finalize_user_invitation: {
         Args: {

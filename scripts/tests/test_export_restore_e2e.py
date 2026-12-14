@@ -803,7 +803,7 @@ class ExportRestoreEndToEndTests(unittest.TestCase):
     def test_target_schedules_no_jobs(self):
         # Each job the migrations schedule on the source: the export carries
         # no pg_cron data, so the target holds none until the cutover.
-        for job in ("mgm-payments-reconcile", "mgm-notifying-deliver"):
+        for job in ("mgm-payments-reconcile", "mgm-notifying-deliver", "mgm-monitoring-evaluate", "mgm-erpnext-sync"):
             query = f"SELECT count(*) FROM cron.job WHERE jobname = '{job}'"
             with self.subTest(job=job):
                 self.assertEqual(psql_value(self.source, query), "1")

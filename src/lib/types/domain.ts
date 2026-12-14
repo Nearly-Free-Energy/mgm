@@ -89,6 +89,21 @@ export type ErpnextMappingCostCenterRow =
 export type ErpnextMappingTierItemRow =
   Database["public"]["Tables"]["erpnext_mapping_tier_items"]["Row"];
 /**
+ * One document MGM owes an organization's books (migrations 20261214100000
+ * and 20261215100000; RFC #494 § 5.3): a customer for a tenant or a sales
+ * invoice for a bill, with its status and closed code. Read by staff of the
+ * organization; written only by the erpnext-sync job's functions.
+ */
+export type ErpnextPostingRow =
+  Database["public"]["Tables"]["erpnext_postings"]["Row"];
+/**
+ * How the erpnext-sync job last went for an organization (migration
+ * 20261215100000). Read by staff of the organization; written only by the
+ * job's functions.
+ */
+export type ErpnextSyncStateRow =
+  Database["public"]["Tables"]["erpnext_sync_state"]["Row"];
+/**
  * A person's own subscription to one notice topic of an organization
  * (migration 20261208150000; RFC #454 § 4.5). Written only by
  * fn_notifying_subscribe and fn_notifying_unsubscribe.
