@@ -45,6 +45,7 @@ import { leaseWorkerRun, type WorkerLease } from "@/lib/runtime/worker-lease";
 import { ERPNEXT_SYNC_JOB } from "@/lib/runtime/worker-jobs";
 import { createErpnextSyncRepository } from "@/lib/erpnext/infrastructure/sync-repository";
 import { createSupabaseErpnextRepository } from "@/lib/erpnext/infrastructure/supabase-repository";
+import { attentionOn } from "@/lib/erpnext/repository";
 
 const skip = shouldSkip();
 const desc = skip ? describe.skip : describe;
@@ -531,13 +532,24 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     const attention = await repo.listPostings(F.orgA, { show: "attention", after: null, limit: 50 });
     expect(attention.data?.postings.map((p) => p.id)).toEqual([F.customer2, F.customer]);
     const counts = await repo.countPostings(F.orgA, { waitingBefore: "2031-01-01T00:00:00Z", waitingKinds: ["customer"] });
-    expect(counts.data).toEqual({ attention: 2, waiting: 0, recorded: 1, skipped: 0, named: 1, waitingBefore: 0 });
+    expect(counts.data).toEqual({
+      attention: 2,
+      attentionByKind: { customer: 2, sales_invoice: 0 },
+      waiting: 0,
+      recorded: 1,
+      skipped: 0,
+      named: 1,
+      waitingBefore: 0,
+    });
+    // Customers off: no one can retry them, so the watcher counts none (D38); the filter still lists both.
+    expect(attentionOn(counts.data!, { customers_mode: "off", invoices_mode: "draft" })).toBe(0);
+    expect(attentionOn(counts.data!, { customers_mode: "on", invoices_mode: "draft" })).toBe(2);
     // An invoice held for its customer needs attention, not the job (D32);
     // one held for the mapping waits.
     seed({ id: F.invoice2, kind: "sales_invoice", source: F.bA2, status: "held", code: "customer_blocked", customer: F.customer });
     seed({ id: F.invoice3, kind: "sales_invoice", source: id(7, 9), status: "held", code: "cost_center_unmapped", customer: F.customer2 });
     const held = await repo.countPostings(F.orgA, {});
-    expect(held.data).toMatchObject({ attention: 3, waiting: 1 });
+    expect(held.data).toMatchObject({ attention: 3, attentionByKind: { customer: 2, sales_invoice: 1 }, waiting: 1 });
     const attentionAgain = await repo.listPostings(F.orgA, { show: "attention", after: null, limit: 50 });
     expect(attentionAgain.data?.postings.map((p) => p.id).sort()).toEqual([F.customer, F.customer2, F.invoice2].sort());
     const waiting = await repo.listPostings(F.orgA, { show: "waiting", after: null, limit: 50 });

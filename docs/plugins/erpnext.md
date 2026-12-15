@@ -39,7 +39,7 @@ Once the plugin is on, **ERPNext** is in the navigation's configure group, besid
 - **Last run:** when the job last began and last ran to the end for the organization, why it stopped if it did ([codes](#statuses-and-codes)), and how many postings need attention, are waiting and are recorded.
 - **Postings:** every posting, newest change first, 50 to a page, filtered by *Needs attention* (the default: blocked and failed postings, and invoices held because their customer needs attention), *Waiting* (pending postings, and those held for the mapping or the bill), *Recorded* or *All* (skipped ones included). Each says what it is (a tenant's customer or a bill's invoice), its [status](#statuses-and-codes) and, in words, why it is where it is and what it waits for; its tenant; and its document's name in ERPNext. *Open in ERPNext* opens the document in the books, in the same tab, while ERPNext still holds it; if it is gone by then, or the saved address is not one MGM opens, MGM goes back to the postings or the setup page instead. Times are in UTC. With no postings yet, the section says how they appear.
 
-The page's notice says what stops MGM recording anything: no connection, a connection that has not passed its test, no mapping, no cut-over date, the last run stopped by ERPNext or the mapping, and postings that need attention. While nothing is chosen to record, it gives the setup's next step instead: test the connection, save the mapping, then choose what to record. While the plugin is off the page, its postings and the document links stay readable, every action is disabled, and the Mapping tab is hidden, since it reads ERPNext live.
+The page's notice says what stops MGM recording anything: no connection, a connection that has not passed its test, no mapping, no cut-over date, the last run stopped by ERPNext or the mapping, and postings that need attention. Those of a kind that is turned off are counted apart, since they cannot be retried until it is on again; they still show under *Needs attention*, and in its count. While nothing is chosen to record, it gives the setup's next step instead: test the connection, save the mapping, then choose what to record. While the plugin is off the page, its postings and the document links stay readable, every action is disabled, and the Mapping tab is hidden, since it reads ERPNext live.
 
 Nothing on the page edits or deletes anything in ERPNext, and nothing deletes a posting.
 
@@ -59,7 +59,7 @@ A posting that needs attention (*Needs attention* or *Failed*) offers **Retry no
 | `before_cutover` (skipped) | Not offered: a retry would only skip it again. Move the cut-over to the bill's issue date or before it, which the posting names, and the next run takes it. |
 | other `held`, `drafted`, `posted`, `invoice_empty` | Not offered: a held posting goes on by itself once the mapping or the bill changes. |
 
-Nothing is offered while its kind (customers or invoices) is turned off.
+Nothing is offered while its kind (customers or invoices) is turned off: the posting says so, and can be retried once its kind is on again. Meanwhile it raises no signal that postings need attention.
 
 ## Setting up ERPNext for MGM
 

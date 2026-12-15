@@ -5,9 +5,13 @@
  *
  *   - `attention`: postings blocked or failed, and invoices held for a
  *     customer that is (`customer_blocked`, ADR-012 D36; the postings
- *     page's filter, POSTING_FILTERS). Critical: nothing records them until
- *     a person retries them or fixes the books, and the books and MGM
- *     disagree meanwhile.
+ *     page's filter, POSTING_FILTERS), of the kinds that are on
+ *     (attentionOn, D38). Critical: nothing records them until a person
+ *     retries them or fixes the books, and the books and MGM disagree
+ *     meanwhile. One of a kind that is off is left out, as `waiting`
+ *     leaves it out: no one can retry it until its kind is on again
+ *     (erpnext_retry_mode_off), so it would be a critical signal nobody
+ *     can clear. The filter still lists it.
  *   - `waiting`: postings of a kind that is on, pending or held for more
  *     than a day, that wait for the job (fn_erpnext_waiting_count: not an
  *     invoice before the cut-over, which is skipped, nor one held for its
@@ -27,7 +31,7 @@
  */
 import { MAX_SIGNALS_PER_SOURCE, type SignalOut } from "@/lib/gui/surface";
 import type { ErpnextSetup } from "../capability";
-import type { PostingCounts } from "../repository";
+import { attentionOn, type PostingCounts } from "../repository";
 import type { SyncStateCode } from "../sync-codes";
 import { postingsHref, setupHref } from "./names";
 import { QUIET_SYNC_CODES, SYNC_STOP_MESSAGES } from "./posting-copy";
@@ -54,12 +58,13 @@ export function buildAttentionSignals({
   const c = setup.connection;
   const on = c !== null && (c.customers_mode !== "off" || c.invoices_mode !== "off");
 
-  if (counts.attention > 0) {
+  const attention = attentionOn(counts, c);
+  if (attention > 0) {
     signals.push({
       id: "attention",
       kind: "your-move",
       severity: "critical",
-      title: `ERPNext: ${plural(counts.attention, "posting needs", "postings need")} attention`,
+      title: `ERPNext: ${plural(attention, "posting needs", "postings need")} attention`,
       href: postingsHref(organizationId, { show: "attention" }),
       at,
     });

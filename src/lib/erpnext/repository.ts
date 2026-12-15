@@ -139,7 +139,14 @@ export type PostingPage = {
 
 /** How many of the organization's postings are in each filter, and how many name a document in the books. */
 export type PostingCounts = {
+  /** The Needs attention filter's count, every kind's: the sum of `attentionByKind`. */
   attention: number;
+  /**
+   * The Needs attention filter's count by kind, so a page can leave out a
+   * kind that is off (attentionOn), whose postings nobody can retry until it
+   * is on again (fn_erpnext_retry_posting, erpnext_retry_mode_off; ADR-012 D38).
+   */
+  attentionByKind: Readonly<Record<PostingKind, number>>;
   waiting: number;
   recorded: number;
   skipped: number;
@@ -149,6 +156,32 @@ export type PostingCounts = {
 };
 
 export type PostingCountOptions = { waitingBefore?: string; waitingKinds?: readonly PostingKind[] };
+
+/** The modes of a connection, as the pages read them. */
+export type PostingModes = { customers_mode: string; invoices_mode: string };
+
+/**
+ * Whether a kind of posting is on: customers while `customers_mode` is on,
+ * invoices while `invoices_mode` is not off. fn_erpnext_retry_posting
+ * refuses a posting of a kind that is off (erpnext_retry_mode_off) by the
+ * same rule (20261215110000 header item 3); if it changes, change this.
+ */
+export function postingKindOn(kind: PostingKind, modes: PostingModes | null): boolean {
+  if (!modes) return false;
+  return kind === "customer" ? modes.customers_mode === "on" : modes.invoices_mode !== "off";
+}
+
+/**
+ * The postings that need attention of the kinds that are on: what the
+ * erpnext.attention watcher and the setup page's notice count (ADR-012
+ * D38). One of a kind that is off still shows in the Needs attention
+ * filter and its count, but no one can retry it until its kind is on.
+ */
+export function attentionOn(counts: Pick<PostingCounts, "attentionByKind">, modes: PostingModes | null): number {
+  return (Object.keys(counts.attentionByKind) as PostingKind[])
+    .filter((kind) => postingKindOn(kind, modes))
+    .reduce((n, kind) => n + counts.attentionByKind[kind], 0);
+}
 
 export type SaveSelectionValues = {
   customersMode: "off" | "on";

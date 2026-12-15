@@ -23,7 +23,7 @@
 import type { EntityRef } from "@/lib/gui/contract";
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import type { ErpnextSetup } from "../capability";
-import { POSTING_FILTERS, type PostingCounts, type PostingFilter, type PostingPage, type PostingRecord } from "../repository";
+import { POSTING_FILTERS, postingKindOn, type PostingCounts, type PostingFilter, type PostingPage, type PostingRecord } from "../repository";
 import {
   DOCUMENT_LINK,
   POSTING_ENTITY_KIND,
@@ -64,8 +64,7 @@ const filterCount = (show: PostingFilter, c: PostingCounts) =>
 export function retryOffered(posting: PostingRecord, connection: ReasonContext["connection"]): boolean {
   if (!connection) return false;
   const needsAttention = posting.status === "failed" || posting.status === "blocked";
-  const kindOn = posting.kind === "customer" ? connection.customers_mode === "on" : connection.invoices_mode !== "off";
-  return needsAttention && kindOn && !sentToOtherBooks(posting, connection);
+  return needsAttention && postingKindOn(posting.kind, connection) && !sentToOtherBooks(posting, connection);
 }
 
 /** Whether the posting's document opens in the books. */

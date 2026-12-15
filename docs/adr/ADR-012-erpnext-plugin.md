@@ -11,7 +11,7 @@ took the decisions for the remaining work on 14 December 2026 (a comment on
 #494, items 1 to 6). The job's own choices, D1 to D18 below, were made in
 the pull request that built it, and the pages' choices, D19 to D31, in the
 pull request that built them; D32 to D35 were decided on the job's review,
-and D36 and D37 are the pages' answers to it. Each is listed so a reviewer
+and D36 to D38 are the pages' answers to it and to theirs. Each is listed so a reviewer
 can change it.
 
 It builds on RFC #398 (ADR-010): the plugin's job is an application job, a
@@ -191,6 +191,7 @@ disagree.
 |---|---|
 | D36 | **An invoice held `customer_blocked` needs attention, through its customer.** The postings page's *Needs attention* filter and count, and the watcher's `attention` signal, take it beside blocked and failed postings (`POSTING_FILTERS`, `inPostingFilter`), and *Waiting* and `fn_erpnext_waiting_count` leave it out. It offers no Retry now: its customer does, and the invoice goes on by itself once the customer is posted; the retry function refuses it (`erpnext_retry_customer_first`). An invoice skipped `before_cutover` is refused too (`erpnext_retry_before_cutover`): a retry would only skip it again, and moving the cut-over to or before its bill's issue date takes it again (D33). Its reason on the page says which date. |
 | D37 | **An item sold in kWh whose unit must be a whole number is named, not hidden.** `listBookOptions` lists such items in `wholeUnitItems` beside `energyItems`, the mapping ext marks them `whole` (`erpnext.mapping@1`, changed in place since it was never released), and with *quantity* lines the mapping tab's notice and the Gridtop form's hint say that the books' kWh unit is marked "Must be whole number" and how to fix it (untick it, or use *amount* lines), instead of saying the books hold no kWh item. The tab also names a saved energy or tier item a quantity line cannot use. A test's answer with a `whole_unit` finding ends with that reason. |
+| D38 | **A posting needing attention of a kind that is off is listed, not signalled.** The retry function refuses a posting whose kind is off (`erpnext_retry_mode_off`: a customer while `customers_mode` is not on, an invoice while `invoices_mode` is off), and its row offers no Retry now, so a critical signal for it could not be cleared while the kind stays off. The watcher's `attention` signal and the setup page's warning count only the kinds that are on (`attentionOn` over `PostingCounts.attentionByKind`, by `postingKindOn`, the retry function's rule), as the watcher's `waiting` signal already counted (D31). The *Needs attention* filter still lists every kind's, and its count and the setup page's *Need attention* figure are every kind's, so the figure matches the list it leads to; the setup page's notice says apart, as information, how many of a kind that is off need attention and that they can be retried once that kind is on again. Such a posting's reason adds, after its code's words, that customers (or invoices) are off and it can be retried once they are on again. Turning the kind back on brings the signal and the warning back. |
 
 ## Consequences
 

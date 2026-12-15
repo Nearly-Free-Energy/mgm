@@ -90,8 +90,8 @@ const RUNNING: ErpnextSetup = {
   sync: { last_attempt_at: "2026-12-15T08:45:00.123456+00:00", last_ok_at: "2026-12-15T08:30:00Z", last_code: "erpnext_unreachable" },
 };
 
-const ZERO: PostingCounts = { attention: 0, waiting: 0, recorded: 0, skipped: 0, named: 0, waitingBefore: null };
-const COUNTS: PostingCounts = { attention: 3, waiting: 2, recorded: 14, skipped: 1, named: 14, waitingBefore: 1 };
+const ZERO: PostingCounts = { attention: 0, attentionByKind: { customer: 0, sales_invoice: 0 }, waiting: 0, recorded: 0, skipped: 0, named: 0, waitingBefore: null };
+const COUNTS: PostingCounts = { attention: 3, attentionByKind: { customer: 1, sales_invoice: 2 }, waiting: 2, recorded: 14, skipped: 1, named: 14, waitingBefore: 1 };
 
 function posting(n: number, over: Partial<PostingRecord>): PostingRecord {
   return {

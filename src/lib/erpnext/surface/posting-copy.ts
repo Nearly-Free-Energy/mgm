@@ -9,7 +9,7 @@
  */
 import { STATUS_MAPS } from "@/lib/gui/status-maps";
 import { ERPNEXT_ERROR_MESSAGES } from "../errors";
-import { HELD_FOR_CUSTOMER, type PostingRecord } from "../repository";
+import { HELD_FOR_CUSTOMER, postingKindOn, type PostingRecord } from "../repository";
 import type { PostingCode, SyncStateCode } from "../sync-codes";
 import type { PostingStatus } from "../sync-repository";
 
@@ -92,9 +92,14 @@ export const utcTime = (iso: string) => `${new Date(iso).toISOString().slice(11,
 export function postingReason(posting: PostingRecord, ctx: ReasonContext, now: Date): string {
   const code = codeMessage(posting.last_error_code);
   const invoice = posting.kind === "sales_invoice";
-  const kindOff =
-    ctx.connection !== null &&
-    (invoice ? ctx.connection.invoices_mode === "off" : ctx.connection.customers_mode !== "on");
+  const kindOff = ctx.connection !== null && !postingKindOn(posting.kind, ctx.connection);
+  // A blocked or failed posting of a kind that is off offers no Retry now, since
+  // fn_erpnext_retry_posting refuses it (erpnext_retry_mode_off); its reason says why (ADR-012 D38).
+  const retryWhenOn = !kindOff
+    ? ""
+    : invoice
+      ? " Invoices are off; it can be retried once they are on again."
+      : " Customers are off; it can be retried once they are on again.";
   switch (posting.status) {
     case "pending":
     case "held": {
@@ -139,12 +144,14 @@ export function postingReason(posting: PostingRecord, ctx: ReasonContext, now: D
       return "Nothing to charge; not recorded.";
     case "blocked":
       if (sentToOtherBooks(posting, ctx.connection)) {
-        return `${code ?? ""} Point the connection back to those books to retry it.`.trim();
+        return `${code ?? ""} Point the connection back to those books to retry it.${retryWhenOn}`.trim();
       }
-      return code ?? "Needs attention.";
+      return `${code ?? "Needs attention."}${retryWhenOn}`;
     case "failed":
-      return posting.last_error_code === "attempts_exhausted" || code === null
-        ? "The books did not answer in 8 tries."
-        : `${code} Tried 8 times.`;
+      return `${
+        posting.last_error_code === "attempts_exhausted" || code === null
+          ? "The books did not answer in 8 tries."
+          : `${code} Tried 8 times.`
+      }${retryWhenOn}`;
   }
 }

@@ -52,7 +52,7 @@ const MAPPING: NonNullable<ErpnextSetup["mapping"]> = {
   changedAt: null,
 };
 const SETUP: ErpnextSetup = { connection: CONNECTION, mapping: MAPPING, sync: null };
-const ZERO: PostingCounts = { attention: 0, waiting: 0, recorded: 0, skipped: 0, named: 0, waitingBefore: null };
+const ZERO: PostingCounts = { attention: 0, attentionByKind: { customer: 0, sales_invoice: 0 }, waiting: 0, recorded: 0, skipped: 0, named: 0, waitingBefore: null };
 
 const posting = (over: Partial<PostingRecord>): PostingRecord => ({
   id: "0e740000-0000-4000-8008-000000000001",
@@ -86,11 +86,11 @@ describe("the setup page", () => {
 
   it("says what stops MGM recording, most severe tone first", () => {
     const untested = { ...SETUP, connection: { ...CONNECTION, verified: false, cutover_date: null }, mapping: null };
-    const lines = setupNotices(untested, { ...ZERO, attention: 2, named: 1 });
+    const lines = setupNotices(untested, { ...ZERO, attention: 2, attentionByKind: { customer: 2, sales_invoice: 0 }, named: 1 });
     expect(lines.map((l) => l.tone)).toEqual(["warning", "warning", "warning", "warning", "info"]);
     // A mode on with no cut-over date (saved before one was required, D2) records nothing.
     expect(lines[2].text).toBe("No cut-over date is set, so MGM records nothing. Choose what to record and set the day it starts from.");
-    const model = buildSetupModel({ organizationId: ORG, setup: untested, counts: { ...ZERO, attention: 2, named: 1 }, microgridCount: 1, fmt });
+    const model = buildSetupModel({ organizationId: ORG, setup: untested, counts: { ...ZERO, attention: 2, attentionByKind: { customer: 2, sales_invoice: 0 }, named: 1 }, microgridCount: 1, fmt });
     expect(model.notice?.tone).toBe("warning");
     expect(model.notice?.text.split("\n")).toHaveLength(5);
     // A run cut off by time is not a problem; one stopped by the books is.
@@ -108,6 +108,19 @@ describe("the setup page", () => {
     ]);
     expect(next({ ...SETUP, connection: off, mapping: null })).toEqual(["Next, save the account mapping on the Mapping tab."]);
     expect(next({ ...SETUP, connection: off })).toEqual(["Next, choose what to record: MGM records nothing in ERPNext now."]);
+  });
+
+  it("says apart postings needing attention of a kind that is off, and counts every kind's as the filter does (D38)", () => {
+    const blockedCustomer = { ...ZERO, attention: 1, attentionByKind: { customer: 1, sales_invoice: 0 } };
+    const customersOff = { ...SETUP, connection: { ...CONNECTION, customers_mode: "off" } };
+    expect(setupNotices(customersOff, blockedCustomer)).toEqual([
+      { tone: "info", text: "1 posting of a kind that is off needs attention, and can be retried once that kind is on again." },
+    ]);
+    const model = buildSetupModel({ organizationId: ORG, setup: customersOff, counts: blockedCustomer, microgridCount: 1, fmt });
+    expect(model.notice?.tone).toBe("info");
+    const field = model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "attention");
+    expect(JSON.stringify(field?.value)).toContain('"1"');
+    expect(setupNotices(SETUP, blockedCustomer)).toEqual([{ tone: "warning", text: "1 posting needs attention. Each says why, below." }]);
   });
 
   it("labels a connection that has not passed its test as such, tested or not", () => {
@@ -312,6 +325,40 @@ describe("the postings page", () => {
     );
   });
 
+  it("lists a blocked customer while customers are off, with no Retry now and a reason that says why (D38)", () => {
+    const customersOff = { ...SETUP, connection: { ...CONNECTION, customers_mode: "off" } };
+    const blocked = posting({});
+    const model = buildPostingsModel({
+      organizationId: ORG,
+      show: "attention",
+      page: { postings: [blocked], customers: {}, next: null },
+      counts: { ...ZERO, attention: 1, attentionByKind: { customer: 1, sales_invoice: 0 } },
+      setup: customersOff,
+      tenants: new Map(),
+      bills: new Map(),
+      now: NOW,
+      fmt,
+    });
+    expect(model.body.filters?.find((f) => f.current)).toMatchObject({ label: "Needs attention", count: 1 });
+    expect(model.body.rows[0].actions).toEqual([]);
+    expect(JSON.stringify(model.body.rows[0].cells.reason)).toContain("Customers are off; it can be retried once they are on again.");
+  });
+
+  it("says a blocked or failed posting of a kind that is off can be retried once it is on again", () => {
+    const ctx = { connection: { ...CONNECTION, customers_mode: "off", invoices_mode: "off" }, customer: null, issueDate: null };
+    expect(postingReason(posting({}), ctx, NOW)).toBe(
+      `${POSTING_CODE_MESSAGES.erpnext_rejected} Customers are off; it can be retried once they are on again.`
+    );
+    expect(postingReason(posting({ status: "failed", last_error_code: "attempts_exhausted" }), ctx, NOW)).toBe(
+      "The books did not answer in 8 tries. Customers are off; it can be retried once they are on again."
+    );
+    expect(postingReason(posting({ kind: "sales_invoice", last_error_code: "total_mismatch" }), ctx, NOW)).toBe(
+      "The books' total differs from MGM's bill, so the draft is not trusted. Invoices are off; it can be retried once they are on again."
+    );
+    // Its kind on: the code's words alone, as before.
+    expect(postingReason(posting({}), { ...ctx, connection: CONNECTION }, NOW)).toBe(POSTING_CODE_MESSAGES.erpnext_rejected);
+  });
+
   it("builds a page from nothing", () => {
     const model = buildPostingsModel({
       organizationId: ORG,
@@ -355,7 +402,7 @@ describe("the attention watcher", () => {
     const signals = buildAttentionSignals({
       organizationId: ORG,
       setup: { ...SETUP, sync: { last_attempt_at: "2026-12-15T08:45:00Z", last_ok_at: null, last_code: "mapping_invalid" } },
-      counts: { ...ZERO, attention: 2, waitingBefore: 1 },
+      counts: { ...ZERO, attention: 2, attentionByKind: { customer: 1, sales_invoice: 1 }, waitingBefore: 1 },
       now: NOW,
     });
     expect(signals.map((s) => [s.id, s.severity, s.href])).toEqual([
@@ -366,6 +413,24 @@ describe("the attention watcher", () => {
     expect(
       buildAttentionSignals({ organizationId: ORG, setup: { ...SETUP, connection: { ...CONNECTION, verified: false } }, counts: ZERO, now: NOW }).map((s) => s.id)
     ).toEqual(["untested"]);
+  });
+
+  it("leaves out postings needing attention of a kind that is off, which no one can retry, and counts them again once it is on (D38)", () => {
+    const blockedCustomer = { ...ZERO, attention: 1, attentionByKind: { customer: 1, sales_invoice: 0 } };
+    const customersOff = { ...SETUP, connection: { ...CONNECTION, customers_mode: "off" } };
+    expect(buildAttentionSignals({ organizationId: ORG, setup: customersOff, counts: blockedCustomer, now: NOW })).toEqual([]);
+    expect(buildAttentionSignals({ organizationId: ORG, setup: SETUP, counts: blockedCustomer, now: NOW }).map((s) => [s.id, s.severity, s.title])).toEqual([
+      ["attention", "critical", "ERPNext: 1 posting needs attention"],
+    ]);
+    // An invoice needing attention still counts while only customers are off.
+    expect(
+      buildAttentionSignals({
+        organizationId: ORG,
+        setup: customersOff,
+        counts: { ...ZERO, attention: 3, attentionByKind: { customer: 1, sales_invoice: 2 } },
+        now: NOW,
+      }).map((s) => s.title)
+    ).toEqual(["ERPNext: 2 postings need attention"]);
   });
 
   it("says nothing of a run cut off by time or a change, or of anything while every kind is off", () => {

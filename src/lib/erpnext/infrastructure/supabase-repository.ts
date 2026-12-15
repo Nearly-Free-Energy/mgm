@@ -22,6 +22,7 @@ import {
   type SetupConnectionRecord,
   type SyncStateRecord,
 } from "../repository";
+import type { PostingKind } from "../source-id";
 import type { PostingStatus } from "../sync-repository";
 import { outcome } from "./outcome";
 
@@ -215,12 +216,14 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
     },
 
     async countPostings(organizationId, options) {
-      const count = (show: PostingFilter | "skipped") =>
-        supabase
+      const count = (show: PostingFilter | "skipped", kind?: PostingKind) => {
+        const query = supabase
           .from("erpnext_postings")
           .select("id", { count: "exact", head: true })
           .eq("org_id", organizationId)
           .or(show === "skipped" ? "status.eq.skipped" : filterClause(show));
+        return kind === undefined ? query : query.eq("kind", kind);
+      };
       const named = supabase
         .from("erpnext_postings")
         .select("id", { count: "exact", head: true })
@@ -237,8 +240,11 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
               .rpc("fn_erpnext_waiting_count", { _org_id: organizationId, _before: options.waitingBefore, _kinds: [...kinds] })
               .then((answer) => outcome<number>(answer))
           : null;
+      // Attention by kind, so the watcher and the notice can leave out a kind
+      // that is off (attentionOn, ADR-012 D38); the filter's count is their sum.
       const answers = await Promise.all([
-        count("attention"),
+        count("attention", "customer"),
+        count("attention", "sales_invoice"),
         count("waiting"),
         count("recorded"),
         count("skipped"),
@@ -256,9 +262,10 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
         if (n.error) return n;
         before = n.data;
       }
-      const [attention, waiting, recorded, skipped, namedCount] = values;
+      const [attentionCustomers, attentionInvoices, waiting, recorded, skipped, namedCount] = values;
       const counts: PostingCounts = {
-        attention,
+        attention: attentionCustomers + attentionInvoices,
+        attentionByKind: { customer: attentionCustomers, sales_invoice: attentionInvoices },
         waiting,
         recorded,
         skipped,

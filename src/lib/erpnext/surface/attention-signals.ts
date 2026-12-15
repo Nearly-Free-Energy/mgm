@@ -11,6 +11,7 @@ import "server-only";
  */
 import type { SignalOut, SurfaceRequest } from "@/lib/gui/surface";
 import { composeErpnextReader } from "../compose";
+import { postingKindOn } from "../repository";
 import type { PostingKind } from "../source-id";
 import { WAITING_WARN_AFTER_MS, buildAttentionSignals } from "./attention-signals-model";
 
@@ -21,9 +22,7 @@ export async function loadAttentionSignals(req: SurfaceRequest): Promise<SignalO
     const setup = await composed.data.erpnext.readSetup();
     if (!setup.ok) throw new Error(`erpnext.attention: ${setup.code}`);
     const c = setup.data.connection;
-    const kinds: PostingKind[] = [];
-    if (c?.customers_mode === "on") kinds.push("customer");
-    if (c && c.invoices_mode !== "off") kinds.push("sales_invoice");
+    const kinds = (["customer", "sales_invoice"] as const satisfies readonly PostingKind[]).filter((kind) => postingKindOn(kind, c));
     const counts = await composed.data.erpnext.countPostings({
       waitingBefore: new Date(req.now.getTime() - WAITING_WARN_AFTER_MS).toISOString(),
       waitingKinds: kinds,

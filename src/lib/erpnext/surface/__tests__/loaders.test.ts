@@ -49,7 +49,7 @@ const CONNECTION = {
   cutover_date: "2026-12-01",
   verified: true,
 };
-const COUNTS = { attention: 1, waiting: 0, recorded: 0, skipped: 0, named: 0, waitingBefore: 0 };
+const COUNTS = { attention: 1, attentionByKind: { customer: 1, sales_invoice: 0 }, waiting: 0, recorded: 0, skipped: 0, named: 0, waitingBefore: 0 };
 
 const req = (search = ""): SurfaceRequest =>
   ({

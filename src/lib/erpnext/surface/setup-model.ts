@@ -20,8 +20,12 @@
  * The notice says, most urgent first, what stops MGM recording anything:
  * no connection, a connection that has not passed its test, no mapping, no
  * cut-over date (ADR-012 D2), the last run stopped by the books or the
- * mapping, postings that need attention; and that the address and company
- * are fixed once any document is recorded (amendment 6). While a connection
+ * mapping, postings that need attention (of the kinds that are on, as the
+ * erpnext.attention watcher counts them, with those of a kind that is off
+ * said apart, since no one can retry them until it is on again; ADR-012
+ * D38); and that the address and company are fixed once any document is
+ * recorded (amendment 6). The "Need attention" count is the postings
+ * section's Needs attention filter's, every kind's, so the two agree. While a connection
  * is saved and nothing is chosen to record, it gives the next step of the
  * setup instead, in order: test the connection, save the mapping, choose
  * what to record.
@@ -29,7 +33,7 @@
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import type { Tone } from "@/lib/gui/contract";
 import type { ErpnextSetup } from "../capability";
-import type { PostingCounts } from "../repository";
+import { attentionOn, type PostingCounts } from "../repository";
 import type { SyncStateCode } from "../sync-codes";
 import {
   SAVE_CONNECTION_ACTION,
@@ -104,10 +108,18 @@ export function setupNotices(setup: ErpnextSetup, counts: PostingCounts): { tone
   if (on && last && !QUIET_SYNC_CODES.has(last)) {
     lines.push({ tone: "warning", text: `The last run stopped: ${SYNC_STOP_MESSAGES[last] ?? last}` });
   }
-  if (counts.attention > 0) {
+  const attention = attentionOn(counts, c);
+  if (attention > 0) {
     lines.push({
       tone: "warning",
-      text: `${plural(counts.attention, "posting needs", "postings need")} attention. Each says why, below.`,
+      text: `${plural(attention, "posting needs", "postings need")} attention. Each says why, below.`,
+    });
+  }
+  const attentionOff = counts.attention - attention;
+  if (attentionOff > 0) {
+    lines.push({
+      tone: "info",
+      text: `${plural(attentionOff, "posting", "postings")} of a kind that is off ${attentionOff === 1 ? "needs" : "need"} attention, and can be retried once that kind is on again.`,
     });
   }
   if (counts.named > 0) {
