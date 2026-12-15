@@ -1,11 +1,12 @@
 /**
  * validateBackendUrl — operator-supplied OpenEMS backend URL.
  *
- * Covers: https accepted; http rejected except localhost; loopback, private
+ * Covers: https accepted; http rejected except localhost under the
+ * development opt-in; localhost names refused without it; loopback, private
  * and link-local literals rejected (v4 + v6); embedded credentials rejected.
  */
 
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { validateBackendUrl } from "../backend-url";
 
 function expectOk(input: string) {
@@ -23,6 +24,10 @@ function expectRejected(input: string) {
   expect(result.error.length).toBeGreaterThan(30);
   return result.error;
 }
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("validateBackendUrl", () => {
   describe("scheme", () => {
@@ -43,11 +48,61 @@ describe("validateBackendUrl", () => {
       expect(error).toContain("https://");
     });
 
-    it("allows http for localhost (documented development case)", () => {
+    it("allows localhost, over http too, with MGM_OPENEMS_ALLOW_LOCALHOST=1 (development)", () => {
+      vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
       expectOk("http://localhost:8075");
       expectOk("http://localhost");
       expectOk("https://localhost:8075");
       expectOk("http://openems.localhost:8075");
+      expectOk("http://LOCALHOST:8075");
+      expectOk("http://localhost.:8075");
+    });
+
+    it("refuses localhost names when the opt-in is unset, naming the setting", () => {
+      vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", undefined);
+      for (const url of [
+        "http://localhost:8075",
+        "http://localhost",
+        "https://localhost:8075",
+        "http://openems.localhost:8075",
+        "https://openems.localhost",
+        "https://LOCALHOST",
+        "https://localhost.:8075",
+        "https://openems.localhost./",
+      ]) {
+        const error = expectRejected(url);
+        expect(error).toContain("localhost");
+        expect(error).toContain("MGM_OPENEMS_ALLOW_LOCALHOST=1");
+      }
+    });
+
+    it("refuses localhost names for any value of the opt-in but exactly 1", () => {
+      for (const value of ["", "0", "true", "yes", " 1", "1 "]) {
+        vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", value);
+        expectRejected("http://localhost:8075");
+        expectRejected("https://localhost:8075");
+      }
+    });
+
+    it("reads the opt-in on every call, not once at module load", () => {
+      vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
+      expectOk("http://localhost:8075");
+      vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "0");
+      expectRejected("http://localhost:8075");
+    });
+
+    it("keeps refusing loopback literals and other http hosts under the opt-in", () => {
+      vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
+      expectRejected("http://127.0.0.1:8075");
+      expectRejected("https://[::1]:8075");
+      expectRejected("http://openems.example.com");
+      expectRejected("http://localhost.example.com");
+    });
+
+    it("does not treat names that only contain localhost as localhost", () => {
+      vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", undefined);
+      expectOk("https://localhost.example.com");
+      expectOk("https://notlocalhost.example.com");
     });
 
     it("rejects non-http(s) schemes", () => {

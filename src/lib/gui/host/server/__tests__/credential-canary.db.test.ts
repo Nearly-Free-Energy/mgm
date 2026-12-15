@@ -179,6 +179,11 @@ beforeAll(async () => {
   vi.stubEnv("SUPABASE_INTERNAL_URL", "");
   for (const name of ["MGM_OPENEMS_MICROGRID_ID", "MGM_OPENEMS_URL", "MGM_OPENEMS_USERNAME", "MGM_OPENEMS_PASSWORD"]) vi.stubEnv(name, "");
   vi.stubEnv("OPENEMS_KEYCLOAK_TOKEN_URLS", "");
+  // The canary backend is NOWHERE, a localhost address, which the backend URL
+  // check (src/lib/openems/backend-url.ts) lets through only with this
+  // development opt-in; without it no request carrying a decrypted credential
+  // would be sent, and the Authorization checks below would find none.
+  vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
   await cleanup();
   const svc = await serviceClient();
   canaries = await seedCanaries(svc, IDS);

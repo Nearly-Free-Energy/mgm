@@ -17,6 +17,7 @@ This page is for an operator or a developer looking up a symptom. It collects th
 | `.env.local already exists` | The setup script does not overwrite it | `./setup.sh --force`. On the developer path that also resets the local database and drops the mail settings | [Quick start](/start/quickstart#developer-path) |
 | `[mgm] NEXT_PUBLIC_… is set but no longer read` at `npm run dev` | A variable name from v0.0.1 or v0.0.2 | Rename it in `.env.local` | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002) |
 | `Failed to reach OpenEMS at localhost:8075` | No OpenEMS stack is running | Start one first | [Full-stack setup](/setup#full-stack-setup-with-openems) |
+| `backendUrl points at localhost … accepted only in development` | The OpenEMS backend URL names `localhost` and `MGM_OPENEMS_ALLOW_LOCALHOST=1` is not set | On your own machine, add `MGM_OPENEMS_ALLOW_LOCALHOST=1` to `.env.local` and restart `npm run dev`. Never set it in production: there, store the backend's public `https://` address | [Runtime configuration](/setup#runtime-configuration) |
 | Billing generation shows "No meter reading data" | No meter data for the period | Check that the OpenEMS edge simulations run and that meters are assigned to tenants | [Setup](/setup#troubleshooting) |
 
 ## Signing in

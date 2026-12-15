@@ -931,7 +931,7 @@ export function OpenemsBackendShell(props: OpenemsBackendShellProps) {
               type="url"
               value={backendUrl}
               onChange={(e) => setBackendUrl(e.target.value)}
-              placeholder="http://localhost:8082"
+              placeholder="https://openems.example.com"
               required
               className="font-mono text-xs"
             />

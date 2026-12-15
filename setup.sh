@@ -269,7 +269,9 @@ elif [ "$MODE" = "local" ]; then
       exit 1
     fi
 
-    # Append the application origin, the mail settings and OpenEMS defaults.
+    # Append the application origin, the mail settings, OpenEMS defaults and
+    # the localhost opt-in for the seeded OpenEMS backend URL (cloud mode does
+    # not write it: a cloud database is not this machine's development setup).
     # MGM signs people in by email link and the mail sender has no default, so
     # local mode points it at the local Supabase's mail catcher: the SMTP port
     # is [local_smtp] smtp_port in supabase/config.toml (if that port moves,
@@ -288,6 +290,10 @@ MGM_MAIL_FROM=MGM <no-reply@localhost.test>
 OPENEMS_B2B_URL=http://localhost:8075
 OPENEMS_B2B_USERNAME=admin
 OPENEMS_B2B_PASSWORD=Icui4cyou
+
+# Development only: lets a microgrid's OpenEMS backend URL name localhost,
+# as the seed's http://localhost:8075 does. Never set it in production.
+MGM_OPENEMS_ALLOW_LOCALHOST=1
 ENVEOF
 
     log ".env.local created (local mode)"
