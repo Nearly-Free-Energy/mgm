@@ -281,6 +281,10 @@ describe("the postings page", () => {
     expect(postingReason(heldForCustomer, { ...ctx, customer: { status: "pending", named: false } }, NOW)).toBe(
       "Waiting for its customer (waiting)."
     );
+    // Its customer recorded before the next claim took the invoice: due, not waiting for the mapping.
+    expect(postingReason(heldForCustomer, { ...ctx, customer: { status: "posted", named: true } }, NOW)).toBe(
+      "Its customer is recorded; the next run, within 15 minutes, drafts it."
+    );
     expect(postingReason(invoice, { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe(
       "Its bill is before the cut-over date; the next run skips it."
     );

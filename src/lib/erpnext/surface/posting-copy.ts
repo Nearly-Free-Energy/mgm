@@ -9,7 +9,7 @@
  */
 import { STATUS_MAPS } from "@/lib/gui/status-maps";
 import { ERPNEXT_ERROR_MESSAGES } from "../errors";
-import type { PostingRecord } from "../repository";
+import { HELD_FOR_CUSTOMER, type PostingRecord } from "../repository";
 import type { PostingCode, SyncStateCode } from "../sync-codes";
 import type { PostingStatus } from "../sync-repository";
 
@@ -113,6 +113,9 @@ export function postingReason(posting: PostingRecord, ctx: ReasonContext, now: D
         return `Waiting for its customer (${ctx.customer ? statusLabel(ctx.customer.status).toLowerCase() : "not listed yet"}).`;
       }
       if (posting.status === "held") {
+        // Held for its customer, which is recorded by now: fn_erpnext_posting_due makes it
+        // due, and the next claim takes it (ADR-012 D32), whatever the mapping does.
+        if (posting.last_error_code === HELD_FOR_CUSTOMER) return "Its customer is recorded; the next run, within 15 minutes, drafts it.";
         const until = posting.last_error_code === "invoice_not_issued" ? "the bill is numbered" : "the mapping changes";
         return `${code ?? "Held."} Waits until ${until}.`;
       }
