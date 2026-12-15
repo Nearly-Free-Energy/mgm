@@ -19,7 +19,7 @@ export type ErpnextResult<T> =
   | { ok: true; data: T }
   | {
       ok: false;
-      status: 400 | 401 | 403 | 409 | 500 | 503;
+      status: 400 | 401 | 403 | 404 | 409 | 500 | 503;
       code: string;
       message: string;
       field?: string;
@@ -150,6 +150,27 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
     status: 400,
     message: "Give each tier, 1 to 20, at most one item, 1 to 140 characters.",
     field: "tier_items",
+  },
+  // A person's retry of a posting (20261215110000).
+  erpnext_retry_arguments: { status: 400, message: "Name the posting to retry.", field: "postingId" },
+  erpnext_retry_not_found: { status: 404, message: "This posting could not be found in this organization." },
+  erpnext_retry_not_offered: {
+    status: 409,
+    message: "Only a posting that is blocked or failed is retried. This one is waiting, held or recorded.",
+  },
+  erpnext_retry_cancelled: {
+    status: 409,
+    message:
+      "The document was cancelled in ERPNext and keeps MGM's id there, so a retry would only block it again. Amend or delete it in ERPNext.",
+  },
+  erpnext_retry_mode_off: {
+    status: 409,
+    message: "MGM does not record this kind of document now. Turn it on under What MGM records first.",
+  },
+  erpnext_retry_other_books: {
+    status: 409,
+    message:
+      "MGM may have created this document in the books the connection named before. Point the connection back to those books to retry it.",
   },
 };
 

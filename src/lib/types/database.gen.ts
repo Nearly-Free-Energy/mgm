@@ -708,6 +708,8 @@ export type Database = {
         Row: {
           attempt_count: number
           connection_version: number | null
+          create_base_url: string | null
+          create_company: string | null
           created_at: string
           customer_posting_id: string | null
           id: string
@@ -721,6 +723,8 @@ export type Database = {
           posted_total: number | null
           remote_doctype: string | null
           remote_name: string | null
+          retried_at: string | null
+          retried_by: string | null
           run_id: string | null
           source_id: string
           status: string
@@ -730,6 +734,8 @@ export type Database = {
         Insert: {
           attempt_count?: number
           connection_version?: number | null
+          create_base_url?: string | null
+          create_company?: string | null
           created_at?: string
           customer_posting_id?: string | null
           id?: string
@@ -743,6 +749,8 @@ export type Database = {
           posted_total?: number | null
           remote_doctype?: string | null
           remote_name?: string | null
+          retried_at?: string | null
+          retried_by?: string | null
           run_id?: string | null
           source_id: string
           status?: string
@@ -751,6 +759,8 @@ export type Database = {
         Update: {
           attempt_count?: number
           connection_version?: number | null
+          create_base_url?: string | null
+          create_company?: string | null
           created_at?: string
           customer_posting_id?: string | null
           id?: string
@@ -764,6 +774,8 @@ export type Database = {
           posted_total?: number | null
           remote_doctype?: string | null
           remote_name?: string | null
+          retried_at?: string | null
+          retried_by?: string | null
           run_id?: string | null
           source_id?: string
           status?: string
@@ -3236,6 +3248,14 @@ export type Database = {
       fn_erpnext_require_staff: {
         Args: { _org_id: string }
         Returns: undefined
+      }
+      fn_erpnext_retry_posting: {
+        Args: { _org_id: string; _posting_id: string }
+        Returns: {
+          outcome: string
+          status: string
+          waits_for: string
+        }[]
       }
       fn_erpnext_save_connection: {
         Args: {

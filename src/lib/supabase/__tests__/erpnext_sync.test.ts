@@ -762,7 +762,12 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     }
     expect((await posting("sales_invoice", row.sourceId)).connection_version).toBeNull();
     expect(await repo.beginCreate(row.postingId, 1)).toBe("ok");
-    expect((await posting("sales_invoice", row.sourceId)).connection_version).toBe(1);
+    // The version, and the books it sends to (20261215110000).
+    expect(await posting("sales_invoice", row.sourceId)).toMatchObject({
+      connection_version: 1,
+      create_base_url: BOOKS.baseUrl,
+      create_company: BOOKS.company,
+    });
     // A posting this run does not hold is refused.
     const other = await posting("sales_invoice", row.sourceId === F.bA1 ? F.bA2 : F.bA1);
     expectRefused(
