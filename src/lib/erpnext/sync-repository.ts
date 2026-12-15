@@ -82,7 +82,11 @@ export type ClaimRow =
       attemptCount: number;
       /** The document's name in the books, when an earlier attempt recorded it. */
       remoteName: string | null;
-      /** The connection version an earlier create of unknown result was sent through; null if none was. */
+      /**
+       * Set when an earlier create had an unknown result: the connection
+       * version it was sent through, moved by the claim to the current one
+       * when it was sent to the same books (ADR-012 D4); null if none was.
+       */
       createConnectionVersion: number | null;
       /** An invoice's customer, as the books name it. */
       customerRemoteName: string | null;

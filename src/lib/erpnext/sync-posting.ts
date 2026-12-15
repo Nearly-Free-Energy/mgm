@@ -13,8 +13,8 @@
  *      posting's source id (findBySourceId), and one found is adopted.
  *   3. Only then is the document created, as a draft: the database is told
  *      first (fn_erpnext_begin_create, which records the connection version
- *      the create goes through and answers `stale` if anything changed since
- *      the claim), and the name the books gave is recorded at once
+ *      the create goes through and the address and company it is sent to,
+ *      and answers `stale` if anything changed since the claim), and the name the books gave is recorded at once
  *      (fn_erpnext_record_remote, which locks the connection row FOR SHARE,
  *      so its address and company cannot change while the name is
  *      written). A create the books refuse as a duplicate is looked for

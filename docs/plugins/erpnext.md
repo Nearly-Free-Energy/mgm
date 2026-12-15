@@ -141,7 +141,7 @@ Its code says why it is not done:
 | `remote_cancelled` | `blocked` | The invoice was cancelled in ERPNext. |
 | `customer_missing` | `pending` | The invoice's customer is no longer in ERPNext. The customer is marked `blocked` with `remote_missing`, and the invoice waits until the customer is recorded again, then goes on by itself. |
 | `duplicate_unresolved` | `blocked` | ERPNext said the source id is taken, but MGM could not find the document that has it. |
-| `connection_changed` | `blocked` | The connection changed while a document's creation was in flight, so whether it reached the books it was meant for is not known. Check both books. |
+| `connection_changed` | `blocked` | The connection's address or company changed while a document's creation was in flight, so whether it reached the books it was meant for is not known. Check both books. A new key or secret alone, the same one saved again included, blocks nothing: once the connection is tested again, the document is looked for in the same books by its `mgm_source_id` and taken if it is there. |
 | `source_missing` | `blocked` | The tenant or bill is no longer one of the organization's. If a document for it had already reached ERPNext, its name is recorded with the posting. |
 | `invoice_not_ready` | `blocked` | The bill stores no parts, or its parts do not add up, so it cannot be recorded as it is. |
 | `currency_mismatch` | `blocked` | The bill is in a currency other than the company's. |

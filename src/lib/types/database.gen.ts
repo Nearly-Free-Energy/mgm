@@ -747,6 +747,8 @@ export type Database = {
         Row: {
           attempt_count: number
           connection_version: number | null
+          create_base_url: string | null
+          create_company: string | null
           created_at: string
           customer_posting_id: string | null
           id: string
@@ -769,6 +771,8 @@ export type Database = {
         Insert: {
           attempt_count?: number
           connection_version?: number | null
+          create_base_url?: string | null
+          create_company?: string | null
           created_at?: string
           customer_posting_id?: string | null
           id?: string
@@ -790,6 +794,8 @@ export type Database = {
         Update: {
           attempt_count?: number
           connection_version?: number | null
+          create_base_url?: string | null
+          create_company?: string | null
           created_at?: string
           customer_posting_id?: string | null
           id?: string

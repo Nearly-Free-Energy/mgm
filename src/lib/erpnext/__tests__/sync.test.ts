@@ -273,6 +273,38 @@ describe("nothing is created twice", () => {
     expect(result.counts.invoices_adopted).toBe(1);
   });
 
+  it("adopts, and does not block, a document whose insert timed out once the same secret is saved and tested again (D4)", async () => {
+    for (const elsewhere of [false, true]) {
+      const { repo, books, run } = harness({ org: { invoicesMode: "off" } });
+      // The books create the customer, but the answer never arrives.
+      const insert = books.insertDraft.bind(books);
+      vi.spyOn(books, "insertDraft").mockImplementationOnce(async (doctype, fields) => {
+        await insert(doctype, fields);
+        throw new ErpnextError("erpnext_timeout");
+      });
+      const first = await run();
+      expect(first.counts).toMatchObject({ retried: 1 });
+      expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "pending", remoteName: null, createVersion: 1 });
+
+      // The same secret saved again adds 1 to the version; a test verifies it.
+      repo.connectionVersion = 2;
+      const books2 = elsewhere ? { baseUrl: "https://other.example.test", company: repo.connectionBooks.company } : repo.connectionBooks;
+      repo.connectionBooks = books2;
+      Object.assign(repo.orgs[0], { connectionVersion: 2, baseUrl: books2.baseUrl });
+      const second = await run();
+      if (elsewhere) {
+        // Sent to other books: whether it reached the books meant is not known.
+        expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "blocked", lastCode: "connection_changed", remoteName: null });
+        expect(second.counts).toMatchObject({ blocked: 1, customers_adopted: 0 });
+      } else {
+        expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "posted", remoteName: "Tenant 1", createVersion: 2 });
+        expect(second.counts).toMatchObject({ customers_adopted: 1, customers_created: 0, blocked: 0 });
+      }
+      expect(books.count("insertDraft")).toBe(1);
+      expect(books.all("Customer")).toHaveLength(1);
+    }
+  });
+
   it.each(["customer", "sales_invoice"] as const)(
     "records the %s a create of unknown result left in the books before blocking it whose record is gone",
     async (kind) => {

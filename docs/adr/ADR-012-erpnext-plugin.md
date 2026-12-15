@@ -104,9 +104,9 @@ disagree.
     before its name is recorded, the job records the name under the
     connection row's `FOR SHARE` lock and only if the address and company
     are still the ones it sent the document to; and a create whose result
-    is unknown is read back only against the connection version it went
-    through (`connection_version`, written just before each insert), and
-    is otherwise blocked `connection_changed`.
+    is unknown is read back only in the books it was sent to (the
+    address and company written with `connection_version` just before each
+    insert), and is otherwise blocked `connection_changed` (D4).
 
 13. **MGM changes only a customer it created** (amendment 2):
     `customerUpdate` is the only path to an update, and answers nothing
@@ -133,7 +133,7 @@ disagree.
 | D1 | The cut-over is compared with the bill's issue date (14 December), not its period's end (RFC § 11); the contract's `periodEndedOnOrAfter` became `issuedOnOrAfter`. |
 | D2 | With customers on and invoices off, customers are recorded for the tenants of bills issued since the cut-over, and none without a cut-over date. |
 | D3 | A saved mapping is needed for customers too (`mapping_required`). |
-| D4 | The repair guard compares connection versions, so a key rotation blocks a posting whose create had an unknown result; a posting that only retried is not blocked. |
+| D4 | The repair guard compares the books a create of unknown result was sent to: `fn_erpnext_begin_create` records the connection's address and company (`create_base_url`, `create_company`) beside its version. A posting whose create went to another address or company than the connection's now is blocked `connection_changed`; one sent to the same books through an older version (any save that passes a secret adds 1, the same secret included, which is what a person does after an outage) moves to the current version and is claimed, and the lookup by the unique `mgm_source_id` adopts the document if it is there. A posting that only retried is never blocked. (Changed on review: as first built, any new version blocked, permanently under D15, and the document could sit in the books with no recorded name, unseen by amendment 6's in-use check.) |
 | D5 | A customer is refreshed (as `customerUpdate` says) when one of its tenant's invoices is created; a failed refresh does not stop the invoice. A customer the books no longer hold under its recorded name is blocked `remote_missing` there, since a posted customer is never taken again, and its invoice waits, `pending` with `customer_missing`, until the customer is posted again. |
 | D6 | When the books cannot be reached or fail on their side, the posting is retried and the organization stops for that run, so an outage spends one posting's attempt, not every claimed posting's, and leaves the run's time to other organizations. When the books refuse the connection or the role, the organization stops for that run and its sync state records the code. The posting keeps its attempt and waits as a retry does, failing after the 8th, since the same answer can come from one document (a record the role may not read); with its attempt refunded it would be claimed first, and stop the organization, on every run. The connection is not unverified automatically. |
 | D7 | `erpnext_forbidden`, `erpnext_bad_response`, and `erpnext_not_found` from a list or an insert are the organization's (the organization stops), so one fault of the role or the server does not block every posting. `erpnext_rejected`, and a recorded invoice with a `docstatus` Frappe never answers, block the posting. |

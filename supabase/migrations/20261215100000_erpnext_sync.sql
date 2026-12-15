@@ -9,9 +9,10 @@
 --         row and that worker's 'created' event, and its pg_cron entry,
 --         mgm-erpnext-sync, every 15 minutes, which calls
 --         fn_erpnext_sync_tick (item 9);
---       - three columns on erpnext_postings (mapping_version, run_id,
---         customer_posting_id), two statuses (held, skipped), a closed list
---         for last_error_code and an index for held postings (item 2);
+--       - five columns on erpnext_postings (mapping_version, run_id,
+--         customer_posting_id, create_base_url, create_company), two
+--         statuses (held, skipped), a closed list for last_error_code and
+--         an index for held postings (item 2);
 --       - one table, erpnext_sync_state: how each organization's last run
 --         went and where its scan of bills stopped (item 3);
 --       - ten worker functions, each checking a live lease of the job's
@@ -33,14 +34,21 @@
 --         is history, and a claim whose run ended is simply a lease that
 --         has expired. Every function that writes a claimed posting
 --         requires its own run here, so one run cannot settle another's.
---       - connection_version: the connection version through which the
---         last create of unknown result was sent. Only
---         fn_erpnext_begin_create writes it, just before each insert in the
---         books; nothing clears it, and once remote_name is recorded it no
---         longer matters. A retry, a hold or a release leaves it alone, so a
---         posting that only failed to reach the books is never blocked by a
---         key rotation (fn_erpnext_save_connection adds 1 to the version
---         for any save that passes a secret, the same one included).
+--       - connection_version, create_base_url and create_company: the
+--         connection version through which the last create of unknown
+--         result was sent, and the address and company it was sent to (the
+--         books the document may be in). fn_erpnext_begin_create writes all
+--         three, just before each insert in the books; nothing here clears
+--         them, and once remote_name is recorded they no longer matter. A
+--         later migration that clears connection_version clears the other
+--         two with it. A retry, a hold or a release leaves them alone, so a
+--         posting that only failed to reach the books is never blocked. The
+--         repair guard (item 4d) blocks a create of unknown result only
+--         when the address or the company has changed since, not when only
+--         the version has: fn_erpnext_save_connection adds 1 to the version
+--         for any save that passes a secret, the same one included, which
+--         is what a person does after an outage, and a document sent to the
+--         same books is still found there by its unique mgm_source_id.
 --       - mapping_version: the mapping version of the posting's last claim.
 --         A held posting is taken again once the mapping's version is
 --         higher.
@@ -107,14 +115,18 @@
 --        the connection is unverified or not the version the run read, or
 --        the mapping is missing or not the version the run checked; else up
 --        to _limit postings due (item 4j), oldest first, FOR NO KEY UPDATE
---        SKIP LOCKED. For each: the repair guard (no name recorded, a
+--        SKIP LOCKED. For each: the repair guard (no name recorded, and a
 --        create of unknown result sent through another connection version:
---        settled blocked 'connection_changed', the rule CLAUDE.md's ERPNext
---        paragraph states); eight attempts already used (by leases that
---        expired): settled failed 'attempts_exhausted'; otherwise claimed:
---        pending, its attempt counted, this run's id and lease, and the
---        mapping version. An invoice is answered with its customer's name
---        in the books.
+--        settled blocked 'connection_changed' when it was sent to another
+--        address or company than the connection's now; when it was sent to
+--        the same books, its connection_version moves to the connection's
+--        version and it is claimed, so the job's lookup by mgm_source_id
+--        adopts the document if it is there, the rule CLAUDE.md's ERPNext
+--        paragraph states and ADR-012 D4 records); eight attempts already
+--        used (by leases that expired): settled failed 'attempts_exhausted';
+--        otherwise claimed: pending, its attempt counted, this run's id and
+--        lease, and the mapping version. An invoice is answered with its
+--        customer's name in the books.
 --     e. fn_erpnext_begin_create(_worker, _run, _posting,
 --        _connection_version): called just before each insert in the
 --        books. Refuses (55000 erpnext_posting_not_claimed) a posting that
@@ -123,8 +135,10 @@
 --        connection is unverified or not the version the run read, or the
 --        invoice's bill is now before the cut-over; 'blocked' (settled
 --        'connection_changed') when an earlier create of unknown result
---        went through another version; else records the version in
---        connection_version and answers 'ok'.
+--        went through another version to another address or company; else
+--        records the version, the address and the company in
+--        connection_version, create_base_url and create_company and answers
+--        'ok'.
 --     f. fn_erpnext_record_remote(_worker, _run, _posting, _remote_name,
 --        _base_url, _company): records the document's name in the books.
 --        It locks the connection row FOR SHARE first, which is what makes
@@ -170,7 +184,8 @@
 --                    under a user permission, a source id two documents
 --                    carry) is not the first claimed by every run forever.
 --        Every outcome clears run_id and lease_expires_at and leaves
---        connection_version alone. Returns the status afterwards.
+--        connection_version, create_base_url and create_company alone.
+--        Returns the status afterwards.
 --     h. fn_erpnext_release_unstarted(_worker, _run, _postings, at most
 --        100): claimed postings of this run the job did not start before
 --        its deadline or a stop: attempt refunded, claim cleared.
@@ -282,7 +297,7 @@
 --       DROP TABLE IF EXISTS public.erpnext_sync_state;
 --       DELETE FROM public.mgm_workers WHERE job = 'erpnext-sync';
 --     then put erpnext_postings back as 20261214100000 left it (drop the
---     three columns, the held index and the new CHECKs, and restore the
+--     five columns, the held index and the new CHECKs, and restore the
 --     status and code-shape CHECKs, after deleting any held or skipped
 --     row), re-issue fn_worker_job_spec as 20261209140000 wrote it, and
 --     remove the WORKER_JOBS and WORKER_ROUTES entries.
@@ -340,7 +355,9 @@ SELECT id, 'created', NULL FROM created;
 ALTER TABLE public.erpnext_postings
   ADD COLUMN IF NOT EXISTS mapping_version INTEGER NULL,
   ADD COLUMN IF NOT EXISTS run_id UUID NULL,
-  ADD COLUMN IF NOT EXISTS customer_posting_id UUID NULL REFERENCES public.erpnext_postings(id);
+  ADD COLUMN IF NOT EXISTS customer_posting_id UUID NULL REFERENCES public.erpnext_postings(id),
+  ADD COLUMN IF NOT EXISTS create_base_url TEXT NULL,
+  ADD COLUMN IF NOT EXISTS create_company TEXT NULL;
 
 ALTER TABLE public.erpnext_postings DROP CONSTRAINT IF EXISTS erpnext_postings_mapping_version_positive;
 ALTER TABLE public.erpnext_postings
@@ -710,15 +727,22 @@ BEGIN
      LIMIT _limit
        FOR NO KEY UPDATE OF p SKIP LOCKED
   LOOP
-    -- The repair guard (header item 4d; CLAUDE.md's ERPNext paragraph).
+    -- The repair guard (header items 2 and 4d; CLAUDE.md's ERPNext
+    -- paragraph; ADR-012 D4): a create of unknown result sent to other books
+    -- is blocked; one sent to the same books through an older version only
+    -- moves to the connection's version, and the job's lookup by
+    -- mgm_source_id adopts the document if it is there.
     IF v_p.remote_name IS NULL AND v_p.connection_version IS NOT NULL AND v_p.connection_version <> v_conn.version THEN
-      UPDATE public.erpnext_postings
-         SET status = 'blocked', last_error_code = 'connection_changed', next_retry_at = NULL,
-             run_id = NULL, lease_expires_at = NULL, updated_at = now()
-       WHERE id = v_p.id;
-      RETURN QUERY SELECT 'blocked'::TEXT, v_p.id, v_p.source_id, v_p.attempt_count, NULL::TEXT,
-                          v_p.connection_version, NULL::TEXT, 'connection_changed'::TEXT;
-      CONTINUE;
+      IF v_p.create_base_url IS DISTINCT FROM v_conn.base_url OR v_p.create_company IS DISTINCT FROM v_conn.company THEN
+        UPDATE public.erpnext_postings
+           SET status = 'blocked', last_error_code = 'connection_changed', next_retry_at = NULL,
+               run_id = NULL, lease_expires_at = NULL, updated_at = now()
+         WHERE id = v_p.id;
+        RETURN QUERY SELECT 'blocked'::TEXT, v_p.id, v_p.source_id, v_p.attempt_count, NULL::TEXT,
+                            v_p.connection_version, NULL::TEXT, 'connection_changed'::TEXT;
+        CONTINUE;
+      END IF;
+      v_p.connection_version := v_conn.version;
     END IF;
 
     IF v_p.attempt_count >= 8 THEN
@@ -733,7 +757,7 @@ BEGIN
 
     UPDATE public.erpnext_postings
        SET status = 'pending', attempt_count = v_p.attempt_count + 1, run_id = _run, lease_expires_at = v_lease,
-           mapping_version = _mapping_version, updated_at = now()
+           mapping_version = _mapping_version, connection_version = v_p.connection_version, updated_at = now()
      WHERE id = v_p.id;
 
     v_customer := NULL;
@@ -799,7 +823,9 @@ BEGIN
     RETURN 'stale';
   END IF;
 
-  IF v_p.connection_version IS NOT NULL AND v_p.connection_version <> v_conn.version THEN
+  -- The repair guard's rule (header item 4d): only other books block.
+  IF v_p.connection_version IS NOT NULL AND v_p.connection_version <> v_conn.version
+     AND (v_p.create_base_url IS DISTINCT FROM v_conn.base_url OR v_p.create_company IS DISTINCT FROM v_conn.company) THEN
     UPDATE public.erpnext_postings
        SET status = 'blocked', last_error_code = 'connection_changed', next_retry_at = NULL,
            run_id = NULL, lease_expires_at = NULL, updated_at = now()
@@ -807,7 +833,10 @@ BEGIN
     RETURN 'blocked';
   END IF;
 
-  UPDATE public.erpnext_postings SET connection_version = v_conn.version, updated_at = now() WHERE id = _posting;
+  UPDATE public.erpnext_postings
+     SET connection_version = v_conn.version, create_base_url = v_conn.base_url, create_company = v_conn.company,
+         updated_at = now()
+   WHERE id = _posting;
   RETURN 'ok';
 END;
 $$;

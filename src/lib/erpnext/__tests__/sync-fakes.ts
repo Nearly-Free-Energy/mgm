@@ -174,6 +174,11 @@ export class FakeBooks {
   }
 }
 
+export type Books = { baseUrl: string; company: string };
+
+/** The books dueOrganization's connection names. */
+export const BOOKS: Books = { baseUrl: "https://books.example.test", company: "Example Company Ltd" };
+
 export type FakePosting = {
   id: string;
   kind: PostingKind;
@@ -182,6 +187,8 @@ export type FakePosting = {
   attempts: number;
   remoteName: string | null;
   createVersion: number | null;
+  /** The address and company the create of unknown result was sent to, beside createVersion. */
+  createBooks: Books | null;
   customerPostingId: string | null;
   lastCode: string | null;
   claimedBy: boolean;
@@ -202,6 +209,8 @@ export class FakeRepository implements ErpnextSyncRepository {
   recordAnswer: RecordRemoteAnswer = "recorded";
   /** The connection version as the database holds it now. */
   connectionVersion = 1;
+  /** The connection's address and company as the database holds them now. */
+  connectionBooks: Books = { ...BOOKS };
   /** Bills the enqueue knows, by id: their tenant and issue date. */
   readonly bills = new Map<string, { tenantId: string; issueDate: string | null }>();
   cutover: string | null = "2026-12-01";
@@ -223,6 +232,7 @@ export class FakeRepository implements ErpnextSyncRepository {
       attempts: 0,
       remoteName: null,
       createVersion: null,
+      createBooks: extra.createVersion != null ? { ...this.connectionBooks } : null,
       customerPostingId: null,
       lastCode: null,
       claimedBy: false,
@@ -293,10 +303,14 @@ export class FakeRepository implements ErpnextSyncRepository {
     const rows: ClaimRow[] = [];
     for (const p of this.claimable(kind, mappingVersion).slice(0, limit)) {
       if (p.remoteName === null && p.createVersion !== null && p.createVersion !== this.connectionVersion) {
-        p.status = "blocked";
-        p.lastCode = "connection_changed";
-        rows.push({ disposition: "blocked", postingId: p.id, errorCode: "connection_changed" });
-        continue;
+        // D4: other books block; the same books only move the version.
+        if (p.createBooks?.baseUrl !== this.connectionBooks.baseUrl || p.createBooks?.company !== this.connectionBooks.company) {
+          p.status = "blocked";
+          p.lastCode = "connection_changed";
+          rows.push({ disposition: "blocked", postingId: p.id, errorCode: "connection_changed" });
+          continue;
+        }
+        p.createVersion = this.connectionVersion;
       }
       if (p.attempts >= 8) {
         p.status = "failed";
@@ -324,7 +338,10 @@ export class FakeRepository implements ErpnextSyncRepository {
 
   async beginCreate(postingId: string): Promise<BeginCreateAnswer> {
     const p = this.byId(postingId);
-    if (this.beginCreateAnswer === "ok") p.createVersion = this.connectionVersion;
+    if (this.beginCreateAnswer === "ok") {
+      p.createVersion = this.connectionVersion;
+      p.createBooks = { ...this.connectionBooks };
+    }
     if (this.beginCreateAnswer === "blocked") {
       p.status = "blocked";
       p.lastCode = "connection_changed";
@@ -424,8 +441,8 @@ export class FakeRepository implements ErpnextSyncRepository {
 export function dueOrganization(extra: Partial<DueOrganization> = {}): DueOrganization {
   return {
     orgId: ORG,
-    baseUrl: "https://books.example.test",
-    company: "Example Company Ltd",
+    baseUrl: BOOKS.baseUrl,
+    company: BOOKS.company,
     apiKey: "key",
     connectionVersion: 1,
     customersMode: "on",
