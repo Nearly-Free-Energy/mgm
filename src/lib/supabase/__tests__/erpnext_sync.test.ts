@@ -980,7 +980,8 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
 
   // ── settle, release and mark ────────────────────────────────────────────
 
-  it("retries a transient failure after 15 minutes doubling to 12 hours from the run's start, and fails it after the 8th attempt", async () => {
+  // mgm_error: MGM's own step failed for the one posting (D34); it waits as a transient failure does.
+  it.each(["erpnext_timeout", "mgm_error"] as const)("retries %s after 15 minutes doubling to 12 hours from the run's start, and fails it after the 8th attempt", async (code) => {
     const l = await lease();
     const repo = createErpnextSyncRepository(svc, l);
     await repo.enqueue(F.orgA, [F.bA1]);
@@ -990,7 +991,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       const [row] = await repo.claim(F.orgA, "customer", 1, 1, 1);
       if (row?.disposition !== "claimed") throw new Error(`attempt ${attempt} not claimed`);
       expect(row.attemptCount).toBe(attempt);
-      const status = await repo.settle(row.postingId, { outcome: "retry", code: "erpnext_timeout" });
+      const status = await repo.settle(row.postingId, { outcome: "retry", code });
       if (attempt < 8) {
         expect(status).toBe("pending");
         // Due a minute before the run that many minutes after this run began.
@@ -1005,7 +1006,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       }
     }
     expect(minutes).toEqual([15, 30, 60, 120, 240, 480, 720]);
-    expect(await posting("customer", F.tA1)).toMatchObject({ status: "failed", last_error_code: "erpnext_timeout", next_retry_at: null });
+    expect(await posting("customer", F.tA1)).toMatchObject({ status: "failed", last_error_code: code, next_retry_at: null });
     endRun(l);
   });
 

@@ -655,6 +655,37 @@ describe("a run", () => {
     expect(h.repo.posting("customer", tenantId(2))).toMatchObject({ attempts: 0, claimedBy: false });
   });
 
+  it("settles a posting MGM's own step fails for with mgm_error, goes on with the rest, and succeeds (D34)", async () => {
+    const h = harness({ bills: [invoice(1), invoice(2), invoice(3)], org: { invoicesMode: "off" } });
+    // A reader's refusal for the first posting, a database function's for the second.
+    h.customerAccounts.get.mockRejectedValueOnce(new ErpnextSyncError("reader refused", null));
+    vi.spyOn(h.repo, "recordRemote").mockRejectedValueOnce(new ErpnextSyncError("refused", "erpnext_remote_conflict"));
+    const result = await h.run();
+    expect(result.outcome).toBe("succeeded");
+    expect(h.repo.posting("customer", tenantId(1))).toMatchObject({ status: "pending", attempts: 1, lastCode: "mgm_error", claimedBy: false });
+    expect(h.repo.posting("customer", tenantId(2))).toMatchObject({ status: "pending", attempts: 1, lastCode: "mgm_error", claimedBy: false });
+    expect(h.repo.posting("customer", tenantId(3))).toMatchObject({ status: "posted" });
+    expect(result.counts).toMatchObject({ posting_errors: 2, retried: 2, organizations: 1, organizations_failed: 0 });
+    expect(lastMark(h.repo)?.code).toBeNull();
+  });
+
+  it("fails a posting MGM's own step fails for after its 8th attempt, and still fails the organization when its lease has gone or the settle is refused (D34)", async () => {
+    const h = harness({ bills: [invoice(1)], org: { invoicesMode: "off" } });
+    h.repo.add("customer", tenantId(1), { attempts: 7 });
+    h.customerAccounts.get.mockRejectedValueOnce(new Error("bug"));
+    const result = await h.run();
+    expect(h.repo.posting("customer", tenantId(1))).toMatchObject({ status: "failed", attempts: 8, lastCode: "mgm_error" });
+    expect(result.counts).toMatchObject({ posting_errors: 1, failed: 1 });
+    expect(result.outcome).toBe("succeeded");
+
+    const refused = harness({ bills: [invoice(1)], org: { invoicesMode: "off" } });
+    refused.customerAccounts.get.mockRejectedValueOnce(new ErpnextSyncError("refused", null));
+    vi.spyOn(refused.repo, "settle").mockRejectedValueOnce(new ErpnextSyncError("refused", "erpnext_posting_settled"));
+    const failed = await refused.run();
+    expect(failed).toMatchObject({ outcome: "failed", errorCode: "organization_failed" });
+    expect(lastMark(refused.repo)?.code).toBe("organization_failed");
+  });
+
   it("skips an organization whose scope was not opened, or past the deadline", async () => {
     const h = harness();
     const result = await runErpnextSync({

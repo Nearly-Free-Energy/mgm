@@ -63,7 +63,7 @@
 --         before this migration (none in production; test fixtures), and
 --         the claim never takes an invoice without one.
 --       - last_error_code: one of a closed list (erpnext_postings_last_error_code_known):
---         the 11 codes of src/lib/erpnext/errors.ts, the job's own eleven and
+--         the 11 codes of src/lib/erpnext/errors.ts, the job's own twelve and
 --         the seven refusals of salesInvoiceFields (src/lib/erpnext/mapping.ts).
 --         src/lib/erpnext/__tests__/sync-codes.test.ts reads this list and
 --         fails while it and POSTING_CODES differ.
@@ -176,7 +176,10 @@
 --        recorded (55000 erpnext_posting_unrecorded). Outcomes:
 --          posted    no code; posted_at = now()
 --          drafted   no code; sales invoices only
---          retry     a transient code: pending again, due at the first
+--          retry     a transient code, or mgm_error (MGM's own step failed
+--                    for this one posting: a reader's or a database
+--                    function's refusal, so the posting waits and the run
+--                    goes on with the others): pending again, due at the first
 --                    run at least LEAST(15 minutes x 2^(attempt - 1),
 --                    12 hours) after the run that tried it began, so 15,
 --                    30, 60, 120, 240, 480 and 720 minutes on the job's
@@ -408,7 +411,7 @@ ALTER TABLE public.erpnext_postings
     'erpnext_bad_response',
     'total_mismatch', 'connection_changed', 'duplicate_unresolved', 'remote_cancelled', 'remote_missing',
     'source_missing', 'customer_missing', 'attempts_exhausted', 'invoice_not_issued', 'customer_blocked',
-    'before_cutover',
+    'before_cutover', 'mgm_error',
     'invoice_not_ready', 'currency_mismatch', 'cost_center_unmapped', 'tax_account_unmapped',
     'service_charge_item_unmapped', 'tier_rate_unknown', 'invoice_empty'
   ]::TEXT[]));
@@ -1035,7 +1038,7 @@ BEGIN
      OR NOT (CASE _outcome
        WHEN 'posted' THEN _code IS NULL
        WHEN 'drafted' THEN _code IS NULL AND _posted_total IS NOT NULL
-       WHEN 'retry' THEN _code = ANY (ARRAY['erpnext_unreachable', 'erpnext_timeout', 'erpnext_unavailable']::TEXT[])
+       WHEN 'retry' THEN _code = ANY (ARRAY['erpnext_unreachable', 'erpnext_timeout', 'erpnext_unavailable', 'mgm_error']::TEXT[])
        WHEN 'blocked' THEN _code = ANY (ARRAY[
          'erpnext_rejected', 'invoice_not_ready', 'currency_mismatch', 'source_missing', 'customer_missing',
          'duplicate_unresolved', 'total_mismatch', 'remote_cancelled', 'remote_missing', 'connection_changed'

@@ -36,7 +36,10 @@
  * stop the invoice.
  *
  * What the books said leaves this module only as a closed code
- * (./sync-codes.ts).
+ * (./sync-codes.ts). A failure of MGM's own step for one posting (a reader
+ * or a database function refusing) settles that posting for a retry with
+ * `mgm_error` and the organization goes on with the rest (D34); only a run
+ * whose lease has gone stops, since nothing it writes would be accepted.
  */
 import type { IssuedInvoice, IssuedInvoiceReader } from "@/lib/billing/issued-invoices";
 import type { CustomerAccount, CustomerAccountReader } from "@/lib/community-management/customer-accounts";
@@ -45,7 +48,7 @@ import { ErpnextError, isTransient } from "./errors";
 import { customerFields, customerUpdate, salesInvoiceFields, totalsAgree, type ErpnextMapping } from "./mapping";
 import { DOCTYPE_OF, sourceId } from "./source-id";
 import { isHeldCode, isOrganizationCode, type BlockedCode, type OrganizationCode, type TransientCode } from "./sync-codes";
-import type { ClaimedPosting, PostingStatus, Settlement } from "./sync-repository";
+import { ErpnextSyncError, type ClaimedPosting, type PostingStatus, type Settlement } from "./sync-repository";
 import type { ErpnextSyncContract } from "./sync";
 
 /** The calls a posting makes; an ErpnextClient has them. No submit, and no list beyond findBySourceId. */
@@ -69,6 +72,8 @@ export type SyncCounts = {
   customers_updated: number;
   /** Updates the books refused or that failed; the customer is still recorded. */
   customers_update_failed: number;
+  /** Postings MGM's own step failed for, settled for a retry with `mgm_error` (also in `retried` or `failed`). */
+  posting_errors: number;
   invoices_drafted: number;
   invoices_adopted: number;
   /** Invoices held because their customer posting needs a person (also in `held`). */
@@ -100,6 +105,7 @@ export function emptySyncCounts(): SyncCounts {
     customers_adopted: 0,
     customers_updated: 0,
     customers_update_failed: 0,
+    posting_errors: 0,
     invoices_drafted: 0,
     invoices_adopted: 0,
     invoices_customer_blocked: 0,
@@ -141,6 +147,9 @@ export type PostingDeps = {
   signal?: AbortSignal;
   counts: SyncCounts;
 };
+
+/** The refusal of every job function once the run's lease has gone (fn_worker_lease_live). */
+const LEASE_LOST = "worker_lease_not_live";
 
 const CUSTOMER_FIELDS = ["customer_name", "customer_type", "tax_id"] as const;
 const INVOICE_FIELDS = ["docstatus", "currency", "net_total", "total_taxes_and_charges", "grand_total"] as const;
@@ -391,11 +400,33 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     return totals(bill, doc, source);
   }
 
+  /**
+   * MGM's own step failed for this posting (D34): a reader or a database
+   * function refused, or a bug. The posting waits as a retry does, its
+   * attempt counted and failed after the 8th, and the organization goes on
+   * with its other postings. A run whose lease has gone, or whose settle is
+   * refused too, throws as before, so its organization is counted failed.
+   */
+  async function mgmError(error: unknown): Promise<PostingResult> {
+    if (error instanceof ErpnextSyncError && error.code === LEASE_LOST) throw error;
+    console.error("[erpnext] sync posting failed", {
+      name: error instanceof Error ? error.name : typeof error,
+      code: error instanceof ErpnextSyncError ? error.code : null,
+    });
+    try {
+      await settle({ outcome: "retry", code: "mgm_error" });
+    } catch {
+      throw error;
+    }
+    counts.posting_errors += 1;
+    return { kind: "done" };
+  }
+
   try {
     return deps.kind === "customer" ? await customer() : await invoice();
   } catch (error) {
     if (error instanceof Settled) return error.result;
-    if (!(error instanceof ErpnextError)) throw error;
+    if (!(error instanceof ErpnextError)) return mgmError(error);
     const code = error.code;
     if (isTransient(code)) {
       // The books are down for every posting of the organization, not this

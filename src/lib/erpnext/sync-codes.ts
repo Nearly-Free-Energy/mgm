@@ -56,6 +56,16 @@ export const ERPNEXT_CODES = Object.keys(ERPNEXT_ERROR_MESSAGES) as ErpnextError
 export const TRANSIENT_CODES = ["erpnext_unreachable", "erpnext_timeout", "erpnext_unavailable"] as const;
 export type TransientCode = (typeof TRANSIENT_CODES)[number];
 
+/**
+ * What fn_erpnext_settle's `retry` takes: a TRANSIENT code, or `mgm_error`,
+ * MGM's own step failing for one posting (a reader or a database function
+ * refused). Such a posting waits as a transient one does and fails after its
+ * 8th attempt, but the organization goes on with its other postings, since
+ * nothing says the books are down (D34).
+ */
+export const RETRY_CODES = [...TRANSIENT_CODES, "mgm_error"] as const;
+export type RetryCode = (typeof RETRY_CODES)[number];
+
 export const ORGANIZATION_CODES = [
   "erpnext_unauthorized",
   "erpnext_url_refused",
@@ -79,6 +89,7 @@ export const JOB_CODES = [
   "invoice_not_issued",
   "customer_blocked",
   "before_cutover",
+  "mgm_error",
 ] as const;
 export type JobCode = (typeof JOB_CODES)[number];
 

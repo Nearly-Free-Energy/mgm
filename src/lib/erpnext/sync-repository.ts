@@ -28,7 +28,7 @@
  */
 import type { StoredMapping } from "./mapping";
 import type { PostingKind } from "./source-id";
-import type { BlockedCode, HeldCode, OrganizationCode, SkippedCode, SyncStateCode, TransientCode } from "./sync-codes";
+import type { BlockedCode, HeldCode, OrganizationCode, RetryCode, SkippedCode, SyncStateCode } from "./sync-codes";
 
 /** A database call that failed or was refused; `code` is the DETAIL it raised, or null. */
 export class ErpnextSyncError extends Error {
@@ -115,7 +115,7 @@ export type CustomerMissingAnswer = "blocked" | "unchanged";
 export type Settlement =
   | { outcome: "posted"; postedTotal: number | null }
   | { outcome: "drafted"; postedTotal: number }
-  | { outcome: "retry"; code: TransientCode }
+  | { outcome: "retry"; code: RetryCode }
   | { outcome: "blocked"; code: BlockedCode }
   | { outcome: "held"; code: HeldCode }
   | { outcome: "skipped"; code: SkippedCode }

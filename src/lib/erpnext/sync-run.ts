@@ -19,8 +19,10 @@
  * through: a posting the books refused is that posting's status, and an
  * organization stopped by the books' answer is that organization's sync
  * state. A run fails only when it could not read what was due, or when an
- * organization's part threw (a worker function refused, a database read
- * failed), so the workers view shows it.
+ * organization's part threw outside a single posting (a worker function
+ * refused, a database read failed, the lease was lost), so the workers view
+ * shows it; MGM's own step failing for one posting settles that posting with
+ * `mgm_error` and the run goes on (./sync-posting.ts, D34).
  *
  * The counts are the run's record (mgm_worker_runs.counts): numbers only.
  */

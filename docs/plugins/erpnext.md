@@ -135,6 +135,7 @@ Its code says why it is not done:
 | Code | Status | What to do |
 |---|---|---|
 | `erpnext_unreachable`, `erpnext_timeout`, `erpnext_unavailable` | `pending`, then `failed` | ERPNext could not be reached, did not answer in time or failed on its side. Tried again later by itself. |
+| `mgm_error` | `pending`, then `failed` | MGM could not read the tenant or bill, or its own database refused a step, for this one posting. Tried again later by itself, as above; the organization's other postings go on. If it keeps failing, tell the operator. |
 | `erpnext_rejected` | `blocked` | ERPNext refused the record. Check the customer or bill against ERPNext's own rules for it. |
 | `total_mismatch` | `blocked` | The draft's totals differ from the bill's. The draft is in ERPNext; compare the two before anyone submits it. With *quantity* tier lines this is ERPNext's rounding; *amount* lines always agree. |
 | `remote_missing` | `blocked` | The document MGM recorded is no longer in ERPNext: someone deleted it. |
