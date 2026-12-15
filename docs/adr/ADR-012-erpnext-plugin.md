@@ -9,8 +9,8 @@ code owner, together with ten amendments (§ 14), on 12 December 2026
 ([acceptance](https://github.com/Nearly-Free-Energy/mgm/issues/494)). tushabe
 took the decisions for the remaining work on 14 December 2026 (a comment on
 #494, items 1 to 6). The job's own choices, D1 to D18 below, were made in
-the pull request that built it, and are listed so a reviewer can change any
-of them.
+the pull request that built it, and the pages' choices, D19 to D29, in the
+pull request that built them; each is listed so a reviewer can change it.
 
 It builds on RFC #398 (ADR-010): the plugin's job is an application job, a
 duty, as Monitoring's and Notifying's are (ADR-011), and this ADR answers
@@ -18,11 +18,13 @@ duty, as Monitoring's and Notifying's are (ADR-011), and this ADR answers
 
 **What is built.** The plugin's catalog entry, its records (migration
 `20261214100000`), its client and connection test (`20261214110000`), its
-account mapping (`20261214120000`) and its job, `erpnext-sync`
-(`20261215100000`), which records customers and drafts invoices. **Not
-built:** the setup and postings pages and the postings page's retry action;
-posting (submitting) invoices, which comes with receipts (amendment 1);
-receipts; credit notes.
+account mapping (`20261214120000`), its job, `erpnext-sync`
+(`20261215100000`), which records customers and drafts invoices, and its
+pages (`20261215110000`): the setup page with its mapping tab and postings,
+the `erpnext.attention` watcher, and the postings' retry action. **Not
+built:** posting (submitting) invoices, which comes with receipts
+(amendment 1); receipts; credit notes; reading a recorded document back
+(RFC § 6.5).
 
 ## Context
 
@@ -120,7 +122,8 @@ disagree.
     timeout, server error) is retried by the first run at least 15 minutes
     after the run that tried it began, the wait doubling to 12 hours, and
     fails after the 8th attempt. A rejection is blocked at once,
-    for a person. The postings page shows both (not built).
+    for a person. The postings page shows both, and its Retry now sends
+    either back to the job (D19).
 
 16. **A restored copy sends nothing** (amendment 7): the restore runbook
     clears every connection's verified mark in the restore transaction,
@@ -144,17 +147,33 @@ disagree.
 | D12 | Each run rescans the bills since the cut-over from where the last stopped, at most 2,000 per organization; a watermark later. |
 | D13 | The restore clears the verified marks in the restore transaction. |
 | D14 | `docs/runbooks/dek.md` and the restore's decryption check include `erpnext_connection_secrets`. |
-| D15 | Nothing unblocks a posting until the retry action ships; ship it before invoices go on in production. |
+| D15 | Nothing unblocks a posting until the retry action ships; ship it before invoices go on in production. **Resolved** by the pages' pull request: `fn_erpnext_retry_posting` (`20261215110000`) and `erpnext.retry-posting` (D19). |
 | D16 | Linking a tenant to an existing customer is out of scope. |
 | D17 | An organization with billing or community management off is skipped, as `fn_monitoring_due` skips one with Metering off. |
 | D18 | `fn_erpnext_save_connection`'s in-use check does not also refuse while a create's result is unknown; the repair guard blocks instead. |
+
+### The pages' choices (the pull request that built them)
+
+| | Choice |
+|---|---|
+| D19 | **Retry** (`fn_erpnext_retry_posting`, granted to `authenticated` alone; `erpnext.retry-posting`). It takes every `failed` posting and every `blocked` one but `remote_cancelled`, whose cancelled document keeps the unique source id, so a retry would only block it again; `held` and `skipped` go on or end by themselves. It refuses while the posting's kind is off. It moves the posting to `pending` with its attempts at 0, its code, retry time and claim cleared, and records `retried_at` and `retried_by`; there is no log of retries. `remote_missing`: it forgets the recorded name and the create's books, so the job looks the document up by source id and creates it only when none carries it (a customer merged away in the books loses the id and is created again; the confirmation says so). A create of unknown result: retried only while the connection names the books it was sent to, which `fn_erpnext_begin_create` now records (`create_base_url`, `create_company`), and then read back under the connection's version; otherwise refused (`erpnext_retry_other_books`). A posting already pending is answered unchanged, so the action is repeat "safe". It locks the connection, then the posting, as the job's functions do. |
+| D20 | **Open in ERPNext** is `GET /api/organizations/[id]/erpnext/postings/[postingId]/document`, a 302 to the document's desk page with no referrer, rather than an outside link in the view (the contract's `OutHref` takes only WhatsApp, calls and SMS). The kit opens a same-site link to `/api/` with a full navigation, since a soft navigation's fetch cannot follow a redirect off the site. |
+| D21 | The setup page, the postings, the watcher, the document link and the posting entity's resolver read stored rows through `composeErpnextReader`, which asks no plugin gate, so they stay readable while ERPNext is off. The mapping tab reads the books, so it uses the gated composer and is `cost: "vendor"`, hidden while off. The `erpnext.attention` watcher reports postings that need attention, postings of a kind that is on waiting more than a day, a kind on with an untested connection, and a run stopped by the books or the mapping, and nothing for a run cut off by time or a change. |
+| D22 | **The pages read other plugins' tables for labels**, which RFC § 3.2 ("imports no table … beyond the contract") did not foresee: a tenant's display name and microgrid, a bill's invoice number, issue date and tenant, and the organization's microgrids, with the person's own client, filtered by organization, in `src/lib/erpnext/surface/reads.ts` alone (`import-boundary.test.ts` pins the tables and columns). The alternative is to provide billing's issued invoices and community management's customer accounts, whose readers already have `get(ids)`, into a person's organization scope; take it if a code owner prefers. **Needs code-owner sign-off.** |
+| D23 | Choosing what to record is confirmed with a step prepared with the form's values: turning invoices on, moving the cut-over earlier (a backfill) or later, turning a kind off, customers with no cut-over date, and customers alone. |
+| D24 | `20261215110000` re-issues `fn_erpnext_begin_create` with the job's body of `20261215100000` and two more columns written. If the job's body changes before both merge, the re-issue is made again from it. |
+| D25 | The pages show times in UTC, labelled so, as Today and the workers view do: an organization's microgrids can be in different zones. |
+| D26 | The mapping is saved through a bespoke Gridtop form that picks each name from the books' lists (the `erpnext.mapping@1` ext), and each microgrid's cost centre by the microgrid's name; the kit's form, which would ask for microgrid ids, is used for any other GUI. |
+| D27 | Reading the books' lists for the mapping tab is held to 7 seconds (`OPTIONS_DEADLINE_MS`), within a page request's default 10 on Vercel's Hobby plan; each call keeps its 8 (`docs/releasing.md`). |
+| D28 | `startsFrom`: the connection and its test "any"; the mapping and the selection "view", since each replaces a whole record from the page's prefill; the retry "any", since its ids are its path and its confirmation explains it. |
+| D29 | The postings are listed per organization, not per billing period as RFC § 6.3 drew it, since customers belong to no period. A per-period section on the period's review comes with reading documents back (§ 6.5). |
 
 ## Consequences
 
 - An organization's books can hold MGM's customers and draft invoices with
   no retyping, and a person submits each draft in ERPNext.
-- A posting needs a person when it is blocked, and nothing in MGM unblocks
-  it until the retry action ships (D15).
+- A posting needs a person when it is blocked; the postings page shows why
+  and offers Retry now where a retry can succeed (D19).
 - The job reads every bill since the cut-over each run (D12); an
   organization with years of bills after its cut-over is read in pieces.
 - Holding the service role, the job's route is a public path whose only

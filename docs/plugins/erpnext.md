@@ -8,7 +8,7 @@ summary: For an organization that keeps its books in ERPNext, records the organi
 
 <PluginFacts />
 
-This page is for an organization manager whose organization keeps its books in [ERPNext](https://erpnext.com), and for the operator of the installation. The plugin is being built in stages ([RFC #494](https://github.com/Nearly-Free-Energy/mgm/issues/494), [ADR-012](/adr/ADR-012-erpnext-plugin)). **This release saves the connection to ERPNext and the account mapping, tests both, and every 15 minutes records the organization's customers and drafts its invoices in ERPNext ([below](#what-is-sent-and-when)). Nothing is ever submitted: a person submits each draft in ERPNext.** There is no page for the plugin yet besides its switch in Settings → Plugins; the actions below are offered in the catalog of the organization's actions, to the GUI and to the `mgm` command line, and what was sent is in the database's postings until the postings page comes.
+This page is for an organization manager whose organization keeps its books in [ERPNext](https://erpnext.com), and for the operator of the installation. The plugin is being built in stages ([RFC #494](https://github.com/Nearly-Free-Energy/mgm/issues/494), [ADR-012](/adr/ADR-012-erpnext-plugin)). **This release saves the connection to ERPNext and the account mapping, tests both, every 15 minutes records the organization's customers and drafts its invoices in ERPNext ([below](#what-is-sent-and-when)), and shows all of it on one page ([below](#the-erpnext-page)), where a posting that needs attention is retried. Nothing is ever submitted: a person submits each draft in ERPNext.** The page's actions are also in the catalog of the organization's actions, for the `mgm` command line.
 
 ## What it will do
 
@@ -28,6 +28,36 @@ Nothing else ERPNext can do is offered. Its sales pipeline, purchases, stock and
 - **The account mapping.** The names, in the organization's books, of the accounts, items and cost centres each part of a bill goes to, and how a customer MGM creates is filed ([below](#mapping-the-books)).
 - **The postings.** One record for each document MGM owes the books, with its state ([statuses](#statuses-and-codes)).
 - **The sync state.** For each organization, when the job last ran for it, whether it ran to the end, and if not, why ([codes](#statuses-and-codes)).
+
+## The ERPNext page
+
+Once the plugin is on, **ERPNext** is in the navigation's configure group, beside the OpenEMS backend and the payment accounts. The page (`/organizations/<id>/erpnext`) has:
+
+- **Connection:** the books' address and company, and whether the connection, as it stands, passed its test, and when. *Connect to ERPNext* (or *Change connection*) saves it ([below](#setting-up-erpnext-for-mgm)); the form starts at the saved address, company and API key, and its secret field is always empty: leave it empty to keep the saved secret, which keeps the connection tested when nothing else changed, and type one only to change it. *Test connection* runs the [test](#testing-the-connection) and shows what it found.
+- **What MGM records:** customers on or off, invoices off or as drafts, and the cut-over date. *Choose what to record* changes them. Before it saves, its confirmation says what the change does: that drafts appear within 15 minutes when invoices are turned on, that the bills between the two dates are recorded too when the date moves earlier, that bills before the new date stop being recorded when it moves later (those already in ERPNext stay), and that a kind turned off keeps its waiting postings until it is on again.
+- **Account mapping:** whether one is saved, and a summary. The **Mapping** tab holds it ([below](#mapping-the-books)).
+- **Last run:** when the job last began and last ran to the end for the organization, why it stopped if it did ([codes](#statuses-and-codes)), and how many postings need attention, are waiting and are recorded.
+- **Postings:** every posting, newest change first, 50 to a page, filtered by *Needs attention* (the default), *Waiting*, *Recorded* or *All*. Each says what it is (a tenant's customer or a bill's invoice), its [status](#statuses-and-codes) and, in words, why it is where it is and what it waits for; its tenant; and its document's name in ERPNext. *Open in ERPNext* opens the document in the books, in the same tab, while ERPNext still holds it. Times are in UTC.
+
+The page's notice says what stops MGM recording anything: no connection, a connection that has not passed its test, no mapping, no cut-over date, the last run stopped by ERPNext or the mapping, and postings that need attention. While the plugin is off the page, its postings and the document links stay readable, every action is disabled, and the Mapping tab is hidden, since it reads ERPNext live.
+
+Nothing on the page edits or deletes anything in ERPNext, and nothing deletes a posting.
+
+### Retry now
+
+A posting that needs attention (*Needs attention* or *Failed*) offers **Retry now**. It sends the posting back to the job, which tries it again at its next run, within 15 minutes, from the start: its attempts count afresh. Before it does, its confirmation says why the posting stopped and what the job will do and wait for. Retrying a posting that is already waiting changes nothing. A posting is offered *Retry now* only where the retry can take it:
+
+| Code | Retry now |
+|---|---|
+| any `failed` posting | Offered: eight more attempts. |
+| `erpnext_rejected`, `invoice_not_ready`, `currency_mismatch`, `source_missing`, `duplicate_unresolved`, `total_mismatch` | Offered, once the cause is fixed in ERPNext or MGM; otherwise it is blocked again. An issued bill does not change, so `invoice_not_ready` blocks again unless the bill was corrected. |
+| `customer_missing` | Offered; the invoice still waits for its customer. |
+| `remote_missing` | Offered. MGM forgets the document's name and looks in ERPNext for one carrying its source id, creating one only when none does. A deleted draft is drafted again. A customer merged into another in ERPNext no longer carries MGM's id, so a second customer is created for the tenant: undo the merge, or put the tenant's `mgm_source_id` on the customer that remains, first. |
+| `connection_changed` | Offered while the connection names the books the document was sent to: MGM looks there for it before creating anything. A key or secret change, which keeps the books, blocks a posting whose create had an unknown result; retry clears it. When the address or company has changed since, the posting says to point the connection back to those books to retry it. |
+| `remote_cancelled` | Not offered: the cancelled document keeps MGM's id in ERPNext, so a retry would only block it again. Amend or delete it in ERPNext. |
+| `held`, `drafted`, `posted`, `skipped` | Not offered: a held posting goes on by itself once the mapping or the bill changes. |
+
+Nothing is offered while its kind (customers or invoices) is turned off.
 
 ## Setting up ERPNext for MGM
 
@@ -83,7 +113,7 @@ When a call fails while the mapping is checked, the reason is given as for the c
 
 ## Mapping the books
 
-The account mapping (`erpnext.save-mapping`) names, once, where in the organization's books each part of a bill goes. The setup page, a later release, lists each record that qualifies, read live from ERPNext, to pick from; until then the names are typed exactly as ERPNext has them. Saving calls nothing in ERPNext: the [test](#testing-the-connection) checks the saved names against it. Saving the same mapping again changes nothing.
+The account mapping (`erpnext.save-mapping`) names, once, where in the organization's books each part of a bill goes. The page's **Mapping** tab reads ERPNext's lists live, each record that qualifies (at most 500 of each), and its form picks each name from them, and each microgrid's cost centre against the microgrid's name. A saved name ERPNext no longer lists is kept, marked, and named in the tab's notice. Where a list holds more than 500, *Type a name…* takes one typed; where ERPNext could not be read, every name is typed, exactly as ERPNext has it. Reading the lists takes at most 7 seconds. Saving calls nothing in ERPNext: the [test](#testing-the-connection) checks the saved names against it. Saving the same mapping again changes nothing.
 
 | Field | What qualifies |
 |---|---|
@@ -123,8 +153,8 @@ Each posting, a customer or an invoice, has a status:
 | `held` | Waiting for the mapping to change (a code below names what it lacks), or for the bill to get its invoice number. Taken again once the mapping is saved with a change, or the bill is numbered. |
 | `drafted` | The invoice is a draft in ERPNext. A person submits it there. |
 | `posted` | The customer is recorded, or the invoice was found already submitted in ERPNext with the bill's totals. |
-| `blocked` | It needs a person: see its code. The postings page's retry action comes in a later release. |
-| `failed` | ERPNext could not be reached, or refused the key or its user's role, in eight tries, 15 minutes apart at first and up to 12 hours apart. |
+| `blocked` | It needs a person: see its code, and [Retry now](#retry-now). |
+| `failed` | ERPNext could not be reached, or refused the key or its user's role, in eight tries, 15 minutes apart at first and up to 12 hours apart. [Retry now](#retry-now) gives it eight more. |
 | `skipped` | A bill with nothing to charge. Nothing is recorded for it. |
 
 Its code says why it is not done:
@@ -138,7 +168,7 @@ Its code says why it is not done:
 | `remote_cancelled` | `blocked` | The invoice was cancelled in ERPNext. |
 | `customer_missing` | `pending` | The invoice's customer is no longer in ERPNext. The customer is marked `blocked` with `remote_missing`, and the invoice waits until the customer is recorded again, then goes on by itself. |
 | `duplicate_unresolved` | `blocked` | ERPNext said the source id is taken, but MGM could not find the document that has it. |
-| `connection_changed` | `blocked` | The connection changed while a document's creation was in flight, so whether it reached the books it was meant for is not known. Check both books. |
+| `connection_changed` | `blocked` | The connection changed (its key or secret included) while a document's creation was in flight, so whether it reached the books it was meant for is not known. [Retry now](#retry-now) once the connection names those books. |
 | `source_missing` | `blocked` | The tenant or bill is no longer one of the organization's. If a document for it had already reached ERPNext, its name is recorded with the posting. |
 | `invoice_not_ready` | `blocked` | The bill stores no parts, or its parts do not add up, so it cannot be recorded as it is. |
 | `currency_mismatch` | `blocked` | The bill is in a currency other than the company's. |
@@ -151,7 +181,7 @@ The organization's sync state records why its part of the last run stopped early
 
 ## While it is off
 
-The plugin is off for every organization until an organization manager turns it on. While it is off, the connection, the selection and the mapping cannot be changed or tested, and nothing is sent: the job takes nothing from the organization. What is stored is kept, the postings included.
+The plugin is off for every organization until an organization manager turns it on. While it is off, the connection, the selection and the mapping cannot be changed or tested, no posting can be retried, and nothing is sent: the job takes nothing from the organization. What is stored is kept, the postings included, and the page still shows it.
 
 ## For the operator
 

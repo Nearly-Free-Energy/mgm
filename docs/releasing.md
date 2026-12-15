@@ -384,6 +384,14 @@ cron entry calls nothing. Pause it on the Workers page (job `erpnext-sync`)
 before applying a release's migrations that change the ERPNext plugin's
 tables or functions, and resume it once the new deployment is promoted.
 
+The ERPNext plugin's Mapping tab (`erpnext.mapping`, RFC #494 § 6.3) reads
+the organization's books live on each load, its eight reads at once within
+7 seconds (`OPTIONS_DEADLINE_MS` in `src/lib/erpnext/capability.ts`), so
+the page answers within a function's default limit of 10 seconds on Vercel's
+Hobby plan without Fluid compute, with the sign-in, database reads and
+rendering around it. If the installation's default limit is lower, lower
+that deadline with it.
+
 **Pausing Monitoring's check for a release.** `monitoring-evaluate` is a duty
 (RFC #398 § 4.1): nobody ends it, and a super admin may pause it for at most
 24 hours. Pause it before applying a release's migrations when they change
