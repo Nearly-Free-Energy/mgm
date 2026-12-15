@@ -1165,6 +1165,19 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     endRun(second);
   });
 
+  it("reads the mapping through its snapshot, leaving out the cost centre of a microgrid moved to another organization", async () => {
+    const l = await lease();
+    const repo = createErpnextSyncRepository(svc, l);
+    expect((await repo.readMapping(F.orgA))?.costCenters).toEqual({ [F.mgA]: "Site A - EC", [F.mgABare]: "Site A bare - EC" });
+    ownerExec(`UPDATE public.microgrids SET community_id = '${F.commB}' WHERE id = '${F.mgABare}'`);
+    try {
+      expect((await repo.readMapping(F.orgA))?.costCenters).toEqual({ [F.mgA]: "Site A - EC" });
+    } finally {
+      ownerExec(`UPDATE public.microgrids SET community_id = '${F.commABare}' WHERE id = '${F.mgABare}'`);
+    }
+    endRun(l);
+  });
+
   it("sync_mark records a code of the list and the scan's cursor, and the time of a part that ran to the end", async () => {
     const l = await lease();
     const repo = createErpnextSyncRepository(svc, l);
