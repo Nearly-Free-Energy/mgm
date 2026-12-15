@@ -231,8 +231,10 @@
 --        customer and not only its invoices; nothing else marks a posted
 --        customer, which is never due again. The invoice goes back to
 --        pending with 'customer_missing', its attempt refunded and its
---        claim cleared: it is not due until its customer is posted again,
---        and it then goes on by itself. Refuses (55000
+--        claim cleared. With its customer blocked it is due at once to be
+--        held: the next claim holds it 'customer_blocked' (item 4j,
+--        fn_erpnext_posting_due), and once the customer is posted again it
+--        goes on by itself. Refuses (55000
 --        erpnext_posting_not_claimed) a posting that is not a pending
 --        invoice this run holds. Answers 'blocked' when it blocked the
 --        customer, else 'unchanged'.
@@ -1209,8 +1211,10 @@ BEGIN
     v_blocked := true;
   END IF;
 
-  -- The invoice waits for its customer: pending is not due until the
-  -- customer is posted again (fn_erpnext_posting_due).
+  -- The invoice waits for its customer. With the customer blocked here it
+  -- is due at once and the next claim holds it 'customer_blocked'; with the
+  -- customer otherwise not posted it is not due until the customer is
+  -- (fn_erpnext_posting_due).
   UPDATE public.erpnext_postings
      SET last_error_code = 'customer_missing', next_retry_at = now(),
          attempt_count = GREATEST(attempt_count - 1, 0),
