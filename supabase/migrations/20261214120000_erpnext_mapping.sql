@@ -33,7 +33,15 @@
 --     its organization's is simply not part of the mapping. Every read of
 --     the mapping leaves it out (fn_erpnext_mapping_snapshot, item 6), and
 --     fn_erpnext_save_mapping deletes it when it next saves, without a new
---     version, since the mapping as read has not changed. The new
+--     version, since the move already took it out of every read. So a move
+--     changes the mapping as read without a new version: a version's
+--     snapshot (item 6) is the mapping as it read when that version was
+--     made, and a microgrid that moves back before the next save is part of
+--     the mapping again, under the same version. No posting meets the
+--     difference while billing's issued invoices follow a microgrid's
+--     current organization (src/lib/billing/issued-invoices.ts), so an
+--     organization's job reads no bill of a microgrid while it is another's;
+--     if that reader stops following it, make a move a version. The new
 --     organization maps the microgrid in its own mapping. A microgrid's
 --     deletion removes its row (ON DELETE CASCADE, so a deletion is never
 --     blocked), and a trigger then makes a new version (item 7).
@@ -71,7 +79,10 @@
 --     (none for a microgrid's deletion), when, why (a closed list), and a
 --     snapshot of the whole mapping as it then read, both lists included,
 --     from fn_erpnext_mapping_snapshot, the one function every read of the
---     mapping goes through. A posting records the mapping's version
+--     mapping goes through. A microgrid's move changes what the mapping
+--     reads without a new version (item 2), so a snapshot is the mapping
+--     when its version was made, not every read under that version. A
+--     posting records the mapping's version
 --     (erpnext_postings.mapping_version, with the posting job), and this is
 --     what that number is traced back to. Staff of the organization read
 --     it; no API role writes it; a trigger refuses every UPDATE but the
@@ -310,8 +321,10 @@ CREATE TRIGGER trg_erpnext_mapping_history_guard
 -- two lists, cost_centers ([{microgrid_id, cost_center}], by microgrid id)
 -- and tier_items ([{tier, item}], by tier). A cost centre row whose
 -- microgrid is no longer the organization's is left out. Every read of the
--- mapping goes through it, the history's snapshots included, so what a
--- version's snapshot says is what was read under that version.
+-- mapping goes through it, the history's snapshots included, so a
+-- version's snapshot is the mapping as it read when that version was made.
+-- A microgrid that moves later drops out of what the mapping reads without
+-- a new version, and comes back if it moves back (header item 2).
 --
 -- SECURITY INVOKER: a signed-in caller reads under the staff read policies
 -- of the three tables and of microgrids and communities, so it answers NULL
