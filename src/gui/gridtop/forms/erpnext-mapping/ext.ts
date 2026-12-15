@@ -13,7 +13,8 @@ import type { Json, ViewModel } from "@/lib/gui/contract";
 
 export const MAPPING_EXT = "erpnext.mapping@1";
 
-export type Option = { name: string; label?: string; kwh?: boolean };
+/** `kwh`: sold in kWh in units that take fractions; `whole`: sold in kWh in a unit that must be a whole number. */
+export type Option = { name: string; label?: string; kwh?: boolean; whole?: boolean };
 export type List = { options: Option[]; complete: boolean };
 export const LIST_NAMES = [
   "receivableAccounts",
@@ -43,6 +44,7 @@ function readList(v: Json | undefined): List | null {
       name: o.name,
       ...(typeof o.label === "string" ? { label: o.label } : {}),
       ...(o.kwh === true ? { kwh: true } : {}),
+      ...(o.whole === true ? { whole: true } : {}),
     });
   }
   return { options, complete: v.complete };

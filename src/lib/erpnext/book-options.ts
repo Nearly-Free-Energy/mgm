@@ -11,7 +11,9 @@
  * tier items must be when tier lines are `quantity`, found with one more
  * read once the items are in, of the units they are sold and stocked in
  * (readWholeUnits, ./mapping-check.ts); an item whose unit must be a whole
- * number is left out of it. The service charge item, and in `amount` the
+ * number is left out of it and listed in `wholeUnitItems` instead, so a
+ * page can say why an item sold in kWh cannot be picked (the check's
+ * `whole_unit`). The service charge item, and in `amount` the
  * others, may be any of `items`. An account in a currency other than the
  * company's is left out after it is read, since the books' list cannot
  * say "this currency or none" in one filter: the company's currency is
@@ -59,8 +61,13 @@ export const BOOK_LISTS = [
 ] as const;
 export type BookListName = (typeof BOOK_LISTS)[number];
 
-/** Each list read, and `energyItems`: those of `items` sold in kWh, in units that take fractions. */
-export type BookOptions = Record<BookListName | "energyItems", BookList>;
+/**
+ * Each list read; `energyItems`, those of `items` sold in kWh in units that
+ * take fractions; and `wholeUnitItems`, those sold in kWh that are left out
+ * of `energyItems` because a unit they are sold or stocked in must be a
+ * whole number.
+ */
+export type BookOptions = Record<BookListName | "energyItems" | "wholeUnitItems", BookList>;
 
 export type BookOptionsResult = { options: BookOptions } | { error: { code: ErpnextErrorCode } };
 
@@ -207,9 +214,8 @@ export async function listBookOptions(
     if (error instanceof ErpnextError) return { error: { code: error.code } };
     throw error;
   }
-  out.energyItems = {
-    options: kwh.filter(({ units }) => !units.some((u) => wholeUnits.has(u))).map(({ option }) => option),
-    complete: items.complete,
-  };
+  const whole = ({ units }: (typeof kwh)[number]) => units.some((u) => wholeUnits.has(u));
+  out.energyItems = { options: kwh.filter((k) => !whole(k)).map(({ option }) => option), complete: items.complete };
+  out.wholeUnitItems = { options: kwh.filter(whole).map(({ option }) => option), complete: items.complete };
   return { options: out as BookOptions };
 }

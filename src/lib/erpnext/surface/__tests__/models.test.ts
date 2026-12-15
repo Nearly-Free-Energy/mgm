@@ -87,7 +87,9 @@ describe("the setup page", () => {
   it("says what stops MGM recording, most severe tone first", () => {
     const untested = { ...SETUP, connection: { ...CONNECTION, verified: false, cutover_date: null }, mapping: null };
     const lines = setupNotices(untested, { ...ZERO, attention: 2, named: 1 });
-    expect(lines.map((l) => l.tone)).toEqual(["warning", "warning", "info", "warning", "info"]);
+    expect(lines.map((l) => l.tone)).toEqual(["warning", "warning", "warning", "warning", "info"]);
+    // A mode on with no cut-over date (saved before one was required, D2) records nothing.
+    expect(lines[2].text).toBe("No cut-over date is set, so MGM records nothing. Choose what to record and set the day it starts from.");
     const model = buildSetupModel({ organizationId: ORG, setup: untested, counts: { ...ZERO, attention: 2, named: 1 }, microgridCount: 1, fmt });
     expect(model.notice?.tone).toBe("warning");
     expect(model.notice?.text.split("\n")).toHaveLength(5);
@@ -150,6 +152,7 @@ describe("the mapping page", () => {
             customerGroups: list([]),
             territories: list([]),
             energyItems: list(["ELEC"]),
+            wholeUnitItems: list([]),
           },
         },
       },
@@ -178,12 +181,28 @@ describe("the mapping page", () => {
       customerGroups: list([]),
       territories: list([]),
       energyItems: list([]),
+      wholeUnitItems: list([]),
     };
     const notice = (mapping: ErpnextSetup["mapping"]) =>
       buildMappingModel({ organizationId: ORG, setup: { ...SETUP, mapping }, lists: { state: "read", result: { options } }, microgrids: [], fmt }).notice
         ?.text ?? "";
     expect(notice(null)).toContain("The books hold no sales item sold in kWh");
     expect(notice({ ...MAPPING, energyItem: "SERVICE", lineShape: "amount" })).not.toContain("sold in kWh");
+    // Items sold in kWh whose unit must be a whole number: said why, not that none exist.
+    const whole = { ...options, items: list(["ELEC-WHOLE", "SERVICE"]), wholeUnitItems: list(["ELEC-WHOLE"]) };
+    const wholeNotice = (mapping: ErpnextSetup["mapping"]) =>
+      buildMappingModel({ organizationId: ORG, setup: { ...SETUP, mapping }, lists: { state: "read", result: { options: whole } }, microgrids: [], fmt })
+        .notice?.text ?? "";
+    expect(wholeNotice(null)).toContain('in a unit marked "Must be whole number"');
+    expect(wholeNotice(null)).not.toContain("hold no sales item");
+    // A saved energy item a quantity line cannot use is named.
+    expect(wholeNotice({ ...MAPPING, energyItem: "ELEC-WHOLE", lineShape: "quantity", tierItems: {} })).toContain(
+      'energy item "ELEC-WHOLE" is not'
+    );
+    const ext = MappingExt.parse(
+      buildMappingModel({ organizationId: ORG, setup: SETUP, lists: { state: "read", result: { options: whole } }, microgrids: [], fmt }).ext?.data
+    );
+    expect(ext.lists?.items.options).toEqual([{ name: "ELEC-WHOLE", whole: true }, { name: "SERVICE" }]);
   });
 });
 
@@ -251,8 +270,25 @@ describe("the postings page", () => {
   it("says why an invoice waits", () => {
     const invoice = posting({ kind: "sales_invoice", status: "pending", last_error_code: null, customer_posting_id: "c" });
     const ctx = { connection: CONNECTION, customer: { status: "blocked" as const, named: true }, issueDate: "2026-12-02" };
-    expect(postingReason(invoice, ctx, NOW)).toBe("Waiting for its customer (needs attention).");
-    expect(postingReason(invoice, { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe("Its bill is before the cut-over date; not recorded.");
+    expect(postingReason(invoice, ctx, NOW)).toBe(
+      "Its customer needs attention. Retry the customer; this invoice goes on by itself once the customer is recorded."
+    );
+    const heldForCustomer = posting({ ...invoice, status: "held", last_error_code: "customer_blocked" });
+    expect(postingReason(heldForCustomer, { ...ctx, customer: { status: "failed", named: false } }, NOW)).toBe(
+      "Its customer needs attention. Retry the customer; this invoice goes on by itself once the customer is recorded."
+    );
+    // Its customer retried since: it waits for the customer like any invoice.
+    expect(postingReason(heldForCustomer, { ...ctx, customer: { status: "pending", named: false } }, NOW)).toBe(
+      "Waiting for its customer (waiting)."
+    );
+    expect(postingReason(invoice, { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe(
+      "Its bill is before the cut-over date; the next run skips it."
+    );
+    const skipped = posting({ kind: "sales_invoice", status: "skipped", last_error_code: "before_cutover" });
+    expect(postingReason(skipped, { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe(
+      "Its bill is before the cut-over date; not recorded. Moving the cut-over to 2026-11-30 or earlier records it."
+    );
+    expect(postingReason(posting({ ...skipped, last_error_code: "invoice_empty" }), ctx, NOW)).toBe("Nothing to charge; not recorded.");
     expect(postingReason(invoice, { ...ctx, connection: { ...CONNECTION, invoices_mode: "off" } }, NOW)).toBe(
       "Invoices are off; it waits until they are on."
     );
@@ -345,7 +381,7 @@ describe("the selection's warnings", () => {
     ]);
     expect(selectionWarnings(before, { ...before, invoices: "draft", cutover: "2026-11-01" })).toEqual([
       expect.stringContaining("drafts a sales invoice"),
-      "Bills issued from the new cut-over date up to the current one are recorded too.",
+      "Bills issued from the new cut-over date up to the current one are recorded too, including invoices skipped for being before it.",
     ]);
     expect(selectionWarnings(before, { ...before, cutover: "2026-12-10" })[0]).toContain("Bills issued before the new cut-over date are no longer recorded");
     // No warning spells a date: the step's facts show both, formatted.
@@ -355,7 +391,15 @@ describe("the selection's warnings", () => {
     expect(selectionWarnings(before, { ...before, customers: "off" })).toEqual([
       "Customers waiting to be recorded wait until customers are on again. Nothing in ERPNext changes.",
     ]);
-    expect(selectionWarnings({ ...before, cutover: null }, { ...before, cutover: null })).toEqual(["Nothing is recorded until a cut-over date is set."]);
+    // A kind on with no date is refused when saved (D2): the step says so, and nothing else.
+    expect(selectionWarnings(before, { ...before, invoices: "draft", cutover: null })).toEqual([
+      expect.stringContaining("drafts a sales invoice"),
+      "Set a cut-over date first: MGM records customers or invoices only from the day they start, and this cannot be saved without one.",
+    ]);
+    // Clearing it with both kinds off: only the kinds' own warnings.
+    expect(selectionWarnings(before, { customers: "off", invoices: "off", cutover: null })).toEqual([
+      "Customers waiting to be recorded wait until customers are on again. Nothing in ERPNext changes.",
+    ]);
   });
 });
 

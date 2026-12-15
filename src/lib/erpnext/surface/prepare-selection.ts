@@ -12,12 +12,16 @@ import "server-only";
  * client, and writes nothing. Its warnings, each only when it applies:
  * turning invoices on (drafts appear within 15 minutes, and a person
  * submits each in ERPNext); moving the cut-over earlier (the bills between
- * the two dates are recorded too); moving it later or clearing it (bills
- * before it are no longer recorded: waiting ones stop, recorded ones stay);
- * turning a kind off (its waiting postings wait until it is on again);
- * customers on with no date (nothing is recorded, D2); customers alone
- * (only the tenants of bills since the cut-over). The route checks
- * everything again and is the one that decides.
+ * the two dates are recorded too, and invoices skipped for being before it
+ * are taken again); moving it later (bills before it are skipped: waiting
+ * ones stop, recorded ones stay); turning a kind off (its waiting postings
+ * wait until it is on again); a kind on with no date, which
+ * fn_erpnext_save_selection refuses (erpnext_cutover_required, D2), so the
+ * step says to set one rather than letting the person confirm a save that
+ * will be refused; customers alone (only the tenants of bills since the
+ * cut-over). Clearing the date is possible only with both kinds off, when
+ * the kinds' own warnings say what stops. The route checks everything
+ * again and is the one that decides.
  *
  * Dates are shown only as facts, through the format primitives (a warning
  * is plain text): a moved cut-over is two facts, the date now and the new
@@ -43,14 +47,21 @@ export function selectionWarnings(before: Selection, after: Selection): string[]
     );
   }
   const on = after.customers === "on" || after.invoices !== "off";
-  if (on && before.cutover !== null && after.cutover !== null && after.cutover < before.cutover) {
-    warnings.push("Bills issued from the new cut-over date up to the current one are recorded too.");
-  }
-  if (before.cutover !== null && (after.cutover === null || after.cutover > before.cutover)) {
+  if (on && after.cutover === null) {
+    // fn_erpnext_save_selection refuses this (erpnext_cutover_required, D2).
     warnings.push(
-      after.cutover === null
-        ? "With no cut-over date, no bill is recorded: those waiting stop, and those already in ERPNext stay."
-        : "Bills issued before the new cut-over date are no longer recorded: those waiting stop, and those already in ERPNext stay."
+      "Set a cut-over date first: MGM records customers or invoices only from the day they start, and this cannot be saved without one."
+    );
+    return warnings;
+  }
+  if (on && before.cutover !== null && after.cutover !== null && after.cutover < before.cutover) {
+    warnings.push(
+      "Bills issued from the new cut-over date up to the current one are recorded too, including invoices skipped for being before it."
+    );
+  }
+  if (on && before.cutover !== null && after.cutover !== null && after.cutover > before.cutover) {
+    warnings.push(
+      "Bills issued before the new cut-over date are no longer recorded: invoices waiting for them are skipped, and those already in ERPNext stay."
     );
   }
   if (before.customers === "on" && after.customers === "off") {
@@ -59,9 +70,7 @@ export function selectionWarnings(before: Selection, after: Selection): string[]
   if (before.invoices !== "off" && after.invoices === "off") {
     warnings.push("Invoices waiting to be recorded wait until invoices are on again. Nothing in ERPNext changes.");
   }
-  if (after.customers === "on" && after.cutover === null) {
-    warnings.push("Nothing is recorded until a cut-over date is set.");
-  } else if (after.customers === "on" && after.invoices === "off") {
+  if (after.customers === "on" && after.invoices === "off") {
     warnings.push("With invoices off, MGM records as customers only the tenants of bills issued on or after the cut-over date.");
   }
   return warnings;

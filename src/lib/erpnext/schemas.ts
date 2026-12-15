@@ -204,7 +204,7 @@ export const SaveSelectionBody = z.strictObject(
   {
     customers_mode: z.enum(["off", "on"], { error: "customers_mode must be off or on." }).meta({
       title: "Customers",
-      description: "on: MGM records the tenants of bills issued since the cut-over date as customers in ERPNext",
+      description: "on: MGM records the tenants of bills issued since the cut-over date as customers in ERPNext. Needs a cut-over date",
     }),
     invoices_mode: z.enum(["off", "draft"], { error: "invoices_mode must be off or draft." }).meta({
       title: "Invoices",
@@ -217,7 +217,8 @@ export const SaveSelectionBody = z.strictObject(
       .optional()
       .meta({
         title: "Cut-over date",
-        description: "Bills issued on or after this day are recorded; none before it. Leave blank for none",
+        description:
+          "Bills issued on or after this day are recorded; none before it. Needed while customers or invoices are on; blank only with both off",
       }),
   },
   { error: bodyError }

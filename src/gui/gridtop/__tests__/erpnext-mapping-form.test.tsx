@@ -109,7 +109,7 @@ describe("Gridtop's ERPNext mapping form", () => {
     const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.textContent);
     // Quantity lines: a saved item that is in the books but not sold in kWh is marked as such.
     expect(options("Energy item")).toEqual(["Choose…", "SERVICE (not sold in kWh)", "Electricity (ELEC)", "ELEC-T2"]);
-    expect(screen.getByText("Sold in kWh, since each tier's kWh is its quantity.")).toBeTruthy();
+    expect(screen.getByText("Sold in kWh, in a unit that takes fractions, since each tier's kWh is its quantity.")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Each tier's amount as MGM calculated it"));
     expect(options("Energy item")).toEqual(["Choose…", "Electricity (ELEC)", "ELEC-T2", "SERVICE"]);
     expect(options("Tier 2's item")).toEqual(["Choose…", "Electricity (ELEC)", "ELEC-T2", "SERVICE"]);
@@ -122,6 +122,22 @@ describe("Gridtop's ERPNext mapping form", () => {
     expect(screen.getByText(/The books hold no sales item sold in kWh/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Each tier's amount as MGM calculated it"));
     expect([...(screen.getByLabelText("Energy item") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["", "SERVICE"]);
+  });
+
+  it("says why an item sold in kWh cannot be picked when its unit must be a whole number", () => {
+    const items: { options: { [key: string]: Json }[]; complete: boolean } = {
+      options: [{ name: "ELEC-WHOLE", whole: true }, { name: "SERVICE" }],
+      complete: true,
+    };
+    draw({ model: model({ ...LISTS, items }), initial: { ...SAVED, energy_item: "ELEC-WHOLE", tier_items: [] } });
+    // None a quantity line can use: the name is typed, and the hint says why and what to do.
+    expect((screen.getByLabelText("Energy item") as HTMLElement).tagName).toBe("INPUT");
+    expect(screen.getByText(/in a unit marked "Must be whole number", which these lines cannot use/)).toBeTruthy();
+    cleanup();
+    // Beside an item that can be picked, the saved one is marked with the reason.
+    draw({ model: model({ ...LISTS, items: { ...items, options: [...items.options, { name: "ELEC", kwh: true }] } }), initial: { ...SAVED, energy_item: "ELEC-WHOLE", tier_items: [] } });
+    const options = [...(screen.getByLabelText("Energy item") as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(options).toEqual(["Choose…", "ELEC-WHOLE (its kWh unit must be a whole number)", "ELEC"]);
   });
 
   it("sends the whole mapping unchanged, and what is picked", () => {

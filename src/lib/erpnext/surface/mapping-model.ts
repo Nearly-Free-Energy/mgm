@@ -19,9 +19,14 @@
  *
  * The notice says what is missing: no connection; the connection changed
  * while its lists were read; the lists could not be read (the books' closed
- * code's words); a list cut at its 500; no item sold in kWh while lines are
- * by quantity; a saved name the books' whole list does not hold; microgrids
- * past the 500 listed.
+ * code's words); a list cut at its 500; no item a quantity line can use
+ * while lines are by quantity (none sold in kWh, or every one in a unit that
+ * must be a whole number); a saved name the books' whole list does not
+ * hold; a saved energy or tier item a quantity line cannot use; microgrids
+ * past the 500 listed. A microgrid moved to another organization is in
+ * neither the stored mapping (fn_erpnext_mapping_snapshot leaves it out)
+ * nor the organization's microgrids, so it is not shown, and the next save
+ * drops its row.
  */
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import type { Tone } from "@/lib/gui/contract";
@@ -64,8 +69,12 @@ const LIST_TITLES: Readonly<Record<BookListName, string>> = {
 /** What the page knows of the books' lists. */
 export type ListsRead = { state: "not_connected" } | { state: "changed" } | { state: "read"; result: BookOptionsResult };
 
-/** A list as the ext carries it: names that fit, labels cut, kWh items marked. */
-function extList(list: BookList, kwh: ReadonlySet<string> | null): MappingExtData["lists"] extends infer L ? (L extends Record<string, infer V> ? V : never) : never {
+/** A list as the ext carries it: names that fit, labels cut, kWh items marked (`kwh` usable, `whole` not). */
+function extList(
+  list: BookList,
+  kwh: ReadonlySet<string> | null,
+  whole: ReadonlySet<string> | null
+): MappingExtData["lists"] extends infer L ? (L extends Record<string, infer V> ? V : never) : never {
   const cut = (s: string | undefined) => (s && s.length > 0 ? s.slice(0, MAPPING_EXT_TEXT_MAX) : undefined);
   const options = list.options
     .filter((o) => o.name.length > 0 && o.name.length <= MAPPING_EXT_TEXT_MAX)
@@ -80,6 +89,7 @@ function extList(list: BookList, kwh: ReadonlySet<string> | null): MappingExtDat
         ...(currency ? { currency } : {}),
         ...(uom ? { uom } : {}),
         ...(kwh?.has(o.name) ? { kwh: true } : {}),
+        ...(whole?.has(o.name) ? { whole: true } : {}),
       };
     });
   return { options, complete: list.complete && options.length === list.options.length };
@@ -169,8 +179,12 @@ export function buildMappingModel({
   } else {
     const options = lists.result.options;
     const kwh = new Set(options.energyItems.options.map((o) => o.name));
+    const whole = new Set(options.wholeUnitItems.options.map((o) => o.name));
     const built = Object.fromEntries(
-      (Object.keys(LIST_TITLES) as BookListName[]).map((name) => [name, extList(options[name], name === "items" ? kwh : null)])
+      (Object.keys(LIST_TITLES) as BookListName[]).map((name) => [
+        name,
+        extList(options[name], name === "items" ? kwh : null, name === "items" ? whole : null),
+      ])
     ) as NonNullable<MappingExtData["lists"]>;
     ext = { read: { state: "read", error: null }, lists: built, microgrids: microgridsExt };
     const cutLists = (Object.keys(LIST_TITLES) as BookListName[]).filter((name) => !built[name].complete);
@@ -180,11 +194,29 @@ export function buildMappingModel({
         text: `The books hold more ${cutLists.map((n) => LIST_TITLES[n]).join(", ")} than the ${MAPPING_EXT_OPTIONS_MAX} listed; type a name that is not listed.`,
       });
     }
-    if ((m?.lineShape ?? "quantity") === "quantity" && options.energyItems.options.length === 0 && options.energyItems.complete) {
+    const quantity = (m?.lineShape ?? "quantity") === "quantity";
+    if (quantity && options.energyItems.options.length === 0 && options.energyItems.complete) {
       notices.push({
         tone: "warning",
-        text: "The books hold no sales item sold in kWh, which lines by quantity need. Create one in ERPNext (unit kWh), or choose lines by amount, which take any sales item.",
+        text:
+          options.wholeUnitItems.options.length > 0
+            ? `The books' items sold in kWh are in a unit marked "Must be whole number", which lines by quantity cannot use (each line's kWh has three decimals). Untick it on that unit (UOM) in ERPNext and reload, or choose lines by amount, which take any sales item.`
+            : "The books hold no sales item sold in kWh, which lines by quantity need. Create one in ERPNext (unit kWh), or choose lines by amount, which take any sales item.",
       });
+    }
+    if (m && quantity) {
+      // Listed among the items, but not one a quantity line can use (the check's wrong_unit or whole_unit).
+      const unusable = [["Energy item", m.energyItem] as const, ...Object.entries(m.tierItems).map(([tier, item]) => [`Tier ${tier}'s item`, item] as const)]
+        .filter(([, name]) => built.items.complete && built.items.options.some((o) => o.name === name) && !kwh.has(name));
+      if (unusable.length) {
+        notices.push({
+          tone: "warning",
+          text: `Lines by quantity need items sold in kWh in a unit that takes fractions, and ${unusable
+            .slice(0, MISSING_NAMED)
+            .map(([label, name]) => `${label.toLowerCase()} "${name}"`)
+            .join(", ")}${unusable.length > MISSING_NAMED ? ` and ${unusable.length - MISSING_NAMED} more` : ""} ${unusable.length === 1 ? "is" : "are"} not. Check the unit in ERPNext, pick another, or choose lines by amount.`,
+        });
+      }
     }
     if (m) {
       const missing = savedNames(m).filter(([, list, name]) => built[list].complete && !built[list].options.some((o) => o.name === name));

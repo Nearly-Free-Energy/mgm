@@ -236,6 +236,7 @@ export const MAPPING_LOADED_EXAMPLES: readonly LoadedModel<"record">[] = [
           customerGroups: LIST(["Commercial", "Residential"]),
           territories: { options: [{ name: "Uganda" }], complete: false },
           energyItems: LIST(["ELECTRICITY", "ELECTRICITY-T2"]),
+          wholeUnitItems: LIST([]),
         },
       },
     },

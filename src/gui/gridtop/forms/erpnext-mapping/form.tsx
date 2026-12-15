@@ -14,10 +14,13 @@
  *     empty, or the lists could not be read, the name is typed. The
  *     connection test checks each against the books.
  *   - With quantity lines the energy item and a tier's item are picked from
- *     the items sold in kWh, since each tier's kWh is the line's quantity;
- *     with amount lines, from every item, as the connection test checks
- *     (mapping-check.ts holds the unit only for quantity lines). The service
- *     charge item is picked from every item.
+ *     the items sold in kWh in units that take fractions, since each tier's
+ *     kWh, to three decimals, is the line's quantity; with amount lines,
+ *     from every item, as the connection test checks (mapping-check.ts
+ *     holds the unit only for quantity lines). An item sold in kWh whose
+ *     unit must be a whole number is not offered, and the field says so,
+ *     rather than leaving an empty list unexplained. The service charge
+ *     item is picked from every item.
  *   - Tier items are rows of a tier (1 to 20) and its item, added and
  *     removed. Lines are by quantity or by amount; contact details off or
  *     on.
@@ -213,12 +216,19 @@ function MappingForm({ data, initial, busy, error, submit, cancel }: FormProps &
       ? { options: lists.items.options.filter((o) => o.kwh), complete: lists.items.complete }
       : lists.items
     : null;
-  const inItems = (name: string) => lists?.items.options.some((o) => o.name === name) ?? false;
-  const itemUnlisted = (name: string) => (quantity && inItems(name) ? "not sold in kWh" : undefined);
+  const itemOf = (name: string) => lists?.items.options.find((o) => o.name === name);
+  const itemUnlisted = (name: string) => {
+    const item = itemOf(name);
+    if (!quantity || !item) return undefined;
+    return item.whole ? "its kWh unit must be a whole number" : "not sold in kWh";
+  };
+  const wholeOnly = (lists?.items.options.some((o) => o.whole) ?? false) && itemList?.options.length === 0;
   const itemHint = quantity
     ? itemList && itemList.options.length === 0
-      ? "The books hold no sales item sold in kWh: create one in ERPNext (unit kWh) and reload, type its name, or choose lines by amount."
-      : "Sold in kWh, since each tier's kWh is its quantity."
+      ? wholeOnly
+        ? 'The books\' items sold in kWh are in a unit marked "Must be whole number", which these lines cannot use: untick it on that unit (UOM) in ERPNext and reload, or choose lines by amount.'
+        : "The books hold no sales item sold in kWh: create one in ERPNext (unit kWh) and reload, type its name, or choose lines by amount."
+      : "Sold in kWh, in a unit that takes fractions, since each tier's kWh is its quantity."
     : "Any sales item: each tier's line is its amount.";
   const field = error?.field;
 

@@ -28,8 +28,13 @@ const MappingExtOption = z.strictObject({
   label: text.optional(),
   currency: text.optional(),
   uom: text.optional(),
-  /** An item sold in kWh: one an energy or tier item may be. */
+  /** An item sold in kWh in units that take fractions: one an energy or tier item may be with quantity lines. */
   kwh: z.boolean().optional(),
+  /**
+   * An item sold in kWh that a quantity line cannot use, since a unit it is
+   * sold or stocked in must be a whole number (the check's `whole_unit`).
+   */
+  whole: z.boolean().optional(),
 });
 
 const MappingExtList = z.strictObject({

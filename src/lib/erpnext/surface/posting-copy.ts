@@ -99,7 +99,11 @@ export function postingReason(posting: PostingRecord, ctx: ReasonContext, now: D
       if (kindOff) return invoice ? "Invoices are off; it waits until they are on." : "Customers are off; it waits until they are on.";
       if (ctx.connection && !ctx.connection.verified) return "Waits for the connection to pass its test.";
       if (invoice && ctx.issueDate !== null && (ctx.connection?.cutover_date == null || ctx.issueDate < ctx.connection.cutover_date)) {
-        return "Its bill is before the cut-over date; not recorded.";
+        return "Its bill is before the cut-over date; the next run skips it.";
+      }
+      if (invoice && (ctx.customer?.status === "blocked" || ctx.customer?.status === "failed")) {
+        // Held customer_blocked, or about to be (ADR-012 D32).
+        return "Its customer needs attention. Retry the customer; this invoice goes on by itself once the customer is recorded.";
       }
       if (invoice && !(ctx.customer?.status === "posted" && ctx.customer.named)) {
         return `Waiting for its customer (${ctx.customer ? statusLabel(ctx.customer.status).toLowerCase() : "not listed yet"}).`;
@@ -118,6 +122,11 @@ export function postingReason(posting: PostingRecord, ctx: ReasonContext, now: D
     case "posted":
       return invoice ? "Submitted in ERPNext." : "Recorded in ERPNext.";
     case "skipped":
+      if (posting.last_error_code === "before_cutover") {
+        return ctx.issueDate !== null
+          ? `Its bill is before the cut-over date; not recorded. Moving the cut-over to ${ctx.issueDate} or earlier records it.`
+          : "Its bill is before the cut-over date; not recorded. Moving the cut-over earlier records it.";
+      }
       return "Nothing to charge; not recorded.";
     case "blocked":
       if (sentToOtherBooks(posting, ctx.connection)) {

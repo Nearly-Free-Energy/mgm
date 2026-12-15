@@ -65,6 +65,7 @@ describe("ErpnextCapability.listBookOptions", () => {
           ...Object.fromEntries(BOOK_LISTS.map((name) => [name, { options: [{ name: "One" }], complete: true }])),
           // "One" has no unit, so it is not sold in kWh.
           energyItems: { options: [], complete: true },
+          wholeUnitItems: { options: [], complete: true },
         },
       },
     });

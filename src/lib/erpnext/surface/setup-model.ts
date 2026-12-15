@@ -93,8 +93,12 @@ export function setupNotices(setup: ErpnextSetup, counts: PostingCounts): { tone
   if (on && !setup.mapping) {
     lines.push({ tone: "warning", text: "No account mapping is saved, so MGM records nothing. Save it on the Mapping tab." });
   }
-  if (c.customers_mode === "on" && c.cutover_date === null) {
-    lines.push({ tone: "info", text: "Customers are on but no cut-over date is set: MGM records the tenants of bills issued since that date, so nothing yet." });
+  if (on && c.cutover_date === null) {
+    // Saved before a mode needed a cut-over date (fn_erpnext_save_selection, D2); the job takes no organization without one.
+    lines.push({
+      tone: "warning",
+      text: "No cut-over date is set, so MGM records nothing. Choose what to record and set the day it starts from.",
+    });
   }
   const last = setup.sync?.last_code as SyncStateCode | null | undefined;
   if (on && last && !QUIET_SYNC_CODES.has(last)) {

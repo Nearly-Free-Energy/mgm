@@ -133,6 +133,8 @@ beforeEach(() => {
   connection = CONNECTION;
   mocks.authorize.mockResolvedValue({ ok: true, user: { id: USER }, roles: [] });
   mocks.enabled.mockResolvedValue(true);
+  // The mapping is read through fn_erpnext_mapping_snapshot (20261214120000): none saved.
+  mocks.rpc.mockResolvedValue({ data: null, error: null });
   mocks.read.mockImplementation(async (table: string, filters: Record<string, unknown>) => {
     if (table === "erpnext_postings") return { data: filters.id === POSTING ? posting : null, error: null };
     if (table === "erpnext_connections") return { data: connection, error: null };
@@ -162,19 +164,20 @@ describe("PUT /api/organizations/[id]/erpnext/selection", () => {
   });
 
   it("saves the selection with the caller's own client, leaving out a date not given, and asks for the signals again", async () => {
-    mocks.rpc.mockResolvedValue({ data: { ...CONNECTION, invoices_mode: "off", cutover_date: null }, error: null });
-    const response = await runSelection({ customers_mode: "on", invoices_mode: "off" });
+    // With both kinds off, the only selection the function saves without a date (D2).
+    mocks.rpc.mockResolvedValue({ data: { ...CONNECTION, customers_mode: "off", invoices_mode: "off", cutover_date: null }, error: null });
+    const response = await runSelection({ customers_mode: "off", invoices_mode: "off" });
     expect(mocks.rpc).toHaveBeenCalledWith("fn_erpnext_save_selection", {
       _org_id: ORG,
-      _customers_mode: "on",
+      _customers_mode: "off",
       _invoices_mode: "off",
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      customers_mode: "on",
+      customers_mode: "off",
       invoices_mode: "off",
       cutover_date: null,
-      message: "Saved. Nothing is recorded until a cut-over date is set.",
+      message: "Saved. MGM records nothing in ERPNext now.",
       signals: true,
     });
     expect(mocks.disposed).toHaveBeenCalledTimes(1);

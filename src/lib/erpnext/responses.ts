@@ -97,11 +97,8 @@ export function selectionAnswer(saved: SelectionSummary): RouteAnswer {
       customers_mode: saved.customersMode,
       invoices_mode: saved.invoicesMode,
       cutover_date: saved.cutoverDate,
-      message: !on
-        ? "Saved. MGM records nothing in ERPNext now."
-        : saved.cutoverDate === null
-          ? "Saved. Nothing is recorded until a cut-over date is set."
-          : "Saved. The next run, within 15 minutes, records what is due.",
+      // A mode on always has a cut-over date: fn_erpnext_save_selection refuses one without (D2).
+      message: on ? "Saved. The next run, within 15 minutes, records what is due." : "Saved. MGM records nothing in ERPNext now.",
       signals: true,
     },
   };
@@ -148,6 +145,15 @@ export function retryAnswer(answer: RetryAnswer): RouteAnswer {
     },
   };
 }
+
+/**
+ * Added to a mapping's findings when an item's kWh unit must be a whole
+ * number (`whole_unit`, ./mapping-check.ts): the one problem its field's
+ * name alone does not explain, since the item is in the books and sold in
+ * kWh. Kept short: the whole answer stays within the host's 300
+ * characters (__tests__/responses.test.ts).
+ */
+export const WHOLE_UNIT_HINT = ' A kWh unit is "Must be whole number".';
 
 /** What a test recorded, in words a client reads without knowing booleans' meaning here. */
 function recordedOf(recorded: boolean | null): "verified" | "unverified" | "unchanged" {
@@ -229,7 +235,9 @@ export function testAnswer(answer: ConnectionTestAnswer): RouteAnswer {
         findings,
         recorded,
         mapping,
-        error: `The connection works, but the books cannot take what the mapping names for ${describeMappingFindings(mapping.findings)}.`,
+        error: `The connection works, but the books cannot take what the mapping names for ${describeMappingFindings(mapping.findings)}.${
+          mapping.findings.some((f) => f.problem === "whole_unit") ? WHOLE_UNIT_HINT : ""
+        }`,
         code: "erpnext_mapping_incomplete",
       },
     };
