@@ -7,8 +7,9 @@
  * posting: the record (a tenant's customer, or a bill's invoice), its status
  * and why (./posting-copy.ts, closed codes in fixed words), its tenant, its
  * document's name in the books, when it last changed (UTC) and its
- * attempts. Filters, each with its count: needs attention (the default),
- * waiting, recorded, all. Newest change first, 50 a page.
+ * attempts. Filters, each with its count: needs attention (the default;
+ * an invoice held for its customer included, ADR-012 D36), waiting,
+ * recorded, all. Newest change first, 50 a page.
  *
  * A row offers `erpnext.retry-posting` ("Retry now") only where the retry
  * function would take it: failed or blocked, while its kind is on, and not

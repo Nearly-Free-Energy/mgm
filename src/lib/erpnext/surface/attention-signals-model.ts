@@ -3,11 +3,15 @@
  * about an organization's ERPNext postings needs a person, from stored rows
  * only.
  *
- *   - `attention`: postings blocked or failed. Critical: nothing records
- *     them until a person retries them or fixes the books, and the books
- *     and MGM disagree meanwhile.
+ *   - `attention`: postings blocked or failed, and invoices held for a
+ *     customer that is (`customer_blocked`, ADR-012 D36; the postings
+ *     page's filter, POSTING_FILTERS). Critical: nothing records them until
+ *     a person retries them or fixes the books, and the books and MGM
+ *     disagree meanwhile.
  *   - `waiting`: postings of a kind that is on, pending or held for more
- *     than a day. Warn: the job has not got to them, or the mapping holds
+ *     than a day, that wait for the job (fn_erpnext_waiting_count: not an
+ *     invoice before the cut-over, which is skipped, nor one held for its
+ *     customer). Warn: the job has not got to them, or the mapping holds
  *     them. A kind that is off is left out, so turning it off does not warn
  *     forever.
  *   - `untested`: a kind is on and the connection, as it stands, has not
