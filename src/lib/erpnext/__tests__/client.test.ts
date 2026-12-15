@@ -30,7 +30,7 @@ function clientWith(
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-async function codeOf(promise: Promise<unknown>): Promise<ErpnextErrorCode> {
+async function errorOf(promise: Promise<unknown>): Promise<ErpnextError> {
   try {
     await promise;
   } catch (error) {
@@ -39,9 +39,13 @@ async function codeOf(promise: Promise<unknown>): Promise<ErpnextErrorCode> {
     // Nothing the books said is in what a caller can store or show.
     expect(e.message).toBe(ERPNEXT_ERROR_MESSAGES[e.code]);
     expect(JSON.stringify(e) + e.message + String(e.cause ?? "")).not.toContain(SECRET_TEXT);
-    return e.code;
+    return e;
   }
   throw new Error("expected the call to fail");
+}
+
+async function codeOf(promise: Promise<unknown>): Promise<ErpnextErrorCode> {
+  return (await errorOf(promise)).code;
 }
 
 describe("ErpnextClient", () => {
@@ -141,6 +145,61 @@ describe("ErpnextClient", () => {
   ])("answers %i with a closed code and none of the books' words", async (status, body, code) => {
     const { client } = clientWith(() => json(body, status));
     expect(await codeOf(client.insertDraft("Customer", {}))).toBe(code);
+  });
+
+  it.each<[string, number, Response, ErpnextErrorCode, boolean]>([
+    ["Frappe's PermissionError", 403, json({ exc_type: "PermissionError", exception: SECRET_TEXT }, 403), "erpnext_forbidden", true],
+    ["Frappe's DoesNotExistError", 404, json({ exc_type: "DoesNotExistError" }, 404), "erpnext_not_found", true],
+    ["Frappe's AuthenticationError", 401, json({ exc_type: "AuthenticationError" }, 401), "erpnext_unauthorized", true],
+    ["a firewall's page", 403, new Response(`<html>Access denied ${SECRET_TEXT}</html>`, { status: 403 }), "erpnext_forbidden", false],
+    ["a maintenance page", 404, new Response("<html>Down for maintenance</html>", { status: 404 }), "erpnext_not_found", false],
+    ["JSON naming no exception", 403, json({ message: SECRET_TEXT }, 403), "erpnext_forbidden", false],
+    ["an exc_type that is not a class name", 403, json({ exc_type: `Error ${SECRET_TEXT}` }, 403), "erpnext_forbidden", false],
+  ])("says whether %s (%i) named a Frappe exception, and keeps nothing else of it", async (_label, _status, response, code, frappe) => {
+    const { client } = clientWith(() => response);
+    const error = await errorOf(client.loggedUser());
+    expect(error.code).toBe(code);
+    expect(error.frappeException).toBe(frappe);
+    // A flag, never the class name: the error holds nothing else.
+    expect(Object.keys(error).sort()).toEqual(["code", "frappeException", "name"]);
+  });
+
+  it("names no exception for a failure that is not an error answer", async () => {
+    const down = clientWith(() => Promise.reject(new TypeError("fetch failed")));
+    expect((await errorOf(down.client.loggedUser())).frappeException).toBe(false);
+    const refused = clientWith(() => json({ message: "x" }), "https://localhost");
+    expect((await errorOf(refused.client.loggedUser())).frappeException).toBe(false);
+  });
+
+  it("reads no more of an error answer than its own small limit, and maps it by its status", async () => {
+    // A firewall's page that streams without end: 64 KiB a pull.
+    let pulled = 0;
+    let cancelled = false;
+    const endless = clientWith(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulled += 1;
+              controller.enqueue(new Uint8Array(64 * 1024).fill(0x20));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 403 }
+        )
+    );
+    const error = await errorOf(endless.client.loggedUser());
+    expect(error).toMatchObject({ code: "erpnext_forbidden", frappeException: false });
+    expect(cancelled).toBe(true);
+    // 64 KiB is passed on the second chunk; a pull or two may run ahead.
+    expect(pulled).toBeLessThanOrEqual(4);
+
+    // A Frappe exception past the limit is not read.
+    const padded = JSON.stringify({ exc_type: "PermissionError", exception: " ".repeat(64 * 1024) });
+    const long = clientWith(() => new Response(padded, { status: 403 }));
+    expect(await errorOf(long.client.loggedUser())).toMatchObject({ code: "erpnext_forbidden", frappeException: false });
   });
 
   it("refuses an answer that is not the JSON it expects", async () => {

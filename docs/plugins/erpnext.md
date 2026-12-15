@@ -44,7 +44,7 @@ The test (`erpnext.test-connection`) signs in as the integration user and reads 
 
 - **It passes:** the connection is recorded as tested. A saved change to the address, company, key or secret makes it untested again.
 - **It finds something missing:** each finding below is listed, and the connection is recorded as not tested.
-- **It cannot finish:** the reason is given. When ERPNext refused the key or its user, or has nothing at the address, the connection is recorded as not tested. When ERPNext could not be reached, timed out, failed on its side or answered in a form MGM does not read, nothing is recorded, so a connection that worked stays tested; test again later.
+- **It cannot finish:** the reason is given. When ERPNext refused the key, or ERPNext itself said the key's user may not sign in or that nothing is at the address, the connection is recorded as not tested. When ERPNext could not be reached, timed out, failed on its side or answered in a form MGM does not read, or something in front of it (a web firewall, a bot check or a maintenance page) refused the request, nothing is recorded, so a connection that worked stays tested; test again later.
 
 | Finding | What to do |
 |---|---|

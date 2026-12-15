@@ -303,6 +303,29 @@ describe("POST /api/organizations/[id]/erpnext/test", () => {
     expect(mocks.disposed).toHaveBeenCalledTimes(1);
   });
 
+  it("records a 403 or 404 at sign-in as unverified only when Frappe named the exception", async () => {
+    for (const code of ["erpnext_forbidden", "erpnext_not_found"] as const) {
+      // A firewall's or maintenance page's refusal: nothing recorded.
+      mocks.serviceRpc.mockClear();
+      mocks.books.loggedUser.mockRejectedValueOnce(new ErpnextError(code));
+      const proxied = await runTest();
+      expect(proxied.status).toBe(502);
+      expect(await body(proxied)).toMatchObject({ code: "erpnext_test_failed", reason: code, recorded: "unchanged" });
+      expect(mocks.serviceRpc.mock.calls.map(([fn]) => fn)).toEqual(["fn_erpnext_connection_secret"]);
+
+      // Frappe's own PermissionError or DoesNotExistError: unverified.
+      mocks.serviceRpc.mockClear();
+      mocks.books.loggedUser.mockRejectedValueOnce(new ErpnextError(code, { frappeException: true }));
+      const refused = await runTest();
+      expect(refused.status).toBe(502);
+      expect(await body(refused)).toMatchObject({ code: "erpnext_test_failed", reason: code, recorded: "unverified" });
+      expect(mocks.serviceRpc).toHaveBeenLastCalledWith(
+        "fn_erpnext_connection_verified",
+        expect.objectContaining({ _ok: false, _actor: USER })
+      );
+    }
+  });
+
   it("disposes when the capability throws", async () => {
     mocks.books.list.mockRejectedValueOnce(new TypeError("a bug"));
     await expect(runTest()).rejects.toThrow(TypeError);
