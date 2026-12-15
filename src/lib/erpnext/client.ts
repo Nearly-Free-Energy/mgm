@@ -22,10 +22,12 @@
  *      with names written here, or to say that Frappe named one at all
  *      (`ErpnextError.frappeException`).
  *
- * The validator lets `localhost` and `*.localhost` through, for OpenEMS
- * development; this client refuses them too, since an organization's books
- * are never on MGM's own host. If the validator starts refusing those names
- * itself, that check here only repeats it.
+ * The validator lets `localhost` and `*.localhost` through while the OpenEMS
+ * development opt-in `MGM_OPENEMS_ALLOW_LOCALHOST=1` is set; this client
+ * refuses them whatever that setting, since an organization's books are never
+ * on MGM's own host. Keep this check even though the validator refuses those
+ * names without the opt-in: it is what refuses them on a development machine
+ * that has it on.
  *
  * The validator does not resolve names (its own header says so). That limit
  * is accepted for this client by § 14 amendment 9, because a caller stores

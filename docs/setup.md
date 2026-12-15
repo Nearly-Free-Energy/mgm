@@ -239,6 +239,11 @@ OPENEMS_B2B_USERNAME=admin
 OPENEMS_B2B_PASSWORD=Icui4cyou
 ```
 
+Local mode also writes `MGM_OPENEMS_ALLOW_LOCALHOST=1`, so the seeded
+microgrid's OpenEMS backend URL (`http://localhost:8075`) is accepted; cloud
+mode does not, and docker mode sets it in `docker-compose.yml` instead
+("Runtime configuration" below).
+
 ## Runtime configuration
 
 MGM reads its deployment settings from the server environment **at request
@@ -257,6 +262,7 @@ browser bundle or the image. The decision is recorded in
 | `MGM_SMTP_URL` | for sign-in by email | no | The deployment's own mail server (RFC #186): the only sender of sign-in links and of the notice that an app was connected (ADR-008 decision 3), and the fallback for organizations' notices. `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS required); percent-encode `@`, `/` and `:` in the user or password. Plaintext `smtp://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, for the local mail catcher: `smtp://127.0.0.1:54325`, then read the mail at http://127.0.0.1:54324; or for a container-network name with no dot when `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL=1`. Errors name the variable, never its value. Without it the "Email me a sign-in link" button sends nothing and the server logs why |
 | `MGM_MAIL_FROM` | with `MGM_SMTP_URL` | no | The From of the deployment's emails: `MGM <no-reply@example.org>` or a bare address |
 | `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL` | no | no | `1` allows `MGM_SMTP_URL` to be plaintext `smtp://` to a name with no dot, such as docker compose's `smtp://mailpit:1025`. Set it only where that name is a mail catcher in the same container network, never in production: sign-in links are credentials, and a dotless name may resolve to another machine |
+| `MGM_OPENEMS_ALLOW_LOCALHOST` | no | no | Development only, never in production. `1` (exactly) lets a microgrid's OpenEMS backend URL and Keycloak token URL name `localhost` or a `*.localhost` name, over `http://` too, for a local OpenEMS such as the docker-openems stack on `http://localhost:8075` ([Full-Stack Setup](#full-stack-setup-with-openems)). Unset or any other value refuses those names like any other loopback address, both when the URL is saved and every time a stored one is called, because on a real deployment they name MGM's own host. Read on every check, so a change takes effect without a restart. `./setup.sh` writes it in local mode and `docker-compose.yml` sets it |
 | `MGM_GUI` | no | no | Which compiled-in interface (`src/gui/meta.ts`) serves this installation's pages. Unset or blank means `gridtop`, the default. The interface pages read it and link that interface's stylesheet; payment and sign-in pages do not |
 | `MGM_METERING_FIXTURES` | no | no | `on` (or `1`, `true`) lets the fixture metering provider generate synthetic site data and meter energy for edges whose id starts with `SYNTHETIC-EDGE-` ([Synthetic site data](#synthetic-site-data)). Unset, blank, `off`, `0` or `false` means off. Read when the server's runtime starts, so a change needs a restart |
 | `MGM_ANTHROPIC_API_KEY` | no | no | The installation's key for the Claude API, which MGM's own assistant calls with ([The assistant's model](#the-assistants-model)). Unset or blank means no model is configured and MGM works as it did; a value that cannot be a key (spaces, control or non-ASCII characters, over 512 characters) counts as unset and is logged at server start, naming the variable and never the value. Read when the server's runtime starts, so a change needs a restart. Never `NEXT_PUBLIC_`, never sent to the browser, never logged. The vendor's own `ANTHROPIC_API_KEY` is not read |
@@ -1389,6 +1395,11 @@ cd path/to/mgm
 
 If using `--docker` mode, OpenEMS on the host is reachable via `host.docker.internal:8075` (configured automatically).
 
+A microgrid whose OpenEMS backend URL is `http://localhost:8075`, as the seed's
+is, works only while `MGM_OPENEMS_ALLOW_LOCALHOST=1` is set (`./setup.sh`
+writes it in local mode, `docker-compose.yml` sets it in docker mode). Without
+it MGM refuses the URL and says so ([Runtime configuration](#runtime-configuration)).
+
 If using local/dev mode, run `npm run dev` after setup.
 
 ## Troubleshooting
@@ -1405,6 +1416,7 @@ If using local/dev mode, run `npm run dev` after setup.
 | `No credential encryption key` from `supabase start` or `supabase db reset` | Local database: rerun with `MGM_ALLOW_DEV_CREDENTIAL_KEY=1`. Shared database: follow [docs/runbooks/dek.md](runbooks/dek.md) |
 | No sign-in email arrives | Check the server log for `auth.sign_in_link`: `no_access` means the address has no MGM role (run `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset`, or `./setup.sh --docker --force` in docker mode, to re-seed the admin user); `send_failed` with a setting name means `MGM_SMTP_URL` or `MGM_MAIL_FROM` is missing (in local mode `./setup.sh` writes both, but only when it creates `.env.local`: copy them from `.env.local.example` into a file it left alone); `limited` means wait a minute (1 a minute, 5 an hour per address). In production, if a super admin must get in before the mail server is fixed, follow `docs/runbooks/emergency-sign-in.md` |
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
+| `backendUrl points at localhost … accepted only in development` | Set `MGM_OPENEMS_ALLOW_LOCALHOST=1` in `.env.local` (development only, never in production) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
 | Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports. How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |

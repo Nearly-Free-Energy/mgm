@@ -8,13 +8,27 @@
  *
  * Rules:
  *   1. Must parse as an absolute URL.
- *   2. Scheme must be `https:`. `http:` is allowed only for `localhost`,
- *      which `src/lib/openems/index.ts` documents as a supported development
- *      case for `direct_url` mode.
+ *   2. Scheme must be `https:`. `http:` is allowed only for a localhost name
+ *      (`localhost`, `*.localhost`), and only while the development opt-in
+ *      below is set.
  *   3. No embedded credentials (`user:pass@host`).
- *   4. Literal private, loopback and link-local addresses are rejected.
+ *   4. Literal private, loopback and link-local addresses are rejected, and so
+ *      are localhost names unless the development opt-in is set.
  *   5. No fragment / query — the client appends `/jsonrpc` to this base URL,
  *      so anything after the path would be silently dropped or reordered.
+ *
+ * The localhost exemption: `MGM_OPENEMS_ALLOW_LOCALHOST=1` (exactly "1") lets
+ * a localhost name through, over `http:` too, for local OpenEMS development:
+ * the seed template stores `http://localhost:8075` and docs/setup.md runs the
+ * docker-openems stack there. Without it a localhost name is refused like any
+ * other loopback destination, because on a real deployment it names MGM's own
+ * host. The setting is read on every call (`localhostBackendAllowed`), so it
+ * governs both the save (`PUT /api/microgrids/[id]/openems-backend`) and each
+ * call to a stored URL (client.ts, keycloak.ts, edge-discovery.ts, metering's
+ * openems-connection.ts). `./setup.sh` writes it for local mode and
+ * docker-compose.yml sets it for the app container; neither is a production
+ * path. If a deployment path ever sets it, or a caller contacts a stored URL
+ * without passing it through `validateBackendUrl`, revisit this.
  *
  * Names are not resolved here. This validates the value the operator typed;
  * DNS re-resolution at request time is separate hardening and out of scope.
@@ -27,9 +41,25 @@ export type BackendUrlValidation =
   | { ok: true; url: string }
   | { ok: false; error: string };
 
-/** Hosts allowed to use `http:` and exempt from the private-range block. */
+/** The development opt-in that lets a localhost name through (header above). */
+export const OPENEMS_ALLOW_LOCALHOST_ENV = "MGM_OPENEMS_ALLOW_LOCALHOST";
+
+/**
+ * Whether localhost backends are allowed, read at call time so a test or a
+ * changed environment takes effect without reloading the module.
+ */
+export function localhostBackendAllowed(): boolean {
+  return process.env[OPENEMS_ALLOW_LOCALHOST_ENV] === "1";
+}
+
+/**
+ * Names that resolve to this host: allowed `http:` and exempt from the
+ * private-range block only under the opt-in, refused otherwise. Trailing
+ * dots (`localhost.`, `localhost..`) are the same name, as the ERPNext
+ * client's own localhost check reads them.
+ */
 function isLocalhostName(hostname: string): boolean {
-  const h = hostname.toLowerCase();
+  const h = hostname.toLowerCase().replace(/\.+$/, "");
   return h === "localhost" || h.endsWith(".localhost");
 }
 
@@ -199,11 +229,21 @@ export function validateBackendUrl(raw: string): BackendUrlValidation {
     };
   }
 
+  if (localhost && !localhostBackendAllowed()) {
+    return {
+      ok: false,
+      error:
+        `backendUrl points at localhost (${hostname}), which this server will not call. ` +
+        `localhost is accepted only in development, with ${OPENEMS_ALLOW_LOCALHOST_ENV}=1. ` +
+        `Use the backend's publicly reachable https:// hostname, ${EXAMPLE}.`,
+    };
+  }
+
   if (parsed.protocol === "http:" && !localhost) {
     return {
       ok: false,
       error:
-        `backendUrl must use https:// — http:// is accepted only for localhost during development. ` +
+        `backendUrl must use https:// — http:// is accepted only for localhost in development (${OPENEMS_ALLOW_LOCALHOST_ENV}=1). ` +
         `If the backend already serves TLS, store the https:// URL (${EXAMPLE}).`,
     };
   }

@@ -74,6 +74,15 @@ function makeDeviceConfig(
   };
 }
 
+// The fixtures' backend is http://localhost:8075, which the backend URL check
+// (src/lib/openems/backend-url.ts) accepts only with the development opt-in.
+beforeEach(() => {
+  vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", "1");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("OpenEmsClient", () => {
   let client: OpenEmsClient;
   let fetchSpy: ReturnType<typeof vi.spyOn>;
@@ -756,6 +765,27 @@ describe("OpenEmsClient", () => {
         }
 
         // The whole point: no request left the process.
+        expect(fetchSpy).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      ["unset", undefined],
+      ["0", "0"],
+    ])(
+      "refuses a stored localhost URL at call time while MGM_OPENEMS_ALLOW_LOCALHOST is %s",
+      async (_label, value) => {
+        vi.stubEnv("MGM_OPENEMS_ALLOW_LOCALHOST", value);
+        const storedClient = new OpenEmsClient(
+          "http://localhost:8075",
+          new BasicAuth("admin", "testpass")
+        );
+        const err = await storedClient.getEdgesStatus(["edge0"]).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(OpenEmsError);
+        const e = err as OpenEmsError;
+        expect(e.code).toBe("OPENEMS_INVALID_BACKEND_URL");
+        expect(e.message).toContain("MGM_OPENEMS_ALLOW_LOCALHOST=1");
+        expect(e.message).not.toContain("testpass");
         expect(fetchSpy).not.toHaveBeenCalled();
       }
     );
