@@ -101,12 +101,14 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
   erpnext_not_connected: { status: 409, message: "Save the ERPNext connection first." },
   erpnext_not_verified: { status: 409, message: "Test the ERPNext connection first." },
   erpnext_invoices_need_customers: { status: 400, message: "Recording invoices needs customers recorded too." },
-  erpnext_cutover_required: { status: 400, message: "Recording invoices needs the day it starts from." },
+  erpnext_cutover_required: { status: 400, message: "Recording customers or invoices needs the day it starts from." },
   erpnext_connection_changed: {
     status: 409,
     message: "The ERPNext connection changed while it was being tested. Test it again.",
   },
   erpnext_mapping_required: { status: 409, message: "Save the ERPNext account mapping first." },
+  // No request reaches it: no API role writes the history (20261214120000).
+  erpnext_mapping_history_append_only: { status: 409, message: "The ERPNext mapping's history is not changed." },
   // The mapping's (20261214120000). A name is one in the books: 1 to 140
   // characters with no control character; whether the books hold it is the
   // connection test's to say.

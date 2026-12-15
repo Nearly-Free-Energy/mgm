@@ -4,10 +4,18 @@
  *
  * Verifies, against a live local Supabase through PostgREST, the ERPNext
  * account mapping:
- *   - the three tables' columns, privileges and policies: staff of the
- *     organization read the mapping, its cost centres and its tier items;
- *     no API role writes any of them; anon, a tenant, another organization's
- *     manager and an agent token read nothing;
+ *   - the four tables' columns, privileges and policies: staff of the
+ *     organization read the mapping, its cost centres, its tier items and
+ *     its history; no API role writes any of them; anon, a tenant, another
+ *     organization's manager and an agent token read nothing;
+ *   - fn_erpnext_mapping_snapshot, the mapping as every read takes it,
+ *     answers staff of the organization only, and leaves out a cost centre
+ *     whose microgrid has moved to another organization; the save deletes
+ *     such a row without a new version;
+ *   - the history: one row per new version, written by the save (none for
+ *     an unchanged mapping) and by a microgrid's deletion, each with the
+ *     snapshot of its version; append-only but for its author's account
+ *     being deleted and its organization's own deletion;
  *   - fn_erpnext_save_mapping is granted to authenticated alone, and checks
  *     the caller, the organization, the plugin, then its arguments, then the
  *     connection, in that order, writing nothing when it refuses;
@@ -18,10 +26,12 @@
  *     not its version, its time or who changed it, nor any child row; a
  *     change adds 1 to the version and replaces the lists whole;
  *   - the bounds: 500 cost centres and 20 tier items, and one over each;
- *   - a microgrid's deletion takes its cost centre, and the connection's the
- *     whole mapping.
- * That invoices need a saved mapping (fn_erpnext_save_selection, re-issued
- * here) is erpnext_records.test.ts's, beside the selection's other rules.
+ *   - a microgrid's deletion takes its cost centre and makes a new version,
+ *     and the connection's deletion the whole mapping, after which a new
+ *     mapping starts after the last version its history holds.
+ * That invoices need a saved mapping and customers a cut-over date
+ * (fn_erpnext_save_selection, re-issued here) is erpnext_records.test.ts's,
+ * beside the selection's other rules.
  *
  * Self-fixturing; honors `SKIP_RLS_TESTS=1` for runs without local Supabase.
  */
@@ -64,6 +74,8 @@ const F = {
   mg1: id(2, 1),
   mg2: id(2, 2),
   mgOther: id(2, 3),
+  // A microgrid that moves from the organization to the other one.
+  mgMoving: id(2, 4),
   tenant: id(5, 1),
   unknownMg: id(9, 1),
 };
@@ -125,6 +137,28 @@ async function mapping(orgId: string): Promise<Mapping | null> {
   return data as Mapping | null;
 }
 
+type History = {
+  org_id: string;
+  version: number;
+  changed_by: string | null;
+  reason: string;
+  snapshot: Record<string, unknown> & { version: number; cost_centers: unknown[]; tier_items: unknown[] };
+};
+
+async function history(orgId: string): Promise<History[]> {
+  const { data, error } = await svc
+    .from("erpnext_mapping_history")
+    .select("org_id, version, changed_by, reason, snapshot")
+    .eq("org_id", orgId)
+    .order("version");
+  if (error) throw new Error(error.message);
+  return data as History[];
+}
+
+async function snapshot(client: SupabaseClient, orgId: string) {
+  return client.rpc("fn_erpnext_mapping_snapshot", { _org_id: orgId });
+}
+
 async function children(orgId: string) {
   const cc = await svc.from("erpnext_mapping_cost_centers").select("microgrid_id, cost_center").eq("org_id", orgId).order("microgrid_id");
   const tiers = await svc.from("erpnext_mapping_tier_items").select("tier, item").eq("org_id", orgId).order("tier");
@@ -162,7 +196,7 @@ async function cleanupFixtures(): Promise<void> {
   await cleanupTestData({ orgIds: [F.org, F.orgEmpty, F.orgOff, F.orgOther], userEmails: Object.values(EMAIL) });
 }
 
-const MAPPING_TABLES = ["erpnext_mapping_cost_centers", "erpnext_mapping_tier_items", "erpnext_mappings"];
+const MAPPING_TABLES = ["erpnext_mapping_cost_centers", "erpnext_mapping_history", "erpnext_mapping_tier_items", "erpnext_mappings"];
 const inTables = MAPPING_TABLES.map((t) => `'${t}'`).join(", ");
 
 desc("20261214120000_erpnext_mapping.sql", () => {
@@ -186,6 +220,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
       ["microgrids", { id: F.mg1, community_id: F.comm, name: "ERPNext Mapping MG 1" }],
       ["microgrids", { id: F.mg2, community_id: F.comm, name: "ERPNext Mapping MG 2" }],
       ["microgrids", { id: F.mgOther, community_id: F.commOther, name: "ERPNext Mapping Other MG" }],
+      ["microgrids", { id: F.mgMoving, community_id: F.comm, name: "ERPNext Mapping Moving MG" }],
       ["tenants", { id: F.tenant, microgrid_id: F.mg1, display_name: "ERPNext Mapping Tenant", primary_phone: "+256700000911" }],
     ];
     for (const [table, row] of rows) {
@@ -216,7 +251,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
 
   // ── The tables ─────────────────────────────────────────────────────────────
 
-  it("pins the three tables' columns", () => {
+  it("pins the four tables' columns", () => {
     const rows = ownerRows<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name IN (${inTables}) ORDER BY table_name, column_name`,
@@ -225,6 +260,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     for (const r of rows) (actual[r.table_name] ??= []).push(r.column_name);
     expect(actual).toEqual({
       erpnext_mapping_cost_centers: ["cost_center", "microgrid_id", "org_id"],
+      erpnext_mapping_history: ["changed_at", "changed_by", "id", "org_id", "reason", "snapshot", "version"],
       erpnext_mapping_tier_items: ["item", "org_id", "tier"],
       erpnext_mappings: [
         "created_at", "customer_contact", "customer_group", "energy_item", "income_account", "line_shape", "org_id",
@@ -252,7 +288,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     );
   });
 
-  it("has row-level security on all three, and one staff read policy on each", () => {
+  it("has row-level security on all four, and one staff read policy on each", () => {
     const rls = ownerRows<{ relname: string; relrowsecurity: boolean }>(
       `SELECT relname, relrowsecurity FROM pg_class
         WHERE relnamespace = 'public'::regnamespace AND relname IN (${inTables}) ORDER BY 1`,
@@ -267,11 +303,14 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     );
   });
 
-  it("grants the save to authenticated alone, and its helpers to no API role", () => {
+  it("grants the save to authenticated alone, the snapshot to authenticated and the service role, and its helpers to no API role", () => {
     const fns = [
       "public.fn_erpnext_save_mapping(uuid,text,text,text,text,text,text,text,text,boolean,jsonb,jsonb)",
       "public.fn_erpnext_mapping_name(text,boolean,text)",
       "public.fn_erpnext_cost_center_org_guard()",
+      "public.fn_erpnext_mapping_snapshot(uuid)",
+      "public.fn_erpnext_mapping_history_guard()",
+      "public.fn_erpnext_cost_centers_deleted()",
     ];
     const roles = ["anon", "authenticated", "service_role", "mgm_agent"];
     const rows = ownerRows<Record<string, boolean>>(
@@ -283,11 +322,18 @@ desc("20261214120000_erpnext_mapping.sql", () => {
       { n: 0, anon: false, authenticated: true, service_role: false, mgm_agent: false },
       { n: 1, anon: false, authenticated: false, service_role: false, mgm_agent: false },
       { n: 2, anon: false, authenticated: false, service_role: false, mgm_agent: false },
+      { n: 3, anon: false, authenticated: true, service_role: true, mgm_agent: false },
+      { n: 4, anon: false, authenticated: false, service_role: false, mgm_agent: false },
+      { n: 5, anon: false, authenticated: false, service_role: false, mgm_agent: false },
     ]);
-    const [definer] = ownerRows<{ prosecdef: boolean; config: string }>(
-      `SELECT prosecdef, array_to_string(proconfig, ',') AS config FROM pg_proc WHERE oid = '${fns[0]}'::regprocedure`,
+    const kinds = ownerRows<{ n: number; prosecdef: boolean; config: string }>(
+      fns
+        .map((fn, i) => `SELECT ${i} AS n, prosecdef, array_to_string(proconfig, ',') AS config FROM pg_proc WHERE oid = '${fn}'::regprocedure`)
+        .join(" UNION ALL ") + " ORDER BY n",
     );
-    expect(definer).toEqual({ prosecdef: true, config: "search_path=public, pg_temp" });
+    // The save and the deletion trigger run as the owner; the snapshot reads as its caller.
+    expect(kinds.map((k) => k.prosecdef)).toEqual([true, false, false, false, false, true]);
+    for (const k of kinds) expect(k.config).toBe("search_path=public, pg_temp");
   });
 
   // ── Refusals ───────────────────────────────────────────────────────────────
@@ -388,10 +434,38 @@ desc("20261214120000_erpnext_mapping.sql", () => {
       ],
       tierItems: Array.from({ length: 20 }, (_, n) => ({ tier: n + 1, item: `ELEC-T${n + 1}` })),
     });
+    // Its history: one row, by the manager, with the mapping as the snapshot function reads it.
+    const read = await snapshot(manager.client, F.org);
+    expect(read.error).toBeNull();
+    expect(read.data).toMatchObject({
+      version: 1,
+      receivable_account: "Debtors - EC",
+      tax_account: null,
+      cost_centers: [
+        { microgrid_id: F.mg1, cost_center: "Site One - EC" },
+        { microgrid_id: F.mg2, cost_center: "Site Two - EC" },
+      ],
+    });
+    expect((read.data as { tier_items: unknown[] }).tier_items).toHaveLength(20);
+    expect(await history(F.org)).toEqual([
+      { org_id: F.org, version: 1, changed_by: manager.userId, reason: "saved", snapshot: read.data },
+    ]);
+  });
+
+  it("the snapshot answers staff of the organization only", async () => {
+    for (const client of [otherManager.client, tenantUser.client]) {
+      const other = await snapshot(client, F.org);
+      expect(other.error).toBeNull();
+      expect(other.data).toBeNull();
+    }
+    expectDenied((await snapshot(clientAs(await mintAgentJwt(manager.userId)), F.org)).error);
+    expectDenied((await snapshot(clientAs(testAnonKey()!), F.org)).error);
+    // The service role reads it, as the posting job will.
+    expect(((await snapshot(svc, F.org)).data as { version: number }).version).toBe(1);
   });
 
   it("the same mapping saved again changes nothing, not its version, its time or who changed it", async () => {
-    const before = { mapping: await mapping(F.org), children: await children(F.org) };
+    const before = { mapping: await mapping(F.org), children: await children(F.org), history: await history(F.org) };
     // The same values, written differently: padded, reordered and blank for none.
     const again = await saveMapping(manager.client, F.org, {
       ...FIRST,
@@ -402,7 +476,8 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     });
     expect(again.error).toBeNull();
     expect(again.data).toEqual(before.mapping);
-    expect({ mapping: await mapping(F.org), children: await children(F.org) }).toEqual(before);
+    // Nor its history: no row for a save that changed nothing.
+    expect({ mapping: await mapping(F.org), children: await children(F.org), history: await history(F.org) }).toEqual(before);
   });
 
   it("staff read their own mapping; another organization's manager, a tenant and an agent token read none", async () => {
@@ -430,6 +505,10 @@ desc("20261214120000_erpnext_mapping.sql", () => {
       expectDenied((await client.from("erpnext_mappings").update({ energy_item: "X" }).eq("org_id", F.org).select("org_id")).error);
       expectDenied((await client.from("erpnext_mapping_cost_centers").insert({ org_id: F.org, microgrid_id: F.mg1, cost_center: "X" })).error);
       expectDenied((await client.from("erpnext_mapping_tier_items").delete().eq("org_id", F.org).select("tier")).error);
+      expectDenied(
+        (await client.from("erpnext_mapping_history").insert({ org_id: F.org, version: 99, reason: "saved", snapshot: { version: 99 } })).error,
+      );
+      expectDenied((await client.from("erpnext_mapping_history").delete().eq("org_id", F.org).select("id")).error);
     }
     expect((await mapping(F.org))?.energy_item).toBe("ELEC");
   });
@@ -452,6 +531,22 @@ desc("20261214120000_erpnext_mapping.sql", () => {
       updated_by: manager.userId,
     });
     expect((data as Mapping).created_at).toBe(before?.created_at);
+    // One history row for the new version, with the lists as saved.
+    const rows = await history(F.org);
+    expect(rows.map((r) => [r.version, r.reason, r.changed_by])).toEqual([
+      [1, "saved", manager.userId],
+      [2, "saved", manager.userId],
+    ]);
+    expect(rows[1].snapshot).toMatchObject({
+      version: 2,
+      line_shape: "amount",
+      customer_contact: true,
+      cost_centers: [{ microgrid_id: F.mg2, cost_center: "Site Two (moved) - EC" }],
+      tier_items: [
+        { tier: 1, item: "ELEC-LIFELINE" },
+        { tier: 3, item: "ELEC-T3" },
+      ],
+    });
     expect(await children(F.org)).toEqual({
       costCenters: [{ microgrid_id: F.mg2, cost_center: "Site Two (moved) - EC" }],
       tierItems: [
@@ -481,6 +576,78 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     expect(error).toBeNull();
     expect(data).toMatchObject({ version: 4 });
     expect(await children(F.org)).toEqual({ costCenters: [], tierItems: [] });
+    expect((await history(F.org)).map((r) => r.version)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("the history takes no change, but its author's account being deleted and its organization's own deletion", () => {
+    const changed = runAsDatabaseOwner(`UPDATE public.erpnext_mapping_history SET reason = 'microgrid_deleted', changed_by = NULL WHERE org_id = '${F.org}' AND version = 1`);
+    expect(changed.ok).toBe(false);
+    expect(changed.output).toContain("erpnext_mapping_history_append_only");
+    const removed = runAsDatabaseOwner(`DELETE FROM public.erpnext_mapping_history WHERE org_id = '${F.org}' AND version = 1`);
+    expect(removed.ok).toBe(false);
+    expect(removed.output).toContain("erpnext_mapping_history_append_only");
+    // The author's account deleted: ON DELETE SET NULL, every other column unchanged.
+    const anonymised = runAsDatabaseOwner(
+      `UPDATE public.erpnext_mapping_history SET changed_by = NULL WHERE org_id = '${F.org}' AND version = 1`,
+    );
+    expect(anonymised.ok, anonymised.output).toBe(true);
+    // An organization deleted with its microgrid, connection, mapping and history.
+    const gone = id(8, 1);
+    const deleted = runAsDatabaseOwner(
+      `DO $$ BEGIN
+         INSERT INTO public.organizations (id, name) VALUES ('${gone}', 'ERPNext Mapping Gone Org');
+         INSERT INTO public.communities (id, org_id, name) VALUES ('${id(8, 2)}', '${gone}', 'Gone Comm');
+         INSERT INTO public.microgrids (id, community_id, name) VALUES ('${id(8, 3)}', '${id(8, 2)}', 'Gone MG');
+         INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key) VALUES ('${gone}', 'https://books.example.test', 'Gone Ltd', 'k');
+         INSERT INTO public.erpnext_mappings (org_id, receivable_account, income_account, energy_item, line_shape)
+         VALUES ('${gone}', 'Debtors', 'Sales', 'ELEC', 'quantity');
+         INSERT INTO public.erpnext_mapping_cost_centers (org_id, microgrid_id, cost_center) VALUES ('${gone}', '${id(8, 3)}', 'Site');
+         INSERT INTO public.erpnext_mapping_history (org_id, version, reason, snapshot)
+         VALUES ('${gone}', 1, 'saved', public.fn_erpnext_mapping_snapshot('${gone}'));
+         DELETE FROM public.organizations WHERE id = '${gone}';
+         IF EXISTS (SELECT 1 FROM public.erpnext_mapping_history WHERE org_id = '${gone}') THEN
+           RAISE EXCEPTION 'history left behind';
+         END IF;
+       END $$`,
+    );
+    expect(deleted.ok, deleted.output).toBe(true);
+  });
+
+  it("a microgrid moved to another organization is left out of the mapping, and the next save deletes its row without a new version", async () => {
+    const saved = await saveMapping(manager.client, F.org, {
+      _cost_centers: [
+        { microgrid_id: F.mg1, cost_center: "Site One - EC" },
+        { microgrid_id: F.mgMoving, cost_center: "Moving Site - EC" },
+      ],
+    });
+    expect(saved.error).toBeNull();
+    const version = (saved.data as Mapping).version;
+    // A staff member of both moves it, as the microgrids policy lets them.
+    const moved = await svc.from("microgrids").update({ community_id: F.commOther }).eq("id", F.mgMoving).select("id");
+    expect(moved.error).toBeNull();
+
+    // Read without it, as the person and as the service role; the table still holds the row.
+    for (const client of [manager.client, svc]) {
+      const read = await snapshot(client, F.org);
+      expect((read.data as { cost_centers: unknown[] }).cost_centers).toEqual([{ microgrid_id: F.mg1, cost_center: "Site One - EC" }]);
+    }
+    expect((await children(F.org)).costCenters).toHaveLength(2);
+
+    // The mapping as read, saved again: unchanged, and the row is gone.
+    const again = await saveMapping(manager.client, F.org, { _cost_centers: [{ microgrid_id: F.mg1, cost_center: "Site One - EC" }] });
+    expect(again.error).toBeNull();
+    expect((again.data as Mapping).version).toBe(version);
+    expect((await children(F.org)).costCenters).toEqual([{ microgrid_id: F.mg1, cost_center: "Site One - EC" }]);
+    expect((await history(F.org)).at(-1)?.version).toBe(version);
+    // A change saves as usual; the moved microgrid is now the other organization's.
+    const changed = await saveMapping(manager.client, F.org, { _cost_centers: [{ microgrid_id: F.mg1, cost_center: "Site One (new) - EC" }] });
+    expect(changed.error).toBeNull();
+    expect((changed.data as Mapping).version).toBe(version + 1);
+    expectRefused(
+      (await saveMapping(manager.client, F.org, { _cost_centers: [{ microgrid_id: F.mgMoving, cost_center: "X" }] })).error,
+      "22023",
+      "erpnext_microgrid_not_in_org",
+    );
   });
 
   // ── The organization's microgrids ──────────────────────────────────────────
@@ -495,9 +662,9 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     const right = runAsDatabaseOwner(
       `DO $$ BEGIN
          INSERT INTO public.erpnext_mapping_cost_centers (org_id, microgrid_id, cost_center)
-         VALUES ('${F.org}', '${F.mg1}', 'Site One - EC');
+         VALUES ('${F.org}', '${F.mg2}', 'Site Two - EC');
          UPDATE public.erpnext_mapping_cost_centers SET microgrid_id = '${F.mgOther}'
-          WHERE org_id = '${F.org}' AND microgrid_id = '${F.mg1}';
+          WHERE org_id = '${F.org}' AND microgrid_id = '${F.mg2}';
        END $$`,
     );
     // The insert is the organization's own; the update moving it elsewhere is refused, and with it the block.
@@ -505,7 +672,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     expect(right.output).toContain("erpnext_microgrid_not_in_org");
   });
 
-  it("a microgrid's deletion takes its cost centre, and the connection's the whole mapping", async () => {
+  it("a microgrid's deletion takes its cost centre and makes a new version, and the connection's the whole mapping", async () => {
     const saved = await saveMapping(manager.client, F.org, {
       _cost_centers: [
         { microgrid_id: F.mg1, cost_center: "Site One - EC" },
@@ -514,13 +681,36 @@ desc("20261214120000_erpnext_mapping.sql", () => {
       _tier_items: [tierEntry(2, "ELEC-T2")],
     });
     expect(saved.error).toBeNull();
+    const version = (saved.data as Mapping).version;
     const gone = runAsDatabaseOwner(`DELETE FROM public.microgrids WHERE id = '${F.mg2}'`);
     expect(gone.ok, gone.output).toBe(true);
     expect((await children(F.org)).costCenters).toEqual([{ microgrid_id: F.mg1, cost_center: "Site One - EC" }]);
+    // A new version, by no one, with its history row.
+    expect(await mapping(F.org)).toMatchObject({ version: version + 1, updated_by: null });
+    const last = (await history(F.org)).at(-1);
+    expect(last).toMatchObject({ version: version + 1, reason: "microgrid_deleted", changed_by: null });
+    expect(last?.snapshot.cost_centers).toEqual([{ microgrid_id: F.mg1, cost_center: "Site One - EC" }]);
+    expect(last?.snapshot.tier_items).toEqual([{ tier: 2, item: "ELEC-T2" }]);
 
     const disconnected = runAsDatabaseOwner(`DELETE FROM public.erpnext_connections WHERE org_id = '${F.org}'`);
     expect(disconnected.ok, disconnected.output).toBe(true);
     expect(await mapping(F.org)).toBeNull();
     expect(await children(F.org)).toEqual({ costCenters: [], tierItems: [] });
+    // The history stays, with no row for the mapping's removal.
+    expect((await history(F.org)).at(-1)?.version).toBe(version + 1);
+
+    // Connected and mapped again: the new mapping starts after the last version.
+    const reconnected = await manager.client.rpc("fn_erpnext_save_connection", {
+      _org_id: F.org,
+      _base_url: "https://books.example.test",
+      _company: "Example Company Ltd",
+      _api_key: "abc123key",
+      _api_secret: "s3cret-value",
+    });
+    expect(reconnected.error).toBeNull();
+    const remapped = await saveMapping(manager.client, F.org);
+    expect(remapped.error).toBeNull();
+    expect((remapped.data as Mapping).version).toBe(version + 2);
+    expect((await history(F.org)).at(-1)).toMatchObject({ version: version + 2, reason: "saved" });
   });
 });

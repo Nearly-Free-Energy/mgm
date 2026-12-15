@@ -24,7 +24,7 @@ Nothing else ERPNext can do is offered. Its sales pipeline, purchases, stock and
 ## What this release stores
 
 - **The connection.** The address of the organization's ERPNext, the company in it, the API key of a user made for MGM in ERPNext, and whether the connection passed its last test. The API secret is stored encrypted with the installation's credential key ([runbook](/runbooks/dek)) in a table no signed-in person can read; only the test decrypts it, on the server, after checking that the person may act for the organization.
-- **The selection.** Whether customers are recorded, whether invoices are drafted, and the day posting starts from. Drafting invoices needs a saved account mapping.
+- **The selection.** Whether customers are recorded, whether invoices are drafted, and the day posting starts from. Turning either on needs that day, and drafting invoices needs a saved account mapping.
 - **The account mapping.** The names, in the organization's books, of the accounts, items and cost centres each part of a bill goes to, and how a customer MGM creates is filed ([below](#mapping-the-books)).
 - **The postings.** One record for each document MGM owes the books, with its state. It stays empty until the posting job is built.
 
@@ -93,6 +93,8 @@ The account mapping (`erpnext.save-mapping`) names, once, where in the organizat
 | Send contact details | Whether a customer's email and phone go to ERPNext with their name. Off unless turned on. |
 
 Each save replaces the whole mapping: a microgrid or tier left out of the lists has no cost centre or item of its own afterwards.
+
+Each change makes a new version of the mapping, and MGM keeps every version, with who saved it and when, so a posting can be traced to the mapping it was made with. Deleting a microgrid removes its cost centre and makes a new version too, saved by no one. A microgrid moved to another organization keeps no cost centre in the old one: the old organization's mapping leaves it out, and the new organization maps it in its own.
 
 ## While it is off
 

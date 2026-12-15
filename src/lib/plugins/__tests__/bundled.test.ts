@@ -124,6 +124,7 @@ describe("MGM bundled plugins", () => {
         "erpnext_mappings",
         "erpnext_mapping_cost_centers",
         "erpnext_mapping_tier_items",
+        "erpnext_mapping_history",
       ],
     });
     // Billing cannot be turned off while ERPNext is on; Payments can.

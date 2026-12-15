@@ -806,6 +806,7 @@ export const ERPNEXT_PLUGIN: BundledPlugin = {
     "erpnext_mappings",
     "erpnext_mapping_cost_centers",
     "erpnext_mapping_tier_items",
+    "erpnext_mapping_history",
   ],
 };
 

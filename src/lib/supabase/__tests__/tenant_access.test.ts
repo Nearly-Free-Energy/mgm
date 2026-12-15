@@ -421,9 +421,10 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
   if (!monitoring.ok) throw new Error(`[fixture] monitoring: ${monitoring.output}`);
   // No API role writes the ERPNext plugin's tables (20261214100000,
   // 20261214120000), so the owner does: the organization's connection, its
-  // secret, a posting for the tenant's own bill and the account mapping,
-  // with the cost centre of the tenant's own microgrid and a tier's item.
-  // They go with the organization by cascade.
+  // secret, a posting for the tenant's own bill, and the account mapping,
+  // with the cost centre of the tenant's own microgrid, a tier's item and
+  // the mapping's first history row. They go with the organization by
+  // cascade.
   const erpnext = runAsDatabaseOwner(
     `DO $$ BEGIN
        INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
@@ -438,6 +439,8 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
        VALUES ('${F.org}', '${F.microgrid}', 'Site - EC');
        INSERT INTO public.erpnext_mapping_tier_items (org_id, tier, item)
        VALUES ('${F.org}', 1, 'ELEC-T1');
+       INSERT INTO public.erpnext_mapping_history (org_id, version, reason, snapshot)
+       VALUES ('${F.org}', 1, 'saved', public.fn_erpnext_mapping_snapshot('${F.org}'));
      END $$`,
   );
   if (!erpnext.ok) throw new Error(`[fixture] erpnext: ${erpnext.output}`);
@@ -647,6 +650,7 @@ desc("a tenant reads nothing staff-only", () => {
     erpnext_connection_secrets: `org_id = '${F.org}'`,
     erpnext_connections: `org_id = '${F.org}'`,
     erpnext_mapping_cost_centers: `org_id = '${F.org}'`,
+    erpnext_mapping_history: `org_id = '${F.org}'`,
     erpnext_mapping_tier_items: `org_id = '${F.org}'`,
     erpnext_mappings: `org_id = '${F.org}'`,
     erpnext_postings: `org_id = '${F.org}'`,

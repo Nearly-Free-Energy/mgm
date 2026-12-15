@@ -245,13 +245,14 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   monitoring_rules: ["id"],
   mgm_workers: ["id"],
   mgm_worker_events: ["id"],
-  // ERPNext's connection (never its secret, which no API role reads) and
-  // its account mapping: the plugin's routes write them, only through
-  // database functions (20261214100000, 20261214120000).
+  // ERPNext's connection (never its secret, which no API role reads), its
+  // account mapping and the mapping's history: the plugin's routes write
+  // them, only through database functions (20261214100000, 20261214120000).
   erpnext_connections: ["org_id"],
   erpnext_mappings: ["org_id"],
   erpnext_mapping_cost_centers: ["org_id", "microgrid_id"],
   erpnext_mapping_tier_items: ["org_id", "tier"],
+  erpnext_mapping_history: ["id"],
   // Not served by the database API: read as the database owner for a
   // fixture's appUsers (appRows in ./connected-apps.ts).
   "auth.oauth_consents": ["id"],
@@ -399,9 +400,16 @@ export async function snapshot(
   out.mgm_worker_events = await rows(svc, "mgm_worker_events", [["worker_id", workers]]);
   // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
   Object.assign(out, notifyingRows(orgIds));
-  // ERPNext's connection and mapping: its routes write them, only through
-  // database functions (the service role reads all four).
-  for (const table of ["erpnext_connections", "erpnext_mappings", "erpnext_mapping_cost_centers", "erpnext_mapping_tier_items"]) {
+  // ERPNext's connection, mapping and the mapping's history: its routes
+  // write them, only through database functions (the service role reads
+  // all five).
+  for (const table of [
+    "erpnext_connections",
+    "erpnext_mappings",
+    "erpnext_mapping_cost_centers",
+    "erpnext_mapping_tier_items",
+    "erpnext_mapping_history",
+  ]) {
     out[table] = await rows(svc, table, [["org_id", orgIds]]);
   }
   Object.assign(out, appRows(appUsers));
