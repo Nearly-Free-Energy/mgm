@@ -15,7 +15,10 @@
  *     error. The posting stays pending and is tried again by the first
  *     run at least 15 minutes after the run that tried it began, the wait
  *     doubling to at most 12 hours, and fails for good after its 8th
- *     attempt (fn_erpnext_settle). Exactly isTransient (./errors.ts).
+ *     attempt (fn_erpnext_settle). The organization stops for that run
+ *     (./sync-org.ts), since the books are down for its other postings
+ *     too, and its sync state records the code. Exactly isTransient
+ *     (./errors.ts).
  *   - ORGANIZATION: the books refused the connection or the integration
  *     user's role, or answered in a form MGM does not read. Usually not one
  *     posting's fault: the organization stops for this run and its sync
@@ -123,8 +126,8 @@ export type BlockedCode = (typeof BLOCKED_CODES)[number];
  *   - incomplete: the run's time bound or a cap came first; the rest waits
  *     for the next run;
  *   - organization_failed: MGM's own step failed;
- *   - an ORGANIZATION code (or a TRANSIENT one, from the mapping check):
- *     the books' answer that stopped it.
+ *   - an ORGANIZATION or a TRANSIENT code, from the mapping check or a
+ *     posting: the books' answer that stopped it.
  */
 export const SYNC_STATE_CODES = [
   "mapping_required",

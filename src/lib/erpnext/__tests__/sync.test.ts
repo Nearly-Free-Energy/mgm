@@ -30,6 +30,7 @@ vi.mock("../mapping-check", async (original) => ({
 import type { CustomerAccount } from "@/lib/community-management/customer-accounts";
 import type { IssuedInvoice, IssuedInvoiceQuery } from "@/lib/billing/issued-invoices";
 import { checkMapping } from "../mapping-check";
+import { ErpnextError } from "../errors";
 import { MGM_INVOICE_SERIES, SOURCE_ID_FIELD, sourceId } from "../source-id";
 import { ErpnextSync, SYNC_LIMITS } from "../sync";
 import { runErpnextSync } from "../sync-run";
@@ -297,7 +298,30 @@ describe("what the books answer", () => {
     expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "pending", attempts: 1, lastCode: "erpnext_timeout" });
     expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "pending", attempts: 0 });
     expect(result.counts).toMatchObject({ retried: 1, claimed: 1 });
-    expect(lastMark(repo)?.code).toBeNull();
+    expect(lastMark(repo)?.code).toBe("erpnext_timeout");
+  });
+
+  it("stops the organization when the books stop answering after the mapping check, releasing the rest of the claim", async () => {
+    const bills = [1, 2, 3, 4, 5].map((n) => invoice(n));
+    const { repo, books, run } = harness({ bills, org: { invoicesMode: "off" } });
+    const find = books.findBySourceId.bind(books);
+    let calls = 0;
+    vi.spyOn(books, "findBySourceId").mockImplementation(async (doctype, source) => {
+      calls += 1;
+      if (calls === 2) throw new ErpnextError("erpnext_timeout");
+      return find(doctype, source);
+    });
+    const result = await run();
+    expect(repo.postings.map((p) => [p.status, p.attempts, p.lastCode])).toEqual([
+      ["posted", 1, null],
+      ["pending", 1, "erpnext_timeout"],
+      ["pending", 0, null],
+      ["pending", 0, null],
+      ["pending", 0, null],
+    ]);
+    expect(result.counts).toMatchObject({ claimed: 5, customers_created: 1, retried: 1, released_unstarted: 3 });
+    expect(calls).toBe(2);
+    expect(lastMark(repo)?.code).toBe("erpnext_timeout");
   });
 
   it("blocks the one posting the books reject, and goes on with the next", async () => {

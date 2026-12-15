@@ -114,7 +114,9 @@ export type PostingResult =
   /** The books refused the connection or the role: the posting waits, its attempt counted; stop the organization. */
   | { kind: "stop"; code: OrganizationCode }
   /** Something changed since the claim: the posting was released; stop the organization. */
-  | { kind: "stale" };
+  | { kind: "stale" }
+  /** The books could not be reached or failed on their side: the posting was settled for a retry; stop the organization. */
+  | { kind: "unreachable"; code: TransientCode };
 
 export type PostingDeps = {
   organizationId: string;
@@ -352,7 +354,13 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     if (error instanceof Settled) return error.result;
     if (!(error instanceof ErpnextError)) throw error;
     const code = error.code;
-    if (isTransient(code)) return settle({ outcome: "retry", code: code as TransientCode });
+    if (isTransient(code)) {
+      // The books are down for every posting of the organization, not this
+      // one's: the loop stops rather than spend the others' attempts and
+      // the run's time on them.
+      await settle({ outcome: "retry", code: code as TransientCode });
+      return { kind: "unreachable", code: code as TransientCode };
+    }
     if (isOrganizationCode(code)) {
       // The organization stops for this run; the posting keeps its attempt
       // and waits, so one that always draws this answer (a record its role

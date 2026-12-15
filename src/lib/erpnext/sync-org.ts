@@ -22,9 +22,12 @@
  *     check that fails or finds anything touches no posting.
  *  5. Customers, then invoices, CLAIM at a time, each posting within its
  *     own deadline (./sync-posting.ts), until nothing is left, the lease's
- *     deadline or a cap comes, or the books refuse the connection or the
+ *     deadline or a cap comes, the books refuse the connection or the
  *     role (a code of ORGANIZATION_CODES: the posting waits with its
- *     attempt counted and the organization stops). What was claimed and not
+ *     attempt counted and the organization stops), or the books cannot be
+ *     reached or fail on their side (a TRANSIENT code: the posting is
+ *     settled for a retry and the organization stops, so an outage spends
+ *     one posting's attempt and not the rest of the run on its others). What was claimed and not
  *     started is released with its attempt refunded
  *     (fn_erpnext_release_unstarted).
  *  6. mark: how the part ended, as a closed code (SYNC_STATE_CODES), and
@@ -233,7 +236,7 @@ export async function syncOrganization(deps: OrganizationDeps): Promise<Organiza
             signal: AbortSignal.timeout(SYNC_TIMING.POSTING_MS),
             counts,
           });
-          if (result.kind === "stop") {
+          if (result.kind === "stop" || result.kind === "unreachable") {
             await releaseUnstarted();
             return await stop(result.code);
           }
