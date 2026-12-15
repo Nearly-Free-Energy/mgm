@@ -784,7 +784,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
 
   // ── begin_create ────────────────────────────────────────────────────────
 
-  it("begin_create records the version a create goes through, and answers stale when anything changed since the claim", async () => {
+  it("begin_create records the version a create goes through, and answers stale when anything changed since the claim, billing or community management turned off included", async () => {
     const l = await lease();
     const repo = createErpnextSyncRepository(svc, l);
     await customersPosted(repo);
@@ -792,6 +792,10 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     if (row.disposition !== "claimed") throw new Error("not claimed");
     const changes = [
       `UPDATE public.mgm_plugins SET enabled = false WHERE org_id = '${F.orgA}' AND plugin_name = 'erpnext'`,
+      `INSERT INTO public.mgm_plugins (org_id, plugin_name, version, enabled) VALUES ('${F.orgA}', 'billing', '0.1.0', false)
+       ON CONFLICT (org_id, plugin_name) DO UPDATE SET enabled = false`,
+      `INSERT INTO public.mgm_plugins (org_id, plugin_name, version, enabled) VALUES ('${F.orgA}', 'community-management', '0.1.0', false)
+       ON CONFLICT (org_id, plugin_name) DO UPDATE SET enabled = false`,
       `UPDATE public.erpnext_connections SET invoices_mode = 'off' WHERE org_id = '${F.orgA}'`,
       `UPDATE public.erpnext_connections SET verified_at = NULL, verified_version = NULL WHERE org_id = '${F.orgA}'`,
       `UPDATE public.erpnext_connections SET version = 2, verified_version = 2 WHERE org_id = '${F.orgA}'`,
@@ -803,7 +807,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       ownerExec(`
         UPDATE public.erpnext_connections SET version = 1, verified_at = now(), verified_version = 1, invoices_mode = 'draft',
                cutover_date = '${issueDate}' WHERE org_id = '${F.orgA}';
-        UPDATE public.mgm_plugins SET enabled = true WHERE org_id = '${F.orgA}' AND plugin_name = 'erpnext';
+        UPDATE public.mgm_plugins SET enabled = true WHERE org_id = '${F.orgA}' AND plugin_name IN ('erpnext', 'billing', 'community-management');
       `);
     }
     expect((await posting("sales_invoice", row.sourceId)).connection_version).toBeNull();

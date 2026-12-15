@@ -131,9 +131,11 @@
 --        _connection_version): called just before each insert in the
 --        books. Refuses (55000 erpnext_posting_not_claimed) a posting that
 --        is not pending, not this run's, or already named. Answers 'stale',
---        writing nothing, when the plugin or the kind's mode is off, the
---        connection is unverified or not the version the run read, or the
---        invoice's bill is now before the cut-over; 'blocked' (settled
+--        writing nothing, when the plugin, billing or community management
+--        (whose records the document is made from, item 4a) is off for the
+--        organization, the kind's mode is off, the connection is unverified
+--        or not the version the run read, or the invoice's bill is now
+--        before the cut-over; 'blocked' (settled
 --        'connection_changed') when an earlier create of unknown result
 --        went through another version to another address or company; else
 --        records the version, the address and the company in
@@ -812,6 +814,8 @@ BEGIN
 
   IF v_conn.org_id IS NULL
      OR NOT public.mgm_plugin_enabled_for_org(v_org, 'erpnext')
+     OR NOT public.mgm_plugin_enabled_for_org(v_org, 'billing')
+     OR NOT public.mgm_plugin_enabled_for_org(v_org, 'community-management')
      OR (v_p.kind = 'customer' AND v_conn.customers_mode <> 'on')
      OR (v_p.kind = 'sales_invoice' AND v_conn.invoices_mode = 'off')
      OR v_conn.verified_version IS DISTINCT FROM v_conn.version

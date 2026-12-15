@@ -146,7 +146,7 @@ disagree.
 | D14 | `docs/runbooks/dek.md` and the restore's decryption check include `erpnext_connection_secrets`. |
 | D15 | Nothing unblocks a posting until the retry action ships; ship it before invoices go on in production. |
 | D16 | Linking a tenant to an existing customer is out of scope. |
-| D17 | An organization with billing or community management off is skipped, as `fn_monitoring_due` skips one with Metering off. |
+| D17 | An organization with billing or community management off is skipped, as `fn_monitoring_due` skips one with Metering off; `fn_erpnext_begin_create` also answers `stale` while either is off, so turning one off during a run stops that organization's creates at once. |
 | D18 | `fn_erpnext_save_connection`'s in-use check does not also refuse while a create's result is unknown; the repair guard blocks instead. |
 
 ## Consequences
