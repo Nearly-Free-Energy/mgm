@@ -50,6 +50,20 @@ export function erpnextGateUnavailable(): ErpnextFailure {
   return erpnextFailure({ status: 503, code: "erpnext_gate_unavailable", message: ERPNEXT_GATE_UNAVAILABLE_MESSAGE });
 }
 
+/**
+ * A connection test that stopped on something MGM did not expect: the
+ * service client could not be made, or a step threw something that is not
+ * the books' closed error (ErpnextError) or a database refusal. The
+ * capability logs only the error's name, as composeErpnext does, and
+ * answers this fixed text. It does not say whether anything was recorded:
+ * a record whose answer was lost may have been made.
+ */
+export const ERPNEXT_TEST_UNAVAILABLE_MESSAGE = "Could not finish testing the ERPNext connection. Retry the request.";
+
+export function erpnextTestUnavailable(): ErpnextFailure {
+  return erpnextFailure({ status: 503, code: "erpnext_test_unavailable", message: ERPNEXT_TEST_UNAVAILABLE_MESSAGE });
+}
+
 /** A database error as the capability reads it; `details` is the DETAIL the function raised. */
 export type ErpnextDatabaseError = { code?: string; details?: string | null; message: string };
 
@@ -91,12 +105,18 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
     message: "Recording invoices needs customers recorded too.",
     field: "customers_mode",
   },
-  erpnext_cutover_required: { status: 400, message: "Recording invoices needs a cut-over date.", field: "cutover_date" },
+  erpnext_cutover_required: {
+    status: 400,
+    message: "Recording customers or invoices needs the day it starts from.",
+    field: "cutover_date",
+  },
   erpnext_connection_changed: {
     status: 409,
     message: "The ERPNext connection changed while it was being tested. Test it again.",
   },
   erpnext_mapping_required: { status: 409, message: "Save the ERPNext account mapping first." },
+  // No request reaches it: no API role writes the history (20261214120000).
+  erpnext_mapping_history_append_only: { status: 409, message: "The ERPNext mapping's history is not changed." },
   // The mapping's (20261214120000). A name is one in the books: 1 to 140
   // characters with no control character; whether the books hold it is the
   // connection test's to say.

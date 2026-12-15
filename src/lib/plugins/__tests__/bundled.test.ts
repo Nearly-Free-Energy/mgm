@@ -128,6 +128,7 @@ describe("MGM bundled plugins", () => {
         "erpnext_mappings",
         "erpnext_mapping_cost_centers",
         "erpnext_mapping_tier_items",
+        "erpnext_mapping_history",
         "erpnext_sync_state",
       ],
     });

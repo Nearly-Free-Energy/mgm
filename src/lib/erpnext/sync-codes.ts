@@ -32,15 +32,21 @@
  *     doctype or the method is missing; a document read by its name that
  *     is gone is `remote_missing`.)
  *   - HELD: the bill cannot be drafted until the mapping names something
- *     it needs, or until the bill has its invoice number. The posting
- *     waits, attempt refunded, and is taken again when the mapping's
- *     version moves, or, for `invoice_not_issued`, when the bill is
- *     numbered.
+ *     it needs, until the bill has its invoice number, or until the
+ *     invoice's customer is posted (`customer_blocked`: its customer posting
+ *     is blocked or failed, so it needs a person first; the claim holds it,
+ *     D32). The posting waits, attempt refunded, and is taken again when
+ *     the mapping's version moves, or, for `invoice_not_issued`, when the
+ *     bill is numbered, or, for `customer_blocked`, when the customer is
+ *     posted again.
  *   - BLOCKED: this posting needs a person: the books refused the record,
  *     the bill cannot be recorded as it is, or what is in the books is not
  *     what MGM holds. Nothing takes it again until the postings page's
  *     retry action (a later pull request) or a person in the books.
- *   - SKIPPED: a bill with nothing to charge; there is nothing to record.
+ *   - SKIPPED: a bill with nothing to charge (`invoice_empty`), or one now
+ *     issued before the cut-over of which nothing was sent (`before_cutover`,
+ *     settled by the claim or by fn_erpnext_begin_create, D33, and taken
+ *     again if the cut-over moves back); there is nothing to record.
  */
 import { ERPNEXT_ERROR_MESSAGES, type ErpnextErrorCode } from "./errors";
 import type { MappingRefusal } from "./mapping";
@@ -49,6 +55,16 @@ export const ERPNEXT_CODES = Object.keys(ERPNEXT_ERROR_MESSAGES) as ErpnextError
 
 export const TRANSIENT_CODES = ["erpnext_unreachable", "erpnext_timeout", "erpnext_unavailable"] as const;
 export type TransientCode = (typeof TRANSIENT_CODES)[number];
+
+/**
+ * What fn_erpnext_settle's `retry` takes: a TRANSIENT code, or `mgm_error`,
+ * MGM's own step failing for one posting (a reader or a database function
+ * refused). Such a posting waits as a transient one does and fails after its
+ * 8th attempt, but the organization goes on with its other postings, since
+ * nothing says the books are down (D34).
+ */
+export const RETRY_CODES = [...TRANSIENT_CODES, "mgm_error"] as const;
+export type RetryCode = (typeof RETRY_CODES)[number];
 
 export const ORGANIZATION_CODES = [
   "erpnext_unauthorized",
@@ -71,6 +87,9 @@ export const JOB_CODES = [
   "customer_missing",
   "attempts_exhausted",
   "invoice_not_issued",
+  "customer_blocked",
+  "before_cutover",
+  "mgm_error",
 ] as const;
 export type JobCode = (typeof JOB_CODES)[number];
 
@@ -95,8 +114,12 @@ export const HELD_CODES = [
   "service_charge_item_unmapped",
   "tier_rate_unknown",
   "invoice_not_issued",
+  "customer_blocked",
 ] as const satisfies readonly PostingCode[];
 export type HeldCode = (typeof HELD_CODES)[number];
+
+export const SKIPPED_CODES = ["invoice_empty", "before_cutover"] as const satisfies readonly PostingCode[];
+export type SkippedCode = (typeof SKIPPED_CODES)[number];
 
 export const BLOCKED_CODES = [
   "erpnext_rejected",
@@ -119,6 +142,9 @@ export type BlockedCode = (typeof BLOCKED_CODES)[number];
  *   - mapping_required: no mapping is saved;
  *   - mapping_invalid: the books cannot use the saved mapping
  *     (checkMapping found something), so no posting was touched;
+ *   - source_id_invalid: Customer or Sales Invoice no longer carries
+ *     `mgm_source_id` as a unique Data field (checkSourceIdFields), which
+ *     no duplicate rests on, so no posting was touched (D35);
  *   - connection_changed: the connection changed since the run read it,
  *     so its secret was not sent;
  *   - stale: the plugin, a mode, the connection or the mapping changed
@@ -132,6 +158,7 @@ export type BlockedCode = (typeof BLOCKED_CODES)[number];
 export const SYNC_STATE_CODES = [
   "mapping_required",
   "mapping_invalid",
+  "source_id_invalid",
   "connection_changed",
   "stale",
   "incomplete",

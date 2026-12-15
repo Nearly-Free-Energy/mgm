@@ -26,7 +26,25 @@
 --     per microgrid (decision 3). A bill on a microgrid with none is held
 --     with a reason (cost_center_unmapped). A microgrid must be one of the
 --     organization's, checked by fn_erpnext_save_mapping and again by a
---     trigger on every insert and update.
+--     trigger on every insert and update. A microgrid can later move to
+--     another organization (the staff FOR ALL policies on microgrids and
+--     communities let a community_id or an org_id change), and nothing
+--     here touches those core tables: a row whose microgrid is no longer
+--     its organization's is simply not part of the mapping. Every read of
+--     the mapping leaves it out (fn_erpnext_mapping_snapshot, item 6), and
+--     fn_erpnext_save_mapping deletes it when it next saves, without a new
+--     version, since the move already took it out of every read. So a move
+--     changes the mapping as read without a new version: a version's
+--     snapshot (item 6) is the mapping as it read when that version was
+--     made, and a microgrid that moves back before the next save is part of
+--     the mapping again, under the same version. No posting meets the
+--     difference while billing's issued invoices follow a microgrid's
+--     current organization (src/lib/billing/issued-invoices.ts), so an
+--     organization's job reads no bill of a microgrid while it is another's;
+--     if that reader stops following it, make a move a version. The new
+--     organization maps the microgrid in its own mapping. A microgrid's
+--     deletion removes its row (ON DELETE CASCADE, so a deletion is never
+--     blocked), and a trigger then makes a new version (item 7).
 --
 --  3. erpnext_mapping_tier_items: the item of a tier by its position in the
 --     tariff, 1 to 20, overriding the mapping's energy item for that tier.
@@ -48,16 +66,50 @@
 --     DETAIL. The same mapping sent again changes nothing, not its version,
 --     its time or who changed it, so the save action is repeat-safe.
 --
---  5. fn_erpnext_save_selection, re-issued: recording invoices needs a
---     saved mapping too (erpnext_mapping_required). Its body is otherwise
---     that of 20261214100000, its grants unchanged.
+--  5. fn_erpnext_save_selection, re-issued: turning customers or invoices
+--     on needs a cut-over date (erpnext_cutover_required, which
+--     20261214100000 raised for invoices alone; the reviewer's decision D2
+--     on #516: a customer is recorded only for a bill from the cut-over
+--     on), and recording invoices needs a saved mapping too
+--     (erpnext_mapping_required). Its body is otherwise that of
+--     20261214100000, its grants unchanged.
+--
+--  6. erpnext_mapping_history: one row per version of the mapping, written
+--     in the transaction that makes the version, append-only: who made it
+--     (none for a microgrid's deletion), when, why (a closed list), and a
+--     snapshot of the whole mapping as it then read, both lists included,
+--     from fn_erpnext_mapping_snapshot, the one function every read of the
+--     mapping goes through. A microgrid's move changes what the mapping
+--     reads without a new version (item 2), so a snapshot is the mapping
+--     when its version was made, not every read under that version. A
+--     posting records the mapping's version
+--     (erpnext_postings.mapping_version, with the posting job), and this is
+--     what that number is traced back to. Staff of the organization read
+--     it; no API role writes it; a trigger refuses every UPDATE but the
+--     author's id becoming NULL when that account is deleted, and every
+--     DELETE but the organization's own deletion taking its history.
+--
+--  7. A microgrid's deletion, which takes its cost centre row by cascade,
+--     adds 1 to the mapping's version and writes a history row (reason
+--     microgrid_deleted, no author), from a trigger on the cost centres.
+--     fn_erpnext_save_mapping's own deletes do not: it sets the
+--     transaction-local setting mgm.erpnext_mapping_writer around them and
+--     writes its version itself, as the billing audit functions set
+--     mgm.billing_audit_writer (20261124160000).
 --
 -- Rules a later migration must keep, or revisit here:
---   * A cost centre row names a microgrid of its own organization. The
---     trigger checks it through microgrids → communities → org_id when the
---     row is written; nothing re-checks it when a microgrid or a community
---     changes. Today neither moves to another organization; if one can,
---     revisit this trigger and the rows it guards.
+--   * A cost centre row names a microgrid of its own organization when it
+--     is written (the trigger, through microgrids → communities → org_id).
+--     A microgrid or community that moves later leaves the row in place,
+--     and fn_erpnext_mapping_snapshot leaves it out by the same join, so a
+--     read of the mapping must go through that function (the TypeScript
+--     repository and, with it, the posting job): a read of the table alone
+--     would include it. If microgrids gain an organization of their own,
+--     change the join in the trigger, the snapshot and the save together.
+--   * The skip of item 7 holds only while no function the API roles can
+--     execute sets mgm.erpnext_mapping_writer around anything but its own
+--     deletes, and PostgREST passes no client-chosen setting through; if
+--     either changes, revisit it.
 --   * A save that changes nothing writes nothing. A later column joins the
 --     comparison in fn_erpnext_save_mapping, or the action stops being
 --     repeat-safe the other way round: a changed mapping left at its old
@@ -72,9 +124,13 @@
 --   * No table here is granted to mgm_agent or has a tenant policy, and none
 --     joins the supabase_realtime publication. No API role writes them:
 --     fn_erpnext_save_mapping is their only writer.
---   * No history of changes is kept beyond updated_at and updated_by, as on
---     the connection. If the books' accountant needs who mapped what and
---     when, a history table comes with its own migration.
+--   * Every new version writes its history row in the same transaction,
+--     after the short-circuit for an unchanged mapping, so a repeated save
+--     writes none. A new writer of the mapping writes one too, or a
+--     posting's mapping_version names a version with no snapshot.
+--   * A new mapping starts after the organization's last history version,
+--     not at 1, so a mapping removed with its connection and saved again
+--     never repeats a version its history already holds.
 
 -- ── 1. The mapping ──────────────────────────────────────────────────────
 --
@@ -149,14 +205,17 @@ CREATE TABLE public.erpnext_mapping_cost_centers (
 COMMENT ON TABLE public.erpnext_mapping_cost_centers IS
   'The cost centre, in an organization''s books, of each of its microgrids. Read by staff of the organization; written only by fn_erpnext_save_mapping.';
 
--- A microgrid's deletion removes its row (ON DELETE CASCADE).
+-- A microgrid's deletion removes its row (ON DELETE CASCADE), and the
+-- trigger of header item 7 then makes a new version.
 CREATE INDEX erpnext_mapping_cost_centers_microgrid_idx
   ON public.erpnext_mapping_cost_centers (microgrid_id);
 
--- The microgrid is the row's organization's, through its community: header
--- item 2 and the first rule above. SECURITY INVOKER, executable by no API
--- role; it runs as whoever writes the row, which is the owner, in
--- fn_erpnext_save_mapping.
+-- The microgrid is the row's organization's, through its community, when
+-- the row is written: header item 2 and the first rule above. A microgrid
+-- that moves afterwards leaves the row, which every read then leaves out
+-- and the next save deletes; this trigger does not see a move. SECURITY
+-- INVOKER, executable by no API role; it runs as whoever writes the row,
+-- which is the owner, in fn_erpnext_save_mapping.
 CREATE FUNCTION public.fn_erpnext_cost_center_org_guard()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -197,6 +256,120 @@ CREATE TABLE public.erpnext_mapping_tier_items (
 COMMENT ON TABLE public.erpnext_mapping_tier_items IS
   'The item, in an organization''s books, a tariff''s tier is sold as, by the tier''s position (1 is the first tier), where it differs from the mapping''s energy item. Read by staff of the organization; written only by fn_erpnext_save_mapping.';
 
+-- ── 3b. The mapping's history (header item 6) ───────────────────────────
+
+CREATE TABLE public.erpnext_mapping_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  changed_by UUID NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  reason TEXT NOT NULL,
+  snapshot JSONB NOT NULL,
+  CONSTRAINT erpnext_mapping_history_version_unique UNIQUE (org_id, version),
+  CONSTRAINT erpnext_mapping_history_version_positive CHECK (version >= 1),
+  CONSTRAINT erpnext_mapping_history_reason_known CHECK (reason IN ('saved', 'microgrid_deleted')),
+  CONSTRAINT erpnext_mapping_history_deleted_by_nobody CHECK (reason <> 'microgrid_deleted' OR changed_by IS NULL),
+  CONSTRAINT erpnext_mapping_history_snapshot_of_version CHECK (
+    jsonb_typeof(snapshot) = 'object' AND snapshot ->> 'version' = version::TEXT
+  )
+);
+
+COMMENT ON TABLE public.erpnext_mapping_history IS
+  'Every version of an organization''s ERPNext account mapping, append-only: who made it, when, why, and the whole mapping as it then read. Read by staff of the organization; written only by fn_erpnext_save_mapping and the trigger on a microgrid''s deletion.';
+
+-- Append-only: an UPDATE only as the ON DELETE SET NULL of changed_by (every
+-- other column unchanged), a DELETE only as the organization's own deletion
+-- (its row already gone when the cascade reaches here). SECURITY INVOKER,
+-- executable by no API role: no API role writes the table, so it runs as the
+-- owner, in a cascade or a definer function.
+CREATE FUNCTION public.fn_erpnext_mapping_history_guard()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.changed_by IS NULL
+       AND NEW.id = OLD.id
+       AND NEW.org_id = OLD.org_id
+       AND NEW.version = OLD.version
+       AND NEW.changed_at = OLD.changed_at
+       AND NEW.reason = OLD.reason
+       AND NEW.snapshot = OLD.snapshot THEN
+      RETURN NEW;
+    END IF;
+  ELSIF NOT EXISTS (SELECT 1 FROM organizations WHERE id = OLD.org_id) THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION 'erpnext_mapping_history_append_only: the mapping''s history is not changed'
+    USING ERRCODE = '55000', DETAIL = 'erpnext_mapping_history_append_only';
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.fn_erpnext_mapping_history_guard() FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE TRIGGER trg_erpnext_mapping_history_guard
+  BEFORE UPDATE OR DELETE ON public.erpnext_mapping_history
+  FOR EACH ROW EXECUTE FUNCTION public.fn_erpnext_mapping_history_guard();
+
+-- ── 3c. The mapping as it reads (header items 2 and 6) ──────────────────
+--
+-- The organization's mapping as one JSON object, or NULL when none is
+-- saved: its version, its names, its line shape, customer_contact, and its
+-- two lists, cost_centers ([{microgrid_id, cost_center}], by microgrid id)
+-- and tier_items ([{tier, item}], by tier). A cost centre row whose
+-- microgrid is no longer the organization's is left out. Every read of the
+-- mapping goes through it, the history's snapshots included, so a
+-- version's snapshot is the mapping as it read when that version was made.
+-- A microgrid that moves later drops out of what the mapping reads without
+-- a new version, and comes back if it moves back (header item 2).
+--
+-- SECURITY INVOKER: a signed-in caller reads under the staff read policies
+-- of the three tables and of microgrids and communities, so it answers NULL
+-- for an organization the caller does not reach; the service role and the
+-- definer functions here read past them. Granted to authenticated and
+-- service_role (the posting job reads the mapping on the service role), not
+-- to mgm_agent.
+CREATE FUNCTION public.fn_erpnext_mapping_snapshot(_org_id UUID)
+RETURNS JSONB
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+  SELECT jsonb_build_object(
+    'version', m.version,
+    'receivable_account', m.receivable_account,
+    'income_account', m.income_account,
+    'tax_account', m.tax_account,
+    'energy_item', m.energy_item,
+    'service_charge_item', m.service_charge_item,
+    'line_shape', m.line_shape,
+    'customer_group', m.customer_group,
+    'territory', m.territory,
+    'customer_contact', m.customer_contact,
+    'cost_centers', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('microgrid_id', cc.microgrid_id, 'cost_center', cc.cost_center) ORDER BY cc.microgrid_id)
+        FROM erpnext_mapping_cost_centers cc
+        JOIN microgrids mg ON mg.id = cc.microgrid_id
+        JOIN communities c ON c.id = mg.community_id
+       WHERE cc.org_id = m.org_id AND c.org_id = m.org_id
+    ), '[]'::jsonb),
+    'tier_items', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('tier', t.tier, 'item', t.item) ORDER BY t.tier)
+        FROM erpnext_mapping_tier_items t
+       WHERE t.org_id = m.org_id
+    ), '[]'::jsonb)
+  )
+    FROM erpnext_mappings m
+   WHERE m.org_id = _org_id
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.fn_erpnext_mapping_snapshot(UUID) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.fn_erpnext_mapping_snapshot(UUID) TO authenticated, service_role;
+
 -- ── Row-level security and privileges ───────────────────────────────────
 --
 -- As on the connection (20261214100000): one FOR SELECT policy each, for
@@ -209,6 +382,7 @@ COMMENT ON TABLE public.erpnext_mapping_tier_items IS
 ALTER TABLE public.erpnext_mappings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.erpnext_mapping_cost_centers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.erpnext_mapping_tier_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.erpnext_mapping_history ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Staff can read their organization's ERPNext mapping"
   ON public.erpnext_mappings FOR SELECT TO authenticated
@@ -222,12 +396,18 @@ CREATE POLICY "Staff can read their organization's ERPNext tier items"
   ON public.erpnext_mapping_tier_items FOR SELECT TO authenticated
   USING (user_can_access_org(org_id));
 
+CREATE POLICY "Staff can read their organization's ERPNext mapping history"
+  ON public.erpnext_mapping_history FOR SELECT TO authenticated
+  USING (user_can_access_org(org_id));
+
 REVOKE ALL ON public.erpnext_mappings FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON public.erpnext_mapping_cost_centers FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON public.erpnext_mapping_tier_items FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON public.erpnext_mapping_history FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.erpnext_mappings TO authenticated, service_role;
 GRANT SELECT ON public.erpnext_mapping_cost_centers TO authenticated, service_role;
 GRANT SELECT ON public.erpnext_mapping_tier_items TO authenticated, service_role;
+GRANT SELECT ON public.erpnext_mapping_history TO authenticated, service_role;
 
 -- ── 4. Saving the mapping ───────────────────────────────────────────────
 
@@ -286,6 +466,12 @@ REVOKE EXECUTE ON FUNCTION public.fn_erpnext_mapping_name(TEXT, BOOLEAN, TEXT) F
 --                                              shape, or a tier twice
 --   erpnext_not_connected               55000  no connection is saved
 --
+-- On a change it writes the new version's history row (reason saved, the
+-- caller as its author) after its rows, so the snapshot is the mapping as
+-- saved; an unchanged mapping writes none. Before comparing, it deletes the
+-- rows of microgrids no longer the organization's (header item 2), which
+-- reads already leave out, so that alone is not a change.
+--
 -- 500 cost centres is a bound on one request, far above any organization
 -- MGM runs today; if an organization can have more microgrids than that,
 -- revisit it with SaveMappingBody (src/lib/erpnext/schemas.ts).
@@ -327,6 +513,7 @@ DECLARE
   v_old        public.erpnext_mappings%ROWTYPE;
   v_row        public.erpnext_mappings%ROWTYPE;
   v_found      BOOLEAN;
+  v_first      INTEGER;
 BEGIN
   PERFORM fn_erpnext_require_staff(_org_id);
 
@@ -422,6 +609,18 @@ BEGIN
   SELECT * INTO v_old FROM erpnext_mappings WHERE org_id = _org_id FOR UPDATE;
   v_found := FOUND;
 
+  -- Rows of microgrids that have moved to another organization since they
+  -- were saved: not part of the mapping as read, so deleted without a new
+  -- version (header items 2 and 7).
+  PERFORM set_config('mgm.erpnext_mapping_writer', 'on', true);
+  DELETE FROM erpnext_mapping_cost_centers cc
+   WHERE cc.org_id = _org_id
+     AND NOT EXISTS (
+       SELECT 1 FROM microgrids mg JOIN communities c ON c.id = mg.community_id
+        WHERE mg.id = cc.microgrid_id AND c.org_id = _org_id
+     );
+  PERFORM set_config('mgm.erpnext_mapping_writer', '', true);
+
   -- The same mapping again: nothing changes, not even who changed it last
   -- or when (header item 4, and the second rule above).
   IF v_found
@@ -453,13 +652,15 @@ BEGIN
   END IF;
 
   IF NOT v_found THEN
+    -- After the organization's last version, not 1 (the last rule above).
+    SELECT COALESCE(max(version), 0) + 1 INTO v_first FROM erpnext_mapping_history WHERE org_id = _org_id;
     INSERT INTO erpnext_mappings (
       org_id, receivable_account, income_account, tax_account, energy_item, service_charge_item,
-      line_shape, customer_group, territory, customer_contact, updated_by
+      line_shape, customer_group, territory, customer_contact, version, updated_by
     )
     VALUES (
       _org_id, v_receivable, v_income, v_tax, v_energy, v_service,
-      _line_shape, v_group, v_territory, v_contact, auth.uid()
+      _line_shape, v_group, v_territory, v_contact, v_first, auth.uid()
     )
     RETURNING * INTO v_row;
   ELSE
@@ -480,6 +681,9 @@ BEGIN
     RETURNING * INTO v_row;
   END IF;
 
+  -- Its own deletes write no version of their own: this save writes it
+  -- (header item 7).
+  PERFORM set_config('mgm.erpnext_mapping_writer', 'on', true);
   DELETE FROM erpnext_mapping_cost_centers
    WHERE org_id = _org_id AND microgrid_id <> ALL (v_cc_mg);
   INSERT INTO erpnext_mapping_cost_centers (org_id, microgrid_id, cost_center)
@@ -495,6 +699,10 @@ BEGIN
   ON CONFLICT (org_id, tier) DO UPDATE
     SET item = EXCLUDED.item
     WHERE erpnext_mapping_tier_items.item IS DISTINCT FROM EXCLUDED.item;
+  PERFORM set_config('mgm.erpnext_mapping_writer', '', true);
+
+  INSERT INTO erpnext_mapping_history (org_id, version, changed_by, reason, snapshot)
+  VALUES (_org_id, v_row.version, auth.uid(), 'saved', fn_erpnext_mapping_snapshot(_org_id));
 
   RETURN v_row;
 END;
@@ -506,11 +714,59 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.fn_erpnext_save_mapping(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, JSONB, JSONB) FROM PUBLIC, anon, service_role;
 GRANT  EXECUTE ON FUNCTION public.fn_erpnext_save_mapping(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, JSONB, JSONB) TO authenticated;
 
+-- ── 4b. A microgrid's deletion makes a new version (header item 7) ──────
+--
+-- Statement-level, over the rows the statement deleted, one new version per
+-- organization. Skipped inside fn_erpnext_save_mapping's own deletes
+-- (mgm.erpnext_mapping_writer), for an organization that is itself being
+-- deleted (its row is already gone when the cascade reaches here, and its
+-- history goes with it), and for one whose mapping is gone (removed with
+-- its connection). SECURITY DEFINER, executable by no API role: the person
+-- deleting a microgrid holds no write on the mapping or its history. It
+-- locks the mapping's row while the deleted cost centre rows are locked,
+-- the other way round from a save, so a save of the same microgrid's row at
+-- the same moment can deadlock with it; Postgres then ends one of the two,
+-- each a person's request to send again.
+CREATE FUNCTION public.fn_erpnext_cost_centers_deleted()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_org     UUID;
+  v_version INTEGER;
+BEGIN
+  IF current_setting('mgm.erpnext_mapping_writer', true) = 'on' THEN
+    RETURN NULL;
+  END IF;
+  FOR v_org IN SELECT DISTINCT org_id FROM gone ORDER BY org_id LOOP
+    CONTINUE WHEN NOT EXISTS (SELECT 1 FROM organizations WHERE id = v_org);
+    UPDATE erpnext_mappings
+       SET version = version + 1, updated_at = now(), updated_by = NULL
+     WHERE org_id = v_org
+    RETURNING version INTO v_version;
+    CONTINUE WHEN NOT FOUND;
+    INSERT INTO erpnext_mapping_history (org_id, version, changed_by, reason, snapshot)
+    VALUES (v_org, v_version, NULL, 'microgrid_deleted', fn_erpnext_mapping_snapshot(v_org));
+  END LOOP;
+  RETURN NULL;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.fn_erpnext_cost_centers_deleted() FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE TRIGGER trg_erpnext_cost_centers_deleted
+  AFTER DELETE ON public.erpnext_mapping_cost_centers
+  REFERENCING OLD TABLE AS gone
+  FOR EACH STATEMENT EXECUTE FUNCTION public.fn_erpnext_cost_centers_deleted();
+
 -- ── 5. The selection needs a mapping for invoices ───────────────────────
 --
--- fn_erpnext_save_selection of 20261214100000, with one check added after
--- the cut-over date's: recording invoices needs a saved mapping
--- (erpnext_mapping_required, 55000). It reads the mapping under the
+-- fn_erpnext_save_selection of 20261214100000, with the cut-over date asked
+-- for whenever customers or invoices is on, not only invoices (header item
+-- 5), and one check added after it: recording invoices needs a saved
+-- mapping (erpnext_mapping_required, 55000). It reads the mapping under the
 -- connection's lock, which fn_erpnext_save_mapping also takes first, so the
 -- two never wait on each other the other way round. Nothing deletes a
 -- mapping, so invoices once on keep theirs.
@@ -522,7 +778,8 @@ GRANT  EXECUTE ON FUNCTION public.fn_erpnext_save_mapping(UUID, TEXT, TEXT, TEXT
 --                                          connection, as it stands, has not
 --                                          passed its test
 --   erpnext_invoices_need_customers 22023  invoices without customers
---   erpnext_cutover_required        22023  invoices without a cut-over date
+--   erpnext_cutover_required        22023  customers or invoices on without a
+--                                          cut-over date
 --   erpnext_mapping_required        55000  invoices without a saved mapping
 CREATE OR REPLACE FUNCTION public.fn_erpnext_save_selection(
   _org_id UUID,
@@ -564,8 +821,8 @@ BEGIN
     RAISE EXCEPTION 'erpnext_invoices_need_customers: invoices need customers on'
       USING ERRCODE = '22023', DETAIL = 'erpnext_invoices_need_customers';
   END IF;
-  IF _invoices_mode <> 'off' AND _cutover_date IS NULL THEN
-    RAISE EXCEPTION 'erpnext_cutover_required: invoices need the day posting starts from'
+  IF (_customers_mode <> 'off' OR _invoices_mode <> 'off') AND _cutover_date IS NULL THEN
+    RAISE EXCEPTION 'erpnext_cutover_required: customers and invoices need the day posting starts from'
       USING ERRCODE = '22023', DETAIL = 'erpnext_cutover_required';
   END IF;
   IF _invoices_mode <> 'off' AND NOT EXISTS (SELECT 1 FROM erpnext_mappings WHERE org_id = _org_id) THEN

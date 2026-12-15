@@ -13,8 +13,8 @@
  *      posting's source id (findBySourceId), and one found is adopted.
  *   3. Only then is the document created, as a draft: the database is told
  *      first (fn_erpnext_begin_create, which records the connection version
- *      the create goes through and answers `stale` if anything changed since
- *      the claim), and the name the books gave is recorded at once
+ *      the create goes through and the address and company it is sent to,
+ *      and answers `stale` if anything changed since the claim), and the name the books gave is recorded at once
  *      (fn_erpnext_record_remote, which locks the connection row FOR SHARE,
  *      so its address and company cannot change while the name is
  *      written). A create the books refuse as a duplicate is looked for
@@ -36,7 +36,10 @@
  * stop the invoice.
  *
  * What the books said leaves this module only as a closed code
- * (./sync-codes.ts).
+ * (./sync-codes.ts). A failure of MGM's own step for one posting (a reader
+ * or a database function refusing) settles that posting for a retry with
+ * `mgm_error` and the organization goes on with the rest (D34); only a run
+ * whose lease has gone stops, since nothing it writes would be accepted.
  */
 import type { IssuedInvoice, IssuedInvoiceReader } from "@/lib/billing/issued-invoices";
 import type { CustomerAccount, CustomerAccountReader } from "@/lib/community-management/customer-accounts";
@@ -45,7 +48,7 @@ import { ErpnextError, isTransient } from "./errors";
 import { customerFields, customerUpdate, salesInvoiceFields, totalsAgree, type ErpnextMapping } from "./mapping";
 import { DOCTYPE_OF, sourceId } from "./source-id";
 import { isHeldCode, isOrganizationCode, type BlockedCode, type OrganizationCode, type TransientCode } from "./sync-codes";
-import type { ClaimedPosting, PostingStatus, Settlement } from "./sync-repository";
+import { ErpnextSyncError, type ClaimedPosting, type PostingStatus, type Settlement } from "./sync-repository";
 import type { ErpnextSyncContract } from "./sync";
 
 /** The calls a posting makes; an ErpnextClient has them. No submit, and no list beyond findBySourceId. */
@@ -57,6 +60,8 @@ export type SyncCounts = {
   organizations_skipped: number;
   organizations_failed: number;
   organizations_mapping_invalid: number;
+  /** Organizations whose books no longer carry `mgm_source_id` as a unique Data field (D35). */
+  organizations_source_id_invalid: number;
   bills_scanned: number;
   bills_before_cutover: number;
   scan_truncated: number;
@@ -69,8 +74,14 @@ export type SyncCounts = {
   customers_updated: number;
   /** Updates the books refused or that failed; the customer is still recorded. */
   customers_update_failed: number;
+  /** Postings MGM's own step failed for, settled for a retry with `mgm_error` (also in `retried` or `failed`). */
+  posting_errors: number;
   invoices_drafted: number;
   invoices_adopted: number;
+  /** Invoices held because their customer posting needs a person (also in `held`). */
+  invoices_customer_blocked: number;
+  /** Invoices skipped because their bill is now before the cut-over (also in `skipped`). */
+  invoices_before_cutover: number;
   held: number;
   skipped: number;
   blocked: number;
@@ -85,6 +96,7 @@ export function emptySyncCounts(): SyncCounts {
     organizations_skipped: 0,
     organizations_failed: 0,
     organizations_mapping_invalid: 0,
+    organizations_source_id_invalid: 0,
     bills_scanned: 0,
     bills_before_cutover: 0,
     scan_truncated: 0,
@@ -96,8 +108,11 @@ export function emptySyncCounts(): SyncCounts {
     customers_adopted: 0,
     customers_updated: 0,
     customers_update_failed: 0,
+    posting_errors: 0,
     invoices_drafted: 0,
     invoices_adopted: 0,
+    invoices_customer_blocked: 0,
+    invoices_before_cutover: 0,
     held: 0,
     skipped: 0,
     blocked: 0,
@@ -135,6 +150,9 @@ export type PostingDeps = {
   signal?: AbortSignal;
   counts: SyncCounts;
 };
+
+/** The refusal of every job function once the run's lease has gone (fn_worker_lease_live). */
+const LEASE_LOST = "worker_lease_not_live";
 
 const CUSTOMER_FIELDS = ["customer_name", "customer_type", "tax_id"] as const;
 const INVOICE_FIELDS = ["docstatus", "currency", "net_total", "total_taxes_and_charges", "grand_total"] as const;
@@ -183,12 +201,21 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     return true;
   };
 
-  /** Just before a create; a result other than "ok" has settled or must release the posting. */
+  /**
+   * Just before a create; a result other than "ok" has settled the posting
+   * (blocked, or skipped for a bill now before the cut-over) or must release
+   * it (stale).
+   */
   const beginCreate = async (): Promise<PostingResult | null> => {
     const answer = await sync.beginCreate(posting.postingId, deps.books.connectionVersion);
     if (answer === "ok") return null;
     if (answer === "blocked") {
       counts.blocked += 1;
+      return { kind: "done" };
+    }
+    if (answer === "skipped") {
+      counts.skipped += 1;
+      counts.invoices_before_cutover += 1;
       return { kind: "done" };
     }
     await sync.settle(posting.postingId, { outcome: "release", code: null });
@@ -385,11 +412,33 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     return totals(bill, doc, source);
   }
 
+  /**
+   * MGM's own step failed for this posting (D34): a reader or a database
+   * function refused, or a bug. The posting waits as a retry does, its
+   * attempt counted and failed after the 8th, and the organization goes on
+   * with its other postings. A run whose lease has gone, or whose settle is
+   * refused too, throws as before, so its organization is counted failed.
+   */
+  async function mgmError(error: unknown): Promise<PostingResult> {
+    if (error instanceof ErpnextSyncError && error.code === LEASE_LOST) throw error;
+    console.error("[erpnext] sync posting failed", {
+      name: error instanceof Error ? error.name : typeof error,
+      code: error instanceof ErpnextSyncError ? error.code : null,
+    });
+    try {
+      await settle({ outcome: "retry", code: "mgm_error" });
+    } catch {
+      throw error;
+    }
+    counts.posting_errors += 1;
+    return { kind: "done" };
+  }
+
   try {
     return deps.kind === "customer" ? await customer() : await invoice();
   } catch (error) {
     if (error instanceof Settled) return error.result;
-    if (!(error instanceof ErpnextError)) throw error;
+    if (!(error instanceof ErpnextError)) return mgmError(error);
     const code = error.code;
     if (isTransient(code)) {
       // The books are down for every posting of the organization, not this

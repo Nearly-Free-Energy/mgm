@@ -13,6 +13,8 @@ import {
   HELD_CODES,
   ORGANIZATION_CODES,
   POSTING_CODES,
+  RETRY_CODES,
+  SKIPPED_CODES,
   SYNC_STATE_CODES,
   TRANSIENT_CODES,
 } from "../sync-codes";
@@ -61,9 +63,10 @@ describe("the job's codes and the database's lists", () => {
   it("fn_erpnext_settle takes each outcome's codes and no other", () => {
     const sql = newest(/FUNCTION public\.fn_erpnext_settle/);
     const body = sql.slice(sql.search(/FUNCTION public\.fn_erpnext_settle/));
-    expect(sorted(arrayAfter(body, /WHEN 'retry' THEN/))).toEqual(sorted(TRANSIENT_CODES));
+    expect(sorted(arrayAfter(body, /WHEN 'retry' THEN/))).toEqual(sorted(RETRY_CODES));
     expect(sorted(arrayAfter(body, /WHEN 'blocked' THEN/))).toEqual(sorted(BLOCKED_CODES));
     expect(sorted(arrayAfter(body, /WHEN 'held' THEN/))).toEqual(sorted(HELD_CODES));
+    expect(sorted(arrayAfter(body, /WHEN 'skipped' THEN/))).toEqual(sorted(SKIPPED_CODES));
     expect(sorted(arrayAfter(body, /WHEN 'release' THEN/))).toEqual(sorted(ORGANIZATION_CODES));
   });
 

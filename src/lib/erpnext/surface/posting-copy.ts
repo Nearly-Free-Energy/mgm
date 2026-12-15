@@ -32,12 +32,17 @@ export const POSTING_CODE_MESSAGES: Readonly<Record<PostingCode, string>> = {
   service_charge_item_unmapped: "The bill has a service charge and the mapping names no service charge item.",
   tier_rate_unknown: "A tier's rate could not be read from the bill.",
   invoice_empty: "The bill has nothing to charge.",
+  customer_blocked: "Its customer needs attention, so the invoice waits for it.",
+  before_cutover: "Its bill is before the cut-over date, so it is not recorded.",
+  mgm_error: "MGM's own step failed for it; the job tries it again.",
 };
 
 export const SYNC_STOP_MESSAGES: Readonly<Record<SyncStateCode, string>> = {
   ...ERPNEXT_ERROR_MESSAGES,
   mapping_required: "No account mapping is saved.",
   mapping_invalid: "The books cannot take what the mapping names. Test the connection to see what.",
+  source_id_invalid:
+    "Customer or Sales Invoice in the books no longer has MGM's source id as a unique field. Test the connection to see what.",
   connection_changed: "The connection changed while the run read it.",
   stale: "The selection, connection or mapping changed while the run worked.",
   incomplete: "The run's time ran out; the rest waits for the next run.",

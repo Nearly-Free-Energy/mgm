@@ -617,6 +617,45 @@ export type Database = {
           },
         ]
       }
+      erpnext_mapping_history: {
+        Row: {
+          changed_at: string
+          changed_by: string | null
+          id: string
+          org_id: string
+          reason: string
+          snapshot: NonNullable<Json>
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          org_id: string
+          reason: string
+          snapshot: NonNullable<Json>
+          version: number
+        }
+        Update: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          org_id?: string
+          reason?: string
+          snapshot?: NonNullable<Json>
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mapping_history_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       erpnext_mapping_tier_items: {
         Row: {
           item: string
@@ -3223,6 +3262,7 @@ export type Database = {
         Args: { _code: string; _required: boolean; _value: string }
         Returns: string
       }
+      fn_erpnext_mapping_snapshot: { Args: { _org_id: string }; Returns: Json }
       fn_erpnext_posting_due: {
         Args: {
           _cutover: string

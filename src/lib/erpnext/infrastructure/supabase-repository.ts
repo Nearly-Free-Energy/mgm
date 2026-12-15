@@ -45,12 +45,13 @@ function counted(answer: CountAnswer): ErpnextOutcome<number> {
   return { data: answer.count ?? 0, error: null };
 }
 
-/** The mapping with its two lists, in one read under the three tables' staff read policies. */
-export const MAPPING_COLUMNS =
-  "version, receivable_account, income_account, tax_account, energy_item, service_charge_item, line_shape, " +
-  "customer_group, territory, customer_contact, " +
-  "erpnext_mapping_cost_centers(microgrid_id, cost_center), erpnext_mapping_tier_items(tier, item)";
-
+/**
+ * The mapping as fn_erpnext_mapping_snapshot hands it: its names and its
+ * two lists in one read, under the staff read policies, with a cost centre
+ * whose microgrid has moved to another organization left out
+ * (20261214120000 header item 2). Every read of the mapping goes through
+ * that function, never the tables alone, which would include such a row.
+ */
 export type MappingRead = {
   version: number;
   receivable_account: string;
@@ -62,8 +63,8 @@ export type MappingRead = {
   customer_group: string | null;
   territory: string | null;
   customer_contact: boolean;
-  erpnext_mapping_cost_centers: { microgrid_id: string; cost_center: string }[] | null;
-  erpnext_mapping_tier_items: { tier: number; item: string }[] | null;
+  cost_centers: { microgrid_id: string; cost_center: string }[];
+  tier_items: { tier: number; item: string }[];
 };
 
 export function storedMapping(row: MappingRead): StoredMapping {
@@ -78,8 +79,8 @@ export function storedMapping(row: MappingRead): StoredMapping {
     customerGroup: row.customer_group,
     territory: row.territory,
     customerContact: row.customer_contact,
-    costCenters: Object.fromEntries((row.erpnext_mapping_cost_centers ?? []).map((c) => [c.microgrid_id, c.cost_center])),
-    tierItems: Object.fromEntries((row.erpnext_mapping_tier_items ?? []).map((t) => [t.tier, t.item])),
+    costCenters: Object.fromEntries(row.cost_centers.map((c) => [c.microgrid_id, c.cost_center])),
+    tierItems: Object.fromEntries(row.tier_items.map((t) => [t.tier, t.item])),
   };
 }
 
@@ -114,13 +115,13 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
     },
 
     async readMapping(organizationId) {
-      // Under the staff read policies: the caller's own organization only.
-      const answer = await supabase
-        .from("erpnext_mappings")
-        .select(MAPPING_COLUMNS)
-        .eq("org_id", organizationId)
-        .maybeSingle<MappingRead>();
-      const read = outcome<MappingRead | null>(answer, { nullable: true });
+      // Under the staff read policies: the caller's own organization only,
+      // NULL for none saved or one the caller does not reach.
+      const answer = await supabase.rpc("fn_erpnext_mapping_snapshot", { _org_id: organizationId });
+      const read = outcome<MappingRead | null>(
+        { data: answer.data as unknown as MappingRead | null, error: answer.error },
+        { nullable: true }
+      );
       if (read.error) return read;
       return { data: read.data ? storedMapping(read.data) : null, error: null };
     },

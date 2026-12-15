@@ -35,14 +35,16 @@ type Books = {
   companies?: Record<string, unknown>[];
   customer?: ErpnextDoctypeMeta;
   invoice?: ErpnextDoctypeMeta;
-  fail?: { at: "loggedUser" | "list" | "Customer" | "Sales Invoice"; code: ErpnextErrorCode };
+  fail?: { at: "loggedUser" | "list" | "Customer" | "Sales Invoice"; code: ErpnextErrorCode; frappeException?: boolean };
 };
 
 function books(setup: Books = {}) {
   const calls: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
   const failAt = (at: string) => {
-    if (setup.fail?.at === at) throw new ErpnextError(setup.fail.code);
+    if (setup.fail?.at === at) {
+      throw new ErpnextError(setup.fail.code, { frappeException: setup.fail.frappeException });
+    }
   };
   const client: ConnectionTestClient = {
     async loggedUser(options) {
@@ -185,10 +187,15 @@ describe("runConnectionTest", () => {
     [{ at: "Sales Invoice", code: "erpnext_bad_response" }, "setup", 4],
   ])("stops at the first failed call: %o", async (fail, step, callCount) => {
     const { result, calls } = await run({ fail, user: "Administrator" });
-    expect(result.error).toEqual({ code: fail.code, step });
+    expect(result.error).toEqual({ code: fail.code, step, frappeException: false });
     expect(calls).toHaveLength(callCount);
     // What was found before the failure is kept.
     expect(result.findings).toEqual(step === "login" ? [] : ["integration_user_is_administrator"]);
+  });
+
+  it("carries whether Frappe named the exception", async () => {
+    const { result } = await run({ fail: { at: "loggedUser", code: "erpnext_forbidden", frappeException: true } });
+    expect(result.error).toEqual({ code: "erpnext_forbidden", step: "login", frappeException: true });
   });
 
   it("does not swallow what is not the books' error", async () => {
@@ -223,23 +230,46 @@ describe("verificationOf", () => {
     expect(verificationOf({ findings: ["company_missing"] })).toBe(false);
     // A finding read before a passing failure is still certain.
     expect(
-      verificationOf({ findings: ["integration_user_is_administrator"], error: { code: "erpnext_timeout", step: "setup" } })
+      verificationOf({
+        findings: ["integration_user_is_administrator"],
+        error: { code: "erpnext_timeout", step: "setup", frappeException: false },
+      })
     ).toBe(false);
   });
 
-  it("records a definite refusal at sign-in as not verified", () => {
-    for (const code of ["erpnext_unauthorized", "erpnext_forbidden", "erpnext_url_refused", "erpnext_not_found"] as const) {
-      expect(verificationOf({ findings: [], error: { code, step: "login" } })).toBe(false);
+  const atLogin = (code: ErpnextErrorCode, frappeException: boolean): ConnectionTestResult => ({
+    findings: [],
+    error: { code, step: "login", frappeException },
+  });
+
+  it("records a refused key or an address MGM will not call, at sign-in, as not verified", () => {
+    for (const code of ["erpnext_unauthorized", "erpnext_url_refused"] as const) {
+      expect(verificationOf(atLogin(code, true)), code).toBe(false);
+      expect(verificationOf(atLogin(code, false)), code).toBe(false);
+    }
+  });
+
+  it("records a 403 or 404 at sign-in as not verified only when Frappe named the exception", () => {
+    for (const code of ["erpnext_forbidden", "erpnext_not_found"] as const) {
+      // Frappe's PermissionError or DoesNotExistError: the books' own refusal.
+      expect(verificationOf(atLogin(code, true)), code).toBe(false);
+      // A firewall, bot check or maintenance page in front of the books.
+      expect(verificationOf(atLogin(code, false)), code).toBeNull();
     }
   });
 
   it("records nothing for a failure that says nothing certain about the setup", () => {
-    const definite = new Set(["erpnext_unauthorized", "erpnext_forbidden", "erpnext_url_refused", "erpnext_not_found"]);
+    const definite = new Set(["erpnext_unauthorized", "erpnext_url_refused"]);
+    const definiteFromFrappe = new Set(["erpnext_forbidden", "erpnext_not_found"]);
     for (const code of codes) {
-      const atLogin: ConnectionTestResult = { findings: [], error: { code, step: "login" } };
-      if (!definite.has(code)) expect(verificationOf(atLogin), code).toBeNull();
-      if (isTransient(code)) expect(definite.has(code)).toBe(false);
-      expect(verificationOf({ findings: [], error: { code, step: "setup" } }), code).toBeNull();
+      if (!definite.has(code) && !definiteFromFrappe.has(code)) {
+        expect(verificationOf(atLogin(code, true)), code).toBeNull();
+        expect(verificationOf(atLogin(code, false)), code).toBeNull();
+      }
+      if (isTransient(code)) expect(definite.has(code) || definiteFromFrappe.has(code)).toBe(false);
+      for (const frappeException of [true, false]) {
+        expect(verificationOf({ findings: [], error: { code, step: "setup", frappeException } }), code).toBeNull();
+      }
     }
   });
 });

@@ -74,8 +74,13 @@ export type ConnectionTestStep = "login" | "setup";
 export type ConnectionTestResult = {
   /** Setup gaps found before any error; empty when the books are set up. */
   findings: ConnectionFinding[];
-  /** The call that failed, if one did. The test stops at the first. */
-  error?: { code: ErpnextErrorCode; step: ConnectionTestStep };
+  /**
+   * The call that failed, if one did. The test stops at the first.
+   * `frappeException` is ErpnextError's flag: Frappe itself named the
+   * exception, so the refusal is the books' and not something in front of
+   * them.
+   */
+  error?: { code: ErpnextErrorCode; step: ConnectionTestStep; frappeException: boolean };
 };
 
 /** The calls the test makes; an ErpnextClient has them. */
@@ -109,6 +114,26 @@ function sourceIdFindings(
   const field = fieldOf(meta, SOURCE_ID_FIELD);
   if (!field || field.fieldtype !== "Data") return [missing];
   return field.unique ? [] : [notUnique];
+}
+
+/**
+ * Whether Customer and Sales Invoice still carry `mgm_source_id` as a
+ * unique Data field: at most one finding for each, by the test's own rule
+ * (sourceIdFindings). Nothing being created twice rests on that field being
+ * unique in the books (RFC § 5.3), so the erpnext-sync job checks it on
+ * every run before it claims anything (./sync-org.ts, D35), not only when
+ * a person presses Test.
+ */
+export async function checkSourceIdFields(
+  client: Pick<ErpnextClient, "doctypeMeta">,
+  options: CallOptions = {}
+): Promise<ConnectionFinding[]> {
+  const customer = await client.doctypeMeta("Customer", options);
+  const invoice = await client.doctypeMeta("Sales Invoice", options);
+  return [
+    ...sourceIdFindings(customer, "customer_source_id_missing", "customer_source_id_not_unique"),
+    ...sourceIdFindings(invoice, "invoice_source_id_missing", "invoice_source_id_not_unique"),
+  ];
 }
 
 function seriesSetUp(meta: ErpnextDoctypeMeta, series: string): boolean {
@@ -151,7 +176,9 @@ export async function runConnectionTest(
     if (!fieldOf(invoice, INVOICE_NUMBER_FIELD)) findings.push("invoice_number_missing");
     if (!seriesSetUp(invoice, input.invoiceSeries)) findings.push("invoice_naming_series_missing");
   } catch (error) {
-    if (error instanceof ErpnextError) return { findings, error: { code: error.code, step } };
+    if (error instanceof ErpnextError) {
+      return { findings, error: { code: error.code, step, frappeException: error.frappeException } };
+    }
     throw error;
   }
   return { findings };
@@ -159,30 +186,44 @@ export async function runConnectionTest(
 
 /**
  * The codes that, answered when signing in, say for certain that the saved
- * connection cannot work as it is: the books refused the key or its user,
- * have nothing at the saved address, or the address is one MGM will not
- * call.
+ * connection cannot work as it is: the books refused the key, or the
+ * address is one MGM will not call.
  */
-const DEFINITE_AT_LOGIN: ReadonlySet<ErpnextErrorCode> = new Set([
-  "erpnext_unauthorized",
+const DEFINITE_AT_LOGIN: ReadonlySet<ErpnextErrorCode> = new Set(["erpnext_unauthorized", "erpnext_url_refused"]);
+
+/**
+ * The codes that, answered when signing in, are as certain only when
+ * Frappe itself named the exception (ErpnextError.frappeException): the
+ * books refused the key's user, or have nothing at the saved address. A web
+ * firewall, a bot check or a maintenance page in front of the books answers
+ * the same 403 or 404 without one, and says nothing about the setup.
+ */
+const DEFINITE_AT_LOGIN_FROM_FRAPPE: ReadonlySet<ErpnextErrorCode> = new Set([
   "erpnext_forbidden",
-  "erpnext_url_refused",
   "erpnext_not_found",
 ]);
+
+function definiteAtLogin(error: NonNullable<ConnectionTestResult["error"]>): boolean {
+  if (error.step !== "login") return false;
+  if (DEFINITE_AT_LOGIN.has(error.code)) return true;
+  return error.frappeException && DEFINITE_AT_LOGIN_FROM_FRAPPE.has(error.code);
+}
 
 /**
  * What the test records for the connection it tested
  * (fn_erpnext_connection_verified): true when it passed, false only when
  * the result is definite (a finding, or a definite refusal when signing
- * in), and null, record nothing, otherwise.
+ * in, DEFINITE_AT_LOGIN and DEFINITE_AT_LOGIN_FROM_FRAPPE), and null,
+ * record nothing, otherwise.
  *
  * Recording false clears a connection's verification, and the posting job
  * takes no organization whose connection is unverified. A timeout, books
  * that cannot be reached or a server error (isTransient), and an answer MGM
- * could not read, a redirect or a refusal it cannot tell the reason of, say
- * nothing certain about the setup: recording false for them would stop
- * posting for a connection that works whenever the books were briefly down
- * when someone pressed Test. So they leave the recorded state as it was and
+ * could not read, a redirect, a 403 or 404 that Frappe did not answer
+ * itself, or a refusal it cannot tell the reason of, say nothing certain
+ * about the setup: recording false for them would stop posting for a
+ * connection that works whenever the books were briefly down, or behind a
+ * firewall's check, when someone pressed Test. So they leave the recorded state as it was and
  * the test answers only the code. An error after signing in (a forbidden
  * Company read, say) is likewise not recorded; its finding-like cases are
  * answered as the code, and the job meets the same refusal itself. If the
@@ -193,7 +234,7 @@ export function verificationOf(result: ConnectionTestResult): boolean | null {
   // A gap read before a failed call is as certain as one read without it.
   if (result.findings.length > 0) return false;
   if (result.error) {
-    return result.error.step === "login" && DEFINITE_AT_LOGIN.has(result.error.code) ? false : null;
+    return definiteAtLogin(result.error) ? false : null;
   }
   return true;
 }

@@ -4,7 +4,8 @@
  * another currency than the company's left out; a longer list cut to the
  * limit and marked incomplete; a row MGM does not read answered as a bad response;
  * the first failed call in a fixed order; `energyItems`, the items sold in
- * kWh; and the lists agreeing with what checkMapping accepts.
+ * kWh in units that take fractions, found with one read of their units
+ * after the lists; and the lists agreeing with what checkMapping accepts.
  */
 import { describe, expect, it, vi } from "vitest";
 import { ErpnextError, type ErpnextErrorCode } from "../errors";
@@ -77,6 +78,36 @@ describe("listBookOptions", () => {
     });
     expect(result.options.receivableAccounts.options).toEqual([{ name: "Debtors - EE", currency: "UGX" }, { name: "Old - EE" }]);
     expect(result.options.territories).toEqual({ options: [{ name: "Territory One" }], complete: true });
+  });
+
+  it("leaves out of energyItems an item whose unit or stock unit must be a whole number, reading only the kWh items' units", async () => {
+    const { client, list } = clientWith((doctype, query) =>
+      doctype === "Item"
+        ? [
+            { name: "ELEC", stock_uom: "kWh" },
+            { name: "ELEC-NIGHT", stock_uom: "Nos", sales_uom: "Kilowatt-Hour" },
+            { name: "ELEC-SERVICE", stock_uom: "Box" },
+          ]
+        : doctype === "UOM"
+          ? [
+              { name: "kWh", must_be_whole_number: 0 },
+              { name: "Kilowatt-Hour", must_be_whole_number: 0 },
+              { name: "Nos", must_be_whole_number: 1 },
+            ].filter((row) => ((query.filters.name as [string, string[]])[1]).includes(row.name))
+          : []
+    );
+    const signal = AbortSignal.timeout(10_000);
+    const result = await listBookOptions(client, { company: COMPANY, signal });
+    if (!("options" in result)) throw new Error("expected options");
+    expect(result.options.energyItems.options.map((o) => o.name)).toEqual(["ELEC"]);
+    expect(result.options.items.options.map((o) => o.name)).toEqual(["ELEC", "ELEC-NIGHT", "ELEC-SERVICE"]);
+    expect(list.mock.calls.at(-1)).toEqual([
+      "UOM",
+      { fields: ["name", "must_be_whole_number"], filters: { name: ["in", ["Kilowatt-Hour", "Nos", "kWh"]] }, limit: 3 },
+      { signal },
+    ]);
+    const failed = clientWith((doctype) => (doctype === "Item" ? [{ name: "ELEC", stock_uom: "kWh" }] : []), { UOM: "erpnext_timeout" });
+    expect(await listBookOptions(failed.client, { company: COMPANY })).toEqual({ error: { code: "erpnext_timeout" } });
   });
 
   it("leaves out an account in another currency than the company's, and keeps one with none of its own", async () => {
@@ -171,6 +202,7 @@ describe("listBookOptions", () => {
       "Cost Center": [asRecord(queries.costCenters.filters, "Site - EE")],
       "Customer Group": [asRecord(queries.customerGroups.filters, "Electricity")],
       Territory: [asRecord(queries.territories.filters, "Uganda")],
+      UOM: [{ name: "kWh", must_be_whole_number: 0 }],
     };
     const client = {
       list: async (doctype: string, query: { filters: { name: unknown } }) => {
@@ -236,6 +268,7 @@ describe("listBookOptions", () => {
       Item: [
         item("ELEC"),
         item("ELEC-NIGHT", { stock_uom: "Nos", sales_uom: "Kilowatt-Hour" }),
+        item("ELEC-UNIT", { stock_uom: "Kilowatt-Hour" }),
         item("ELEC-PACK", { sales_uom: "Nos" }),
         item("SERVICE", { stock_uom: "Nos" }),
         item("METER", { is_stock_item: 1 }),
@@ -247,6 +280,11 @@ describe("listBookOptions", () => {
       ],
       "Customer Group": [{ name: "Electricity", is_group: 0 }, { name: "All Customer Groups", is_group: 1 }],
       Territory: [{ name: "Uganda", is_group: 0 }, { name: "All Territories", is_group: 1 }],
+      UOM: [
+        { name: "kWh", must_be_whole_number: 0 },
+        { name: "Kilowatt-Hour", must_be_whole_number: 0 },
+        { name: "Nos", must_be_whole_number: 1 },
+      ],
     };
     const matches = (row: Row, key: string, want: unknown): boolean => {
       if (Array.isArray(want) && want[0] === "in") return (want[1] as unknown[]).includes(row[key]);
@@ -265,8 +303,9 @@ describe("listBookOptions", () => {
     expect(names("receivableAccounts")).toEqual(["Debtors - EE", "Debtors Old - EE"]);
     expect(names("incomeAccounts")).toEqual(["Sales - EE"]);
     expect(names("taxAccounts")).toEqual(["VAT - EE", "Levy - EE"]);
-    expect(names("items")).toEqual(["ELEC", "ELEC-NIGHT", "ELEC-PACK", "SERVICE"]);
-    expect(names("energyItems")).toEqual(["ELEC", "ELEC-NIGHT"]);
+    expect(names("items")).toEqual(["ELEC", "ELEC-NIGHT", "ELEC-UNIT", "ELEC-PACK", "SERVICE"]);
+    // ELEC-NIGHT is sold in kWh but stocked in Nos, which must be whole.
+    expect(names("energyItems")).toEqual(["ELEC", "ELEC-UNIT"]);
 
     const base: StoredMapping = {
       version: 1,

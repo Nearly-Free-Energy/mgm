@@ -8,7 +8,7 @@
  */
 import type { IssuedInvoice } from "@/lib/billing/issued-invoices";
 import type { CustomerAccount } from "@/lib/community-management/customer-accounts";
-import type { ErpnextDoc } from "../client";
+import type { ErpnextDoc, ErpnextDoctypeMeta } from "../client";
 import { ErpnextError, type ErpnextErrorCode } from "../errors";
 import type { StoredMapping } from "../mapping";
 import { SOURCE_ID_FIELD, type PostingKind } from "../source-id";
@@ -157,6 +157,26 @@ export class FakeBooks {
     return { ...this.put(doctype, { ...doc, ...fields }) };
   }
 
+  /**
+   * How each doctype carries `mgm_source_id`, as the per-run source id check
+   * reads it (null: no such field). Set by the tests to fake books whose
+   * setup has changed.
+   */
+  readonly sourceIdField: Record<string, { fieldtype: string; unique: boolean } | null> = {
+    Customer: { fieldtype: "Data", unique: true },
+    "Sales Invoice": { fieldtype: "Data", unique: true },
+  };
+
+  async doctypeMeta(doctype: string): Promise<ErpnextDoctypeMeta> {
+    this.calls.push({ method: "doctypeMeta", doctype });
+    this.check("doctypeMeta", doctype);
+    const field = this.sourceIdField[doctype];
+    return {
+      autoname: null,
+      fields: field ? [{ fieldname: SOURCE_ID_FIELD, ...field, options: null, isCustom: true, noCopy: true }] : [],
+    };
+  }
+
   /** The mapping check's reads are faked out in the tests; a list here answers nothing. */
   async list(doctype: string): Promise<Record<string, unknown>[]> {
     this.calls.push({ method: "list", doctype });
@@ -174,6 +194,11 @@ export class FakeBooks {
   }
 }
 
+export type Books = { baseUrl: string; company: string };
+
+/** The books dueOrganization's connection names. */
+export const BOOKS: Books = { baseUrl: "https://books.example.test", company: "Example Company Ltd" };
+
 export type FakePosting = {
   id: string;
   kind: PostingKind;
@@ -182,6 +207,8 @@ export type FakePosting = {
   attempts: number;
   remoteName: string | null;
   createVersion: number | null;
+  /** The address and company the create of unknown result was sent to, beside createVersion. */
+  createBooks: Books | null;
   customerPostingId: string | null;
   lastCode: string | null;
   claimedBy: boolean;
@@ -202,6 +229,8 @@ export class FakeRepository implements ErpnextSyncRepository {
   recordAnswer: RecordRemoteAnswer = "recorded";
   /** The connection version as the database holds it now. */
   connectionVersion = 1;
+  /** The connection's address and company as the database holds them now. */
+  connectionBooks: Books = { ...BOOKS };
   /** Bills the enqueue knows, by id: their tenant and issue date. */
   readonly bills = new Map<string, { tenantId: string; issueDate: string | null }>();
   cutover: string | null = "2026-12-01";
@@ -223,6 +252,7 @@ export class FakeRepository implements ErpnextSyncRepository {
       attempts: 0,
       remoteName: null,
       createVersion: null,
+      createBooks: extra.createVersion != null ? { ...this.connectionBooks } : null,
       customerPostingId: null,
       lastCode: null,
       claimedBy: false,
@@ -239,20 +269,41 @@ export class FakeRepository implements ErpnextSyncRepository {
     return p;
   }
 
+  /** The invoice's bill is issued on or after the cut-over as it stands now. */
+  private onCutover(p: FakePosting): boolean {
+    const issued = this.bills.get(p.sourceId)?.issueDate;
+    return this.cutover !== null && issued != null && issued >= this.cutover;
+  }
+
+  private customerOf(p: FakePosting): FakePosting | undefined {
+    return this.postings.find((c) => c.id === p.customerPostingId);
+  }
+
+  /** fn_erpnext_posting_due, simplified. */
   private claimable(kind?: PostingKind, mappingVersion = this.mapping?.version ?? 0): FakePosting[] {
     return this.postings.filter((p) => {
       if (kind && p.kind !== kind) return false;
       if (p.claimedBy) return false;
+      if (p.kind === "customer") return p.status === "pending";
+      const customer = this.customerOf(p);
+      if (!customer) return false;
+      // Before the cut-over and never sent: due to be skipped.
+      if (!this.onCutover(p) && p.remoteName === null && p.createVersion === null) {
+        return p.status === "pending" || p.status === "held";
+      }
       const due =
         p.status === "pending" ||
         (p.status === "held" && (p.mappingVersion ?? 0) < mappingVersion) ||
-        (p.status === "held" && p.lastCode === "invoice_not_issued" && this.bills.get(p.sourceId)?.issueDate != null);
+        (p.status === "held" && p.lastCode === "invoice_not_issued" && this.bills.get(p.sourceId)?.issueDate != null) ||
+        (p.status === "held" && p.lastCode === "customer_blocked") ||
+        (p.status === "skipped" && p.lastCode === "before_cutover" && this.onCutover(p));
       if (!due) return false;
-      if (p.kind === "sales_invoice") {
-        const customer = this.postings.find((c) => c.id === p.customerPostingId);
-        if (!customer || customer.status !== "posted") return false;
-      }
-      return true;
+      if (customer.status === "posted") return true;
+      // A customer that needs a person: due to be held, unless it already is.
+      return (
+        (customer.status === "blocked" || customer.status === "failed") &&
+        !(p.status === "held" && p.lastCode === "customer_blocked")
+      );
     });
   }
 
@@ -292,11 +343,31 @@ export class FakeRepository implements ErpnextSyncRepository {
     if (connectionVersion !== this.connectionVersion || mappingVersion !== this.mapping?.version) return [{ disposition: "stale" }];
     const rows: ClaimRow[] = [];
     for (const p of this.claimable(kind, mappingVersion).slice(0, limit)) {
+      if (p.kind === "sales_invoice") {
+        if (p.remoteName === null && p.createVersion === null && !this.onCutover(p)) {
+          p.status = "skipped";
+          p.lastCode = "before_cutover";
+          rows.push({ disposition: "skipped", postingId: p.id, errorCode: "before_cutover" });
+          continue;
+        }
+        const customer = this.customerOf(p);
+        if (customer && (customer.status === "blocked" || customer.status === "failed")) {
+          p.status = "held";
+          p.lastCode = "customer_blocked";
+          p.mappingVersion = mappingVersion;
+          rows.push({ disposition: "held", postingId: p.id, errorCode: "customer_blocked" });
+          continue;
+        }
+      }
       if (p.remoteName === null && p.createVersion !== null && p.createVersion !== this.connectionVersion) {
-        p.status = "blocked";
-        p.lastCode = "connection_changed";
-        rows.push({ disposition: "blocked", postingId: p.id, errorCode: "connection_changed" });
-        continue;
+        // D4: other books block; the same books only move the version.
+        if (p.createBooks?.baseUrl !== this.connectionBooks.baseUrl || p.createBooks?.company !== this.connectionBooks.company) {
+          p.status = "blocked";
+          p.lastCode = "connection_changed";
+          rows.push({ disposition: "blocked", postingId: p.id, errorCode: "connection_changed" });
+          continue;
+        }
+        p.createVersion = this.connectionVersion;
       }
       if (p.attempts >= 8) {
         p.status = "failed";
@@ -324,13 +395,23 @@ export class FakeRepository implements ErpnextSyncRepository {
 
   async beginCreate(postingId: string): Promise<BeginCreateAnswer> {
     const p = this.byId(postingId);
-    if (this.beginCreateAnswer === "ok") p.createVersion = this.connectionVersion;
-    if (this.beginCreateAnswer === "blocked") {
+    let answer = this.beginCreateAnswer;
+    if (answer === "ok" && p.kind === "sales_invoice" && !this.onCutover(p)) answer = "skipped";
+    if (answer === "ok") {
+      p.createVersion = this.connectionVersion;
+      p.createBooks = { ...this.connectionBooks };
+    }
+    if (answer === "blocked") {
       p.status = "blocked";
       p.lastCode = "connection_changed";
       p.claimedBy = false;
     }
-    return this.beginCreateAnswer;
+    if (answer === "skipped") {
+      p.status = "skipped";
+      p.lastCode = "before_cutover";
+      p.claimedBy = false;
+    }
+    return answer;
   }
 
   async recordRemote(postingId: string, remoteName: string): Promise<RecordRemoteAnswer> {
@@ -430,8 +511,8 @@ export class FakeRepository implements ErpnextSyncRepository {
 export function dueOrganization(extra: Partial<DueOrganization> = {}): DueOrganization {
   return {
     orgId: ORG,
-    baseUrl: "https://books.example.test",
-    company: "Example Company Ltd",
+    baseUrl: BOOKS.baseUrl,
+    company: BOOKS.company,
     apiKey: "key",
     connectionVersion: 1,
     customersMode: "on",

@@ -45,8 +45,9 @@ export const SYNC_LIMITS = Object.freeze({
 
 /**
  * How long the books may take (RFC #494 § 14 amendment 8). Each call has
- * its own limit, a posting's calls together have another, and so does the
- * mapping check; a posting or a mapping check starts only before the
+ * its own limit, a posting's calls together have another, and so do the
+ * mapping check and the source id check after it, together
+ * (MAPPING_CHECK_MS); a posting or a mapping check starts only before the
  * lease's deadline, so the longest work in flight at the deadline is the
  * longer of the two. Every one is below the lease's margin
  * (WORKER_LEASE_MARGIN_SECONDS): a call still running when the lease ends

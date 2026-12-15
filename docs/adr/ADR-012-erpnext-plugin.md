@@ -93,7 +93,8 @@ disagree.
 10. **Only bills issued on or after the cut-over date are sent; no
     backfill** (14 December item 4). The cut-over is checked when a bill is
     scanned, when its posting is enqueued, claimed and just before its
-    invoice is created, so moving it later takes effect at once.
+    invoice is created, so moving it later takes effect at once: an invoice
+    whose bill it has moved past is skipped `before_cutover` (D33).
 
 11. **Nothing is recorded twice** (RFC § 5.3). Each document carries a
     unique `mgm_source_id`; the job looks for it before every create,
@@ -108,9 +109,9 @@ disagree.
     before its name is recorded, the job records the name under the
     connection row's `FOR SHARE` lock and only if the address and company
     are still the ones it sent the document to; and a create whose result
-    is unknown is read back only against the connection version it went
-    through (`connection_version`, written just before each insert), and
-    is otherwise blocked `connection_changed`.
+    is unknown is read back only in the books it was sent to (the
+    address and company written with `connection_version` just before each
+    insert), and is otherwise blocked `connection_changed` (D4).
 
 13. **MGM changes only a customer it created** (amendment 2):
     `customerUpdate` is the only path to an update, and answers nothing
@@ -118,7 +119,8 @@ disagree.
 
 14. **The mapping is checked against the books before each run** (14
     December item 3). An organization whose check fails or finds anything
-    has none of its postings touched in that run.
+    has none of its postings touched in that run. So is `mgm_source_id`,
+    which rule 11 rests on (D35).
 
 15. **Failures** (14 December item 4). A passing failure (unreachable,
     timeout, server error) is retried by the first run at least 15 minutes
@@ -136,10 +138,10 @@ disagree.
 | | Choice |
 |---|---|
 | D1 | The cut-over is compared with the bill's issue date (14 December), not its period's end (RFC § 11); the contract's `periodEndedOnOrAfter` became `issuedOnOrAfter`. |
-| D2 | With customers on and invoices off, customers are recorded for the tenants of bills issued since the cut-over, and none without a cut-over date. |
+| D2 | With customers on and invoices off, customers are recorded for the tenants of bills issued since the cut-over. A cut-over date is required whenever customers or invoices are on (`fn_erpnext_save_selection`, `erpnext_cutover_required`), so the sync state never reads healthy while nothing is recorded; the job takes no organization without one (`fn_erpnext_sync_due`, and the claim claims nothing). (Changed on review: as first built, customers on with no cut-over recorded nothing and reported nothing.) |
 | D3 | A saved mapping is needed for customers too (`mapping_required`). |
-| D4 | The repair guard compares connection versions, so a key rotation blocks a posting whose create had an unknown result; a posting that only retried is not blocked. |
-| D5 | A customer is refreshed (as `customerUpdate` says) when one of its tenant's invoices is created; a failed refresh does not stop the invoice. A customer the books no longer hold under its recorded name is blocked `remote_missing` there, since a posted customer is never taken again, and its invoice waits, `pending` with `customer_missing`, until the customer is posted again. |
+| D4 | The repair guard compares the books a create of unknown result was sent to: `fn_erpnext_begin_create` records the connection's address and company (`create_base_url`, `create_company`) beside its version. A posting whose create went to another address or company than the connection's now is blocked `connection_changed`; one sent to the same books through an older version (any save that passes a secret adds 1, the same secret included, which is what a person does after an outage) moves to the current version and is claimed, and the lookup by the unique `mgm_source_id` adopts the document if it is there. A posting that only retried is never blocked. (Changed on review: as first built, any new version blocked, permanently under D15, and the document could sit in the books with no recorded name, unseen by amendment 6's in-use check.) |
+| D5 | A customer is refreshed (as `customerUpdate` says) when one of its tenant's invoices is created; a failed refresh does not stop the invoice. A customer the books no longer hold under its recorded name is blocked `remote_missing` there, since a posted customer is never taken again, and its invoice goes back to `pending` with `customer_missing`; the next claim holds it `customer_blocked`, since its customer is now blocked (D32), and it goes on once the customer is posted again. |
 | D6 | When the books cannot be reached or fail on their side, the posting is retried and the organization stops for that run, so an outage spends one posting's attempt, not every claimed posting's, and leaves the run's time to other organizations. When the books refuse the connection or the role, the organization stops for that run and its sync state records the code. The posting keeps its attempt and waits as a retry does, failing after the 8th, since the same answer can come from one document (a record the role may not read); with its attempt refunded it would be claimed first, and stop the organization, on every run. The connection is not unverified automatically. |
 | D7 | `erpnext_forbidden`, `erpnext_bad_response`, and `erpnext_not_found` from a list or an insert are the organization's (the organization stops), so one fault of the role or the server does not block every posting. `erpnext_rejected`, and a recorded invoice with a `docstatus` Frappe never answers, block the posting. |
 | D8 | An invoice found already submitted, with totals that agree, is `posted`; one cancelled is blocked `remote_cancelled`. |
@@ -151,7 +153,7 @@ disagree.
 | D14 | `docs/runbooks/dek.md` and the restore's decryption check include `erpnext_connection_secrets`. |
 | D15 | Nothing unblocks a posting until the retry action ships; ship it before invoices go on in production. **Resolved** by the pages' pull request: `fn_erpnext_retry_posting` (`20261215110000`) and `erpnext.retry-posting` (D19). |
 | D16 | Linking a tenant to an existing customer is out of scope. |
-| D17 | An organization with billing or community management off is skipped, as `fn_monitoring_due` skips one with Metering off. |
+| D17 | An organization with billing or community management off is skipped, as `fn_monitoring_due` skips one with Metering off; `fn_erpnext_begin_create` also answers `stale` while either is off, so turning one off during a run stops that organization's creates at once. |
 | D18 | `fn_erpnext_save_connection`'s in-use check does not also refuse while a create's result is unknown; the repair guard blocks instead. |
 
 ### The pages' choices (the pull request that built them)
@@ -171,6 +173,15 @@ disagree.
 | D29 | The postings are listed per organization, not per billing period as RFC § 6.3 drew it, since customers belong to no period. A per-period section on the period's review comes with reading documents back (§ 6.5). |
 | D30 | **An insert the books refuse is not a create of unknown result.** When the books answer an insert with a 4xx that is not a duplicate (`erpnext_rejected`), the job blocks the posting through `fn_erpnext_create_refused`, which also clears `connection_version`, `create_base_url` and `create_company` in the same transaction: the books created nothing, and with them kept, a connection moved to other books (which the in-use check allows) would leave the posting blocked for good. Every other block keeps them, since a refusal by another call says nothing about an earlier insert. |
 | D31 | The watcher's "waited more than a day" counts only postings the job could take (`fn_erpnext_waiting_count`, `SECURITY INVOKER`, granted to `authenticated` alone): an invoice whose bill is before the cut-over is left out, so moving the cut-over later does not warn about the bills it excluded for as long as invoices stay on. The page's *Waiting* filter still lists them, each saying its bill is before the cut-over. |
+
+### Decided on review of the job's pull request (#516)
+
+| | Choice |
+|---|---|
+| D32 | An invoice whose customer posting is `blocked` or `failed` is held `customer_blocked` by the claim, its attempt untouched, and taken again once the customer is posted (after a person's retry), whatever the mapping does; it never waits as an ordinary `pending` posting. The run counts it (`held`, `invoices_customer_blocked`). |
+| D33 | An invoice whose bill is now issued before the cut-over is skipped `before_cutover`: by the claim when nothing of it was ever sent, and otherwise by `fn_erpnext_begin_create`, after the job has looked for the document by its source id and found none (a recorded name is read back as usual). A posting skipped so is taken again if the cut-over moves back to or before the bill's issue date. The run counts it (`skipped`, `invoices_before_cutover`). As first built, such an invoice stayed `pending` and was never due again. |
+| D34 | When MGM's own step fails for one posting (billing's or community management's reader refuses, a job function refuses, a bug), that posting is settled for a retry with `mgm_error`, its attempt counted, waiting as a transient failure does and failed after the 8th, and the organization goes on with its other postings; the run settles `succeeded` and counts it (`posting_errors`). Only a run whose lease has gone (`worker_lease_not_live`), or whose settle is refused too, still fails the organization. As first built, any such error failed the organization, and the posting, claimed first on each later run, failed every run for about two hours. |
+| D35 | Each run, after the mapping check and within the same 20 seconds, also checks that Customer and Sales Invoice still carry `mgm_source_id` as a unique Data field (`checkSourceIdFields`, the connection test's own rule), since nothing being created twice rests on it and only the connection test checked it. A finding stops the organization with `source_id_invalid`, a failed read with the books' code, and no posting is touched. The connection stays verified: the test records a finding, the job does not. |
 
 ## Consequences
 

@@ -9,8 +9,9 @@
  *
  * `erpnext.save-mapping` is "safe": the first send stores the mapping, and
  * the second, the same body, finds it as it is and changes nothing, not its
- * version, its time or who changed it, nor a cost centre or tier item
- * (fn_erpnext_save_mapping, 20261214120000). Two cases, in order: a first
+ * version, its time or who changed it, nor a cost centre or tier item, and
+ * writes no row of the mapping's history (fn_erpnext_save_mapping,
+ * 20261214120000). Two cases, in order: a first
  * mapping, with both microgrids' cost centres and two tiers' items, stored
  * where none was; then a changed one on top of it, which drops a tier's
  * item, moves a microgrid's cost centre and drops the other's, so the first

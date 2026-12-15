@@ -24,7 +24,7 @@ Nothing else ERPNext can do is offered. Its sales pipeline, purchases, stock and
 ## What this release stores
 
 - **The connection.** The address of the organization's ERPNext, the company in it, the API key of a user made for MGM in ERPNext, and whether the connection passed its last test. The API secret is stored encrypted with the installation's credential key ([runbook](/runbooks/dek)) in a table no signed-in person can read; only the test decrypts it, on the server, after checking that the person may act for the organization.
-- **The selection.** Whether customers are recorded, whether invoices are drafted, and the day posting starts from. Drafting invoices needs a saved account mapping.
+- **The selection.** Whether customers are recorded, whether invoices are drafted, and the day posting starts from. Turning either on needs that day, and drafting invoices needs a saved account mapping.
 - **The account mapping.** The names, in the organization's books, of the accounts, items and cost centres each part of a bill goes to, and how a customer MGM creates is filed ([below](#mapping-the-books)).
 - **The postings.** One record for each document MGM owes the books, with its state ([statuses](#statuses-and-codes)).
 - **The sync state.** For each organization, when the job last ran for it, whether it ran to the end, and if not, why ([codes](#statuses-and-codes)).
@@ -64,7 +64,7 @@ Nothing is offered while its kind (customers or invoices) is turned off.
 Someone with the System Manager role in ERPNext does this once, before the connection is tested. MGM never changes ERPNext's setup itself: the test only reports what is missing.
 
 1. **An integration user.** Make a user in ERPNext for MGM alone, not Administrator, and give it an API key and secret (the user's settings, *API Access*). Give it a role of its own with:
-   - Read on Company, Account, Cost Center, Item, Customer Group and Territory: the test, the mapping's lists and the check before each run read those;
+   - Read on Company, Account, Cost Center, Item, UOM (units of measure), Customer Group and Territory: the test, the mapping's lists and the check before each run read those. Without Read on UOM the mapping check stops with `erpnext_forbidden` and the mapping's lists do not load, once any item is sold in kWh;
    - Read, Create and Write on **Customer**: MGM creates a customer for each tenant it bills, and updates only the customers it created;
    - Read, Create and Write on **Sales Invoice**, without Submit: MGM creates drafts and never submits one. Submit is added only when posting comes, with receipts;
    - Create on **Contact**, only if the mapping sends contact details: ERPNext files a customer's email and phone as a Contact.
@@ -82,7 +82,7 @@ The test (`erpnext.test-connection`) signs in as the integration user and reads 
 
 - **It passes:** the connection is recorded as tested. A saved change to the address, company, key or secret makes it untested again.
 - **It finds something missing:** each finding below is listed, and the connection is recorded as not tested.
-- **It cannot finish:** the reason is given. When ERPNext refused the key or its user, or has nothing at the address, the connection is recorded as not tested. When ERPNext could not be reached, timed out, failed on its side or answered in a form MGM does not read, nothing is recorded, so a connection that worked stays tested; test again later.
+- **It cannot finish:** the reason is given. When ERPNext refused the key, or ERPNext itself said the key's user may not sign in or that nothing is at the address, the connection is recorded as not tested. When ERPNext could not be reached, timed out, failed on its side or answered in a form MGM does not read, or something in front of it (a web firewall, a bot check or a maintenance page) refused the request, nothing is recorded, so a connection that worked stays tested; test again later.
 
 | Finding | What to do |
 |---|---|
@@ -108,6 +108,7 @@ When the connection passes, the test checks the saved mapping. The connection st
 | `wrong_type` | An account of the wrong type for its field, or an item that is not a sales item, is kept in stock, or is a template of variants (see [the table above](#mapping-the-books)). |
 | `wrong_currency` | The account is in a currency other than the company's. |
 | `wrong_unit` | With *quantity* tier lines, the energy item or a tier item is not sold in kWh: its sales unit, or its stock unit where it has none, is not *kWh* or *Kilowatt-Hour* (see [the table above](#mapping-the-books)). |
+| `whole_unit` | With *quantity* tier lines, the energy item or a tier item is sold in kWh, but that unit, or the item's stock unit, has *Must be whole number* ticked in ERPNext. A tier's kWh has three decimals, which ERPNext refuses in such a unit. Untick it on the unit (UOM), or stock the item in a unit that takes fractions. |
 
 When a call fails while the mapping is checked, the reason is given as for the connection. The connection is still recorded as tested, and nothing about the mapping is recorded.
 
@@ -120,7 +121,7 @@ The account mapping (`erpnext.save-mapping`) names, once, where in the organizat
 | Receivable account | An account of the company of type *Receivable*, not a group, not disabled, in the company's currency. Each bill is owed in it. |
 | Income account | An account of the company with root type *Income*, not a group, not disabled, in the company's currency. A bill's energy and service charge are income in it. |
 | Tax account | An account of the company of type *Tax* or *Chargeable*, not a group, not disabled, in the company's currency. Leave it blank if the organization charges no tax; a bill with tax is then held, never posted without it. |
-| Energy item | An item that is a sales item, not disabled, not kept in stock and not a template of variants. Each tier's energy is sold as it, unless the tier has its own item. With *quantity* tier lines it must be sold in kWh: MGM sends a tier's kWh as the quantity and no unit, so ERPNext takes the item's own, its sales unit or, where it has none, its stock unit. Name that unit *kWh*, or use ERPNext's *Kilowatt-Hour*; capitals do not matter. |
+| Energy item | An item that is a sales item, not disabled, not kept in stock and not a template of variants. Each tier's energy is sold as it, unless the tier has its own item. With *quantity* tier lines it must be sold in kWh: MGM sends a tier's kWh as the quantity and no unit, so ERPNext takes the item's own, its sales unit or, where it has none, its stock unit. Name that unit *kWh*, or use ERPNext's *Kilowatt-Hour*; capitals do not matter. Neither that unit nor the item's stock unit may have *Must be whole number* ticked, since a tier's kWh has three decimals. |
 | Service charge item | An item as above, in any unit: a service charge is one line of quantity 1. Leave it blank if no tariff has a service charge; a bill with one is then held. |
 | Tier items | An item as above, sold in kWh with *quantity* tier lines, for a tier, by its position in the tariff: 1 is the first tier, up to 20. Optional; a tier with none is sold as the energy item. A tier is named by position, not label, so renaming a tier changes nothing, but adding or removing one moves which item the tiers after it take. Only the items move; the amounts, accounts and cost centres do not. |
 | Tier lines | *quantity*: each tier's kWh at its rate. ERPNext works each line's amount out again, and a bill whose total then differs from MGM's is held, never posted. *amount*: each tier's amount as MGM calculated it, with the kWh and rate in the line's description, which always agrees. |
@@ -130,12 +131,14 @@ The account mapping (`erpnext.save-mapping`) names, once, where in the organizat
 
 Each save replaces the whole mapping: a microgrid or tier left out of the lists has no cost centre or item of its own afterwards.
 
+Each change makes a new version of the mapping, and MGM keeps every version, with who saved it and when, so a posting can be traced to the mapping it was made with. Deleting a microgrid removes its cost centre and makes a new version too, saved by no one. A microgrid moved to another organization keeps no cost centre in the old one: the old organization's mapping leaves it out, and the new organization maps it in its own.
+
 ## What is sent and when
 
 Every 15 minutes a job (`erpnext-sync`) takes each organization with the plugin on, Billing and Community management on, a tested connection and at least one of customers or invoices chosen. For each, in turn:
 
-1. It reads the bills of closed periods issued on or after the cut-over date. Nothing issued before it is ever sent, and nothing is sent at all without a cut-over date, customers included. Moving the cut-over later takes effect at once, for bills not yet sent.
-2. It reads the saved mapping and checks it against ERPNext, as the test does. If no mapping is saved, the check fails, or it finds anything, nothing is sent for the organization in this run.
+1. It reads the bills of closed periods issued on or after the cut-over date. Nothing issued before it is ever sent, and choosing customers or invoices needs a cut-over date, customers included. Moving the cut-over later takes effect at once: an invoice not yet sent whose bill is now before it is marked `skipped` with `before_cutover`, and is taken again if the cut-over moves back.
+2. It reads the saved mapping and checks it against ERPNext, as the test does, and checks that Customer and Sales Invoice still have `mgm_source_id` as a unique Data field. If no mapping is saved, either check fails, or it finds anything, nothing is sent for the organization in this run.
 3. For each tenant of those bills, while customers are on: it creates a **Customer**, named as the tenant is, with their customer type and tax number, the mapping's customer group and territory, and their email and phone only if the mapping sends contact details. A customer MGM created is updated when its tenant's name, type or tax number changes, before one of its invoices is drafted. A customer MGM did not create (one carrying no `mgm_source_id` of this tenant) is never changed.
 4. For each bill, while invoices are on and once its tenant's customer is recorded: it creates a draft **Sales Invoice** in the series `MGM-.YYYY.-`, dated the bill's issue date, with a line for each tier, the service charge and the tax as MGM stored them, and a link to the bill in MGM in its remarks. It then compares the draft's totals with the bill's, and a draft whose totals differ is left in ERPNext and marked `total_mismatch`, for a person.
 
@@ -150,34 +153,37 @@ Each posting, a customer or an invoice, has a status:
 | Status | What it means |
 |---|---|
 | `pending` | Waiting to be sent, now or after its next retry. |
-| `held` | Waiting for the mapping to change (a code below names what it lacks), or for the bill to get its invoice number. Taken again once the mapping is saved with a change, or the bill is numbered. |
+| `held` | Waiting for the mapping to change (a code below names what it lacks), for the bill to get its invoice number, or for the invoice's customer to be recorded. Taken again once the mapping is saved with a change, the bill is numbered, or the customer is recorded. |
 | `drafted` | The invoice is a draft in ERPNext. A person submits it there. |
 | `posted` | The customer is recorded, or the invoice was found already submitted in ERPNext with the bill's totals. |
 | `blocked` | It needs a person: see its code, and [Retry now](#retry-now). |
 | `failed` | ERPNext could not be reached, or refused the key or its user's role, in eight tries, 15 minutes apart at first and up to 12 hours apart. [Retry now](#retry-now) gives it eight more. |
-| `skipped` | A bill with nothing to charge. Nothing is recorded for it. |
+| `skipped` | A bill with nothing to charge, or one now issued before the cut-over. Nothing is recorded for it. |
 
 Its code says why it is not done:
 
 | Code | Status | What to do |
 |---|---|---|
 | `erpnext_unreachable`, `erpnext_timeout`, `erpnext_unavailable` | `pending`, then `failed` | ERPNext could not be reached, did not answer in time or failed on its side. Tried again later by itself. |
+| `mgm_error` | `pending`, then `failed` | MGM could not read the tenant or bill, or its own database refused a step, for this one posting. Tried again later by itself, as above; the organization's other postings go on. If it keeps failing, tell the operator. |
 | `erpnext_rejected` | `blocked` | ERPNext refused the record. Check the customer or bill against ERPNext's own rules for it. |
 | `total_mismatch` | `blocked` | The draft's totals differ from the bill's. The draft is in ERPNext; compare the two before anyone submits it. With *quantity* tier lines this is ERPNext's rounding; *amount* lines always agree. |
 | `remote_missing` | `blocked` | The document MGM recorded is no longer in ERPNext: someone deleted it. |
 | `remote_cancelled` | `blocked` | The invoice was cancelled in ERPNext. Delete it there, then [Retry now](#retry-now). |
-| `customer_missing` | `pending` | The invoice's customer is no longer in ERPNext. The customer is marked `blocked` with `remote_missing`, and the invoice waits until the customer is recorded again, then goes on by itself. |
+| `customer_missing` | `pending`, then `held` | The invoice's customer is no longer in ERPNext. The customer is marked `blocked` with `remote_missing`, and the invoice goes back to `pending` with this code; the next run's claim, often in the same run, holds it with `customer_blocked` (below). Once the customer is recorded again, the invoice goes on by itself. |
 | `duplicate_unresolved` | `blocked` | ERPNext said the source id is taken, but MGM could not find the document that has it. |
-| `connection_changed` | `blocked` | The connection changed (its key or secret included) while a document's creation was in flight, so whether it reached the books it was meant for is not known. [Retry now](#retry-now) once the connection names those books. |
+| `connection_changed` | `blocked` | The connection's address or company changed (its key or secret included) while a document's creation was in flight, so whether it reached the books it was meant for is not known. [Retry now](#retry-now) once the connection names those books. A new key or secret alone, the same one saved again included, blocks nothing: once the connection is tested again, the document is looked for in the same books by its `mgm_source_id` and taken if it is there. |
 | `source_missing` | `blocked` | The tenant or bill is no longer one of the organization's. If a document for it had already reached ERPNext, its name is recorded with the posting. |
 | `invoice_not_ready` | `blocked` | The bill stores no parts, or its parts do not add up, so it cannot be recorded as it is. |
 | `currency_mismatch` | `blocked` | The bill is in a currency other than the company's. |
 | `attempts_exhausted` | `failed` | Eight runs were cut off while sending it. |
 | `cost_center_unmapped`, `tax_account_unmapped`, `service_charge_item_unmapped`, `tier_rate_unknown` | `held` | The mapping has no cost centre for the bill's microgrid, no tax account or service charge item for a bill that has them, or the tariff's tier has no rate for *quantity* lines. Save the mapping with it. |
 | `invoice_not_issued` | `held` | The bill has no invoice number yet. Taken again once it has one. |
+| `customer_blocked` | `held` | The invoice's customer is `blocked` or `failed`, so it needs a person first. Deal with the customer's own code; once the customer is recorded, its invoices go on by themselves. |
 | `invoice_empty` | `skipped` | Nothing to charge. |
+| `before_cutover` | `skipped` | The bill was issued before the cut-over as it stands now (it was moved later after the bill was found). Taken again if the cut-over moves back to the bill's issue date or before it. |
 
-The organization's sync state records why its part of the last run stopped early, if it did: `mapping_required` (no mapping saved), `mapping_invalid` (the check found something), `connection_changed` (the connection changed during the run), `stale` (the plugin, a choice, the connection or the mapping changed during the run), `incomplete` (the run's minute or a cap came first; the rest goes next run), `organization_failed` (MGM's own step failed), or one of the `erpnext_` codes above, when ERPNext could not be reached or failed on its side, refused the key or its user's role, or answered in a form MGM does not read. Those stop the organization for that run. The posting that drew the answer keeps the code and is tried again later, as when ERPNext cannot be reached, and fails after its eighth try, since the answer can come from that one record (one its user may not read); the others are not touched.
+The organization's sync state records why its part of the last run stopped early, if it did: `mapping_required` (no mapping saved), `mapping_invalid` (the check found something), `source_id_invalid` (Customer or Sales Invoice no longer has `mgm_source_id` as a unique Data field; put it back and nothing else needs doing), `connection_changed` (the connection changed during the run), `stale` (the plugin, a choice, the connection or the mapping changed during the run), `incomplete` (the run's minute or a cap came first; the rest goes next run), `organization_failed` (MGM's own step failed), or one of the `erpnext_` codes above, when ERPNext could not be reached or failed on its side, refused the key or its user's role, or answered in a form MGM does not read. Those stop the organization for that run. The posting that drew the answer keeps the code and is tried again later, as when ERPNext cannot be reached, and fails after its eighth try, since the answer can come from that one record (one its user may not read); the others are not touched.
 
 ## While it is off
 

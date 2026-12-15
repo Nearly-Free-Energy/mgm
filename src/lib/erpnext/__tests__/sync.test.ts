@@ -273,6 +273,38 @@ describe("nothing is created twice", () => {
     expect(result.counts.invoices_adopted).toBe(1);
   });
 
+  it("adopts, and does not block, a document whose insert timed out once the same secret is saved and tested again (D4)", async () => {
+    for (const elsewhere of [false, true]) {
+      const { repo, books, run } = harness({ org: { invoicesMode: "off" } });
+      // The books create the customer, but the answer never arrives.
+      const insert = books.insertDraft.bind(books);
+      vi.spyOn(books, "insertDraft").mockImplementationOnce(async (doctype, fields) => {
+        await insert(doctype, fields);
+        throw new ErpnextError("erpnext_timeout");
+      });
+      const first = await run();
+      expect(first.counts).toMatchObject({ retried: 1 });
+      expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "pending", remoteName: null, createVersion: 1 });
+
+      // The same secret saved again adds 1 to the version; a test verifies it.
+      repo.connectionVersion = 2;
+      const books2 = elsewhere ? { baseUrl: "https://other.example.test", company: repo.connectionBooks.company } : repo.connectionBooks;
+      repo.connectionBooks = books2;
+      Object.assign(repo.orgs[0], { connectionVersion: 2, baseUrl: books2.baseUrl });
+      const second = await run();
+      if (elsewhere) {
+        // Sent to other books: whether it reached the books meant is not known.
+        expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "blocked", lastCode: "connection_changed", remoteName: null });
+        expect(second.counts).toMatchObject({ blocked: 1, customers_adopted: 0 });
+      } else {
+        expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "posted", remoteName: "Tenant 1", createVersion: 2 });
+        expect(second.counts).toMatchObject({ customers_adopted: 1, customers_created: 0, blocked: 0 });
+      }
+      expect(books.count("insertDraft")).toBe(1);
+      expect(books.all("Customer")).toHaveLength(1);
+    }
+  });
+
   it.each(["customer", "sales_invoice"] as const)(
     "records the %s a create of unknown result left in the books before blocking it whose record is gone",
     async (kind) => {
@@ -525,6 +557,36 @@ describe("held, skipped and the organization's stops", () => {
     }
   });
 
+  it("claims nothing when mgm_source_id is no longer a unique Data field on Customer or Sales Invoice, or the check fails (D35)", async () => {
+    const changes: [string, { fieldtype: string; unique: boolean } | null][] = [
+      ["Customer", { fieldtype: "Data", unique: false }],
+      ["Sales Invoice", null],
+      ["Sales Invoice", { fieldtype: "Int", unique: true }],
+    ];
+    for (const [doctype, field] of changes) {
+      const h = harness();
+      h.books.sourceIdField[doctype] = field;
+      const result = await h.run();
+      expect(lastMark(h.repo)?.code, doctype).toBe("source_id_invalid");
+      expect(result.counts).toMatchObject({ organizations_source_id_invalid: 1, claimed: 0 });
+      expect(h.books.calls.every((c) => c.method === "doctypeMeta")).toBe(true);
+      expect(h.repo.postings.every((p) => p.attempts === 0 && p.status === "pending")).toBe(true);
+    }
+
+    const down = harness();
+    down.books.fail("doctypeMeta", "erpnext_unavailable", { doctype: "Customer" });
+    await down.run();
+    expect(lastMark(down.repo)?.code).toBe("erpnext_unavailable");
+    expect(down.books.count("insertDraft")).toBe(0);
+    expect(down.repo.postings.every((p) => p.attempts === 0 && p.status === "pending")).toBe(true);
+
+    // Set up as the connection test wants it, the run checks both doctypes and goes on.
+    const ok = harness();
+    await ok.run();
+    expect(ok.books.calls.filter((c) => c.method === "doctypeMeta").map((c) => c.doctype)).toEqual(["Customer", "Sales Invoice"]);
+    expect(ok.repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "drafted" });
+  });
+
   it("records nothing for an organization whose plugin went off before the secret was read", async () => {
     const h = harness();
     h.repo.secretError = new ErpnextSyncError("off", "erpnext_disabled");
@@ -533,12 +595,69 @@ describe("held, skipped and the organization's stops", () => {
     expect(result.counts).toMatchObject({ organizations: 0, organizations_skipped: 1 });
   });
 
-  it("without a cut-over date scans nothing and calls nothing (D2)", async () => {
-    const h = harness({ org: { cutoverDate: null, invoicesMode: "off" } });
-    await h.run();
-    expect(h.issuedInvoices.list).not.toHaveBeenCalled();
-    expect(h.books.calls).toEqual([]);
-    expect(lastMark(h.repo)?.code).toBeNull();
+  it("holds, counted, the invoices of a customer that needs a person, and takes them again once it is posted (D32)", async () => {
+    const { repo, books, run } = harness({ bills: [invoice(1), invoice(2, { tenantId: tenantId(1) })] });
+    repo.add("customer", tenantId(1), { status: "blocked", lastCode: "erpnext_rejected" });
+    for (const n of [1, 2]) repo.add("sales_invoice", billId(n), { customerPostingId: `customer:${tenantId(1)}` });
+    const result = await run();
+    for (const n of [1, 2]) {
+      expect(repo.posting("sales_invoice", billId(n))).toMatchObject({ status: "held", lastCode: "customer_blocked", attempts: 0 });
+    }
+    expect(result.counts).toMatchObject({ held: 2, invoices_customer_blocked: 2, claimed: 0 });
+    expect(books.count("insertDraft")).toBe(0);
+
+    // Held, they are not taken again while the customer still needs a person.
+    const second = await run();
+    expect(second.counts).toMatchObject({ held: 0, claimed: 0 });
+
+    // A failed customer holds them as well; once posted again (a person's retry), they go on by themselves.
+    Object.assign(repo.posting("customer", tenantId(1))!, { status: "failed", lastCode: "attempts_exhausted" });
+    await run();
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "held", lastCode: "customer_blocked" });
+    books.put("Customer", { name: "Tenant 1", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    Object.assign(repo.posting("customer", tenantId(1))!, { status: "posted", remoteName: "Tenant 1", lastCode: null });
+    await run();
+    for (const n of [1, 2]) expect(repo.posting("sales_invoice", billId(n))).toMatchObject({ status: "drafted" });
+  });
+
+  it("skips, counted, an invoice whose bill the cut-over moved past, and takes it again if the cut-over moves back (D33)", async () => {
+    const { repo, books, run } = harness({ bills: [invoice(1), invoice(2, { issueDate: "2026-12-05" })] });
+    repo.add("customer", tenantId(1), { status: "posted", remoteName: "Tenant 1" });
+    repo.add("customer", tenantId(2), { status: "posted", remoteName: "Tenant 2" });
+    books.put("Customer", { name: "Tenant 1", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    repo.add("sales_invoice", billId(1), { customerPostingId: `customer:${tenantId(1)}` });
+    repo.add("sales_invoice", billId(2), { customerPostingId: `customer:${tenantId(2)}`, status: "held", lastCode: "cost_center_unmapped" });
+    // The cut-over moved later than both bills since they were enqueued.
+    repo.cutover = "2026-12-10";
+    repo.orgs[0] = { ...repo.orgs[0], cutoverDate: "2026-12-10" };
+    const result = await run();
+    for (const n of [1, 2]) {
+      expect(repo.posting("sales_invoice", billId(n))).toMatchObject({ status: "skipped", lastCode: "before_cutover", attempts: 0 });
+    }
+    expect(result.counts).toMatchObject({ skipped: 2, invoices_before_cutover: 2, claimed: 0 });
+    expect(books.count("insertDraft")).toBe(0);
+
+    // Moved back, the first bill is taken again and drafted; the second is still before it.
+    repo.cutover = "2026-12-01";
+    repo.orgs[0] = { ...repo.orgs[0], cutoverDate: "2026-12-01" };
+    repo.bills.set(billId(2), { tenantId: tenantId(2), issueDate: "2026-11-30" });
+    await run();
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "drafted" });
+    expect(repo.posting("sales_invoice", billId(2))).toMatchObject({ status: "skipped", lastCode: "before_cutover" });
+  });
+
+  it("looks for an invoice sent before whose bill is now before the cut-over, and skips it at begin_create when the books hold none (D33)", async () => {
+    const { repo, books, run } = harness();
+    repo.add("customer", tenantId(1), { status: "posted", remoteName: "Tenant 1" });
+    books.put("Customer", { name: "Tenant 1", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    repo.add("sales_invoice", billId(1), { customerPostingId: `customer:${tenantId(1)}`, createVersion: 1 });
+    repo.cutover = "2026-12-10";
+    const result = await run();
+    expect(books.count("findBySourceId", "Sales Invoice")).toBe(1);
+    expect(books.count("insertDraft")).toBe(0);
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "skipped", lastCode: "before_cutover", claimedBy: false });
+    expect(result.counts).toMatchObject({ claimed: 1, skipped: 1, invoices_before_cutover: 1 });
+    expect(lastMark(repo)?.code).toBeNull();
   });
 
   it("leaves out a bill issued before the cut-over", async () => {
@@ -565,6 +684,37 @@ describe("a run", () => {
     expect(result.counts.organizations_failed).toBe(1);
     expect(lastMark(h.repo)?.code).toBe("organization_failed");
     expect(h.repo.posting("customer", tenantId(2))).toMatchObject({ attempts: 0, claimedBy: false });
+  });
+
+  it("settles a posting MGM's own step fails for with mgm_error, goes on with the rest, and succeeds (D34)", async () => {
+    const h = harness({ bills: [invoice(1), invoice(2), invoice(3)], org: { invoicesMode: "off" } });
+    // A reader's refusal for the first posting, a database function's for the second.
+    h.customerAccounts.get.mockRejectedValueOnce(new ErpnextSyncError("reader refused", null));
+    vi.spyOn(h.repo, "recordRemote").mockRejectedValueOnce(new ErpnextSyncError("refused", "erpnext_remote_conflict"));
+    const result = await h.run();
+    expect(result.outcome).toBe("succeeded");
+    expect(h.repo.posting("customer", tenantId(1))).toMatchObject({ status: "pending", attempts: 1, lastCode: "mgm_error", claimedBy: false });
+    expect(h.repo.posting("customer", tenantId(2))).toMatchObject({ status: "pending", attempts: 1, lastCode: "mgm_error", claimedBy: false });
+    expect(h.repo.posting("customer", tenantId(3))).toMatchObject({ status: "posted" });
+    expect(result.counts).toMatchObject({ posting_errors: 2, retried: 2, organizations: 1, organizations_failed: 0 });
+    expect(lastMark(h.repo)?.code).toBeNull();
+  });
+
+  it("fails a posting MGM's own step fails for after its 8th attempt, and still fails the organization when its lease has gone or the settle is refused (D34)", async () => {
+    const h = harness({ bills: [invoice(1)], org: { invoicesMode: "off" } });
+    h.repo.add("customer", tenantId(1), { attempts: 7 });
+    h.customerAccounts.get.mockRejectedValueOnce(new Error("bug"));
+    const result = await h.run();
+    expect(h.repo.posting("customer", tenantId(1))).toMatchObject({ status: "failed", attempts: 8, lastCode: "mgm_error" });
+    expect(result.counts).toMatchObject({ posting_errors: 1, failed: 1 });
+    expect(result.outcome).toBe("succeeded");
+
+    const refused = harness({ bills: [invoice(1)], org: { invoicesMode: "off" } });
+    refused.customerAccounts.get.mockRejectedValueOnce(new ErpnextSyncError("refused", null));
+    vi.spyOn(refused.repo, "settle").mockRejectedValueOnce(new ErpnextSyncError("refused", "erpnext_posting_settled"));
+    const failed = await refused.run();
+    expect(failed).toMatchObject({ outcome: "failed", errorCode: "organization_failed" });
+    expect(lastMark(refused.repo)?.code).toBe("organization_failed");
   });
 
   it("skips an organization whose scope was not opened, or past the deadline", async () => {

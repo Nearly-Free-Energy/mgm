@@ -29,7 +29,7 @@
  */
 import type { StoredMapping } from "./mapping";
 import type { PostingKind } from "./source-id";
-import type { BlockedCode, HeldCode, OrganizationCode, SyncStateCode, TransientCode } from "./sync-codes";
+import type { BlockedCode, HeldCode, OrganizationCode, RetryCode, SkippedCode, SyncStateCode } from "./sync-codes";
 
 /** A database call that failed or was refused; `code` is the DETAIL it raised, or null. */
 export class ErpnextSyncError extends Error {
@@ -51,8 +51,12 @@ export type DueOrganization = {
   connectionVersion: number;
   customersMode: "off" | "on";
   invoicesMode: "off" | "draft";
-  /** The day posting starts from; null sends nothing (no scan). */
-  cutoverDate: string | null;
+  /**
+   * The day posting starts from. fn_erpnext_sync_due takes no organization
+   * without one, which fn_erpnext_save_selection requires whenever a mode
+   * is on (D2).
+   */
+  cutoverDate: string;
   /** Where the last run's scan of bills stopped; null starts from the first. */
   scanAfterId: string | null;
   /** Postings a claim would take now, by the claim's own rule. */
@@ -70,9 +74,11 @@ export type EnqueueAnswer = {
 
 /**
  * One row of fn_erpnext_claim: a posting claimed for this run, a posting
- * the claim settled itself (the repair guard's `blocked`, an exhausted
- * posting's `failed`), or `stale`: the connection or the mapping is not the
- * one the run read, so nothing was claimed.
+ * the claim settled itself (an invoice now before the cut-over of which
+ * nothing was sent, `skipped`; an invoice whose customer posting is blocked
+ * or failed, `held`; the repair guard's `blocked`; an exhausted posting's
+ * `failed`), or `stale`: the connection or the mapping is not the one the
+ * run read, so nothing was claimed.
  */
 export type ClaimRow =
   | {
@@ -83,18 +89,25 @@ export type ClaimRow =
       attemptCount: number;
       /** The document's name in the books, when an earlier attempt recorded it. */
       remoteName: string | null;
-      /** The connection version an earlier create of unknown result was sent through; null if none was. */
+      /**
+       * Set when an earlier create had an unknown result: the connection
+       * version it was sent through, moved by the claim to the current one
+       * when it was sent to the same books (ADR-012 D4); null if none was.
+       */
       createConnectionVersion: number | null;
       /** An invoice's customer, as the books name it. */
       customerRemoteName: string | null;
     }
+  | { disposition: "skipped"; postingId: string; errorCode: "before_cutover" }
+  | { disposition: "held"; postingId: string; errorCode: "customer_blocked" }
   | { disposition: "blocked"; postingId: string; errorCode: "connection_changed" }
   | { disposition: "failed"; postingId: string; errorCode: "attempts_exhausted" }
   | { disposition: "stale" };
 
 export type ClaimedPosting = Extract<ClaimRow, { disposition: "claimed" }>;
 
-export type BeginCreateAnswer = "ok" | "stale" | "blocked";
+/** `skipped`: the invoice's bill is now before the cut-over, and the posting was settled so. */
+export type BeginCreateAnswer = "ok" | "stale" | "blocked" | "skipped";
 export type RecordRemoteAnswer = "recorded" | "blocked";
 /** Whether fn_erpnext_customer_missing blocked the customer posting; the invoice waits either way. */
 export type CustomerMissingAnswer = "blocked" | "unchanged";
@@ -109,10 +122,10 @@ export type CustomerMissingAnswer = "blocked" | "unchanged";
 export type Settlement =
   | { outcome: "posted"; postedTotal: number | null }
   | { outcome: "drafted"; postedTotal: number }
-  | { outcome: "retry"; code: TransientCode }
+  | { outcome: "retry"; code: RetryCode }
   | { outcome: "blocked"; code: BlockedCode }
   | { outcome: "held"; code: HeldCode }
-  | { outcome: "skipped"; code: "invoice_empty" }
+  | { outcome: "skipped"; code: SkippedCode }
   | { outcome: "release"; code: OrganizationCode | null }
   | { outcome: "create_refused" };
 
