@@ -110,6 +110,7 @@ const IDS: CanaryIds = {
   deviceId: "e7400000-0000-4000-800b-000000000001",
   operationId: "e7400000-0000-4000-800e-000000000001",
   incidentId: "e7400000-0000-4000-800f-000000000001",
+  erpnextPostingId: "e7400000-0000-4000-8010-000000000001",
   unitIds: [1, 2, 3, 4, 5, 6].map((n) => `e7400000-0000-4000-8003-00000000000${n}`),
 };
 const MICROGRIDS = canaryMicrogrids(IDS);
@@ -195,6 +196,13 @@ beforeAll(async () => {
     .from("mgm_plugins")
     .upsert({ org_id: IDS.orgId, plugin_name: "assistant", version: "0.1.0", enabled: true }, { onConflict: "org_id,plugin_name" });
   if (assistantOn.error) throw new Error(`[fixture] assistant plugin: ${assistantOn.error.message}`);
+  // ERPNext is off without a row too; on, its mapping view loads (its loader calls the canary's
+  // books, an address nothing answers on), the selection's and the retry's prepares run, and its
+  // watcher reports the canary's blocked posting.
+  const erpnextOn = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: IDS.orgId, plugin_name: "erpnext", version: "0.1.0", enabled: true }, { onConflict: "org_id,plugin_name" });
+  if (erpnextOn.error) throw new Error(`[fixture] erpnext plugin: ${erpnextOn.error.message}`);
   manager = await createTestUser({ email: EMAIL, role: "org_manager", scopeId: IDS.orgId });
   // An invitation not yet accepted, as the invite route makes one: an
   // account whose address is not confirmed, with its role.

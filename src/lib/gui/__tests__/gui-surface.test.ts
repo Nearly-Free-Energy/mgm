@@ -161,9 +161,12 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // out the incident reads, the checking health and the organization's rules alone (MonitoringReaderContract), so
   // they run while the plugin is off; coverage and hasBatterySource are the rules page's, through composeMonitoring.
   MonitoringCapabilityContract: ["listIncidents", "getIncident", "listMeterIncidents", "listOpenIncidents", "listRules", "health", "listOrganizationRules", "coverage", "hasBatterySource"],
-  // ERPNext contributes two actions and no view, loader, prepare or available() step yet (RFC #494 § 4.3); both of its
-  // members write (saveConnection, and testConnection, which records whether the connection is verified).
-  ErpnextCapabilityContract: [],
+  // ERPNext's pages (RFC #494 § 6.3) read stored rows (readSetup, listPostings, countPostings, getPosting) through
+  // composeErpnextReader, which asks no gate and hands out those four alone (ErpnextReaderContract), and the mapping
+  // page reads the books' lists (listBookOptions, which records nothing) through the gated composeErpnext. The members
+  // that write (saveConnection, testConnection, which records whether the connection is verified, saveMapping,
+  // saveSelection, retryPosting) are not listed.
+  ErpnextCapabilityContract: ["readSetup", "listPostings", "countPostings", "getPosting", "listBookOptions"],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

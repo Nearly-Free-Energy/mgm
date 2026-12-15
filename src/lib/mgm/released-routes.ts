@@ -260,12 +260,20 @@ const MONITORING_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/(?:incidents(?:\/[^/]+)?|
 // Set one rule of a microgrid (PUT, #473).
 const MONITORING_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/monitoring\/rules$/];
 
+// The ERPNext setup page, its mapping tab and its postings, served by the
+// erpnext.setup, erpnext.mapping and erpnext.postings views (RFC #494 § 6.3).
+const ERPNEXT_PAGE_ROUTES = [/^\/organizations\/[^/]+\/erpnext(?:\/(?:mapping|postings))?$/];
+
 // Save an organization's ERPNext connection (PUT) and test it (POST),
 // erpnext.save-connection and erpnext.test-connection (RFC #494 § 4.3, § 14
-// amendment 10), and save its account mapping (PUT), erpnext.save-mapping
-// (RFC #494 § 7). The plugin is off for every organization until a manager
-// turns it on.
-const ERPNEXT_API_ROUTES = [/^\/api\/organizations\/[^/]+\/erpnext\/(?:connection|test|mapping)$/];
+// amendment 10); save its account mapping (PUT), erpnext.save-mapping (RFC
+// #494 § 7); choose what MGM records (PUT), erpnext.save-selection; retry a
+// posting (POST), erpnext.retry-posting; and open a posting's document in
+// the books (GET, a redirect; RFC #494 § 6.3). The plugin is off for every
+// organization until a manager turns it on.
+const ERPNEXT_API_ROUTES = [
+  /^\/api\/organizations\/[^/]+\/erpnext\/(?:connection|test|mapping|selection|postings\/[^/]+\/(?:retry|document))$/,
+];
 
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the
@@ -306,6 +314,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...INVESTIGATION_PAGE_ROUTES,
     ...NOTIFYING_PAGE_ROUTES,
     ...MONITORING_PAGE_ROUTES,
+    ...ERPNEXT_PAGE_ROUTES,
     ...CLIENT_SIGN_IN_PAGE_ROUTES,
     ...WORKERS_PAGE_ROUTES,
     ...PUBLIC_METADATA_ROUTES,

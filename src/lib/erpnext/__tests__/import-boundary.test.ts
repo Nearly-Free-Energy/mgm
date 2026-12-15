@@ -11,6 +11,12 @@
  * readers' implementations, which their own plugins provide into the job's
  * scope. The job's repository runs on the client the route hands it and
  * builds none (./infrastructure/sync-repository.ts).
+ *
+ * The pages' labels are the one exception, decided with the pages (ADR-012
+ * D22): surface/reads.ts reads a tenant's display name and microgrid, a
+ * bill's invoice number, issue date and tenant, and the organization's
+ * microgrids by name, with the person's own client, and no other file names
+ * another plugin's table.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -42,6 +48,25 @@ describe("the ERPNext plugin's boundaries", () => {
     for (const entry of imports) {
       expect(entry).toMatch(/: @\/lib\/(?:billing\/issued-invoices|community-management\/customer-accounts)$/);
     }
+  });
+
+  it("names another plugin's table only in surface/reads.ts, and there only the label columns", () => {
+    const OWN = /^erpnext_/;
+    const naming = files.flatMap(({ file, text }) =>
+      [...text.matchAll(/\.from\("([a-z_]+)"\)/g)].filter((m) => !OWN.test(m[1])).map((m) => `${file}: ${m[1]}`)
+    );
+    expect(naming.sort()).toEqual([
+      "surface/reads.ts: billing_line_items",
+      "surface/reads.ts: microgrids",
+      "surface/reads.ts: tenants",
+    ]);
+    const reads = files.find(({ file }) => file === "surface/reads.ts")!.text;
+    const selected = [...reads.matchAll(/\.select\("([^"]+)"\)/g)].map((m) => m[1]);
+    expect(selected).toEqual([
+      "id, display_name, microgrid_id, microgrids!inner(communities!inner(org_id))",
+      "id, invoice_number, issue_date, tenant_id, billing_periods!inner(microgrids!inner(communities!inner(org_id)))",
+      "id, name, communities!inner(org_id)",
+    ]);
   });
 
   it("the job's repository builds no client of its own", () => {

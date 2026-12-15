@@ -165,6 +165,13 @@ export type CanaryIds = {
    */
   incidentId: string;
   /**
+   * A customer posting the ERPNext job blocked, for the canary tenant: the
+   * plugin's own `erpnext.posting` entity the retry action's path names.
+   * seedCanaries inserts it as the database owner with the connection: no
+   * API role writes postings.
+   */
+  erpnextPostingId: string;
+  /**
    * A person's access to `tenantId`'s pages: the id of their tenant role
    * row, which is the `community.tenant-access` entity the access removal's
    * path names, so its prepare runs. The test creates the person and the
@@ -465,6 +472,8 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
        VALUES ('${ids.orgId}', 'https://books.canary.invalid', 'Canary Company', 'canarykey');
        INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
        VALUES ('${ids.orgId}', '${String(erpnext.secret_encrypted).replace(/'/g, "''")}'::bytea);
+       INSERT INTO public.erpnext_postings (id, org_id, kind, source_id, status, last_error_code, attempt_count)
+       VALUES ('${ids.erpnextPostingId}', '${ids.orgId}', 'customer', '${ids.tenantId}', 'blocked', 'erpnext_rejected', 1);
      END $$`,
   );
   if (!seeded.ok) throw new Error(`[canary] erpnext_connection_secrets: ${seeded.output}`);
@@ -539,6 +548,7 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     "org.user": [ids.staffUserId, ids.installationUserId],
     "operations.operation": [ids.operationId],
     "monitoring.incident": [ids.incidentId],
+    "erpnext.posting": [ids.erpnextPostingId],
     rateSchedule: [ids.rateScheduleId],
     "billing.grid-tariff": [ids.gridTariffId],
   };
@@ -585,6 +595,9 @@ const QUERY_KINDS: Readonly<Record<string, EntityKind | null>> = {
   tenant_id: "tenant",
   date: null,
   before: null,
+  // The ERPNext postings' filter and page cursor (erpnext.postings).
+  show: null,
+  after: null,
 };
 
 /**

@@ -52,7 +52,7 @@ const COMPOSER_MODULES = new Map<string, readonly string[]>([
   [inSrc("lib/operations/compose.ts"), ["composeOperations", "composeOperationsReader"]],
   [inSrc("lib/notifying/compose.ts"), ["composeNotifying", "composeNotifyingReader"]],
   [inSrc("lib/monitoring/compose.ts"), ["composeMonitoring", "composeMonitoringReader"]],
-  [inSrc("lib/erpnext/compose.ts"), ["composeErpnext"]],
+  [inSrc("lib/erpnext/compose.ts"), ["composeErpnext", "composeErpnextReader"]],
   [inSrc("lib/runtime/worker.ts"), ["composeWorker"]],
 ]);
 

@@ -140,19 +140,17 @@ export type SelectionSummary = {
   cutoverDate: string | null;
 };
 
-/**
- * The reads of stored rows, each on the caller's own client under the
- * staff read policies, which ask no plugin: the setup and postings pages
- * read them while ERPNext is off too (composeErpnextReader, ./compose.ts).
- */
-export interface ErpnextReadsContract {
+export interface ErpnextCapabilityContract {
+  /**
+   * The reads of stored rows, each on the caller's own client under the
+   * staff read policies, which ask no plugin: the setup and postings pages
+   * read them while ERPNext is off too (composeErpnextReader, ./compose.ts,
+   * hands out these four alone).
+   */
   readSetup(): Promise<ErpnextResult<ErpnextSetup>>;
   listPostings(query: PostingPageQuery): Promise<ErpnextResult<PostingPage>>;
   countPostings(options?: PostingCountOptions): Promise<ErpnextResult<PostingCounts>>;
   getPosting(postingId: string): Promise<ErpnextResult<PostingRecord | null>>;
-}
-
-export interface ErpnextCapabilityContract extends ErpnextReadsContract {
   saveConnection(input: SaveConnectionInput): Promise<ErpnextResult<ConnectionSummary>>;
   /**
    * Tests the saved connection and records the result. A write: it changes
@@ -173,7 +171,7 @@ export interface ErpnextCapabilityContract extends ErpnextReadsContract {
 }
 
 /** The members composeErpnextReader hands out: reads alone. */
-export type ErpnextReaderContract = ErpnextReadsContract;
+export type ErpnextReaderContract = Pick<ErpnextCapabilityContract, "readSetup" | "listPostings" | "countPostings" | "getPosting">;
 
 export type ErpnextClientFactory = (connection: ErpnextConnection, timeoutMs: number) => ConnectionTestClient;
 
@@ -218,7 +216,7 @@ type OpenBooks = { connection: ErpnextConnectionRecord; client: ConnectionTestCl
  * read passes the scope's organization, and the repository filters by it
  * (a super admin's read policy shows every organization).
  */
-export class ErpnextReader implements ErpnextReadsContract {
+export class ErpnextReader implements ErpnextReaderContract {
   constructor(
     private readonly repo: ErpnextRepository,
     private readonly scope: Pick<ErpnextScope, "organizationId">,

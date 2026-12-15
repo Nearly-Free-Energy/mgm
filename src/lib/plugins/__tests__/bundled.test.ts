@@ -108,7 +108,7 @@ describe("MGM bundled plugins", () => {
     ]);
   });
 
-  it("registers ERPNext as a non-core plugin on billing, off by default, with its tables, its setup routes' prefix, its job's route and no page yet", () => {
+  it("registers ERPNext as a non-core plugin on billing, off by default, with its tables, its routes' prefix, its job's route and its three pages", () => {
     expect(ERPNEXT_PLUGIN).toMatchObject({
       alias: "erpnext",
       core: false,
@@ -116,7 +116,11 @@ describe("MGM bundled plugins", () => {
       displayName: "ERPNext",
       dependencies: [BILLING_PLUGIN_NAME],
       routes: ["/api/organizations/[id]/erpnext", "/api/workers/erpnext-sync"],
-      pages: [],
+      pages: [
+        { path: "/organizations/[id]/erpnext", params: { id: "organization" }, servedBy: "view" },
+        { path: "/organizations/[id]/erpnext/mapping", params: { id: "organization" }, servedBy: "view" },
+        { path: "/organizations/[id]/erpnext/postings", params: { id: "organization" }, servedBy: "view" },
+      ],
       tables: [
         "erpnext_connections",
         "erpnext_connection_secrets",

@@ -1,0 +1,325 @@
+/**
+ * The ERPNext pages' pure parts (RFC #494 § 6.3): the setup, mapping and
+ * postings models, the postings' query, the copy for every closed code, the
+ * watcher's signals and the selection's warnings.
+ */
+import { describe, expect, it } from "vitest";
+import { createFmt } from "@/lib/gui/fmt";
+import type { ErpnextSetup } from "../../capability";
+import type { PostingCounts, PostingRecord } from "../../repository";
+import { POSTING_CODES, SYNC_STATE_CODES } from "../../sync-codes";
+import { buildAttentionSignals } from "../attention-signals-model";
+import { MAPPING_EXAMPLES, POSTINGS_LOADED_EXAMPLES, SETUP_LOADED_EXAMPLES } from "../examples";
+import { MappingExt } from "../mapping-ext";
+import { buildMappingModel, mappingPrefill } from "../mapping-model";
+import { POSTING_CODE_MESSAGES, SYNC_STOP_MESSAGES, postingReason } from "../posting-copy";
+import { buildPostingsModel, documentLinked, retryOffered } from "../postings-model";
+import { encodeCursor, parseCursor, parseShow } from "../postings-query";
+import { selectionWarnings } from "../prepare-selection";
+import { buildSetupModel, setupNotices } from "../setup-model";
+
+const fmt = createFmt({ locale: "en-GB" });
+const ORG = "0e740000-0000-4000-8000-000000000001";
+const NOW = new Date("2026-12-15T09:00:00Z");
+const ID_RE = /^[^.]+\.[^.]+$/;
+
+const CONNECTION = {
+  org_id: ORG,
+  base_url: "https://books.example.test",
+  company: "Example Energy Ltd",
+  api_key: "example-key",
+  version: 2,
+  verified_at: "2026-12-14T10:00:00Z",
+  verified_version: 2,
+  customers_mode: "on",
+  invoices_mode: "draft",
+  cutover_date: "2026-12-01",
+  verified: true,
+};
+const MAPPING: NonNullable<ErpnextSetup["mapping"]> = {
+  version: 1,
+  receivableAccount: "Debtors - EE",
+  incomeAccount: "Sales - EE",
+  taxAccount: null,
+  energyItem: "ELEC",
+  serviceChargeItem: null,
+  lineShape: "quantity",
+  customerGroup: null,
+  territory: null,
+  customerContact: false,
+  costCenters: {},
+  tierItems: {},
+  changedAt: null,
+};
+const SETUP: ErpnextSetup = { connection: CONNECTION, mapping: MAPPING, sync: null };
+const ZERO: PostingCounts = { attention: 0, waiting: 0, recorded: 0, skipped: 0, named: 0, waitingBefore: null };
+
+const posting = (over: Partial<PostingRecord>): PostingRecord => ({
+  id: "0e740000-0000-4000-8008-000000000001",
+  kind: "customer",
+  source_id: "0e740000-0000-4000-8005-000000000001",
+  status: "blocked",
+  attempt_count: 1,
+  next_retry_at: null,
+  last_error_code: "erpnext_rejected",
+  remote_doctype: null,
+  remote_name: null,
+  connection_version: null,
+  create_base_url: null,
+  create_company: null,
+  customer_posting_id: null,
+  updated_at: "2026-12-15T08:00:00.123456+00:00",
+  retried_at: null,
+  ...over,
+});
+
+describe("the setup page", () => {
+  it("offers only the connection before one is saved, and prefills it with no secret once one is", () => {
+    const none = buildSetupModel({ organizationId: ORG, setup: { connection: null, mapping: null, sync: null }, counts: ZERO, microgridCount: 0, fmt });
+    expect(none.actions).toEqual([{ action: "erpnext.save-connection", params: { id: ORG }, label: "Connect to ERPNext" }]);
+    const saved = buildSetupModel({ organizationId: ORG, setup: SETUP, counts: ZERO, microgridCount: 2, fmt });
+    expect(saved.actions.map((a) => a.action)).toEqual(["erpnext.save-connection", "erpnext.test-connection", "erpnext.save-selection"]);
+    expect(saved.actions[0].prefill).toEqual({ base_url: CONNECTION.base_url, company: CONNECTION.company, api_key: CONNECTION.api_key });
+    expect(saved.actions[2].prefill).toEqual({ customers_mode: "on", invoices_mode: "draft", cutover_date: "2026-12-01" });
+    expect(JSON.stringify(saved)).not.toContain("secret");
+  });
+
+  it("says what stops MGM recording, most severe tone first", () => {
+    const untested = { ...SETUP, connection: { ...CONNECTION, verified: false, cutover_date: null }, mapping: null };
+    const lines = setupNotices(untested, { ...ZERO, attention: 2, named: 1 });
+    expect(lines.map((l) => l.tone)).toEqual(["warning", "warning", "info", "warning", "info"]);
+    const model = buildSetupModel({ organizationId: ORG, setup: untested, counts: { ...ZERO, attention: 2, named: 1 }, microgridCount: 1, fmt });
+    expect(model.notice?.tone).toBe("warning");
+    expect(model.notice?.text.split("\n")).toHaveLength(5);
+    // A run cut off by time is not a problem; one stopped by the books is.
+    expect(setupNotices({ ...SETUP, sync: { last_attempt_at: "t", last_ok_at: null, last_code: "incomplete" } }, ZERO)).toEqual([]);
+    expect(setupNotices({ ...SETUP, sync: { last_attempt_at: "t", last_ok_at: null, last_code: "erpnext_unauthorized" } }, ZERO)).toEqual([
+      { tone: "warning", text: "The last run stopped: The books refused the API key." },
+    ]);
+  });
+});
+
+describe("the mapping page", () => {
+  it("hands the form an ext the strict schema takes, in each state, with a way back to setup", () => {
+    for (const model of MAPPING_EXAMPLES) {
+      expect(MappingExt.safeParse(model.ext?.data).success).toBe(true);
+      expect(model.links).toEqual([{ id: "erpnext.back", label: "ERPNext setup", href: `/organizations/${ORG}/erpnext` }]);
+      for (const link of model.links) expect(link.id).toMatch(ID_RE);
+    }
+    expect(MAPPING_EXAMPLES.map((m) => (m.ext?.data as { read: { state: string } }).read.state)).toEqual(["read", "failed", "not_connected"]);
+  });
+
+  it("starts the form at the stored mapping, or at quantity lines with nothing else", () => {
+    expect(mappingPrefill(null)).toEqual({ line_shape: "quantity", customer_contact: false, cost_centers: [], tier_items: [] });
+    expect(mappingPrefill({ ...MAPPING, costCenters: { b: "B", a: "A" }, tierItems: { 3: "T3", 1: "T1" } })).toMatchObject({
+      cost_centers: [{ microgrid_id: "a", cost_center: "A" }, { microgrid_id: "b", cost_center: "B" }],
+      tier_items: [{ tier: 1, item: "T1" }, { tier: 3, item: "T3" }],
+    });
+  });
+
+  it("warns of a saved name the books' whole list does not hold, and marks the kWh items", () => {
+    const list = (names: string[]) => ({ options: names.map((name) => ({ name })), complete: true });
+    const model = buildMappingModel({
+      organizationId: ORG,
+      setup: SETUP,
+      lists: {
+        state: "read",
+        result: {
+          options: {
+            receivableAccounts: list(["Debtors - EE"]),
+            incomeAccounts: list(["Other"]),
+            taxAccounts: list([]),
+            items: list(["ELEC"]),
+            costCenters: list([]),
+            customerGroups: list([]),
+            territories: list([]),
+            energyItems: list(["ELEC"]),
+          },
+        },
+      },
+      microgrids: [{ id: "0e740000-0000-4000-8002-000000000001", name: "Hillside" }],
+      fmt,
+    });
+    expect(model.notice).toEqual({
+      tone: "warning",
+      text: 'The books do not list income account "Sales - EE". Pick another, or check it in ERPNext.',
+    });
+    const ext = MappingExt.parse(model.ext?.data);
+    expect(ext.lists?.items.options).toEqual([{ name: "ELEC", kwh: true }]);
+    expect(model.body.sections.find((s) => s.title === "Cost centres")?.fields).toEqual([
+      { key: "cost_center_0e740000-0000-4000-8002-000000000001", label: "Hillside", value: fmt.text("None: its bills are held") },
+    ]);
+  });
+});
+
+describe("the postings page", () => {
+  it("offers Retry now only where the function takes it, and links a document only while the books hold it", () => {
+    const c = CONNECTION;
+    expect(retryOffered(posting({ status: "failed", last_error_code: "attempts_exhausted" }), c)).toBe(true);
+    expect(retryOffered(posting({}), c)).toBe(true);
+    expect(retryOffered(posting({ last_error_code: "remote_cancelled" }), c)).toBe(false);
+    for (const status of ["pending", "held", "drafted", "posted", "skipped"] as const) {
+      expect(retryOffered(posting({ status }), c), status).toBe(false);
+    }
+    expect(retryOffered(posting({}), { ...c, customers_mode: "off" })).toBe(false);
+    expect(retryOffered(posting({ kind: "sales_invoice" }), { ...c, invoices_mode: "off" })).toBe(false);
+    // A create of unknown result sent to other books, and the same once the connection names them again.
+    const other = posting({ last_error_code: "connection_changed", connection_version: 1, create_base_url: "https://old.example.test", create_company: c.company });
+    expect(retryOffered(other, c)).toBe(false);
+    expect(retryOffered(other, { ...c, base_url: "https://old.example.test" })).toBe(true);
+
+    expect(documentLinked(posting({ remote_doctype: "Customer", remote_name: "CUST-1" }))).toBe(true);
+    expect(documentLinked(posting({ remote_doctype: "Customer", remote_name: "CUST-1", last_error_code: "remote_missing" }))).toBe(false);
+    expect(documentLinked(posting({}))).toBe(false);
+  });
+
+  it("builds rows, filters, the next page and the way back from the examples", () => {
+    const [attention, all, empty] = POSTINGS_LOADED_EXAMPLES;
+    expect(attention.body.rows.map((r) => r.actions.map((a) => a.action))).toEqual([
+      ["erpnext.retry-posting"],
+      ["erpnext.retry-posting"],
+      [],
+      ["erpnext.retry-posting"],
+    ]);
+    expect(attention.body.rows[0].actions[0]).toEqual({
+      action: "erpnext.retry-posting",
+      params: { id: ORG, postingId: attention.body.rows[0].id },
+      label: "Retry now",
+    });
+    // The remote_missing invoice keeps no link; the drafted one and the customer link to the books.
+    expect(attention.body.rows.map((r) => r.links?.length ?? 0)).toEqual([0, 0, 0, 0]);
+    expect(all.body.rows.map((r) => r.links?.map((l) => l.href) ?? [])).toEqual([
+      [],
+      [`/api/organizations/${ORG}/erpnext/postings/${all.body.rows[1].id}/document`],
+      [`/api/organizations/${ORG}/erpnext/postings/${all.body.rows[2].id}/document`],
+    ]);
+    for (const row of all.body.rows) for (const link of row.links ?? []) expect(link.id).toMatch(ID_RE);
+    expect(attention.body.filters?.map((f) => [f.label, f.count, f.current])).toEqual([
+      ["Needs attention", 3, true],
+      ["Waiting", 2, false],
+      ["Recorded", 14, false],
+      ["All", 20, false],
+    ]);
+    expect(attention.body.next).toBe(
+      `/organizations/${ORG}/erpnext/postings?show=attention&after=${encodeURIComponent("2026-12-15T08:45:00.000001+00:00")}~${attention.body.rows[3].id}`.replace(
+        "~",
+        "%7E"
+      )
+    );
+    expect(attention.links).toEqual([{ id: "erpnext.back", label: "ERPNext setup", href: `/organizations/${ORG}/erpnext` }]);
+    expect(empty.body.filters).toBeUndefined();
+    expect(empty.body.empty.title).toBe("Nothing needs attention");
+  });
+
+  it("says why an invoice waits", () => {
+    const invoice = posting({ kind: "sales_invoice", status: "pending", last_error_code: null, customer_posting_id: "c" });
+    const ctx = { connection: CONNECTION, customer: { status: "blocked" as const, named: true }, issueDate: "2026-12-02" };
+    expect(postingReason(invoice, ctx, NOW)).toBe("Waiting for its customer (needs attention).");
+    expect(postingReason(invoice, { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe("Its bill is before the cut-over date; not recorded.");
+    expect(postingReason(invoice, { ...ctx, connection: { ...CONNECTION, invoices_mode: "off" } }, NOW)).toBe(
+      "Invoices are off; it waits until they are on."
+    );
+    expect(
+      postingReason(
+        posting({ status: "pending", last_error_code: "erpnext_timeout", next_retry_at: "2026-12-15T09:29:00Z" }),
+        { ...ctx, customer: null },
+        NOW
+      )
+    ).toBe("The books did not answer in time. Trying again after 09:29 UTC.");
+  });
+
+  it("builds a page from nothing", () => {
+    const model = buildPostingsModel({
+      organizationId: ORG,
+      show: "waiting",
+      page: { postings: [], customers: {}, next: null },
+      counts: { ...ZERO, recorded: 1 },
+      setup: SETUP,
+      tenants: new Map(),
+      bills: new Map(),
+      now: NOW,
+      fmt,
+    });
+    expect(model.body.empty.title).toBe("Nothing is waiting");
+    expect(model.body.filters?.find((f) => f.current)?.label).toBe("Waiting");
+  });
+});
+
+describe("the postings' query", () => {
+  it("round-trips a cursor with its microseconds, and gives the first page of attention for anything else", () => {
+    const cursor = { updatedAt: "2026-12-15T08:45:00.123456+00:00", id: "0e740000-0000-4000-8008-000000000001" };
+    expect(parseCursor(encodeCursor(cursor))).toEqual(cursor);
+    expect(parseCursor(new URLSearchParams(`after=${encodeURIComponent(encodeCursor(cursor))}`).get("after"))).toEqual(cursor);
+    for (const bad of [null, "", "x", "2026-12-15~nope", "2026-12-15T08:45:00.1234567+00:00~0e740000-0000-4000-8008-000000000001"]) {
+      expect(parseCursor(bad)).toBeNull();
+    }
+    expect(parseShow("recorded")).toBe("recorded");
+    expect(parseShow("toString")).toBe("attention");
+    expect(parseShow(null)).toBe("attention");
+  });
+});
+
+describe("the copy", () => {
+  it("has words for every code a posting or a run may record", () => {
+    for (const code of POSTING_CODES) expect(POSTING_CODE_MESSAGES[code], code).toMatch(/\.$/);
+    for (const code of SYNC_STATE_CODES) expect(SYNC_STOP_MESSAGES[code], code).toMatch(/\.$/);
+  });
+});
+
+describe("the attention watcher", () => {
+  it("reports postings needing attention, long waits, an untested connection and a stopped run", () => {
+    const signals = buildAttentionSignals({
+      organizationId: ORG,
+      setup: { ...SETUP, sync: { last_attempt_at: "2026-12-15T08:45:00Z", last_ok_at: null, last_code: "mapping_invalid" } },
+      counts: { ...ZERO, attention: 2, waitingBefore: 1 },
+      now: NOW,
+    });
+    expect(signals.map((s) => [s.id, s.severity, s.href])).toEqual([
+      ["attention", "critical", `/organizations/${ORG}/erpnext/postings?show=attention`],
+      ["stopped", "warn", `/organizations/${ORG}/erpnext`],
+      ["waiting", "warn", `/organizations/${ORG}/erpnext/postings?show=waiting`],
+    ]);
+    expect(
+      buildAttentionSignals({ organizationId: ORG, setup: { ...SETUP, connection: { ...CONNECTION, verified: false } }, counts: ZERO, now: NOW }).map((s) => s.id)
+    ).toEqual(["untested"]);
+  });
+
+  it("says nothing of a run cut off by time or a change, or of anything while every kind is off", () => {
+    const off = { ...CONNECTION, customers_mode: "off", invoices_mode: "off", verified: false };
+    expect(
+      buildAttentionSignals({
+        organizationId: ORG,
+        setup: { ...SETUP, connection: off, sync: { last_attempt_at: "t", last_ok_at: null, last_code: "erpnext_unauthorized" } },
+        counts: { ...ZERO, waitingBefore: 3 },
+        now: NOW,
+      })
+    ).toEqual([]);
+    for (const code of ["stale", "incomplete"]) {
+      expect(buildAttentionSignals({ organizationId: ORG, setup: { ...SETUP, sync: { last_attempt_at: "t", last_ok_at: null, last_code: code } }, counts: ZERO, now: NOW })).toEqual([]);
+    }
+  });
+});
+
+describe("the selection's warnings", () => {
+  const before = { customers: "on" as const, invoices: "off" as const, cutover: "2026-12-01" };
+  it("warns of each change that applies, and of nothing for the same selection", () => {
+    expect(selectionWarnings(before, before)).toEqual([
+      "With invoices off, MGM records as customers only the tenants of bills issued on or after the cut-over date.",
+    ]);
+    expect(selectionWarnings(before, { ...before, invoices: "draft", cutover: "2026-11-01" })).toEqual([
+      expect.stringContaining("drafts a sales invoice"),
+      "Bills issued from 2026-11-01 to the day before 2026-12-01 are recorded too.",
+    ]);
+    expect(selectionWarnings(before, { ...before, cutover: "2026-12-10" })[0]).toContain("Bills issued before 2026-12-10 are no longer recorded");
+    expect(selectionWarnings(before, { ...before, customers: "off" })).toEqual([
+      "Customers waiting to be recorded wait until customers are on again. Nothing in ERPNext changes.",
+    ]);
+    expect(selectionWarnings({ ...before, cutover: null }, { ...before, cutover: null })).toEqual(["Nothing is recorded until a cut-over date is set."]);
+  });
+});
+
+describe("the examples", () => {
+  it("cover the setup page's three states", () => {
+    expect(SETUP_LOADED_EXAMPLES.map((m) => m.actions.length)).toEqual([1, 3, 3]);
+  });
+});
