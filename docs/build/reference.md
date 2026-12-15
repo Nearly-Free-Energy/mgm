@@ -93,6 +93,8 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `monitoringScope` | Monitoring |
 | `monitoring` | Monitoring |
 | `monitoringWorker` | Monitoring, in the `monitoring-evaluate` job's worker scope only |
+| `erpnextScope` | ERPNext |
+| `erpnext` | ERPNext |
 
 `mgmSurface` and the provider registries are root services and stay out of this list: a request scope that isolated one of them would see it empty.
 
@@ -129,6 +131,7 @@ A composer is the function a route calls. It checks access, decides on the plugi
 | `composeNotifyingReader` | Yes | No. It hands out a person's own subscriptions and the delivery health only, so the subscriptions page stays readable while the plugin is off |
 | `composeMonitoring` | Yes | Yes, reads included: `409` or `503` |
 | `composeMonitoringReader` | Yes | No. It hands out the reads of stored incidents and of when each microgrid was last checked only, so the incident pages stay readable while the plugin is off |
+| `composeErpnext` | Yes | Yes: `409` or `503` |
 | `composeTenantApp` | Yes, as the unit's tenant, not as staff | Yes, reads included: `409` or `503` |
 | `composePayments` | Yes | New checkouts only, inside the capability |
 | `composePaymentsPublic` | No: the caller has no user session | New checkouts only, inside the capability |

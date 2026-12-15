@@ -793,9 +793,11 @@ export const ERPNEXT_PLUGIN: BundledPlugin = {
   // implements them, as Pesapal is (RFC #494 § 1). It lists the two it takes
   // part in today; Collect Payments joins them with the receipts feature.
   provides: ["Manage Customer Accounts", "Issue Invoices"],
-  // None yet: its records only (ERP 7). The setup routes, the job's worker
-  // route and the pages come with the work items that build them.
-  routes: [],
+  // Saving and testing the connection (RFC #494 § 4.3, § 14 amendment 10),
+  // under this prefix, which getRouteOwner reads as one: the selection's
+  // route comes under it too. The job's worker route and the pages come
+  // with the work items that build them.
+  routes: ["/api/organizations/[id]/erpnext"],
   pages: [],
   tables: ["erpnext_connections", "erpnext_connection_secrets", "erpnext_postings"],
 };

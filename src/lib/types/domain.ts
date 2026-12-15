@@ -66,6 +66,14 @@ export type OperationEvidence =
 export type OperationAgentRun =
   Database["public"]["Tables"]["operation_agent_runs"]["Row"];
 /**
+ * An organization's connection to its books in ERPNext (migration
+ * 20261214100000; RFC #494 § 3.1). Read by staff of the organization;
+ * written only by fn_erpnext_save_connection, fn_erpnext_save_selection and
+ * fn_erpnext_connection_verified. The API secret is not in it.
+ */
+export type ErpnextConnectionRow =
+  Database["public"]["Tables"]["erpnext_connections"]["Row"];
+/**
  * A person's own subscription to one notice topic of an organization
  * (migration 20261208150000; RFC #454 § 4.5). Written only by
  * fn_notifying_subscribe and fn_notifying_unsubscribe.

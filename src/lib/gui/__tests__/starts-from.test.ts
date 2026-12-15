@@ -51,6 +51,8 @@ const STARTS_FROM: Readonly<Record<Id, StartsFrom>> = {
   "community.update-community": "any",
   "community.update-microgrid": "any",
   "community.update-tenant": "any",
+  "erpnext.save-connection": "any",
+  "erpnext.test-connection": "any",
   "metering.check-connection": "any",
   "metering.delete-edge": "any",
   "metering.edit-device": "any",
