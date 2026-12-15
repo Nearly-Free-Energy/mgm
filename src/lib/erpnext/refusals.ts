@@ -180,7 +180,16 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
   erpnext_retry_not_found: { status: 404, message: "This posting could not be found in this organization." },
   erpnext_retry_not_offered: {
     status: 409,
-    message: "Only a posting that is blocked or failed is retried. This one is waiting, held or recorded.",
+    message: "Only a posting that is blocked or failed is retried. This one is waiting, held, recorded or has nothing to charge.",
+  },
+  erpnext_retry_customer_first: {
+    status: 409,
+    message: "This invoice waits for its customer. Retry the customer; the invoice goes on by itself once the customer is recorded.",
+  },
+  erpnext_retry_before_cutover: {
+    status: 409,
+    message:
+      "Its bill is before the cut-over date, so a retry would only skip it again. Move the cut-over to or before the bill's issue date to record it.",
   },
   erpnext_retry_mode_off: {
     status: 409,

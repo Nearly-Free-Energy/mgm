@@ -88,16 +88,36 @@ export type PostingRecord = Pick<
 > & { kind: PostingKind; status: PostingStatus };
 
 /**
- * The postings page's filters, each a set of statuses: what needs a
- * person, what waits for the job, what is in the books, and everything.
+ * The held code of an invoice whose customer posting is blocked or failed
+ * (ADR-012 D32): it waits for a person's retry of its customer, not for the
+ * job, so the pages count it with what needs attention.
+ */
+export const HELD_FOR_CUSTOMER = "customer_blocked";
+
+/**
+ * The postings page's filters: what needs a person, what waits for the job,
+ * what is in the books, and everything. Each is a set of statuses, and
+ * `held` says which held postings it takes besides: those held for their
+ * customer (`customer`, needing attention) or every other (`other`,
+ * waiting). A skipped posting is in `all` alone.
+ * fn_erpnext_waiting_count (20261215110000 header item 7) splits held
+ * postings the same way; change both together.
  */
 export const POSTING_FILTERS = {
-  attention: ["blocked", "failed"],
-  waiting: ["pending", "held"],
-  recorded: ["drafted", "posted"],
-  all: ["pending", "held", "drafted", "posted", "blocked", "failed", "skipped"],
-} as const satisfies Record<string, readonly PostingStatus[]>;
+  attention: { statuses: ["blocked", "failed"], held: "customer" },
+  waiting: { statuses: ["pending"], held: "other" },
+  recorded: { statuses: ["drafted", "posted"], held: null },
+  all: { statuses: ["pending", "held", "drafted", "posted", "blocked", "failed", "skipped"], held: null },
+} as const satisfies Record<string, { statuses: readonly PostingStatus[]; held: "customer" | "other" | null }>;
 export type PostingFilter = keyof typeof POSTING_FILTERS;
+
+/** Whether a posting is in a filter, by the rule above. */
+export function inPostingFilter(posting: Pick<PostingRecord, "status" | "last_error_code">, show: PostingFilter): boolean {
+  const filter = POSTING_FILTERS[show];
+  if ((filter.statuses as readonly PostingStatus[]).includes(posting.status)) return true;
+  if (posting.status !== "held" || filter.held === null) return false;
+  return (posting.last_error_code === HELD_FOR_CUSTOMER) === (filter.held === "customer");
+}
 
 /**
  * Where a page of postings starts: after the posting with this change time

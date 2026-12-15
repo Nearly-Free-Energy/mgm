@@ -10,11 +10,13 @@ import { ERPNEXT_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type { StoredMapping } from "../mapping";
 import {
+  HELD_FOR_CUSTOMER,
   POSTING_FILTERS,
   type ErpnextConnectionRecord,
   type ErpnextOutcome,
   type ErpnextRepository,
   type PostingCounts,
+  type PostingFilter,
   type PostingRecord,
   type RetryAnswer,
   type SetupConnectionRecord,
@@ -37,6 +39,22 @@ export const POSTING_COLUMNS =
  */
 const TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A filter as a PostgREST `or` clause (POSTING_FILTERS in ../repository.ts):
+ * its statuses, and the held postings it takes. A held posting always
+ * carries a code (fn_erpnext_settle), but one with none is counted as
+ * waiting rather than lost.
+ */
+function filterClause(show: PostingFilter): string {
+  const filter = POSTING_FILTERS[show];
+  const parts = [`status.in.(${filter.statuses.join(",")})`];
+  if (filter.held === "customer") parts.push(`and(status.eq.held,last_error_code.eq.${HELD_FOR_CUSTOMER})`);
+  if (filter.held === "other") {
+    parts.push(`and(status.eq.held,or(last_error_code.is.null,last_error_code.neq.${HELD_FOR_CUSTOMER}))`);
+  }
+  return parts.join(",");
+}
 
 type CountAnswer = { count: number | null; error: { code?: string; details?: string | null; message?: string } | null };
 
@@ -161,7 +179,7 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
         .from("erpnext_postings")
         .select(POSTING_COLUMNS)
         .eq("org_id", organizationId)
-        .in("status", [...POSTING_FILTERS[query.show]]);
+        .or(filterClause(query.show));
       const after = query.after;
       if (after && TIMESTAMP_RE.test(after.updatedAt) && UUID_RE.test(after.id)) {
         // Newest first by change time, then id: the rows after the cursor's.
@@ -197,20 +215,21 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
     },
 
     async countPostings(organizationId, options) {
-      const count = (statuses: readonly string[]) =>
+      const count = (show: PostingFilter | "skipped") =>
         supabase
           .from("erpnext_postings")
           .select("id", { count: "exact", head: true })
           .eq("org_id", organizationId)
-          .in("status", [...statuses]);
+          .or(show === "skipped" ? "status.eq.skipped" : filterClause(show));
       const named = supabase
         .from("erpnext_postings")
         .select("id", { count: "exact", head: true })
         .eq("org_id", organizationId)
         .not("remote_name", "is", null);
       const kinds = options.waitingKinds ?? [];
-      // Only what the job could still take: an invoice whose bill is before
-      // the cut-over waits for good and is left out (fn_erpnext_waiting_count,
+      // Only what waits for the job: an invoice whose bill is before the
+      // cut-over is skipped, and one held for its customer waits for a
+      // person, so both are left out (fn_erpnext_waiting_count,
       // 20261215110000 header item 7), read with the caller's own client.
       const waitingBefore =
         options.waitingBefore !== undefined && kinds.length > 0
@@ -219,10 +238,10 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
               .then((answer) => outcome<number>(answer))
           : null;
       const answers = await Promise.all([
-        count(POSTING_FILTERS.attention),
-        count(POSTING_FILTERS.waiting),
-        count(POSTING_FILTERS.recorded),
-        count(["skipped"]),
+        count("attention"),
+        count("waiting"),
+        count("recorded"),
+        count("skipped"),
         named,
       ]);
       const values: number[] = [];

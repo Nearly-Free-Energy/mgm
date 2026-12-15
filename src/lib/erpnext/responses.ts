@@ -118,7 +118,7 @@ export const RETRY_WAITS_FOR_MESSAGES: Readonly<Record<NonNullable<RetryAnswer["
   connection_test: "Nothing is recorded until the connection passes its test again.",
   mapping: "Nothing is recorded until the account mapping is saved.",
   customer: "It waits until its customer is recorded in ERPNext.",
-  cutover: "Its bill is before the cut-over date, so it is not recorded unless the date moves.",
+  cutover: "Its bill is before the cut-over date, so the next run skips it unless the date moves to or before the bill's.",
   backoff: "Its last try failed, so the job tries it again later, within 12 hours.",
 };
 

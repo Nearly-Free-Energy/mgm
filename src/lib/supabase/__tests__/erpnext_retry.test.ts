@@ -8,12 +8,14 @@
  *     service role and an agent token through the database API;
  *   - its refusals, in order, each by its DETAIL;
  *   - what it writes for each code it retries, the books a create of
- *     unknown result went to (create_*, which begin_create now records),
- *     and what the job will wait for;
+ *     unknown result went to (create_*, which begin_create records, and
+ *     which only the claim's repair guard turns into a new version), and
+ *     what the job will wait for;
  *   - fn_erpnext_create_refused, the job's block of an insert the books
  *     refused, which clears the create's books;
  *   - fn_erpnext_waiting_count, which leaves out invoices before the
- *     cut-over;
+ *     cut-over and invoices held for their customer, and the pages'
+ *     filters, which count the latter as needing attention;
  *   - against the job: a posting the job holds is left alone, a retry
  *     waits for a settle or a save in progress and then acts on what they
  *     committed, the claim skips a posting a retry holds, and a retry and
@@ -68,6 +70,7 @@ const F = {
   invoice: id(8, 2),
   customer2: id(8, 3),
   invoice2: id(8, 4),
+  invoice3: id(8, 5),
   other: id(8, 9),
 };
 const ORGS = [F.orgA, F.orgB, F.orgOff];
@@ -344,6 +347,16 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
   it("refuses a posting that does not need attention and a kind that is off", async () => {
     const cases: [Seed, string][] = [
       [{ id: F.customer, status: "held", code: "invoice_not_issued" }, "erpnext_retry_not_offered"],
+      // Its customer is what needs the retry (ADR-012 D32).
+      [
+        { id: F.customer, kind: "sales_invoice", source: F.bA1, status: "held", code: "customer_blocked" },
+        "erpnext_retry_customer_first",
+      ],
+      // Only moving the cut-over takes it again (D33).
+      [
+        { id: F.customer, kind: "sales_invoice", source: F.bA1, status: "skipped", code: "before_cutover" },
+        "erpnext_retry_before_cutover",
+      ],
       [{ id: F.customer, status: "posted", remoteName: "CUST-1" }, "erpnext_retry_not_offered"],
       [{ id: F.customer, kind: "sales_invoice", source: F.bA1, status: "drafted", remoteName: "INV-1" }, "erpnext_retry_not_offered"],
       [{ id: F.customer, kind: "sales_invoice", source: F.bA1, status: "skipped", code: "invoice_empty" }, "erpnext_retry_not_offered"],
@@ -374,16 +387,24 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     // A create from before the books were recorded.
     seed({ id: F.customer2, source: F.tA2, status: "blocked", code: "connection_changed", connectionVersion: 1 });
     expectRefused((await retry(managerA.client, F.customer2)).error, "55000", "erpnext_retry_other_books");
-    // Pointed back to the first books (A, then B, then A): allowed, read back under the connection's version.
+    // Pointed back to the first books (A, then B, then A): allowed. The
+    // retry leaves its version; the claim's repair guard moves it to the
+    // connection's and claims it, so the lookup by source id adopts it (D4).
     ownerExec(`UPDATE public.erpnext_connections SET company = '${BOOKS.company}', version = 4, verified_version = 4 WHERE org_id = '${F.orgA}'`);
     expect(await retried(F.customer)).toEqual({ outcome: "retried", status: "pending", waits_for: null });
     expect(await read(F.customer)).toMatchObject({
       status: "pending",
-      connection_version: 4,
+      connection_version: 1,
       create_base_url: BOOKS.baseUrl,
       create_company: BOOKS.company,
       last_error_code: null,
     });
+    ownerExec(`DELETE FROM public.erpnext_postings WHERE id = '${F.customer2}'`);
+    const l = await lease();
+    const rows = await createErpnextSyncRepository(svc, l).claim(F.orgA, "customer", 4, 1, 5);
+    expect(rows).toEqual([expect.objectContaining({ disposition: "claimed", postingId: F.customer })]);
+    expect(await read(F.customer)).toMatchObject({ status: "pending", connection_version: 4, run_id: l.runId });
+    endRun(l);
   });
 
   // ── Transitions ─────────────────────────────────────────────────────────
@@ -392,6 +413,8 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     const codes: Seed[] = [
       { id: F.customer, status: "failed", code: "attempts_exhausted", attempts: 8 },
       { id: F.customer, status: "failed", code: "erpnext_unreachable", attempts: 8 },
+      // MGM's own step failed for it eight times (D34).
+      { id: F.customer, status: "failed", code: "mgm_error", attempts: 8 },
       { id: F.customer, status: "blocked", code: "erpnext_rejected", connectionVersion: 1, create: BOOKS },
       { id: F.customer, status: "blocked", code: "duplicate_unresolved" },
       { id: F.customer, status: "blocked", code: "source_missing" },
@@ -508,6 +531,16 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     expect(attention.data?.postings.map((p) => p.id)).toEqual([F.customer2, F.customer]);
     const counts = await repo.countPostings(F.orgA, { waitingBefore: "2031-01-01T00:00:00Z", waitingKinds: ["customer"] });
     expect(counts.data).toEqual({ attention: 2, waiting: 0, recorded: 1, skipped: 0, named: 1, waitingBefore: 0 });
+    // An invoice held for its customer needs attention, not the job (D32);
+    // one held for the mapping waits.
+    seed({ id: F.invoice2, kind: "sales_invoice", source: F.bA2, status: "held", code: "customer_blocked", customer: F.customer });
+    seed({ id: F.invoice3, kind: "sales_invoice", source: id(7, 9), status: "held", code: "cost_center_unmapped", customer: F.customer2 });
+    const held = await repo.countPostings(F.orgA, {});
+    expect(held.data).toMatchObject({ attention: 3, waiting: 1 });
+    const attentionAgain = await repo.listPostings(F.orgA, { show: "attention", after: null, limit: 50 });
+    expect(attentionAgain.data?.postings.map((p) => p.id).sort()).toEqual([F.customer, F.customer2, F.invoice2].sort());
+    const waiting = await repo.listPostings(F.orgA, { show: "waiting", after: null, limit: 50 });
+    expect(waiting.data?.postings.map((p) => p.id)).toEqual([F.invoice3]);
   });
 
   it("counts as waiting long only what the job could take: not an invoice whose bill is before the cut-over", async () => {
@@ -525,6 +558,11 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}'::date + 1 WHERE org_id = '${F.orgA}'`);
     expect(await waitingLong(["customer", "sales_invoice"])).toBe(1);
     expect((await repo.countPostings(F.orgA, {})).data?.waiting).toBe(2);
+    // An invoice held for its customer waits for a person, not the job (D32).
+    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}' WHERE org_id = '${F.orgA}'`);
+    ownerExec(`UPDATE public.erpnext_postings SET status = 'blocked', last_error_code = 'erpnext_rejected' WHERE id = '${F.customer}'`);
+    ownerExec(`UPDATE public.erpnext_postings SET status = 'held', last_error_code = 'customer_blocked', updated_at = now() - interval '2 days' WHERE id = '${F.invoice}'`);
+    expect(await waitingLong(["customer", "sales_invoice"])).toBe(0);
     // Another organization's caller reads none of it.
     const other = await managerB.client.rpc("fn_erpnext_waiting_count", { _org_id: F.orgA, _before: before, _kinds: ["customer"] });
     expect(other.data).toBe(0);
@@ -647,7 +685,8 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     );
     expect(holder.ok, holder.output).toBe(true);
     expect(contender.data).toEqual([{ outcome: "retried", status: "pending", waits_for: "connection_test" }]);
-    expect(await read(F.customer)).toMatchObject({ status: "pending", connection_version: 2 });
+    // Same books: the claim moves its version once the connection is tested again (D4).
+    expect(await read(F.customer)).toMatchObject({ status: "pending", connection_version: 1 });
   });
 
   it("a claim skips a posting a retry holds", async () => {
