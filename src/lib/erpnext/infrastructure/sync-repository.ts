@@ -185,6 +185,10 @@ export function createErpnextSyncRepository(
     },
 
     async settle(postingId, settlement) {
+      if (settlement.outcome === "create_refused") {
+        const refusedAnswer = await supabase.rpc("fn_erpnext_create_refused", { ...run, _posting: postingId });
+        return single<PostingStatus>("create_refused", refusedAnswer);
+      }
       const code = "code" in settlement ? settlement.code : null;
       const postedTotal = "postedTotal" in settlement ? settlement.postedTotal : null;
       const answer = await supabase.rpc("fn_erpnext_settle", {

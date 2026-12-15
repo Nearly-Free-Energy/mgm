@@ -33,7 +33,7 @@ describe("listBookOptions", () => {
     const signal = AbortSignal.timeout(10_000);
     const result = await listBookOptions(client, { company: COMPANY, signal });
     expect(result).toEqual({
-      options: Object.fromEntries([...BOOK_LISTS, "energyItems"].map((name) => [name, { options: [], complete: true }])),
+      options: Object.fromEntries([...BOOK_LISTS, "energyItems", "wholeUnitItems"].map((name) => [name, { options: [], complete: true }])),
     });
     expect(list.mock.calls).toEqual([
       ["Company", { fields: ["name", "default_currency"], filters: { name: COMPANY }, limit: 2 }, { signal }],
@@ -100,6 +100,8 @@ describe("listBookOptions", () => {
     const result = await listBookOptions(client, { company: COMPANY, signal });
     if (!("options" in result)) throw new Error("expected options");
     expect(result.options.energyItems.options.map((o) => o.name)).toEqual(["ELEC"]);
+    // Named apart, so a page can say why it cannot be picked.
+    expect(result.options.wholeUnitItems).toEqual({ options: [{ name: "ELEC-NIGHT", uom: "Kilowatt-Hour" }], complete: true });
     expect(result.options.items.options.map((o) => o.name)).toEqual(["ELEC", "ELEC-NIGHT", "ELEC-SERVICE"]);
     expect(list.mock.calls.at(-1)).toEqual([
       "UOM",

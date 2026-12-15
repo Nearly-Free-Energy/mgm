@@ -15,8 +15,13 @@
  *     not issued;
  *   - the customer-account reader answers for the organization's tenants
  *     only, and reads contact details only when asked;
- *   - with a manager's own client both answer the same for their own
- *     organization and nothing for another.
+ *   - the organization-microgrid reader lists the organization's
+ *     microgrids by name, id and name only, with their count, and never
+ *     another organization's;
+ *   - with a manager's own client each answers the same for their own
+ *     organization and nothing for another, and with a super admin's, whose
+ *     row-level security shows every organization, only the one it is
+ *     bound to.
  *
  * Self-fixturing; honors `SKIP_RLS_TESTS=1` for runs without local Supabase.
  */
@@ -33,6 +38,7 @@ import {
 } from "./rls.helpers";
 import { createIssuedInvoiceReader } from "@/lib/billing/infrastructure/issued-invoice-reader";
 import { createCustomerAccountReader } from "@/lib/community-management/infrastructure/customer-account-reader";
+import { createOrganizationMicrogridReader } from "@/lib/community-management/infrastructure/organization-microgrid-reader";
 
 const skip = shouldSkip();
 const desc = skip ? describe.skip : describe;
@@ -74,8 +80,10 @@ const F = {
 
 const EMAIL_A = `rcr-a-${Date.now()}@test.local`;
 const EMAIL_B = `rcr-b-${Date.now()}@test.local`;
+const EMAIL_SUPER = `rcr-super-${Date.now()}@test.local`;
 let managerA: TestUser;
 let managerB: TestUser;
+let superAdmin: TestUser;
 let svc: SupabaseClient;
 
 async function insertOrThrow(table: string, rows: Record<string, unknown> | Record<string, unknown>[]): Promise<void> {
@@ -97,7 +105,7 @@ async function close(client: SupabaseClient, periodId: string): Promise<void> {
 }
 
 async function cleanupFixtures(): Promise<void> {
-  await cleanupTestData({ orgIds: [F.orgA, F.orgB], userEmails: [EMAIL_A, EMAIL_B] });
+  await cleanupTestData({ orgIds: [F.orgA, F.orgB], userEmails: [EMAIL_A, EMAIL_B, EMAIL_SUPER] });
 }
 
 desc("the issued-invoice and customer-account readers", () => {
@@ -187,6 +195,7 @@ desc("the issued-invoice and customer-account readers", () => {
 
     managerA = await createTestUser({ email: EMAIL_A, role: "org_manager", scopeId: F.orgA });
     managerB = await createTestUser({ email: EMAIL_B, role: "org_manager", scopeId: F.orgB });
+    superAdmin = await createTestUser({ email: EMAIL_SUPER, role: "super_admin" });
     // Closed as a person closes them, which issues the bills.
     await close(managerA.client, F.periodAOct);
     await close(managerA.client, F.periodANov);
@@ -298,6 +307,26 @@ desc("the issued-invoice and customer-account readers", () => {
     expect((await readerA.get([F.tenantB, F.tenantA2], { withContact: true })).map((a) => a.tenantId)).toEqual([F.tenantA2]);
   });
 
+  // ── Organization microgrids ────────────────────────────────────────────────
+
+  it("lists the organization's microgrids by name, id and name only, with how many it has", async () => {
+    const reader = createOrganizationMicrogridReader({ client: svc, organizationId: F.orgA });
+    expect(await reader.list({ limit: 100 })).toEqual({
+      microgrids: [
+        { id: F.mgA, name: "Readers MG A" },
+        { id: F.mgABare, name: "Readers MG A bare" },
+      ],
+      total: 2,
+    });
+    // A short page still counts them all.
+    expect(await reader.list({ limit: 1 })).toEqual({ microgrids: [{ id: F.mgA, name: "Readers MG A" }], total: 2 });
+  });
+
+  it("never lists another organization's microgrid", async () => {
+    const readerB = createOrganizationMicrogridReader({ client: svc, organizationId: F.orgB });
+    expect(await readerB.list({ limit: 100 })).toEqual({ microgrids: [{ id: F.mgB, name: "Readers MG B" }], total: 1 });
+  });
+
   // ── A person's own client ──────────────────────────────────────────────────
 
   it("with a manager's own client: the same for their organization, nothing for another", async () => {
@@ -313,5 +342,19 @@ desc("the issued-invoice and customer-account readers", () => {
 
     const accounts = createCustomerAccountReader({ client: managerA.client, organizationId: F.orgB });
     expect(await accounts.get([F.tenantB])).toEqual([]);
+
+    const ownMicrogrids = createOrganizationMicrogridReader({ client: managerA.client, organizationId: F.orgA });
+    expect((await ownMicrogrids.list({ limit: 100 })).total).toBe(2);
+    const foreignMicrogrids = createOrganizationMicrogridReader({ client: managerA.client, organizationId: F.orgB });
+    expect(await foreignMicrogrids.list({ limit: 100 })).toEqual({ microgrids: [], total: 0 });
+  });
+
+  it("with a super admin's own client, which reads every organization: only the one each reader is bound to", async () => {
+    const microgrids = createOrganizationMicrogridReader({ client: superAdmin.client, organizationId: F.orgB });
+    expect(await microgrids.list({ limit: 100 })).toEqual({ microgrids: [{ id: F.mgB, name: "Readers MG B" }], total: 1 });
+    const accounts = createCustomerAccountReader({ client: superAdmin.client, organizationId: F.orgA });
+    expect((await accounts.get([F.tenantA1, F.tenantB])).map((a) => a.tenantId)).toEqual([F.tenantA1]);
+    const invoices = createIssuedInvoiceReader({ client: superAdmin.client, organizationId: F.orgB });
+    expect((await invoices.get([F.billAOct1, F.billB])).map((i) => i.id)).toEqual([F.billB]);
   });
 });

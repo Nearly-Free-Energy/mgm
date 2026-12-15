@@ -48,8 +48,17 @@ import type {
   ErpnextRepository,
   ErpnextScope,
   ErpnextServiceStore,
+  PostingCountOptions,
+  PostingCounts,
+  PostingPage,
+  PostingPageQuery,
+  PostingRecord,
+  RetryAnswer,
+  SetupConnectionRecord,
+  SyncStateRecord,
 } from "./repository";
-import type { SaveConnectionInput, SaveMappingInput } from "./schemas";
+import type { SaveConnectionInput, SaveMappingInput, SaveSelectionInput } from "./schemas";
+import type { StoredMapping } from "./mapping";
 import { MGM_INVOICE_SERIES } from "./source-id";
 
 /**
@@ -65,10 +74,13 @@ export const TEST_CALL_TIMEOUT_MS = 8_000;
 
 /**
  * The longest reading the option lists spends calling the books, its eight
- * calls at once, each with TEST_CALL_TIMEOUT_MS. No route reads them yet:
- * the setup page's pull request sets its view's time limit above this.
+ * calls at once, each with TEST_CALL_TIMEOUT_MS. The mapping page's loader
+ * reads them (erpnext.mapping, ./surface/mapping.ts), within a page request
+ * that also signs the person in, reads the database and renders, inside a
+ * Vercel function's default 10 seconds (docs/releasing.md); if either
+ * changes, revisit the other.
  */
-export const OPTIONS_DEADLINE_MS = 20_000;
+export const OPTIONS_DEADLINE_MS = 7_000;
 
 /** A saved connection as the capability hands it out: never the secret. */
 export type ConnectionSummary = {
@@ -119,7 +131,31 @@ export type ConnectionTestAnswer = {
   mapping: MappingTestAnswer;
 };
 
+/** What the setup page reads: the connection and its selection, the mapping, and the job's last run. */
+export type ErpnextSetup = {
+  connection: (SetupConnectionRecord & { verified: boolean }) | null;
+  mapping: (StoredMapping & { changedAt: string | null }) | null;
+  sync: SyncStateRecord | null;
+};
+
+/** A saved selection as the capability hands it back. */
+export type SelectionSummary = {
+  customersMode: "off" | "on";
+  invoicesMode: "off" | "draft";
+  cutoverDate: string | null;
+};
+
 export interface ErpnextCapabilityContract {
+  /**
+   * The reads of stored rows, each on the caller's own client under the
+   * staff read policies, which ask no plugin: the setup and postings pages
+   * read them while ERPNext is off too (composeErpnextReader, ./compose.ts,
+   * hands out these four alone).
+   */
+  readSetup(): Promise<ErpnextResult<ErpnextSetup>>;
+  listPostings(query: PostingPageQuery): Promise<ErpnextResult<PostingPage>>;
+  countPostings(options?: PostingCountOptions): Promise<ErpnextResult<PostingCounts>>;
+  getPosting(postingId: string): Promise<ErpnextResult<PostingRecord | null>>;
   saveConnection(input: SaveConnectionInput): Promise<ErpnextResult<ConnectionSummary>>;
   /**
    * Tests the saved connection and records the result. A write: it changes
@@ -130,10 +166,17 @@ export interface ErpnextCapabilityContract {
   /**
    * The lists a mapping is picked from, read live from the books. A read:
    * it records nothing. A failed call is answered in the data as its code,
-   * as a test's is. No route calls it yet; the setup page's view does.
+   * as a test's is. The mapping page's loader calls it.
    */
   listBookOptions(): Promise<ErpnextResult<BookOptionsResult>>;
+  /** Saves what MGM records in the books; the same selection again changes nothing. */
+  saveSelection(input: SaveSelectionInput): Promise<ErpnextResult<SelectionSummary>>;
+  /** Moves a posting that needs attention back to the job (fn_erpnext_retry_posting). */
+  retryPosting(postingId: string): Promise<ErpnextResult<RetryAnswer>>;
 }
+
+/** The members composeErpnextReader hands out: reads alone. */
+export type ErpnextReaderContract = Pick<ErpnextCapabilityContract, "readSetup" | "listPostings" | "countPostings" | "getPosting">;
 
 export type ErpnextClientFactory = (connection: ErpnextConnection, timeoutMs: number) => ConnectionTestClient;
 
@@ -172,14 +215,118 @@ function orNull(value: string | undefined): string | null {
 
 type OpenBooks = { connection: ErpnextConnectionRecord; client: ConnectionTestClient };
 
+/**
+ * The reads of stored rows, on the caller's own client. Shared by the
+ * capability and by composeErpnextReader, which asks no plugin gate. Each
+ * read passes the scope's organization, and the repository filters by it
+ * (a super admin's read policy shows every organization).
+ */
+export class ErpnextReader implements ErpnextReaderContract {
+  constructor(
+    private readonly repo: ErpnextRepository,
+    private readonly scope: Pick<ErpnextScope, "organizationId">,
+    private readonly isActive: () => boolean
+  ) {}
+
+  async readSetup(): Promise<ErpnextResult<ErpnextSetup>> {
+    if (!this.isActive()) return inactive();
+    const org = this.scope.organizationId;
+    const [connection, mapping, changedAt, sync] = await Promise.all([
+      this.repo.readSetupConnection(org),
+      this.repo.readMapping(org),
+      this.repo.readMappingChangedAt(org),
+      this.repo.readSyncState(org),
+    ]);
+    for (const read of [connection, mapping, changedAt, sync]) {
+      if (read.error) return erpnextRefusal(read.error);
+    }
+    const row = connection.data;
+    return {
+      ok: true,
+      data: {
+        connection: row ? { ...row, verified: row.verified_version !== null && row.verified_version === row.version } : null,
+        mapping: mapping.data ? { ...mapping.data, changedAt: changedAt.data } : null,
+        sync: sync.data,
+      },
+    };
+  }
+
+  async listPostings(query: PostingPageQuery): Promise<ErpnextResult<PostingPage>> {
+    if (!this.isActive()) return inactive();
+    const read = await this.repo.listPostings(this.scope.organizationId, query);
+    return read.error ? erpnextRefusal(read.error) : { ok: true, data: read.data };
+  }
+
+  async countPostings(options: PostingCountOptions = {}): Promise<ErpnextResult<PostingCounts>> {
+    if (!this.isActive()) return inactive();
+    const read = await this.repo.countPostings(this.scope.organizationId, options);
+    return read.error ? erpnextRefusal(read.error) : { ok: true, data: read.data };
+  }
+
+  async getPosting(postingId: string): Promise<ErpnextResult<PostingRecord | null>> {
+    if (!this.isActive()) return inactive();
+    const read = await this.repo.getPosting(this.scope.organizationId, postingId);
+    return read.error ? erpnextRefusal(read.error) : { ok: true, data: read.data };
+  }
+}
+
 export class ErpnextCapability implements ErpnextCapabilityContract {
+  private readonly reader: ErpnextReader;
+
   constructor(
     private readonly repo: ErpnextRepository,
     private readonly service: ErpnextServiceStore,
     private readonly scope: ErpnextScope,
     private readonly isActive: () => boolean,
     private readonly makeClient: ErpnextClientFactory = defaultClientFactory
-  ) {}
+  ) {
+    this.reader = new ErpnextReader(repo, scope, isActive);
+  }
+
+  readSetup(): Promise<ErpnextResult<ErpnextSetup>> {
+    return this.reader.readSetup();
+  }
+
+  listPostings(query: PostingPageQuery): Promise<ErpnextResult<PostingPage>> {
+    return this.reader.listPostings(query);
+  }
+
+  countPostings(options?: PostingCountOptions): Promise<ErpnextResult<PostingCounts>> {
+    return this.reader.countPostings(options);
+  }
+
+  getPosting(postingId: string): Promise<ErpnextResult<PostingRecord | null>> {
+    return this.reader.getPosting(postingId);
+  }
+
+  async saveSelection(input: SaveSelectionInput): Promise<ErpnextResult<SelectionSummary>> {
+    if (!this.isActive()) return inactive();
+    const gated = await this.requirePlugin();
+    if (gated) return gated;
+    const saved = await this.repo.saveSelection(this.scope.organizationId, {
+      customersMode: input.customers_mode,
+      invoicesMode: input.invoices_mode,
+      cutoverDate: input.cutover_date ?? null,
+    });
+    if (saved.error) return erpnextRefusal(saved.error);
+    return {
+      ok: true,
+      data: {
+        customersMode: saved.data.customers_mode as SelectionSummary["customersMode"],
+        invoicesMode: saved.data.invoices_mode as SelectionSummary["invoicesMode"],
+        cutoverDate: saved.data.cutover_date,
+      },
+    };
+  }
+
+  async retryPosting(postingId: string): Promise<ErpnextResult<RetryAnswer>> {
+    if (!this.isActive()) return inactive();
+    const gated = await this.requirePlugin();
+    if (gated) return gated;
+    const retried = await this.repo.retryPosting(this.scope.organizationId, postingId);
+    if (retried.error) return erpnextRefusal(retried.error);
+    return { ok: true, data: retried.data };
+  }
 
   private async requirePlugin(): Promise<ErpnextFailure | null> {
     let enabled: boolean;

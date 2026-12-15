@@ -19,7 +19,7 @@ import {
   type MappingField,
   type MappingFinding,
 } from "../mapping-check";
-import { mappingSavedAnswer, testAnswer } from "../responses";
+import { WHOLE_UNIT_HINT, mappingSavedAnswer, testAnswer } from "../responses";
 
 const NOT_REACHED: MappingTestAnswer = { state: "not_reached", findings: [], error: null };
 
@@ -132,6 +132,15 @@ describe("a test's mapping part", () => {
         expect(text).toContain(words.many ?? words.one);
       }
     }
+    // With an item whose kWh unit must be a whole number, the hint too, still whole.
+    const every = findingsOf([...MAPPING_FIELDS]);
+    every.push({ field: "energy_item", problem: "whole_unit" });
+    const { status, body } = testAnswer({ ...passedConnection, passed: false, mapping: { state: "checked", findings: every, error: null } });
+    const text = keptByHost(status, body);
+    expect(text.endsWith(WHOLE_UNIT_HINT.trim())).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(300);
+    const plain = testAnswer({ ...passedConnection, passed: false, mapping: { state: "checked", findings: findingsOf(["energy_item"]), error: null } });
+    expect(keptByHost(plain.status, plain.body)).not.toContain("whole number");
   });
 
   it("names each field once, in field order, with counts", () => {

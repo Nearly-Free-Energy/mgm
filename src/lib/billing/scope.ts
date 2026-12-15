@@ -8,7 +8,7 @@ declare module "cordis" {
   interface Context {
     billingScope?: BillingScope;
     billing?: BillingCapabilityContract;
-    /** Provided into the erpnext-sync job's worker scope only (./compose.ts). */
+    /** Provided into an organization's request and the erpnext-sync job's worker scope (./compose.ts). */
     issuedInvoices?: IssuedInvoiceReader;
   }
 }

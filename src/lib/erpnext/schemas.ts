@@ -17,6 +17,7 @@
  * Client-safe: its only runtime import is zod.
  */
 import { z } from "zod";
+import { isCalendarDateKey } from "@/lib/timezone/day-key";
 
 const bodyError = (issue: { code: string; keys?: string[] }) =>
   issue.code === "unrecognized_keys" ? `Unknown field: ${(issue.keys ?? []).join(", ")}` : "Request body must be an object";
@@ -188,5 +189,50 @@ export const SaveMappingBody = z.strictObject(
 );
 export const SAVE_MAPPING_BODY_VERSION = 1;
 
+const CUTOVER_ERROR = "cutover_date must be a calendar day, YYYY-MM-DD.";
+
+/**
+ * PUT /api/organizations/[id]/erpnext/selection: what MGM records in the
+ * organization's books, whole. The organization comes from the path.
+ *
+ * `cutover_date` left out means none: the form leaves a blank date out, and
+ * saving without one clears a saved date, which is refused while invoices
+ * are on (fn_erpnext_save_selection, 20261214100000). The same body again
+ * changes nothing.
+ */
+export const SaveSelectionBody = z.strictObject(
+  {
+    customers_mode: z.enum(["off", "on"], { error: "customers_mode must be off or on." }).meta({
+      title: "Customers",
+      description: "on: MGM records the tenants of bills issued since the cut-over date as customers in ERPNext. Needs a cut-over date",
+    }),
+    invoices_mode: z.enum(["off", "draft"], { error: "invoices_mode must be off or draft." }).meta({
+      title: "Invoices",
+      description:
+        "draft: MGM records each bill issued since the cut-over date as a draft sales invoice, which a person submits in ERPNext. Needs customers on, a cut-over date and a saved mapping",
+    }),
+    cutover_date: z.iso
+      .date({ error: CUTOVER_ERROR })
+      .refine(isCalendarDateKey, { error: CUTOVER_ERROR })
+      .optional()
+      .meta({
+        title: "Cut-over date",
+        description:
+          "Bills issued on or after this day are recorded; none before it. Needed while customers or invoices are on; blank only with both off",
+      }),
+  },
+  { error: bodyError }
+);
+export const SAVE_SELECTION_BODY_VERSION = 1;
+
+/**
+ * POST /api/organizations/[id]/erpnext/postings/[postingId]/retry: move a
+ * posting that needs attention back to the job. The organization and the
+ * posting come from the path; the body is empty.
+ */
+export const RetryPostingBody = z.strictObject({}, { error: bodyError });
+export const RETRY_POSTING_BODY_VERSION = 1;
+
 export type SaveConnectionInput = z.infer<typeof SaveConnectionBody>;
+export type SaveSelectionInput = z.infer<typeof SaveSelectionBody>;
 export type SaveMappingInput = z.infer<typeof SaveMappingBody>;

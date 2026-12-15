@@ -253,6 +253,8 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   erpnext_mapping_cost_centers: ["org_id", "microgrid_id"],
   erpnext_mapping_tier_items: ["org_id", "tier"],
   erpnext_mapping_history: ["id"],
+  // Its postings: no API role writes them; the retry moves one back to the job (20261215110000).
+  erpnext_postings: ["id"],
   // Not served by the database API: read as the database owner for a
   // fixture's appUsers (appRows in ./connected-apps.ts).
   "auth.oauth_consents": ["id"],
@@ -328,7 +330,7 @@ async function rows(
  * and the communities' choices of account included, their communities'
  * stored invoice logos, and their microgrids' investigations and the
  * evidence they hold, their notice subscriptions and their microgrids'
- * monitoring rules, their ERPNext connection and account mapping; the
+ * monitoring rules, their ERPNext connection, account mapping and postings; the
  * accounts, profiles and staff history of the fixture's `people`, whatever
  * rows they hold; and the connected apps of
  * the fixture's `appUsers` (their consents, sessions and approval
@@ -400,15 +402,16 @@ export async function snapshot(
   out.mgm_worker_events = await rows(svc, "mgm_worker_events", [["worker_id", workers]]);
   // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
   Object.assign(out, notifyingRows(orgIds));
-  // ERPNext's connection, mapping and the mapping's history: its routes
-  // write them, only through database functions (the service role reads
-  // all five).
+  // ERPNext's connection, mapping, the mapping's history and the postings:
+  // its routes write them, only through database functions (the service role
+  // reads all six).
   for (const table of [
     "erpnext_connections",
     "erpnext_mappings",
     "erpnext_mapping_cost_centers",
     "erpnext_mapping_tier_items",
     "erpnext_mapping_history",
+    "erpnext_postings",
   ]) {
     out[table] = await rows(svc, table, [["org_id", orgIds]]);
   }

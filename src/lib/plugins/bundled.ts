@@ -793,13 +793,20 @@ export const ERPNEXT_PLUGIN: BundledPlugin = {
   // implements them, as Pesapal is (RFC #494 § 1). It lists the two it takes
   // part in today; Collect Payments joins them with the receipts feature.
   provides: ["Manage Customer Accounts", "Issue Invoices"],
-  // Saving and testing the connection and saving the mapping (RFC #494
-  // § 4.3, § 14 amendment 10), under this prefix, which getRouteOwner reads
-  // as one: the selection's route comes under it too; and the job's worker
-  // route (RFC #494 § 4.4, migration 20261215100000). The pages come with
-  // the work item that builds them.
+  // Saving and testing the connection, saving the mapping and the
+  // selection, retrying a posting and opening its document (RFC #494 § 4.3,
+  // § 6.3, § 14 amendment 10), all under this prefix, which getRouteOwner
+  // reads as one; and the job's worker route (RFC #494 § 4.4, migration
+  // 20261215100000).
   routes: ["/api/organizations/[id]/erpnext", "/api/workers/erpnext-sync"],
-  pages: [],
+  pages: [
+    // The setup page, as the erpnext.setup view.
+    { path: "/organizations/[id]/erpnext", params: { id: "organization" }, servedBy: "view" },
+    // Its mapping tab, as the erpnext.mapping view.
+    { path: "/organizations/[id]/erpnext/mapping", params: { id: "organization" }, servedBy: "view" },
+    // Its postings section, as the erpnext.postings view.
+    { path: "/organizations/[id]/erpnext/postings", params: { id: "organization" }, servedBy: "view" },
+  ],
   // erpnext_sync_state from 20261215100000 (the job's record of each
   // organization's last run).
   tables: [

@@ -1,10 +1,10 @@
 /**
  * The capability's read of the option lists (ErpnextCapability
- * .listBookOptions), which no route calls yet: the connection read as the
- * person first, the secret asked for exactly what was read, the books
- * called within the lists' deadline, a books error answered in the data as
- * its code, and nothing recorded. The setup page's view will call it; its
- * pull request adds the route-level tests.
+ * .listBookOptions), which the mapping page's loader calls: the connection
+ * read as the person first, the secret asked for exactly what was read, the
+ * books called within the lists' deadline, a books error answered in the
+ * data as its code, and nothing recorded; and the pages' reads, the
+ * selection and the retry, each write asking the plugin first.
  */
 import { describe, expect, it, vi } from "vitest";
 import { BOOK_LISTS } from "../book-options";
@@ -65,6 +65,7 @@ describe("ErpnextCapability.listBookOptions", () => {
           ...Object.fromEntries(BOOK_LISTS.map((name) => [name, { options: [{ name: "One" }], complete: true }])),
           // "One" has no unit, so it is not sold in kWh.
           energyItems: { options: [], complete: true },
+          wholeUnitItems: { options: [], complete: true },
         },
       },
     });
@@ -98,5 +99,58 @@ describe("ErpnextCapability.listBookOptions", () => {
     const { capability, repo } = capabilityWith({ active: false });
     expect(await capability.listBookOptions()).toMatchObject({ ok: false, code: "erpnext_scope_disposed" });
     expect(repo.readConnection).not.toHaveBeenCalled();
+  });
+});
+
+describe("ErpnextCapability's reads, selection and retry", () => {
+  function pagesWith(overrides: Partial<Record<keyof ErpnextRepository, unknown>> = {}) {
+    const repo = {
+      isPluginEnabled: vi.fn(async () => true),
+      readSetupConnection: vi.fn(async () => ({
+        data: { ...CONNECTION, verified_version: 3, verified_at: "t", customers_mode: "on", invoices_mode: "off", cutover_date: null },
+        error: null,
+      })),
+      readMapping: vi.fn(async () => ({ data: null, error: null })),
+      readMappingChangedAt: vi.fn(async () => ({ data: null, error: null })),
+      readSyncState: vi.fn(async () => ({ data: { last_attempt_at: "a", last_ok_at: null, last_code: "incomplete" }, error: null })),
+      saveSelection: vi.fn(async () => ({
+        data: { ...CONNECTION, customers_mode: "on", invoices_mode: "draft", cutover_date: "2026-12-01" },
+        error: null,
+      })),
+      retryPosting: vi.fn(async () => ({ data: { outcome: "retried", status: "pending", waits_for: null }, error: null })),
+      getPosting: vi.fn(async () => ({ data: null, error: null })),
+      ...overrides,
+    } as unknown as ErpnextRepository;
+    const capability = new ErpnextCapability(repo, {} as ErpnextServiceStore, { organizationId: ORG, userId: "u", roles: [] }, () => true);
+    return { capability, repo };
+  }
+
+  it("reads the setup: the connection with whether its version passed its test, no mapping, and the last run", async () => {
+    const { capability } = pagesWith();
+    expect(await capability.readSetup()).toMatchObject({
+      ok: true,
+      data: { connection: { verified: true, customers_mode: "on" }, mapping: null, sync: { last_code: "incomplete" } },
+    });
+  });
+
+  it("asks the plugin before it saves a selection or retries, and maps a database refusal by its DETAIL", async () => {
+    const { capability, repo } = pagesWith();
+    expect(await capability.saveSelection({ customers_mode: "on", invoices_mode: "draft", cutover_date: "2026-12-01" })).toEqual({
+      ok: true,
+      data: { customersMode: "on", invoicesMode: "draft", cutoverDate: "2026-12-01" },
+    });
+    expect(repo.saveSelection).toHaveBeenCalledWith(ORG, { customersMode: "on", invoicesMode: "draft", cutoverDate: "2026-12-01" });
+    expect(await capability.retryPosting("p")).toEqual({ ok: true, data: { outcome: "retried", status: "pending", waits_for: null } });
+
+    const off = pagesWith({ isPluginEnabled: vi.fn(async () => false) });
+    expect(await off.capability.retryPosting("p")).toMatchObject({ ok: false, status: 409, code: "erpnext_disabled" });
+    expect(off.repo.retryPosting).not.toHaveBeenCalled();
+    // A read asks no plugin.
+    expect((await off.capability.getPosting("p")).ok).toBe(true);
+
+    const refused = pagesWith({
+      retryPosting: vi.fn(async () => ({ data: null, error: { code: "55000", details: "erpnext_retry_other_books", message: "x" } })),
+    });
+    expect(await refused.capability.retryPosting("p")).toMatchObject({ ok: false, status: 409, code: "erpnext_retry_other_books" });
   });
 });

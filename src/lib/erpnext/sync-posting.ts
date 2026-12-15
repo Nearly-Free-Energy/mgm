@@ -223,11 +223,20 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     return { kind: "stale" };
   };
 
-  /** Creates a draft; a duplicate is looked for again and adopted, or blocks the posting. */
+  /**
+   * Creates a draft; a duplicate is looked for again and adopted, or blocks
+   * the posting. A 4xx refusal of the insert (`erpnext_rejected`) means the
+   * books created nothing, so the posting is blocked as no longer a create of
+   * unknown result (fn_erpnext_create_refused): otherwise, once the
+   * connection named other books, nothing could retry it.
+   */
   const create = async (doctype: string, fields: Record<string, unknown>, source: string, lookFields: readonly string[]) => {
     try {
       return { doc: await deps.client.insertDraft(doctype, fields, options), adopted: false };
     } catch (error) {
+      if (error instanceof ErpnextError && error.code === "erpnext_rejected") {
+        throw new Settled(await settle({ outcome: "create_refused" }));
+      }
       if (!(error instanceof ErpnextError) || error.code !== "erpnext_duplicate") throw error;
       const found = await deps.client.findBySourceId(doctype, source, lookFields, options);
       if (!found) throw new Settled(await block("duplicate_unresolved"));

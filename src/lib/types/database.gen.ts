@@ -762,6 +762,8 @@ export type Database = {
           posted_total: number | null
           remote_doctype: string | null
           remote_name: string | null
+          retried_at: string | null
+          retried_by: string | null
           run_id: string | null
           source_id: string
           status: string
@@ -786,6 +788,8 @@ export type Database = {
           posted_total?: number | null
           remote_doctype?: string | null
           remote_name?: string | null
+          retried_at?: string | null
+          retried_by?: string | null
           run_id?: string | null
           source_id: string
           status?: string
@@ -809,6 +813,8 @@ export type Database = {
           posted_total?: number | null
           remote_doctype?: string | null
           remote_name?: string | null
+          retried_at?: string | null
+          retried_by?: string | null
           run_id?: string | null
           source_id?: string
           status?: string
@@ -3230,6 +3236,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_erpnext_create_refused: {
+        Args: { _posting: string; _run: string; _worker: string }
+        Returns: string
+      }
       fn_erpnext_customer_missing: {
         Args: {
           _posting: string
@@ -3282,6 +3292,14 @@ export type Database = {
       fn_erpnext_require_staff: {
         Args: { _org_id: string }
         Returns: undefined
+      }
+      fn_erpnext_retry_posting: {
+        Args: { _org_id: string; _posting_id: string }
+        Returns: {
+          outcome: string
+          status: string
+          waits_for: string
+        }[]
       }
       fn_erpnext_save_connection: {
         Args: {
@@ -3422,6 +3440,10 @@ export type Database = {
       }
       fn_erpnext_sync_tick: {
         Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_erpnext_waiting_count: {
+        Args: { _before: string; _kinds: string[]; _org_id: string }
         Returns: number
       }
       fn_finalize_user_invitation: {

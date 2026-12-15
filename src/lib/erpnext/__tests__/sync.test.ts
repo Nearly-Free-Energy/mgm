@@ -407,11 +407,12 @@ describe("what the books answer", () => {
     expect(lastMark(repo)?.code).toBe("erpnext_timeout");
   });
 
-  it("blocks the one posting the books reject, and goes on with the next", async () => {
+  it("blocks the one posting the books reject, no longer a create of unknown result, and goes on with the next", async () => {
     const { repo, books, run } = harness({ bills: [invoice(1), invoice(2)], org: { invoicesMode: "off" } });
     books.fail("insertDraft", "erpnext_rejected", { doctype: "Customer", times: 1 });
     await run();
-    expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "blocked", lastCode: "erpnext_rejected" });
+    // The books created nothing, so the create's connection version is cleared with the block.
+    expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "blocked", lastCode: "erpnext_rejected", createVersion: null });
     expect(repo.posting("customer", tenantId(2))).toMatchObject({ status: "posted" });
   });
 

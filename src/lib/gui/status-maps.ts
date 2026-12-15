@@ -323,6 +323,39 @@ export const STATUS_MAPS = {
     stopped: { label: "Not running", tone: "danger",  dot: true },
     behind:  { label: "Behind",      tone: "warning", dot: true },
   },
+  // An ERPNext posting's status (erpnext.postings, RFC #494 § 6.3) — mirrors
+  // PostingStatus in src/lib/erpnext/sync-repository.ts and the CHECK on
+  // erpnext_postings.status (20261215100000). Needs attention and failed
+  // carry a dot: each asks a person to look, and each offers Retry now.
+  erpnextPosting: {
+    pending: { label: "Waiting",          tone: "neutral"            },
+    held:    { label: "Held",             tone: "warning"            },
+    drafted: { label: "Draft in ERPNext", tone: "success"            },
+    posted:  { label: "Recorded",         tone: "success", dot: true },
+    blocked: { label: "Needs attention",  tone: "danger",  dot: true },
+    failed:  { label: "Failed",           tone: "danger",  dot: true },
+    skipped: { label: "Skipped",          tone: "neutral"            },
+  },
+  // Whether the organization's ERPNext connection, as it stands, passed its
+  // test (erpnext.setup): only a verified connection is sent anything.
+  erpnextConnection: {
+    verified:   { label: "Tested",     tone: "success", dot: true },
+    unverified: { label: "Test not passed", tone: "warning"       },
+    not_saved:  { label: "Not saved",  tone: "neutral"            },
+  },
+  // What MGM records in the books, per kind (erpnext.setup): customers off
+  // or on, invoices off or as drafts.
+  erpnextMode: {
+    off:   { label: "Off",    tone: "neutral"            },
+    on:    { label: "On",     tone: "success", dot: true },
+    draft: { label: "Drafts", tone: "success", dot: true },
+  },
+  // Whether the account mapping is saved (erpnext.setup); nothing is
+  // recorded without one (ADR-012 D3).
+  erpnextMapping: {
+    saved:     { label: "Saved",     tone: "success" },
+    not_saved: { label: "Not saved", tone: "warning" },
+  },
 } as const satisfies Record<string, Record<string, StatusEntry>>;
 
 export type StatusKind = keyof typeof STATUS_MAPS;

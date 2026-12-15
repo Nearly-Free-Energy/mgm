@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BILLING_SURFACE } from "@/lib/billing/surface";
 import { COMMUNITY_MANAGEMENT_SURFACE } from "@/lib/community-management/surface";
+import { ERPNEXT_SURFACE } from "@/lib/erpnext/surface";
 import { METERING_SURFACE } from "@/lib/metering/surface";
 import { NOTIFYING_SURFACE } from "@/lib/notifying/surface";
 import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
@@ -25,6 +26,7 @@ const SURFACES = [
   BILLING_SURFACE,
   PAYMENTS_SURFACE,
   NOTIFYING_SURFACE,
+  ERPNEXT_SURFACE,
 ];
 
 function manifest(superAdmin = true): Manifest {
@@ -178,6 +180,10 @@ describe("legacyView on every catalog page", () => {
       "/microgrids/[id]/incidents": ["monitoring.incidents", "community.microgrids"],
       "/microgrids/[id]/incidents/[incidentId]": ["monitoring.incident", "community.microgrids"],
       "/microgrids/[id]/setup/monitoring": ["monitoring.rules", "community.microgrids"],
+      // The ERPNext setup page and its mapping tab and postings (RFC #494 § 6.3), under its own entry in the configure group.
+      "/organizations/[id]/erpnext": ["erpnext.setup", "erpnext.books"],
+      "/organizations/[id]/erpnext/mapping": ["erpnext.mapping", "erpnext.books"],
+      "/organizations/[id]/erpnext/postings": ["erpnext.postings", "erpnext.books"],
     };
     const served = ALL_PAGES.filter((p) => p.servedBy === "view");
     expect(served.map((p) => p.path).sort()).toEqual(Object.keys(SERVED).sort());

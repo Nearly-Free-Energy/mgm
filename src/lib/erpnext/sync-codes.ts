@@ -176,8 +176,8 @@ export function isHeldCode(code: PostingCode): code is HeldCode {
 }
 
 /**
- * The DETAIL codes the job's own database functions raise (migration
- * 20261215100000). No person sees them: they come back to the job's route
+ * The DETAIL codes the job's own database functions raise (migrations
+ * 20261215100000 and 20261215110000). No person sees them: they come back to the job's route
  * only, which logs the code and counts the organization failed, so they
  * have no entry in ERPNEXT_REFUSALS (./refusals.ts), whose test reads every
  * code the ERPNext migrations raise and places each in one list or the
@@ -194,6 +194,7 @@ export const SYNC_DATABASE_CODES = [
   "erpnext_settle_arguments",
   "erpnext_release_unstarted_arguments",
   "erpnext_customer_missing_arguments",
+  "erpnext_create_refused_arguments",
   "erpnext_sync_mark_arguments",
   "erpnext_posting_not_found",
   "erpnext_posting_not_claimed",

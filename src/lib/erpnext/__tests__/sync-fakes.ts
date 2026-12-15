@@ -449,6 +449,12 @@ export class FakeRepository implements ErpnextSyncRepository {
         p.lastCode = s.code;
         if (s.outcome === "held") p.attempts -= 1;
         break;
+      case "create_refused":
+        if (p.remoteName !== null) throw new Error("erpnext_posting_not_claimed");
+        p.status = "blocked";
+        p.lastCode = "erpnext_rejected";
+        p.createVersion = null;
+        break;
       case "release":
         // An organization-level code keeps the attempt and waits, as a retry does.
         if (s.code === null) p.attempts -= 1;

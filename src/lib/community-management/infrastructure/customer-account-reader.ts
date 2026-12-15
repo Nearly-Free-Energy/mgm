@@ -2,11 +2,14 @@
  * The reads behind community management's customer-account contract
  * (../customer-accounts.ts, RFC #494 § 3.2).
  *
- * The reader is bound to one organization and one client. It is made for a
- * scheduled job's scope, whose client is the job route's service client and
- * so reads past row-level security: the read is therefore filtered to the
- * organization by id, and a tenant of another organization is never
- * returned, whatever id is asked for.
+ * The reader is bound to one organization and one client. It is made for the
+ * erpnext-sync job's scope, whose client is the job route's service client
+ * and so reads past row-level security, and for a person's organization
+ * scope, whose client is the person's own. In both the read is filtered to
+ * the organization by id, so a tenant of another organization is never
+ * returned, whatever id is asked for; with a person's own client row-level
+ * security holds beside that filter. If the reader is provided anywhere
+ * else, revisit this.
  *
  * It selects only the columns the contract carries. Without `withContact`
  * the email address and phone number are not read at all, so they cannot

@@ -44,6 +44,10 @@ const EXPECTED: Record<StatusKind, string> = {
   workerState: "active=success paused=warn* pause_lapsed=neutral ended=neutral",
   workerRun: "succeeded=success failed=alert* skipped=neutral",
   workerCheck: "ok=success failing=alert* stopped=alert* behind=warn*",
+  erpnextPosting: "pending=neutral held=warn drafted=success posted=success* blocked=alert* failed=alert* skipped=neutral",
+  erpnextConnection: "verified=success* unverified=warn not_saved=neutral",
+  erpnextMode: "off=neutral on=success* draft=success*",
+  erpnextMapping: "saved=success not_saved=warn",
 };
 
 const CHIP_BG: Record<string, string> = {

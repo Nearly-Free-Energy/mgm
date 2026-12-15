@@ -88,7 +88,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       try {
         const { scope } = composed.data;
         await scope.load(BillingPlugin, {});
-        await scope.load(CommunityManagementPlugin);
+        await scope.load(CommunityManagementPlugin, {});
         await scope.load(ErpnextPlugin, { sync: { repository } });
         const issuedInvoices = scope.ctx.get("issuedInvoices");
         const customerAccounts = scope.ctx.get("customerAccounts");

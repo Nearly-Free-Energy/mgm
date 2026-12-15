@@ -49,7 +49,7 @@ const unit: TenantUnit = {
 
 /** Every capability plugin that takes organizationId and roles as organization access, with a config that would do. */
 const ORGANIZATION_PLUGINS: [string, Plugin.Object<never>, unknown][] = [
-  ["community-management", CommunityManagementPlugin as Plugin.Object<never>, undefined],
+  ["community-management", CommunityManagementPlugin as Plugin.Object<never>, {}],
   ["metering", MeteringPlugin as Plugin.Object<never>, { repository: {} }],
   ["billing", BillingPlugin as Plugin.Object<never>, { repository: {} }],
   ["operations", OperationsPlugin as Plugin.Object<never>, { repository: {}, metering: {} }],
@@ -211,7 +211,7 @@ describe("capability plugins in a worker's scope", () => {
     let reader: unknown;
     try {
       await scope.load(BillingPlugin, {});
-      await scope.load(CommunityManagementPlugin);
+      await scope.load(CommunityManagementPlugin, {});
       await scope.load(ErpnextPlugin, { sync: { repository: {} as never } });
       reader = scope.ctx.get("issuedInvoices");
       expect(reader).toBeDefined();
@@ -221,8 +221,9 @@ describe("capability plugins in a worker's scope", () => {
       await expect(scope.ctx.get("erpnextSync")!.settle("p1", { outcome: "release", code: null })).rejects.toThrow(
         "not one this scope claimed"
       );
-      // No capability: each needs a person (RFC #494 § 3.2).
-      for (const name of ["billing", "billingScope", "communityManagement", "organizationScope", "erpnext", "erpnextScope"] as const) {
+      // No capability: each needs a person (RFC #494 § 3.2). Nor the
+      // microgrids, which only a person's pages list.
+      for (const name of ["billing", "billingScope", "communityManagement", "organizationScope", "erpnext", "erpnextScope", "organizationMicrogrids"] as const) {
         expect(scope.ctx.get(name), name).toBeUndefined();
       }
     } finally {
@@ -275,6 +276,39 @@ describe("capability plugins in a tenant's scope", () => {
       await expect(scope.load(plugin, config as never)).resolves.toBeDefined();
     } finally {
       await scope.dispose();
+    }
+  });
+
+  it("provides billing's and community management's contracts into an organization's scope, and with contractsOnly nothing else", async () => {
+    const supabase = { from: () => ({}) } as never;
+    const scope = await openOrganizationScope({ ...request(), supabase });
+    let microgrids: unknown;
+    try {
+      await scope.load(BillingPlugin, { contractsOnly: true });
+      await scope.load(CommunityManagementPlugin, { contractsOnly: true });
+      expect(scope.ctx.get("issuedInvoices")).toBeDefined();
+      expect(scope.ctx.get("customerAccounts")).toBeDefined();
+      microgrids = scope.ctx.get("organizationMicrogrids");
+      expect(microgrids).toBeDefined();
+      for (const name of ["billing", "billingScope", "communityManagement", "organizationScope"] as const) {
+        expect(scope.ctx.get(name), name).toBeUndefined();
+      }
+    } finally {
+      await scope.dispose();
+    }
+    // A reader kept past its scope answers nothing.
+    await expect((microgrids as { list(o: { limit: number }): Promise<unknown> }).list({ limit: 1 })).rejects.toThrow("scope has ended");
+
+    // Without contractsOnly, the capabilities and the contracts both.
+    const full = await openOrganizationScope({ ...request(), supabase });
+    try {
+      await full.load(BillingPlugin, { repository: {} as never });
+      await full.load(CommunityManagementPlugin, {});
+      for (const name of ["billing", "communityManagement", "issuedInvoices", "customerAccounts", "organizationMicrogrids"] as const) {
+        expect(full.ctx.get(name), name).toBeDefined();
+      }
+    } finally {
+      await full.dispose();
     }
   });
 

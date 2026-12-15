@@ -147,6 +147,9 @@ describe("MGM root runtime", () => {
       "monitoring monitoring.incidents",
       "monitoring monitoring.incident",
       "monitoring monitoring.rules",
+      "erpnext erpnext.setup",
+      "erpnext erpnext.mapping",
+      "erpnext erpnext.postings",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",
@@ -156,6 +159,7 @@ describe("MGM root runtime", () => {
       "payments",
       "tenant-app",
       "notifying",
+      "erpnext",
     ]);
     expect(runtime.mgmSurface.snapshot().guis).toEqual([GRIDTOP_META]);
   });

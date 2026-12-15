@@ -878,7 +878,12 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     }
     expect((await posting("sales_invoice", row.sourceId)).connection_version).toBeNull();
     expect(await repo.beginCreate(row.postingId, 1)).toBe("ok");
-    expect((await posting("sales_invoice", row.sourceId)).connection_version).toBe(1);
+    // The version, and the books it sends to.
+    expect(await posting("sales_invoice", row.sourceId)).toMatchObject({
+      connection_version: 1,
+      create_base_url: BOOKS.baseUrl,
+      create_company: BOOKS.company,
+    });
     // Its bill now before the cut-over: skipped, not left pending (D33).
     const [next] = await repo.claim(F.orgA, "sales_invoice", 1, 1, 1);
     if (next?.disposition !== "claimed") throw new Error("not claimed");
@@ -1210,7 +1215,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       try {
         const { scope } = composed.data;
         await scope.load(BillingPlugin, {});
-        await scope.load(CommunityManagementPlugin);
+        await scope.load(CommunityManagementPlugin, {});
         await scope.load(ErpnextPlugin, { sync: { repository } });
         await work({
           issuedInvoices: scope.ctx.get("issuedInvoices")!,
@@ -1253,7 +1258,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
         try {
           const { scope } = composed.data;
           await scope.load(BillingPlugin, {});
-          await scope.load(CommunityManagementPlugin);
+          await scope.load(CommunityManagementPlugin, {});
           await scope.load(ErpnextPlugin, { sync: { repository: repository2 } });
           await work({
             issuedInvoices: scope.ctx.get("issuedInvoices")!,

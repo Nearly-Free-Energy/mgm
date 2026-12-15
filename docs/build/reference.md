@@ -79,8 +79,9 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `meteringSiteReader` | Metering, in the `monitoring-evaluate` job's worker scope only |
 | `billingScope` | Billing |
 | `billing` | Billing |
-| `issuedInvoices` | Billing, in the `erpnext-sync` job's worker scope only |
-| `customerAccounts` | Community management, in the `erpnext-sync` job's worker scope only |
+| `issuedInvoices` | Billing's contract, in an organization's request and the `erpnext-sync` job's worker scope |
+| `customerAccounts` | Community management's contract, in an organization's request and the `erpnext-sync` job's worker scope |
+| `organizationMicrogrids` | Community management's contract, in an organization's request only |
 | `billingReview` | Billing review |
 | `paymentsScope` | Payments |
 | `paymentProviders` | Payments |

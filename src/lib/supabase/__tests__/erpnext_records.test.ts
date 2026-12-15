@@ -235,8 +235,9 @@ desc("20261214100000_erpnext_records.sql", () => {
       ],
       erpnext_postings: [
         "attempt_count", "connection_version", "create_base_url", "create_company", "created_at", "customer_posting_id",
-        "id", "kind", "last_error_code", "lease_expires_at", "mapping_version", "next_retry_at", "org_id", "posted_at", "posted_total", "remote_doctype",
-        "remote_name", "run_id", "source_id", "status", "updated_at",
+        "id", "kind", "last_error_code", "lease_expires_at", "mapping_version", "next_retry_at", "org_id", "posted_at",
+        "posted_total", "remote_doctype", "remote_name", "retried_at", "retried_by", "run_id", "source_id", "status",
+        "updated_at",
       ],
     });
   });

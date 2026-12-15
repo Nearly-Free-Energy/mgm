@@ -19,7 +19,7 @@ export type ErpnextResult<T> =
   | { ok: true; data: T }
   | {
       ok: false;
-      status: 400 | 401 | 403 | 409 | 500 | 503;
+      status: 400 | 401 | 403 | 404 | 409 | 500 | 503;
       code: string;
       message: string;
       field?: string;
@@ -100,8 +100,16 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
   erpnext_invalid_selection: { status: 400, message: "Customers are off or on, and invoices off or draft." },
   erpnext_not_connected: { status: 409, message: "Save the ERPNext connection first." },
   erpnext_not_verified: { status: 409, message: "Test the ERPNext connection first." },
-  erpnext_invoices_need_customers: { status: 400, message: "Recording invoices needs customers recorded too." },
-  erpnext_cutover_required: { status: 400, message: "Recording customers or invoices needs the day it starts from." },
+  erpnext_invoices_need_customers: {
+    status: 400,
+    message: "Recording invoices needs customers recorded too.",
+    field: "customers_mode",
+  },
+  erpnext_cutover_required: {
+    status: 400,
+    message: "Recording customers or invoices needs the day it starts from.",
+    field: "cutover_date",
+  },
   erpnext_connection_changed: {
     status: 409,
     message: "The ERPNext connection changed while it was being tested. Test it again.",
@@ -166,6 +174,31 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
     status: 400,
     message: "Give each tier, 1 to 20, at most one item, 1 to 140 characters.",
     field: "tier_items",
+  },
+  // A person's retry of a posting (20261215110000).
+  erpnext_retry_arguments: { status: 400, message: "Name the posting to retry.", field: "postingId" },
+  erpnext_retry_not_found: { status: 404, message: "This posting could not be found in this organization." },
+  erpnext_retry_not_offered: {
+    status: 409,
+    message: "Only a posting that is blocked or failed is retried. This one is waiting, held, recorded or has nothing to charge.",
+  },
+  erpnext_retry_customer_first: {
+    status: 409,
+    message: "This invoice waits for its customer. Retry the customer; the invoice goes on by itself once the customer is recorded.",
+  },
+  erpnext_retry_before_cutover: {
+    status: 409,
+    message:
+      "Its bill is before the cut-over date, so a retry would only skip it again. Move the cut-over to or before the bill's issue date to record it.",
+  },
+  erpnext_retry_mode_off: {
+    status: 409,
+    message: "MGM does not record this kind of document now. Turn it on under What MGM records first.",
+  },
+  erpnext_retry_other_books: {
+    status: 409,
+    message:
+      "MGM may have created this document in the books the connection named before. Point the connection back to those books to retry it.",
   },
 };
 
