@@ -45,7 +45,7 @@ Nothing on the page edits or deletes anything in ERPNext, and nothing deletes a 
 
 ### Retry now
 
-A posting that needs attention (*Needs attention* or *Failed*) offers **Retry now**. It sends the posting back to the job, which tries it again at its next run, within 15 minutes, from the start: its attempts count afresh. Before it does, its confirmation says why the posting stopped and what the job will do and wait for. Retrying a posting that is already waiting changes nothing. A posting is offered *Retry now* only where the retry can take it:
+A posting that needs attention (*Needs attention* or *Failed*) offers **Retry now**. It sends the posting back to the job, which tries it again at its next run, within 15 minutes, from the start: its attempts count afresh. Before it does, its confirmation says why the posting stopped and what the job will do and wait for. Retrying a posting that is already waiting changes nothing; if a run blocks it again between two presses, the second press retries it again, its attempts starting afresh. A posting is offered *Retry now* only where the retry can take it:
 
 | Code | Retry now |
 |---|---|
