@@ -56,6 +56,7 @@ describe("validateBackendUrl", () => {
       expectOk("http://openems.localhost:8075");
       expectOk("http://LOCALHOST:8075");
       expectOk("http://localhost.:8075");
+      expectOk("http://localhost..:8075");
     });
 
     it("refuses localhost names when the opt-in is unset, naming the setting", () => {
@@ -69,6 +70,9 @@ describe("validateBackendUrl", () => {
         "https://LOCALHOST",
         "https://localhost.:8075",
         "https://openems.localhost./",
+        "https://localhost..",
+        "https://openems.localhost../",
+        "https://localhost...:8075",
       ]) {
         const error = expectRejected(url);
         expect(error).toContain("localhost");

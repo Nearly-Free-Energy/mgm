@@ -54,11 +54,12 @@ export function localhostBackendAllowed(): boolean {
 
 /**
  * Names that resolve to this host: allowed `http:` and exempt from the
- * private-range block only under the opt-in, refused otherwise. A trailing
- * dot (`localhost.`) is the same name.
+ * private-range block only under the opt-in, refused otherwise. Trailing
+ * dots (`localhost.`, `localhost..`) are the same name, as the ERPNext
+ * client's own localhost check reads them.
  */
 function isLocalhostName(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/\.$/, "");
+  const h = hostname.toLowerCase().replace(/\.+$/, "");
   return h === "localhost" || h.endsWith(".localhost");
 }
 
