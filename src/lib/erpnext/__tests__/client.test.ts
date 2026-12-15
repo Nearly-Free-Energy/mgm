@@ -1,0 +1,189 @@
+import { describe, expect, it, vi } from "vitest";
+import { ErpnextClient } from "../client";
+import { ERPNEXT_ERROR_MESSAGES, ErpnextError, isTransient, type ErpnextErrorCode } from "../errors";
+import { sourceId } from "../source-id";
+
+const ORG = "11111111-1111-4111-8111-111111111111";
+const BILL = "22222222-2222-4222-8222-222222222222";
+const SOURCE = sourceId(ORG, "sales_invoice", BILL);
+const SECRET_TEXT = "Kato Holdings owes 4,216,800";
+
+type Call = { url: string; init: RequestInit };
+
+function clientWith(
+  answer: (call: Call) => Response | Promise<Response>,
+  baseUrl = "https://books.example.com/"
+) {
+  const calls: Call[] = [];
+  const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const call = { url: String(url), init: init ?? {} };
+    calls.push(call);
+    return answer(call);
+  });
+  const client = new ErpnextClient(
+    { baseUrl, apiKey: "key", apiSecret: "secret" },
+    { fetch: fetchImpl as unknown as typeof fetch, timeoutMs: 50 }
+  );
+  return { client, calls };
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+async function codeOf(promise: Promise<unknown>): Promise<ErpnextErrorCode> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(ErpnextError);
+    const e = error as ErpnextError;
+    // Nothing the books said is in what a caller can store or show.
+    expect(e.message).toBe(ERPNEXT_ERROR_MESSAGES[e.code]);
+    expect(JSON.stringify(e) + e.message + String(e.cause ?? "")).not.toContain(SECRET_TEXT);
+    return e.code;
+  }
+  throw new Error("expected the call to fail");
+}
+
+describe("ErpnextClient", () => {
+  it("signs in with the key and secret, follows no redirect and sends no query string", async () => {
+    const { client, calls } = clientWith(() => json({ message: "mgm@books.example.com" }));
+    await expect(client.loggedUser()).resolves.toBe("mgm@books.example.com");
+    expect(calls[0].url).toBe("https://books.example.com/api/method/frappe.auth.get_logged_user");
+    expect(calls[0].init.redirect).toBe("manual");
+    expect(calls[0].init.method).toBe("GET");
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("token key:secret");
+  });
+
+  it("looks a document up by its source id in a POST body", async () => {
+    const { client, calls } = clientWith(() =>
+      json({ message: [{ name: "MGM-0001", mgm_source_id: SOURCE, docstatus: 0 }] })
+    );
+    const doc = await client.findBySourceId("Sales Invoice", SOURCE, ["docstatus"]);
+    expect(doc?.name).toBe("MGM-0001");
+    expect(calls[0].url).toBe("https://books.example.com/api/method/frappe.client.get_list");
+    expect(calls[0].url).not.toContain("?");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      doctype: "Sales Invoice",
+      fields: ["name", "mgm_source_id", "docstatus"],
+      filters: { mgm_source_id: SOURCE },
+      limit_page_length: 2,
+    });
+  });
+
+  it("answers null when nothing carries the source id", async () => {
+    const { client } = clientWith(() => json({ message: [] }));
+    await expect(client.findBySourceId("Customer", SOURCE, [])).resolves.toBeNull();
+  });
+
+  it("refuses a lookup that answers another source id, or two documents", async () => {
+    const other = clientWith(() => json({ message: [{ name: "X", mgm_source_id: "mgm:other" }] }));
+    expect(await codeOf(other.client.findBySourceId("Customer", SOURCE, []))).toBe("erpnext_bad_response");
+    const two = clientWith(() =>
+      json({ message: [{ name: "A", mgm_source_id: SOURCE }, { name: "B", mgm_source_id: SOURCE }] })
+    );
+    expect(await codeOf(two.client.findBySourceId("Customer", SOURCE, []))).toBe("erpnext_bad_response");
+  });
+
+  it("creates a draft, whatever docstatus the fields name", async () => {
+    const { client, calls } = clientWith(() => json({ data: { name: "MGM-0002", docstatus: 0 } }));
+    await client.insertDraft("Sales Invoice", { customer: "C-1", docstatus: 1 });
+    expect(calls[0].url).toBe("https://books.example.com/api/resource/Sales%20Invoice");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ customer: "C-1", docstatus: 0 });
+  });
+
+  it("reads, updates and submits by path and body alone", async () => {
+    const { client, calls } = clientWith((call) =>
+      call.url.includes("/api/method/") ? json({ message: { name: "A/1", docstatus: 1 } }) : json({ data: { name: "A/1" } })
+    );
+    await client.getDoc("Sales Invoice", "A/1");
+    await client.update("Customer", "A/1", { customer_name: "New" });
+    const submitted = await client.submit({ name: "A/1", docstatus: 0 });
+    expect(submitted.docstatus).toBe(1);
+    expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+      "GET https://books.example.com/api/resource/Sales%20Invoice/A%2F1",
+      "PUT https://books.example.com/api/resource/Customer/A%2F1",
+      "POST https://books.example.com/api/method/frappe.client.submit",
+    ]);
+    expect(JSON.parse(String(calls[2].init.body))).toEqual({ doc: { name: "A/1", docstatus: 0 } });
+  });
+
+  it.each([
+    ["http://books.example.com"],
+    ["http://localhost:8000"],
+    ["https://localhost"],
+    ["https://books.localhost"],
+    ["https://BOOKS.LOCALHOST."],
+    ["https://127.0.0.1"],
+    ["https://10.0.0.5"],
+    ["https://169.254.169.254"],
+    ["https://[::1]"],
+    ["https://user:pass@books.example.com"],
+    ["https://books.example.com/?x=1"],
+    ["ftp://books.example.com"],
+    ["not a url"],
+  ])("calls nothing for the address %s", async (baseUrl) => {
+    const { client, calls } = clientWith(() => json({ message: "x" }), baseUrl);
+    expect(await codeOf(client.loggedUser())).toBe("erpnext_url_refused");
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each<[number, unknown, ErpnextErrorCode]>([
+    [301, {}, "erpnext_redirected"],
+    [401, { exc_type: "AuthenticationError", message: SECRET_TEXT }, "erpnext_unauthorized"],
+    [403, { exc_type: "PermissionError", _server_messages: SECRET_TEXT }, "erpnext_forbidden"],
+    [404, { exc_type: "DoesNotExistError" }, "erpnext_not_found"],
+    [409, { exc_type: "DuplicateEntryError", exception: SECRET_TEXT }, "erpnext_duplicate"],
+    [417, { exc_type: "UniqueValidationError" }, "erpnext_duplicate"],
+    [417, { exc_type: "ValidationError", exception: SECRET_TEXT }, "erpnext_rejected"],
+    [500, { exception: SECRET_TEXT }, "erpnext_unavailable"],
+    [503, "", "erpnext_unavailable"],
+  ])("answers %i with a closed code and none of the books' words", async (status, body, code) => {
+    const { client } = clientWith(() => json(body, status));
+    expect(await codeOf(client.insertDraft("Customer", {}))).toBe(code);
+  });
+
+  it("refuses an answer that is not the JSON it expects", async () => {
+    const html = clientWith(() => new Response("<html>Login</html>", { status: 200 }));
+    expect(await codeOf(html.client.loggedUser())).toBe("erpnext_bad_response");
+    const nameless = clientWith(() => json({ data: { docstatus: 0 } }));
+    expect(await codeOf(nameless.client.insertDraft("Customer", {}))).toBe("erpnext_bad_response");
+    const list = clientWith(() => json({ message: "nope" }));
+    expect(await codeOf(list.client.list("Customer", { fields: ["name"], filters: {}, limit: 1 }))).toBe(
+      "erpnext_bad_response"
+    );
+  });
+
+  it("tells a timeout from books that cannot be reached", async () => {
+    const slow = clientWith(
+      (call) =>
+        new Promise<Response>((_, reject) => {
+          call.init.signal?.addEventListener("abort", () => reject(new Error(`aborted ${SECRET_TEXT}`)));
+        })
+    );
+    expect(await codeOf(slow.client.loggedUser())).toBe("erpnext_timeout");
+    const down = clientWith(() => Promise.reject(new TypeError(`fetch failed ${SECRET_TEXT}`)));
+    expect(await codeOf(down.client.loggedUser())).toBe("erpnext_unreachable");
+    const stopped = clientWith(() => Promise.reject(new Error("stopped")));
+    const controller = new AbortController();
+    controller.abort();
+    expect(await codeOf(stopped.client.loggedUser({ signal: controller.signal }))).toBe("erpnext_unreachable");
+  });
+
+  it("retries only what a later run can get past alone", () => {
+    const transient = (Object.keys(ERPNEXT_ERROR_MESSAGES) as ErpnextErrorCode[]).filter(isTransient);
+    expect(transient.sort()).toEqual(["erpnext_timeout", "erpnext_unavailable", "erpnext_unreachable"]);
+  });
+});
+
+describe("sourceId", () => {
+  it("names the organization, the kind and the record", () => {
+    expect(SOURCE).toBe(`mgm:${ORG}:sales_invoice:${BILL}`);
+    expect(SOURCE.length).toBeLessThanOrEqual(140);
+  });
+
+  it("refuses anything but two UUIDs", () => {
+    expect(() => sourceId("org", "customer", BILL)).toThrow();
+    expect(() => sourceId(ORG, "customer", `${BILL}:x`)).toThrow();
+  });
+});
