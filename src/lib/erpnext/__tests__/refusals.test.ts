@@ -8,7 +8,13 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DISABLED_MESSAGES } from "@/lib/runtime/disabled-messages";
-import { ERPNEXT_DISABLED_MESSAGE, ERPNEXT_REFUSALS, erpnextRefusal } from "../refusals";
+import {
+  ERPNEXT_DISABLED_MESSAGE,
+  ERPNEXT_REFUSALS,
+  ERPNEXT_TEST_UNAVAILABLE_MESSAGE,
+  erpnextRefusal,
+  erpnextTestUnavailable,
+} from "../refusals";
 
 const MIGRATIONS_DIR = join(process.cwd(), "supabase", "migrations");
 
@@ -51,6 +57,17 @@ describe("ERPNext's refusal codes", () => {
       status: 409,
       code: "erpnext_connection_in_use",
     });
+  });
+
+  it("answers a test stopped by something unexpected with a fixed 503, under a code no migration raises", () => {
+    expect(erpnextTestUnavailable()).toEqual({
+      ok: false,
+      status: 503,
+      code: "erpnext_test_unavailable",
+      message: ERPNEXT_TEST_UNAVAILABLE_MESSAGE,
+    });
+    expect(raisedCodes()).not.toContain("erpnext_test_unavailable");
+    expect(Object.hasOwn(ERPNEXT_REFUSALS, "erpnext_test_unavailable")).toBe(false);
   });
 
   it("answers an error with no known DETAIL as unavailable, without the database's words", () => {

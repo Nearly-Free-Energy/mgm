@@ -352,10 +352,64 @@ describe("POST /api/organizations/[id]/erpnext/test", () => {
     expect(mocks.disposed).toHaveBeenCalledTimes(1);
   });
 
-  it("disposes when the capability throws", async () => {
-    mocks.books.list.mockRejectedValueOnce(new TypeError("a bug"));
-    await expect(runTest()).rejects.toThrow(TypeError);
-    expect(mocks.disposed).toHaveBeenCalledTimes(1);
+  it("records a 403 or 404 at sign-in as unverified only when Frappe named the exception", async () => {
+    for (const code of ["erpnext_forbidden", "erpnext_not_found"] as const) {
+      // A firewall's or maintenance page's refusal: nothing recorded.
+      mocks.serviceRpc.mockClear();
+      mocks.books.loggedUser.mockRejectedValueOnce(new ErpnextError(code));
+      const proxied = await runTest();
+      expect(proxied.status).toBe(502);
+      expect(await body(proxied)).toMatchObject({ code: "erpnext_test_failed", reason: code, recorded: "unchanged" });
+      expect(mocks.serviceRpc.mock.calls.map(([fn]) => fn)).toEqual(["fn_erpnext_connection_secret"]);
+
+      // Frappe's own PermissionError or DoesNotExistError: unverified.
+      mocks.serviceRpc.mockClear();
+      mocks.books.loggedUser.mockRejectedValueOnce(new ErpnextError(code, { frappeException: true }));
+      const refused = await runTest();
+      expect(refused.status).toBe(502);
+      expect(await body(refused)).toMatchObject({ code: "erpnext_test_failed", reason: code, recorded: "unverified" });
+      expect(mocks.serviceRpc).toHaveBeenLastCalledWith(
+        "fn_erpnext_connection_verified",
+        expect.objectContaining({ _ok: false, _actor: USER })
+      );
+    }
+  });
+
+  describe("on something unexpected", () => {
+    let logged: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      logged.mockRestore();
+    });
+
+    /** The fixed 503, with only the error's name logged. */
+    async function expectUnavailable(res: Response, name: string) {
+      expect(res.status).toBe(503);
+      expect(await body(res)).toEqual({
+        error: "Could not finish testing the ERPNext connection. Retry the request.",
+        code: "erpnext_test_unavailable",
+      });
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged).toHaveBeenCalledWith("MGM erpnext connection test failed", { name });
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET_TEXT);
+      expect(mocks.disposed).toHaveBeenCalledTimes(1);
+    }
+
+    it("answers a service client that cannot be made with a fixed 503, before calling the books", async () => {
+      mocks.service.mockImplementationOnce(() => {
+        throw new Error(`Missing service role settings ${SECRET_TEXT}`);
+      });
+      await expectUnavailable(await runTest(), "Error");
+      expect(mocks.clientMade).not.toHaveBeenCalled();
+    });
+
+    it("answers a step that throws what is not the books' error with a fixed 503, recording nothing", async () => {
+      mocks.books.list.mockRejectedValueOnce(new TypeError(`a bug ${SECRET_TEXT}`));
+      await expectUnavailable(await runTest(), "TypeError");
+      expect(mocks.serviceRpc.mock.calls.map(([fn]) => fn)).toEqual(["fn_erpnext_connection_secret"]);
+    });
   });
 });
 

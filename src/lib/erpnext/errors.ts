@@ -26,11 +26,20 @@ export type ErpnextErrorCode = keyof typeof ERPNEXT_ERROR_MESSAGES;
 
 export class ErpnextError extends Error {
   readonly code: ErpnextErrorCode;
+  /**
+   * The books' error answer named a Frappe exception class (`exc_type`), so
+   * Frappe itself answered and not something in front of it, such as a web
+   * firewall, a proxy or a maintenance page, which answer the same statuses
+   * in their own words. A flag only: the class name itself is not kept.
+   * False for every failure that is not an error answer.
+   */
+  readonly frappeException: boolean;
 
-  constructor(code: ErpnextErrorCode) {
+  constructor(code: ErpnextErrorCode, options: { frappeException?: boolean } = {}) {
     super(ERPNEXT_ERROR_MESSAGES[code]);
     this.name = "ErpnextError";
     this.code = code;
+    this.frappeException = options.frappeException ?? false;
   }
 }
 

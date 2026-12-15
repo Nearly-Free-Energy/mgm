@@ -19,7 +19,13 @@
  *   3. Nothing the books say in words is returned or thrown: a failure is an
  *      `ErpnextError` with a closed code (./errors.ts). Of an error body
  *      only Frappe's exception class name is read, and only to compare it
- *      with names written here.
+ *      with names written here, or to say that Frappe named one at all
+ *      (`ErpnextError.frappeException`).
+ *
+ * The validator lets `localhost` and `*.localhost` through, for OpenEMS
+ * development; this client refuses them too, since an organization's books
+ * are never on MGM's own host. If the validator starts refusing those names
+ * itself, that check here only repeats it.
  *
  * The validator does not resolve names (its own header says so). That limit
  * is accepted for this client by § 14 amendment 9, because a caller stores
@@ -95,6 +101,21 @@ const MAX_RESPONSE_BYTES = 2_000_000;
  * books before lowering this.
  */
 const MAX_META_RESPONSE_BYTES = 8_000_000;
+
+/**
+ * The largest error answer read. Of an error only Frappe's exception class
+ * name is used, which Frappe sends near the start of a short JSON body; a
+ * longer answer is mapped by its status alone, as one that names no
+ * exception.
+ */
+const MAX_ERROR_RESPONSE_BYTES = 64 * 1024;
+
+/**
+ * What a Frappe exception class name looks like (`PermissionError`,
+ * `DoesNotExistError`): an identifier, short. Anything else in `exc_type`
+ * is not read as one.
+ */
+const EXCEPTION_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 
 /** Where a successful answer is read from. */
 type AnswerKey = "data" | "message" | "docs";
@@ -333,7 +354,9 @@ export class ErpnextClient {
     read: { answer?: AnswerKey; maxBytes?: number } = {}
   ): Promise<unknown> {
     const checked = validateBackendUrl(this.connection.baseUrl.replace(/\/+$/, "") + path);
-    if (!checked.ok || !checked.url.startsWith("https://")) throw new ErpnextError("erpnext_url_refused");
+    if (!checked.ok || !checked.url.startsWith("https://") || isLocalhostName(new URL(checked.url).hostname)) {
+      throw new ErpnextError("erpnext_url_refused");
+    }
 
     const ownTimeout = AbortSignal.timeout(this.timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, ownTimeout]) : ownTimeout;
@@ -352,7 +375,11 @@ export class ErpnextClient {
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      text = await readCapped(response, read.maxBytes ?? MAX_RESPONSE_BYTES);
+      const succeeded = response.status >= 200 && response.status < 300;
+      text = await readCapped(
+        response,
+        succeeded ? (read.maxBytes ?? MAX_RESPONSE_BYTES) : MAX_ERROR_RESPONSE_BYTES
+      );
     } catch {
       // The cause is dropped on purpose: a fetch error can quote the address.
       // A caller's own deadline (an AbortSignal.timeout it passed) is a
@@ -364,17 +391,15 @@ export class ErpnextClient {
       throw new ErpnextError(ownTimeout.aborted || callerTimedOut ? "erpnext_timeout" : "erpnext_unreachable");
     }
 
-    if (text === null) throw new ErpnextError("erpnext_bad_response");
-
     let parsed: unknown;
     try {
-      parsed = text === "" ? null : JSON.parse(text);
+      parsed = text === null || text === "" ? null : JSON.parse(text);
     } catch {
       parsed = undefined;
     }
 
     if (response.status >= 200 && response.status < 300) {
-      if (!isRecord(parsed)) throw new ErpnextError("erpnext_bad_response");
+      if (text === null || !isRecord(parsed)) throw new ErpnextError("erpnext_bad_response");
       // A resource call answers under `data`, a method call under `message`,
       // unless the method answers under a key of its own (getdoctype: `docs`).
       const answer = read.answer ?? (path.startsWith("/api/resource/") ? "data" : "message");
@@ -384,12 +409,25 @@ export class ErpnextClient {
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       throw new ErpnextError("erpnext_redirected");
     }
-    const exception = isRecord(parsed) && typeof parsed.exc_type === "string" ? parsed.exc_type : "";
-    if (response.status === 409 || DUPLICATE_EXCEPTIONS.has(exception)) throw new ErpnextError("erpnext_duplicate");
-    if (response.status === 401) throw new ErpnextError("erpnext_unauthorized");
-    if (response.status === 403) throw new ErpnextError("erpnext_forbidden");
-    if (response.status === 404) throw new ErpnextError("erpnext_not_found");
-    if (response.status >= 500) throw new ErpnextError("erpnext_unavailable");
-    throw new ErpnextError("erpnext_rejected");
+    // An error answer longer than its limit reads as one naming no exception.
+    const exception =
+      isRecord(parsed) && typeof parsed.exc_type === "string" && EXCEPTION_NAME.test(parsed.exc_type)
+        ? parsed.exc_type
+        : "";
+    const fromFrappe = { frappeException: exception !== "" };
+    if (response.status === 409 || DUPLICATE_EXCEPTIONS.has(exception)) {
+      throw new ErpnextError("erpnext_duplicate", fromFrappe);
+    }
+    if (response.status === 401) throw new ErpnextError("erpnext_unauthorized", fromFrappe);
+    if (response.status === 403) throw new ErpnextError("erpnext_forbidden", fromFrappe);
+    if (response.status === 404) throw new ErpnextError("erpnext_not_found", fromFrappe);
+    if (response.status >= 500) throw new ErpnextError("erpnext_unavailable", fromFrappe);
+    throw new ErpnextError("erpnext_rejected", fromFrappe);
   }
+}
+
+/** `localhost`, a name under it, or either with the root's trailing dot. */
+function isLocalhostName(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.+$/, "");
+  return name === "localhost" || name.endsWith(".localhost");
 }

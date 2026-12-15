@@ -55,9 +55,10 @@ export const maxDuration = 30;
  * "erpnext_mapping_incomplete" }` when the connection passed and the books
  * cannot take what the mapping names; 502 `{ passed: false, findings,
  * recorded, mapping, error, code: "erpnext_test_failed", stage, reason }`,
- * `stage` `connection` or `mapping`, when a call to the books failed; or
- * `{ error, code, field? }`. Nothing the books said in words is in any of
- * them.
+ * `stage` `connection` or `mapping`, when a call to the books failed; 503
+ * `{ error, code: "erpnext_test_unavailable" }` when the test stopped on
+ * something unexpected (logged by the error's name only); or `{ error,
+ * code, field? }`. Nothing the books said in words is in any of them.
  */
 export async function POST(
   request: NextRequest,
