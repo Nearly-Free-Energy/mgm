@@ -88,10 +88,12 @@ export type MappingSummary = {
 /**
  * What a test found of the mapping: `not_reached` when the connection did
  * not pass, so the mapping was not checked; `not_saved` when there is no
- * mapping to check; `checked` with what checkMapping found.
+ * mapping to check; `checked` with what checkMapping found; `unavailable`
+ * when the check stopped on something that is not the books' error (logged
+ * by its name alone), after the connection's result was recorded.
  */
 export type MappingTestAnswer = {
-  state: "not_reached" | "not_saved" | "checked";
+  state: "not_reached" | "not_saved" | "checked" | "unavailable";
   findings: MappingFinding[];
   error: ErpnextErrorCode | null;
 };
@@ -293,8 +295,7 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
     if (!opened.ok) return opened;
     const { connection, client } = opened.data;
 
-    // 3. The books, read only, within the test's deadline: the connection,
-    //    and only once it passes, the mapping.
+    // 3. The connection, read only, within the test's deadline.
     const signal = AbortSignal.timeout(TEST_DEADLINE_MS);
     const result = await runConnectionTest(client, {
       company: connection.company,
@@ -302,19 +303,11 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
       signal,
     });
     const connectionPassed = !result.error && result.findings.length === 0;
-    let mappingAnswer: MappingTestAnswer = { state: "not_reached", findings: [], error: null };
-    if (connectionPassed && mapping.data === null) {
-      mappingAnswer = { state: "not_saved", findings: [], error: null };
-    } else if (connectionPassed && mapping.data !== null) {
-      const checked = await checkMapping(client, { company: connection.company, mapping: mapping.data, signal });
-      mappingAnswer = { state: "checked", findings: checked.findings, error: checked.error?.code ?? null };
-    }
 
     // 4. The connection's result, for the version read, unless it says
     //    nothing certain (verificationOf says why a passing failure records
-    //    nothing). The mapping's is not recorded, whatever it found: the
-    //    erpnext-sync job (not yet built) is to check it again before each
-    //    run (./mapping-check.ts). If that job does not, revisit this.
+    //    nothing). Recorded before the mapping is checked, so nothing the
+    //    mapping's check does can leave it unrecorded.
     const ok = verificationOf(result);
     if (ok !== null) {
       const recorded = await this.service.recordVerification(
@@ -325,12 +318,34 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
       );
       if (recorded.error) return erpnextRefusal(recorded.error);
     }
+
+    // 5. Only once the connection passes, the mapping, within the same
+    //    deadline. Its result is not recorded, whatever it found: the
+    //    erpnext-sync job (not yet built) is to check it again before each
+    //    run (./mapping-check.ts). If that job does not, revisit this.
+    let mappingAnswer: MappingTestAnswer = { state: "not_reached", findings: [], error: null };
+    if (connectionPassed && mapping.data === null) {
+      mappingAnswer = { state: "not_saved", findings: [], error: null };
+    } else if (connectionPassed && mapping.data !== null) {
+      try {
+        const checked = await checkMapping(client, { company: connection.company, mapping: mapping.data, signal });
+        mappingAnswer = { state: "checked", findings: checked.findings, error: checked.error?.code ?? null };
+      } catch (error) {
+        // As testConnection logs: the error's name only.
+        console.error("MGM erpnext mapping check failed", {
+          name: error instanceof Error ? error.name : typeof error,
+        });
+        mappingAnswer = { state: "unavailable", findings: [], error: null };
+      }
+    }
+
     return {
       ok: true,
       data: {
         passed:
           connectionPassed &&
-          (mappingAnswer.state === "not_saved" || (mappingAnswer.findings.length === 0 && mappingAnswer.error === null)),
+          (mappingAnswer.state === "not_saved" ||
+            (mappingAnswer.state === "checked" && mappingAnswer.findings.length === 0 && mappingAnswer.error === null)),
         findings: result.findings,
         error: result.error?.code ?? null,
         recorded: ok,

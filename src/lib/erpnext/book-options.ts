@@ -6,10 +6,13 @@
  * Seven lists, each one `get_list` of the records that qualify for a field
  * of the mapping, by the rules checkMapping holds a saved mapping to
  * (./mapping-check.ts): change both together, so whatever is picked from a
- * list passes the check. `energyItems` is no read of its own: the items
- * sold in kWh, which the energy item and tier items must be when tier lines
- * are `quantity`; the service charge item, and in `amount` the others, may
- * be any of `items`. An account in a currency other than the
+ * list passes the check. `energyItems` is no list read of its own: the
+ * items sold in kWh in units that take fractions, which the energy item and
+ * tier items must be when tier lines are `quantity`, found with one more
+ * read once the items are in, of the units they are sold and stocked in
+ * (readWholeUnits, ./mapping-check.ts); an item whose unit must be a whole
+ * number is left out of it. The service charge item, and in `amount` the
+ * others, may be any of `items`. An account in a currency other than the
  * company's is left out after it is read, since the books' list cannot
  * say "this currency or none" in one filter: the company's currency is
  * read beside the lists, with the same call the check makes. Each list is
@@ -26,7 +29,7 @@
  */
 import type { CallOptions, ErpnextClient, ListFilter } from "./client";
 import { ErpnextError, type ErpnextErrorCode } from "./errors";
-import { isKwhUnit } from "./mapping-check";
+import { isKwhUnit, lineUnits, readWholeUnits } from "./mapping-check";
 
 /** The most records a list holds. A list with more says it is incomplete. */
 export const BOOK_OPTIONS_LIMIT = 500;
@@ -56,7 +59,7 @@ export const BOOK_LISTS = [
 ] as const;
 export type BookListName = (typeof BOOK_LISTS)[number];
 
-/** Each list read, and `energyItems`: those of `items` sold in kWh. */
+/** Each list read, and `energyItems`: those of `items` sold in kWh, in units that take fractions. */
 export type BookOptions = Record<BookListName | "energyItems", BookList>;
 
 export type BookOptionsResult = { options: BookOptions } | { error: { code: ErpnextErrorCode } };
@@ -143,21 +146,25 @@ function inCompanyCurrency(option: BookOption, currency: string | null): boolean
   return currency === null || option.currency === undefined || option.currency === currency;
 }
 
-async function readList(client: BookOptionsClient, query: Query, options: CallOptions): Promise<BookList> {
+type ReadList = BookList & { rows: Record<string, unknown>[] };
+
+async function readList(client: BookOptionsClient, query: Query, options: CallOptions): Promise<ReadList> {
   // One more than the limit, to tell a full list from a longer one.
   const rows = await client.list(
     query.doctype,
     { fields: query.fields, filters: query.filters, limit: BOOK_OPTIONS_LIMIT + 1, orderBy: "name asc" },
     options
   );
-  return { options: rows.slice(0, BOOK_OPTIONS_LIMIT).map(option), complete: rows.length <= BOOK_OPTIONS_LIMIT };
+  const kept = rows.slice(0, BOOK_OPTIONS_LIMIT);
+  return { options: kept.map(option), complete: rows.length <= BOOK_OPTIONS_LIMIT, rows: kept };
 }
 
 /**
- * Reads the company's currency and the seven lists at once. A failed call
- * answers its code; when several fail, the company's is answered first,
- * then the first in BOOK_LISTS's order, so an answer does not depend on
- * which call came back first.
+ * Reads the company's currency and the seven lists at once, then the units
+ * of the items sold in kWh. A failed call answers its code; when several
+ * fail, the company's is answered first, then the first in BOOK_LISTS's
+ * order, so an answer does not depend on which call came back first; the
+ * units' read, which comes after, is answered after them.
  */
 export async function listBookOptions(
   client: BookOptionsClient,
@@ -177,14 +184,32 @@ export async function listBookOptions(
   }
   const companyCurrency = currency.status === "fulfilled" ? currency.value : null;
   const out: Partial<BookOptions> = {};
+  let itemRows: Record<string, unknown>[] = [];
   for (const [i, outcome] of lists.entries()) {
     if (outcome.status !== "fulfilled") continue;
     const list = BOOK_LISTS[i];
+    const { rows, ...read } = outcome.value;
+    if (list === "items") itemRows = rows;
     out[list] = ACCOUNT_LISTS.has(list)
-      ? { ...outcome.value, options: outcome.value.options.filter((o) => inCompanyCurrency(o, companyCurrency)) }
-      : outcome.value;
+      ? { ...read, options: read.options.filter((o) => inCompanyCurrency(o, companyCurrency)) }
+      : read;
   }
   const items = out.items as BookList;
-  out.energyItems = { options: items.options.filter((o) => isKwhUnit(o.uom)), complete: items.complete };
+  // The items sold in kWh, with the units each line of them is checked
+  // against (the options and rows are in the same order).
+  const kwh = items.options
+    .map((o, i) => ({ option: o, units: lineUnits(itemRows[i]) }))
+    .filter(({ option }) => isKwhUnit(option.uom));
+  let wholeUnits: Set<string>;
+  try {
+    wholeUnits = await readWholeUnits(client, new Set(kwh.flatMap(({ units }) => units)), options);
+  } catch (error) {
+    if (error instanceof ErpnextError) return { error: { code: error.code } };
+    throw error;
+  }
+  out.energyItems = {
+    options: kwh.filter(({ units }) => !units.some((u) => wholeUnits.has(u))).map(({ option }) => option),
+    complete: items.complete,
+  };
   return { options: out as BookOptions };
 }

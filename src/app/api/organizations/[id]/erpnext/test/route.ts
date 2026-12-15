@@ -33,15 +33,15 @@ export const maxDuration = 30;
  *      it changed meanwhile).
  *   3. It signs in to the books and reads their setup, each call a read,
  *      within the test's deadline.
- *   4. Only once the connection passes, it checks the saved mapping against
- *      the books within the same deadline (checkMapping,
- *      src/lib/erpnext/mapping-check.ts), each call a read.
- *   5. It records the connection's result for the version read
+ *   4. It records the connection's result for the version read
  *      (fn_erpnext_connection_verified, with the caller as the actor),
- *      unless the failure says nothing certain about the setup. Nothing
- *      about the mapping is recorded: a mapping finding, or a failed call
- *      while the mapping is checked, leaves a passing connection recorded
- *      as verified.
+ *      unless the failure says nothing certain about the setup.
+ *   5. Only once the connection passes, it checks the saved mapping against
+ *      the books within the same deadline (checkMapping,
+ *      src/lib/erpnext/mapping-check.ts), each call a read. Nothing about
+ *      the mapping is recorded: a mapping finding, a failed call, or
+ *      anything else stopping the check leaves a passing connection
+ *      recorded as verified.
  *
  * Every test calls the books again and may change what is recorded, so the
  * action declares repeat "unsafe".
@@ -56,9 +56,12 @@ export const maxDuration = 30;
  * cannot take what the mapping names; 502 `{ passed: false, findings,
  * recorded, mapping, error, code: "erpnext_test_failed", stage, reason }`,
  * `stage` `connection` or `mapping`, when a call to the books failed; 503
- * `{ error, code: "erpnext_test_unavailable" }` when the test stopped on
- * something unexpected (logged by the error's name only); or `{ error,
- * code, field? }`. Nothing the books said in words is in any of them.
+ * `{ passed: false, findings, recorded, mapping, error, code:
+ * "erpnext_test_unavailable", stage: "mapping" }` when the mapping's check
+ * stopped on something unexpected after the connection's result was
+ * recorded, or `{ error, code: "erpnext_test_unavailable" }` when the test
+ * stopped on something unexpected before (each logged by the error's name
+ * only); or `{ error, code, field? }`. Nothing the books said in words is in any of them.
  */
 export async function POST(
   request: NextRequest,

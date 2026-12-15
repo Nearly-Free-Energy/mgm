@@ -430,7 +430,7 @@ describe("POST /api/organizations/[id]/erpnext/test, with a mapping saved", () =
       mapping: { state: "checked", findings: [], error: null },
     });
     const doctypes = mocks.books.list.mock.calls.map(([doctype]) => doctype);
-    expect(doctypes.sort()).toEqual(["Account", "Company", "Company", "Cost Center", "Item"]);
+    expect(doctypes.sort()).toEqual(["Account", "Company", "Company", "Cost Center", "Item", "UOM"]);
     const signals = new Set(mocks.books.list.mock.calls.map(([, , options]) => (options as { signal: AbortSignal }).signal));
     expect(signals.size).toBe(1);
   });
@@ -464,6 +464,44 @@ describe("POST /api/organizations/[id]/erpnext/test, with a mapping saved", () =
       reason: "erpnext_forbidden",
       recorded: "verified",
     });
+  });
+
+  it("records the connection before checking the mapping", async () => {
+    await runTest();
+    const recorded = mocks.serviceRpc.mock.calls.findIndex(([fn]) => fn === "fn_erpnext_connection_verified");
+    const order = mocks.serviceRpc.mock.invocationCallOrder[recorded];
+    const mappingCalls = mocks.books.list.mock.calls
+      .map(([doctype], i) => ({ doctype, at: mocks.books.list.mock.invocationCallOrder[i] }))
+      .filter(({ doctype }) => doctype !== "Company");
+    expect(mappingCalls.length).toBeGreaterThan(0);
+    for (const { at } of mappingCalls) expect(at).toBeGreaterThan(order);
+  });
+
+  it("answers a mapping check stopped by what is not the books' error as 503 at the mapping stage, the connection recorded", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      mocks.books.list.mockImplementation(async (doctype: string, query: { filters: Record<string, unknown> }) => {
+        if (doctype === "Cost Center") throw new TypeError(`a bug ${SECRET_TEXT}`);
+        return booksList(doctype, query);
+      });
+      const res = await runTest();
+      expect(res.status).toBe(503);
+      expect(await body(res)).toEqual({
+        passed: false,
+        findings: [],
+        recorded: "verified",
+        mapping: { state: "unavailable", findings: [], error: null },
+        error: "The connection works, but the mapping's check stopped on something unexpected. Try again later.",
+        code: "erpnext_test_unavailable",
+        stage: "mapping",
+      });
+      expect(mocks.serviceRpc).toHaveBeenLastCalledWith("fn_erpnext_connection_verified", expect.objectContaining({ _ok: true }));
+      expect(logged).toHaveBeenCalledWith("MGM erpnext mapping check failed", { name: "TypeError" });
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET_TEXT);
+      expect(mocks.disposed).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("does not check the mapping when the connection does not pass", async () => {

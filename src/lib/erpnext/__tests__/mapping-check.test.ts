@@ -4,7 +4,9 @@
  * problem; findings in field order, then by microgrid or tier; names
  * compared exactly; a failed call answered as its code, the same whichever
  * call came back first; and nothing the books said leaves it but the
- * company's currency.
+ * company's currency. With quantity tier lines, the units the energy and
+ * tier items are sold and stocked in are read after the items, and one that
+ * must be a whole number is a finding.
  */
 import { describe, expect, it, vi } from "vitest";
 import { ErpnextError, type ErpnextErrorCode } from "../errors";
@@ -47,7 +49,13 @@ function books(overrides: Partial<Record<string, Row[]>> = {}): Record<string, R
       { name: "ELEC", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "kWh", sales_uom: null },
       // A service charge is one line of quantity 1: its unit is not asked.
       { name: "ELEC-SERVICE", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "Nos" },
-      { name: "ELEC-T3", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "Nos", sales_uom: "Kilowatt-Hour" },
+      { name: "ELEC-T3", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "Kilowatt-Hour", sales_uom: "Kilowatt-Hour" },
+    ],
+    // As ERPNext ships them: Nos must be whole, the kWh units need not.
+    UOM: [
+      { name: "kWh", must_be_whole_number: 0 },
+      { name: "Kilowatt-Hour", must_be_whole_number: 0 },
+      { name: "Nos", must_be_whole_number: 1 },
     ],
     "Cost Center": [
       { name: "Site One - EE", company: COMPANY, is_group: 0, disabled: 0 },
@@ -89,7 +97,7 @@ describe("checkMapping", () => {
     const signal = AbortSignal.timeout(10_000);
     await checkMapping(client, { company: COMPANY, mapping: MAPPING, signal });
     const calls = Object.fromEntries(list.mock.calls.map(([doctype, query, options]) => [doctype, { query, options }]));
-    expect(Object.keys(calls).sort()).toEqual(["Account", "Company", "Cost Center", "Customer Group", "Item", "Territory"]);
+    expect(Object.keys(calls).sort()).toEqual(["Account", "Company", "Cost Center", "Customer Group", "Item", "Territory", "UOM"]);
     expect(calls.Company.query).toEqual({ fields: ["name", "default_currency"], filters: { name: COMPANY }, limit: 2 });
     expect(calls.Account.query).toEqual({
       fields: ["name", "company", "is_group", "disabled", "root_type", "account_type", "account_currency"],
@@ -108,6 +116,9 @@ describe("checkMapping", () => {
     });
     expect(calls["Customer Group"].query).toEqual({ fields: ["name", "is_group"], filters: { name: ["in", ["Electricity"]] }, limit: 1 });
     expect(calls.Territory.query).toEqual({ fields: ["name", "is_group"], filters: { name: ["in", ["Uganda"]] }, limit: 1 });
+    // The units of the energy and tier items only, after the items: the service charge's Nos is not asked.
+    expect(calls.UOM.query).toEqual({ fields: ["name", "must_be_whole_number"], filters: { name: ["in", ["Kilowatt-Hour", "kWh"]] }, limit: 2 });
+    expect(list.mock.calls.at(-1)?.[0]).toBe("UOM");
     for (const { options } of Object.values(calls)) expect(options).toEqual({ signal });
   });
 
@@ -122,7 +133,7 @@ describe("checkMapping", () => {
       tierItems: {},
     };
     expect(await checkMapping(client, { company: COMPANY, mapping: bare })).toEqual({ findings: [], companyCurrency: "UGX" });
-    expect(list.mock.calls.map(([doctype]) => doctype).sort()).toEqual(["Account", "Company", "Item"]);
+    expect(list.mock.calls.map(([doctype]) => doctype).sort()).toEqual(["Account", "Company", "Item", "UOM"]);
   });
 
   it("finds every entry the books do not hold, in field order, then by microgrid and tier", async () => {
@@ -219,6 +230,47 @@ describe("checkMapping", () => {
     ]);
   });
 
+  it("finds an energy or tier item whose unit, or whose stock unit, must be a whole number", async () => {
+    const wholeKwh = books();
+    wholeKwh.UOM[0] = { name: "kWh", must_be_whole_number: 1 };
+    expect((await checkMapping(clientOver(wholeKwh).client, { company: COMPANY, mapping: MAPPING })).findings).toEqual([
+      { field: "energy_item", problem: "whole_unit" },
+      { field: "tier_item", problem: "whole_unit", tier: 1 },
+    ]);
+    // Sold in kWh, but stocked in Nos: the books check the stock quantity too.
+    const stockedInNos = item(2, { stock_uom: "Nos" });
+    expect((await checkMapping(clientOver(stockedInNos).client, { company: COMPANY, mapping: MAPPING })).findings).toEqual([
+      { field: "tier_item", problem: "whole_unit", tier: 3 },
+    ]);
+    // A unit the books do not hold is not one that must be whole.
+    const noUnits = books({ UOM: [] });
+    expect((await checkMapping(clientOver(noUnits).client, { company: COMPANY, mapping: MAPPING })).findings).toEqual([]);
+  });
+
+  it("asks no unit's rule when tier lines are amounts, and none of a unit not in kWh", async () => {
+    const wholeKwh = books();
+    wholeKwh.UOM[0] = { name: "kWh", must_be_whole_number: 1 };
+    const amounts = clientOver(wholeKwh);
+    expect((await checkMapping(amounts.client, { company: COMPANY, mapping: { ...MAPPING, lineShape: "amount" } })).findings).toEqual([]);
+    expect(amounts.list.mock.calls.map(([doctype]) => doctype)).not.toContain("UOM");
+    // Not in kWh is the first problem, whatever the unit's rule.
+    const nos = item(0, { stock_uom: "Nos" });
+    expect((await checkMapping(clientOver(nos).client, { company: COMPANY, mapping: MAPPING })).findings).toEqual([
+      { field: "energy_item", problem: "wrong_unit" },
+      { field: "tier_item", problem: "wrong_unit", tier: 1 },
+    ]);
+  });
+
+  it("answers a failed read of the units as its code, after any failure of the first reads", async () => {
+    expect(await checkMapping(clientOver(books(), { UOM: "erpnext_timeout" }).client, { company: COMPANY, mapping: MAPPING })).toEqual({
+      findings: [],
+      companyCurrency: null,
+      error: { code: "erpnext_timeout" },
+    });
+    const both = clientOver(books(), { UOM: "erpnext_timeout", Territory: "erpnext_forbidden" });
+    expect((await checkMapping(both.client, { company: COMPANY, mapping: MAPPING })).error).toEqual({ code: "erpnext_forbidden" });
+  });
+
   it("finds a cost centre of another company, a group or a disabled one, for each microgrid it is mapped to", async () => {
     const data = books();
     data["Cost Center"] = [
@@ -263,6 +315,7 @@ describe("checkMapping", () => {
     ["a unit that is not text", books({ Item: [{ name: "ELEC-SERVICE", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: 3 }] })],
     ["a company's currency that is not a code", books({ Company: [{ name: COMPANY, default_currency: SECRET_TEXT }] })],
     ["a company with no currency", books({ Company: [{ name: COMPANY }] })],
+    ["a unit's rule that is not a checkbox", books({ UOM: [{ name: "kWh", must_be_whole_number: "no" }] })],
   ])("answers %s as a bad response, without the books' words", async (_label, data) => {
     const { client } = clientOver(data, {}, ["Item", "Territory"]);
     const result = await checkMapping(client, { company: COMPANY, mapping: MAPPING });
