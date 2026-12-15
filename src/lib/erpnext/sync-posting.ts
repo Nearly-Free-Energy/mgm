@@ -71,6 +71,10 @@ export type SyncCounts = {
   customers_update_failed: number;
   invoices_drafted: number;
   invoices_adopted: number;
+  /** Invoices held because their customer posting needs a person (also in `held`). */
+  invoices_customer_blocked: number;
+  /** Invoices skipped because their bill is now before the cut-over (also in `skipped`). */
+  invoices_before_cutover: number;
   held: number;
   skipped: number;
   blocked: number;
@@ -98,6 +102,8 @@ export function emptySyncCounts(): SyncCounts {
     customers_update_failed: 0,
     invoices_drafted: 0,
     invoices_adopted: 0,
+    invoices_customer_blocked: 0,
+    invoices_before_cutover: 0,
     held: 0,
     skipped: 0,
     blocked: 0,
@@ -183,12 +189,21 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     return true;
   };
 
-  /** Just before a create; a result other than "ok" has settled or must release the posting. */
+  /**
+   * Just before a create; a result other than "ok" has settled the posting
+   * (blocked, or skipped for a bill now before the cut-over) or must release
+   * it (stale).
+   */
   const beginCreate = async (): Promise<PostingResult | null> => {
     const answer = await sync.beginCreate(posting.postingId, deps.books.connectionVersion);
     if (answer === "ok") return null;
     if (answer === "blocked") {
       counts.blocked += 1;
+      return { kind: "done" };
+    }
+    if (answer === "skipped") {
+      counts.skipped += 1;
+      counts.invoices_before_cutover += 1;
       return { kind: "done" };
     }
     await sync.settle(posting.postingId, { outcome: "release", code: null });

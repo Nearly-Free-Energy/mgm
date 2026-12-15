@@ -564,12 +564,69 @@ describe("held, skipped and the organization's stops", () => {
     expect(result.counts).toMatchObject({ organizations: 0, organizations_skipped: 1 });
   });
 
-  it("without a cut-over date scans nothing and calls nothing (D2)", async () => {
-    const h = harness({ org: { cutoverDate: null, invoicesMode: "off" } });
-    await h.run();
-    expect(h.issuedInvoices.list).not.toHaveBeenCalled();
-    expect(h.books.calls).toEqual([]);
-    expect(lastMark(h.repo)?.code).toBeNull();
+  it("holds, counted, the invoices of a customer that needs a person, and takes them again once it is posted (D32)", async () => {
+    const { repo, books, run } = harness({ bills: [invoice(1), invoice(2, { tenantId: tenantId(1) })] });
+    repo.add("customer", tenantId(1), { status: "blocked", lastCode: "erpnext_rejected" });
+    for (const n of [1, 2]) repo.add("sales_invoice", billId(n), { customerPostingId: `customer:${tenantId(1)}` });
+    const result = await run();
+    for (const n of [1, 2]) {
+      expect(repo.posting("sales_invoice", billId(n))).toMatchObject({ status: "held", lastCode: "customer_blocked", attempts: 0 });
+    }
+    expect(result.counts).toMatchObject({ held: 2, invoices_customer_blocked: 2, claimed: 0 });
+    expect(books.count("insertDraft")).toBe(0);
+
+    // Held, they are not taken again while the customer still needs a person.
+    const second = await run();
+    expect(second.counts).toMatchObject({ held: 0, claimed: 0 });
+
+    // A failed customer holds them as well; once posted again (a person's retry), they go on by themselves.
+    Object.assign(repo.posting("customer", tenantId(1))!, { status: "failed", lastCode: "attempts_exhausted" });
+    await run();
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "held", lastCode: "customer_blocked" });
+    books.put("Customer", { name: "Tenant 1", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    Object.assign(repo.posting("customer", tenantId(1))!, { status: "posted", remoteName: "Tenant 1", lastCode: null });
+    await run();
+    for (const n of [1, 2]) expect(repo.posting("sales_invoice", billId(n))).toMatchObject({ status: "drafted" });
+  });
+
+  it("skips, counted, an invoice whose bill the cut-over moved past, and takes it again if the cut-over moves back (D33)", async () => {
+    const { repo, books, run } = harness({ bills: [invoice(1), invoice(2, { issueDate: "2026-12-05" })] });
+    repo.add("customer", tenantId(1), { status: "posted", remoteName: "Tenant 1" });
+    repo.add("customer", tenantId(2), { status: "posted", remoteName: "Tenant 2" });
+    books.put("Customer", { name: "Tenant 1", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    repo.add("sales_invoice", billId(1), { customerPostingId: `customer:${tenantId(1)}` });
+    repo.add("sales_invoice", billId(2), { customerPostingId: `customer:${tenantId(2)}`, status: "held", lastCode: "cost_center_unmapped" });
+    // The cut-over moved later than both bills since they were enqueued.
+    repo.cutover = "2026-12-10";
+    repo.orgs[0] = { ...repo.orgs[0], cutoverDate: "2026-12-10" };
+    const result = await run();
+    for (const n of [1, 2]) {
+      expect(repo.posting("sales_invoice", billId(n))).toMatchObject({ status: "skipped", lastCode: "before_cutover", attempts: 0 });
+    }
+    expect(result.counts).toMatchObject({ skipped: 2, invoices_before_cutover: 2, claimed: 0 });
+    expect(books.count("insertDraft")).toBe(0);
+
+    // Moved back, the first bill is taken again and drafted; the second is still before it.
+    repo.cutover = "2026-12-01";
+    repo.orgs[0] = { ...repo.orgs[0], cutoverDate: "2026-12-01" };
+    repo.bills.set(billId(2), { tenantId: tenantId(2), issueDate: "2026-11-30" });
+    await run();
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "drafted" });
+    expect(repo.posting("sales_invoice", billId(2))).toMatchObject({ status: "skipped", lastCode: "before_cutover" });
+  });
+
+  it("looks for an invoice sent before whose bill is now before the cut-over, and skips it at begin_create when the books hold none (D33)", async () => {
+    const { repo, books, run } = harness();
+    repo.add("customer", tenantId(1), { status: "posted", remoteName: "Tenant 1" });
+    books.put("Customer", { name: "Tenant 1", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    repo.add("sales_invoice", billId(1), { customerPostingId: `customer:${tenantId(1)}`, createVersion: 1 });
+    repo.cutover = "2026-12-10";
+    const result = await run();
+    expect(books.count("findBySourceId", "Sales Invoice")).toBe(1);
+    expect(books.count("insertDraft")).toBe(0);
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "skipped", lastCode: "before_cutover", claimedBy: false });
+    expect(result.counts).toMatchObject({ claimed: 1, skipped: 1, invoices_before_cutover: 1 });
+    expect(lastMark(repo)?.code).toBeNull();
   });
 
   it("leaves out a bill issued before the cut-over", async () => {

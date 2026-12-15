@@ -249,20 +249,41 @@ export class FakeRepository implements ErpnextSyncRepository {
     return p;
   }
 
+  /** The invoice's bill is issued on or after the cut-over as it stands now. */
+  private onCutover(p: FakePosting): boolean {
+    const issued = this.bills.get(p.sourceId)?.issueDate;
+    return this.cutover !== null && issued != null && issued >= this.cutover;
+  }
+
+  private customerOf(p: FakePosting): FakePosting | undefined {
+    return this.postings.find((c) => c.id === p.customerPostingId);
+  }
+
+  /** fn_erpnext_posting_due, simplified. */
   private claimable(kind?: PostingKind, mappingVersion = this.mapping?.version ?? 0): FakePosting[] {
     return this.postings.filter((p) => {
       if (kind && p.kind !== kind) return false;
       if (p.claimedBy) return false;
+      if (p.kind === "customer") return p.status === "pending";
+      const customer = this.customerOf(p);
+      if (!customer) return false;
+      // Before the cut-over and never sent: due to be skipped.
+      if (!this.onCutover(p) && p.remoteName === null && p.createVersion === null) {
+        return p.status === "pending" || p.status === "held";
+      }
       const due =
         p.status === "pending" ||
         (p.status === "held" && (p.mappingVersion ?? 0) < mappingVersion) ||
-        (p.status === "held" && p.lastCode === "invoice_not_issued" && this.bills.get(p.sourceId)?.issueDate != null);
+        (p.status === "held" && p.lastCode === "invoice_not_issued" && this.bills.get(p.sourceId)?.issueDate != null) ||
+        (p.status === "held" && p.lastCode === "customer_blocked") ||
+        (p.status === "skipped" && p.lastCode === "before_cutover" && this.onCutover(p));
       if (!due) return false;
-      if (p.kind === "sales_invoice") {
-        const customer = this.postings.find((c) => c.id === p.customerPostingId);
-        if (!customer || customer.status !== "posted") return false;
-      }
-      return true;
+      if (customer.status === "posted") return true;
+      // A customer that needs a person: due to be held, unless it already is.
+      return (
+        (customer.status === "blocked" || customer.status === "failed") &&
+        !(p.status === "held" && p.lastCode === "customer_blocked")
+      );
     });
   }
 
@@ -302,6 +323,22 @@ export class FakeRepository implements ErpnextSyncRepository {
     if (connectionVersion !== this.connectionVersion || mappingVersion !== this.mapping?.version) return [{ disposition: "stale" }];
     const rows: ClaimRow[] = [];
     for (const p of this.claimable(kind, mappingVersion).slice(0, limit)) {
+      if (p.kind === "sales_invoice") {
+        if (p.remoteName === null && p.createVersion === null && !this.onCutover(p)) {
+          p.status = "skipped";
+          p.lastCode = "before_cutover";
+          rows.push({ disposition: "skipped", postingId: p.id, errorCode: "before_cutover" });
+          continue;
+        }
+        const customer = this.customerOf(p);
+        if (customer && (customer.status === "blocked" || customer.status === "failed")) {
+          p.status = "held";
+          p.lastCode = "customer_blocked";
+          p.mappingVersion = mappingVersion;
+          rows.push({ disposition: "held", postingId: p.id, errorCode: "customer_blocked" });
+          continue;
+        }
+      }
       if (p.remoteName === null && p.createVersion !== null && p.createVersion !== this.connectionVersion) {
         // D4: other books block; the same books only move the version.
         if (p.createBooks?.baseUrl !== this.connectionBooks.baseUrl || p.createBooks?.company !== this.connectionBooks.company) {
@@ -338,16 +375,23 @@ export class FakeRepository implements ErpnextSyncRepository {
 
   async beginCreate(postingId: string): Promise<BeginCreateAnswer> {
     const p = this.byId(postingId);
-    if (this.beginCreateAnswer === "ok") {
+    let answer = this.beginCreateAnswer;
+    if (answer === "ok" && p.kind === "sales_invoice" && !this.onCutover(p)) answer = "skipped";
+    if (answer === "ok") {
       p.createVersion = this.connectionVersion;
       p.createBooks = { ...this.connectionBooks };
     }
-    if (this.beginCreateAnswer === "blocked") {
+    if (answer === "blocked") {
       p.status = "blocked";
       p.lastCode = "connection_changed";
       p.claimedBy = false;
     }
-    return this.beginCreateAnswer;
+    if (answer === "skipped") {
+      p.status = "skipped";
+      p.lastCode = "before_cutover";
+      p.claimedBy = false;
+    }
+    return answer;
   }
 
   async recordRemote(postingId: string, remoteName: string): Promise<RecordRemoteAnswer> {

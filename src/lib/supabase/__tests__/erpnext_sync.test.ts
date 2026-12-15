@@ -360,7 +360,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
          customers_mode, invoices_mode, cutover_date)
        VALUES ('${org}', '${BOOKS.baseUrl}', '${BOOKS.company}', 'key1', 1,
          ${o.verified === false ? "NULL, NULL" : "now(), 1"}, '${o.customers ?? "on"}', '${o.invoices ?? "off"}',
-         ${o.cutover ? `'${o.cutover}'` : "NULL"});
+         ${o.cutover === null ? "NULL" : `'${o.cutover ?? issueDate}'`});
        INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
        VALUES ('${org}', public.fn_ems_encrypt_secret('s3cret-value'));`;
     ownerExec(`
@@ -553,6 +553,10 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     // Claimable postings are counted by the claim's rule: customers now, invoices once their customer is posted.
     await repo.enqueue(F.orgA, [F.bA1, F.bA2]);
     expect((await ours()).find((o) => o.orgId === F.orgA)?.claimable).toBe(2);
+    // No cut-over date, no organization (D2): fn_erpnext_save_selection requires one whenever a mode is on.
+    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = NULL WHERE org_id = '${F.orgB}'`);
+    expect((await ours()).map((o) => o.orgId)).toEqual([F.orgA]);
+    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}' WHERE org_id = '${F.orgB}'`);
     endRun(l);
   });
 
@@ -659,12 +663,75 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     endRun(l);
   });
 
-  it("does not claim an invoice whose bill is now before the cut-over", async () => {
+  it("skips an invoice never sent whose bill is now before the cut-over, claims one sent before so the job looks for it, and takes a skipped one again once the cut-over moves back (D33)", async () => {
     const l = await lease();
     const repo = createErpnextSyncRepository(svc, l);
     await customersPosted(repo);
-    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}'::date + 1 WHERE org_id = '${F.orgA}'`);
-    expect(await repo.claim(F.orgA, "sales_invoice", 1, 1, 10)).toEqual([]);
+    const sent = await posting("sales_invoice", F.bA2);
+    ownerExec(`
+      UPDATE public.erpnext_postings SET status = 'held', last_error_code = 'cost_center_unmapped', mapping_version = 1
+       WHERE org_id = '${F.orgA}' AND source_id = '${F.bABare}';
+      UPDATE public.erpnext_postings SET connection_version = 1, create_base_url = '${BOOKS.baseUrl}', create_company = '${BOOKS.company}'
+       WHERE id = '${sent.id}';
+      UPDATE public.erpnext_connections SET cutover_date = '${issueDate}'::date + 1 WHERE org_id = '${F.orgA}';
+    `);
+    const due = ownerRows<{ claimable: number }>(
+      `SELECT count(*)::int AS claimable FROM public.erpnext_postings p
+        WHERE p.org_id = '${F.orgA}' AND public.fn_erpnext_posting_due(p, 1, '${issueDate}'::date + 1)`,
+    );
+    expect(due).toEqual([{ claimable: 3 }]);
+    const rows = await repo.claim(F.orgA, "sales_invoice", 1, 1, 10);
+    const by = new Map(rows.map((r) => [(r as { postingId: string }).postingId, r]));
+    for (const bill of [F.bA1, F.bABare]) {
+      const p = await posting("sales_invoice", bill);
+      expect(by.get(p.id)).toEqual({ disposition: "skipped", postingId: p.id, errorCode: "before_cutover" });
+      expect(p).toMatchObject({ status: "skipped", last_error_code: "before_cutover", attempt_count: 0, run_id: null });
+    }
+    expect(by.get(sent.id)).toMatchObject({ disposition: "claimed", createConnectionVersion: 1 });
+    await repo.releaseUnstarted([sent.id]);
+    // Skipped, they are not due while the cut-over stays where it is.
+    expect(await repo.claim(F.orgA, "sales_invoice", 1, 1, 10)).toHaveLength(1);
+    await repo.releaseUnstarted([sent.id]);
+    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}' WHERE org_id = '${F.orgA}'`);
+    const again = await repo.claim(F.orgA, "sales_invoice", 1, 1, 10);
+    expect(again.map((r) => r.disposition)).toEqual(["claimed", "claimed", "claimed"]);
+    endRun(l);
+  });
+
+  it("holds an invoice whose customer posting is blocked or failed, counts it once, and takes it again once the customer is posted (D32)", async () => {
+    const l = await lease();
+    const repo = createErpnextSyncRepository(svc, l);
+    await customersPosted(repo);
+    const c1 = await posting("customer", F.tA1);
+    const c2 = await posting("customer", F.tA2);
+    ownerExec(`
+      UPDATE public.erpnext_postings SET status = 'blocked', last_error_code = 'erpnext_rejected' WHERE id = '${c1.id}';
+      UPDATE public.erpnext_postings SET status = 'failed', last_error_code = 'attempts_exhausted' WHERE id = '${c2.id}';
+    `);
+    const rows = await repo.claim(F.orgA, "sales_invoice", 1, 1, 10);
+    const i1 = await posting("sales_invoice", F.bA1);
+    const i2 = await posting("sales_invoice", F.bA2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { disposition: "held", postingId: i1.id, errorCode: "customer_blocked" },
+        { disposition: "held", postingId: i2.id, errorCode: "customer_blocked" },
+      ]),
+    );
+    for (const p of [i1, i2]) {
+      expect(p).toMatchObject({ status: "held", last_error_code: "customer_blocked", attempt_count: 0, run_id: null, mapping_version: 1 });
+    }
+    for (const r of rows) if (r.disposition === "claimed") await repo.releaseUnstarted([r.postingId]);
+    // Not taken again while the customer needs a person, nor when the mapping changes.
+    ownerExec(`UPDATE public.erpnext_mappings SET version = 2 WHERE org_id = '${F.orgA}'`);
+    const held = (await repo.claim(F.orgA, "sales_invoice", 1, 2, 10)).map((r) => (r as { postingId: string }).postingId);
+    expect(held).not.toContain(i1.id);
+    expect(held).not.toContain(i2.id);
+    for (const id of held) await repo.releaseUnstarted([id]);
+    // Posted again (a person's retry and the run after it), the customer lets its invoice be claimed.
+    ownerExec(`UPDATE public.erpnext_postings SET status = 'posted', last_error_code = NULL WHERE id = '${c1.id}'`);
+    const again = await repo.claim(F.orgA, "sales_invoice", 1, 2, 10);
+    expect(again).toContainEqual(expect.objectContaining({ disposition: "claimed", postingId: i1.id }));
+    expect(again.map((r) => (r as { postingId: string }).postingId)).not.toContain(i2.id);
     endRun(l);
   });
 
@@ -799,7 +866,6 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       `UPDATE public.erpnext_connections SET invoices_mode = 'off' WHERE org_id = '${F.orgA}'`,
       `UPDATE public.erpnext_connections SET verified_at = NULL, verified_version = NULL WHERE org_id = '${F.orgA}'`,
       `UPDATE public.erpnext_connections SET version = 2, verified_version = 2 WHERE org_id = '${F.orgA}'`,
-      `UPDATE public.erpnext_connections SET cutover_date = '${issueDate}'::date + 1 WHERE org_id = '${F.orgA}'`,
     ];
     for (const change of changes) {
       ownerExec(change);
@@ -813,8 +879,20 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     expect((await posting("sales_invoice", row.sourceId)).connection_version).toBeNull();
     expect(await repo.beginCreate(row.postingId, 1)).toBe("ok");
     expect((await posting("sales_invoice", row.sourceId)).connection_version).toBe(1);
+    // Its bill now before the cut-over: skipped, not left pending (D33).
+    const [next] = await repo.claim(F.orgA, "sales_invoice", 1, 1, 1);
+    if (next?.disposition !== "claimed") throw new Error("not claimed");
+    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}'::date + 1 WHERE org_id = '${F.orgA}'`);
+    expect(await repo.beginCreate(next.postingId, 1)).toBe("skipped");
+    expect(await posting("sales_invoice", next.sourceId)).toMatchObject({
+      status: "skipped",
+      last_error_code: "before_cutover",
+      run_id: null,
+      connection_version: null,
+    });
+    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}' WHERE org_id = '${F.orgA}'`);
     // A posting this run does not hold is refused.
-    const other = await posting("sales_invoice", row.sourceId === F.bA1 ? F.bA2 : F.bA1);
+    const other = (await postings()).find((p) => p.kind === "sales_invoice" && p.run_id === null && p.status === "pending")!;
     expectRefused(
       (await svc.rpc("fn_erpnext_begin_create", { ...rpcArgs(l), _posting: other.id, _connection_version: 1 })).error,
       "55000",
@@ -1009,6 +1087,9 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     await repo.recordRemote(again[0].postingId, "MGM-2026-00001", BOOKS);
     expect(await repo.settle(again[0].postingId, { outcome: "drafted", postedTotal: 7080 })).toBe("drafted");
     expect(await repo.settle(again[1].postingId, { outcome: "skipped", code: "invoice_empty" })).toBe("skipped");
+    // A held invoice may also wait for its customer, and a skipped one be before the cut-over.
+    expectRefused((await svc.rpc("fn_erpnext_settle", { ...rpcArgs(l), _posting: again[1].postingId, _outcome: "skipped", _code: "customer_blocked" })).error, "22023", "erpnext_settle_arguments");
+    expectRefused((await svc.rpc("fn_erpnext_settle", { ...rpcArgs(l), _posting: again[1].postingId, _outcome: "held", _code: "before_cutover" })).error, "22023", "erpnext_settle_arguments");
     expect((await postings()).find((p) => p.id === again[0].postingId)).toMatchObject({ status: "drafted", posted_total: 7080, last_error_code: null });
     // A customer is never drafted.
     const customer = await posting("customer", F.tA1);
@@ -1047,8 +1128,9 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       run_id: null,
       lease_expires_at: null,
     });
-    // Not claimed while its customer is blocked, nor answered again.
+    // Not claimed while its customer is blocked but held for it (D32), nor answered again.
     const due = await repo.claim(F.orgA, "sales_invoice", 1, 1, 10);
+    expect(due).toContainEqual({ disposition: "held", postingId: row.postingId, errorCode: "customer_blocked" });
     expect(due.map((r) => (r as { sourceId?: string }).sourceId)).not.toContain(row.sourceId);
     for (const r of due) if (r.disposition === "claimed") await repo.releaseUnstarted([r.postingId]);
     expectRefused(

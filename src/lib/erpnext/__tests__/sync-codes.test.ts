@@ -13,6 +13,7 @@ import {
   HELD_CODES,
   ORGANIZATION_CODES,
   POSTING_CODES,
+  SKIPPED_CODES,
   SYNC_STATE_CODES,
   TRANSIENT_CODES,
 } from "../sync-codes";
@@ -64,6 +65,7 @@ describe("the job's codes and the database's lists", () => {
     expect(sorted(arrayAfter(body, /WHEN 'retry' THEN/))).toEqual(sorted(TRANSIENT_CODES));
     expect(sorted(arrayAfter(body, /WHEN 'blocked' THEN/))).toEqual(sorted(BLOCKED_CODES));
     expect(sorted(arrayAfter(body, /WHEN 'held' THEN/))).toEqual(sorted(HELD_CODES));
+    expect(sorted(arrayAfter(body, /WHEN 'skipped' THEN/))).toEqual(sorted(SKIPPED_CODES));
     expect(sorted(arrayAfter(body, /WHEN 'release' THEN/))).toEqual(sorted(ORGANIZATION_CODES));
   });
 

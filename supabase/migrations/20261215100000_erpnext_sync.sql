@@ -23,11 +23,15 @@
 --
 --  2. erpnext_postings, as the job uses it.
 --       - status: pending (due now or after next_retry_at), held (waiting
---         for the mapping to change or the bill to be numbered), drafted
---         (an invoice recorded as a draft, which in 'draft' mode is the
---         end), posted (a customer recorded, or an invoice someone submitted
---         in the books), blocked (needs a person), failed (eight attempts
---         used), skipped (a bill with nothing to charge).
+--         for the mapping to change, the bill to be numbered, or the
+--         invoice's customer to be posted again: 'customer_blocked'),
+--         drafted (an invoice recorded as a draft, which in 'draft' mode is
+--         the end), posted (a customer recorded, or an invoice someone
+--         submitted in the books), blocked (needs a person), failed (eight
+--         attempts used), skipped (a bill with nothing to charge,
+--         'invoice_empty', or issued before the cut-over as it stands now,
+--         'before_cutover', which is taken again if the cut-over moves back
+--         to or before the bill's issue date).
 --       - run_id: the worker run that holds the posting's claim, with
 --         lease_expires_at that run's lease. Set by fn_erpnext_claim,
 --         cleared by every settle and release. Not a foreign key: a run row
@@ -59,7 +63,7 @@
 --         before this migration (none in production; test fixtures), and
 --         the claim never takes an invoice without one.
 --       - last_error_code: one of a closed list (erpnext_postings_last_error_code_known):
---         the 11 codes of src/lib/erpnext/errors.ts, the job's own nine and
+--         the 11 codes of src/lib/erpnext/errors.ts, the job's own eleven and
 --         the seven refusals of salesInvoiceFields (src/lib/erpnext/mapping.ts).
 --         src/lib/erpnext/__tests__/sync-codes.test.ts reads this list and
 --         fails while it and POSTING_CODES differ.
@@ -87,7 +91,8 @@
 --        organizations a run takes, those attempted longest ago first: a
 --        connection whose verified_version is its version (an unverified
 --        connection is skipped, whatever its selection), at least one mode
---        on, and erpnext, billing and community-management all on
+--        on, a cut-over date (which fn_erpnext_save_selection requires
+--        whenever a mode is on, D2), and erpnext, billing and community-management all on
 --        (mgm_plugin_enabled_for_org; the job reads both other plugins'
 --        records, as fn_monitoring_due requires Metering). Each row carries
 --        the connection the run sends to (never the secret), the
@@ -115,7 +120,13 @@
 --        the connection is unverified or not the version the run read, or
 --        the mapping is missing or not the version the run checked; else up
 --        to _limit postings due (item 4j), oldest first, FOR NO KEY UPDATE
---        SKIP LOCKED. For each: the repair guard (no name recorded, and a
+--        SKIP LOCKED; nothing without a cut-over date. For each invoice
+--        first: nothing ever sent (no name, no connection_version) and its
+--        bill now before the cut-over: settled skipped 'before_cutover';
+--        its customer posting blocked or failed: settled held
+--        'customer_blocked' (taken again once the customer is posted, by a
+--        person's retry and the run after it), so neither waits unseen as
+--        a pending posting. Then, for each: the repair guard (no name recorded, and a
 --        create of unknown result sent through another connection version:
 --        settled blocked 'connection_changed' when it was sent to another
 --        address or company than the connection's now; when it was sent to
@@ -133,11 +144,13 @@
 --        is not pending, not this run's, or already named. Answers 'stale',
 --        writing nothing, when the plugin, billing or community management
 --        (whose records the document is made from, item 4a) is off for the
---        organization, the kind's mode is off, the connection is unverified
---        or not the version the run read, or the invoice's bill is now
---        before the cut-over; 'blocked' (settled
+--        organization, the kind's mode is off, or the connection is
+--        unverified or not the version the run read; 'blocked' (settled
 --        'connection_changed') when an earlier create of unknown result
---        went through another version to another address or company; else
+--        went through another version to another address or company;
+--        'skipped' (settled skipped 'before_cutover') when the invoice's
+--        bill is now before the cut-over, since the job has just looked for
+--        the document by its source id and not found it; else
 --        records the version, the address and the company in
 --        connection_version, create_base_url and create_company and answers
 --        'ok'.
@@ -176,7 +189,7 @@
 --                    60 seconds), so it never sees its own retry.
 --          blocked   a posting-level code: waits for a person
 --          held      a held code: waits, attempt refunded
---          skipped   invoice_empty: nothing to record
+--          skipped   invoice_empty or before_cutover: nothing to record
 --          release   no code (something changed since the claim): pending
 --                    and due now, attempt refunded. An organization-level
 --                    code: the organization stops for this run, and the
@@ -197,10 +210,16 @@
 --     j. fn_erpnext_posting_due(_p, _mapping_version, _cutover), SECURITY
 --        INVOKER and executable by no API role, the rule fn_erpnext_claim
 --        claims by and fn_erpnext_sync_due and fn_erpnext_enqueue count by,
---        written once: no live claim, and pending past its next retry, or
---        held with an older mapping version, or held 'invoice_not_issued'
---        whose bill is now numbered and dated; and, for an invoice, its
---        customer posted and its bill issued on or after the cut-over.
+--        written once: no live claim, and for a customer, pending past its
+--        next retry. For an invoice (one with no customer posting is never
+--        due): pending or held, nothing ever sent and its bill not issued
+--        on or after the cut-over (due to be skipped); otherwise pending
+--        past its next retry, or held with an older mapping version, or
+--        held 'invoice_not_issued' whose bill is now numbered and dated, or
+--        held 'customer_blocked', or skipped 'before_cutover' whose bill is
+--        now on or after the cut-over, and its customer posted, or its
+--        customer blocked or failed and the invoice not already held
+--        'customer_blocked' (due to be held).
 --     k. fn_erpnext_customer_missing(_worker, _run, _posting,
 --        _remote_name): an invoice this run holds whose customer the books
 --        no longer hold by the name the claim answered. The customer
@@ -388,7 +407,8 @@ ALTER TABLE public.erpnext_postings
     'erpnext_forbidden', 'erpnext_not_found', 'erpnext_duplicate', 'erpnext_rejected', 'erpnext_unavailable',
     'erpnext_bad_response',
     'total_mismatch', 'connection_changed', 'duplicate_unresolved', 'remote_cancelled', 'remote_missing',
-    'source_missing', 'customer_missing', 'attempts_exhausted', 'invoice_not_issued',
+    'source_missing', 'customer_missing', 'attempts_exhausted', 'invoice_not_issued', 'customer_blocked',
+    'before_cutover',
     'invoice_not_ready', 'currency_mismatch', 'cost_center_unmapped', 'tax_account_unmapped',
     'service_charge_item_unmapped', 'tier_rate_unknown', 'invoice_empty'
   ]::TEXT[]));
@@ -443,24 +463,45 @@ VOLATILE
 SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $$
-  SELECT (_p.lease_expires_at IS NULL OR _p.lease_expires_at < clock_timestamp())
-     AND (
-          (_p.status = 'pending' AND (_p.next_retry_at IS NULL OR _p.next_retry_at <= now()))
-       OR (_p.status = 'held' AND _mapping_version IS NOT NULL AND _p.mapping_version IS NOT NULL
-           AND _p.mapping_version < _mapping_version)
-       OR (_p.status = 'held' AND _p.last_error_code = 'invoice_not_issued' AND EXISTS (
-             SELECT 1 FROM public.billing_line_items b
-              WHERE b.id = _p.source_id AND b.invoice_number IS NOT NULL AND b.issue_date IS NOT NULL))
-     )
-     AND (
-          _p.kind = 'customer'
-       OR (_p.customer_posting_id IS NOT NULL
-           AND EXISTS (SELECT 1 FROM public.erpnext_postings c
-                        WHERE c.id = _p.customer_posting_id AND c.status = 'posted' AND c.remote_name IS NOT NULL)
-           AND _cutover IS NOT NULL
-           AND EXISTS (SELECT 1 FROM public.billing_line_items b
-                        WHERE b.id = _p.source_id AND b.issue_date IS NOT NULL AND b.issue_date >= _cutover))
-     );
+  WITH s AS (
+    SELECT
+      -- The bill is issued on or after the cut-over as it stands now.
+      (_p.kind = 'sales_invoice' AND _cutover IS NOT NULL AND EXISTS (
+         SELECT 1 FROM public.billing_line_items b
+          WHERE b.id = _p.source_id AND b.issue_date IS NOT NULL AND b.issue_date >= _cutover)) AS on_cutover,
+      -- No document of it can be in the books: nothing was ever sent.
+      (_p.remote_name IS NULL AND _p.connection_version IS NULL) AS never_sent,
+      c.status AS customer_status,
+      c.remote_name AS customer_name
+    FROM (SELECT 1) AS one
+    LEFT JOIN public.erpnext_postings c ON c.id = _p.customer_posting_id
+  )
+  SELECT COALESCE((_p.lease_expires_at IS NULL OR _p.lease_expires_at < clock_timestamp())
+     AND CASE
+       WHEN _p.kind = 'customer' THEN
+         _p.status = 'pending' AND (_p.next_retry_at IS NULL OR _p.next_retry_at <= now())
+       WHEN _p.customer_posting_id IS NULL THEN false
+       -- Before the cut-over and never sent: due to be skipped 'before_cutover'.
+       WHEN NOT s.on_cutover AND s.never_sent THEN _p.status IN ('pending', 'held')
+       ELSE (
+            (_p.status = 'pending' AND (_p.next_retry_at IS NULL OR _p.next_retry_at <= now()))
+         OR (_p.status = 'held' AND _mapping_version IS NOT NULL AND _p.mapping_version IS NOT NULL
+             AND _p.mapping_version < _mapping_version)
+         OR (_p.status = 'held' AND _p.last_error_code = 'invoice_not_issued' AND EXISTS (
+               SELECT 1 FROM public.billing_line_items b
+                WHERE b.id = _p.source_id AND b.invoice_number IS NOT NULL AND b.issue_date IS NOT NULL))
+         OR (_p.status = 'held' AND _p.last_error_code = 'customer_blocked')
+         OR (_p.status = 'skipped' AND _p.last_error_code = 'before_cutover' AND s.on_cutover)
+       ) AND (
+            -- Its customer is posted: the invoice can be drafted.
+            (s.customer_status = 'posted' AND s.customer_name IS NOT NULL)
+            -- Its customer needs a person: due to be held 'customer_blocked',
+            -- unless it already is.
+         OR (s.customer_status IN ('blocked', 'failed')
+             AND NOT (_p.status = 'held' AND _p.last_error_code = 'customer_blocked'))
+       )
+     END, false)
+    FROM s;
 $$;
 
 -- No GRANT, on purpose: its callers are the definer functions below.
@@ -510,6 +551,7 @@ BEGIN
     LEFT JOIN public.erpnext_mappings m ON m.org_id = c.org_id
    WHERE c.verified_version = c.version
      AND (c.customers_mode <> 'off' OR c.invoices_mode <> 'off')
+     AND c.cutover_date IS NOT NULL
      AND public.mgm_plugin_enabled_for_org(c.org_id, 'erpnext')
      AND public.mgm_plugin_enabled_for_org(c.org_id, 'billing')
      AND public.mgm_plugin_enabled_for_org(c.org_id, 'community-management')
@@ -702,7 +744,11 @@ BEGIN
   END IF;
 
   SELECT * INTO v_conn FROM public.erpnext_connections c WHERE c.org_id = _org FOR SHARE;
+  -- No cut-over sends nothing (D2): fn_erpnext_save_selection requires one
+  -- whenever a mode is on, and fn_erpnext_sync_due takes no organization
+  -- without one.
   IF NOT FOUND
+     OR v_conn.cutover_date IS NULL
      OR (_kind = 'customer' AND v_conn.customers_mode <> 'on')
      OR (_kind = 'sales_invoice' AND v_conn.invoices_mode = 'off') THEN
     RETURN;
@@ -729,6 +775,34 @@ BEGIN
      LIMIT _limit
        FOR NO KEY UPDATE OF p SKIP LOCKED
   LOOP
+    -- Invoices that would otherwise wait unseen (header item 4d): one whose
+    -- bill is now before the cut-over and of which nothing was ever sent is
+    -- skipped 'before_cutover'; one whose customer posting needs a person
+    -- is held 'customer_blocked' until its customer is posted again.
+    IF _kind = 'sales_invoice' THEN
+      IF v_p.remote_name IS NULL AND v_p.connection_version IS NULL AND NOT EXISTS (
+           SELECT 1 FROM public.billing_line_items b
+            WHERE b.id = v_p.source_id AND b.issue_date IS NOT NULL AND b.issue_date >= v_conn.cutover_date) THEN
+        UPDATE public.erpnext_postings
+           SET status = 'skipped', last_error_code = 'before_cutover', next_retry_at = NULL,
+               run_id = NULL, lease_expires_at = NULL, updated_at = now()
+         WHERE id = v_p.id;
+        RETURN QUERY SELECT 'skipped'::TEXT, v_p.id, v_p.source_id, v_p.attempt_count, NULL::TEXT,
+                            v_p.connection_version, NULL::TEXT, 'before_cutover'::TEXT;
+        CONTINUE;
+      END IF;
+      IF EXISTS (SELECT 1 FROM public.erpnext_postings c
+                  WHERE c.id = v_p.customer_posting_id AND c.status IN ('blocked', 'failed')) THEN
+        UPDATE public.erpnext_postings
+           SET status = 'held', last_error_code = 'customer_blocked', next_retry_at = NULL,
+               mapping_version = _mapping_version, run_id = NULL, lease_expires_at = NULL, updated_at = now()
+         WHERE id = v_p.id;
+        RETURN QUERY SELECT 'held'::TEXT, v_p.id, v_p.source_id, v_p.attempt_count, NULL::TEXT,
+                            v_p.connection_version, NULL::TEXT, 'customer_blocked'::TEXT;
+        CONTINUE;
+      END IF;
+    END IF;
+
     -- The repair guard (header items 2 and 4d; CLAUDE.md's ERPNext
     -- paragraph; ADR-012 D4): a create of unknown result sent to other books
     -- is blocked; one sent to the same books through an older version only
@@ -819,11 +893,7 @@ BEGIN
      OR (v_p.kind = 'customer' AND v_conn.customers_mode <> 'on')
      OR (v_p.kind = 'sales_invoice' AND v_conn.invoices_mode = 'off')
      OR v_conn.verified_version IS DISTINCT FROM v_conn.version
-     OR v_conn.version <> _connection_version
-     OR (v_p.kind = 'sales_invoice' AND NOT EXISTS (
-           SELECT 1 FROM public.billing_line_items b
-            WHERE b.id = v_p.source_id AND b.issue_date IS NOT NULL
-              AND v_conn.cutover_date IS NOT NULL AND b.issue_date >= v_conn.cutover_date)) THEN
+     OR v_conn.version <> _connection_version THEN
     RETURN 'stale';
   END IF;
 
@@ -835,6 +905,20 @@ BEGIN
            run_id = NULL, lease_expires_at = NULL, updated_at = now()
      WHERE id = _posting;
     RETURN 'blocked';
+  END IF;
+
+  -- The invoice's bill is now before the cut-over (header item 4e): the job
+  -- has just looked for the document by its source id and not found it, so
+  -- nothing of it is in these books, and it is skipped.
+  IF v_p.kind = 'sales_invoice' AND NOT EXISTS (
+       SELECT 1 FROM public.billing_line_items b
+        WHERE b.id = v_p.source_id AND b.issue_date IS NOT NULL
+          AND v_conn.cutover_date IS NOT NULL AND b.issue_date >= v_conn.cutover_date) THEN
+    UPDATE public.erpnext_postings
+       SET status = 'skipped', last_error_code = 'before_cutover', next_retry_at = NULL,
+           run_id = NULL, lease_expires_at = NULL, updated_at = now()
+     WHERE id = _posting;
+    RETURN 'skipped';
   END IF;
 
   UPDATE public.erpnext_postings
@@ -958,9 +1042,9 @@ BEGIN
        ]::TEXT[])
        WHEN 'held' THEN _code = ANY (ARRAY[
          'cost_center_unmapped', 'tax_account_unmapped', 'service_charge_item_unmapped', 'tier_rate_unknown',
-         'invoice_not_issued'
+         'invoice_not_issued', 'customer_blocked'
        ]::TEXT[])
-       WHEN 'skipped' THEN _code = 'invoice_empty'
+       WHEN 'skipped' THEN _code = ANY (ARRAY['invoice_empty', 'before_cutover']::TEXT[])
        WHEN 'release' THEN _code IS NULL OR _code = ANY (ARRAY[
          'erpnext_unauthorized', 'erpnext_url_refused', 'erpnext_redirected', 'erpnext_forbidden',
          'erpnext_bad_response', 'erpnext_not_found'

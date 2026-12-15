@@ -6,8 +6,9 @@
  *  1. begin: the organization goes to the back of the order now, so one
  *     whose part is cut off or fails does not keep its place at the head.
  *  2. The scan: billing's issued invoices of the organization issued on or
- *     after its cut-over date (none without one, so customers alone are
- *     recorded only for the tenants of bills since a cut-over: D2), at most
+ *     after its cut-over date (fn_erpnext_sync_due takes no organization
+ *     without one, so customers alone are recorded only for the tenants of
+ *     bills since the cut-over: D2), at most
  *     SCAN_PAGES pages from where the last run's scan stopped, each page
  *     handed to fn_erpnext_enqueue, which records the postings they owe
  *     (a customer for the bill's tenant while customers are on, an invoice
@@ -20,7 +21,9 @@
  *     to the connection `due` read (none: `connection_changed`), and the
  *     mapping checked against the books (decision 3: before each run). A
  *     check that fails or finds anything touches no posting.
- *  5. Customers, then invoices, CLAIM at a time, each posting within its
+ *  5. Customers, then invoices, CLAIM at a time (the claim itself skips an
+ *     invoice now before the cut-over of which nothing was sent, and holds
+ *     one whose customer posting needs a person: D32, D33), each posting within its
  *     own deadline (./sync-posting.ts), until nothing is left, the lease's
  *     deadline or a cap comes, the books refuse the connection or the
  *     role (a code of ORGANIZATION_CODES: the posting waits with its
@@ -124,31 +127,29 @@ export async function syncOrganization(deps: OrganizationDeps): Promise<Organiza
   async function work(): Promise<OrganizationOutcome> {
     // 2. The scan.
     let claimable = org.claimable;
-    if (org.cutoverDate !== null) {
-      let ended = false;
-      for (let page = 0; page < SYNC_LIMITS.SCAN_PAGES && !pastDeadline(); page++) {
-        const bills = await services.issuedInvoices.list({
-          issuedOnOrAfter: org.cutoverDate,
-          ...(cursor ? { afterId: cursor } : {}),
-          limit: SYNC_LIMITS.SCAN_PAGE,
-        });
-        counts.bills_scanned += bills.length;
-        if (bills.length > 0) {
-          const answer = await sync.enqueue(bills.map((bill) => bill.id));
-          counts.customers_enqueued += answer.customersAdded;
-          counts.invoices_enqueued += answer.invoicesAdded;
-          counts.bills_before_cutover += answer.skippedBeforeCutover;
-          claimable = answer.claimable;
-        }
-        if (bills.length < SYNC_LIMITS.SCAN_PAGE) {
-          cursor = null;
-          ended = true;
-          break;
-        }
-        cursor = bills[bills.length - 1].id;
+    let ended = false;
+    for (let page = 0; page < SYNC_LIMITS.SCAN_PAGES && !pastDeadline(); page++) {
+      const bills = await services.issuedInvoices.list({
+        issuedOnOrAfter: org.cutoverDate,
+        ...(cursor ? { afterId: cursor } : {}),
+        limit: SYNC_LIMITS.SCAN_PAGE,
+      });
+      counts.bills_scanned += bills.length;
+      if (bills.length > 0) {
+        const answer = await sync.enqueue(bills.map((bill) => bill.id));
+        counts.customers_enqueued += answer.customersAdded;
+        counts.invoices_enqueued += answer.invoicesAdded;
+        counts.bills_before_cutover += answer.skippedBeforeCutover;
+        claimable = answer.claimable;
       }
-      if (!ended) counts.scan_truncated += 1;
+      if (bills.length < SYNC_LIMITS.SCAN_PAGE) {
+        cursor = null;
+        ended = true;
+        break;
+      }
+      cursor = bills[bills.length - 1].id;
     }
+    if (!ended) counts.scan_truncated += 1;
 
     // 3. Nothing to do: the books are not called.
     if (claimable === 0) return stop(null);
@@ -207,6 +208,13 @@ export async function syncOrganization(deps: OrganizationDeps): Promise<Organiza
         for (const row of rows) {
           if (row.disposition === "blocked") counts.blocked += 1;
           else if (row.disposition === "failed") counts.failed += 1;
+          else if (row.disposition === "held") {
+            counts.held += 1;
+            counts.invoices_customer_blocked += 1;
+          } else if (row.disposition === "skipped") {
+            counts.skipped += 1;
+            counts.invoices_before_cutover += 1;
+          }
         }
         unstarted = rows.filter((row): row is ClaimedPosting => row.disposition === "claimed");
         counts.claimed += unstarted.length;

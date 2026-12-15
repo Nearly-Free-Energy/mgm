@@ -64,13 +64,13 @@ type DueRow = {
   connection_version: number;
   customers_mode: "off" | "on";
   invoices_mode: "off" | "draft";
-  cutover_date: string | null;
+  cutover_date: string;
   scan_after_id: string | null;
   claimable: number;
 };
 
 type ClaimDbRow = {
-  disposition: "claimed" | "blocked" | "failed" | "stale";
+  disposition: "claimed" | "skipped" | "held" | "blocked" | "failed" | "stale";
   posting_id: string | null;
   source_id: string | null;
   attempt_count: number | null;
@@ -84,6 +84,10 @@ function claimRow(row: ClaimDbRow): ClaimRow {
   switch (row.disposition) {
     case "stale":
       return { disposition: "stale" };
+    case "skipped":
+      return { disposition: "skipped", postingId: row.posting_id!, errorCode: "before_cutover" };
+    case "held":
+      return { disposition: "held", postingId: row.posting_id!, errorCode: "customer_blocked" };
     case "blocked":
       return { disposition: "blocked", postingId: row.posting_id!, errorCode: "connection_changed" };
     case "failed":

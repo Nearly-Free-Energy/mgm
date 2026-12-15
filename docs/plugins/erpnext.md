@@ -107,7 +107,7 @@ Each change makes a new version of the mapping, and MGM keeps every version, wit
 
 Every 15 minutes a job (`erpnext-sync`) takes each organization with the plugin on, Billing and Community management on, a tested connection and at least one of customers or invoices chosen. For each, in turn:
 
-1. It reads the bills of closed periods issued on or after the cut-over date. Nothing issued before it is ever sent, and nothing is sent at all without a cut-over date, customers included. Moving the cut-over later takes effect at once, for bills not yet sent.
+1. It reads the bills of closed periods issued on or after the cut-over date. Nothing issued before it is ever sent, and choosing customers or invoices needs a cut-over date, customers included. Moving the cut-over later takes effect at once: an invoice not yet sent whose bill is now before it is marked `skipped` with `before_cutover`, and is taken again if the cut-over moves back.
 2. It reads the saved mapping and checks it against ERPNext, as the test does. If no mapping is saved, the check fails, or it finds anything, nothing is sent for the organization in this run.
 3. For each tenant of those bills, while customers are on: it creates a **Customer**, named as the tenant is, with their customer type and tax number, the mapping's customer group and territory, and their email and phone only if the mapping sends contact details. A customer MGM created is updated when its tenant's name, type or tax number changes, before one of its invoices is drafted. A customer MGM did not create (one carrying no `mgm_source_id` of this tenant) is never changed.
 4. For each bill, while invoices are on and once its tenant's customer is recorded: it creates a draft **Sales Invoice** in the series `MGM-.YYYY.-`, dated the bill's issue date, with a line for each tier, the service charge and the tax as MGM stored them, and a link to the bill in MGM in its remarks. It then compares the draft's totals with the bill's, and a draft whose totals differ is left in ERPNext and marked `total_mismatch`, for a person.
@@ -123,12 +123,12 @@ Each posting, a customer or an invoice, has a status:
 | Status | What it means |
 |---|---|
 | `pending` | Waiting to be sent, now or after its next retry. |
-| `held` | Waiting for the mapping to change (a code below names what it lacks), or for the bill to get its invoice number. Taken again once the mapping is saved with a change, or the bill is numbered. |
+| `held` | Waiting for the mapping to change (a code below names what it lacks), for the bill to get its invoice number, or for the invoice's customer to be recorded. Taken again once the mapping is saved with a change, the bill is numbered, or the customer is recorded. |
 | `drafted` | The invoice is a draft in ERPNext. A person submits it there. |
 | `posted` | The customer is recorded, or the invoice was found already submitted in ERPNext with the bill's totals. |
 | `blocked` | It needs a person: see its code. The postings page's retry action comes in a later release. |
 | `failed` | ERPNext could not be reached, or refused the key or its user's role, in eight tries, 15 minutes apart at first and up to 12 hours apart. |
-| `skipped` | A bill with nothing to charge. Nothing is recorded for it. |
+| `skipped` | A bill with nothing to charge, or one now issued before the cut-over. Nothing is recorded for it. |
 
 Its code says why it is not done:
 
@@ -148,7 +148,9 @@ Its code says why it is not done:
 | `attempts_exhausted` | `failed` | Eight runs were cut off while sending it. |
 | `cost_center_unmapped`, `tax_account_unmapped`, `service_charge_item_unmapped`, `tier_rate_unknown` | `held` | The mapping has no cost centre for the bill's microgrid, no tax account or service charge item for a bill that has them, or the tariff's tier has no rate for *quantity* lines. Save the mapping with it. |
 | `invoice_not_issued` | `held` | The bill has no invoice number yet. Taken again once it has one. |
+| `customer_blocked` | `held` | The invoice's customer is `blocked` or `failed`, so it needs a person first. Deal with the customer's own code; once the customer is recorded, its invoices go on by themselves. |
 | `invoice_empty` | `skipped` | Nothing to charge. |
+| `before_cutover` | `skipped` | The bill was issued before the cut-over as it stands now (it was moved later after the bill was found). Taken again if the cut-over moves back to the bill's issue date or before it. |
 
 The organization's sync state records why its part of the last run stopped early, if it did: `mapping_required` (no mapping saved), `mapping_invalid` (the check found something), `connection_changed` (the connection changed during the run), `stale` (the plugin, a choice, the connection or the mapping changed during the run), `incomplete` (the run's minute or a cap came first; the rest goes next run), `organization_failed` (MGM's own step failed), or one of the `erpnext_` codes above, when ERPNext could not be reached or failed on its side, refused the key or its user's role, or answered in a form MGM does not read. Those stop the organization for that run. The posting that drew the answer keeps the code and is tried again later, as when ERPNext cannot be reached, and fails after its eighth try, since the answer can come from that one record (one its user may not read); the others are not touched.
 

@@ -89,7 +89,8 @@ disagree.
 10. **Only bills issued on or after the cut-over date are sent; no
     backfill** (14 December item 4). The cut-over is checked when a bill is
     scanned, when its posting is enqueued, claimed and just before its
-    invoice is created, so moving it later takes effect at once.
+    invoice is created, so moving it later takes effect at once: an invoice
+    whose bill it has moved past is skipped `before_cutover` (D33).
 
 11. **Nothing is recorded twice** (RFC § 5.3). Each document carries a
     unique `mgm_source_id`; the job looks for it before every create,
@@ -131,7 +132,7 @@ disagree.
 | | Choice |
 |---|---|
 | D1 | The cut-over is compared with the bill's issue date (14 December), not its period's end (RFC § 11); the contract's `periodEndedOnOrAfter` became `issuedOnOrAfter`. |
-| D2 | With customers on and invoices off, customers are recorded for the tenants of bills issued since the cut-over, and none without a cut-over date. |
+| D2 | With customers on and invoices off, customers are recorded for the tenants of bills issued since the cut-over. A cut-over date is required whenever customers or invoices are on (`fn_erpnext_save_selection`, `erpnext_cutover_required`), so the sync state never reads healthy while nothing is recorded; the job takes no organization without one (`fn_erpnext_sync_due`, and the claim claims nothing). (Changed on review: as first built, customers on with no cut-over recorded nothing and reported nothing.) |
 | D3 | A saved mapping is needed for customers too (`mapping_required`). |
 | D4 | The repair guard compares the books a create of unknown result was sent to: `fn_erpnext_begin_create` records the connection's address and company (`create_base_url`, `create_company`) beside its version. A posting whose create went to another address or company than the connection's now is blocked `connection_changed`; one sent to the same books through an older version (any save that passes a secret adds 1, the same secret included, which is what a person does after an outage) moves to the current version and is claimed, and the lookup by the unique `mgm_source_id` adopts the document if it is there. A posting that only retried is never blocked. (Changed on review: as first built, any new version blocked, permanently under D15, and the document could sit in the books with no recorded name, unseen by amendment 6's in-use check.) |
 | D5 | A customer is refreshed (as `customerUpdate` says) when one of its tenant's invoices is created; a failed refresh does not stop the invoice. A customer the books no longer hold under its recorded name is blocked `remote_missing` there, since a posted customer is never taken again, and its invoice waits, `pending` with `customer_missing`, until the customer is posted again. |
@@ -148,6 +149,13 @@ disagree.
 | D16 | Linking a tenant to an existing customer is out of scope. |
 | D17 | An organization with billing or community management off is skipped, as `fn_monitoring_due` skips one with Metering off; `fn_erpnext_begin_create` also answers `stale` while either is off, so turning one off during a run stops that organization's creates at once. |
 | D18 | `fn_erpnext_save_connection`'s in-use check does not also refuse while a create's result is unknown; the repair guard blocks instead. |
+
+Decided on review (D19 to D31 are the pages' pull request's):
+
+| | Choice |
+|---|---|
+| D32 | An invoice whose customer posting is `blocked` or `failed` is held `customer_blocked` by the claim, its attempt untouched, and taken again once the customer is posted (after a person's retry), whatever the mapping does; it never waits as an ordinary `pending` posting. The run counts it (`held`, `invoices_customer_blocked`). |
+| D33 | An invoice whose bill is now issued before the cut-over is skipped `before_cutover`: by the claim when nothing of it was ever sent, and otherwise by `fn_erpnext_begin_create`, after the job has looked for the document by its source id and found none (a recorded name is read back as usual). A posting skipped so is taken again if the cut-over moves back to or before the bill's issue date. The run counts it (`skipped`, `invoices_before_cutover`). As first built, such an invoice stayed `pending` and was never due again. |
 
 ## Consequences
 
