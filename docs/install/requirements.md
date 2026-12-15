@@ -37,17 +37,19 @@ MGM's migrations and scheduled jobs read these Vault secrets:
 | `mgm_scheduler_secret` | The same value as `MGM_SCHEDULER_SECRET` in the application's environment. Needed by every installation: Notifying's delivery job reads it every minute from migration `20261209130000` | [Notifying's delivery job](/setup#notifyings-delivery-job) |
 | `mgm_notifying_deliver_url` | The `https` address of the application's `/api/workers/notifying-deliver` | [Notifying's delivery job](/setup#notifyings-delivery-job) |
 | `mgm_monitoring_evaluate_url` | The `https` address of the application's `/api/workers/monitoring-evaluate`. Needed only by an installation that turns Monitoring on | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
+| `mgm_erpnext_sync_url` | The `https` address of the application's `/api/workers/erpnext-sync`. Needed only by an installation that turns the ERPNext plugin on | [The ERPNext job](/setup#the-erpnext-job) |
 
 Losing the credential key makes every encrypted credential unrecoverable. Keep a copy outside the database as soon as you create it ([Back it up](/runbooks/dek#back-it-up)).
 
 ### The scheduled jobs
 
-Migrations schedule three jobs:
+Migrations schedule four jobs:
 
 - `mgm-payments-reconcile`, every five minutes. It asks the application's payment worker to check payment attempts. Without the two payment secrets in Vault the job's database runner reports a configuration error, and without `PAYMENTS_WORKER_SECRET` in the application's environment the worker's endpoint refuses every call ([Payments rollout](/payments-rollout)). An installation that takes no online payments still has the job.
 - `mgm-notifying-deliver`, every minute. It asks the application to send Notifying's notices. Without `mgm_scheduler_secret` and `mgm_notifying_deliver_url` in Vault each run reports `notifying_deliver_not_configured`, and without `MGM_SCHEDULER_SECRET` in the application's environment the route refuses every call ([Notifying's delivery job](/setup#notifyings-delivery-job)). An installation where no organization has turned Notifying on still has the job. The route needs a function duration limit of at least 90 seconds ([Releasing and deploying](/releasing)).
 
 - `mgm-monitoring-evaluate`, every two minutes. It asks the application's `monitoring-evaluate` route to check the sites of every organization that has turned Monitoring on ([Monitoring](/plugins/monitoring)). It reads `mgm_monitoring_evaluate_url` and `mgm_scheduler_secret`, and `MGM_SCHEDULER_SECRET` in the application's environment must match. Without either Vault secret its database runner reports a configuration error and calls nothing, and without the environment value the route answers `503` and runs nothing. No organization has Monitoring on until a manager turns it on, so an installation that never does can leave `mgm_monitoring_evaluate_url` unset. The route needs a function duration limit of at least 60 seconds ([Releasing and deploying](/releasing)).
+- `mgm-erpnext-sync`, every 15 minutes. It asks the application's `erpnext-sync` route to record the customers and issued invoices of every organization that has turned the ERPNext plugin on, tested its connection and chosen what to send ([ERPNext](/plugins/erpnext)). It reads `mgm_erpnext_sync_url` and `mgm_scheduler_secret`, and `MGM_SCHEDULER_SECRET` in the application's environment must match. Without either Vault secret each run reports `erpnext_sync_not_configured` and calls nothing, and without the environment value the route answers `503` and runs nothing. No organization has ERPNext on until a manager turns it on, so an installation that never does can leave `mgm_erpnext_sync_url` unset. The route needs a function duration limit of at least 100 seconds ([Releasing and deploying](/releasing)).
 
 ### Supabase Auth
 

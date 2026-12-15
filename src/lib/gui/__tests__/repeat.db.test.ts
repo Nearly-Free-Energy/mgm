@@ -52,6 +52,7 @@ import {
 } from "@/lib/supabase/__tests__/rls.helpers";
 import { BILLING_CASES } from "./repeat/billing";
 import { COMMUNITY_MANAGEMENT_CASES } from "./repeat/community-management";
+import { ERPNEXT_CASES } from "./repeat/erpnext";
 import { ORGANIZATION_DIRECTORY_CASES } from "./repeat/organization-directory";
 import {
   absentIgnores,
@@ -80,6 +81,7 @@ const MODULES: Partial<Record<MgmPluginName, CaseModule>> = {
   operations: OPERATIONS_CASES,
   notifying: NOTIFYING_CASES,
   monitoring: MONITORING_CASES,
+  erpnext: ERPNEXT_CASES,
 };
 
 const modules = Object.entries(MODULES) as [MgmPluginName, CaseModule][];

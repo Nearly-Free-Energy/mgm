@@ -175,6 +175,21 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
   },
+  "src/lib/erpnext/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
+  "src/lib/erpnext/infrastructure/connection-secret.ts": {
+    privilegedExports: "all",
+    reason:
+      "Decrypts the ERPNext connection's API secret (fn_erpnext_connection_secret) and records a connection test's result (fn_erpnext_connection_verified) on the service role; it authorizes nothing itself, so its only importer is composeErpnext, which makes the store after authorizeOrganization (getUser) and the plugin gate.",
+  },
+  "src/lib/erpnext/compose.ts": {
+    privilegedExports: [],
+    reason:
+      "composeErpnext runs authorizeOrganization (getUser) and the plugin gate before it makes the service store (infrastructure/connection-secret.ts) and loads ErpnextPlugin with it; ErpnextPlugin builds nothing privileged itself, it is handed the store. Its other exports pass nothing on. If ErpnextPlugin comes to build the store or a service client itself, list it here.",
+  },
   "src/lib/metering/compose.ts": {
     privilegedExports: ["MeteringPlugin"],
     reason:
@@ -310,6 +325,7 @@ const SESSION_CHECKS = new Set([
   "composeMetering",
   "composeOperations",
   "composeNotifying",
+  "composeErpnext",
   "composePayments",
   "composeTenantApp",
   // src/lib/auth/access.ts: getUser() and the caller's role rows.
@@ -558,6 +574,13 @@ const ENTRIES: Record<string, Entry> = {
     path: "/api/workers/monitoring-evaluate",
     reason:
       "Monitoring's scheduled check (RFC #454 § 5.1). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due microgrid's present values through Metering's site reader, which decrypts the microgrid's stored OpenEMS credential and, only while the microgrid's meter voltage rule runs (meterDetectorRuns), reads the microgrid's time zone and the meters linked to a tenant that day, by device id only (getHouseMeterIds), and writes incidents through Monitoring's lease-checked worker functions. It takes no id from its request: the microgrids are those fn_monitoring_due names, of organizations with Monitoring on.",
+  },
+
+  "src/app/api/workers/erpnext-sync/route.ts": {
+    kind: "worker",
+    path: "/api/workers/erpnext-sync",
+    reason:
+      "The ERPNext plugin's job (RFC #494 § 4.4). It checks the scheduler's secret first, leases one run of its worker, and then, on the service role, reads each due organization's issued invoices and customer accounts through billing's and community management's readers (filtered to the organization in the query), decrypts the organization's ERPNext secret through fn_erpnext_connection_secret bound to the connection version, address and key the run read, and records postings through the job's lease-checked worker functions. It takes no id from its request: the organizations are those fn_erpnext_sync_due names, with ERPNext on and a verified connection.",
   },
 
   // ── Unreleased routes (404 in middleware) ────────────────────────────────

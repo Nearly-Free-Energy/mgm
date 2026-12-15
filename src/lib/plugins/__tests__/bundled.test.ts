@@ -108,16 +108,25 @@ describe("MGM bundled plugins", () => {
     ]);
   });
 
-  it("registers ERPNext as a non-core plugin on billing, off by default, with its tables and no route or page yet", () => {
+  it("registers ERPNext as a non-core plugin on billing, off by default, with its tables, its setup routes' prefix, its job's route and no page yet", () => {
     expect(ERPNEXT_PLUGIN).toMatchObject({
       alias: "erpnext",
       core: false,
       defaultEnabled: false,
       displayName: "ERPNext",
       dependencies: [BILLING_PLUGIN_NAME],
-      routes: [],
+      routes: ["/api/organizations/[id]/erpnext", "/api/workers/erpnext-sync"],
       pages: [],
-      tables: ["erpnext_connections", "erpnext_connection_secrets", "erpnext_postings"],
+      tables: [
+        "erpnext_connections",
+        "erpnext_connection_secrets",
+        "erpnext_postings",
+        "erpnext_mappings",
+        "erpnext_mapping_cost_centers",
+        "erpnext_mapping_tier_items",
+        "erpnext_mapping_history",
+        "erpnext_sync_state",
+      ],
     });
     // Billing cannot be turned off while ERPNext is on; Payments can.
     const states = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));

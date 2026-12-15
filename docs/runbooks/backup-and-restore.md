@@ -29,6 +29,7 @@ in your private operations records, not in this repository.
 | Scheduler secret, which the scheduled jobs send to MGM's worker routes (RFC #398 § 5) | Vault secret `mgm_scheduler_secret`; the application's `MGM_SCHEDULER_SECRET` | No | An offline copy, in addition to any password-manager entry ([setup](../setup.md#runtime-configuration)). Notifying's delivery job (migration `20261209130000`) reads it every minute; keep the copy from when you first set it |
 | Notifying's delivery job URL, which its scheduled job calls (RFC #454 § 5.2) | Vault secret `mgm_notifying_deliver_url`: the application's `https://…/api/workers/notifying-deliver` | No | In your records; it is the application's public URL and the route's path |
 | Monitoring's scheduled check's URL (RFC #454 § 5.1) | Vault secret `mgm_monitoring_evaluate_url`, the deployment's `/api/workers/monitoring-evaluate` | No | In your records with the deployment's other addresses ([setup](../setup.md#heartbeats-for-monitoring-and-notifying)) |
+| The ERPNext job's URL (RFC #494 § 4.4) | Vault secret `mgm_erpnext_sync_url`, the deployment's `/api/workers/erpnext-sync` | No | In your records with the deployment's other addresses ([setup](../setup.md#the-erpnext-job)) |
 | Uploaded files (invoice logos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
 | Auth settings: site URL, redirect URLs, SMTP, email templates, providers, including any custom OAuth provider | Supabase project settings, and Auth's `custom_oauth_providers` table | No | A private record, with the SMTP password and provider client secrets kept as secrets |
 | Extensions MGM needs: Vault, pg_cron, pg_net | Supabase project | Do not rely on it | Enable them in the target before restoring |
@@ -545,6 +546,14 @@ export holds no Vault secrets for the key to unlock.
      record, because a cutover re-enables exactly those. The payment
      reconciliation job needs no command: the export carries no pg_cron
      jobs, so the target has none until the cutover schedules it.
+   - The last `--command` marks every ERPNext connection untested (RFC #494
+     § 14 amendment 7). The connection's secret is restored with the data,
+     so a restored copy could otherwise record customers and invoices in an
+     organization's live books once its scheduler runs: the ERPNext job
+     takes no organization whose connection is untested. It prints the
+     organizations; on a production replacement, a manager of each tests
+     the connection again after the cutover (Settings, ERPNext), which is
+     what lets the job run for it again.
 
    ```bash
    PGSERVICE=mgm-restore-target psql --single-transaction --variable ON_ERROR_STOP=1 \
@@ -555,7 +564,8 @@ export holds no Vault secrets for the key to unlock.
      --command 'SET session_replication_role = replica' \
      --file data.sql \
      --file "$MGM_CHECKOUT/supabase/scripts/restore-managed-schema-objects.sql" \
-     --command 'UPDATE public.payment_merchant_accounts SET disabled = true WHERE NOT disabled RETURNING id'
+     --command 'UPDATE public.payment_merchant_accounts SET disabled = true WHERE NOT disabled RETURNING id' \
+     --command 'UPDATE public.erpnext_connections SET verified_at = NULL, verified_version = NULL WHERE verified_version IS NOT NULL RETURNING org_id'
    ```
 
 5. **Restore the migration history**, so later upgrades apply only the
@@ -621,7 +631,8 @@ export holds no Vault secrets for the key to unlock.
    ```sql
    SELECT name FROM vault.secrets
    WHERE name IN ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-                  'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
+                  'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+                  'mgm_erpnext_sync_url');
    ```
 
    The export carries no Vault entries, so this lists none unless someone
@@ -631,7 +642,8 @@ export holds no Vault secrets for the key to unlock.
    ```sql
    DELETE FROM vault.secrets WHERE name IN
      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
-      'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url');
+      'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+      'mgm_erpnext_sync_url');
    ```
 
    Then create the key from its offline copy, as in step 2 of dek.md's
@@ -651,8 +663,8 @@ export holds no Vault secrets for the key to unlock.
    payments:
 
    - Leave `payments_worker_url`, `payments_worker_secret`,
-     `mgm_scheduler_secret`, `mgm_notifying_deliver_url` and
-     `mgm_monitoring_evaluate_url` unset. A
+     `mgm_scheduler_secret`, `mgm_notifying_deliver_url`,
+     `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url` unset. A
      production replacement creates them at the cutover, once it is
      verified, so no scheduled job of the target reaches an application
      before then.
@@ -708,12 +720,15 @@ restore to a new project also starts the reconciliation job straight away
 with the source's worker settings, which is why it is kept for production
 replacements. Until a target deliberately takes over production:
 
-- **Leave the reconciliation job, Notifying's delivery job and Monitoring's
-  scheduled check unscheduled.** A logical restore has none of them, because
-  the export carries no pg_cron jobs. Check that `SELECT jobname, active FROM
-  cron.job;` lists none of `mgm-payments-reconcile`, `mgm-notifying-deliver`
-  and `mgm-monitoring-evaluate`: the delivery job would email the people
-  subscribed to notices in the restored data.
+- **Leave the reconciliation job, Notifying's delivery job, Monitoring's
+  scheduled check and the ERPNext job unscheduled.** A logical restore has
+  none of them, because the export carries no pg_cron jobs. Check that
+  `SELECT jobname, active FROM cron.job;` lists none of
+  `mgm-payments-reconcile`, `mgm-notifying-deliver`,
+  `mgm-monitoring-evaluate` and `mgm-erpnext-sync`: the delivery job would
+  email the people subscribed to notices in the restored data, and the
+  ERPNext job would write into organizations' live books (the restore
+  marks their connections untested as well, step 4).
 - **Disable merchant accounts** so the target cannot start checkouts with live
   credentials. The logical restore does this inside the restore transaction
   and prints the IDs; keep them.
@@ -750,8 +765,10 @@ before workers and payment callbacks start:
    `https://…/api/workers/notifying-deliver`, with the last statement there,
    and `mgm_monitoring_evaluate_url` to its
    `/api/workers/monitoring-evaluate` with the statement in
-   [setup](../setup.md#heartbeats-for-monitoring-and-notifying). This
-   completes the Vault recovery that step 7 of the logical restore began.
+   [setup](../setup.md#heartbeats-for-monitoring-and-notifying), and
+   `mgm_erpnext_sync_url` to its `/api/workers/erpnext-sync` with the
+   statement in [setup](../setup.md#the-erpnext-job). This completes the
+   Vault recovery that step 7 of the logical restore began.
 2. Schedule the reconciliation job and Notifying's delivery job, with the
    statements from the release's migrations:
 
@@ -774,8 +791,20 @@ before workers and payment callbacks start:
    SELECT cron.schedule('mgm-monitoring-evaluate', '*/2 * * * *', 'SELECT public.fn_monitoring_evaluate_tick()');
    ```
 
-   Its worker row, `monitoring-evaluate`, comes with the data, as the
-   delivery job's does. If either was paused when the export was taken and
+   Schedule the ERPNext job the same way, with the statement from its
+   migration (`20261215100000`):
+
+   ```sql
+   SELECT cron.schedule('mgm-erpnext-sync', '*/15 * * * *', 'SELECT public.fn_erpnext_sync_tick()');
+   ```
+
+   It records nothing for an organization until a manager of it tests its
+   ERPNext connection again (the restore marked every connection untested,
+   step 4): have each organization with ERPNext on do so once the target
+   is verified.
+
+   Its worker row, `monitoring-evaluate`, and the ERPNext job's,
+   `erpnext-sync`, come with the data, as the delivery job's does. If either was paused when the export was taken and
    the pause has not lapsed, resume it from the Workers page (`/workers`, as
    a super admin); a lapsed pause ends at its first run by itself. Within a
    few minutes the Workers page shows a recent run of each.
@@ -1276,11 +1305,13 @@ starts only when every other item has passed.
   `history_data.sql` stops before it); the restore script then skips the
   grant.
 
-- [ ] **Payments inactive.** `cron.job` lists neither
-  `mgm-payments-reconcile`, `mgm-notifying-deliver` nor `mgm-monitoring-evaluate`,
-  every merchant account is disabled, and the target's Vault holds no worker
-  URL or secret, no `mgm_scheduler_secret`, no `mgm_notifying_deliver_url` and
-  no `mgm_monitoring_evaluate_url`. On a
+- [ ] **Payments inactive.** `cron.job` lists none of
+  `mgm-payments-reconcile`, `mgm-notifying-deliver`, `mgm-monitoring-evaluate`
+  and `mgm-erpnext-sync`, every merchant account is disabled, no ERPNext
+  connection is tested (`SELECT count(*) FROM erpnext_connections WHERE
+  verified_version IS NOT NULL` is 0), and the target's Vault holds no worker
+  URL or secret, no `mgm_scheduler_secret`, no `mgm_notifying_deliver_url`,
+  no `mgm_monitoring_evaluate_url` and no `mgm_erpnext_sync_url`. On a
   production replacement this holds until the cutover.
 - [ ] **Dummy credential decrypts.** Keep a canary: a dummy credential with a
   known value, stored on a test microgrid, whose SHA-256 you recorded when
@@ -1308,6 +1339,7 @@ starts only when every other item has passed.
     PERFORM fn_ems_decrypt_secret(payment_provider_secret_encrypted) FROM communities;
     PERFORM fn_ems_decrypt_secret((configuration->>'secret_encrypted')::bytea) FROM payment_merchant_versions;
     PERFORM fn_ems_decrypt_secret(password_encrypted) FROM organization_email_senders;
+    PERFORM fn_ems_decrypt_secret(secret_encrypted) FROM erpnext_connection_secrets;
     RAISE NOTICE 'every stored credential decrypts';
   END $$;
   ```

@@ -271,7 +271,7 @@ browser bundle or the image. The decision is recorded in
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
 | `MGM_BOOTSTRAP_TOKEN` | to create the first organization | no | A secret you choose. `POST /api/mgm/bootstrap`, which the first-run page `/setup` sends, creates the installation's first organization only when the token typed on that page matches it, the person is signed in and no organization exists yet. No default: while it is unset or empty the route answers `503 bootstrap_not_configured`. Once an organization exists the route creates nothing more (`409` for a matching token), so remove the variable then ([First sign-in and first organization](install/first-run.md)) |
 | `PAYMENTS_WORKER_SECRET` | for online payments | no | A strong random secret for the payment reconcile worker, `POST /api/payments/reconcile-worker`, which the database's scheduled job calls every five minutes. The route compares it with the request's `x-payments-worker-secret` header and answers 403 when they differ. No default: while it is unset or blank the route answers `503` and reconciles nothing. The same value is stored in Supabase Vault as `payments_worker_secret` ([Payments rollout](payments-rollout.md)) |
-| `MGM_SCHEDULER_SECRET` | for Monitoring's check and Notifying's delivery | no | A strong random secret for the scheduler: the database's scheduled jobs (pg_cron) send it to MGM's worker routes, `POST /api/workers/<job>`, in the `x-mgm-scheduler-secret` header, never as a bearer token, which middleware would read as an app's token and refuse (RFC #398 § 5). Each worker route compares it with the header in constant time before it does anything else, and answers `403 scheduler_refused` when they differ. No default: while it is unset or blank every worker route answers `503 scheduler_not_configured` and runs nothing. The same value is stored in Supabase Vault as `mgm_scheduler_secret`, which the jobs' cron entries read; keep an offline copy, as for the payment worker's secret ([backup and restore](runbooks/backup-and-restore.md)). It identifies the installation's scheduler, not a worker: each run is leased and recorded in the database. It is not `PAYMENTS_WORKER_SECRET`, which stays the payment worker's own. The first worker jobs are Notifying's `notifying-deliver` ([Notifying's delivery job](#notifyings-delivery-job)) and Monitoring's `monitoring-evaluate` ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)); their cron entries also read their routes' addresses from Vault as `mgm_notifying_deliver_url` and `mgm_monitoring_evaluate_url` |
+| `MGM_SCHEDULER_SECRET` | for Monitoring's check, Notifying's delivery and the ERPNext job | no | A strong random secret for the scheduler: the database's scheduled jobs (pg_cron) send it to MGM's worker routes, `POST /api/workers/<job>`, in the `x-mgm-scheduler-secret` header, never as a bearer token, which middleware would read as an app's token and refuse (RFC #398 § 5). Each worker route compares it with the header in constant time before it does anything else, and answers `403 scheduler_refused` when they differ. No default: while it is unset or blank every worker route answers `503 scheduler_not_configured` and runs nothing. The same value is stored in Supabase Vault as `mgm_scheduler_secret`, which the jobs' cron entries read; keep an offline copy, as for the payment worker's secret ([backup and restore](runbooks/backup-and-restore.md)). It identifies the installation's scheduler, not a worker: each run is leased and recorded in the database. It is not `PAYMENTS_WORKER_SECRET`, which stays the payment worker's own. The worker jobs are Notifying's `notifying-deliver` ([Notifying's delivery job](#notifyings-delivery-job)), Monitoring's `monitoring-evaluate` ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)) and the ERPNext plugin's `erpnext-sync` ([The ERPNext job](#the-erpnext-job)); their cron entries also read their routes' addresses from Vault as `mgm_notifying_deliver_url`, `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url` |
 | `OPENEMS_KEYCLOAK_TOKEN_URLS` | for OpenEMS with Keycloak client credentials | no | The Keycloak token endpoints this installation approves: a comma-separated list of exact `https` URLs ([OpenEMS Keycloak token endpoints](#openems-keycloak-token-endpoints)). No default: while it is unset or empty no endpoint is approved and every Keycloak token request is refused. Read each time a token is needed (`src/lib/openems/keycloak.ts`) |
 | `MGM_MONITORING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, an `https` address with no credentials before the host (`http` only for a local host), requested after each completed run of Monitoring's scheduled check ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
 | `MGM_NOTIFYING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, requested after each completed run of Notifying's delivery job while deliveries are not stuck ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
@@ -416,6 +416,33 @@ SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
 
 Without them the cron entry `mgm-monitoring-evaluate` records each tick as a
 failed run in `cron.job_run_details` and calls nothing.
+
+### The ERPNext job
+
+The ERPNext plugin records each organization's customers and issued
+invoices in its books every 15 minutes (`erpnext-sync`, migration
+`20261215100000`; [ERPNext](plugins/erpnext.md)). Its route,
+`POST /api/workers/erpnext-sync`, runs for at most 100 seconds, so the
+installation's function duration limit must be at least that
+([Releasing and deploying](releasing.md)). It requests no heartbeat.
+
+It runs only when the database can call the application: Supabase Vault
+holds the route's address as `mgm_erpnext_sync_url` (the deployment's
+`https://…/api/workers/erpnext-sync`) and the scheduler's secret as
+`mgm_scheduler_secret` (the one entry the other jobs read: leave out its
+statement if you set it above), and the application has the same secret as
+`MGM_SCHEDULER_SECRET`. Set them in a `psql` session connected as
+`postgres`:
+
+```sql
+SELECT vault.create_secret('<https://…/api/workers/erpnext-sync>', 'mgm_erpnext_sync_url');
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+```
+
+Without either the cron entry `mgm-erpnext-sync` records each tick as a
+failed run (`erpnext_sync_not_configured`) and calls nothing. No
+organization has ERPNext on until a manager turns it on, so an
+installation that never does can leave `mgm_erpnext_sync_url` unset.
 
 ### Supabase Auth settings
 

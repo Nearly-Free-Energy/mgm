@@ -15,7 +15,10 @@ import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { COMMUNITY_MANAGEMENT_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
 import { requireOrganizationAudience } from "@/lib/runtime/services";
+import { ERPNEXT_SYNC_JOB } from "@/lib/runtime/worker-jobs";
 import { CommunityManagementCapability } from "./capability";
+import type { CustomerAccountReader } from "./customer-accounts";
+import { createCustomerAccountReader } from "./infrastructure/customer-account-reader";
 import { createSupabaseCommunityRepository } from "./infrastructure/supabase-repository";
 import "./scope";
 import {
@@ -34,13 +37,49 @@ export type CommunityManagementComposition = {
 export const COMMUNITY_MANAGEMENT_PLUGIN_NAME = "community-management";
 export { COMMUNITY_MANAGEMENT_PLUGIN_VERSION };
 
-/** The community-management capability plugin, loaded per request. */
+/** Customer accounts bound to the scope's organization, answering only while the scope lasts. */
+function scopedCustomerAccounts(reader: CustomerAccountReader, isActive: () => boolean): CustomerAccountReader {
+  return {
+    async get(tenantIds, options) {
+      if (!isActive()) throw new Error("The customer accounts' scope has ended");
+      return reader.get(tenantIds, options);
+    },
+  };
+}
+
+/**
+ * The community-management capability plugin, loaded per request.
+ *
+ * In a worker scope it loads only for the ERPNext plugin's job
+ * (ERPNEXT_SYNC_JOB, RFC #494 § 3.2), and there it provides one narrow
+ * service, `customerAccounts` (./customer-accounts.ts), bound to the
+ * scope's organization and client (the job's service client, which reads
+ * past row-level security, so the reader filters to the organization
+ * itself), and nothing else: the capability, which needs a person, is not
+ * provided into a worker scope. Any other worker job is refused by
+ * requireOrganizationAudience. If another job needs community management,
+ * give it its own narrow service and name the job here.
+ */
 export const CommunityManagementPlugin = {
   name: COMMUNITY_MANAGEMENT_PLUGIN_NAME,
   inject: ["mgmRequest"],
   apply(ctx: Context) {
     const request = ctx.mgmRequest;
-    requireOrganizationAudience(request, "Community management");
+    requireOrganizationAudience(request, "Community management", { workerJobs: [ERPNEXT_SYNC_JOB] });
+    if (request.audience === "worker") {
+      let readable = true;
+      ctx.provide(
+        "customerAccounts",
+        scopedCustomerAccounts(
+          createCustomerAccountReader({ client: request.supabase, organizationId: request.organizationId }),
+          () => readable
+        )
+      );
+      ctx.effect(() => () => {
+        readable = false;
+      });
+      return;
+    }
     if (!request.userId) {
       throw new Error("Community management requires an authenticated user");
     }

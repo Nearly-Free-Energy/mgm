@@ -121,6 +121,8 @@ its composer does not:
 | `composeCommunityManagement`, `composeMetering` | yes (`authorizeOrganization`) | yes: `409`, or `503` when plugin state cannot be read |
 | `composeBilling` | yes | yes: `409`, or `503` when plugin state cannot be read |
 | `composeOperations` | yes | yes, reads included: `409 operations_disabled`, or `503` when plugin state cannot be read |
+| `composeNotifying`, `composeMonitoring` | yes | yes, reads included: `409`, or `503` when plugin state cannot be read |
+| `composeErpnext` | yes | yes: `409 erpnext_disabled`, or `503` when plugin state cannot be read |
 | `composePayments` | yes | new checkouts only, in the Payments capability (see "Payments" below) |
 | `composePaymentsPublic` | no — no user session; see below | new checkouts only, in the Payments capability |
 | `composeBillingReview` | no | no |
@@ -252,6 +254,34 @@ was last checked, stay readable while Monitoring is off; it is not in
 `REQUEST_SERVICES`) and not the capability, which needs a person. Both
 composers take the detectors from the root's `monitoringDetectors`.
 
+`composeErpnext` (`src/lib/erpnext/compose.ts`, RFC #494 § 4.3, § 14
+amendment 10) is built the same way: `authorizeOrganization`, then
+`isPluginEnabledForOrg` (`409 erpnext_disabled`, `503
+erpnext_gate_unavailable`), then one scope in which `ErpnextPlugin` loads
+after `requireOrganizationAudience` and provides `erpnextScope` and
+`erpnext` (both in `REQUEST_SERVICES`). It is in `COMPOSERS`. Only after
+those checks does it make the service store
+(`src/lib/erpnext/infrastructure/connection-secret.ts`, the plugin's only
+reach for the service role), which builds its client on its first call. The
+capability saves a connection with `fn_erpnext_save_connection` on the
+caller's own client, and tests one by reading it on the caller's own client,
+decrypting its secret on the service role with
+`fn_erpnext_connection_secret` bound to the version, address and key it
+read, calling the books, and recording the result with
+`fn_erpnext_connection_verified`, the caller as `_actor`; it re-reads the
+plugin's state before either. Its GUI contribution
+(`src/lib/erpnext/surface.ts`, registered by `ErpnextSurfacePlugin`) is two
+actions and no view yet: `erpnext.save-connection` (`PUT
+/api/organizations/[id]/erpnext/connection`) and `erpnext.test-connection`
+(`POST /api/organizations/[id]/erpnext/test`), both composing
+`composeErpnext`, and `erpnext.save-mapping`. `ErpnextPlugin` also loads, by
+name, into the `erpnext-sync` job's worker scope (RFC #494 § 4.4,
+migration `20261215100000`), where it provides `erpnextSync` (the job's
+steps bound to the scope's organization, `src/lib/erpnext/sync.ts`, in
+`REQUEST_SERVICES`) and not the capability, which needs a person; billing
+and community management load into the same scope by the job's name and
+provide only their readers, `issuedInvoices` and `customerAccounts`.
+
 Monitoring's GUI contribution (`src/lib/monitoring/surface.ts`, registered by
 `MonitoringSurfacePlugin`, MON 6, #473) is the `monitoring.incidents` list,
 attached to a microgrid as a tab, the `monitoring.incident` view at
@@ -297,7 +327,7 @@ investigation runs, for the assist route. The assist route is human only: an
 agent client is refused (403 `operations_agent_refused`, and by middleware, since
 `AGENT_ROUTES` stays four GETs). It sets a `maxDuration` of 300 s,
 the host's limit the run record's stale margin is built on (the pay route and
-the two worker routes set their own); the loop's own limit
+the worker routes set their own); the loop's own limit
 is 120 s. Its order is the access and the operations gate (`composeOperations`),
 then the assistant plugin's gate (`assistedStep`,
 `src/lib/operations/assisted-compose.ts`), the investigation checked against the
@@ -1573,7 +1603,13 @@ provides `notifyingDelivery` (claim and settle, bound to the scope's
 organization and the leased run) and nothing that rests on a person.
 `monitoring-evaluate` (RFC #454 § 5.1, #472): Metering opts in to provide
 `meteringSiteReader` and Monitoring to provide `monitoringWorker`, each by the
-job's name, and nothing else loads into its scopes.
+job's name, and nothing else loads into its scopes. `erpnext-sync` (RFC #494
+§ 4.4, migration `20261215100000`): billing opts in to provide
+`issuedInvoices`, community management `customerAccounts` and ERPNext
+`erpnextSync`, each by the job's name, and nothing else loads into its
+scopes; its route decrypts each organization's ERPNext secret on the
+service role (`fn_erpnext_connection_secret`, bound to the connection the
+run read) inside the leased run.
 
 `/api/openems/*` is still outside the released-route allowlist
 (`src/lib/mgm/released-routes.ts`), so middleware answers 404 until a release

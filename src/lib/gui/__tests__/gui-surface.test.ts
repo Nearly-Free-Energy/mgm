@@ -91,6 +91,7 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   operations: "@/lib/operations/schemas",
   notifying: "@/lib/notifying/schemas",
   monitoring: "@/lib/monitoring/schemas",
+  erpnext: "@/lib/erpnext/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -110,6 +111,7 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   operations: "@/lib/operations/surface",
   notifying: "@/lib/notifying/surface",
   monitoring: "@/lib/monitoring/surface",
+  erpnext: "@/lib/erpnext/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */
@@ -159,6 +161,9 @@ const LOADER_READS: Readonly<Record<string, readonly string[]>> = {
   // out the incident reads, the checking health and the organization's rules alone (MonitoringReaderContract), so
   // they run while the plugin is off; coverage and hasBatterySource are the rules page's, through composeMonitoring.
   MonitoringCapabilityContract: ["listIncidents", "getIncident", "listMeterIncidents", "listOpenIncidents", "listRules", "health", "listOrganizationRules", "coverage", "hasBatterySource"],
+  // ERPNext contributes two actions and no view, loader, prepare or available() step yet (RFC #494 § 4.3); both of its
+  // members write (saveConnection, and testConnection, which records whether the connection is verified).
+  ErpnextCapabilityContract: [],
   PaymentsCapabilityContract: ["getReadiness", "listAttention", "listHistory"],
   TenantAppCapabilityContract: ["getHome", "getUsageDay", "getUsageMonth"],
 };

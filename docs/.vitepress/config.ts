@@ -210,6 +210,7 @@ const reference: DefaultTheme.SidebarItem[] = [
       { text: "ADR-009 Assistant harness, outbound data and run limits", link: "/adr/ADR-009-assistant-harness-outbound-data-and-run-limits" },
       { text: "ADR-010 Unattended work and worker identity", link: "/adr/ADR-010-unattended-work-and-worker-identity" },
       { text: "ADR-011 Monitoring and Notifying", link: "/adr/ADR-011-monitoring-and-notifying" },
+      { text: "ADR-012 The ERPNext plugin", link: "/adr/ADR-012-erpnext-plugin" },
     ],
   },
 ];

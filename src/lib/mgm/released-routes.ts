@@ -53,8 +53,9 @@
  * unit's access list (/api/tenants/<id>/access/<access id>/apps/end).
  * Workers (#462, RFC #398 § 4.12): the installation's workers view, for a
  * super admin, and the routes that pause and resume a duty. They act on the
- * workers that exist: notifying-deliver (#469) and monitoring-evaluate
- * (#472), each a duty a super admin can pause for at most 24 hours, so
+ * workers that exist: notifying-deliver (#469), monitoring-evaluate
+ * (#472) and erpnext-sync (RFC #494), each a duty a super admin can pause
+ * for at most 24 hours, so
  * releasing these can pause them. If a job's worker is added or removed,
  * revisit this.
  * Notifying (RFC #454 § 7.2, #470): a person's own subscriptions in an
@@ -259,6 +260,13 @@ const MONITORING_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/(?:incidents(?:\/[^/]+)?|
 // Set one rule of a microgrid (PUT, #473).
 const MONITORING_API_ROUTES = [/^\/api\/microgrids\/[^/]+\/monitoring\/rules$/];
 
+// Save an organization's ERPNext connection (PUT) and test it (POST),
+// erpnext.save-connection and erpnext.test-connection (RFC #494 § 4.3, § 14
+// amendment 10), and save its account mapping (PUT), erpnext.save-mapping
+// (RFC #494 § 7). The plugin is off for every organization until a manager
+// turns it on.
+const ERPNEXT_API_ROUTES = [/^\/api\/organizations\/[^/]+\/erpnext\/(?:connection|test|mapping)$/];
+
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the
 // terminal its sign-in code, and Connected apps for everyone, staff and
@@ -277,9 +285,12 @@ const WORKERS_PAGE_ROUTES = [/^\/workers$/];
 const WORKERS_API_ROUTES = [/^\/api\/mgm\/workers\/(?:pause|resume)$/];
 
 // The application jobs' routes (WORKER_ROUTES), each POST only: Notifying's
-// delivery (#469) and Monitoring's scheduled check (#472), which pg_cron
-// calls with the scheduler's header secret.
-const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/(?:notifying-deliver|monitoring-evaluate)$/];
+// delivery (#469), Monitoring's scheduled check (#472) and the ERPNext
+// plugin's job (RFC #494), which pg_cron calls with the scheduler's header
+// secret. The ERPNext job takes nothing from an organization until a
+// manager turns the plugin on, saves and verifies a connection and turns a
+// mode on, so releasing its route sends nothing anywhere by itself.
+const WORKER_JOB_API_ROUTES = [/^\/api\/workers\/(?:notifying-deliver|monitoring-evaluate|erpnext-sync)$/];
 
 export function isReleasedRoute(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "") || "/";
@@ -309,6 +320,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...INVESTIGATION_API_ROUTES,
     ...NOTIFYING_API_ROUTES,
     ...MONITORING_API_ROUTES,
+    ...ERPNEXT_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
     ...WORKERS_API_ROUTES,
     ...WORKER_JOB_API_ROUTES,

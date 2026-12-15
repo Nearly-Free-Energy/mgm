@@ -11,8 +11,8 @@
  *
  * Each read is one query on `billing_line_items`, joined inward to its
  * period, the period's microgrid and the microgrid's community, with the
- * closed status, the period's end and the organization as filters on those
- * joins. So the page limit applies to bills alone: no list of periods or
+ * bill's issue date, the closed status and the organization as filters on
+ * the bill and those joins. So the page limit applies to bills alone: no list of periods or
  * microgrids is read first, which the database API would cut off at its row
  * limit (`max_rows` in supabase/config.toml) without saying so, hiding every
  * bill of a period past the cut. If a filter here is ever moved to a
@@ -126,7 +126,8 @@ export function createIssuedInvoiceReader(options: {
     async list(query: IssuedInvoiceQuery) {
       const limit = Math.max(1, Math.min(ISSUED_INVOICE_MAX_LIMIT, Math.trunc(query.limit)));
       let bills = scoped()
-        .gte("billing_periods.end_date", query.periodEndedOnOrAfter)
+        // A NULL issue date never passes `gte`, so a bill never issued is left out.
+        .gte("issue_date", query.issuedOnOrAfter)
         .order("id", { ascending: true })
         .limit(limit);
       if (query.afterId) bills = bills.gt("id", query.afterId);

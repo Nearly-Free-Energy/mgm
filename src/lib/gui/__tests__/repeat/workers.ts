@@ -5,7 +5,8 @@
  *
  * The cases need one running and one paused duty, and pausing a real duty
  * (notifying-deliver from 20261209130000, monitoring-evaluate from
- * 20261209140000) would stop its work, so they use test jobs.
+ * 20261209140000, erpnext-sync from 20261215100000) would stop its work,
+ * so they use test jobs.
  * fn_worker_job_spec answers only WORKER_JOBS' jobs and the job CHECKs on
  * mgm_workers refuse a row of any other name, on every write of it
  * (20261208120000 item 3), a pause's included. While the test spec below is

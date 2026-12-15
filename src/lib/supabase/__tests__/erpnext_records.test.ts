@@ -1,6 +1,6 @@
 /**
- * erpnext_records.test.ts (migration 20261214100000, RFC #494 § 3.1, § 4.3,
- * § 5.1)
+ * erpnext_records.test.ts (migrations 20261214100000 and 20261214110000, RFC
+ * #494 § 3.1, § 4.3, § 5.1)
  *
  * Verifies, against a live local Supabase through PostgREST, the ERPNext
  * plugin's records:
@@ -17,8 +17,13 @@
  *   - fn_erpnext_connection_verified is the service role's, takes a staff
  *     actor, and marks only the version that was tested;
  *   - fn_erpnext_save_selection needs a connection, a verified one to turn
- *     anything on, customers for invoices and a cut-over date for invoices,
- *     and takes neither a mode outside its list nor "post".
+ *     anything on, customers for invoices, a cut-over date for invoices and,
+ *     since 20261214120000, a cut-over date for customers too and a saved
+ *     mapping for invoices, and takes neither a mode outside its list nor
+ *     "post";
+ *   - fn_erpnext_connection_secret (20261214110000) is the service role's
+ *     alone, answers the secret only for the version, address and key that
+ *     are stored, NULL otherwise, and refuses while the plugin is off.
  *
  * Self-fixturing; honors `SKIP_RLS_TESTS=1` for runs without local Supabase.
  */
@@ -111,6 +116,15 @@ function verified(client: SupabaseClient, orgId: string, version: number, ok: bo
   return client.rpc("fn_erpnext_connection_verified", { _org_id: orgId, _version: version, _ok: ok, _actor: actor });
 }
 
+function secretOf(client: SupabaseClient, orgId: string, version: number, baseUrl: string, apiKey: string) {
+  return client.rpc("fn_erpnext_connection_secret", {
+    _org_id: orgId,
+    _version: version,
+    _base_url: baseUrl,
+    _api_key: apiKey,
+  });
+}
+
 async function connection(orgId: string): Promise<Connection | null> {
   const { data, error } = await svc.from("erpnext_connections").select("*").eq("org_id", orgId).maybeSingle();
   if (error) throw new Error(error.message);
@@ -185,13 +199,34 @@ desc("20261214100000_erpnext_records.sql", () => {
 
   // ── The tables ─────────────────────────────────────────────────────────────
 
-  it("pins the three tables' columns", () => {
+  // The sweeps read every erpnext_ table, so a new one fails here until it
+  // is placed; the mapping's four (20261214120000) are pinned in detail by
+  // erpnext_mapping.test.ts, and erpnext_sync_state (20261215100000) by
+  // erpnext_sync.test.ts, which also pins the postings' columns that
+  // migration added.
+  it("pins the tables' columns, and that the mapping's four and the sync state are the only other erpnext_ tables", () => {
     const rows = ownerRows<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name LIKE 'erpnext\\_%' ORDER BY table_name, column_name`,
     );
     const actual: Record<string, string[]> = {};
     for (const r of rows) (actual[r.table_name] ??= []).push(r.column_name);
+    expect(Object.keys(actual)).toEqual([
+      "erpnext_connection_secrets",
+      "erpnext_connections",
+      "erpnext_mapping_cost_centers",
+      "erpnext_mapping_history",
+      "erpnext_mapping_tier_items",
+      "erpnext_mappings",
+      "erpnext_postings",
+      "erpnext_sync_state",
+    ]);
+    delete actual.erpnext_mapping_cost_centers;
+    delete actual.erpnext_mapping_history;
+    delete actual.erpnext_mapping_tier_items;
+    delete actual.erpnext_mappings;
+    expect(actual.erpnext_sync_state).toEqual(["last_attempt_at", "last_code", "last_ok_at", "org_id", "scan_after_id"]);
+    delete actual.erpnext_sync_state;
     expect(actual).toEqual({
       erpnext_connection_secrets: ["org_id", "secret_encrypted"],
       erpnext_connections: [
@@ -199,9 +234,9 @@ desc("20261214100000_erpnext_records.sql", () => {
         "org_id", "updated_at", "updated_by", "verified_at", "verified_version", "version",
       ],
       erpnext_postings: [
-        "attempt_count", "connection_version", "created_at", "id", "kind", "last_error_code", "lease_expires_at",
-        "next_retry_at", "org_id", "posted_at", "posted_total", "remote_doctype", "remote_name", "source_id",
-        "status", "updated_at",
+        "attempt_count", "connection_version", "create_base_url", "create_company", "created_at", "customer_posting_id",
+        "id", "kind", "last_error_code", "lease_expires_at", "mapping_version", "next_retry_at", "org_id", "posted_at", "posted_total", "remote_doctype",
+        "remote_name", "run_id", "source_id", "status", "updated_at",
       ],
     });
   });
@@ -220,25 +255,40 @@ desc("20261214100000_erpnext_records.sql", () => {
     expect(rows).toEqual([
       { table_name: "erpnext_connections", grantee: "authenticated", privileges: "SELECT" },
       { table_name: "erpnext_connections", grantee: "service_role", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_cost_centers", grantee: "authenticated", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_cost_centers", grantee: "service_role", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_history", grantee: "authenticated", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_history", grantee: "service_role", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_tier_items", grantee: "authenticated", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_tier_items", grantee: "service_role", privileges: "SELECT" },
+      { table_name: "erpnext_mappings", grantee: "authenticated", privileges: "SELECT" },
+      { table_name: "erpnext_mappings", grantee: "service_role", privileges: "SELECT" },
       { table_name: "erpnext_postings", grantee: "authenticated", privileges: "SELECT" },
       { table_name: "erpnext_postings", grantee: "service_role", privileges: "SELECT" },
+      { table_name: "erpnext_sync_state", grantee: "authenticated", privileges: "SELECT" },
+      { table_name: "erpnext_sync_state", grantee: "service_role", privileges: "SELECT" },
     ]);
   });
 
-  it("has row-level security on all three, one staff read policy on two and none on the secrets", () => {
+  it("has row-level security on every erpnext_ table, one staff read policy on each but the secrets, and none on the secrets", () => {
     const rls = ownerRows<{ relname: string; relrowsecurity: boolean }>(
       `SELECT relname, relrowsecurity FROM pg_class
         WHERE relnamespace = 'public'::regnamespace AND relname LIKE 'erpnext\\_%' AND relkind = 'r' ORDER BY 1`,
     );
     expect(rls.every((r) => r.relrowsecurity)).toBe(true);
-    expect(rls).toHaveLength(3);
+    expect(rls).toHaveLength(8);
     const policies = ownerRows<{ tablename: string; cmd: string; roles: string }>(
       `SELECT tablename, cmd, array_to_string(roles, ',') AS roles FROM pg_policies
         WHERE schemaname = 'public' AND tablename LIKE 'erpnext\\_%' ORDER BY 1`,
     );
     expect(policies).toEqual([
       { tablename: "erpnext_connections", cmd: "SELECT", roles: "authenticated" },
+      { tablename: "erpnext_mapping_cost_centers", cmd: "SELECT", roles: "authenticated" },
+      { tablename: "erpnext_mapping_history", cmd: "SELECT", roles: "authenticated" },
+      { tablename: "erpnext_mapping_tier_items", cmd: "SELECT", roles: "authenticated" },
+      { tablename: "erpnext_mappings", cmd: "SELECT", roles: "authenticated" },
       { tablename: "erpnext_postings", cmd: "SELECT", roles: "authenticated" },
+      { tablename: "erpnext_sync_state", cmd: "SELECT", roles: "authenticated" },
     ]);
   });
 
@@ -339,6 +389,47 @@ desc("20261214100000_erpnext_records.sql", () => {
     expect((await connection(F.org))?.verified_version).toBeNull();
   });
 
+  // ── Reading the secret ─────────────────────────────────────────────────────
+
+  it("only the service role may run fn_erpnext_connection_secret", async () => {
+    const [grants] = ownerRows<Record<string, boolean>>(
+      `SELECT ${["anon", "authenticated", "service_role", "mgm_agent"]
+        .map((r) => `has_function_privilege('${r}', 'public.fn_erpnext_connection_secret(uuid,integer,text,text)', 'EXECUTE') AS ${r}`)
+        .join(", ")}`,
+    );
+    expect(grants).toEqual({ anon: false, authenticated: false, service_role: true, mgm_agent: false });
+    const args: [number, string, string] = [1, GOOD._base_url, GOOD._api_key];
+    expectDenied((await secretOf(manager.client, F.org, ...args)).error);
+    expectDenied((await secretOf(clientAs(testAnonKey()!), F.org, ...args)).error);
+    expectDenied((await secretOf(clientAs(await mintAgentJwt(manager.userId)), F.org, ...args)).error);
+  });
+
+  it("answers the secret for the stored version, address and key, and NULL for anything else", async () => {
+    const stored = await connection(F.org);
+    expect(stored).toMatchObject({ version: 1, base_url: GOOD._base_url, api_key: GOOD._api_key });
+    const match = await secretOf(svc, F.org, 1, GOOD._base_url, GOOD._api_key);
+    expect(match.error).toBeNull();
+    expect(match.data).toBe(GOOD._api_secret);
+    for (const [version, baseUrl, apiKey] of [
+      [2, GOOD._base_url, GOOD._api_key],
+      [1, "https://other.example.test", GOOD._api_key],
+      [1, `${GOOD._base_url}/`, GOOD._api_key],
+      [1, GOOD._base_url, "another-key"],
+    ] as const) {
+      const mismatch = await secretOf(svc, F.org, version, baseUrl, apiKey);
+      expect(mismatch.error).toBeNull();
+      expect(mismatch.data).toBeNull();
+    }
+    // An organization with the plugin on and no connection saved.
+    const none = await secretOf(svc, F.orgEmpty, 1, GOOD._base_url, GOOD._api_key);
+    expect(none.error).toBeNull();
+    expect(none.data).toBeNull();
+  });
+
+  it("refuses while the plugin is off", async () => {
+    expectRefused((await secretOf(svc, F.orgOff, 1, GOOD._base_url, GOOD._api_key)).error, "55000", "erpnext_disabled");
+  });
+
   // ── The selection ──────────────────────────────────────────────────────────
 
   it("the selection needs a connection, and a verified one to turn anything on", async () => {
@@ -367,9 +458,34 @@ desc("20261214100000_erpnext_records.sql", () => {
     ["posting, which is not offered yet", "on", "post", "2026-11-01", "22023", "erpnext_invalid_selection"],
     ["invoices without customers", "off", "draft", "2026-11-01", "22023", "erpnext_invoices_need_customers"],
     ["invoices without a cut-over date", "on", "draft", null, "22023", "erpnext_cutover_required"],
+    // Since 20261214120000 (decision D2 on #516): customers alone need it too.
+    ["customers without a cut-over date", "on", "off", null, "22023", "erpnext_cutover_required"],
   ])("refuses %s", async (_label, customers, invoices, cutover, code, detail) => {
     expectRefused((await select(manager.client, F.org, customers, invoices, cutover)).error, code, detail);
     expect(await connection(F.org)).toMatchObject({ customers_mode: "off", invoices_mode: "off" });
+  });
+
+  it("invoices need a saved mapping (20261214120000); customers alone do not", async () => {
+    expectRefused((await select(manager.client, F.org, "on", "draft", "2026-11-01")).error, "55000", "erpnext_mapping_required");
+    expect(await connection(F.org)).toMatchObject({ customers_mode: "off", invoices_mode: "off" });
+    const customers = await select(manager.client, F.org, "on", "off", "2026-11-01");
+    expect(customers.error).toBeNull();
+    expect(customers.data).toMatchObject({ customers_mode: "on", invoices_mode: "off", cutover_date: "2026-11-01" });
+    const mapped = await manager.client.rpc("fn_erpnext_save_mapping", {
+      _org_id: F.org,
+      _receivable_account: "Debtors - EC",
+      _income_account: "Electricity Sales - EC",
+      _tax_account: null,
+      _energy_item: "ELEC",
+      _service_charge_item: null,
+      _line_shape: "quantity",
+      _customer_group: null,
+      _territory: null,
+      _customer_contact: false,
+      _cost_centers: [{ microgrid_id: F.mg, cost_center: "Site - EC" }],
+      _tier_items: [],
+    });
+    expect(mapped.error).toBeNull();
   });
 
   it("saves a selection, and the same one again changes nothing", async () => {

@@ -102,6 +102,7 @@ describe.skipIf(shouldSkip())("functions that reach the credential key", () => {
       "fn_ems_decrypt_secret(bytea)",
       "fn_get_ems_secret(uuid)",
       "fn_get_payment_merchant_secret(uuid)",
+      "fn_erpnext_connection_secret(uuid,integer,text,text)",
     ]) {
       expect(reaching.has(signature), `${signature} should be detected`).toBe(true);
     }
