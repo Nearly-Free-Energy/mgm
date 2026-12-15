@@ -20,7 +20,9 @@
  *
  * Nothing the books said in words leaves it: a test answers closed codes
  * (./connection-test.ts, ./mapping-check.ts, ./errors.ts) and what it
- * recorded, and the lists the books' own names of their records.
+ * recorded, and the lists the books' own names of their records; anything
+ * else a test throws is logged by its name alone and answered as the fixed
+ * 503 `erpnext_test_unavailable` (./refusals.ts).
  */
 import { listBookOptions, type BookOptionsResult } from "./book-options";
 import { ErpnextClient, type ErpnextConnection } from "./client";
@@ -37,6 +39,7 @@ import {
   erpnextFailure,
   erpnextGateUnavailable,
   erpnextRefusal,
+  erpnextTestUnavailable,
   type ErpnextFailure,
   type ErpnextResult,
 } from "./refusals";
@@ -85,10 +88,12 @@ export type MappingSummary = {
 /**
  * What a test found of the mapping: `not_reached` when the connection did
  * not pass, so the mapping was not checked; `not_saved` when there is no
- * mapping to check; `checked` with what checkMapping found.
+ * mapping to check; `checked` with what checkMapping found; `unavailable`
+ * when the check stopped on something that is not the books' error (logged
+ * by its name alone), after the connection's result was recorded.
  */
 export type MappingTestAnswer = {
-  state: "not_reached" | "not_saved" | "checked";
+  state: "not_reached" | "not_saved" | "checked" | "unavailable";
   findings: MappingFinding[];
   error: ErpnextErrorCode | null;
 };
@@ -266,7 +271,20 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
     if (!this.isActive()) return inactive();
     const gated = await this.requirePlugin();
     if (gated) return gated;
+    try {
+      return await this.runTest();
+    } catch (error) {
+      // Only the error's name, as composeErpnext logs: what threw (the
+      // service client's setup, a bug in a step) can carry text that is
+      // not the caller's to read, the connection's address included.
+      console.error("MGM erpnext connection test failed", {
+        name: error instanceof Error ? error.name : typeof error,
+      });
+      return erpnextTestUnavailable();
+    }
+  }
 
+  private async runTest(): Promise<ErpnextResult<ConnectionTestAnswer>> {
     // 1. The mapping, read as the person, under the staff read policies.
     const mapping = await this.repo.readMapping(this.scope.organizationId);
     if (mapping.error) return erpnextRefusal(mapping.error);
@@ -277,8 +295,7 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
     if (!opened.ok) return opened;
     const { connection, client } = opened.data;
 
-    // 3. The books, read only, within the test's deadline: the connection,
-    //    and only once it passes, the mapping.
+    // 3. The connection, read only, within the test's deadline.
     const signal = AbortSignal.timeout(TEST_DEADLINE_MS);
     const result = await runConnectionTest(client, {
       company: connection.company,
@@ -286,19 +303,11 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
       signal,
     });
     const connectionPassed = !result.error && result.findings.length === 0;
-    let mappingAnswer: MappingTestAnswer = { state: "not_reached", findings: [], error: null };
-    if (connectionPassed && mapping.data === null) {
-      mappingAnswer = { state: "not_saved", findings: [], error: null };
-    } else if (connectionPassed && mapping.data !== null) {
-      const checked = await checkMapping(client, { company: connection.company, mapping: mapping.data, signal });
-      mappingAnswer = { state: "checked", findings: checked.findings, error: checked.error?.code ?? null };
-    }
 
     // 4. The connection's result, for the version read, unless it says
     //    nothing certain (verificationOf says why a passing failure records
-    //    nothing). The mapping's is not recorded, whatever it found: the
-    //    erpnext-sync job checks it again before it claims anything for the
-    //    organization (./sync-org.ts). If that job stops, revisit this.
+    //    nothing). Recorded before the mapping is checked, so nothing the
+    //    mapping's check does can leave it unrecorded.
     const ok = verificationOf(result);
     if (ok !== null) {
       const recorded = await this.service.recordVerification(
@@ -309,12 +318,34 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
       );
       if (recorded.error) return erpnextRefusal(recorded.error);
     }
+
+    // 5. Only once the connection passes, the mapping, within the same
+    //    deadline. Its result is not recorded, whatever it found: the
+    //    erpnext-sync job checks it again before it claims anything for the
+    //    organization (./sync-org.ts). If that job stops, revisit this.
+    let mappingAnswer: MappingTestAnswer = { state: "not_reached", findings: [], error: null };
+    if (connectionPassed && mapping.data === null) {
+      mappingAnswer = { state: "not_saved", findings: [], error: null };
+    } else if (connectionPassed && mapping.data !== null) {
+      try {
+        const checked = await checkMapping(client, { company: connection.company, mapping: mapping.data, signal });
+        mappingAnswer = { state: "checked", findings: checked.findings, error: checked.error?.code ?? null };
+      } catch (error) {
+        // As testConnection logs: the error's name only.
+        console.error("MGM erpnext mapping check failed", {
+          name: error instanceof Error ? error.name : typeof error,
+        });
+        mappingAnswer = { state: "unavailable", findings: [], error: null };
+      }
+    }
+
     return {
       ok: true,
       data: {
         passed:
           connectionPassed &&
-          (mappingAnswer.state === "not_saved" || (mappingAnswer.findings.length === 0 && mappingAnswer.error === null)),
+          (mappingAnswer.state === "not_saved" ||
+            (mappingAnswer.state === "checked" && mappingAnswer.findings.length === 0 && mappingAnswer.error === null)),
         findings: result.findings,
         error: result.error?.code ?? null,
         recorded: ok,

@@ -24,7 +24,7 @@ Nothing else ERPNext can do is offered. Its sales pipeline, purchases, stock and
 ## What this release stores
 
 - **The connection.** The address of the organization's ERPNext, the company in it, the API key of a user made for MGM in ERPNext, and whether the connection passed its last test. The API secret is stored encrypted with the installation's credential key ([runbook](/runbooks/dek)) in a table no signed-in person can read; only the test decrypts it, on the server, after checking that the person may act for the organization.
-- **The selection.** Whether customers are recorded, whether invoices are drafted, and the day posting starts from. Drafting invoices needs a saved account mapping.
+- **The selection.** Whether customers are recorded, whether invoices are drafted, and the day posting starts from. Turning either on needs that day, and drafting invoices needs a saved account mapping.
 - **The account mapping.** The names, in the organization's books, of the accounts, items and cost centres each part of a bill goes to, and how a customer MGM creates is filed ([below](#mapping-the-books)).
 - **The postings.** One record for each document MGM owes the books, with its state ([statuses](#statuses-and-codes)).
 - **The sync state.** For each organization, when the job last ran for it, whether it ran to the end, and if not, why ([codes](#statuses-and-codes)).
@@ -52,7 +52,7 @@ The test (`erpnext.test-connection`) signs in as the integration user and reads 
 
 - **It passes:** the connection is recorded as tested. A saved change to the address, company, key or secret makes it untested again.
 - **It finds something missing:** each finding below is listed, and the connection is recorded as not tested.
-- **It cannot finish:** the reason is given. When ERPNext refused the key or its user, or has nothing at the address, the connection is recorded as not tested. When ERPNext could not be reached, timed out, failed on its side or answered in a form MGM does not read, nothing is recorded, so a connection that worked stays tested; test again later.
+- **It cannot finish:** the reason is given. When ERPNext refused the key, or ERPNext itself said the key's user may not sign in or that nothing is at the address, the connection is recorded as not tested. When ERPNext could not be reached, timed out, failed on its side or answered in a form MGM does not read, or something in front of it (a web firewall, a bot check or a maintenance page) refused the request, nothing is recorded, so a connection that worked stays tested; test again later.
 
 | Finding | What to do |
 |---|---|
@@ -78,6 +78,7 @@ When the connection passes, the test checks the saved mapping. The connection st
 | `wrong_type` | An account of the wrong type for its field, or an item that is not a sales item, is kept in stock, or is a template of variants (see [the table above](#mapping-the-books)). |
 | `wrong_currency` | The account is in a currency other than the company's. |
 | `wrong_unit` | With *quantity* tier lines, the energy item or a tier item is not sold in kWh: its sales unit, or its stock unit where it has none, is not *kWh* or *Kilowatt-Hour* (see [the table above](#mapping-the-books)). |
+| `whole_unit` | With *quantity* tier lines, the energy item or a tier item is sold in kWh, but that unit, or the item's stock unit, has *Must be whole number* ticked in ERPNext. A tier's kWh has three decimals, which ERPNext refuses in such a unit. Untick it on the unit (UOM), or stock the item in a unit that takes fractions. |
 
 When a call fails while the mapping is checked, the reason is given as for the connection. The connection is still recorded as tested, and nothing about the mapping is recorded.
 
@@ -90,7 +91,7 @@ The account mapping (`erpnext.save-mapping`) names, once, where in the organizat
 | Receivable account | An account of the company of type *Receivable*, not a group, not disabled, in the company's currency. Each bill is owed in it. |
 | Income account | An account of the company with root type *Income*, not a group, not disabled, in the company's currency. A bill's energy and service charge are income in it. |
 | Tax account | An account of the company of type *Tax* or *Chargeable*, not a group, not disabled, in the company's currency. Leave it blank if the organization charges no tax; a bill with tax is then held, never posted without it. |
-| Energy item | An item that is a sales item, not disabled, not kept in stock and not a template of variants. Each tier's energy is sold as it, unless the tier has its own item. With *quantity* tier lines it must be sold in kWh: MGM sends a tier's kWh as the quantity and no unit, so ERPNext takes the item's own, its sales unit or, where it has none, its stock unit. Name that unit *kWh*, or use ERPNext's *Kilowatt-Hour*; capitals do not matter. |
+| Energy item | An item that is a sales item, not disabled, not kept in stock and not a template of variants. Each tier's energy is sold as it, unless the tier has its own item. With *quantity* tier lines it must be sold in kWh: MGM sends a tier's kWh as the quantity and no unit, so ERPNext takes the item's own, its sales unit or, where it has none, its stock unit. Name that unit *kWh*, or use ERPNext's *Kilowatt-Hour*; capitals do not matter. Neither that unit nor the item's stock unit may have *Must be whole number* ticked, since a tier's kWh has three decimals. |
 | Service charge item | An item as above, in any unit: a service charge is one line of quantity 1. Leave it blank if no tariff has a service charge; a bill with one is then held. |
 | Tier items | An item as above, sold in kWh with *quantity* tier lines, for a tier, by its position in the tariff: 1 is the first tier, up to 20. Optional; a tier with none is sold as the energy item. A tier is named by position, not label, so renaming a tier changes nothing, but adding or removing one moves which item the tiers after it take. Only the items move; the amounts, accounts and cost centres do not. |
 | Tier lines | *quantity*: each tier's kWh at its rate. ERPNext works each line's amount out again, and a bill whose total then differs from MGM's is held, never posted. *amount*: each tier's amount as MGM calculated it, with the kWh and rate in the line's description, which always agrees. |
@@ -99,6 +100,8 @@ The account mapping (`erpnext.save-mapping`) names, once, where in the organizat
 | Send contact details | Whether a customer's email and phone go to ERPNext with their name. Off unless turned on. |
 
 Each save replaces the whole mapping: a microgrid or tier left out of the lists has no cost centre or item of its own afterwards.
+
+Each change makes a new version of the mapping, and MGM keeps every version, with who saved it and when, so a posting can be traced to the mapping it was made with. Deleting a microgrid removes its cost centre and makes a new version too, saved by no one. A microgrid moved to another organization keeps no cost centre in the old one: the old organization's mapping leaves it out, and the new organization maps it in its own.
 
 ## What is sent and when
 

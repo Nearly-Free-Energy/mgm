@@ -81,7 +81,10 @@ function recordedOf(recorded: boolean | null): "verified" | "unverified" | "unch
  * (./mapping-check.ts). Each says what was recorded for the connection:
  * verified, unverified, or unchanged when the failure said nothing certain
  * (connection-test.ts verificationOf); the mapping's part changes nothing
- * recorded. Each carries the mapping's part as `mapping`.
+ * recorded. 503 `erpnext_test_unavailable` with `stage` `mapping` when the
+ * mapping's check stopped on something that is not the books' error, after
+ * the connection's result was recorded. Each carries the mapping's part as
+ * `mapping`.
  */
 export function testAnswer(answer: ConnectionTestAnswer): RouteAnswer {
   const recorded = recordedOf(answer.recorded);
@@ -99,6 +102,20 @@ export function testAnswer(answer: ConnectionTestAnswer): RouteAnswer {
           mapping.state === "checked"
             ? "The connection works, the books are set up for MGM, and they hold everything the mapping names."
             : "The connection works, and the books are set up for MGM. Save the account mapping next.",
+      },
+    };
+  }
+  if (mapping.state === "unavailable") {
+    return {
+      status: 503,
+      body: {
+        passed: false,
+        findings,
+        recorded,
+        mapping,
+        error: "The connection works, but the mapping's check stopped on something unexpected. Try again later.",
+        code: "erpnext_test_unavailable",
+        stage: "mapping",
       },
     };
   }

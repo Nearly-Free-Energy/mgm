@@ -26,7 +26,7 @@ import {
   type PostingStatus,
   type RecordRemoteAnswer,
 } from "../sync-repository";
-import { MAPPING_COLUMNS, storedMapping, type MappingRead } from "./supabase-repository";
+import { storedMapping, type MappingRead } from "./supabase-repository";
 
 type RpcError = { message: string; details?: string | null } | null;
 
@@ -218,15 +218,14 @@ export function createErpnextSyncRepository(
     },
 
     async readMapping(organizationId): Promise<StoredMapping | null> {
-      // The service role reads the three tables (SELECT, 20261214120000);
-      // the filter is the organization's.
-      const answer = await supabase
-        .from("erpnext_mappings")
-        .select(MAPPING_COLUMNS)
-        .eq("org_id", organizationId)
-        .maybeSingle<MappingRead>();
+      // Through fn_erpnext_mapping_snapshot, as every read of the mapping
+      // goes (20261214120000 header item 2): it leaves out a cost centre
+      // whose microgrid has moved to another organization, which a read of
+      // the tables alone would include. The function takes the organization.
+      const answer = await supabase.rpc("fn_erpnext_mapping_snapshot", { _org_id: organizationId });
       if (answer.error) throw refused("read_mapping", answer.error);
-      return answer.data ? storedMapping(answer.data) : null;
+      const read = answer.data as unknown as MappingRead | null;
+      return read ? storedMapping(read) : null;
     },
 
     async readSecret(organizationId, connection) {

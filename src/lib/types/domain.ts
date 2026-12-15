@@ -104,6 +104,13 @@ export type ErpnextPostingRow =
 export type ErpnextSyncStateRow =
   Database["public"]["Tables"]["erpnext_sync_state"]["Row"];
 /**
+ * One version of an organization's ERPNext mapping, append-only, with the
+ * whole mapping as it then read (fn_erpnext_mapping_snapshot). Written only
+ * by fn_erpnext_save_mapping and the trigger on a microgrid's deletion.
+ */
+export type ErpnextMappingHistoryRow =
+  Database["public"]["Tables"]["erpnext_mapping_history"]["Row"];
+/**
  * A person's own subscription to one notice topic of an organization
  * (migration 20261208150000; RFC #454 § 4.5). Written only by
  * fn_notifying_subscribe and fn_notifying_unsubscribe.

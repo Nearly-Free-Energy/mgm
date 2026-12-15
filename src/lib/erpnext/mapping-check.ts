@@ -10,10 +10,12 @@
  * (./sync-org.ts, step 4), so the two never disagree, and a run whose
  * check fails or finds anything touches no posting. If the job stops
  * running it, revisit why the test records nothing for the mapping
- * (capability.ts, testConnection step 4).
+ * (capability.ts, runTest step 5).
  *
  * Every call is a read: one `get_list` per doctype with names to check,
- * filtered to exactly those names, all at once. What a record must be:
+ * filtered to exactly those names, all at once, and then, for `quantity`
+ * tier lines, one of the units the energy and tier items are sold and
+ * stocked in. What a record must be:
  *
  *   - the company: there, of exactly the connection's name; its currency
  *     is the one bills must be in (`companyCurrency`);
@@ -26,7 +28,12 @@
  *     a stock item (an invoice that does not update stock leaves a stock
  *     item waiting for a delivery note); and, for the energy item and a
  *     tier's item when tier lines are `quantity`, sold in kWh: its sales
- *     unit, or its stock unit where it has none, is one of KWH_UNITS.
+ *     unit, or its stock unit where it has none, is one of KWH_UNITS,
+ *     and neither that unit nor its stock unit is a UOM marked "Must be
+ *     whole number": a tier's kWh has three decimals, and the books refuse
+ *     a line whose unit, or whose stock unit's quantity, must be whole
+ *     (ERPNext's validate_uom_is_integer checks both). That takes one more
+ *     read, of the UOM records those units name, once the items are read.
  *     mapping.ts sends a tier's kWh as the quantity and no unit, so the
  *     books take the item's own; if it ever sends a unit, revisit this;
  *   - a cost centre: there, the company's, not a group, not disabled;
@@ -63,7 +70,16 @@ export const MAPPING_FIELDS = [
 export type MappingField = (typeof MAPPING_FIELDS)[number];
 
 /** What can be wrong with one entry, in the order it is judged: an entry is reported for its first. */
-export const MAPPING_PROBLEMS = ["missing", "wrong_company", "is_group", "disabled", "wrong_type", "wrong_currency", "wrong_unit"] as const;
+export const MAPPING_PROBLEMS = [
+  "missing",
+  "wrong_company",
+  "is_group",
+  "disabled",
+  "wrong_type",
+  "wrong_currency",
+  "wrong_unit",
+  "whole_unit",
+] as const;
 export type MappingProblem = (typeof MAPPING_PROBLEMS)[number];
 
 /** One entry of the mapping the books cannot use, with the microgrid or tier it is for. */
@@ -176,14 +192,44 @@ export function soldUnit(row: Row): string | null {
   return optionalText(row.sales_uom) ?? optionalText(row.stock_uom);
 }
 
-/** `inKwh`: the item's quantity is a tier's kWh, so it must be sold in kWh. */
-function itemProblem(row: Row | undefined, inKwh: boolean): MappingProblem | null {
+/**
+ * The units the books check a line of the item against when it is sent with
+ * no unit: the unit it is sold in (the line's `uom`) and its stock unit (the
+ * line's `stock_uom`), each once.
+ */
+export function lineUnits(row: Row): string[] {
+  const units = [soldUnit(row), optionalText(row.stock_uom)].filter((u): u is string => u !== null);
+  return [...new Set(units)];
+}
+
+/**
+ * Of `units`, those the books mark "Must be whole number", read in one call
+ * filtered to exactly those names (no call for none). A unit the books do
+ * not hold is not one: the books then check nothing for it.
+ */
+export async function readWholeUnits(
+  client: MappingCheckClient,
+  units: ReadonlySet<string>,
+  options: CallOptions
+): Promise<Set<string>> {
+  const rows = await read(client, "UOM", units, ["name", "must_be_whole_number"], options);
+  const whole = new Set<string>();
+  for (const [unit, row] of rows) if (flag(row.must_be_whole_number)) whole.add(unit);
+  return whole;
+}
+
+/**
+ * `inKwh`: the item's quantity is a tier's kWh, so it must be sold in kWh,
+ * in units that take fractions (`wholeUnits`, the units that must be whole).
+ */
+function itemProblem(row: Row | undefined, inKwh: boolean, wholeUnits: ReadonlySet<string>): MappingProblem | null {
   if (!row) return "missing";
   if (flag(row.disabled)) return "disabled";
   if (!flag(row.is_sales_item) || flag(row.has_variants) || flag(row.is_stock_item)) return "wrong_type";
   // Read whether or not it is asked, so a malformed unit is a bad response either way.
-  const unit = soldUnit(row);
-  if (inKwh && !isKwhUnit(unit)) return "wrong_unit";
+  const units = lineUnits(row);
+  if (inKwh && !isKwhUnit(soldUnit(row))) return "wrong_unit";
+  if (inKwh && units.some((unit) => wholeUnits.has(unit))) return "whole_unit";
   return null;
 }
 
@@ -205,7 +251,8 @@ function treeProblem(row: Row | undefined): MappingProblem | null {
  * Checks the mapping against the books. A failed call answers its code and
  * no findings, since findings read in part would mislead; when several
  * fail, the first in the order the doctypes are listed here is answered,
- * so an answer does not depend on which call came back first.
+ * so an answer does not depend on which call came back first. The units'
+ * read comes after the others and is answered after them.
  */
 export async function checkMapping(client: MappingCheckClient, input: MappingCheckInput): Promise<MappingCheckResult> {
   const { mapping, company } = input;
@@ -262,16 +309,28 @@ export async function checkMapping(client: MappingCheckClient, input: MappingChe
       add("company", "missing");
     }
 
+    // The units the kWh items are sold and stocked in, for `quantity` lines.
+    // A service charge line is always quantity 1, so its item's unit is not asked.
+    const inKwh = mapping.lineShape === "quantity";
+    const kwhUnits = new Set<string>();
+    if (inKwh) {
+      for (const name of [mapping.energyItem, ...tierEntries.map((e) => e.item)]) {
+        const row = itemRows.get(name);
+        if (row) for (const unit of lineUnits(row)) kwhUnits.add(unit);
+      }
+    }
+    const wholeUnits = await readWholeUnits(client, kwhUnits, options);
+
     add("receivable_account", accountProblem(accountRows.get(mapping.receivableAccount), "receivable_account", company, companyCurrency));
     add("income_account", accountProblem(accountRows.get(mapping.incomeAccount), "income_account", company, companyCurrency));
     if (mapping.taxAccount) {
       add("tax_account", accountProblem(accountRows.get(mapping.taxAccount), "tax_account", company, companyCurrency));
     }
-    // A service charge line is always quantity 1, so its item's unit is not asked.
-    const inKwh = mapping.lineShape === "quantity";
-    add("energy_item", itemProblem(itemRows.get(mapping.energyItem), inKwh));
-    if (mapping.serviceChargeItem) add("service_charge_item", itemProblem(itemRows.get(mapping.serviceChargeItem), false));
-    for (const { tier, item } of tierEntries) add("tier_item", itemProblem(itemRows.get(item), inKwh), { tier });
+    add("energy_item", itemProblem(itemRows.get(mapping.energyItem), inKwh, wholeUnits));
+    if (mapping.serviceChargeItem) {
+      add("service_charge_item", itemProblem(itemRows.get(mapping.serviceChargeItem), false, wholeUnits));
+    }
+    for (const { tier, item } of tierEntries) add("tier_item", itemProblem(itemRows.get(item), inKwh, wholeUnits), { tier });
     for (const { microgridId, costCenter } of costEntries) {
       add("cost_center", costCenterProblem(costCenterRows.get(costCenter), company), { microgridId });
     }

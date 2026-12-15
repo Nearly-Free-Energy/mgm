@@ -134,6 +134,19 @@ describe("salesInvoiceFields", () => {
     ]);
   });
 
+  it("writes the tax row as Tax with no rate when the bill stores none", () => {
+    const fields = fieldsOf(salesInvoiceFields({ ...input, invoice: { ...invoice, taxRatePct: null } }));
+    expect(fields.taxes).toEqual([
+      {
+        charge_type: "Actual",
+        account_head: "VAT - EE",
+        description: "Tax",
+        tax_amount: 5494,
+        cost_center: "Site One - EE",
+      },
+    ]);
+  });
+
   it("writes MGM's own amounts when the organization chose that line shape", () => {
     const fields = fieldsOf(salesInvoiceFields({ ...input, mapping: { ...mapping, lineShape: "amount" } }));
     const items = fields.items as Array<Record<string, unknown>>;

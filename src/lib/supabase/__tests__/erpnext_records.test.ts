@@ -18,8 +18,9 @@
  *     actor, and marks only the version that was tested;
  *   - fn_erpnext_save_selection needs a connection, a verified one to turn
  *     anything on, customers for invoices, a cut-over date for invoices and,
- *     since 20261214120000, a saved mapping for invoices, and takes neither a
- *     mode outside its list nor "post";
+ *     since 20261214120000, a cut-over date for customers too and a saved
+ *     mapping for invoices, and takes neither a mode outside its list nor
+ *     "post";
  *   - fn_erpnext_connection_secret (20261214110000) is the service role's
  *     alone, answers the secret only for the version, address and key that
  *     are stored, NULL otherwise, and refuses while the plugin is off.
@@ -199,11 +200,11 @@ desc("20261214100000_erpnext_records.sql", () => {
   // ── The tables ─────────────────────────────────────────────────────────────
 
   // The sweeps read every erpnext_ table, so a new one fails here until it
-  // is placed; the mapping's three (20261214120000) are pinned in detail by
+  // is placed; the mapping's four (20261214120000) are pinned in detail by
   // erpnext_mapping.test.ts, and erpnext_sync_state (20261215100000) by
   // erpnext_sync.test.ts, which also pins the postings' columns that
   // migration added.
-  it("pins the tables' columns, and that the mapping's three and the sync state are the only other erpnext_ tables", () => {
+  it("pins the tables' columns, and that the mapping's four and the sync state are the only other erpnext_ tables", () => {
     const rows = ownerRows<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name LIKE 'erpnext\\_%' ORDER BY table_name, column_name`,
@@ -214,12 +215,14 @@ desc("20261214100000_erpnext_records.sql", () => {
       "erpnext_connection_secrets",
       "erpnext_connections",
       "erpnext_mapping_cost_centers",
+      "erpnext_mapping_history",
       "erpnext_mapping_tier_items",
       "erpnext_mappings",
       "erpnext_postings",
       "erpnext_sync_state",
     ]);
     delete actual.erpnext_mapping_cost_centers;
+    delete actual.erpnext_mapping_history;
     delete actual.erpnext_mapping_tier_items;
     delete actual.erpnext_mappings;
     expect(actual.erpnext_sync_state).toEqual(["last_attempt_at", "last_code", "last_ok_at", "org_id", "scan_after_id"]);
@@ -254,6 +257,8 @@ desc("20261214100000_erpnext_records.sql", () => {
       { table_name: "erpnext_connections", grantee: "service_role", privileges: "SELECT" },
       { table_name: "erpnext_mapping_cost_centers", grantee: "authenticated", privileges: "SELECT" },
       { table_name: "erpnext_mapping_cost_centers", grantee: "service_role", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_history", grantee: "authenticated", privileges: "SELECT" },
+      { table_name: "erpnext_mapping_history", grantee: "service_role", privileges: "SELECT" },
       { table_name: "erpnext_mapping_tier_items", grantee: "authenticated", privileges: "SELECT" },
       { table_name: "erpnext_mapping_tier_items", grantee: "service_role", privileges: "SELECT" },
       { table_name: "erpnext_mappings", grantee: "authenticated", privileges: "SELECT" },
@@ -271,7 +276,7 @@ desc("20261214100000_erpnext_records.sql", () => {
         WHERE relnamespace = 'public'::regnamespace AND relname LIKE 'erpnext\\_%' AND relkind = 'r' ORDER BY 1`,
     );
     expect(rls.every((r) => r.relrowsecurity)).toBe(true);
-    expect(rls).toHaveLength(7);
+    expect(rls).toHaveLength(8);
     const policies = ownerRows<{ tablename: string; cmd: string; roles: string }>(
       `SELECT tablename, cmd, array_to_string(roles, ',') AS roles FROM pg_policies
         WHERE schemaname = 'public' AND tablename LIKE 'erpnext\\_%' ORDER BY 1`,
@@ -279,6 +284,7 @@ desc("20261214100000_erpnext_records.sql", () => {
     expect(policies).toEqual([
       { tablename: "erpnext_connections", cmd: "SELECT", roles: "authenticated" },
       { tablename: "erpnext_mapping_cost_centers", cmd: "SELECT", roles: "authenticated" },
+      { tablename: "erpnext_mapping_history", cmd: "SELECT", roles: "authenticated" },
       { tablename: "erpnext_mapping_tier_items", cmd: "SELECT", roles: "authenticated" },
       { tablename: "erpnext_mappings", cmd: "SELECT", roles: "authenticated" },
       { tablename: "erpnext_postings", cmd: "SELECT", roles: "authenticated" },
@@ -452,6 +458,8 @@ desc("20261214100000_erpnext_records.sql", () => {
     ["posting, which is not offered yet", "on", "post", "2026-11-01", "22023", "erpnext_invalid_selection"],
     ["invoices without customers", "off", "draft", "2026-11-01", "22023", "erpnext_invoices_need_customers"],
     ["invoices without a cut-over date", "on", "draft", null, "22023", "erpnext_cutover_required"],
+    // Since 20261214120000 (decision D2 on #516): customers alone need it too.
+    ["customers without a cut-over date", "on", "off", null, "22023", "erpnext_cutover_required"],
   ])("refuses %s", async (_label, customers, invoices, cutover, code, detail) => {
     expectRefused((await select(manager.client, F.org, customers, invoices, cutover)).error, code, detail);
     expect(await connection(F.org)).toMatchObject({ customers_mode: "off", invoices_mode: "off" });
@@ -460,9 +468,9 @@ desc("20261214100000_erpnext_records.sql", () => {
   it("invoices need a saved mapping (20261214120000); customers alone do not", async () => {
     expectRefused((await select(manager.client, F.org, "on", "draft", "2026-11-01")).error, "55000", "erpnext_mapping_required");
     expect(await connection(F.org)).toMatchObject({ customers_mode: "off", invoices_mode: "off" });
-    const customers = await select(manager.client, F.org, "on", "off");
+    const customers = await select(manager.client, F.org, "on", "off", "2026-11-01");
     expect(customers.error).toBeNull();
-    expect(customers.data).toMatchObject({ customers_mode: "on", invoices_mode: "off" });
+    expect(customers.data).toMatchObject({ customers_mode: "on", invoices_mode: "off", cutover_date: "2026-11-01" });
     const mapped = await manager.client.rpc("fn_erpnext_save_mapping", {
       _org_id: F.org,
       _receivable_account: "Debtors - EC",
