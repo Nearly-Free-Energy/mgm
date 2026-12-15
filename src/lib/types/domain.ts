@@ -74,6 +74,28 @@ export type OperationAgentRun =
 export type ErpnextConnectionRow =
   Database["public"]["Tables"]["erpnext_connections"]["Row"];
 /**
+ * An organization's ERPNext account mapping (migration 20261214120000; RFC
+ * #494 § 7): the names, in its own books, of the accounts and items a
+ * bill's parts go to. Read by staff of the organization; written only by
+ * fn_erpnext_save_mapping. Its cost centres and tier items are the two rows
+ * below.
+ */
+export type ErpnextMappingRow =
+  Database["public"]["Tables"]["erpnext_mappings"]["Row"];
+/** The cost centre of one microgrid in an organization's ERPNext mapping. */
+export type ErpnextMappingCostCenterRow =
+  Database["public"]["Tables"]["erpnext_mapping_cost_centers"]["Row"];
+/** The item of one tier, by its position in the tariff, in an organization's ERPNext mapping. */
+export type ErpnextMappingTierItemRow =
+  Database["public"]["Tables"]["erpnext_mapping_tier_items"]["Row"];
+/**
+ * One version of an organization's ERPNext mapping, append-only, with the
+ * whole mapping as it then read (fn_erpnext_mapping_snapshot). Written only
+ * by fn_erpnext_save_mapping and the trigger on a microgrid's deletion.
+ */
+export type ErpnextMappingHistoryRow =
+  Database["public"]["Tables"]["erpnext_mapping_history"]["Row"];
+/**
  * A person's own subscription to one notice topic of an organization
  * (migration 20261208150000; RFC #454 § 4.5). Written only by
  * fn_notifying_subscribe and fn_notifying_unsubscribe.

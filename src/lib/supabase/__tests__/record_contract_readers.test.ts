@@ -214,7 +214,7 @@ desc("the issued-invoice and customer-account readers", () => {
       communityId: F.commA,
       period: { id: F.periodAOct, startDate: "2026-10-01", endDate: "2026-10-31" },
       currency: "UGX",
-      lines: [{ label: "T1", quantityKwh: 10, ratePerKwh: 500, amount: 5000 }],
+      lines: [{ tier: 1, label: "T1", quantityKwh: 10, ratePerKwh: 500, amount: 5000 }],
       serviceCharge: 1000,
       net: 6000,
       tax: 1080,

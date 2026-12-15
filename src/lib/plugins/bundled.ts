@@ -799,7 +799,15 @@ export const ERPNEXT_PLUGIN: BundledPlugin = {
   // with the work items that build them.
   routes: ["/api/organizations/[id]/erpnext"],
   pages: [],
-  tables: ["erpnext_connections", "erpnext_connection_secrets", "erpnext_postings"],
+  tables: [
+    "erpnext_connections",
+    "erpnext_connection_secrets",
+    "erpnext_postings",
+    "erpnext_mappings",
+    "erpnext_mapping_cost_centers",
+    "erpnext_mapping_tier_items",
+    "erpnext_mapping_history",
+  ],
 };
 
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [

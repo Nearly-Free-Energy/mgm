@@ -78,6 +78,16 @@ export type ErpnextDoctypeMeta = {
   fields: ErpnextField[];
 };
 
+/**
+ * One filter of a list: a field equal to a value, or a field whose value is
+ * one of a list of names (Frappe's `["in", [...]]`). Sent in the body, as
+ * every filter is (rule 1 above).
+ */
+export type ListFilter = string | number | readonly ["in", readonly string[]];
+
+/** What a list is ordered by: the documents' names, so a page of a list is the same page each time. */
+export type ListOrder = "name asc";
+
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
 /** The largest answer read, in bytes. A list here asks for a few fields of a few rows. */
@@ -246,16 +256,22 @@ export class ErpnextClient {
     return doc;
   }
 
-  /** The named fields of the documents a filter matches. */
+  /** The named fields of the documents a filter matches, at most `limit`, in `orderBy`'s order when given. */
   async list(
     doctype: string,
-    query: { fields: readonly string[]; filters: Record<string, string | number>; limit: number },
+    query: { fields: readonly string[]; filters: Record<string, ListFilter>; limit: number; orderBy?: ListOrder },
     options: CallOptions = {}
   ): Promise<Record<string, unknown>[]> {
     const rows = await this.call(
       "POST",
       "/api/method/frappe.client.get_list",
-      { doctype, fields: query.fields, filters: query.filters, limit_page_length: query.limit },
+      {
+        doctype,
+        fields: query.fields,
+        filters: query.filters,
+        limit_page_length: query.limit,
+        ...(query.orderBy ? { order_by: query.orderBy } : {}),
+      },
       options
     );
     if (!Array.isArray(rows) || !rows.every(isRecord)) throw new ErpnextError("erpnext_bad_response");

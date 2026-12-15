@@ -10,7 +10,9 @@
  * Shape and size only. Whether an address, company, key or secret is one
  * the books can be called with is the database's to decide
  * (fn_erpnext_save_connection, 20261214100000), answered by its own codes
- * with a field (`erpnext_invalid_base_url` and the rest, ./refusals.ts).
+ * with a field (`erpnext_invalid_base_url` and the rest, ./refusals.ts), as
+ * is whether a mapping's names and microgrids may be saved
+ * (fn_erpnext_save_mapping, 20261214120000).
  *
  * Client-safe: its only runtime import is zod.
  */
@@ -64,4 +66,127 @@ export const SAVE_CONNECTION_BODY_VERSION = 1;
 export const TestConnectionBody = z.strictObject({}, { error: bodyError });
 export const TEST_CONNECTION_BODY_VERSION = 1;
 
+/** A name in the books: shape and size only, as the database's check is the rule (20261214120000). */
+const bookName = (field: string, title: string, description: string) =>
+  text(field, 140).meta({ title, description });
+
+/** An optional name: left out, or blank, for none. */
+const optionalBookName = (field: string, title: string, description: string) =>
+  text(field, 140).optional().meta({ title, description });
+
+/** The most cost centres one mapping holds (fn_erpnext_save_mapping's bound; change both together). */
+export const MAPPING_COST_CENTERS_MAX = 500;
+/** The tiers a mapping may name an item for, by position (erpnext_mapping_tier_items' range). */
+export const MAPPING_TIERS_MAX = 20;
+
+const TIER_ERROR = `tier must be a whole number from 1 to ${MAPPING_TIERS_MAX}.`;
+
+/**
+ * PUT /api/organizations/[id]/erpnext/mapping: save the organization's
+ * account mapping, whole. The organization comes from the path.
+ *
+ * Each name is a record's name in the organization's books, picked from
+ * the books' own lists on the setup page; the connection test checks them
+ * against the books. `cost_centers` gives each microgrid its cost centre,
+ * and `tier_items` a tier its own item by its position in the tariff (1 is
+ * the first tier) where it is not the energy item. Both lists are the whole
+ * of their kind: an empty list removes every entry. The same body again
+ * changes nothing.
+ */
+export const SaveMappingBody = z.strictObject(
+  {
+    receivable_account: bookName(
+      "receivable_account",
+      "Receivable account",
+      "The account a bill is owed in: an account of type Receivable of the company"
+    ),
+    income_account: bookName(
+      "income_account",
+      "Income account",
+      "The account a bill's energy and service charge are income in: an Income account of the company"
+    ),
+    tax_account: optionalBookName(
+      "tax_account",
+      "Tax account",
+      "The account a bill's tax goes to: a Tax or Chargeable account of the company. Blank for none; a bill with tax is then held"
+    ),
+    energy_item: bookName(
+      "energy_item",
+      "Energy item",
+      "The item a tier's energy is sold as, unless a tier has its own: a sales item that is not kept in stock, sold in kWh"
+    ),
+    service_charge_item: optionalBookName(
+      "service_charge_item",
+      "Service charge item",
+      "The item of a bill's service charge: a sales item that is not kept in stock. Blank for none; a bill with a service charge is then held"
+    ),
+    line_shape: z
+      .enum(["quantity", "amount"], { error: "line_shape must be quantity or amount." })
+      .meta({
+        title: "Tier lines",
+        description:
+          "quantity: each tier's kWh at its rate, and a bill whose books' total then differs is held; amount: each tier's amount as MGM calculated it, the kWh in its description",
+      }),
+    customer_group: optionalBookName(
+      "customer_group",
+      "Customer group",
+      "The group of the customers MGM creates: a customer group that is not a group of groups. Blank for the books' default"
+    ),
+    territory: optionalBookName(
+      "territory",
+      "Territory",
+      "The territory of the customers MGM creates: one that is not a group. Blank for the books' default"
+    ),
+    customer_contact: z
+      .boolean({ error: "customer_contact must be true or false." })
+      .optional()
+      .meta({
+        title: "Send contact details",
+        description: "Whether a customer's email and phone go to the books with their name. Off unless turned on",
+      }),
+    cost_centers: z
+      .array(
+        z.strictObject(
+          {
+            microgrid_id: z.guid({ error: "microgrid_id must be a microgrid's id." }).meta({ title: "Microgrid" }),
+            cost_center: bookName("cost_center", "Cost centre", "A cost centre of the company that is not a group"),
+          },
+          { error: bodyError }
+        ),
+        { error: `cost_centers must be a list of at most ${MAPPING_COST_CENTERS_MAX} microgrids and their cost centres.` }
+      )
+      .max(MAPPING_COST_CENTERS_MAX, {
+        error: `cost_centers must be a list of at most ${MAPPING_COST_CENTERS_MAX} microgrids and their cost centres.`,
+      })
+      .meta({
+        title: "Cost centres",
+        description: "Each microgrid's cost centre, one each. A bill on a microgrid with none is held",
+      }),
+    tier_items: z
+      .array(
+        z.strictObject(
+          {
+            tier: z
+              .number({ error: TIER_ERROR })
+              .int({ error: TIER_ERROR })
+              .min(1, { error: TIER_ERROR })
+              .max(MAPPING_TIERS_MAX, { error: TIER_ERROR })
+              .meta({ title: "Tier", description: "Its position in the tariff: 1 is the first tier" }),
+            item: bookName("item", "Item", "A sales item that is not kept in stock, sold in kWh"),
+          },
+          { error: bodyError }
+        ),
+        { error: `tier_items must be a list of at most ${MAPPING_TIERS_MAX} tiers and their items.` }
+      )
+      .max(MAPPING_TIERS_MAX, { error: `tier_items must be a list of at most ${MAPPING_TIERS_MAX} tiers and their items.` })
+      .meta({
+        title: "Tier items",
+        description: "A tier's own item, where it is not the energy item. Adding or removing a tier moves which item a later tier takes",
+      }),
+  },
+  { error: bodyError }
+);
+export const SAVE_MAPPING_BODY_VERSION = 1;
+
 export type SaveConnectionInput = z.infer<typeof SaveConnectionBody>;
+export type SaveMappingInput = z.infer<typeof SaveMappingBody>;

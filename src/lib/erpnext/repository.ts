@@ -5,10 +5,10 @@
  * The capability consumes ONLY these two interfaces; the Supabase
  * implementations live in `infrastructure/`.
  *
- *   - ErpnextRepository runs on the caller's own client: the connection is
- *     read under its staff read policy, and a save is
- *     fn_erpnext_save_connection, which decides its caller by auth.uid()
- *     and is granted to authenticated alone.
+ *   - ErpnextRepository runs on the caller's own client: the connection and
+ *     the mapping are read under their staff read policies, and a save is
+ *     fn_erpnext_save_connection or fn_erpnext_save_mapping, each deciding
+ *     its caller by auth.uid() and granted to authenticated alone.
  *   - ErpnextServiceStore runs on the service role, which only it may
  *     reach: it decrypts the connection's secret
  *     (fn_erpnext_connection_secret) and records a test's result
@@ -17,6 +17,7 @@
  *     and the connection was read with the person's own client.
  */
 import type { ErpnextConnectionRow, UserRoleRecord } from "@/lib/types/domain";
+import type { LineShape, StoredMapping } from "./mapping";
 import type { ErpnextDatabaseError } from "./refusals";
 
 export type ErpnextScope = {
@@ -42,12 +43,32 @@ export type SaveConnectionValues = {
   apiSecret: string | null;
 };
 
+/** A whole mapping to save; a list left empty removes every row of its kind. */
+export type SaveMappingValues = {
+  receivableAccount: string;
+  incomeAccount: string;
+  /** Null for none, as for every optional name below. */
+  taxAccount: string | null;
+  energyItem: string;
+  serviceChargeItem: string | null;
+  lineShape: LineShape;
+  customerGroup: string | null;
+  territory: string | null;
+  customerContact: boolean;
+  costCenters: readonly { microgridId: string; costCenter: string }[];
+  tierItems: readonly { tier: number; item: string }[];
+};
+
 export interface ErpnextRepository {
   /** ERPNext's plugin state for the organization; throws when it cannot be read. */
   isPluginEnabled(organizationId: string): Promise<boolean>;
   /** The organization's connection, or null when none is saved or the caller may not read it. */
   readConnection(organizationId: string): Promise<ErpnextOutcome<ErpnextConnectionRecord | null>>;
   saveConnection(organizationId: string, values: SaveConnectionValues): Promise<ErpnextOutcome<ErpnextConnectionRecord>>;
+  /** The organization's mapping, or null when none is saved or the caller may not read it. */
+  readMapping(organizationId: string): Promise<ErpnextOutcome<StoredMapping | null>>;
+  /** Saves the whole mapping; answers the version it now has, unchanged when nothing changed. */
+  saveMapping(organizationId: string, values: SaveMappingValues): Promise<ErpnextOutcome<{ version: number }>>;
 }
 
 export interface ErpnextServiceStore {

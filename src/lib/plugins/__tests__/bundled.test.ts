@@ -117,7 +117,15 @@ describe("MGM bundled plugins", () => {
       dependencies: [BILLING_PLUGIN_NAME],
       routes: ["/api/organizations/[id]/erpnext"],
       pages: [],
-      tables: ["erpnext_connections", "erpnext_connection_secrets", "erpnext_postings"],
+      tables: [
+        "erpnext_connections",
+        "erpnext_connection_secrets",
+        "erpnext_postings",
+        "erpnext_mappings",
+        "erpnext_mapping_cost_centers",
+        "erpnext_mapping_tier_items",
+        "erpnext_mapping_history",
+      ],
     });
     // Billing cannot be turned off while ERPNext is on; Payments can.
     const states = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));

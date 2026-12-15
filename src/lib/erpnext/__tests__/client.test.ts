@@ -74,6 +74,25 @@ describe("ErpnextClient", () => {
     });
   });
 
+  it("sends a list's filter of names and its order in the POST body, with no query string", async () => {
+    const { client, calls } = clientWith(() => json({ message: [{ name: "Debtors - EE", is_group: 0 }] }));
+    const rows = await client.list("Account", {
+      fields: ["name", "is_group"],
+      filters: { name: ["in", ["Debtors - EE", "Sales - EE"]], company: "Example Energy Ltd", disabled: 0 },
+      limit: 2,
+      orderBy: "name asc",
+    });
+    expect(rows).toEqual([{ name: "Debtors - EE", is_group: 0 }]);
+    expect(calls[0].url).toBe("https://books.example.com/api/method/frappe.client.get_list");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      doctype: "Account",
+      fields: ["name", "is_group"],
+      filters: { name: ["in", ["Debtors - EE", "Sales - EE"]], company: "Example Energy Ltd", disabled: 0 },
+      limit_page_length: 2,
+      order_by: "name asc",
+    });
+  });
+
   it("answers null when nothing carries the source id", async () => {
     const { client } = clientWith(() => json({ message: [] }));
     await expect(client.findBySourceId("Customer", SOURCE, [])).resolves.toBeNull();

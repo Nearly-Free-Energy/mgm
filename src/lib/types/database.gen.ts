@@ -583,6 +583,166 @@ export type Database = {
           },
         ]
       }
+      erpnext_mapping_cost_centers: {
+        Row: {
+          cost_center: string
+          microgrid_id: string
+          org_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          cost_center: string
+          microgrid_id: string
+          org_id: string
+        }
+        Update: {
+          cost_center?: string
+          microgrid_id?: string
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mapping_cost_centers_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "erpnext_mapping_cost_centers_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "erpnext_mappings"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
+      erpnext_mapping_history: {
+        Row: {
+          changed_at: string
+          changed_by: string | null
+          id: string
+          org_id: string
+          reason: string
+          snapshot: NonNullable<Json>
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          org_id: string
+          reason: string
+          snapshot: NonNullable<Json>
+          version: number
+        }
+        Update: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          org_id?: string
+          reason?: string
+          snapshot?: NonNullable<Json>
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mapping_history_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      erpnext_mapping_tier_items: {
+        Row: {
+          item: string
+          org_id: string
+          tier: number
+        }
+        ComputedFields: never
+        Insert: {
+          item: string
+          org_id: string
+          tier: number
+        }
+        Update: {
+          item?: string
+          org_id?: string
+          tier?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mapping_tier_items_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "erpnext_mappings"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
+      erpnext_mappings: {
+        Row: {
+          created_at: string
+          customer_contact: boolean
+          customer_group: string | null
+          energy_item: string
+          income_account: string
+          line_shape: string
+          org_id: string
+          receivable_account: string
+          service_charge_item: string | null
+          tax_account: string | null
+          territory: string | null
+          updated_at: string
+          updated_by: string | null
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          customer_contact?: boolean
+          customer_group?: string | null
+          energy_item: string
+          income_account: string
+          line_shape: string
+          org_id: string
+          receivable_account: string
+          service_charge_item?: string | null
+          tax_account?: string | null
+          territory?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          customer_contact?: boolean
+          customer_group?: string | null
+          energy_item?: string
+          income_account?: string
+          line_shape?: string
+          org_id?: string
+          receivable_account?: string
+          service_charge_item?: string | null
+          tax_account?: string | null
+          territory?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "erpnext_mappings_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: true
+            referencedRelation: "erpnext_connections"
+            referencedColumns: ["org_id"]
+          },
+        ]
+      }
       erpnext_postings: {
         Row: {
           attempt_count: number
@@ -2985,6 +3145,11 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_erpnext_mapping_name: {
+        Args: { _code: string; _required: boolean; _value: string }
+        Returns: string
+      }
+      fn_erpnext_mapping_snapshot: { Args: { _org_id: string }; Returns: Json }
       fn_erpnext_require_staff: {
         Args: { _org_id: string }
         Returns: undefined
@@ -3015,6 +3180,44 @@ export type Database = {
         SetofOptions: {
           from: "*"
           to: "erpnext_connections"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_erpnext_save_mapping: {
+        Args: {
+          _cost_centers: Json
+          _customer_contact: boolean
+          _customer_group: string
+          _energy_item: string
+          _income_account: string
+          _line_shape: string
+          _org_id: string
+          _receivable_account: string
+          _service_charge_item: string
+          _tax_account: string
+          _territory: string
+          _tier_items: Json
+        }
+        Returns: {
+          created_at: string
+          customer_contact: boolean
+          customer_group: string | null
+          energy_item: string
+          income_account: string
+          line_shape: string
+          org_id: string
+          receivable_account: string
+          service_charge_item: string | null
+          tax_account: string | null
+          territory: string | null
+          updated_at: string
+          updated_by: string | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "erpnext_mappings"
           isOneToOne: true
           isSetofReturn: false
         }

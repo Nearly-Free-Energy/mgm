@@ -1,16 +1,18 @@
 /**
- * PUT /api/organizations/[id]/erpnext/connection and POST
- * /api/organizations/[id]/erpnext/test (RFC #494 § 4.3, § 14 amendment
- * 10), through the real composer and capability, with the session's
+ * PUT /api/organizations/[id]/erpnext/connection, POST
+ * /api/organizations/[id]/erpnext/test and PUT
+ * /api/organizations/[id]/erpnext/mapping (RFC #494 § 4.3, § 7, § 14
+ * amendment 10), through the real composer and capability, with the session's
  * authorization, the plugin state, both Supabase clients and the books
  * replaced. What is tested is the order and what leaves: the id and body
  * checked first, the composer's refusals answered as they are, no service
  * client made before the person is authorized, the plugin is on and the
  * connection was read as the person, the secret asked for exactly what was
  * read, the result recorded with the person as the actor (or not at all
- * when the failure says nothing certain), only closed codes answered, and
- * the composition disposed in every outcome. The functions themselves are
- * erpnext_records.test.ts's.
+ * when the failure says nothing certain), the saved mapping checked only
+ * once the connection passes and never recorded, only closed codes
+ * answered, and the composition disposed in every outcome. The functions
+ * themselves are erpnext_records.test.ts's and erpnext_mapping.test.ts's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -27,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   authorize: vi.fn(),
   enabled: vi.fn(),
   connectionRead: vi.fn(),
+  mappingRead: vi.fn(),
   personRpc: vi.fn(),
   service: vi.fn(),
   serviceRpc: vi.fn(),
@@ -69,7 +72,9 @@ vi.mock("@/lib/supabase/server", () => ({
         }),
       }),
     }),
-    rpc: (fn: string, args: unknown) => mocks.personRpc(fn, args),
+    // The mapping is read through its snapshot function, as the person.
+    rpc: (fn: string, args: unknown) =>
+      fn === "fn_erpnext_mapping_snapshot" ? mocks.mappingRead(args) : mocks.personRpc(fn, args),
   }),
 }));
 vi.mock("@/lib/supabase/service", () => ({
@@ -101,6 +106,7 @@ vi.mock("@/lib/erpnext/client", async (importOriginal) => {
 
 import { resetMgmRuntimeForTests } from "@/lib/runtime/root";
 import { PUT as save } from "../connection/route";
+import { PUT as saveMapping } from "../mapping/route";
 import { POST as test, maxDuration } from "../test/route";
 
 const CONNECTION = {
@@ -126,6 +132,40 @@ const INVOICE: ErpnextDoctypeMeta = {
   ],
 };
 
+const MG = "660e8400-e29b-41d4-a716-4466554400e3";
+
+/** A saved mapping as fn_erpnext_mapping_snapshot hands it, with its two lists. */
+const MAPPING_ROW = {
+  version: 2,
+  receivable_account: "Debtors - EC",
+  income_account: "Sales - EC",
+  tax_account: null,
+  energy_item: "ELEC",
+  service_charge_item: null,
+  line_shape: "quantity",
+  customer_group: null,
+  territory: null,
+  customer_contact: false,
+  cost_centers: [{ microgrid_id: MG, cost_center: "Site - EC" }],
+  tier_items: [],
+};
+
+/** Books that hold everything MAPPING_ROW names, filtered by name as the books' database would. */
+const BOOKS: Record<string, Record<string, unknown>[]> = {
+  Company: [{ name: CONNECTION.company, default_currency: "UGX" }],
+  Account: [
+    { name: "Debtors - EC", company: CONNECTION.company, is_group: 0, disabled: 0, root_type: "Asset", account_type: "Receivable", account_currency: "UGX" },
+    { name: "Sales - EC", company: CONNECTION.company, is_group: 0, disabled: 0, root_type: "Income", account_type: "", account_currency: "UGX" },
+  ],
+  Item: [{ name: "ELEC", disabled: 0, is_sales_item: 1, has_variants: 0, is_stock_item: 0, stock_uom: "kWh" }],
+  "Cost Center": [{ name: "Site - EC", company: CONNECTION.company, is_group: 0, disabled: 0 }],
+};
+async function booksList(doctype: string, query: { filters: Record<string, unknown> }) {
+  const filter = query.filters.name;
+  const wanted = Array.isArray(filter) ? (filter[1] as string[]) : [filter as string];
+  return (BOOKS[doctype] ?? []).filter((row) => wanted.includes(row.name as string));
+}
+
 const request = (method: "PUT" | "POST", path: string, body: unknown) =>
   new NextRequest(`http://localhost/api/organizations/${ORG}/erpnext/${path}`, {
     method,
@@ -139,6 +179,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.authorize.mockResolvedValue({ ok: true, user: { id: USER }, roles: [] });
   mocks.enabled.mockResolvedValue(true);
+  // No mapping saved unless a test saves one.
+  mocks.mappingRead.mockResolvedValue({ data: null, error: null });
   mocks.connectionRead.mockResolvedValue({ data: CONNECTION, error: null });
   mocks.serviceRpc.mockImplementation(async (fn: string) => {
     if (fn === "fn_erpnext_connection_secret") return { data: "s3cret-value", error: null };
@@ -201,7 +243,7 @@ describe("POST /api/organizations/[id]/erpnext/test", () => {
   });
 
   it("refuses with no connection saved before any service client, and disposes", async () => {
-    mocks.connectionRead.mockResolvedValueOnce({ data: null, error: null });
+    mocks.connectionRead.mockResolvedValue({ data: null, error: null });
     const res = await runTest();
     expect(res.status).toBe(409);
     expect(await body(res)).toMatchObject({ code: "erpnext_not_connected" });
@@ -233,7 +275,18 @@ describe("POST /api/organizations/[id]/erpnext/test", () => {
   it("passes books set up for MGM and records the version read as verified, with the person as the actor", async () => {
     const res = await runTest();
     expect(res.status).toBe(200);
-    expect(await body(res)).toMatchObject({ passed: true, findings: [], recorded: "verified" });
+    expect(await body(res)).toMatchObject({
+      passed: true,
+      findings: [],
+      recorded: "verified",
+      mapping: { state: "not_saved", findings: [], error: null },
+      message: "The connection works, and the books are set up for MGM. Save the account mapping next.",
+    });
+    // The mapping and the connection are read as the person, before any service client.
+    expect(mocks.mappingRead).toHaveBeenCalledWith({ _org_id: ORG });
+    expect(mocks.connectionRead.mock.calls.map(([table]) => table)).toEqual(["erpnext_connections"]);
+    expect(mocks.connectionRead.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.mappingRead.mock.invocationCallOrder[0]);
+    expect(mocks.service.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.connectionRead.mock.invocationCallOrder[0]);
     expect(mocks.clientMade).toHaveBeenCalledWith(
       { baseUrl: CONNECTION.base_url, apiKey: CONNECTION.api_key, apiSecret: "s3cret-value" },
       expect.objectContaining({ timeoutMs: expect.any(Number) })
@@ -361,6 +414,191 @@ describe("POST /api/organizations/[id]/erpnext/test", () => {
       await expectUnavailable(await runTest(), "TypeError");
       expect(mocks.serviceRpc.mock.calls.map(([fn]) => fn)).toEqual(["fn_erpnext_connection_secret"]);
     });
+  });
+});
+
+describe("POST /api/organizations/[id]/erpnext/test, with a mapping saved", () => {
+  beforeEach(() => {
+    mocks.mappingRead.mockResolvedValue({ data: MAPPING_ROW, error: null });
+    mocks.books.list.mockImplementation(booksList);
+  });
+
+  it("checks the mapping once the connection passes, within the test's deadline, and passes books that hold it", async () => {
+    const res = await runTest();
+    expect(res.status).toBe(200);
+    expect(await body(res)).toMatchObject({
+      passed: true,
+      recorded: "verified",
+      mapping: { state: "checked", findings: [], error: null },
+    });
+    const doctypes = mocks.books.list.mock.calls.map(([doctype]) => doctype);
+    expect(doctypes.sort()).toEqual(["Account", "Company", "Company", "Cost Center", "Item", "UOM"]);
+    const signals = new Set(mocks.books.list.mock.calls.map(([, , options]) => (options as { signal: AbortSignal }).signal));
+    expect(signals.size).toBe(1);
+  });
+
+  it("answers what the books cannot take as 422, keeping the connection verified", async () => {
+    mocks.books.list.mockImplementation(async (doctype: string, query: { filters: Record<string, unknown> }) =>
+      doctype === "Cost Center" ? [{ name: "Site - EC", company: "Other Ltd", is_group: 0, disabled: 0 }] : booksList(doctype, query)
+    );
+    const res = await runTest();
+    expect(res.status).toBe(422);
+    expect(await body(res)).toMatchObject({
+      passed: false,
+      code: "erpnext_mapping_incomplete",
+      recorded: "verified",
+      mapping: { state: "checked", findings: [{ field: "cost_center", problem: "wrong_company", microgridId: MG }] },
+      error: "The connection works, but the books cannot take what the mapping names for 1 cost centre.",
+    });
+    expect(mocks.serviceRpc).toHaveBeenLastCalledWith("fn_erpnext_connection_verified", expect.objectContaining({ _ok: true }));
+  });
+
+  it("answers a failed mapping check as 502 at the mapping stage, without the books' words", async () => {
+    mocks.books.list.mockImplementation(async (doctype: string, query: { filters: Record<string, unknown> }) => {
+      if (doctype === "Item") throw new ErpnextError("erpnext_forbidden");
+      return booksList(doctype, query);
+    });
+    const res = await runTest();
+    expect(res.status).toBe(502);
+    expect(await body(res)).toMatchObject({
+      code: "erpnext_test_failed",
+      stage: "mapping",
+      reason: "erpnext_forbidden",
+      recorded: "verified",
+    });
+  });
+
+  it("records the connection before checking the mapping", async () => {
+    await runTest();
+    const recorded = mocks.serviceRpc.mock.calls.findIndex(([fn]) => fn === "fn_erpnext_connection_verified");
+    const order = mocks.serviceRpc.mock.invocationCallOrder[recorded];
+    const mappingCalls = mocks.books.list.mock.calls
+      .map(([doctype], i) => ({ doctype, at: mocks.books.list.mock.invocationCallOrder[i] }))
+      .filter(({ doctype }) => doctype !== "Company");
+    expect(mappingCalls.length).toBeGreaterThan(0);
+    for (const { at } of mappingCalls) expect(at).toBeGreaterThan(order);
+  });
+
+  it("answers a mapping check stopped by what is not the books' error as 503 at the mapping stage, the connection recorded", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      mocks.books.list.mockImplementation(async (doctype: string, query: { filters: Record<string, unknown> }) => {
+        if (doctype === "Cost Center") throw new TypeError(`a bug ${SECRET_TEXT}`);
+        return booksList(doctype, query);
+      });
+      const res = await runTest();
+      expect(res.status).toBe(503);
+      expect(await body(res)).toEqual({
+        passed: false,
+        findings: [],
+        recorded: "verified",
+        mapping: { state: "unavailable", findings: [], error: null },
+        error: "The connection works, but the mapping's check stopped on something unexpected. Try again later.",
+        code: "erpnext_test_unavailable",
+        stage: "mapping",
+      });
+      expect(mocks.serviceRpc).toHaveBeenLastCalledWith("fn_erpnext_connection_verified", expect.objectContaining({ _ok: true }));
+      expect(logged).toHaveBeenCalledWith("MGM erpnext mapping check failed", { name: "TypeError" });
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET_TEXT);
+      expect(mocks.disposed).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("does not check the mapping when the connection does not pass", async () => {
+    mocks.books.loggedUser.mockResolvedValueOnce("Administrator");
+    const res = await runTest();
+    expect(res.status).toBe(422);
+    expect(await body(res)).toMatchObject({ code: "erpnext_setup_incomplete", mapping: { state: "not_reached" } });
+    expect(mocks.books.list.mock.calls.map(([doctype]) => doctype)).toEqual(["Company"]);
+  });
+
+  it("answers a mapping it cannot read by its DETAIL, before any service client", async () => {
+    mocks.mappingRead.mockResolvedValue({ data: null, error: { code: "42501", details: "erpnext_forbidden", message: SECRET_TEXT } });
+    const res = await runTest();
+    expect(res.status).toBe(403);
+    expect(await body(res)).toMatchObject({ code: "erpnext_forbidden" });
+    expect(mocks.service).not.toHaveBeenCalled();
+    expect(mocks.disposed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PUT /api/organizations/[id]/erpnext/mapping", () => {
+  const GOOD = {
+    receivable_account: "Debtors - EC",
+    income_account: "Sales - EC",
+    tax_account: " ",
+    energy_item: "ELEC",
+    line_shape: "amount",
+    cost_centers: [{ microgrid_id: MG, cost_center: "Site - EC" }],
+    tier_items: [{ tier: 1, item: "ELEC-T1" }],
+  };
+  const runSaveMapping = (payload: unknown, id = ORG) =>
+    saveMapping(request("PUT", "mapping", payload), { params: Promise.resolve({ id }) });
+
+  beforeEach(() => {
+    mocks.personRpc.mockResolvedValue({ data: { ...MAPPING_ROW, org_id: ORG, version: 3 }, error: null });
+  });
+
+  it("checks the id and the body before anything", async () => {
+    expect((await runSaveMapping(GOOD, "nope")).status).toBe(400);
+    expect((await runSaveMapping({ ...GOOD, org_id: ORG })).status).toBe(400);
+    expect((await runSaveMapping({ ...GOOD, line_shape: "both" })).status).toBe(400);
+    expect((await runSaveMapping({ ...GOOD, tier_items: [{ tier: 21, item: "X" }] })).status).toBe(400);
+    expect(mocks.authorize).not.toHaveBeenCalled();
+  });
+
+  it("saves the whole mapping with the person's own client, blank names as none, and calls neither the service role nor the books", async () => {
+    const res = await runSaveMapping(GOOD);
+    expect(res.status).toBe(200);
+    expect(await body(res)).toEqual({
+      version: 3,
+      cost_centers: 1,
+      tier_items: 1,
+      message: "Saved. Test the connection to check the mapping against the books.",
+    });
+    expect(mocks.personRpc).toHaveBeenCalledWith("fn_erpnext_save_mapping", {
+      _org_id: ORG,
+      _receivable_account: "Debtors - EC",
+      _income_account: "Sales - EC",
+      _tax_account: null,
+      _energy_item: "ELEC",
+      _service_charge_item: null,
+      _line_shape: "amount",
+      _customer_group: null,
+      _territory: null,
+      _customer_contact: false,
+      _cost_centers: [{ microgrid_id: MG, cost_center: "Site - EC" }],
+      _tier_items: [{ tier: 1, item: "ELEC-T1" }],
+    });
+    expect(mocks.service).not.toHaveBeenCalled();
+    expect(mocks.clientMade).not.toHaveBeenCalled();
+    expect(mocks.disposed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a microgrid of another organization", "22023", "erpnext_microgrid_not_in_org", 400, "cost_centers"],
+    ["a name the database refuses", "22023", "erpnext_invalid_energy_item", 400, "energy_item"],
+    ["no connection saved", "55000", "erpnext_not_connected", 409, undefined],
+  ])("answers %s by its DETAIL, never the database's words", async (_label, code, detail, status, field) => {
+    mocks.personRpc.mockResolvedValueOnce({ data: null, error: { code, details: detail, message: SECRET_TEXT } });
+    const res = await runSaveMapping(GOOD);
+    expect(res.status).toBe(status);
+    const answer = await body(res);
+    expect(answer).toMatchObject({ code: detail });
+    expect(answer.field).toBe(field);
+    expect(mocks.disposed).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers the composer's refusals, and the plugin turned off since composing, before writing", async () => {
+    mocks.authorize.mockResolvedValueOnce({ ok: false, reason: "forbidden" });
+    expect((await runSaveMapping(GOOD)).status).toBe(403);
+    mocks.enabled.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const off = await runSaveMapping(GOOD);
+    expect(off.status).toBe(409);
+    expect(await body(off)).toMatchObject({ code: "erpnext_disabled" });
+    expect(mocks.personRpc).not.toHaveBeenCalled();
   });
 });
 

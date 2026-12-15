@@ -17,7 +17,7 @@
 import type { IssuedInvoice } from "@/lib/billing/issued-invoices";
 import type { CustomerAccount } from "@/lib/community-management/customer-accounts";
 import type { ErpnextDoc } from "./client";
-import { INVOICE_NUMBER_FIELD, SOURCE_ID_FIELD } from "./source-id";
+import { INVOICE_NUMBER_FIELD, MGM_INVOICE_SERIES, SOURCE_ID_FIELD } from "./source-id";
 
 /**
  * How a tier's line is written (§ 7.1, decision 6):
@@ -29,34 +29,65 @@ import { INVOICE_NUMBER_FIELD, SOURCE_ID_FIELD } from "./source-id";
  */
 export type LineShape = "quantity" | "amount";
 
-/** An organization's mapping: names of records in its own books. */
-export type ErpnextMapping = {
-  /** The company, and its currency as the books state it. */
+/**
+ * An organization's mapping as MGM stores it (erpnext_mappings and its two
+ * lists, migration 20261214120000): names of records in its own books,
+ * which an organization manager picks from the books' own lists and the
+ * connection test checks against them (./mapping-check.ts).
+ */
+export type StoredMapping = {
+  /** Counts changes; a posting records the version it was made with. */
+  version: number;
+  receivableAccount: string;
+  incomeAccount: string;
+  /** Null for an organization with no tax account; a bill with tax is then held. */
+  taxAccount: string | null;
+  /** The item a tier's energy is sold as, unless `tierItems` names another for the tier. */
+  energyItem: string;
+  /** Null for none; a bill with a service charge is then held. */
+  serviceChargeItem: string | null;
+  lineShape: LineShape;
+  /** For a customer MGM creates; the books' own defaults apply when null. */
+  customerGroup: string | null;
+  territory: string | null;
+  /** Whether a customer's email and phone go to the books (§ 14 amendment 3). */
+  customerContact: boolean;
+  /** The cost centre of each microgrid, by microgrid id. */
+  costCenters: Readonly<Record<string, string>>;
+  /**
+   * The item of a tier, by its position in the tariff (1 is the first),
+   * where it is not the energy item. By position, not label: a tier has no
+   * id and its label is optional and not unique (IssuedInvoiceLine.tier).
+   */
+  tierItems: Readonly<Record<number, string>>;
+};
+
+/** An organization's mapping, with what the connection and the books add to it. */
+export type ErpnextMapping = StoredMapping & {
+  /** The company, and its currency as the books state it (./mapping-check.ts). */
   company: string;
   companyCurrency: string;
   /** The naming series reserved for MGM's invoices (§ 14 amendment 5). */
   invoiceNamingSeries: string;
-  receivableAccount: string;
-  incomeAccount: string;
-  taxAccount: string;
-  /** The cost centre of each microgrid, by microgrid id. */
-  costCenters: Readonly<Record<string, string>>;
-  /** The item of each tier, by the tier's label in the tariff. */
-  tierItems: Readonly<Record<string, string>>;
-  serviceChargeItem: string;
-  /** The unit of a tier's quantity, as the books name kWh. */
-  energyUom: string;
-  lineShape: LineShape;
-  /** For a customer MGM creates; the books' own defaults apply when absent. */
-  customerGroup?: string;
-  territory?: string;
 };
+
+/**
+ * The mapping a posting is made with: the stored one, the connection's
+ * company, the company's currency as checkMapping read it from the books,
+ * and MGM's naming series.
+ */
+export function toErpnextMapping(stored: StoredMapping, company: string, companyCurrency: string): ErpnextMapping {
+  return { ...stored, company, companyCurrency, invoiceNamingSeries: MGM_INVOICE_SERIES };
+}
 
 export type MappingRefusal =
   | "invoice_not_ready"
   | "currency_mismatch"
   | "cost_center_unmapped"
-  | "tier_item_unmapped"
+  // A bill with tax, or a service charge, where the mapping names no
+  // account, or item, for it: held, never posted without it.
+  | "tax_account_unmapped"
+  | "service_charge_item_unmapped"
   | "tier_rate_unknown"
   // A bill with nothing to charge (no usage, no service charge). The books
   // refuse a Sales Invoice with no items, and there is nothing to record,
@@ -78,10 +109,11 @@ export function customerFields(account: CustomerAccount, mapping: ErpnextMapping
   if (account.taxId) fields.tax_id = account.taxId;
   if (mapping.customerGroup) fields.customer_group = mapping.customerGroup;
   if (mapping.territory) fields.territory = mapping.territory;
-  // Present only where the organization turned contact details on (the
-  // reader's `withContact`, § 14 amendment 3).
-  if (account.contact?.email) fields.email_id = account.contact.email;
-  if (account.contact?.phone) fields.mobile_no = account.contact.phone;
+  // Only where the organization turned contact details on in its mapping
+  // (§ 14 amendment 3). The reader leaves them out unless asked
+  // (`withContact`), and they are left out here too whatever it read.
+  if (mapping.customerContact && account.contact?.email) fields.email_id = account.contact.email;
+  if (mapping.customerContact && account.contact?.phone) fields.mobile_no = account.contact.phone;
   return fields;
 }
 
@@ -135,30 +167,34 @@ export function salesInvoiceFields(input: SalesInvoiceInput): Mapped<Fields> {
   if (invoice.currency !== mapping.companyCurrency) return { ok: false, code: "currency_mismatch" };
   const costCenter = mapping.costCenters[invoice.microgridId];
   if (!costCenter) return { ok: false, code: "cost_center_unmapped" };
+  const taxAccount = mapping.taxAccount;
+  if (invoice.tax !== 0 && !taxAccount) return { ok: false, code: "tax_account_unmapped" };
+  const serviceChargeItem = mapping.serviceChargeItem;
+  if (invoice.serviceCharge !== 0 && !serviceChargeItem) return { ok: false, code: "service_charge_item_unmapped" };
 
   const items: Fields[] = [];
   for (const line of invoice.lines) {
     if (line.quantityKwh === 0 && line.amount === 0) continue;
-    const item = mapping.tierItems[line.label];
-    if (!item) return { ok: false, code: "tier_item_unmapped" };
+    // The tier's own item where the mapping names one, else the energy
+    // item, so no bill is held for a tier the mapping does not name.
+    const item = mapping.tierItems[line.tier] ?? mapping.energyItem;
+    const label = line.label || `Tier ${line.tier}`;
     const row: Fields = { item_code: item, income_account: mapping.incomeAccount, cost_center: costCenter };
     if (mapping.lineShape === "quantity") {
       if (line.ratePerKwh === null) return { ok: false, code: "tier_rate_unknown" };
-      Object.assign(row, {
-        description: line.label,
-        qty: line.quantityKwh,
-        uom: mapping.energyUom,
-        rate: line.ratePerKwh,
-      });
+      // No unit is sent: the books take the item's own (its sales unit, or
+      // its stock unit), which checkMapping holds to kWh for quantity lines
+      // (./mapping-check.ts, wrong_unit); if a unit is ever sent, revisit it.
+      Object.assign(row, { description: label, qty: line.quantityKwh, rate: line.ratePerKwh });
     } else {
       const rate = line.ratePerKwh === null ? "" : ` at ${line.ratePerKwh} per kWh`;
-      Object.assign(row, { description: `${line.label}: ${line.quantityKwh} kWh${rate}`, qty: 1, rate: line.amount });
+      Object.assign(row, { description: `${label}: ${line.quantityKwh} kWh${rate}`, qty: 1, rate: line.amount });
     }
     items.push(row);
   }
-  if (invoice.serviceCharge !== 0) {
+  if (invoice.serviceCharge !== 0 && serviceChargeItem) {
     items.push({
-      item_code: mapping.serviceChargeItem,
+      item_code: serviceChargeItem,
       income_account: mapping.incomeAccount,
       cost_center: costCenter,
       qty: 1,
@@ -196,12 +232,12 @@ export function salesInvoiceFields(input: SalesInvoiceInput): Mapped<Fields> {
       // cost centre is set on the row because a tax template's own default
       // is the company's general one.
       taxes:
-        invoice.tax === 0
+        invoice.tax === 0 || !taxAccount
           ? []
           : [
               {
                 charge_type: "Actual",
-                account_head: mapping.taxAccount,
+                account_head: taxAccount,
                 // With no stored rate the row says only "Tax", never a
                 // rate of 0% beside an amount that is not zero.
                 description: invoice.taxRatePct === null ? "Tax" : `VAT ${invoice.taxRatePct}%`,
