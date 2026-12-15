@@ -111,6 +111,9 @@ describe("ErpnextClient", () => {
   it.each([
     ["http://books.example.com"],
     ["http://localhost:8000"],
+    ["https://localhost"],
+    ["https://books.localhost"],
+    ["https://BOOKS.LOCALHOST."],
     ["https://127.0.0.1"],
     ["https://10.0.0.5"],
     ["https://169.254.169.254"],

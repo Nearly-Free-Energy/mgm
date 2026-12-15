@@ -21,6 +21,11 @@
  *      only Frappe's exception class name is read, and only to compare it
  *      with names written here.
  *
+ * The validator lets `localhost` and `*.localhost` through, for OpenEMS
+ * development; this client refuses them too, since an organization's books
+ * are never on MGM's own host. If the validator starts refusing those names
+ * itself, that check here only repeats it.
+ *
  * The validator does not resolve names (its own header says so). That limit
  * is accepted for this client by § 14 amendment 9, because a caller stores
  * no response body and answers only closed codes.
@@ -317,7 +322,9 @@ export class ErpnextClient {
     read: { answer?: AnswerKey; maxBytes?: number } = {}
   ): Promise<unknown> {
     const checked = validateBackendUrl(this.connection.baseUrl.replace(/\/+$/, "") + path);
-    if (!checked.ok || !checked.url.startsWith("https://")) throw new ErpnextError("erpnext_url_refused");
+    if (!checked.ok || !checked.url.startsWith("https://") || isLocalhostName(new URL(checked.url).hostname)) {
+      throw new ErpnextError("erpnext_url_refused");
+    }
 
     const ownTimeout = AbortSignal.timeout(this.timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, ownTimeout]) : ownTimeout;
@@ -376,4 +383,10 @@ export class ErpnextClient {
     if (response.status >= 500) throw new ErpnextError("erpnext_unavailable");
     throw new ErpnextError("erpnext_rejected");
   }
+}
+
+/** `localhost`, a name under it, or either with the root's trailing dot. */
+function isLocalhostName(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.+$/, "");
+  return name === "localhost" || name.endsWith(".localhost");
 }

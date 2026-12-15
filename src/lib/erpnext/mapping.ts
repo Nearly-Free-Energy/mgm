@@ -202,7 +202,9 @@ export function salesInvoiceFields(input: SalesInvoiceInput): Mapped<Fields> {
               {
                 charge_type: "Actual",
                 account_head: mapping.taxAccount,
-                description: `VAT ${invoice.taxRatePct ?? 0}%`,
+                // With no stored rate the row says only "Tax", never a
+                // rate of 0% beside an amount that is not zero.
+                description: invoice.taxRatePct === null ? "Tax" : `VAT ${invoice.taxRatePct}%`,
                 tax_amount: invoice.tax,
                 cost_center: costCenter,
               },
