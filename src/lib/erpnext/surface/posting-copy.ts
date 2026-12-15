@@ -34,7 +34,9 @@ export const POSTING_CODE_MESSAGES: Readonly<Record<PostingCode, string>> = {
   invoice_empty: "The bill has nothing to charge.",
   customer_blocked: "Its customer needs attention, so the invoice waits for it.",
   before_cutover: "Its bill is before the cut-over date, so it is not recorded.",
-  mgm_error: "MGM's own step failed for it; the job tries it again.",
+  // No promise of another try: the words also stand for a failed posting, which waits
+  // for a person's retry; the pending reason adds when the job tries again.
+  mgm_error: "MGM's own step failed for it.",
 };
 
 export const SYNC_STOP_MESSAGES: Readonly<Record<SyncStateCode, string>> = {

@@ -307,6 +307,12 @@ describe("the postings page", () => {
         NOW
       )
     ).toBe("The books did not answer in time. Trying again after 09:29 UTC.");
+    // MGM's own step: a pending one says when it is tried again, a failed one promises nothing.
+    const mgmError = posting({ status: "pending", last_error_code: "mgm_error", next_retry_at: "2026-12-15T09:29:00Z" });
+    expect(postingReason(mgmError, { ...ctx, customer: null }, NOW)).toBe("MGM's own step failed for it. Trying again after 09:29 UTC.");
+    expect(postingReason(posting({ ...mgmError, status: "failed", attempt_count: 8, next_retry_at: null }), { ...ctx, customer: null }, NOW)).toBe(
+      "MGM's own step failed for it. Tried 8 times."
+    );
   });
 
   it("builds a page from nothing", () => {
