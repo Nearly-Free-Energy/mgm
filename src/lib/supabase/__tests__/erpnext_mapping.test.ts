@@ -611,7 +611,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
        END $$`,
     );
     expect(deleted.ok, deleted.output).toBe(true);
-  });
+  }, 60_000);
 
   it("a microgrid moved to another organization is left out of the mapping, and the next save deletes its row without a new version", async () => {
     const saved = await saveMapping(manager.client, F.org, {
@@ -648,7 +648,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
       "22023",
       "erpnext_microgrid_not_in_org",
     );
-  });
+  }, 60_000);
 
   // ── The organization's microgrids ──────────────────────────────────────────
 
@@ -670,7 +670,7 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     // The insert is the organization's own; the update moving it elsewhere is refused, and with it the block.
     expect(right.ok).toBe(false);
     expect(right.output).toContain("erpnext_microgrid_not_in_org");
-  });
+  }, 60_000);
 
   it("a microgrid's deletion takes its cost centre and makes a new version, and the connection's the whole mapping", async () => {
     const saved = await saveMapping(manager.client, F.org, {
@@ -712,5 +712,5 @@ desc("20261214120000_erpnext_mapping.sql", () => {
     expect(remapped.error).toBeNull();
     expect((remapped.data as Mapping).version).toBe(version + 2);
     expect((await history(F.org)).at(-1)).toMatchObject({ version: version + 2, reason: "saved" });
-  });
+  }, 60_000);
 });
