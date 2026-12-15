@@ -111,8 +111,10 @@ export type MgmRequest = {
  * reads `request.audience` and provides into a worker scope only what that
  * job needs and what does not rest on `userId` or `roles` (RFC #454 § 5.1:
  * Metering provides only a narrow site reader into `monitoring-evaluate`'s
- * scope). Metering and Monitoring opt in for `monitoring-evaluate`; each
- * later job's work adds its plugins' opt-ins.
+ * scope). Metering and Monitoring opt in for `monitoring-evaluate`;
+ * Notifying for `notifying-deliver`; billing, community management and
+ * ERPNext for `erpnext-sync` (RFC #494 § 3.2). Each later job's work adds
+ * its plugins' opt-ins.
  */
 export function requireOrganizationAudience(
   request: MgmRequest,

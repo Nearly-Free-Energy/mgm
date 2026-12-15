@@ -18,8 +18,9 @@
  *     clears it, the bounds on hours and the refusals.
  *
  * A worker row can be written, or rewritten, only while fn_worker_job_spec
- * answers for its job, and it answers only for WORKER_JOBS' (notifying-deliver
- * and monitoring-evaluate, whose workers this suite leaves alone) (the job
+ * answers for its job, and it answers only for WORKER_JOBS' (notifying-deliver,
+ * monitoring-evaluate and erpnext-sync, whose workers this suite leaves
+ * alone) (the job
  * CHECKs are judged on every write of a row, 20261208120000 item 3). As in
  * worker_tables.test.ts, the suite re-issues fn_worker_job_spec as the owner
  * for this run's test jobs:

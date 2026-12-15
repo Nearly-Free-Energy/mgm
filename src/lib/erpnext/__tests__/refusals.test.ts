@@ -1,8 +1,9 @@
 /**
  * Every DETAIL code the ERPNext migrations raise has a typed answer in
  * ERPNEXT_REFUSALS, so a refusal is mapped by its DETAIL and never by the
- * status PostgREST put on it. A migration that adds a code fails here until
- * it is placed.
+ * status PostgREST put on it, or is one of the job's own database codes
+ * (SYNC_DATABASE_CODES, which no person sees). A migration that adds a code
+ * fails here until it is placed.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
@@ -15,6 +16,7 @@ import {
   erpnextRefusal,
   erpnextTestUnavailable,
 } from "../refusals";
+import { SYNC_DATABASE_CODES } from "../sync-codes";
 
 const MIGRATIONS_DIR = join(process.cwd(), "supabase", "migrations");
 
@@ -35,7 +37,11 @@ describe("ERPNext's refusal codes", () => {
     expect(codes.length).toBeGreaterThan(0);
     // The mapping's names, raised through fn_erpnext_mapping_name, are read too.
     expect(codes).toEqual(expect.arrayContaining(["erpnext_invalid_receivable_account", "erpnext_invalid_territory"]));
-    expect(codes.filter((code) => !Object.hasOwn(ERPNEXT_REFUSALS, code))).toEqual([]);
+    const job = new Set<string>(SYNC_DATABASE_CODES);
+    expect(codes.filter((code) => !Object.hasOwn(ERPNEXT_REFUSALS, code) && !job.has(code))).toEqual([]);
+    // Each of the job's codes is raised, and none is also a person's refusal.
+    expect([...job].filter((code) => !codes.includes(code))).toEqual([]);
+    expect([...job].filter((code) => Object.hasOwn(ERPNEXT_REFUSALS, code))).toEqual([]);
   });
 
   it("repeats the gate's copy for a disabled plugin", () => {

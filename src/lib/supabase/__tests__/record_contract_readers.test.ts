@@ -9,7 +9,7 @@
  * on the service client and check that the organization filter holds by
  * itself:
  *   - the issued-invoice reader lists the organization's bills of closed
- *     periods, in id order and in pages, from a given period end on; never a
+ *     periods, in id order and in pages, issued on or after a given day; never a
  *     draft period's bill and never another organization's, by list or by
  *     id; a bill closed in a community with no invoice prefix is listed as
  *     not issued;
@@ -203,7 +203,7 @@ desc("the issued-invoice and customer-account readers", () => {
 
   it("lists the organization's bills of closed periods, in id order, with their parts", async () => {
     const reader = createIssuedInvoiceReader({ client: svc, organizationId: F.orgA });
-    const invoices = await reader.list({ periodEndedOnOrAfter: "2026-01-01", limit: 100 });
+    const invoices = await reader.list({ issuedOnOrAfter: "2026-01-01", limit: 100 });
     expect(invoices.map((i) => i.id)).toEqual([F.billAOct1, F.billAOct2, F.billANov1, F.billABare]);
 
     const first = invoices[0];
@@ -234,17 +234,22 @@ desc("the issued-invoice and customer-account readers", () => {
     expect(bare.issueDate).not.toBeNull();
   });
 
-  it("takes only periods that ended on or after the day asked for", async () => {
+  it("takes only bills issued on or after the day asked for", async () => {
+    // Every bill here was issued at its period's close, today; a bill with
+    // no issue date never passes the filter (issuedOnOrAfter).
     const reader = createIssuedInvoiceReader({ client: svc, organizationId: F.orgA });
-    const invoices = await reader.list({ periodEndedOnOrAfter: "2026-11-01", limit: 100 });
-    expect(invoices.map((i) => i.id)).toEqual([F.billANov1, F.billABare]);
-    expect(await reader.list({ periodEndedOnOrAfter: "2027-01-01", limit: 100 })).toEqual([]);
+    const [first] = await reader.get([F.billAOct1]);
+    const issued = first.issueDate!;
+    const next = new Date(Date.parse(`${issued}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const invoices = await reader.list({ issuedOnOrAfter: issued, limit: 100 });
+    expect(invoices.map((i) => i.id)).toEqual([F.billAOct1, F.billAOct2, F.billANov1, F.billABare]);
+    expect(await reader.list({ issuedOnOrAfter: next, limit: 100 })).toEqual([]);
   });
 
   it("a page is filled from closed periods only: a draft period's bill takes no place in it", async () => {
     // The draft bill sorts between November's and the bare community's.
     const reader = createIssuedInvoiceReader({ client: svc, organizationId: F.orgA });
-    const page = await reader.list({ periodEndedOnOrAfter: "2026-01-01", afterId: F.billANov1, limit: 1 });
+    const page = await reader.list({ issuedOnOrAfter: "2026-01-01", afterId: F.billANov1, limit: 1 });
     expect(page.map((i) => i.id)).toEqual([F.billABare]);
   });
 
@@ -253,7 +258,7 @@ desc("the issued-invoice and customer-account readers", () => {
     const seen: string[] = [];
     let afterId: string | undefined;
     for (let i = 0; i < 5; i++) {
-      const page = await reader.list({ periodEndedOnOrAfter: "2026-01-01", afterId, limit: 3 });
+      const page = await reader.list({ issuedOnOrAfter: "2026-01-01", afterId, limit: 3 });
       seen.push(...page.map((p) => p.id));
       if (page.length < 3) break;
       afterId = page[page.length - 1].id;
@@ -267,10 +272,10 @@ desc("the issued-invoice and customer-account readers", () => {
     expect((await readerA.get([F.billB, F.billANov1])).map((i) => i.id)).toEqual([F.billANov1]);
 
     const readerB = createIssuedInvoiceReader({ client: svc, organizationId: F.orgB });
-    expect((await readerB.list({ periodEndedOnOrAfter: "2026-01-01", limit: 100 })).map((i) => i.id)).toEqual([F.billB]);
+    expect((await readerB.list({ issuedOnOrAfter: "2026-01-01", limit: 100 })).map((i) => i.id)).toEqual([F.billB]);
     // B's bill sorts after every bill of A. A page of one finds it only if
     // the organization is a filter in the query, not a check on its result.
-    expect((await readerB.list({ periodEndedOnOrAfter: "2026-01-01", limit: 1 })).map((i) => i.id)).toEqual([F.billB]);
+    expect((await readerB.list({ issuedOnOrAfter: "2026-01-01", limit: 1 })).map((i) => i.id)).toEqual([F.billB]);
   });
 
   // ── Customer accounts ──────────────────────────────────────────────────────
@@ -297,14 +302,14 @@ desc("the issued-invoice and customer-account readers", () => {
 
   it("with a manager's own client: the same for their organization, nothing for another", async () => {
     const own = createIssuedInvoiceReader({ client: managerA.client, organizationId: F.orgA });
-    expect((await own.list({ periodEndedOnOrAfter: "2026-01-01", limit: 100 })).map((i) => i.id)).toEqual([
+    expect((await own.list({ issuedOnOrAfter: "2026-01-01", limit: 100 })).map((i) => i.id)).toEqual([
       F.billAOct1,
       F.billAOct2,
       F.billANov1,
       F.billABare,
     ]);
     const foreign = createIssuedInvoiceReader({ client: managerA.client, organizationId: F.orgB });
-    expect(await foreign.list({ periodEndedOnOrAfter: "2026-01-01", limit: 100 })).toEqual([]);
+    expect(await foreign.list({ issuedOnOrAfter: "2026-01-01", limit: 100 })).toEqual([]);
 
     const accounts = createCustomerAccountReader({ client: managerA.client, organizationId: F.orgB });
     expect(await accounts.get([F.tenantB])).toEqual([]);

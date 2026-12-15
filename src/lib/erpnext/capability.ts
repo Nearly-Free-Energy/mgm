@@ -321,8 +321,8 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
 
     // 5. Only once the connection passes, the mapping, within the same
     //    deadline. Its result is not recorded, whatever it found: the
-    //    erpnext-sync job (not yet built) is to check it again before each
-    //    run (./mapping-check.ts). If that job does not, revisit this.
+    //    erpnext-sync job checks it again before it claims anything for the
+    //    organization (./sync-org.ts). If that job stops, revisit this.
     let mappingAnswer: MappingTestAnswer = { state: "not_reached", findings: [], error: null };
     if (connectionPassed && mapping.data === null) {
       mappingAnswer = { state: "not_saved", findings: [], error: null };

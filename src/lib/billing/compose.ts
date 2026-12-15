@@ -16,7 +16,10 @@ import { BILLING_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
 import { requireOrganizationAudience } from "@/lib/runtime/services";
+import { ERPNEXT_SYNC_JOB } from "@/lib/runtime/worker-jobs";
 import { BillingCapability } from "./capability";
+import { createIssuedInvoiceReader } from "./infrastructure/issued-invoice-reader";
+import type { IssuedInvoiceReader } from "./issued-invoices";
 import { createSupabaseBillingRepository } from "./infrastructure/supabase-repository";
 import { isRunGenerationFatal, runGenerationFor } from "./generate";
 import "./scope";
@@ -40,16 +43,66 @@ export type { BillingResult } from "./repository";
 export const BILLING_PLUGIN_NAME = "billing";
 export { BILLING_PLUGIN_VERSION };
 
-export type BillingPluginConfig = { repository: BillingRepository };
+export type BillingPluginConfig = {
+  /** The person's repository; required in an organization's request, unused in a worker's. */
+  repository?: BillingRepository;
+};
 
-/** The billing capability plugin, loaded per request. */
+/**
+ * Billing's issued invoices bound to one organization and the scope's
+ * client, answering only while the scope lasts.
+ */
+function scopedIssuedInvoices(reader: IssuedInvoiceReader, isActive: () => boolean): IssuedInvoiceReader {
+  const check = () => {
+    if (!isActive()) throw new Error("The issued invoices' scope has ended");
+  };
+  return {
+    async list(query) {
+      check();
+      return reader.list(query);
+    },
+    async get(ids) {
+      check();
+      return reader.get(ids);
+    },
+  };
+}
+
+/**
+ * The billing capability plugin, loaded per request.
+ *
+ * In a worker scope it loads only for the ERPNext plugin's job
+ * (ERPNEXT_SYNC_JOB, RFC #494 § 3.2), and there it provides one narrow
+ * service, `issuedInvoices` (./issued-invoices.ts), bound to the scope's
+ * organization and client (the job's service client, which reads past
+ * row-level security, so the reader filters to the organization itself),
+ * and nothing else: the capability, which needs a person, is not provided
+ * into a worker scope. Any other worker job is refused by
+ * requireOrganizationAudience. If another job needs billing, give it its
+ * own narrow service and name the job here.
+ */
 export const BillingPlugin = {
   name: BILLING_PLUGIN_NAME,
   inject: ["mgmRequest", "meteringProviders"],
   apply(ctx: Context, config: BillingPluginConfig) {
     const request = ctx.mgmRequest;
-    requireOrganizationAudience(request, "Billing");
+    requireOrganizationAudience(request, "Billing", { workerJobs: [ERPNEXT_SYNC_JOB] });
+    if (request.audience === "worker") {
+      let readable = true;
+      ctx.provide(
+        "issuedInvoices",
+        scopedIssuedInvoices(
+          createIssuedInvoiceReader({ client: request.supabase, organizationId: request.organizationId }),
+          () => readable
+        )
+      );
+      ctx.effect(() => () => {
+        readable = false;
+      });
+      return;
+    }
     if (!request.userId) throw new Error("Billing requires an authenticated user");
+    if (!config.repository) throw new Error("Billing in an organization's request needs its repository");
     const scope: BillingScope = {
       organizationId: request.organizationId,
       userId: request.userId,

@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Context } from "cordis";
+import type { CustomerAccountReader } from "./customer-accounts";
 import type { CommunityManagementCapabilityContract } from "./types";
 import type { OrganizationScope } from "./types";
 
@@ -8,6 +9,8 @@ declare module "cordis" {
   interface Context {
     organizationScope?: OrganizationScope;
     communityManagement?: CommunityManagementCapabilityContract;
+    /** Provided into the erpnext-sync job's worker scope only (./compose.ts). */
+    customerAccounts?: CustomerAccountReader;
   }
 }
 

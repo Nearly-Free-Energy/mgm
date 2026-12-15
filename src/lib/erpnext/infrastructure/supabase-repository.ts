@@ -21,7 +21,7 @@ export const CONNECTION_COLUMNS = "org_id, base_url, company, api_key, version, 
  * (20261214120000 header item 2). Every read of the mapping goes through
  * that function, never the tables alone, which would include such a row.
  */
-type MappingRead = {
+export type MappingRead = {
   version: number;
   receivable_account: string;
   income_account: string;
@@ -36,7 +36,7 @@ type MappingRead = {
   tier_items: { tier: number; item: string }[];
 };
 
-function storedMapping(row: MappingRead): StoredMapping {
+export function storedMapping(row: MappingRead): StoredMapping {
   return {
     version: row.version,
     receivableAccount: row.receivable_account,

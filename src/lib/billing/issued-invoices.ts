@@ -174,8 +174,16 @@ export function toIssuedInvoice(source: IssuedInvoiceSource): IssuedInvoice {
 
 /** What a recorder asks billing for. */
 export type IssuedInvoiceQuery = {
-  /** Bills of periods that ended on or after this day, `YYYY-MM-DD`. */
-  periodEndedOnOrAfter: string;
+  /**
+   * Bills issued on or after this day, `YYYY-MM-DD` (the bill's
+   * `issue_date`). A bill with no issue date is left out: it was never
+   * issued, so it is no recorder's yet. The ERPNext job passes its
+   * organization's cut-over date here (decisions of 14 December 2026 on
+   * RFC #494, item 4: bills issued on or after it, no backfill); the
+   * database checks the same day again when it takes the bill
+   * (fn_erpnext_enqueue, migration 20261215100000).
+   */
+  issuedOnOrAfter: string;
   /** Page after this bill id; the list is in id order. */
   afterId?: string;
   /** At most this many, 1 to 500. */

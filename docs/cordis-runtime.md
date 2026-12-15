@@ -274,7 +274,13 @@ plugin's state before either. Its GUI contribution
 actions and no view yet: `erpnext.save-connection` (`PUT
 /api/organizations/[id]/erpnext/connection`) and `erpnext.test-connection`
 (`POST /api/organizations/[id]/erpnext/test`), both composing
-`composeErpnext`.
+`composeErpnext`, and `erpnext.save-mapping`. `ErpnextPlugin` also loads, by
+name, into the `erpnext-sync` job's worker scope (RFC #494 § 4.4,
+migration `20261215100000`), where it provides `erpnextSync` (the job's
+steps bound to the scope's organization, `src/lib/erpnext/sync.ts`, in
+`REQUEST_SERVICES`) and not the capability, which needs a person; billing
+and community management load into the same scope by the job's name and
+provide only their readers, `issuedInvoices` and `customerAccounts`.
 
 Monitoring's GUI contribution (`src/lib/monitoring/surface.ts`, registered by
 `MonitoringSurfacePlugin`, MON 6, #473) is the `monitoring.incidents` list,
@@ -321,7 +327,7 @@ investigation runs, for the assist route. The assist route is human only: an
 agent client is refused (403 `operations_agent_refused`, and by middleware, since
 `AGENT_ROUTES` stays four GETs). It sets a `maxDuration` of 300 s,
 the host's limit the run record's stale margin is built on (the pay route and
-the two worker routes set their own); the loop's own limit
+the worker routes set their own); the loop's own limit
 is 120 s. Its order is the access and the operations gate (`composeOperations`),
 then the assistant plugin's gate (`assistedStep`,
 `src/lib/operations/assisted-compose.ts`), the investigation checked against the
@@ -1597,7 +1603,13 @@ provides `notifyingDelivery` (claim and settle, bound to the scope's
 organization and the leased run) and nothing that rests on a person.
 `monitoring-evaluate` (RFC #454 § 5.1, #472): Metering opts in to provide
 `meteringSiteReader` and Monitoring to provide `monitoringWorker`, each by the
-job's name, and nothing else loads into its scopes.
+job's name, and nothing else loads into its scopes. `erpnext-sync` (RFC #494
+§ 4.4, migration `20261215100000`): billing opts in to provide
+`issuedInvoices`, community management `customerAccounts` and ERPNext
+`erpnextSync`, each by the job's name, and nothing else loads into its
+scopes; its route decrypts each organization's ERPNext secret on the
+service role (`fn_erpnext_connection_secret`, bound to the connection the
+run read) inside the leased run.
 
 `/api/openems/*` is still outside the released-route allowlist
 (`src/lib/mgm/released-routes.ts`), so middleware answers 404 until a release

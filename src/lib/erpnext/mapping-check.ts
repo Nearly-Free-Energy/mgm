@@ -6,10 +6,11 @@
  *
  * The connection test runs it after the connection passes, so one Test
  * answers whether posting can work. It records nothing. The erpnext-sync
- * job (not yet built) is to run it before each run, so the two never
- * disagree; until it does, nothing checks a mapping again after a test.
- * If the job's pull request does not, revisit why the test records
- * nothing for the mapping (capability.ts, runTest step 5).
+ * job runs it for each organization before it claims any posting
+ * (./sync-org.ts, step 4), so the two never disagree, and a run whose
+ * check fails or finds anything touches no posting. If the job stops
+ * running it, revisit why the test records nothing for the mapping
+ * (capability.ts, runTest step 5).
  *
  * Every call is a read: one `get_list` per doctype with names to check,
  * filtered to exactly those names, all at once, and then, for `quantity`

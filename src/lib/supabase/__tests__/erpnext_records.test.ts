@@ -201,8 +201,10 @@ desc("20261214100000_erpnext_records.sql", () => {
 
   // The sweeps read every erpnext_ table, so a new one fails here until it
   // is placed; the mapping's four (20261214120000) are pinned in detail by
-  // erpnext_mapping.test.ts.
-  it("pins the three tables' columns, and that the mapping's four are the only other erpnext_ tables", () => {
+  // erpnext_mapping.test.ts, and erpnext_sync_state (20261215100000) by
+  // erpnext_sync.test.ts, which also pins the postings' columns that
+  // migration added.
+  it("pins the tables' columns, and that the mapping's four and the sync state are the only other erpnext_ tables", () => {
     const rows = ownerRows<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name LIKE 'erpnext\\_%' ORDER BY table_name, column_name`,
@@ -217,11 +219,14 @@ desc("20261214100000_erpnext_records.sql", () => {
       "erpnext_mapping_tier_items",
       "erpnext_mappings",
       "erpnext_postings",
+      "erpnext_sync_state",
     ]);
     delete actual.erpnext_mapping_cost_centers;
     delete actual.erpnext_mapping_history;
     delete actual.erpnext_mapping_tier_items;
     delete actual.erpnext_mappings;
+    expect(actual.erpnext_sync_state).toEqual(["last_attempt_at", "last_code", "last_ok_at", "org_id", "scan_after_id"]);
+    delete actual.erpnext_sync_state;
     expect(actual).toEqual({
       erpnext_connection_secrets: ["org_id", "secret_encrypted"],
       erpnext_connections: [
@@ -229,9 +234,9 @@ desc("20261214100000_erpnext_records.sql", () => {
         "org_id", "updated_at", "updated_by", "verified_at", "verified_version", "version",
       ],
       erpnext_postings: [
-        "attempt_count", "connection_version", "created_at", "id", "kind", "last_error_code", "lease_expires_at",
-        "next_retry_at", "org_id", "posted_at", "posted_total", "remote_doctype", "remote_name", "source_id",
-        "status", "updated_at",
+        "attempt_count", "connection_version", "create_base_url", "create_company", "created_at", "customer_posting_id",
+        "id", "kind", "last_error_code", "lease_expires_at", "mapping_version", "next_retry_at", "org_id", "posted_at", "posted_total", "remote_doctype",
+        "remote_name", "run_id", "source_id", "status", "updated_at",
       ],
     });
   });
@@ -260,6 +265,8 @@ desc("20261214100000_erpnext_records.sql", () => {
       { table_name: "erpnext_mappings", grantee: "service_role", privileges: "SELECT" },
       { table_name: "erpnext_postings", grantee: "authenticated", privileges: "SELECT" },
       { table_name: "erpnext_postings", grantee: "service_role", privileges: "SELECT" },
+      { table_name: "erpnext_sync_state", grantee: "authenticated", privileges: "SELECT" },
+      { table_name: "erpnext_sync_state", grantee: "service_role", privileges: "SELECT" },
     ]);
   });
 
@@ -269,7 +276,7 @@ desc("20261214100000_erpnext_records.sql", () => {
         WHERE relnamespace = 'public'::regnamespace AND relname LIKE 'erpnext\\_%' AND relkind = 'r' ORDER BY 1`,
     );
     expect(rls.every((r) => r.relrowsecurity)).toBe(true);
-    expect(rls).toHaveLength(7);
+    expect(rls).toHaveLength(8);
     const policies = ownerRows<{ tablename: string; cmd: string; roles: string }>(
       `SELECT tablename, cmd, array_to_string(roles, ',') AS roles FROM pg_policies
         WHERE schemaname = 'public' AND tablename LIKE 'erpnext\\_%' ORDER BY 1`,
@@ -281,6 +288,7 @@ desc("20261214100000_erpnext_records.sql", () => {
       { tablename: "erpnext_mapping_tier_items", cmd: "SELECT", roles: "authenticated" },
       { tablename: "erpnext_mappings", cmd: "SELECT", roles: "authenticated" },
       { tablename: "erpnext_postings", cmd: "SELECT", roles: "authenticated" },
+      { tablename: "erpnext_sync_state", cmd: "SELECT", roles: "authenticated" },
     ]);
   });
 
