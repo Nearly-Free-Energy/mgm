@@ -18,7 +18,8 @@ export const POSTING_CODE_MESSAGES: Readonly<Record<PostingCode, string>> = {
   total_mismatch: "The books' total differs from MGM's bill, so the draft is not trusted.",
   connection_changed: "MGM may have created it in the books the connection named before.",
   duplicate_unresolved: "The books refused it as a duplicate, and MGM could not find the record that holds its id.",
-  remote_cancelled: "It was cancelled in ERPNext. Amend or delete it there; MGM will not record it again.",
+  remote_cancelled:
+    "It was cancelled in ERPNext. While it stays cancelled a retry only blocks it again; once it is deleted there, a retry finds it gone.",
   remote_missing: "The books no longer hold the document MGM recorded.",
   source_missing: "Its record is no longer in MGM.",
   customer_missing: "Its customer is no longer in the books.",

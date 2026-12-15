@@ -107,12 +107,19 @@ export function selectionAnswer(saved: SelectionSummary): RouteAnswer {
   };
 }
 
-/** What the job will wait for before it takes a retried posting, in words. */
+/**
+ * What the job will wait for before it takes a retried posting, in words
+ * that hold both before the retry is sent (the confirmation's warnings,
+ * ./surface/prepare-retry.ts) and after (retryAnswer, which says first
+ * whether the posting was queued or was already waiting).
+ */
 export const RETRY_WAITS_FOR_MESSAGES: Readonly<Record<NonNullable<RetryAnswer["waits_for"]>, string>> = {
-  connection_test: "Queued, but nothing is recorded until the connection passes its test again.",
-  mapping: "Queued, but nothing is recorded until the account mapping is saved.",
-  customer: "Queued. It waits until its customer is recorded in ERPNext.",
-  cutover: "Queued, but its bill is before the cut-over date, so it is not recorded unless the date moves.",
+  plugins: "Nothing is recorded while billing or community management is off for this organization.",
+  connection_test: "Nothing is recorded until the connection passes its test again.",
+  mapping: "Nothing is recorded until the account mapping is saved.",
+  customer: "It waits until its customer is recorded in ERPNext.",
+  cutover: "Its bill is before the cut-over date, so it is not recorded unless the date moves.",
+  backoff: "Its last try failed, so the job tries it again later, within 12 hours.",
 };
 
 /**
@@ -121,11 +128,14 @@ export const RETRY_WAITS_FOR_MESSAGES: Readonly<Record<NonNullable<RetryAnswer["
  * watcher's count of postings that need attention may have changed.
  */
 export function retryAnswer(answer: RetryAnswer): RouteAnswer {
+  const waits = answer.waits_for ? RETRY_WAITS_FOR_MESSAGES[answer.waits_for] : null;
   const message =
     answer.outcome === "unchanged"
-      ? "Already waiting for the next run."
-      : answer.waits_for
-        ? RETRY_WAITS_FOR_MESSAGES[answer.waits_for]
+      ? waits
+        ? `Already waiting. ${waits}`
+        : "Already waiting for the next run."
+      : waits
+        ? `Queued. ${waits}`
         : "Queued: the next run, within 15 minutes, tries it again.";
   return {
     status: 200,

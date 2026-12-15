@@ -15,7 +15,8 @@
  *   claim            fn_erpnext_claim: postings due, held for this run
  *   beginCreate      fn_erpnext_begin_create: just before each insert
  *   recordRemote     fn_erpnext_record_remote: the document's name in the books
- *   settle           fn_erpnext_settle: a posting's outcome
+ *   settle           fn_erpnext_settle: a posting's outcome, or
+ *                    fn_erpnext_create_refused for `create_refused`
  *   releaseUnstarted fn_erpnext_release_unstarted: claimed, not started
  *   customerMissing  fn_erpnext_customer_missing: an invoice's customer gone from the books
  *   mark             fn_erpnext_sync_mark: how the organization's part ended
@@ -98,7 +99,13 @@ export type RecordRemoteAnswer = "recorded" | "blocked";
 /** Whether fn_erpnext_customer_missing blocked the customer posting; the invoice waits either way. */
 export type CustomerMissingAnswer = "blocked" | "unchanged";
 
-/** What fn_erpnext_settle takes: an outcome and the code it needs. */
+/**
+ * What fn_erpnext_settle takes: an outcome and the code it needs. One more,
+ * `create_refused`, goes to fn_erpnext_create_refused instead (migration
+ * 20261215110000 header item 6): the books refused the insert itself
+ * (`erpnext_rejected`), so the posting is blocked with that code and is no
+ * longer a create of unknown result.
+ */
 export type Settlement =
   | { outcome: "posted"; postedTotal: number | null }
   | { outcome: "drafted"; postedTotal: number }
@@ -106,7 +113,8 @@ export type Settlement =
   | { outcome: "blocked"; code: BlockedCode }
   | { outcome: "held"; code: HeldCode }
   | { outcome: "skipped"; code: "invoice_empty" }
-  | { outcome: "release"; code: OrganizationCode | null };
+  | { outcome: "release"; code: OrganizationCode | null }
+  | { outcome: "create_refused" };
 
 /** The status a posting has after fn_erpnext_settle. */
 export type PostingStatus = "pending" | "held" | "drafted" | "posted" | "blocked" | "failed" | "skipped";

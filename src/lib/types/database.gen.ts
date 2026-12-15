@@ -3197,6 +3197,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_erpnext_create_refused: {
+        Args: { _posting: string; _run: string; _worker: string }
+        Returns: string
+      }
       fn_erpnext_customer_missing: {
         Args: {
           _posting: string
@@ -3396,6 +3400,10 @@ export type Database = {
       }
       fn_erpnext_sync_tick: {
         Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fn_erpnext_waiting_count: {
+        Args: { _before: string; _kinds: string[]; _org_id: string }
         Returns: number
       }
       fn_finalize_user_invitation: {

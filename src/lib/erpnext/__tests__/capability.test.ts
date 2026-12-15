@@ -148,8 +148,8 @@ describe("ErpnextCapability's reads, selection and retry", () => {
     expect((await off.capability.getPosting("p")).ok).toBe(true);
 
     const refused = pagesWith({
-      retryPosting: vi.fn(async () => ({ data: null, error: { code: "55000", details: "erpnext_retry_cancelled", message: "x" } })),
+      retryPosting: vi.fn(async () => ({ data: null, error: { code: "55000", details: "erpnext_retry_other_books", message: "x" } })),
     });
-    expect(await refused.capability.retryPosting("p")).toMatchObject({ ok: false, status: 409, code: "erpnext_retry_cancelled" });
+    expect(await refused.capability.retryPosting("p")).toMatchObject({ ok: false, status: 409, code: "erpnext_retry_other_books" });
   });
 });

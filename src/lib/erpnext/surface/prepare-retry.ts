@@ -15,6 +15,9 @@ import "server-only";
  *     customer is created for the same tenant;
  *   - remote_missing, an invoice: a deleted draft is drafted again;
  *   - a create of unknown result: MGM looks in these books for it first;
+ *   - remote_cancelled: a document still cancelled in ERPNext is only
+ *     blocked again; one deleted there since is found gone, and a further
+ *     retry records it again;
  *   - invoice_not_ready: an issued bill does not change, so unless it was
  *     corrected it is blocked again;
  *   - what the job will wait for first: the connection's test, the
@@ -79,6 +82,11 @@ export async function prepareRetryPosting(
       );
     } else if (p.remote_name === null && p.connection_version !== null && !sentToOtherBooks(p, c)) {
       warnings.push("An earlier attempt may have reached the books. MGM looks in these books for it first, and creates it only if it is not there.");
+    }
+    if (p.last_error_code === "remote_cancelled") {
+      warnings.push(
+        "A document still cancelled in ERPNext is only blocked again. If it was deleted there, the next run finds it gone, and retrying it then records it again."
+      );
     }
     if (p.last_error_code === "invoice_not_ready") {
       warnings.push("An issued bill does not change, so unless it was corrected the posting is blocked again.");

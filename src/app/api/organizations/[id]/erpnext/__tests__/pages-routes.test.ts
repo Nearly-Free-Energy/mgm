@@ -210,6 +210,12 @@ describe("POST /api/organizations/[id]/erpnext/postings/[postingId]/retry", () =
     });
     mocks.rpc.mockResolvedValue({ data: [{ outcome: "unchanged", status: "pending", waits_for: null }], error: null });
     expect(await (await runRetry()).json()).toMatchObject({ retried: false, message: "Already waiting for the next run." });
+    mocks.rpc.mockResolvedValue({ data: [{ outcome: "unchanged", status: "pending", waits_for: "backoff" }], error: null });
+    expect(await (await runRetry()).json()).toMatchObject({
+      retried: false,
+      waits_for: "backoff",
+      message: "Already waiting. Its last try failed, so the job tries it again later, within 12 hours.",
+    });
     expect(mocks.service).not.toHaveBeenCalled();
   });
 

@@ -11,8 +11,8 @@
  * waiting, recorded, all. Newest change first, 50 a page.
  *
  * A row offers `erpnext.retry-posting` ("Retry now") only where the retry
- * function would take it: failed, or blocked with any code but
- * `remote_cancelled`, while its kind is on, and not a create of unknown
+ * function would take it: failed or blocked, while its kind is on, and not
+ * a create of unknown
  * result sent to books the connection no longer names (whose reason says to
  * point the connection back). It links "Open in ERPNext" only where a
  * document's name is recorded and the books still hold it (not
@@ -62,7 +62,7 @@ const filterCount = (show: PostingFilter, c: PostingCounts) =>
 /** Whether the retry function would take the posting (20261215110000 header item 3). */
 export function retryOffered(posting: PostingRecord, connection: ReasonContext["connection"]): boolean {
   if (!connection) return false;
-  const needsAttention = posting.status === "failed" || (posting.status === "blocked" && posting.last_error_code !== "remote_cancelled");
+  const needsAttention = posting.status === "failed" || posting.status === "blocked";
   const kindOn = posting.kind === "customer" ? connection.customers_mode === "on" : connection.invoices_mode !== "off";
   return needsAttention && kindOn && !sentToOtherBooks(posting, connection);
 }

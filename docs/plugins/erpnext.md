@@ -50,11 +50,11 @@ A posting that needs attention (*Needs attention* or *Failed*) offers **Retry no
 | Code | Retry now |
 |---|---|
 | any `failed` posting | Offered: eight more attempts. |
-| `erpnext_rejected`, `invoice_not_ready`, `currency_mismatch`, `source_missing`, `duplicate_unresolved`, `total_mismatch` | Offered, once the cause is fixed in ERPNext or MGM; otherwise it is blocked again. An issued bill does not change, so `invoice_not_ready` blocks again unless the bill was corrected. |
+| `erpnext_rejected`, `invoice_not_ready`, `currency_mismatch`, `source_missing`, `duplicate_unresolved`, `total_mismatch` | Offered, once the cause is fixed in ERPNext or MGM; otherwise it is blocked again. An issued bill does not change, so `invoice_not_ready` blocks again unless the bill was corrected. ERPNext refusing a document it was asked to create means it holds none, so that retry is offered whatever the connection names now. |
 | `customer_missing` | Offered; the invoice still waits for its customer. |
 | `remote_missing` | Offered. MGM forgets the document's name and looks in ERPNext for one carrying its source id, creating one only when none does. A deleted draft is drafted again. A customer merged into another in ERPNext no longer carries MGM's id, so a second customer is created for the tenant: undo the merge, or put the tenant's `mgm_source_id` on the customer that remains, first. |
 | `connection_changed` | Offered while the connection names the books the document was sent to: MGM looks there for it before creating anything. A key or secret change, which keeps the books, blocks a posting whose create had an unknown result; retry clears it. When the address or company has changed since, the posting says to point the connection back to those books to retry it. |
-| `remote_cancelled` | Not offered: the cancelled document keeps MGM's id in ERPNext, so a retry would only block it again. Amend or delete it in ERPNext. |
+| `remote_cancelled` | Offered. While the document stays cancelled in ERPNext it keeps MGM's id there, and a retry only blocks it again. Once it is deleted there, a retry finds it gone (`remote_missing`), and retrying that records it again. |
 | `held`, `drafted`, `posted`, `skipped` | Not offered: a held posting goes on by itself once the mapping or the bill changes. |
 
 Nothing is offered while its kind (customers or invoices) is turned off.
@@ -165,7 +165,7 @@ Its code says why it is not done:
 | `erpnext_rejected` | `blocked` | ERPNext refused the record. Check the customer or bill against ERPNext's own rules for it. |
 | `total_mismatch` | `blocked` | The draft's totals differ from the bill's. The draft is in ERPNext; compare the two before anyone submits it. With *quantity* tier lines this is ERPNext's rounding; *amount* lines always agree. |
 | `remote_missing` | `blocked` | The document MGM recorded is no longer in ERPNext: someone deleted it. |
-| `remote_cancelled` | `blocked` | The invoice was cancelled in ERPNext. |
+| `remote_cancelled` | `blocked` | The invoice was cancelled in ERPNext. Delete it there, then [Retry now](#retry-now). |
 | `customer_missing` | `pending` | The invoice's customer is no longer in ERPNext. The customer is marked `blocked` with `remote_missing`, and the invoice waits until the customer is recorded again, then goes on by itself. |
 | `duplicate_unresolved` | `blocked` | ERPNext said the source id is taken, but MGM could not find the document that has it. |
 | `connection_changed` | `blocked` | The connection changed (its key or secret included) while a document's creation was in flight, so whether it reached the books it was meant for is not known. [Retry now](#retry-now) once the connection names those books. |

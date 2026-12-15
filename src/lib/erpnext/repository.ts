@@ -141,7 +141,7 @@ export type SaveSelectionValues = {
 export type RetryAnswer = {
   outcome: "retried" | "unchanged";
   status: "pending";
-  waits_for: "connection_test" | "mapping" | "customer" | "cutover" | null;
+  waits_for: "plugins" | "connection_test" | "mapping" | "customer" | "cutover" | "backoff" | null;
 };
 
 export interface ErpnextRepository {

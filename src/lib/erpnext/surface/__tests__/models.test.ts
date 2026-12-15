@@ -157,7 +157,8 @@ describe("the postings page", () => {
     const c = CONNECTION;
     expect(retryOffered(posting({ status: "failed", last_error_code: "attempts_exhausted" }), c)).toBe(true);
     expect(retryOffered(posting({}), c)).toBe(true);
-    expect(retryOffered(posting({ last_error_code: "remote_cancelled" }), c)).toBe(false);
+    // A cancelled document: a retry reads it again, and a deleted one is then remote_missing.
+    expect(retryOffered(posting({ last_error_code: "remote_cancelled", remote_name: "CUST-1" }), c)).toBe(true);
     for (const status of ["pending", "held", "drafted", "posted", "skipped"] as const) {
       expect(retryOffered(posting({ status }), c), status).toBe(false);
     }

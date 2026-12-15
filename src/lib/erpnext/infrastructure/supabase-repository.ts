@@ -208,9 +208,14 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
         .eq("org_id", organizationId)
         .not("remote_name", "is", null);
       const kinds = options.waitingKinds ?? [];
+      // Only what the job could still take: an invoice whose bill is before
+      // the cut-over waits for good and is left out (fn_erpnext_waiting_count,
+      // 20261215110000 header item 7), read with the caller's own client.
       const waitingBefore =
         options.waitingBefore !== undefined && kinds.length > 0
-          ? count(POSTING_FILTERS.waiting).in("kind", [...kinds]).lt("updated_at", options.waitingBefore)
+          ? supabase
+              .rpc("fn_erpnext_waiting_count", { _org_id: organizationId, _before: options.waitingBefore, _kinds: [...kinds] })
+              .then((answer) => outcome<number>(answer))
           : null;
       const answers = await Promise.all([
         count(POSTING_FILTERS.attention),
@@ -218,7 +223,6 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
         count(POSTING_FILTERS.recorded),
         count(["skipped"]),
         named,
-        ...(waitingBefore ? [waitingBefore] : []),
       ]);
       const values: number[] = [];
       for (const answer of answers) {
@@ -226,7 +230,13 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
         if (n.error) return n;
         values.push(n.data);
       }
-      const [attention, waiting, recorded, skipped, namedCount, before] = values;
+      let before: number | undefined;
+      if (waitingBefore) {
+        const n = await waitingBefore;
+        if (n.error) return n;
+        before = n.data;
+      }
+      const [attention, waiting, recorded, skipped, namedCount] = values;
       const counts: PostingCounts = {
         attention,
         waiting,

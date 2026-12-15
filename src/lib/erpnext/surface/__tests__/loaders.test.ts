@@ -183,7 +183,7 @@ describe("the ERPNext actions' steps", () => {
     expect(step.ok && step.model.facts[0].value.text).toBe("Customer · Example Tenant");
     expect(step.ok && step.model.warnings.join(" ")).toContain("a second customer is created for the same tenant");
     // No mapping is saved in this fixture.
-    expect(step.ok && step.model.warnings.at(-1)).toBe("Queued, but nothing is recorded until the account mapping is saved.");
+    expect(step.ok && step.model.warnings.at(-1)).toBe("Nothing is recorded until the account mapping is saved.");
     erpnext.getPosting.mockResolvedValueOnce({ ok: true, data: null });
     expect(await prepareRetryPosting(req(), { params: { id: ORG, postingId: POSTING } })).toMatchObject({ ok: false, status: 404 });
     expect(await prepareRetryPosting(req(), { params: { id: ORG, postingId: "nope" } })).toMatchObject({ ok: false, status: 404 });

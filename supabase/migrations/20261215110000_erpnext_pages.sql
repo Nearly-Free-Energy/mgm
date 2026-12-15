@@ -1,6 +1,6 @@
 -- The ERPNext plugin's pages: a person's retry of a posting that needs
 -- attention (RFC #494 § 6.3, § 14; the decisions of 14 December 2026 on
--- #494, item 5; ADR-012 D15, resolved here, D19 and D24).
+-- #494, item 5; ADR-012 D15, resolved here, D19, D24, D30 and D31).
 --
 --  1. What this adds:
 --       - four columns on erpnext_postings: create_base_url and
@@ -10,13 +10,18 @@
 --         lists an organization's postings by status, newest change first;
 --       - fn_erpnext_begin_create, re-issued to record those books
 --         (item 2);
---       - fn_erpnext_retry_posting, a person's retry (item 3).
+--       - fn_erpnext_retry_posting, a person's retry (item 3);
+--       - fn_erpnext_create_refused, the job's block of a create the books
+--         refused (item 6);
+--       - fn_erpnext_waiting_count, the waiting postings the job could take
+--         (item 7).
 --     Nothing else: no policy, grant or other function changes.
 --
 --  2. create_base_url and create_company. fn_erpnext_begin_create writes
 --     them with connection_version, from the connection row it holds FOR
 --     SHARE, just before each insert in the books, and nothing else writes
---     them but the retry (item 3e). They say which books a create of
+--     them but the retry (items 3d, 3e) and fn_erpnext_create_refused, which
+--     clears them (item 6). They say which books a create of
 --     unknown result may have reached, which the connection version alone
 --     does not: a key rotation moves the version and keeps the books. The
 --     body is 20261215100000's, with only those two columns added to its
@@ -37,10 +42,6 @@
 --          erpnext_retry_not_offered  55000  the posting does not need
 --                                            attention: it is held,
 --                                            drafted, posted or skipped;
---          erpnext_retry_cancelled    55000  blocked remote_cancelled: the
---                                            cancelled document keeps the
---                                            unique source id, so a retry
---                                            would only block it again;
 --          erpnext_retry_mode_off     55000  its kind is off in the
 --                                            selection, so the job would
 --                                            not take it;
@@ -52,8 +53,13 @@
 --        the status checks: a second send of the same retry, or one while
 --        the job holds the posting, writes nothing.
 --     b. Which postings: every failed one (eight attempts used, or a code
---        the books answered that many times), and every blocked one but
---        remote_cancelled. Each code's reason is in ADR-012 D19.
+--        the books answered that many times), and every blocked one. Each
+--        code's reason is in ADR-012 D19. remote_cancelled included: the job
+--        reads a posting with a recorded name by that name, so a document
+--        still cancelled is only blocked remote_cancelled again, and one
+--        deleted in the books since is blocked remote_missing, which a
+--        retry then records again (item 3e). Nothing else ever reads it
+--        again, so without the retry it would need attention for good.
 --     c. What it writes: status pending, attempt_count 0, next_retry_at,
 --        last_error_code, run_id and lease_expires_at cleared, retried_at
 --        now() and retried_by the caller. The attempts restart, so a failed
@@ -81,12 +87,16 @@
 --        again; a deleted draft is drafted again).
 --     f. It answers (outcome, status, waits_for): 'retried' or 'unchanged';
 --        the status afterwards, always pending; and what the job will wait
---        for before it takes the posting, read in the same transaction:
---        'connection_test' (the connection as it stands has not passed its
---        test), 'mapping' (no mapping is saved, D3), 'customer' (an
---        invoice whose customer is not recorded, fn_erpnext_posting_due),
---        'cutover' (an invoice whose bill has no issue date, or is before
---        the cut-over, or there is none), else NULL.
+--        for before it takes the posting, read in the same transaction, the
+--        first that applies of: 'plugins' (billing or community management
+--        is off, so fn_erpnext_sync_due takes no run for the organization;
+--        ERPNext depends on both, so normally unreachable), 'connection_test'
+--        (the connection as it stands has not passed its test), 'mapping'
+--        (no mapping is saved, D3), 'customer' (an invoice whose customer is
+--        not recorded, fn_erpnext_posting_due), 'cutover' (an invoice whose
+--        bill has no issue date, or is before the cut-over, or there is
+--        none), 'backoff' (a pending posting answered 'unchanged' whose
+--        next_retry_at, at most 12 hours away, has not come), else NULL.
 --     g. Grants: it decides its caller by auth.uid(), so it is granted to
 --        authenticated alone (CLAUDE.md, "Migration conventions — SECURITY
 --        DEFINER grants"), and to nothing else: not service_role, not
@@ -111,7 +121,40 @@
 --  5. The DETAIL codes above are in ERPNEXT_REFUSALS
 --     (src/lib/erpnext/refusals.ts); refusals.test.ts reads them here.
 --
---  6. Rollback:
+--  6. fn_erpnext_create_refused(_worker, _run, _posting): the job's block
+--     of a posting whose insert the books refused with a 4xx answer that is
+--     not a duplicate (erpnext_rejected, from insertDraft alone,
+--     src/lib/erpnext/sync-posting.ts). Such an answer means the books
+--     created nothing, so in the same transaction as the block it clears
+--     connection_version, create_base_url and create_company, which
+--     fn_erpnext_begin_create wrote just before the insert: the posting is
+--     no longer a create of unknown result. Without that, once the
+--     connection moved to other books (which the in-use check allows, since
+--     no name is recorded) the claim's repair guard and the retry's other-
+--     books check (item 3d) would hold it blocked for good, about books
+--     that hold nothing of it. Every other block keeps them, since a
+--     refusal by any other call says nothing about an earlier insert. It is
+--     a worker function like the job's others: fn_worker_lease_live first,
+--     then the posting FOR UPDATE, which must be pending, held by this run
+--     and unnamed (erpnext_posting_not_claimed otherwise); arguments
+--     missing raise erpnext_create_refused_arguments (22023). It answers
+--     'blocked'. Granted to service_role alone (20261215100000 header
+--     item 5).
+--
+--  7. fn_erpnext_waiting_count(_org_id, _before, _kinds): how many of the
+--     organization's pending or held postings of those kinds last changed
+--     before _before and could still be taken by the job: an invoice counts
+--     only while its bill is issued on or after the cut-over, as
+--     fn_erpnext_posting_due requires, so moving the cut-over later does not
+--     leave the bills it excluded counted as waiting for good. The
+--     erpnext.attention watcher's "waited more than a day" reads it. It is
+--     SECURITY INVOKER, so the caller's own read policies decide what it
+--     sees (staff of the organization), and is granted to authenticated
+--     alone: the service role and mgm_agent have no use for it.
+--
+--  8. Rollback:
+--       DROP FUNCTION IF EXISTS public.fn_erpnext_waiting_count(UUID, TIMESTAMPTZ, TEXT[]);
+--       DROP FUNCTION IF EXISTS public.fn_erpnext_create_refused(UUID, UUID, UUID);
 --       DROP FUNCTION IF EXISTS public.fn_erpnext_retry_posting(UUID, UUID);
 --       re-issue fn_erpnext_begin_create as 20261215100000 wrote it;
 --       DROP INDEX IF EXISTS public.erpnext_postings_page_idx;
@@ -260,10 +303,6 @@ BEGIN
       RAISE EXCEPTION 'erpnext_retry_not_offered: only a blocked or failed posting is retried'
         USING ERRCODE = '55000', DETAIL = 'erpnext_retry_not_offered';
     END IF;
-    IF v_p.status = 'blocked' AND v_p.last_error_code = 'remote_cancelled' THEN
-      RAISE EXCEPTION 'erpnext_retry_cancelled: the cancelled document in the books keeps MGM''s id'
-        USING ERRCODE = '55000', DETAIL = 'erpnext_retry_cancelled';
-    END IF;
     IF (v_p.kind = 'customer' AND v_conn.customers_mode <> 'on')
        OR (v_p.kind = 'sales_invoice' AND v_conn.invoices_mode = 'off') THEN
       RAISE EXCEPTION 'erpnext_retry_mode_off: MGM does not record this kind of document now'
@@ -310,6 +349,8 @@ BEGIN
 
   -- Header item 3f.
   v_waits := CASE
+    WHEN NOT public.mgm_plugin_enabled_for_org(_org_id, 'billing')
+      OR NOT public.mgm_plugin_enabled_for_org(_org_id, 'community-management') THEN 'plugins'
     WHEN v_conn.verified_version IS DISTINCT FROM v_conn.version THEN 'connection_test'
     WHEN NOT EXISTS (SELECT 1 FROM public.erpnext_mappings m WHERE m.org_id = _org_id) THEN 'mapping'
     WHEN v_p.kind = 'sales_invoice' AND NOT EXISTS (
@@ -319,6 +360,8 @@ BEGIN
            SELECT 1 FROM public.billing_line_items b
             WHERE b.id = v_p.source_id AND b.issue_date IS NOT NULL
               AND v_conn.cutover_date IS NOT NULL AND b.issue_date >= v_conn.cutover_date) THEN 'cutover'
+    -- Only a posting left pending: a retry clears next_retry_at.
+    WHEN v_p.next_retry_at IS NOT NULL AND v_p.next_retry_at > now() THEN 'backoff'
     ELSE NULL
   END;
 
@@ -330,3 +373,77 @@ $$;
 -- does not carry, so it is granted to authenticated alone.
 REVOKE EXECUTE ON FUNCTION public.fn_erpnext_retry_posting(UUID, UUID) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.fn_erpnext_retry_posting(UUID, UUID) TO authenticated;
+
+-- ── 4. fn_erpnext_create_refused ────────────────────────────────────────
+-- Header item 6.
+CREATE OR REPLACE FUNCTION public.fn_erpnext_create_refused(_worker UUID, _run UUID, _posting UUID)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_p public.erpnext_postings%ROWTYPE;
+BEGIN
+  IF _worker IS NULL OR _run IS NULL OR _posting IS NULL THEN
+    RAISE EXCEPTION 'erpnext_create_refused_arguments: a worker, a run and a posting'
+      USING ERRCODE = '22023', DETAIL = 'erpnext_create_refused_arguments';
+  END IF;
+
+  PERFORM public.fn_worker_lease_live(_worker, 'erpnext-sync', _run);
+
+  SELECT * INTO v_p FROM public.erpnext_postings p WHERE p.id = _posting FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'erpnext_posting_not_found: no posting %', _posting
+      USING ERRCODE = 'P0002', DETAIL = 'erpnext_posting_not_found';
+  END IF;
+  IF v_p.run_id IS DISTINCT FROM _run OR v_p.status <> 'pending' OR v_p.remote_name IS NOT NULL THEN
+    RAISE EXCEPTION 'erpnext_posting_not_claimed: posting % is not an unnamed posting this run holds', _posting
+      USING ERRCODE = '55000', DETAIL = 'erpnext_posting_not_claimed';
+  END IF;
+
+  UPDATE public.erpnext_postings
+     SET status = 'blocked',
+         last_error_code = 'erpnext_rejected',
+         next_retry_at = NULL,
+         connection_version = NULL,
+         create_base_url = NULL,
+         create_company = NULL,
+         run_id = NULL,
+         lease_expires_at = NULL,
+         updated_at = now()
+   WHERE id = _posting;
+  RETURN 'blocked';
+END;
+$$;
+
+-- As 20261215100000 header item 5.
+REVOKE EXECUTE ON FUNCTION public.fn_erpnext_create_refused(UUID, UUID, UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_erpnext_create_refused(UUID, UUID, UUID) TO service_role;
+
+-- ── 5. fn_erpnext_waiting_count ─────────────────────────────────────────
+-- Header item 7. The invoice condition is fn_erpnext_posting_due's; if that
+-- changes, change this with it.
+CREATE OR REPLACE FUNCTION public.fn_erpnext_waiting_count(_org_id UUID, _before TIMESTAMPTZ, _kinds TEXT[])
+RETURNS INTEGER
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+  SELECT count(*)::INTEGER
+    FROM public.erpnext_postings p
+    LEFT JOIN public.erpnext_connections c ON c.org_id = p.org_id
+   WHERE p.org_id = _org_id
+     AND p.status IN ('pending', 'held')
+     AND p.kind = ANY (_kinds)
+     AND p.updated_at < _before
+     AND (p.kind <> 'sales_invoice' OR EXISTS (
+           SELECT 1 FROM public.billing_line_items b
+            WHERE b.id = p.source_id AND b.issue_date IS NOT NULL
+              AND c.cutover_date IS NOT NULL AND b.issue_date >= c.cutover_date));
+$$;
+
+-- Header item 7: read by the person's own client alone.
+REVOKE EXECUTE ON FUNCTION public.fn_erpnext_waiting_count(UUID, TIMESTAMPTZ, TEXT[]) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.fn_erpnext_waiting_count(UUID, TIMESTAMPTZ, TEXT[]) TO authenticated;

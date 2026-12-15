@@ -10,6 +10,10 @@
  *   - what it writes for each code it retries, the books a create of
  *     unknown result went to (create_*, which begin_create now records),
  *     and what the job will wait for;
+ *   - fn_erpnext_create_refused, the job's block of an insert the books
+ *     refused, which clears the create's books;
+ *   - fn_erpnext_waiting_count, which leaves out invoices before the
+ *     cut-over;
  *   - against the job: a posting the job holds is left alone, a retry
  *     waits for a settle or a save in progress and then acts on what they
  *     committed, the claim skips a posting a retry holds, and a retry and
@@ -337,13 +341,12 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     expect((await read(F.customer)).status).toBe("blocked");
   });
 
-  it("refuses a posting that does not need attention, a cancelled document and a kind that is off", async () => {
+  it("refuses a posting that does not need attention and a kind that is off", async () => {
     const cases: [Seed, string][] = [
       [{ id: F.customer, status: "held", code: "invoice_not_issued" }, "erpnext_retry_not_offered"],
       [{ id: F.customer, status: "posted", remoteName: "CUST-1" }, "erpnext_retry_not_offered"],
       [{ id: F.customer, kind: "sales_invoice", source: F.bA1, status: "drafted", remoteName: "INV-1" }, "erpnext_retry_not_offered"],
       [{ id: F.customer, kind: "sales_invoice", source: F.bA1, status: "skipped", code: "invoice_empty" }, "erpnext_retry_not_offered"],
-      [{ id: F.customer, status: "blocked", code: "remote_cancelled", remoteName: "CUST-1" }, "erpnext_retry_cancelled"],
     ];
     for (const [posting, detail] of cases) {
       ownerExec(`DELETE FROM public.erpnext_postings WHERE org_id = '${F.orgA}'`);
@@ -396,6 +399,8 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
       { id: F.customer, kind: "sales_invoice", source: F.bA1, status: "blocked", code: "currency_mismatch" },
       { id: F.customer, kind: "sales_invoice", source: F.bA1, status: "blocked", code: "total_mismatch", remoteName: "INV-9" },
       { id: F.customer, kind: "sales_invoice", source: F.bA1, status: "blocked", code: "customer_missing" },
+      // Read again by its name: still cancelled blocks it again, deleted is remote_missing.
+      { id: F.customer, kind: "sales_invoice", source: F.bA1, status: "blocked", code: "remote_cancelled", remoteName: "INV-8" },
     ];
     for (const posting of codes) {
       ownerExec(`DELETE FROM public.erpnext_postings WHERE org_id = '${F.orgA}'`);
@@ -451,11 +456,28 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     expect(await again()).toBe("connection_test");
   });
 
-  it("answers a pending posting unchanged and writes nothing", async () => {
+  it("answers a pending posting unchanged and writes nothing, and says when its next try waits", async () => {
     seed({ id: F.customer, status: "pending", code: "erpnext_timeout", attempts: 2 });
     const before = await read(F.customer);
     expect(await retried(F.customer)).toEqual({ outcome: "unchanged", status: "pending", waits_for: null });
     expect(await read(F.customer)).toEqual(before);
+    ownerExec(`UPDATE public.erpnext_postings SET next_retry_at = now() + interval '2 hours' WHERE id = '${F.customer}'`);
+    const waiting = await read(F.customer);
+    expect(await retried(F.customer)).toEqual({ outcome: "unchanged", status: "pending", waits_for: "backoff" });
+    expect(await read(F.customer)).toEqual(waiting);
+  });
+
+  it("answers that the job waits for billing and community management while either is off", async () => {
+    seed({ id: F.customer, status: "blocked", code: "erpnext_rejected" });
+    ownerExec(`
+      INSERT INTO public.mgm_plugins (org_id, plugin_name, version, enabled) VALUES ('${F.orgA}', 'billing', '0.1.0', false)
+      ON CONFLICT (org_id, plugin_name) DO UPDATE SET enabled = false
+    `);
+    try {
+      expect(await retried(F.customer)).toEqual({ outcome: "retried", status: "pending", waits_for: "plugins" });
+    } finally {
+      ownerExec(`DELETE FROM public.mgm_plugins WHERE org_id = '${F.orgA}' AND plugin_name = 'billing'`);
+    }
   });
 
   // ── The pages' reads ────────────────────────────────────────────────────
@@ -486,6 +508,87 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     expect(attention.data?.postings.map((p) => p.id)).toEqual([F.customer2, F.customer]);
     const counts = await repo.countPostings(F.orgA, { waitingBefore: "2031-01-01T00:00:00Z", waitingKinds: ["customer"] });
     expect(counts.data).toEqual({ attention: 2, waiting: 0, recorded: 1, skipped: 0, named: 1, waitingBefore: 0 });
+  });
+
+  it("counts as waiting long only what the job could take: not an invoice whose bill is before the cut-over", async () => {
+    seed({ id: F.customer, status: "pending", attempts: 0 });
+    seed({ id: F.invoice, kind: "sales_invoice", source: F.bA1, status: "pending", attempts: 0, customer: F.customer });
+    seed({ id: F.other, status: "pending", attempts: 0, org: F.orgOff });
+    ownerExec(`UPDATE public.erpnext_postings SET created_at = now() - interval '2 days', updated_at = now() - interval '2 days' WHERE id IN ('${F.customer}', '${F.invoice}', '${F.other}')`);
+    const repo = createSupabaseErpnextRepository(managerA.client);
+    const before = new Date(Date.now() - 86_400_000).toISOString();
+    const waitingLong = async (kinds: ("customer" | "sales_invoice")[]) =>
+      (await repo.countPostings(F.orgA, { waitingBefore: before, waitingKinds: kinds })).data?.waitingBefore;
+    expect(await waitingLong(["customer", "sales_invoice"])).toBe(2);
+    expect(await waitingLong(["sales_invoice"])).toBe(1);
+    // The cut-over moved past the bill: the invoice no longer counts, though it stays pending.
+    ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}'::date + 1 WHERE org_id = '${F.orgA}'`);
+    expect(await waitingLong(["customer", "sales_invoice"])).toBe(1);
+    expect((await repo.countPostings(F.orgA, {})).data?.waiting).toBe(2);
+    // Another organization's caller reads none of it.
+    const other = await managerB.client.rpc("fn_erpnext_waiting_count", { _org_id: F.orgA, _before: before, _kinds: ["customer"] });
+    expect(other.data).toBe(0);
+  });
+
+  it("fn_erpnext_waiting_count is SECURITY INVOKER and executable by authenticated alone", () => {
+    const [row] = ownerRows<{ definer: boolean; config: string; roles: string | null }>(
+      `SELECT p.prosecdef AS definer, array_to_string(p.proconfig, ',') AS config,
+              (SELECT string_agg(r, ',' ORDER BY r) FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'mgm_agent']) AS r
+                WHERE has_function_privilege(r, p.oid, 'EXECUTE')) AS roles
+         FROM pg_proc p WHERE p.oid = 'public.fn_erpnext_waiting_count(uuid,timestamptz,text[])'::regprocedure`,
+    );
+    expect(row).toEqual({ definer: false, config: "search_path=public, pg_temp", roles: "authenticated" });
+  });
+
+  // ── The job's block of a refused create ─────────────────────────────────
+
+  it("fn_erpnext_create_refused is SECURITY DEFINER, owned by postgres, and executable by service_role alone", () => {
+    const [row] = ownerRows<{ definer: boolean; owner: string; config: string; roles: string | null }>(
+      `SELECT p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner, array_to_string(p.proconfig, ',') AS config,
+              (SELECT string_agg(r, ',' ORDER BY r) FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'mgm_agent']) AS r
+                WHERE has_function_privilege(r, p.oid, 'EXECUTE')) AS roles
+         FROM pg_proc p WHERE p.oid = 'public.fn_erpnext_create_refused(uuid,uuid,uuid)'::regprocedure`,
+    );
+    expect(row).toEqual({ definer: true, owner: "postgres", config: "search_path=public, pg_temp", roles: "service_role" });
+  });
+
+  it("blocks a create the books refused and clears its books, so it can be retried after the connection moves", async () => {
+    seed({ id: F.customer, status: "pending", attempts: 0 });
+    const l = await lease();
+    const repo = createErpnextSyncRepository(svc, l);
+    expect(await repo.claim(F.orgA, "customer", 1, 1, 5)).toEqual([expect.objectContaining({ disposition: "claimed", postingId: F.customer })]);
+    expect(await repo.beginCreate(F.customer, 1)).toBe("ok");
+    expect(await read(F.customer)).toMatchObject({ connection_version: 1, create_base_url: BOOKS.baseUrl });
+    expect(await repo.settle(F.customer, { outcome: "create_refused" })).toBe("blocked");
+    expect(await read(F.customer)).toMatchObject({
+      status: "blocked",
+      last_error_code: "erpnext_rejected",
+      run_id: null,
+      lease_expires_at: null,
+      connection_version: null,
+      create_base_url: null,
+      create_company: null,
+    });
+    // A second call finds it no longer held by the run.
+    expectRefused(
+      (await svc.rpc("fn_erpnext_create_refused", { _worker: l.workerId, _run: l.runId, _posting: F.customer })).error,
+      "55000",
+      "erpnext_posting_not_claimed",
+    );
+    expectRefused(
+      (await svc.rpc("fn_erpnext_create_refused", { _worker: l.workerId, _run: l.runId, _posting: null })).error,
+      "22023",
+      "erpnext_create_refused_arguments",
+    );
+    endRun(l);
+    expectRefused(
+      (await svc.rpc("fn_erpnext_create_refused", { _worker: l.workerId, _run: l.runId, _posting: F.customer })).error,
+      "55000",
+      "worker_lease_not_live",
+    );
+    // The connection moves to other books; the posting is retried there.
+    ownerExec(`UPDATE public.erpnext_connections SET base_url = '${OTHER_BOOKS.baseUrl}', version = 2, verified_version = 2 WHERE org_id = '${F.orgA}'`);
+    expect(await retried(F.customer)).toEqual({ outcome: "retried", status: "pending", waits_for: null });
   });
 
   // ── Against the job ─────────────────────────────────────────────────────

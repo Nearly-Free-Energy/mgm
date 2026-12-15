@@ -20,8 +20,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  *   2. fn_erpnext_retry_posting (20261215110000), with the caller's own
  *      client, checks the same again, then the posting: one of this
  *      organization (404 `erpnext_retry_not_found`), blocked or failed
- *      (409 `erpnext_retry_not_offered`), not a cancelled document (409
- *      `erpnext_retry_cancelled`), of a kind that is on (409
+ *      (409 `erpnext_retry_not_offered`), of a kind that is on (409
  *      `erpnext_retry_mode_off`), and, for a create of unknown result, sent
  *      to the books the connection names now (409
  *      `erpnext_retry_other_books`). It moves the posting to pending with
@@ -32,8 +31,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * nothing, so the action declares repeat "safe".
  *
  * Response: 200 `{ status: "pending", retried, waits_for, message, signals:
- * true }`, `waits_for` one of `connection_test`, `mapping`, `customer`,
- * `cutover` or null; or `{ error, code, field? }`.
+ * true }`, `waits_for` one of `plugins`, `connection_test`, `mapping`,
+ * `customer`, `cutover`, `backoff` (a posting already pending whose next
+ * try is later) or null; or `{ error, code, field? }`.
  */
 export async function POST(
   request: NextRequest,

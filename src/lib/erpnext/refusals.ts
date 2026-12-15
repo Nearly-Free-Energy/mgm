@@ -158,11 +158,6 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
     status: 409,
     message: "Only a posting that is blocked or failed is retried. This one is waiting, held or recorded.",
   },
-  erpnext_retry_cancelled: {
-    status: 409,
-    message:
-      "The document was cancelled in ERPNext and keeps MGM's id there, so a retry would only block it again. Amend or delete it in ERPNext.",
-  },
   erpnext_retry_mode_off: {
     status: 409,
     message: "MGM does not record this kind of document now. Turn it on under What MGM records first.",
