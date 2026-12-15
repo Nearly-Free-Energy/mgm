@@ -231,9 +231,26 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     }
   };
 
+  /**
+   * The posting's tenant or bill is no longer the organization's. A create
+   * of unknown result may have reached the books before it went, so the
+   * document is looked for by the posting's own source id first, and its
+   * name recorded if it is there: a document in the books whose name MGM
+   * never recorded escapes fn_erpnext_save_connection's in-use check
+   * (amendment 6).
+   */
+  async function sourceMissing(fields: readonly string[]): Promise<PostingResult> {
+    if (posting.remoteName === null && posting.createConnectionVersion !== null) {
+      const source = sourceId(deps.organizationId, deps.kind, posting.sourceId);
+      const found = await deps.client.findBySourceId(DOCTYPE_OF[deps.kind], source, fields, options);
+      if (found && !(await recordRemote(found.name))) return { kind: "done" };
+    }
+    return block("source_missing");
+  }
+
   async function customer(): Promise<PostingResult> {
     const [account] = await deps.customerAccounts.get([posting.sourceId], { withContact: deps.mapping.customerContact });
-    if (!account || account.tenantId !== posting.sourceId) return block("source_missing");
+    if (!account || account.tenantId !== posting.sourceId) return sourceMissing(CUSTOMER_FIELDS);
     const source = sourceId(deps.organizationId, "customer", account.tenantId);
 
     if (posting.remoteName !== null) {
@@ -289,7 +306,7 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
 
   async function invoice(): Promise<PostingResult> {
     const [bill] = await deps.issuedInvoices.get([posting.sourceId]);
-    if (!bill || bill.id !== posting.sourceId) return block("source_missing");
+    if (!bill || bill.id !== posting.sourceId) return sourceMissing(INVOICE_FIELDS);
     const source = sourceId(deps.organizationId, "sales_invoice", bill.id);
 
     if (posting.remoteName !== null) {

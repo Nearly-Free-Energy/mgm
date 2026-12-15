@@ -257,6 +257,41 @@ describe("nothing is created twice", () => {
     expect(result.counts.invoices_adopted).toBe(1);
   });
 
+  it.each(["customer", "sales_invoice"] as const)(
+    "records the %s a create of unknown result left in the books before blocking it whose record is gone",
+    async (kind) => {
+      const { repo, books, run, issuedInvoices, customerAccounts } = harness();
+      const recordId = kind === "customer" ? tenantId(1) : billId(1);
+      if (kind === "customer") {
+        customerAccounts.get.mockResolvedValue([]);
+      } else {
+        issuedInvoices.get.mockResolvedValue([]);
+        repo.add("customer", tenantId(1), { status: "posted", remoteName: "Tenant 1" });
+      }
+      const posting = repo.add(kind, recordId, {
+        createVersion: 1,
+        customerPostingId: kind === "sales_invoice" ? `customer:${tenantId(1)}` : null,
+      });
+      const doctype = kind === "customer" ? "Customer" : "Sales Invoice";
+      books.put(doctype, { name: "LEFT-1", docstatus: 0, [SOURCE_ID_FIELD]: sourceId(ORG, kind, recordId) });
+      await run();
+      expect(posting).toMatchObject({ status: "blocked", lastCode: "source_missing", remoteName: "LEFT-1" });
+      expect(books.count("insertDraft")).toBe(0);
+
+      // With no create of unknown result, nothing is looked for.
+      const plain = harness();
+      if (kind === "customer") plain.customerAccounts.get.mockResolvedValue([]);
+      else {
+        plain.issuedInvoices.get.mockResolvedValue([]);
+        plain.repo.add("customer", tenantId(1), { status: "posted", remoteName: "Tenant 1" });
+      }
+      const other = plain.repo.add(kind, recordId, { customerPostingId: kind === "sales_invoice" ? `customer:${tenantId(1)}` : null });
+      await plain.run();
+      expect(other).toMatchObject({ status: "blocked", lastCode: "source_missing", remoteName: null });
+      expect(plain.books.count("findBySourceId", doctype)).toBe(0);
+    }
+  );
+
   it("counts an invoice someone submitted in the books as posted, and a cancelled one as needing attention (D8)", async () => {
     for (const [docstatus, status, code] of [
       [1, "posted", null],
