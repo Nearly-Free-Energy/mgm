@@ -34,7 +34,7 @@ Nothing else ERPNext can do is offered. Its sales pipeline, purchases, stock and
 Someone with the System Manager role in ERPNext does this once, before the connection is tested. MGM never changes ERPNext's setup itself: the test only reports what is missing.
 
 1. **An integration user.** Make a user in ERPNext for MGM alone, not Administrator, and give it an API key and secret (the user's settings, *API Access*). Give it a role of its own with:
-   - Read on Company, Account, Cost Center, Item, Customer Group and Territory: the test, the mapping's lists and the check before each run read those;
+   - Read on Company, Account, Cost Center, Item, UOM (units of measure), Customer Group and Territory: the test, the mapping's lists and the check before each run read those. Without Read on UOM the mapping check stops with `erpnext_forbidden` and the mapping's lists do not load, once any item is sold in kWh;
    - Read, Create and Write on **Customer**: MGM creates a customer for each tenant it bills, and updates only the customers it created;
    - Read, Create and Write on **Sales Invoice**, without Submit: MGM creates drafts and never submits one. Submit is added only when posting comes, with receipts;
    - Create on **Contact**, only if the mapping sends contact details: ERPNext files a customer's email and phone as a Contact.
