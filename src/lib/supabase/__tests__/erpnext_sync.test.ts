@@ -1056,7 +1056,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       try {
         const { scope } = composed.data;
         await scope.load(BillingPlugin, {});
-        await scope.load(CommunityManagementPlugin);
+        await scope.load(CommunityManagementPlugin, {});
         await scope.load(ErpnextPlugin, { sync: { repository } });
         await work({
           issuedInvoices: scope.ctx.get("issuedInvoices")!,
@@ -1099,7 +1099,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
         try {
           const { scope } = composed.data;
           await scope.load(BillingPlugin, {});
-          await scope.load(CommunityManagementPlugin);
+          await scope.load(CommunityManagementPlugin, {});
           await scope.load(ErpnextPlugin, { sync: { repository: repository2 } });
           await work({
             issuedInvoices: scope.ctx.get("issuedInvoices")!,

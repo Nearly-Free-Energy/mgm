@@ -280,7 +280,13 @@ migration `20261215100000`), where it provides `erpnextSync` (the job's
 steps bound to the scope's organization, `src/lib/erpnext/sync.ts`, in
 `REQUEST_SERVICES`) and not the capability, which needs a person; billing
 and community management load into the same scope by the job's name and
-provide only their readers, `issuedInvoices` and `customerAccounts`.
+provide only their readers, `issuedInvoices` and `customerAccounts`. Both
+also provide their readers into every organization's request, on the
+person's own client, community management with a third,
+`organizationMicrogrids` (each microgrid's id and name, with their count),
+and with `contractsOnly` they provide nothing else, no capability and no
+scope service; the ERPNext pages' composers load them so (RFC #494 § 3.2,
+ADR-012 D22).
 
 Monitoring's GUI contribution (`src/lib/monitoring/surface.ts`, registered by
 `MonitoringSurfacePlugin`, MON 6, #473) is the `monitoring.incidents` list,

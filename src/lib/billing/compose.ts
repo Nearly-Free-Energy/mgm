@@ -44,8 +44,14 @@ export const BILLING_PLUGIN_NAME = "billing";
 export { BILLING_PLUGIN_VERSION };
 
 export type BillingPluginConfig = {
-  /** The person's repository; required in an organization's request, unused in a worker's. */
+  /** The person's repository; required in an organization's request unless `contractsOnly`, unused in a worker's. */
   repository?: BillingRepository;
+  /**
+   * In an organization's request: provide the contract alone, not the
+   * capability. A plugin that reads billing only through its contract
+   * (ERPNext's pages, RFC #494 § 3.2) loads it so.
+   */
+  contractsOnly?: boolean;
 };
 
 /**
@@ -71,13 +77,20 @@ function scopedIssuedInvoices(reader: IssuedInvoiceReader, isActive: () => boole
 /**
  * The billing capability plugin, loaded per request.
  *
+ * Its contract is one narrow reader, `issuedInvoices` (./issued-invoices.ts),
+ * bound to the scope's organization and client, filtering to the
+ * organization inside its one query and checking it again on the result.
+ * It is provided into every organization's request, and with
+ * `contractsOnly` nothing else is: no capability and no `billingScope`. The
+ * person's own client reads it, so row-level security holds beside the
+ * filter.
+ *
  * In a worker scope it loads only for the ERPNext plugin's job
- * (ERPNEXT_SYNC_JOB, RFC #494 § 3.2), and there it provides one narrow
- * service, `issuedInvoices` (./issued-invoices.ts), bound to the scope's
- * organization and client (the job's service client, which reads past
- * row-level security, so the reader filters to the organization itself),
- * and nothing else: the capability, which needs a person, is not provided
- * into a worker scope. Any other worker job is refused by
+ * (ERPNEXT_SYNC_JOB, RFC #494 § 3.2), and there it provides that reader
+ * alone, bound to the scope's organization and client (the job's service
+ * client, which reads past row-level security, so the reader filters to the
+ * organization itself): the capability, which needs a person, is not
+ * provided into a worker scope. Any other worker job is refused by
  * requireOrganizationAudience. If another job needs billing, give it its
  * own narrow service and name the job here.
  */
@@ -87,20 +100,18 @@ export const BillingPlugin = {
   apply(ctx: Context, config: BillingPluginConfig) {
     const request = ctx.mgmRequest;
     requireOrganizationAudience(request, "Billing", { workerJobs: [ERPNEXT_SYNC_JOB] });
-    if (request.audience === "worker") {
-      let readable = true;
-      ctx.provide(
-        "issuedInvoices",
-        scopedIssuedInvoices(
-          createIssuedInvoiceReader({ client: request.supabase, organizationId: request.organizationId }),
-          () => readable
-        )
-      );
-      ctx.effect(() => () => {
-        readable = false;
-      });
-      return;
-    }
+    let readable = true;
+    ctx.effect(() => () => {
+      readable = false;
+    });
+    ctx.provide(
+      "issuedInvoices",
+      scopedIssuedInvoices(
+        createIssuedInvoiceReader({ client: request.supabase, organizationId: request.organizationId }),
+        () => readable
+      )
+    );
+    if (request.audience === "worker" || config.contractsOnly) return;
     if (!request.userId) throw new Error("Billing requires an authenticated user");
     if (!config.repository) throw new Error("Billing in an organization's request needs its repository");
     const scope: BillingScope = {
