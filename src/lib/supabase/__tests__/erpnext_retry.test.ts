@@ -14,7 +14,8 @@
  *   - fn_erpnext_create_refused, the job's block of an insert the books
  *     refused, which clears the create's books;
  *   - fn_erpnext_waiting_count, which leaves out invoices before the
- *     cut-over and invoices held for their customer, and the pages'
+ *     cut-over that nothing of was sent and invoices held for their
+ *     customer, and the pages'
  *     filters, which count the latter as needing attention;
  *   - against the job: a posting the job holds is left alone, a retry
  *     waits for a settle or a save in progress and then acts on what they
@@ -543,7 +544,7 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     expect(waiting.data?.postings.map((p) => p.id)).toEqual([F.invoice3]);
   });
 
-  it("counts as waiting long only what the job could take: not an invoice whose bill is before the cut-over", async () => {
+  it("counts as waiting long only what the job could take: not an unsent invoice whose bill is before the cut-over", async () => {
     seed({ id: F.customer, status: "pending", attempts: 0 });
     seed({ id: F.invoice, kind: "sales_invoice", source: F.bA1, status: "pending", attempts: 0, customer: F.customer });
     seed({ id: F.other, status: "pending", attempts: 0, org: F.orgOff });
@@ -558,6 +559,13 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}'::date + 1 WHERE org_id = '${F.orgA}'`);
     expect(await waitingLong(["customer", "sales_invoice"])).toBe(1);
     expect((await repo.countPostings(F.orgA, {})).data?.waiting).toBe(2);
+    // Unless some of it was sent: the job still claims it and looks for it (D33), so it counts.
+    ownerExec(`UPDATE public.erpnext_postings SET connection_version = 1, create_base_url = '${BOOKS.baseUrl}', create_company = '${BOOKS.company}', updated_at = now() - interval '2 days' WHERE id = '${F.invoice}'`);
+    expect(await waitingLong(["customer", "sales_invoice"])).toBe(2);
+    expect(await waitingLong(["sales_invoice"])).toBe(1);
+    ownerExec(`UPDATE public.erpnext_postings SET connection_version = NULL, create_base_url = NULL, create_company = NULL, remote_doctype = 'Sales Invoice', remote_name = 'MGM-2026-00001', updated_at = now() - interval '2 days' WHERE id = '${F.invoice}'`);
+    expect(await waitingLong(["sales_invoice"])).toBe(1);
+    ownerExec(`UPDATE public.erpnext_postings SET remote_doctype = NULL, remote_name = NULL, updated_at = now() - interval '2 days' WHERE id = '${F.invoice}'`);
     // An invoice held for its customer waits for a person, not the job (D32).
     ownerExec(`UPDATE public.erpnext_connections SET cutover_date = '${issueDate}' WHERE org_id = '${F.orgA}'`);
     ownerExec(`UPDATE public.erpnext_postings SET status = 'blocked', last_error_code = 'erpnext_rejected' WHERE id = '${F.customer}'`);

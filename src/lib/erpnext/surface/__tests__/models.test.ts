@@ -284,6 +284,10 @@ describe("the postings page", () => {
     expect(postingReason(invoice, { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe(
       "Its bill is before the cut-over date; the next run skips it."
     );
+    // Already sent: the job looks for it before anything skips it (D33).
+    expect(postingReason(posting({ ...invoice, connection_version: 3 }), { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe(
+      "Its bill is before the cut-over date, but it was sent to ERPNext; the next run looks for it there first."
+    );
     const skipped = posting({ kind: "sales_invoice", status: "skipped", last_error_code: "before_cutover" });
     expect(postingReason(skipped, { ...ctx, issueDate: "2026-11-30" }, NOW)).toBe(
       "Its bill is before the cut-over date; not recorded. Moving the cut-over to 2026-11-30 or earlier records it."

@@ -159,13 +159,20 @@
 --     organization's pending or held postings of those kinds last changed
 --     before _before and wait for the job rather than for a person, by
 --     fn_erpnext_posting_due's rules (20261215100000 header item 4j): an
---     invoice counts only while its bill is issued on or after the
---     cut-over, since one before it is skipped 'before_cutover' and not
---     drafted, so moving the cut-over later does not leave the bills it
---     excluded counted as waiting; and an invoice held 'customer_blocked'
---     is left out, since it waits for a person's retry of its customer and
---     the postings page and the watcher count it with what needs attention
---     (ADR-012 D31, D32). A skipped posting is never counted. The
+--     invoice nothing of which was sent (no remote_name and no
+--     connection_version) counts only while its bill is issued on or after
+--     the cut-over, since one before it is skipped 'before_cutover' by the
+--     next claim and not drafted, so moving the cut-over later does not
+--     leave the bills it excluded counted as waiting; an invoice already
+--     sent counts whatever its bill's date, since the job still claims it,
+--     reads it back or looks it up by source id, and only
+--     fn_erpnext_begin_create skips it (ADR-012 D33); and an invoice held
+--     'customer_blocked' is left out, since it waits for a person's retry
+--     of its customer and the postings page and the watcher count it with
+--     what needs attention (ADR-012 D31, D32). A skipped posting is never
+--     counted, not even one skipped 'before_cutover' whose bill is on or
+--     after the cut-over again, which fn_erpnext_posting_due makes due: the
+--     one difference between the two, decided so (D31). The
 --     erpnext.attention watcher's "waited more than a day" reads it. It is
 --     SECURITY INVOKER, so the caller's own read policies decide what it
 --     sees (staff of the organization), and is granted to authenticated
@@ -378,9 +385,11 @@ GRANT EXECUTE ON FUNCTION public.fn_erpnext_create_refused(UUID, UUID, UUID) TO 
 
 -- ── 4. fn_erpnext_waiting_count ─────────────────────────────────────────
 -- Header item 7. The invoice conditions follow fn_erpnext_posting_due
--- (20261215100000 header item 4j: an invoice before the cut-over is skipped,
--- one whose customer needs a person is held 'customer_blocked'); if that
--- function's rules change, change this with them.
+-- (20261215100000 header item 4j: an invoice before the cut-over is skipped
+-- when nothing of it was sent, remote_name and connection_version both
+-- NULL, its never_sent; one whose customer needs a person is held
+-- 'customer_blocked'); if that function's rules change, change this with
+-- them.
 CREATE OR REPLACE FUNCTION public.fn_erpnext_waiting_count(_org_id UUID, _before TIMESTAMPTZ, _kinds TEXT[])
 RETURNS INTEGER
 LANGUAGE sql
@@ -397,10 +406,12 @@ AS $$
      AND p.updated_at < _before
      AND (p.kind <> 'sales_invoice' OR (
            NOT (p.status = 'held' AND p.last_error_code = 'customer_blocked')
-           AND EXISTS (
-             SELECT 1 FROM public.billing_line_items b
-              WHERE b.id = p.source_id AND b.issue_date IS NOT NULL
-                AND c.cutover_date IS NOT NULL AND b.issue_date >= c.cutover_date)));
+           AND (p.remote_name IS NOT NULL
+             OR p.connection_version IS NOT NULL
+             OR EXISTS (
+               SELECT 1 FROM public.billing_line_items b
+                WHERE b.id = p.source_id AND b.issue_date IS NOT NULL
+                  AND c.cutover_date IS NOT NULL AND b.issue_date >= c.cutover_date))));
 $$;
 
 -- Header item 7: read by the person's own client alone.

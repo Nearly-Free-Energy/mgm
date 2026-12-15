@@ -99,7 +99,11 @@ export function postingReason(posting: PostingRecord, ctx: ReasonContext, now: D
       if (kindOff) return invoice ? "Invoices are off; it waits until they are on." : "Customers are off; it waits until they are on.";
       if (ctx.connection && !ctx.connection.verified) return "Waits for the connection to pass its test.";
       if (invoice && ctx.issueDate !== null && (ctx.connection?.cutover_date == null || ctx.issueDate < ctx.connection.cutover_date)) {
-        return "Its bill is before the cut-over date; the next run skips it.";
+        // Skipped by the claim only when nothing of it was sent; otherwise the job
+        // looks for it in the books first (fn_erpnext_posting_due, ADR-012 D33).
+        return posting.remote_name === null && posting.connection_version === null
+          ? "Its bill is before the cut-over date; the next run skips it."
+          : "Its bill is before the cut-over date, but it was sent to ERPNext; the next run looks for it there first.";
       }
       if (invoice && (ctx.customer?.status === "blocked" || ctx.customer?.status === "failed")) {
         // Held customer_blocked, or about to be (ADR-012 D32).
