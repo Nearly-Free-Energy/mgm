@@ -86,8 +86,12 @@ export const ERPNEXT_REFUSALS: Readonly<Record<string, Omit<ErpnextFailure, "ok"
   erpnext_invalid_selection: { status: 400, message: "Customers are off or on, and invoices off or draft." },
   erpnext_not_connected: { status: 409, message: "Save the ERPNext connection first." },
   erpnext_not_verified: { status: 409, message: "Test the ERPNext connection first." },
-  erpnext_invoices_need_customers: { status: 400, message: "Recording invoices needs customers recorded too." },
-  erpnext_cutover_required: { status: 400, message: "Recording invoices needs the day it starts from." },
+  erpnext_invoices_need_customers: {
+    status: 400,
+    message: "Recording invoices needs customers recorded too.",
+    field: "customers_mode",
+  },
+  erpnext_cutover_required: { status: 400, message: "Recording invoices needs a cut-over date.", field: "cutover_date" },
   erpnext_connection_changed: {
     status: 409,
     message: "The ERPNext connection changed while it was being tested. Test it again.",

@@ -27,11 +27,16 @@ export async function loadMapping(req: SurfaceRequest): Promise<Loaded<LoadedMod
     let lists: ListsRead = { state: "not_connected" };
     if (setup.data.connection) {
       const read = await composed.data.erpnext.listBookOptions();
-      // A connection changed since it was read answers as the lists not read.
+      // A connection changed while its lists were read is said so, not
+      // shown as never saved; one gone meanwhile is not connected.
       if (!read.ok && read.code !== "erpnext_connection_changed" && read.code !== "erpnext_not_connected") {
         return erpnextLoadRefusal(read);
       }
-      lists = read.ok ? { state: "read", result: read.data } : { state: "not_connected" };
+      lists = read.ok
+        ? { state: "read", result: read.data }
+        : read.code === "erpnext_connection_changed"
+          ? { state: "changed" }
+          : { state: "not_connected" };
     }
     let microgrids;
     try {

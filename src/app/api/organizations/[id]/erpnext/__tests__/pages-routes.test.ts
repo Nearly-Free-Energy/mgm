@@ -118,10 +118,11 @@ const json = (method: "PUT" | "POST", path: string, body: unknown) =>
 const runSelection = (body: unknown, id = ORG) => saveSelection(json("PUT", "selection", body), { params: Promise.resolve({ id }) });
 const runRetry = (postingId = POSTING, body: unknown = {}) =>
   retry(json("POST", `postings/${postingId}/retry`, body), { params: Promise.resolve({ id: ORG, postingId }) });
-const runDocument = (postingId = POSTING) =>
-  openDocument(new NextRequest(`http://localhost/api/organizations/${ORG}/erpnext/postings/${postingId}/document`), {
+const runDocument = (postingId = POSTING, headers: Record<string, string> = {}) =>
+  openDocument(new NextRequest(`http://localhost/api/organizations/${ORG}/erpnext/postings/${postingId}/document`, { headers }), {
     params: Promise.resolve({ id: ORG, postingId }),
   });
+const PAGE = { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" };
 
 let posting: Record<string, unknown> | null;
 let connection: Record<string, unknown> | null;
@@ -267,5 +268,21 @@ describe("GET /api/organizations/[id]/erpnext/postings/[postingId]/document", ()
     expect((await runDocument()).status).toBe(403);
     mocks.authorize.mockResolvedValueOnce({ ok: false, reason: "unauthenticated" });
     expect((await runDocument()).status).toBe(401);
+  });
+
+  it("sends a page navigation it refuses back to the page that explains it, never to a page of JSON", async () => {
+    posting = { ...RECORDED, status: "blocked", last_error_code: "remote_missing" };
+    const gone = await runDocument(POSTING, PAGE);
+    expect(gone.status).toBe(303);
+    expect(gone.headers.get("location")).toBe(`http://localhost/organizations/${ORG}/erpnext/postings?show=attention`);
+    expect(gone.headers.get("cache-control")).toBe("no-store");
+    posting = RECORDED;
+    connection = { ...CONNECTION, base_url: "http://books.example.test" };
+    expect((await runDocument(POSTING, PAGE)).headers.get("location")).toBe(`http://localhost/organizations/${ORG}/erpnext`);
+    mocks.authorize.mockResolvedValueOnce({ ok: false, reason: "unauthenticated" });
+    const signedOut = await runDocument(POSTING, PAGE);
+    expect([signedOut.status, signedOut.headers.get("location")]).toEqual([303, `http://localhost/organizations/${ORG}/erpnext/postings?show=attention`]);
+    // A malformed id names no page.
+    expect((await runDocument("x", PAGE)).status).toBe(400);
   });
 });

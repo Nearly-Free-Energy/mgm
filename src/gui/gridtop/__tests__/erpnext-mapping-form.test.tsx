@@ -104,6 +104,26 @@ describe("Gridtop's ERPNext mapping form", () => {
     expect((screen.getByLabelText("Territory") as HTMLElement).tagName).toBe("INPUT");
   });
 
+  it("picks the energy and tier items from every item with amount lines, and only from kWh items with quantity lines", () => {
+    draw({ initial: { ...SAVED, energy_item: "SERVICE" } });
+    const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.textContent);
+    // Quantity lines: a saved item that is in the books but not sold in kWh is marked as such.
+    expect(options("Energy item")).toEqual(["Choose…", "SERVICE (not sold in kWh)", "Electricity (ELEC)", "ELEC-T2"]);
+    expect(screen.getByText("Sold in kWh, since each tier's kWh is its quantity.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Each tier's amount as MGM calculated it"));
+    expect(options("Energy item")).toEqual(["Choose…", "Electricity (ELEC)", "ELEC-T2", "SERVICE"]);
+    expect(options("Tier 2's item")).toEqual(["Choose…", "Electricity (ELEC)", "ELEC-T2", "SERVICE"]);
+    expect(screen.getByText("Any sales item: each tier's line is its amount.")).toBeTruthy();
+  });
+
+  it("types the energy item, and says why, when the books hold no item sold in kWh", () => {
+    draw({ model: model({ ...LISTS, items: list(["SERVICE"]) }), initial: { line_shape: "quantity", customer_contact: false, cost_centers: [], tier_items: [] } });
+    expect((screen.getByLabelText("Energy item") as HTMLElement).tagName).toBe("INPUT");
+    expect(screen.getByText(/The books hold no sales item sold in kWh/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Each tier's amount as MGM calculated it"));
+    expect([...(screen.getByLabelText("Energy item") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["", "SERVICE"]);
+  });
+
   it("sends the whole mapping unchanged, and what is picked", () => {
     const { submit } = draw();
     fireEvent.click(screen.getByRole("button", { name: "Save mapping" }));

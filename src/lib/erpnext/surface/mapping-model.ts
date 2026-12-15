@@ -17,9 +17,11 @@
  * A PUT that replaces the whole mapping, so it is started from this view
  * (`startsFrom: "view"`).
  *
- * The notice says what is missing: no connection; the lists could not be
- * read (the books' closed code's words); a list cut at its 500; a saved
- * name the books' whole list does not hold; microgrids past the 500 listed.
+ * The notice says what is missing: no connection; the connection changed
+ * while its lists were read; the lists could not be read (the books' closed
+ * code's words); a list cut at its 500; no item sold in kWh while lines are
+ * by quantity; a saved name the books' whole list does not hold; microgrids
+ * past the 500 listed.
  */
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import type { Tone } from "@/lib/gui/contract";
@@ -60,7 +62,7 @@ const LIST_TITLES: Readonly<Record<BookListName, string>> = {
 };
 
 /** What the page knows of the books' lists. */
-export type ListsRead = { state: "not_connected" } | { state: "read"; result: BookOptionsResult };
+export type ListsRead = { state: "not_connected" } | { state: "changed" } | { state: "read"; result: BookOptionsResult };
 
 /** A list as the ext carries it: names that fit, labels cut, kWh items marked. */
 function extList(list: BookList, kwh: ReadonlySet<string> | null): MappingExtData["lists"] extends infer L ? (L extends Record<string, infer V> ? V : never) : never {
@@ -151,6 +153,12 @@ export function buildMappingModel({
   if (lists.state === "not_connected" || !setup.connection) {
     notices.push({ tone: "info", text: "Save the connection to the books first; the mapping is picked from their own lists." });
     ext = { read: { state: "not_connected", error: null }, lists: null, microgrids: microgridsExt };
+  } else if (lists.state === "changed") {
+    notices.push({
+      tone: "warning",
+      text: "The connection changed while its lists were read. Reload the page to pick from the books it names now; names can still be typed.",
+    });
+    ext = { read: { state: "failed", error: null }, lists: null, microgrids: microgridsExt };
   } else if ("error" in lists.result) {
     const code = lists.result.error.code;
     notices.push({
@@ -170,6 +178,12 @@ export function buildMappingModel({
       notices.push({
         tone: "info",
         text: `The books hold more ${cutLists.map((n) => LIST_TITLES[n]).join(", ")} than the ${MAPPING_EXT_OPTIONS_MAX} listed; type a name that is not listed.`,
+      });
+    }
+    if ((m?.lineShape ?? "quantity") === "quantity" && options.energyItems.options.length === 0 && options.energyItems.complete) {
+      notices.push({
+        tone: "warning",
+        text: "The books hold no sales item sold in kWh, which lines by quantity need. Create one in ERPNext (unit kWh), or choose lines by amount, which take any sales item.",
       });
     }
     if (m) {

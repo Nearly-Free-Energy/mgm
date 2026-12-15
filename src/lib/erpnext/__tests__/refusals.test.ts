@@ -53,6 +53,14 @@ describe("ERPNext's refusal codes", () => {
       code: "erpnext_invalid_base_url",
       field: "base_url",
     });
+    // The selection form's refusals name its field.
+    expect(erpnextRefusal({ code: "22023", details: "erpnext_cutover_required", message: "x" })).toMatchObject({
+      status: 400,
+      field: "cutover_date",
+    });
+    expect(erpnextRefusal({ code: "22023", details: "erpnext_invoices_need_customers", message: "x" })).toMatchObject({
+      field: "customers_mode",
+    });
     expect(erpnextRefusal({ code: "23514", details: "erpnext_connection_in_use", message: "x" })).toMatchObject({
       status: 409,
       code: "erpnext_connection_in_use",

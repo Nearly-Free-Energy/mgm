@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { composeErpnextReader } from "@/lib/erpnext/compose";
 import { documentUrl } from "@/lib/erpnext/document-link";
 import { DOCUMENT_NOT_RECORDED, DOCUMENT_URL_REFUSED, INVALID_ORGANIZATION, INVALID_POSTING, failureAnswer } from "@/lib/erpnext/responses";
+import { postingsHref, setupHref } from "@/lib/erpnext/surface/names";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -25,9 +26,22 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * (or none), one with no recorded name, or one the books no longer hold
  * (`remote_missing`); 409 `erpnext_url_refused` when the saved address
  * fails the books' URL check; 400 for a malformed id.
+ *
+ * The postings page's link is loaded by the browser itself (openLink), so a
+ * refusal of a request that asks for HTML (a page navigation's Accept)
+ * would leave MGM for a page of JSON. Such a request is sent back instead,
+ * with a 303 and no caching, to the page that explains its state: the
+ * postings that need attention for 401, 403 and 404 (the page itself asks
+ * for a sign-in, refuses the organization, or says the document is gone),
+ * and the setup page, which shows the saved address, for 409. A request
+ * that does not ask for HTML gets the JSON answer above; a malformed id
+ * always does, since no page can be named for it.
  */
+/** Whether the request is a page navigation, which asks for HTML. */
+const wantsPage = (request: NextRequest) => (request.headers.get("accept") ?? "").includes("text/html");
+
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string; postingId: string }> }
 ): Promise<NextResponse> {
   const { id: organizationId, postingId } = await params;
@@ -38,29 +52,28 @@ export async function GET(
     return NextResponse.json(INVALID_POSTING.body, { status: INVALID_POSTING.status });
   }
 
+  /** A refusal: JSON, or a page navigation sent back to the page that explains it. */
+  const refuse = (answer: { status: number; body: unknown }): NextResponse => {
+    if (!wantsPage(request)) return NextResponse.json(answer.body, { status: answer.status });
+    const page = answer.status === 409 ? setupHref(organizationId) : postingsHref(organizationId, { show: "attention" });
+    return new NextResponse(null, {
+      status: 303,
+      headers: { Location: new URL(page, request.nextUrl.origin).toString(), "Cache-Control": "no-store" },
+    });
+  };
+
   const supabase = await createClient();
   const composed = await composeErpnextReader({ supabase, organizationId });
-  if (!composed.ok) {
-    const answer = failureAnswer(composed);
-    return NextResponse.json(answer.body, { status: answer.status });
-  }
+  if (!composed.ok) return refuse(failureAnswer(composed));
   try {
     const posting = await composed.data.erpnext.getPosting(postingId);
-    if (!posting.ok) {
-      const answer = failureAnswer(posting);
-      return NextResponse.json(answer.body, { status: answer.status });
-    }
+    if (!posting.ok) return refuse(failureAnswer(posting));
     const p = posting.data;
-    if (!p || !p.remote_name || !p.remote_doctype || p.last_error_code === "remote_missing") {
-      return NextResponse.json(DOCUMENT_NOT_RECORDED.body, { status: DOCUMENT_NOT_RECORDED.status });
-    }
+    if (!p || !p.remote_name || !p.remote_doctype || p.last_error_code === "remote_missing") return refuse(DOCUMENT_NOT_RECORDED);
     const setup = await composed.data.erpnext.readSetup();
-    if (!setup.ok) {
-      const answer = failureAnswer(setup);
-      return NextResponse.json(answer.body, { status: answer.status });
-    }
+    if (!setup.ok) return refuse(failureAnswer(setup));
     const url = setup.data.connection ? documentUrl(setup.data.connection.base_url, p.remote_doctype, p.remote_name) : null;
-    if (!url) return NextResponse.json(DOCUMENT_URL_REFUSED.body, { status: DOCUMENT_URL_REFUSED.status });
+    if (!url) return refuse(DOCUMENT_URL_REFUSED);
     return new NextResponse(null, {
       status: 302,
       headers: { Location: url, "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" },

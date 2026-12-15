@@ -170,7 +170,8 @@ export function buildPostingsModel({
       rows,
       ...(filters ? { filters } : {}),
       ...(page.next ? { next: postingsHref(organizationId, { show, after: encodeCursor(page.next) }) } : {}),
-      empty: EMPTY[show],
+      // With no postings at all, say how they appear, whatever the filter.
+      empty: total === 0 ? EMPTY.all : EMPTY[show],
     },
   };
 }

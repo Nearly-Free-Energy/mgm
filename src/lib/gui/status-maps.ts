@@ -340,7 +340,7 @@ export const STATUS_MAPS = {
   // test (erpnext.setup): only a verified connection is sent anything.
   erpnextConnection: {
     verified:   { label: "Tested",     tone: "success", dot: true },
-    unverified: { label: "Not tested", tone: "warning"            },
+    unverified: { label: "Test not passed", tone: "warning"       },
     not_saved:  { label: "Not saved",  tone: "neutral"            },
   },
   // What MGM records in the books, per kind (erpnext.setup): customers off

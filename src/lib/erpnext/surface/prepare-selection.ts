@@ -18,6 +18,10 @@ import "server-only";
  * customers on with no date (nothing is recorded, D2); customers alone
  * (only the tenants of bills since the cut-over). The route checks
  * everything again and is the one that decides.
+ *
+ * Dates are shown only as facts, through the format primitives (a warning
+ * is plain text): a moved cut-over is two facts, the date now and the new
+ * one, and the warnings refer to them.
  */
 import type { Ceremony } from "@/lib/gui/contract";
 import type { ActionRequest, Loaded } from "@/lib/gui/surface";
@@ -40,13 +44,13 @@ export function selectionWarnings(before: Selection, after: Selection): string[]
   }
   const on = after.customers === "on" || after.invoices !== "off";
   if (on && before.cutover !== null && after.cutover !== null && after.cutover < before.cutover) {
-    warnings.push(`Bills issued from ${after.cutover} to the day before ${before.cutover} are recorded too.`);
+    warnings.push("Bills issued from the new cut-over date up to the current one are recorded too.");
   }
   if (before.cutover !== null && (after.cutover === null || after.cutover > before.cutover)) {
     warnings.push(
       after.cutover === null
         ? "With no cut-over date, no bill is recorded: those waiting stop, and those already in ERPNext stay."
-        : `Bills issued before ${after.cutover} are no longer recorded: those waiting stop, and those already in ERPNext stay.`
+        : "Bills issued before the new cut-over date are no longer recorded: those waiting stop, and those already in ERPNext stay."
     );
   }
   if (before.customers === "on" && after.customers === "off") {
@@ -87,6 +91,7 @@ export async function prepareSaveSelection(
       parsed?.success === true
         ? { customers: parsed.data.customers_mode, invoices: parsed.data.invoices_mode, cutover: parsed.data.cutover_date ?? null }
         : before;
+    const dateOf = (date: string | null) => (date ? req.fmt.date(date) : req.fmt.text("Not set"));
     return {
       ok: true,
       model: {
@@ -95,7 +100,12 @@ export async function prepareSaveSelection(
         facts: [
           { label: "Customers", value: req.fmt.text(MODE_LABELS[after.customers]) },
           { label: "Invoices", value: req.fmt.text(MODE_LABELS[after.invoices]) },
-          { label: "Cut-over date", value: after.cutover ? req.fmt.date(after.cutover) : req.fmt.text("Not set") },
+          ...(after.cutover === before.cutover
+            ? [{ label: "Cut-over date", value: dateOf(after.cutover) }]
+            : [
+                { label: "Cut-over date now", value: dateOf(before.cutover) },
+                { label: "New cut-over date", value: dateOf(after.cutover) },
+              ]),
         ],
         warnings: selectionWarnings(before, after),
         acknowledgements: [],

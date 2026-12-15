@@ -97,6 +97,22 @@ describe("the setup page", () => {
       { tone: "warning", text: "The last run stopped: The books refused the API key." },
     ]);
   });
+
+  it("gives the setup's next step while a connection is saved and nothing is chosen to record", () => {
+    const off = { ...CONNECTION, customers_mode: "off", invoices_mode: "off" };
+    const next = (setup: ErpnextSetup) => setupNotices(setup, ZERO).map((l) => l.text);
+    expect(next({ ...SETUP, connection: { ...off, verified: false }, mapping: null })).toEqual([
+      "Next, test the connection: MGM records nothing until it passes.",
+    ]);
+    expect(next({ ...SETUP, connection: off, mapping: null })).toEqual(["Next, save the account mapping on the Mapping tab."]);
+    expect(next({ ...SETUP, connection: off })).toEqual(["Next, choose what to record: MGM records nothing in ERPNext now."]);
+  });
+
+  it("labels a connection that has not passed its test as such, tested or not", () => {
+    const model = buildSetupModel({ organizationId: ORG, setup: { ...SETUP, connection: { ...CONNECTION, verified: false } }, counts: ZERO, microgridCount: 1, fmt });
+    const field = model.body.sections.flatMap((s) => s.fields).find((f) => f.key === "connection");
+    expect(JSON.stringify(field?.value)).toContain("Test not passed");
+  });
 });
 
 describe("the mapping page", () => {
@@ -149,6 +165,25 @@ describe("the mapping page", () => {
     expect(model.body.sections.find((s) => s.title === "Cost centres")?.fields).toEqual([
       { key: "cost_center_0e740000-0000-4000-8002-000000000001", label: "Hillside", value: fmt.text("None: its bills are held") },
     ]);
+  });
+
+  it("says when the books hold no item sold in kWh while lines are by quantity, and not with amount lines", () => {
+    const list = (names: string[]) => ({ options: names.map((name) => ({ name })), complete: true });
+    const options = {
+      receivableAccounts: list([]),
+      incomeAccounts: list([]),
+      taxAccounts: list([]),
+      items: list(["SERVICE"]),
+      costCenters: list([]),
+      customerGroups: list([]),
+      territories: list([]),
+      energyItems: list([]),
+    };
+    const notice = (mapping: ErpnextSetup["mapping"]) =>
+      buildMappingModel({ organizationId: ORG, setup: { ...SETUP, mapping }, lists: { state: "read", result: { options } }, microgrids: [], fmt }).notice
+        ?.text ?? "";
+    expect(notice(null)).toContain("The books hold no sales item sold in kWh");
+    expect(notice({ ...MAPPING, energyItem: "SERVICE", lineShape: "amount" })).not.toContain("sold in kWh");
   });
 });
 
@@ -209,7 +244,8 @@ describe("the postings page", () => {
     );
     expect(attention.links).toEqual([{ id: "erpnext.back", label: "ERPNext setup", href: `/organizations/${ORG}/erpnext` }]);
     expect(empty.body.filters).toBeUndefined();
-    expect(empty.body.empty.title).toBe("Nothing needs attention");
+    // No postings at all: how they appear, not that every one is recorded.
+    expect(empty.body.empty.title).toBe("Nothing to record yet");
   });
 
   it("says why an invoice waits", () => {
@@ -309,9 +345,13 @@ describe("the selection's warnings", () => {
     ]);
     expect(selectionWarnings(before, { ...before, invoices: "draft", cutover: "2026-11-01" })).toEqual([
       expect.stringContaining("drafts a sales invoice"),
-      "Bills issued from 2026-11-01 to the day before 2026-12-01 are recorded too.",
+      "Bills issued from the new cut-over date up to the current one are recorded too.",
     ]);
-    expect(selectionWarnings(before, { ...before, cutover: "2026-12-10" })[0]).toContain("Bills issued before 2026-12-10 are no longer recorded");
+    expect(selectionWarnings(before, { ...before, cutover: "2026-12-10" })[0]).toContain("Bills issued before the new cut-over date are no longer recorded");
+    // No warning spells a date: the step's facts show both, formatted.
+    for (const after of [{ ...before, cutover: "2026-11-01" }, { ...before, cutover: "2026-12-10" }]) {
+      for (const warning of selectionWarnings(before, after)) expect(warning).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    }
     expect(selectionWarnings(before, { ...before, customers: "off" })).toEqual([
       "Customers waiting to be recorded wait until customers are on again. Nothing in ERPNext changes.",
     ]);

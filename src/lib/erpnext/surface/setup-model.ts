@@ -21,7 +21,10 @@
  * no connection, a connection that has not passed its test, no mapping, no
  * cut-over date (ADR-012 D2), the last run stopped by the books or the
  * mapping, postings that need attention; and that the address and company
- * are fixed once any document is recorded (amendment 6).
+ * are fixed once any document is recorded (amendment 6). While a connection
+ * is saved and nothing is chosen to record, it gives the next step of the
+ * setup instead, in order: test the connection, save the mapping, choose
+ * what to record.
  */
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
 import type { Tone } from "@/lib/gui/contract";
@@ -73,6 +76,17 @@ export function setupNotices(setup: ErpnextSetup, counts: PostingCounts): { tone
     return lines;
   }
   const on = c.customers_mode !== "off" || c.invoices_mode !== "off";
+  if (!on) {
+    // Nothing is recorded yet: the setup's next step, in its order.
+    lines.push({
+      tone: "info",
+      text: !c.verified
+        ? "Next, test the connection: MGM records nothing until it passes."
+        : !setup.mapping
+          ? "Next, save the account mapping on the Mapping tab."
+          : "Next, choose what to record: MGM records nothing in ERPNext now.",
+    });
+  }
   if (on && !c.verified) {
     lines.push({ tone: "warning", text: "The connection has not passed its test as it stands, so MGM records nothing. Test it." });
   }

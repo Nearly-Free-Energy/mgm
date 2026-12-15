@@ -68,6 +68,16 @@ export async function readBillLabels(
   );
 }
 
+/** How many microgrids the organization has, however many. Throws when they cannot be counted. */
+export async function countMicrogrids(supabase: SupabaseClient, organizationId: string): Promise<number> {
+  const { count, error } = await supabase
+    .from("microgrids")
+    .select("id, communities!inner(org_id)", { count: "exact", head: true })
+    .eq("communities.org_id", organizationId);
+  if (error) throw new Error("erpnext: the microgrids could not be counted");
+  return count ?? 0;
+}
+
 /** The organization's microgrids by name, at most MICROGRIDS_MAX and one more to tell there are more. Throws when they cannot be read. */
 export async function readMicrogrids(supabase: SupabaseClient, organizationId: string): Promise<MicrogridLabel[]> {
   const { data, error } = await supabase

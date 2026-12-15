@@ -58,13 +58,15 @@ describe("the ERPNext plugin's boundaries", () => {
     expect(naming.sort()).toEqual([
       "surface/reads.ts: billing_line_items",
       "surface/reads.ts: microgrids",
+      "surface/reads.ts: microgrids",
       "surface/reads.ts: tenants",
     ]);
     const reads = files.find(({ file }) => file === "surface/reads.ts")!.text;
-    const selected = [...reads.matchAll(/\.select\("([^"]+)"\)/g)].map((m) => m[1]);
+    const selected = [...reads.matchAll(/\.select\("([^"]+)"/g)].map((m) => m[1]);
     expect(selected).toEqual([
       "id, display_name, microgrid_id, microgrids!inner(communities!inner(org_id))",
       "id, invoice_number, issue_date, tenant_id, billing_periods!inner(microgrids!inner(communities!inner(org_id)))",
+      "id, communities!inner(org_id)",
       "id, name, communities!inner(org_id)",
     ]);
   });

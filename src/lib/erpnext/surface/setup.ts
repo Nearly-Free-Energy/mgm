@@ -14,7 +14,7 @@ import "server-only";
  */
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { composeErpnextReader } from "../compose";
-import { readMicrogrids } from "./reads";
+import { countMicrogrids } from "./reads";
 import { ERPNEXT_PAGE_REFUSALS, erpnextLoadRefusal } from "./refusals";
 import { buildSetupModel } from "./setup-model";
 
@@ -27,7 +27,7 @@ export async function loadSetup(req: SurfaceRequest): Promise<Loaded<LoadedModel
     if (!counts.ok) return erpnextLoadRefusal(counts);
     let microgridCount: number;
     try {
-      microgridCount = (await readMicrogrids(req.supabase, req.organizationId)).length;
+      microgridCount = await countMicrogrids(req.supabase, req.organizationId);
     } catch {
       return ERPNEXT_PAGE_REFUSALS.unavailable;
     }

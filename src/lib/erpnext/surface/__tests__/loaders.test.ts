@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   gated: vi.fn(),
   disposed: vi.fn(),
   microgrids: vi.fn(),
+  microgridCount: vi.fn(),
   bills: vi.fn(),
   tenants: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock("../../compose", () => ({
 }));
 vi.mock("../reads", () => ({
   readMicrogrids: (...args: unknown[]) => mocks.microgrids(...args),
+  countMicrogrids: (...args: unknown[]) => mocks.microgridCount(...args),
   readBillLabels: (...args: unknown[]) => mocks.bills(...args),
   readTenantLabels: (...args: unknown[]) => mocks.tenants(...args),
 }));
@@ -102,6 +104,7 @@ beforeEach(() => {
   mocks.reader.mockResolvedValue(composed);
   mocks.gated.mockResolvedValue(composed);
   mocks.microgrids.mockResolvedValue([{ id: "0e740000-0000-4000-8002-000000000001", name: "Hillside" }]);
+  mocks.microgridCount.mockResolvedValue(612);
   mocks.bills.mockResolvedValue(new Map());
   mocks.tenants.mockResolvedValue(new Map([["t", { name: "Example Tenant", microgridId: "m" }]]));
 });
@@ -110,6 +113,9 @@ describe("the ERPNext pages' loaders", () => {
   it("the setup page reads through the reader, which asks no gate, and disposes it", async () => {
     const loaded = await loadSetup(req());
     expect(loaded.ok).toBe(true);
+    // Every microgrid is counted, not only the first page the mapping lists.
+    expect(mocks.microgridCount).toHaveBeenCalledWith(expect.anything(), ORG);
+    expect(mocks.microgrids).not.toHaveBeenCalled();
     expect(mocks.reader).toHaveBeenCalledTimes(1);
     expect(mocks.gated).not.toHaveBeenCalled();
     expect(mocks.disposed).toHaveBeenCalledTimes(1);
@@ -121,7 +127,7 @@ describe("the ERPNext pages' loaders", () => {
     erpnext.countPostings.mockResolvedValueOnce({ ok: false, status: 503, code: "erpnext_unavailable", message: "x" });
     expect(await loadSetup(req())).toMatchObject({ ok: false, status: 503 });
     expect(mocks.disposed).toHaveBeenCalledTimes(1);
-    mocks.microgrids.mockRejectedValueOnce(new Error("down"));
+    mocks.microgridCount.mockRejectedValueOnce(new Error("down"));
     expect(await loadSetup(req())).toMatchObject({ ok: false, status: 503 });
     expect(mocks.disposed).toHaveBeenCalledTimes(2);
   });
@@ -139,6 +145,17 @@ describe("the ERPNext pages' loaders", () => {
     await loadMapping(req());
     expect(erpnext.listBookOptions).toHaveBeenCalledTimes(1);
     expect(mocks.disposed).toHaveBeenCalledTimes(2);
+  });
+
+  it("the mapping page says a connection changed while its lists were read, rather than that none is saved", async () => {
+    erpnext.listBookOptions.mockResolvedValueOnce({ ok: false, status: 409, code: "erpnext_connection_changed", message: "x" } as never);
+    const loaded = await loadMapping(req());
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect((loaded.model.ext?.data as { read: { state: string } }).read.state).toBe("failed");
+    expect(loaded.model.notice?.text).toContain("The connection changed while its lists were read.");
+    expect(loaded.model.notice?.text).not.toContain("Save the connection");
+    expect(loaded.model.actions).toHaveLength(1);
   });
 
   it("the postings page passes its filter and cursor on, and a malformed one as the first page of attention", async () => {
@@ -175,7 +192,17 @@ describe("the ERPNext actions' steps", () => {
     });
     expect(withValues.ok && withValues.model.facts.map((f) => f.value.text)).toEqual(["On", "Drafts", "1 Dec 2026"]);
     expect(withValues.ok && withValues.model.warnings[0]).toContain("drafts a sales invoice");
-    expect(mocks.disposed).toHaveBeenCalledTimes(2);
+    const moved = await prepareSaveSelection(req(), {
+      params: { id: ORG },
+      body: { customers_mode: "on", invoices_mode: "off", cutover_date: "2026-11-01" },
+    });
+    expect(moved.ok && moved.model.facts.map((f) => [f.label, f.value.text])).toEqual([
+      ["Customers", "On"],
+      ["Invoices", "Off"],
+      ["Cut-over date now", "1 Dec 2026"],
+      ["New cut-over date", "1 Nov 2026"],
+    ]);
+    expect(mocks.disposed).toHaveBeenCalledTimes(3);
   });
 
   it("the retry's step warns that a merged customer is created again, and refuses an unknown posting", async () => {

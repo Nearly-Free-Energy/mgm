@@ -10,11 +10,14 @@
  *   - A name field is a select of its list, with "None" where the name is
  *     optional. A saved name the list does not hold is kept, and marked, so
  *     saving the form unchanged sends what is saved. Where a list is cut at
- *     its 500, "Type a name…" switches the field to text; where the lists
- *     could not be read, every name is typed. The connection test checks
- *     each against the books.
- *   - The energy item and a tier's item are picked from the items sold in
- *     kWh; the service charge item from every item.
+ *     its 500, "Type a name…" switches the field to text; where a list is
+ *     empty, or the lists could not be read, the name is typed. The
+ *     connection test checks each against the books.
+ *   - With quantity lines the energy item and a tier's item are picked from
+ *     the items sold in kWh, since each tier's kWh is the line's quantity;
+ *     with amount lines, from every item, as the connection test checks
+ *     (mapping-check.ts holds the unit only for quantity lines). The service
+ *     charge item is picked from every item.
  *   - Tier items are rows of a tier (1 to 20) and its item, added and
  *     removed. Lines are by quantity or by amount; contact details off or
  *     on.
@@ -141,6 +144,7 @@ function NameField({
   onChange,
   none,
   invalid,
+  unlisted = "not in the books' list",
 }: {
   label: string;
   hint?: string;
@@ -151,11 +155,14 @@ function NameField({
   /** The empty choice's words, for an optional name; absent for a required one. */
   none?: string;
   invalid?: boolean;
+  /** How a saved name the list does not hold is marked. */
+  unlisted?: string;
 }) {
   const id = useId();
   const listed = list?.options.some((o) => o.name === value) ?? false;
   const [typing, setTyping] = useState(list === null);
-  if (typing || list === null) {
+  // An empty list offers nothing to pick, so its name is typed.
+  if (typing || list === null || list.options.length === 0) {
     return (
       <Field id={id} label={label} hint={hint ?? (none ? `Leave blank for ${none.toLowerCase()}.` : undefined)} invalid={invalid}>
         <input id={id} className={CONTROL} value={value} maxLength={140} aria-invalid={invalid || undefined} onChange={(e) => onChange(e.target.value)} />
@@ -172,7 +179,7 @@ function NameField({
         onChange={(e) => (e.target.value === TYPE ? setTyping(true) : onChange(e.target.value))}
       >
         <option value="">{none ?? "Choose…"}</option>
-        {value && !listed && <option value={value}>{`${value} (not in the books' list)`}</option>}
+        {value && !listed && <option value={value}>{`${value} (${unlisted})`}</option>}
         {list.options.map((o) => (
           <option key={o.name} value={o.name}>
             {o.label && o.label !== o.name ? `${o.label} (${o.name})` : o.name}
@@ -199,7 +206,20 @@ function MappingForm({ data, initial, busy, error, submit, cancel }: FormProps &
   const errorId = useId();
   const set = <K extends keyof Values>(key: K) => (value: Values[K]) => setValues((v) => ({ ...v, [key]: value }));
   const lists = data.lists;
-  const kwh: List | null = lists ? { options: lists.items.options.filter((o) => o.kwh), complete: lists.items.complete } : null;
+  const quantity = values.line_shape === "quantity";
+  // Quantity lines take an item sold in kWh; amount lines any sales item.
+  const itemList: List | null = lists
+    ? quantity
+      ? { options: lists.items.options.filter((o) => o.kwh), complete: lists.items.complete }
+      : lists.items
+    : null;
+  const inItems = (name: string) => lists?.items.options.some((o) => o.name === name) ?? false;
+  const itemUnlisted = (name: string) => (quantity && inItems(name) ? "not sold in kWh" : undefined);
+  const itemHint = quantity
+    ? itemList && itemList.options.length === 0
+      ? "The books hold no sales item sold in kWh: create one in ERPNext (unit kWh) and reload, type its name, or choose lines by amount."
+      : "Sold in kWh, since each tier's kWh is its quantity."
+    : "Any sales item: each tier's line is its amount.";
   const field = error?.field;
 
   const onSubmit = (event: FormEvent) => {
@@ -228,7 +248,16 @@ function MappingForm({ data, initial, busy, error, submit, cancel }: FormProps &
         <NameField label="Tax account" list={lists?.taxAccounts ?? null} value={values.tax_account} onChange={set("tax_account")} none="None: a bill with tax is held" invalid={field === "tax_account"} />
       </Section>
       <Section title="Items">
-        <NameField label="Energy item" hint="Sold in kWh." list={kwh} value={values.energy_item} onChange={set("energy_item")} invalid={field === "energy_item"} />
+        <NameField
+          key={`energy-${values.line_shape}`}
+          label="Energy item"
+          hint={itemHint}
+          list={itemList}
+          value={values.energy_item}
+          onChange={set("energy_item")}
+          invalid={field === "energy_item"}
+          unlisted={itemUnlisted(values.energy_item)}
+        />
         <NameField label="Service charge item" list={lists?.items ?? null} value={values.service_charge_item} onChange={set("service_charge_item")} none="None: a bill with a service charge is held" invalid={field === "service_charge_item"} />
       </Section>
       <Section title="Tiers with their own item">
@@ -241,8 +270,10 @@ function MappingForm({ data, initial, busy, error, submit, cancel }: FormProps &
               onChange={(tier) => setValues((v) => ({ ...v, tiers: v.tiers.map((t, i) => (i === n ? { ...t, tier } : t)) }))}
             />
             <NameField
+              key={`item-${values.line_shape}`}
               label={`Tier ${row.tier}'s item`}
-              list={kwh}
+              list={itemList}
+              unlisted={itemUnlisted(row.item)}
               value={row.item}
               invalid={field === "tier_items"}
               onChange={(item) => setValues((v) => ({ ...v, tiers: v.tiers.map((t, i) => (i === n ? { ...t, item } : t)) }))}
