@@ -90,7 +90,7 @@ export const ERPNEXT_CASES: CaseModule = {
       },
     ],
     "erpnext.save-selection": [
-      // A cut-over date set on the selection the fixture saved; the same selection again changes nothing.
+      // The cut-over date the fixture saved, moved; the same selection again changes nothing.
       {
         label: "a cut-over date",
         as: "manager",
@@ -157,6 +157,8 @@ export const ERPNEXT_CASES: CaseModule = {
       _org_id: ORG,
       _customers_mode: "on",
       _invoices_mode: "off",
+      // Customers on need a cut-over date (ADR-012 D2); the case moves it.
+      _cutover_date: "2026-11-01",
     });
     if (selected.error) throw new Error(`[repeat erpnext] selection: ${selected.error.message}`);
     // A customer posting the books refused, as the job leaves one.
