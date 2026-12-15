@@ -136,7 +136,7 @@ Its code says why it is not done:
 | `total_mismatch` | `blocked` | The draft's totals differ from the bill's. The draft is in ERPNext; compare the two before anyone submits it. With *quantity* tier lines this is ERPNext's rounding; *amount* lines always agree. |
 | `remote_missing` | `blocked` | The document MGM recorded is no longer in ERPNext: someone deleted it. |
 | `remote_cancelled` | `blocked` | The invoice was cancelled in ERPNext. |
-| `customer_missing` | `blocked` | The invoice's customer is no longer in ERPNext. |
+| `customer_missing` | `pending` | The invoice's customer is no longer in ERPNext. The customer is marked `blocked` with `remote_missing`, and the invoice waits until the customer is recorded again, then goes on by itself. |
 | `duplicate_unresolved` | `blocked` | ERPNext said the source id is taken, but MGM could not find the document that has it. |
 | `connection_changed` | `blocked` | The connection changed while a document's creation was in flight, so whether it reached the books it was meant for is not known. Check both books. |
 | `source_missing` | `blocked` | The tenant or bill is no longer one of the organization's. If a document for it had already reached ERPNext, its name is recorded with the posting. |

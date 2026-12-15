@@ -14,7 +14,7 @@
 --         for last_error_code and an index for held postings (item 2);
 --       - one table, erpnext_sync_state: how each organization's last run
 --         went and where its scan of bills stopped (item 3);
---       - nine worker functions, each checking a live lease of the job's
+--       - ten worker functions, each checking a live lease of the job's
 --         worker first (item 4), and one predicate they share (item 4j).
 --     Nothing else: no other table, column, policy or grant changes, and the
 --     person-facing functions of 20261214100000 to 20261214120000 are not
@@ -70,10 +70,11 @@
 --     erpnext_<function>_arguments) and then calls
 --     fn_worker_lease_live(_worker, 'erpnext-sync', _run) before it reads or
 --     locks anything of its own (20261208170000 header item 5).
---     record_remote, settle, release_unstarted and sync_mark do not refuse
---     while the plugin is off or the connection is unverified: a document
---     already created in the books must always get its name recorded, or
---     the in-use check of fn_erpnext_save_connection misses it.
+--     record_remote, settle, release_unstarted, customer_missing and
+--     sync_mark do not refuse while the plugin is off or the connection is
+--     unverified: a document already created in the books must always get
+--     its name recorded, or the in-use check of fn_erpnext_save_connection
+--     misses it.
 --     a. fn_erpnext_sync_due(_worker, _run, _limit 1..100): the
 --        organizations a run takes, those attempted longest ago first: a
 --        connection whose verified_version is its version (an unverified
@@ -183,9 +184,22 @@
 --        held with an older mapping version, or held 'invoice_not_issued'
 --        whose bill is now numbered and dated; and, for an invoice, its
 --        customer posted and its bill issued on or after the cut-over.
+--     k. fn_erpnext_customer_missing(_worker, _run, _posting,
+--        _remote_name): an invoice this run holds whose customer the books
+--        no longer hold by the name the claim answered. The customer
+--        posting, if it is still posted under that name, is settled
+--        blocked 'remote_missing' with its name kept, so a person sees the
+--        customer and not only its invoices; nothing else marks a posted
+--        customer, which is never due again. The invoice goes back to
+--        pending with 'customer_missing', its attempt refunded and its
+--        claim cleared: it is not due until its customer is posted again,
+--        and it then goes on by itself. Refuses (55000
+--        erpnext_posting_not_claimed) a posting that is not a pending
+--        invoice this run holds. Answers 'blocked' when it blocked the
+--        customer, else 'unchanged'.
 --
 --  5. Grants (RFC #398 open question 1, option (a), decided for this job;
---     RFC #494 decision 4). The nine worker functions REVOKE EXECUTE FROM
+--     RFC #494 decision 4). The ten worker functions REVOKE EXECUTE FROM
 --     PUBLIC, anon, authenticated and GRANT service_role alone: their only
 --     caller is POST /api/workers/erpnext-sync, which holds the service role
 --     anyway (sending decrypts the connection's secret through
@@ -204,7 +218,8 @@
 --  6. Lock order.
 --       - The job's functions: the worker row FOR SHARE (fn_worker_lease_live),
 --         then erpnext_connections FOR SHARE, then erpnext_mappings FOR
---         SHARE (the claim only), then erpnext_postings rows.
+--         SHARE (the claim only), then erpnext_postings rows
+--         (fn_erpnext_customer_missing: the invoice, then its customer).
 --         fn_erpnext_sync_begin and fn_erpnext_sync_mark lock only their
 --         erpnext_sync_state row (its foreign key takes KEY SHARE on the
 --         connection row).
@@ -253,6 +268,7 @@
 -- 11. Rollback:
 --       SELECT cron.unschedule('mgm-erpnext-sync');
 --       DROP FUNCTION IF EXISTS public.fn_erpnext_sync_tick();
+--       DROP FUNCTION IF EXISTS public.fn_erpnext_customer_missing(UUID, UUID, UUID, TEXT);
 --       DROP FUNCTION IF EXISTS public.fn_erpnext_sync_mark(UUID, UUID, UUID, TEXT, UUID);
 --       DROP FUNCTION IF EXISTS public.fn_erpnext_release_unstarted(UUID, UUID, UUID[]);
 --       DROP FUNCTION IF EXISTS public.fn_erpnext_settle(UUID, UUID, UUID, TEXT, TEXT, NUMERIC);
@@ -1022,6 +1038,72 @@ $$;
 -- Header item 5.
 REVOKE EXECUTE ON FUNCTION public.fn_erpnext_release_unstarted(UUID, UUID, UUID[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_erpnext_release_unstarted(UUID, UUID, UUID[]) TO service_role;
+
+-- ── fn_erpnext_customer_missing ─────────────────────────────────────────
+-- Header item 4k.
+CREATE OR REPLACE FUNCTION public.fn_erpnext_customer_missing(
+  _worker UUID,
+  _run UUID,
+  _posting UUID,
+  _remote_name TEXT
+)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_org      UUID;
+  v_p        public.erpnext_postings%ROWTYPE;
+  v_customer public.erpnext_postings%ROWTYPE;
+  v_blocked  BOOLEAN := false;
+BEGIN
+  IF _worker IS NULL OR _run IS NULL OR _posting IS NULL
+     OR _remote_name IS NULL OR char_length(_remote_name) NOT BETWEEN 1 AND 140 THEN
+    RAISE EXCEPTION 'erpnext_customer_missing_arguments: a worker, a run, an invoice posting and its customer''s name of 1 to 140 characters'
+      USING ERRCODE = '22023', DETAIL = 'erpnext_customer_missing_arguments';
+  END IF;
+
+  PERFORM public.fn_worker_lease_live(_worker, 'erpnext-sync', _run);
+
+  SELECT p.org_id INTO v_org FROM public.erpnext_postings p WHERE p.id = _posting;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'erpnext_posting_not_found: no posting %', _posting
+      USING ERRCODE = 'P0002', DETAIL = 'erpnext_posting_not_found';
+  END IF;
+  -- Header item 6: the connection FOR SHARE, then the invoice, then its customer.
+  PERFORM 1 FROM public.erpnext_connections c WHERE c.org_id = v_org FOR SHARE;
+  SELECT * INTO v_p FROM public.erpnext_postings p WHERE p.id = _posting FOR UPDATE;
+
+  IF v_p.run_id IS DISTINCT FROM _run OR v_p.status <> 'pending' OR v_p.kind <> 'sales_invoice'
+     OR v_p.customer_posting_id IS NULL THEN
+    RAISE EXCEPTION 'erpnext_posting_not_claimed: posting % is not an invoice this run holds', _posting
+      USING ERRCODE = '55000', DETAIL = 'erpnext_posting_not_claimed';
+  END IF;
+
+  SELECT * INTO v_customer FROM public.erpnext_postings c WHERE c.id = v_p.customer_posting_id FOR UPDATE;
+  IF v_customer.status = 'posted' AND v_customer.remote_name = _remote_name THEN
+    UPDATE public.erpnext_postings
+       SET status = 'blocked', last_error_code = 'remote_missing', next_retry_at = NULL, updated_at = now()
+     WHERE id = v_customer.id;
+    v_blocked := true;
+  END IF;
+
+  -- The invoice waits for its customer: pending is not due until the
+  -- customer is posted again (fn_erpnext_posting_due).
+  UPDATE public.erpnext_postings
+     SET last_error_code = 'customer_missing', next_retry_at = now(),
+         attempt_count = GREATEST(attempt_count - 1, 0),
+         run_id = NULL, lease_expires_at = NULL, updated_at = now()
+   WHERE id = _posting;
+
+  RETURN CASE WHEN v_blocked THEN 'blocked' ELSE 'unchanged' END;
+END;
+$$;
+
+-- Header item 5.
+REVOKE EXECUTE ON FUNCTION public.fn_erpnext_customer_missing(UUID, UUID, UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_erpnext_customer_missing(UUID, UUID, UUID, TEXT) TO service_role;
 
 -- ── fn_erpnext_sync_mark ────────────────────────────────────────────────
 -- Header item 4i. The list is erpnext_sync_state_last_code_known's.

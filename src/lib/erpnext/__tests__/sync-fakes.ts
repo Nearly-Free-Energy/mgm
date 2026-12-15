@@ -16,6 +16,7 @@ import type { SyncStateCode } from "../sync-codes";
 import type {
   BeginCreateAnswer,
   ClaimRow,
+  CustomerMissingAnswer,
   DueOrganization,
   ErpnextSyncRepository,
   PostingStatus,
@@ -388,6 +389,22 @@ export class FakeRepository implements ErpnextSyncRepository {
       }
     }
     return n;
+  }
+
+  async customerMissing(postingId: string, customerRemoteName: string): Promise<CustomerMissingAnswer> {
+    const p = this.byId(postingId);
+    if (!p.claimedBy || p.status !== "pending" || p.kind !== "sales_invoice") throw new Error(`posting ${postingId} is not claimed`);
+    const customer = this.postings.find((c) => c.id === p.customerPostingId);
+    let answer: CustomerMissingAnswer = "unchanged";
+    if (customer && customer.status === "posted" && customer.remoteName === customerRemoteName) {
+      customer.status = "blocked";
+      customer.lastCode = "remote_missing";
+      answer = "blocked";
+    }
+    p.claimedBy = false;
+    p.attempts -= 1;
+    p.lastCode = "customer_missing";
+    return answer;
   }
 
   async mark(_org: string, code: SyncStateCode | null, scanAfterId: string | null): Promise<void> {

@@ -18,6 +18,7 @@ import type { SyncStateCode } from "./sync-codes";
 import type {
   BeginCreateAnswer,
   ClaimRow,
+  CustomerMissingAnswer,
   EnqueueAnswer,
   ErpnextSyncRepository,
   PostingStatus,
@@ -69,6 +70,7 @@ export interface ErpnextSyncContract {
   recordRemote(postingId: string, remoteName: string, books: { baseUrl: string; company: string }): Promise<RecordRemoteAnswer>;
   settle(postingId: string, settlement: Settlement): Promise<PostingStatus>;
   releaseUnstarted(postingIds: readonly string[]): Promise<number>;
+  customerMissing(postingId: string, customerRemoteName: string): Promise<CustomerMissingAnswer>;
   mark(code: SyncStateCode | null, scanAfterId: string | null): Promise<void>;
   readMapping(): Promise<StoredMapping | null>;
   readSecret(connection: { version: number; baseUrl: string; apiKey: string }): Promise<string | null>;
@@ -128,6 +130,11 @@ export class ErpnextSync implements ErpnextSyncContract {
     for (const id of postingIds) this.own(id);
     if (postingIds.length === 0) return 0;
     return this.repository.releaseUnstarted(postingIds);
+  }
+
+  async customerMissing(postingId: string, customerRemoteName: string): Promise<CustomerMissingAnswer> {
+    this.own(postingId);
+    return this.repository.customerMissing(postingId, customerRemoteName);
   }
 
   async mark(code: SyncStateCode | null, scanAfterId: string | null): Promise<void> {

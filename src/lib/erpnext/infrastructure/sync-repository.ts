@@ -1,6 +1,6 @@
 /**
  * The erpnext-sync job's database calls (RFC #494 § 4.4, § 5.3; migration
- * 20261215100000): the nine worker functions, each of which checks a live
+ * 20261215100000): the ten worker functions, each of which checks a live
  * lease of the job's worker and its run before it reads or writes anything
  * (fn_worker_lease_live), and the two reads with no lease check, the stored
  * mapping and the connection's secret (../sync-repository.ts says why).
@@ -19,6 +19,7 @@ import {
   ErpnextSyncError,
   type BeginCreateAnswer,
   type ClaimRow,
+  type CustomerMissingAnswer,
   type DueOrganization,
   type EnqueueAnswer,
   type ErpnextSyncRepository,
@@ -195,6 +196,15 @@ export function createErpnextSyncRepository(
     async releaseUnstarted(postingIds) {
       const answer = await supabase.rpc("fn_erpnext_release_unstarted", { ...run, _postings: [...postingIds] });
       return single<number>("release_unstarted", answer);
+    },
+
+    async customerMissing(postingId, customerRemoteName) {
+      const answer = await supabase.rpc("fn_erpnext_customer_missing", {
+        ...run,
+        _posting: postingId,
+        _remote_name: customerRemoteName,
+      });
+      return single<CustomerMissingAnswer>("customer_missing", answer);
     },
 
     async mark(organizationId, code, scanAfterId) {

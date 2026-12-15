@@ -189,13 +189,29 @@ describe("a customer and its invoice", () => {
     expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "drafted" });
   });
 
-  it("blocks an invoice whose customer the books no longer hold", async () => {
-    const { repo, books, run } = harness();
+  it("blocks the customer the books no longer hold, and has its invoices wait for it", async () => {
+    const { repo, books, run } = harness({ bills: [invoice(1), invoice(2, { tenantId: tenantId(1) })] });
     repo.add("customer", tenantId(1), { status: "posted", remoteName: "Gone" });
     repo.add("sales_invoice", billId(1), { customerPostingId: `customer:${tenantId(1)}` });
-    await run();
+    const result = await run();
     expect(books.count("insertDraft")).toBe(0);
-    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "blocked", lastCode: "customer_missing" });
+    // Both invoices were in one claim; the customer is blocked once.
+    expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "blocked", lastCode: "remote_missing", remoteName: "Gone" });
+    for (const n of [1, 2]) {
+      expect(repo.posting("sales_invoice", billId(n))).toMatchObject({ status: "pending", attempts: 0, lastCode: "customer_missing", claimedBy: false });
+    }
+    expect(result.counts).toMatchObject({ blocked: 1, released: 2 });
+    // Not claimed again while the customer is blocked.
+    const reads = books.count("getDoc", "Customer");
+    await run();
+    expect(books.count("getDoc", "Customer")).toBe(reads);
+
+    // Once the customer is posted again, the invoices go on by themselves.
+    books.put("Customer", { name: "Back", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    Object.assign(repo.posting("customer", tenantId(1))!, { status: "posted", remoteName: "Back", lastCode: null });
+    await run();
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "drafted" });
+    expect(repo.posting("sales_invoice", billId(2))).toMatchObject({ status: "drafted" });
   });
 });
 

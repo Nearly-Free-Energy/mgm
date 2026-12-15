@@ -17,6 +17,7 @@
  *   recordRemote     fn_erpnext_record_remote: the document's name in the books
  *   settle           fn_erpnext_settle: a posting's outcome
  *   releaseUnstarted fn_erpnext_release_unstarted: claimed, not started
+ *   customerMissing  fn_erpnext_customer_missing: an invoice's customer gone from the books
  *   mark             fn_erpnext_sync_mark: how the organization's part ended
  *
  * and two reads with no lease check: the stored mapping (a select on the
@@ -94,6 +95,8 @@ export type ClaimedPosting = Extract<ClaimRow, { disposition: "claimed" }>;
 
 export type BeginCreateAnswer = "ok" | "stale" | "blocked";
 export type RecordRemoteAnswer = "recorded" | "blocked";
+/** Whether fn_erpnext_customer_missing blocked the customer posting; the invoice waits either way. */
+export type CustomerMissingAnswer = "blocked" | "unchanged";
 
 /** What fn_erpnext_settle takes: an outcome and the code it needs. */
 export type Settlement =
@@ -123,6 +126,12 @@ export interface ErpnextSyncRepository {
   recordRemote(postingId: string, remoteName: string, books: { baseUrl: string; company: string }): Promise<RecordRemoteAnswer>;
   settle(postingId: string, settlement: Settlement): Promise<PostingStatus>;
   releaseUnstarted(postingIds: readonly string[]): Promise<number>;
+  /**
+   * An invoice this run holds whose customer the books no longer hold by
+   * `customerRemoteName`: the customer posting is blocked `remote_missing`,
+   * and the invoice settled to wait for it (`customer_missing`).
+   */
+  customerMissing(postingId: string, customerRemoteName: string): Promise<CustomerMissingAnswer>;
   mark(organizationId: string, code: SyncStateCode | null, scanAfterId: string | null): Promise<void>;
   /** The organization's stored mapping, or null when none is saved. */
   readMapping(organizationId: string): Promise<StoredMapping | null>;

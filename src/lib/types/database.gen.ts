@@ -3185,6 +3185,15 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_erpnext_customer_missing: {
+        Args: {
+          _posting: string
+          _remote_name: string
+          _run: string
+          _worker: string
+        }
+        Returns: string
+      }
       fn_erpnext_enqueue: {
         Args: { _bills: string[]; _org: string; _run: string; _worker: string }
         Returns: {

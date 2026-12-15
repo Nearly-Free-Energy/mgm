@@ -166,6 +166,7 @@ export const SYNC_DATABASE_CODES = [
   "erpnext_record_remote_arguments",
   "erpnext_settle_arguments",
   "erpnext_release_unstarted_arguments",
+  "erpnext_customer_missing_arguments",
   "erpnext_sync_mark_arguments",
   "erpnext_posting_not_found",
   "erpnext_posting_not_claimed",

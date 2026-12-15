@@ -276,14 +276,25 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     return settle({ outcome: "posted", postedTotal: null });
   }
 
-  /** D5: the invoice's customer, read and updated as customerUpdate says, before its invoice is created. */
+  /**
+   * D5: the invoice's customer, read and updated as customerUpdate says,
+   * before its invoice is created. A customer the books no longer hold is
+   * blocked `remote_missing`, for a person, and the invoice waits for it
+   * (fn_erpnext_customer_missing): a posted customer is never due again, so
+   * blocking the invoice alone would leave every invoice of the tenant
+   * blocked against the same missing name.
+   */
   async function refreshCustomer(invoice: IssuedInvoice, customerName: string): Promise<PostingResult | null> {
     let existing: ErpnextDoc;
     try {
       existing = await deps.client.getDoc(DOCTYPE_OF.customer, customerName, options);
     } catch (error) {
       if (!(error instanceof ErpnextError)) throw error;
-      if (error.code === "erpnext_not_found") return block("customer_missing");
+      if (error.code === "erpnext_not_found") {
+        if ((await sync.customerMissing(posting.postingId, customerName)) === "blocked") counts.blocked += 1;
+        counts.released += 1;
+        return { kind: "done" };
+      }
       if (isTransient(error.code)) throw error;
       counts.customers_update_failed += 1;
       return null;

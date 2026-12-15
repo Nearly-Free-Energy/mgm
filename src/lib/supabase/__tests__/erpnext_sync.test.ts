@@ -6,7 +6,7 @@
  * The ERPNext plugin's job, against a live local Supabase:
  *   - definitions and privileges: the job (fn_worker_job_spec, its worker
  *     and 'created' event, its cron entry, the tick's refusal while Vault
- *     lacks its URL); the nine worker functions SECURITY DEFINER, owned by
+ *     lacks its URL); the ten worker functions SECURITY DEFINER, owned by
  *     postgres, search_path pinned, executable by service_role alone; the
  *     tick and the shared predicate by no API role; erpnext_sync_state read
  *     by staff only and written by no API role;
@@ -117,6 +117,7 @@ const FUNCTIONS = [
   "fn_erpnext_record_remote(uuid,uuid,uuid,text,text,text)",
   "fn_erpnext_settle(uuid,uuid,uuid,text,text,numeric)",
   "fn_erpnext_release_unstarted(uuid,uuid,uuid[])",
+  "fn_erpnext_customer_missing(uuid,uuid,uuid,text)",
   "fn_erpnext_sync_mark(uuid,uuid,uuid,text,uuid)",
 ];
 
@@ -423,7 +424,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     expect(result.output).toContain("erpnext_sync_not_configured");
   });
 
-  it("the nine worker functions are SECURITY DEFINER, owned by postgres, search_path pinned, and executable by service_role alone; the tick and the predicate by no API role", () => {
+  it("the ten worker functions are SECURITY DEFINER, owned by postgres, search_path pinned, and executable by service_role alone; the tick and the predicate by no API role", () => {
     const roles = ["anon", "authenticated", "service_role", "mgm_agent"];
     const rows = ownerRows<{ fn: string; definer: boolean; owner: string; config: string | null; roles: string | null }>(
       [...FUNCTIONS, "fn_erpnext_sync_tick()", "fn_erpnext_posting_due(erpnext_postings,integer,date)"]
@@ -510,6 +511,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       ["fn_erpnext_record_remote", { _posting: F.bA1, _remote_name: "X", _base_url: BOOKS.baseUrl, _company: BOOKS.company }],
       ["fn_erpnext_settle", { _posting: F.bA1, _outcome: "release" }],
       ["fn_erpnext_release_unstarted", { _postings: [F.bA1] }],
+      ["fn_erpnext_customer_missing", { _posting: F.bA1, _remote_name: "X" }],
       ["fn_erpnext_sync_mark", { _org: F.orgA, _code: null, _scan_after_id: null }],
     ] as const) {
       expectRefused((await svc.rpc(fn, { ...rpcArgs(l), ...args })).error, "55000", "worker_lease_not_live");
@@ -951,6 +953,54 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     // A customer is never drafted.
     const customer = await posting("customer", F.tA1);
     expect(customer).toMatchObject({ status: "posted" });
+    endRun(l);
+  });
+
+  it("customer_missing blocks a customer gone from the books and has its invoice wait until the customer is posted again", async () => {
+    const l = await lease();
+    const repo = createErpnextSyncRepository(svc, l);
+    await customersPosted(repo);
+    const claimed = await repo.claim(F.orgA, "sales_invoice", 1, 1, 1);
+    const row = claimed[0] as { postingId: string; sourceId: string; customerRemoteName: string };
+    const invoicePosting = await posting("sales_invoice", row.sourceId);
+
+    // A customer posting is not one it takes.
+    const customerId = invoicePosting.customer_posting_id!;
+    expectRefused(
+      (await svc.rpc("fn_erpnext_customer_missing", { ...rpcArgs(l), _posting: customerId, _remote_name: row.customerRemoteName })).error,
+      "55000",
+      "erpnext_posting_not_claimed",
+    );
+    expectRefused(
+      (await svc.rpc("fn_erpnext_customer_missing", { ...rpcArgs(l), _posting: row.postingId, _remote_name: "" })).error,
+      "22023",
+      "erpnext_customer_missing_arguments",
+    );
+
+    expect(await repo.customerMissing(row.postingId, row.customerRemoteName)).toBe("blocked");
+    const customer = (await postings()).find((p) => p.id === customerId)!;
+    expect(customer).toMatchObject({ status: "blocked", last_error_code: "remote_missing", remote_name: row.customerRemoteName, next_retry_at: null });
+    expect(await posting("sales_invoice", row.sourceId)).toMatchObject({
+      status: "pending",
+      last_error_code: "customer_missing",
+      attempt_count: 0,
+      run_id: null,
+      lease_expires_at: null,
+    });
+    // Not claimed while its customer is blocked, nor answered again.
+    const due = await repo.claim(F.orgA, "sales_invoice", 1, 1, 10);
+    expect(due.map((r) => (r as { sourceId?: string }).sourceId)).not.toContain(row.sourceId);
+    for (const r of due) if (r.disposition === "claimed") await repo.releaseUnstarted([r.postingId]);
+    expectRefused(
+      (await svc.rpc("fn_erpnext_customer_missing", { ...rpcArgs(l), _posting: row.postingId, _remote_name: row.customerRemoteName })).error,
+      "55000",
+      "erpnext_posting_not_claimed",
+    );
+
+    // Posted again (by a person's retry, later), the customer lets its invoice be claimed.
+    ownerExec(`UPDATE public.erpnext_postings SET status = 'posted', last_error_code = NULL WHERE id = '${customerId}'`);
+    const again = await repo.claim(F.orgA, "sales_invoice", 1, 1, 10);
+    expect(again.map((r) => (r as { sourceId?: string }).sourceId)).toContain(row.sourceId);
     endRun(l);
   });
 
