@@ -309,19 +309,49 @@ describe("what the books answer", () => {
   });
 
   it.each(["erpnext_forbidden", "erpnext_bad_response", "erpnext_unauthorized", "erpnext_not_found"] as const)(
-    "on %s releases the posting, leaves the others untouched and stops the organization",
+    "on %s settles the posting to wait with its attempt counted, leaves the others untouched and stops the organization",
     async (code) => {
       const { repo, books, run } = harness({ bills: [invoice(1), invoice(2), invoice(3)], org: { invoicesMode: "off" } });
       books.fail("insertDraft", code, { doctype: "Customer" });
       const result = await run();
       expect(books.count("insertDraft")).toBe(1);
       const [first, ...rest] = repo.postings;
-      expect(first).toMatchObject({ status: "pending", attempts: 0, lastCode: code, claimedBy: false });
+      expect(first).toMatchObject({ status: "pending", attempts: 1, lastCode: code, claimedBy: false });
       for (const posting of rest) expect(posting).toMatchObject({ status: "pending", attempts: 0, claimedBy: false });
       expect(lastMark(repo)?.code).toBe(code);
+      expect(result.counts).toMatchObject({ released: 1, failed: 0 });
       expect(result.outcome).toBe("succeeded");
     }
   );
+
+  it("fails, after its 8th attempt, a posting the books always refuse for the organization, so it stops the organization no longer", async () => {
+    const { repo, books, run } = harness({ bills: [invoice(1)], org: { invoicesMode: "off" } });
+    repo.add("customer", tenantId(1), { attempts: 7 });
+    books.fail("getDoc", "erpnext_forbidden", { doctype: "Customer" });
+    repo.postings[0].remoteName = "CUST-HIDDEN";
+    const result = await run();
+    expect(repo.posting("customer", tenantId(1))).toMatchObject({ status: "failed", attempts: 8, lastCode: "erpnext_forbidden" });
+    expect(result.counts).toMatchObject({ failed: 1, released: 0 });
+  });
+
+  it("blocks, and does not stop the organization for, a recorded invoice whose docstatus Frappe never answers", async () => {
+    const { repo, books, run } = harness();
+    repo.add("customer", tenantId(1), { status: "posted", remoteName: "Tenant 1" });
+    books.put("Customer", { name: "Tenant 1", customer_name: "Tenant 1", customer_type: "Individual", tax_id: "", [SOURCE_ID_FIELD]: sourceId(ORG, "customer", tenantId(1)) });
+    repo.add("sales_invoice", billId(1), { customerPostingId: `customer:${tenantId(1)}`, remoteName: "MGM-2026-00007" });
+    books.put("Sales Invoice", {
+      name: "MGM-2026-00007",
+      docstatus: 7,
+      currency: "UGX",
+      net_total: 6000,
+      total_taxes_and_charges: 1080,
+      grand_total: 7080,
+      [SOURCE_ID_FIELD]: sourceId(ORG, "sales_invoice", billId(1)),
+    });
+    await run();
+    expect(repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "blocked", lastCode: "erpnext_rejected" });
+    expect(lastMark(repo)?.code).toBeNull();
+  });
 });
 
 describe("the run's limits", () => {

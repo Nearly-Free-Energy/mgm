@@ -12,17 +12,22 @@
  * What each set means for a posting (./sync-posting.ts):
  *
  *   - TRANSIENT: the books could not be reached or answered a server
- *     error. The posting stays pending and is tried again later, after
- *     15 minutes doubling to at most 12 hours, and fails for good after its
- *     8th attempt (fn_erpnext_settle). Exactly isTransient (./errors.ts).
+ *     error. The posting stays pending and is tried again by the first
+ *     run at least 15 minutes after the run that tried it began, the wait
+ *     doubling to at most 12 hours, and fails for good after its 8th
+ *     attempt (fn_erpnext_settle). Exactly isTransient (./errors.ts).
  *   - ORGANIZATION: the books refused the connection or the integration
- *     user's role, or answered in a form MGM does not read. Not one
- *     posting's fault: the posting is released with its attempt refunded,
- *     the organization stops for this run, and its sync state records the
- *     code, so one fault of the role or the server does not block every
- *     posting (`erpnext_not_found` counts here only when a list or an
- *     insert answers it, which means the doctype or the method is missing;
- *     a document read by its name that is gone is `remote_missing`).
+ *     user's role, or answered in a form MGM does not read. Usually not one
+ *     posting's fault: the organization stops for this run and its sync
+ *     state records the code, so one fault of the role or the server does
+ *     not block every posting. The posting keeps its attempt and waits as
+ *     a TRANSIENT one does, failing after its 8th attempt, because the same
+ *     answer can come from one document (a record the role may not read, a
+ *     source id two documents carry): a refund would have it claimed first,
+ *     and stop the organization, on every run. (`erpnext_not_found`
+ *     counts here only when a list or an insert answers it, which means the
+ *     doctype or the method is missing; a document read by its name that
+ *     is gone is `remote_missing`.)
  *   - HELD: the bill cannot be drafted until the mapping names something
  *     it needs, or until the bill has its invoice number. The posting
  *     waits, attempt refunded, and is taken again when the mapping's

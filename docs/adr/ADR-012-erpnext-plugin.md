@@ -117,8 +117,9 @@ disagree.
     has none of its postings touched in that run.
 
 15. **Failures** (14 December item 4). A passing failure (unreachable,
-    timeout, server error) is retried after 15 minutes doubling to 12
-    hours, and fails after the 8th attempt. A rejection is blocked at once,
+    timeout, server error) is retried by the first run at least 15 minutes
+    after the run that tried it began, the wait doubling to 12 hours, and
+    fails after the 8th attempt. A rejection is blocked at once,
     for a person. The postings page shows both (not built).
 
 16. **A restored copy sends nothing** (amendment 7): the restore runbook
@@ -134,10 +135,10 @@ disagree.
 | D3 | A saved mapping is needed for customers too (`mapping_required`). |
 | D4 | The repair guard compares connection versions, so a key rotation blocks a posting whose create had an unknown result; a posting that only retried is not blocked. |
 | D5 | A customer is refreshed (as `customerUpdate` says) when one of its tenant's invoices is created; a failed refresh does not stop the invoice. |
-| D6 | When the books refuse the connection or the role, the posting is released, the organization stops for that run and its sync state records the code. The connection is not unverified automatically. |
-| D7 | `erpnext_forbidden`, `erpnext_bad_response`, and `erpnext_not_found` from a list or an insert are the organization's (released and stopped), so one fault of the role or the server does not block every posting. `erpnext_rejected` blocks the posting. |
+| D6 | When the books refuse the connection or the role, the organization stops for that run and its sync state records the code. The posting keeps its attempt and waits as a retry does, failing after the 8th, since the same answer can come from one document (a record the role may not read); with its attempt refunded it would be claimed first, and stop the organization, on every run. The connection is not unverified automatically. |
+| D7 | `erpnext_forbidden`, `erpnext_bad_response`, and `erpnext_not_found` from a list or an insert are the organization's (the organization stops), so one fault of the role or the server does not block every posting. `erpnext_rejected`, and a recorded invoice with a `docstatus` Frappe never answers, block the posting. |
 | D8 | An invoice found already submitted, with totals that agree, is `posted`; one cancelled is blocked `remote_cancelled`. |
-| D9 | The numbers above: 60 s bound, 100 s `maxDuration`, failure limit 4, backoff 15 minutes doubling to 12 hours, 8 attempts, claims of 5, 50 postings per organization and 150 per run. |
+| D9 | The numbers above: 60 s bound, 100 s `maxDuration`, failure limit 4, backoff 15 minutes doubling to 12 hours (counted from the run's start less a minute, so the run 15 minutes on finds the posting due), 8 attempts, claims of 5, 50 postings per organization and 150 per run. |
 | D10 | Decrypting takes no lease check. |
 | D11 | No heartbeat. |
 | D12 | Each run rescans the bills since the cut-over from where the last stopped, at most 2,000 per organization; a watermark later. |

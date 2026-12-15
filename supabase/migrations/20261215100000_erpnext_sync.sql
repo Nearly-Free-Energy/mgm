@@ -146,15 +146,28 @@
 --        recorded (55000 erpnext_posting_unrecorded). Outcomes:
 --          posted    no code; posted_at = now()
 --          drafted   no code; sales invoices only
---          retry     a transient code: pending again after
---                    LEAST(15 minutes x 2^(attempt - 1), 12 hours), so 15,
---                    30, 60, 120, 240, 480 and 720 minutes, and failed with
---                    the code after the 8th attempt
+--          retry     a transient code: pending again, due at the first
+--                    run at least LEAST(15 minutes x 2^(attempt - 1),
+--                    12 hours) after the run that tried it began, so 15,
+--                    30, 60, 120, 240, 480 and 720 minutes on the job's
+--                    15-minute schedule, and failed with the code after the
+--                    8th attempt. The wait is counted from the run's
+--                    started_at less one minute, not from the settle: a
+--                    posting settled late in its run would otherwise miss
+--                    the run 15 minutes after it and wait a whole extra
+--                    tick. A run ends within its lease (the time bound plus
+--                    60 seconds), so it never sees its own retry.
 --          blocked   a posting-level code: waits for a person
 --          held      a held code: waits, attempt refunded
 --          skipped   invoice_empty: nothing to record
---          release   no code, or an organization-level code: pending and
---                    due now, attempt refunded
+--          release   no code (something changed since the claim): pending
+--                    and due now, attempt refunded. An organization-level
+--                    code: the organization stops for this run, and the
+--                    posting keeps its attempt and waits as a retry does,
+--                    failed with the code after the 8th attempt, so a code
+--                    that comes from one document (a 403 on one record
+--                    under a user permission, a source id two documents
+--                    carry) is not the first claimed by every run forever.
 --        Every outcome clears run_id and lease_expires_at and leaves
 --        connection_version alone. Returns the status afterwards.
 --     h. fn_erpnext_release_unstarted(_worker, _run, _postings, at most
@@ -878,8 +891,10 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_p      public.erpnext_postings%ROWTYPE;
-  v_status TEXT;
+  v_p       public.erpnext_postings%ROWTYPE;
+  v_status  TEXT;
+  v_started TIMESTAMPTZ;
+  v_backoff BOOLEAN;
 BEGIN
   IF _worker IS NULL OR _run IS NULL OR _posting IS NULL OR _outcome IS NULL
      OR (_posted_total IS NOT NULL AND _posted_total < 0)
@@ -931,11 +946,19 @@ BEGIN
       USING ERRCODE = '22023', DETAIL = 'erpnext_settle_arguments';
   END IF;
 
-  v_status := CASE _outcome
-    WHEN 'retry' THEN CASE WHEN v_p.attempt_count < 8 THEN 'pending' ELSE 'failed' END
-    WHEN 'release' THEN 'pending'
+  -- Header item 4g: a retry, and a release with an organization-level
+  -- code, keep the attempt and wait; a hold and a plain release refund it.
+  v_backoff := _outcome = 'retry' OR (_outcome = 'release' AND _code IS NOT NULL);
+  v_status := CASE
+    WHEN v_backoff THEN CASE WHEN v_p.attempt_count < 8 THEN 'pending' ELSE 'failed' END
+    WHEN _outcome = 'release' THEN 'pending'
     ELSE _outcome
   END;
+  -- The wait is counted from when this run began, less a minute, so the
+  -- run every 15 minutes after it finds the posting due however late in
+  -- this run it was settled; a run ends within its lease (the time bound
+  -- plus 60 seconds), long before that.
+  SELECT r.started_at INTO v_started FROM public.mgm_worker_runs r WHERE r.id = _run;
 
   UPDATE public.erpnext_postings
      SET status = v_status,
@@ -945,13 +968,14 @@ BEGIN
            ELSE _code
          END,
          next_retry_at = CASE
-           WHEN _outcome = 'retry' AND v_status = 'pending' THEN
-             now() + LEAST(interval '15 minutes' * power(2, GREATEST(v_p.attempt_count, 1) - 1), interval '12 hours')
-           WHEN _outcome = 'release' THEN now()
+           WHEN v_backoff AND v_status = 'pending' THEN
+             v_started - interval '1 minute'
+               + LEAST(interval '15 minutes' * power(2, GREATEST(v_p.attempt_count, 1) - 1), interval '12 hours')
+           WHEN _outcome = 'release' AND v_status = 'pending' THEN now()
            ELSE NULL
          END,
          attempt_count = CASE
-           WHEN _outcome IN ('held', 'release') THEN GREATEST(v_p.attempt_count - 1, 0)
+           WHEN _outcome = 'held' OR (_outcome = 'release' AND _code IS NULL) THEN GREATEST(v_p.attempt_count - 1, 0)
            ELSE v_p.attempt_count
          END,
          posted_total = CASE WHEN _outcome IN ('posted', 'drafted') THEN _posted_total ELSE v_p.posted_total END,

@@ -124,7 +124,7 @@ Each posting, a customer or an invoice, has a status:
 | `drafted` | The invoice is a draft in ERPNext. A person submits it there. |
 | `posted` | The customer is recorded, or the invoice was found already submitted in ERPNext with the bill's totals. |
 | `blocked` | It needs a person: see its code. The postings page's retry action comes in a later release. |
-| `failed` | ERPNext could not be reached in eight tries, 15 minutes apart at first and up to 12 hours apart. |
+| `failed` | ERPNext could not be reached, or refused the key or its user's role, in eight tries, 15 minutes apart at first and up to 12 hours apart. |
 | `skipped` | A bill with nothing to charge. Nothing is recorded for it. |
 
 Its code says why it is not done:
@@ -147,7 +147,7 @@ Its code says why it is not done:
 | `invoice_not_issued` | `held` | The bill has no invoice number yet. Taken again once it has one. |
 | `invoice_empty` | `skipped` | Nothing to charge. |
 
-The organization's sync state records why its part of the last run stopped early, if it did: `mapping_required` (no mapping saved), `mapping_invalid` (the check found something), `connection_changed` (the connection changed during the run), `stale` (the plugin, a choice, the connection or the mapping changed during the run), `incomplete` (the run's minute or a cap came first; the rest goes next run), `organization_failed` (MGM's own step failed), or one of the `erpnext_` codes above, when ERPNext refused the key or its user's role, or answered in a form MGM does not read. Those stop the organization for that run, and nothing is marked against the postings.
+The organization's sync state records why its part of the last run stopped early, if it did: `mapping_required` (no mapping saved), `mapping_invalid` (the check found something), `connection_changed` (the connection changed during the run), `stale` (the plugin, a choice, the connection or the mapping changed during the run), `incomplete` (the run's minute or a cap came first; the rest goes next run), `organization_failed` (MGM's own step failed), or one of the `erpnext_` codes above, when ERPNext refused the key or its user's role, or answered in a form MGM does not read. Those stop the organization for that run. The posting that drew the answer keeps the code and is tried again later, as when ERPNext cannot be reached, and fails after its eighth try, since the answer can come from that one record (one its user may not read); the others are not touched.
 
 ## While it is off
 

@@ -111,7 +111,7 @@ export function emptySyncCounts(): SyncCounts {
 export type PostingResult =
   /** Settled, whatever its outcome; go on. */
   | { kind: "done" }
-  /** The books refused the connection or the role: the posting was released; stop the organization. */
+  /** The books refused the connection or the role: the posting waits, its attempt counted; stop the organization. */
   | { kind: "stop"; code: OrganizationCode }
   /** Something changed since the claim: the posting was released; stop the organization. */
   | { kind: "stale" };
@@ -161,7 +161,9 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
       if (status === "failed") counts.failed += 1;
       else counts.retried += 1;
     } else if (settlement.outcome === "release") {
-      counts.released += 1;
+      // An organization-level code keeps the attempt (fn_erpnext_settle), so its 8th fails.
+      if (status === "failed") counts.failed += 1;
+      else counts.released += 1;
     } else {
       count(counts, status);
     }
@@ -274,7 +276,8 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
 
   async function totals(invoice: IssuedInvoice, doc: ErpnextDoc, source: string): Promise<PostingResult> {
     const docstatus = doc.docstatus;
-    if (docstatus !== 0 && docstatus !== 1 && docstatus !== 2) throw new ErpnextError("erpnext_bad_response");
+    // A docstatus Frappe never answers is this document's, not the organization's.
+    if (docstatus !== 0 && docstatus !== 1 && docstatus !== 2) return block("erpnext_rejected");
     if (docstatus === 2) return block("remote_cancelled");
     if (!totalsAgree(invoice, doc, source)) return block("total_mismatch");
     // D8: a draft someone submitted in the books, whose totals agree, is posted.
@@ -351,8 +354,11 @@ export async function syncPosting(deps: PostingDeps): Promise<PostingResult> {
     const code = error.code;
     if (isTransient(code)) return settle({ outcome: "retry", code: code as TransientCode });
     if (isOrganizationCode(code)) {
-      await sync.settle(posting.postingId, { outcome: "release", code });
-      counts.released += 1;
+      // The organization stops for this run; the posting keeps its attempt
+      // and waits, so one that always draws this answer (a record its role
+      // may not read) fails after its 8th attempt instead of being claimed
+      // first, and stopping the organization, on every run.
+      await settle({ outcome: "release", code });
       return { kind: "stop", code };
     }
     if (code === "erpnext_duplicate") return block("duplicate_unresolved");

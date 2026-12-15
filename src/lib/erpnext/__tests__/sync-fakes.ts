@@ -368,8 +368,10 @@ export class FakeRepository implements ErpnextSyncRepository {
         if (s.outcome === "held") p.attempts -= 1;
         break;
       case "release":
-        p.attempts -= 1;
-        p.lastCode = s.code;
+        // An organization-level code keeps the attempt and waits, as a retry does.
+        if (s.code === null) p.attempts -= 1;
+        else p.status = p.attempts >= 8 ? "failed" : "pending";
+        p.lastCode = s.code ?? p.lastCode;
         break;
     }
     return p.status;

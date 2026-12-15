@@ -23,9 +23,10 @@
  *  5. Customers, then invoices, CLAIM at a time, each posting within its
  *     own deadline (./sync-posting.ts), until nothing is left, the lease's
  *     deadline or a cap comes, or the books refuse the connection or the
- *     role (a code of ORGANIZATION_CODES: the posting is released and the
- *     organization stops). What was claimed and not started is released
- *     with its attempt refunded (fn_erpnext_release_unstarted).
+ *     role (a code of ORGANIZATION_CODES: the posting waits with its
+ *     attempt counted and the organization stops). What was claimed and not
+ *     started is released with its attempt refunded
+ *     (fn_erpnext_release_unstarted).
  *  6. mark: how the part ended, as a closed code (SYNC_STATE_CODES), and
  *     where the scan stopped.
  */

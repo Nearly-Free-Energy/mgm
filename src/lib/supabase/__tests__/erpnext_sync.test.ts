@@ -840,7 +840,7 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
 
   // ── settle, release and mark ────────────────────────────────────────────
 
-  it("retries a transient failure after 15 minutes doubling to 12 hours, and fails it after the 8th attempt", async () => {
+  it("retries a transient failure after 15 minutes doubling to 12 hours from the run's start, and fails it after the 8th attempt", async () => {
     const l = await lease();
     const repo = createErpnextSyncRepository(svc, l);
     await repo.enqueue(F.orgA, [F.bA1]);
@@ -853,10 +853,13 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       const status = await repo.settle(row.postingId, { outcome: "retry", code: "erpnext_timeout" });
       if (attempt < 8) {
         expect(status).toBe("pending");
-        const [gap] = ownerRows<{ m: number }>(
-          `SELECT round(extract(epoch FROM next_retry_at - updated_at) / 60)::int AS m FROM public.erpnext_postings WHERE id = '${row.postingId}'`,
+        // Due a minute before the run that many minutes after this run began.
+        const [gap] = ownerRows<{ s: number }>(
+          `SELECT extract(epoch FROM p.next_retry_at - r.started_at)::int AS s
+             FROM public.erpnext_postings p, public.mgm_worker_runs r
+            WHERE p.id = '${row.postingId}' AND r.id = '${l.runId}'`,
         );
-        minutes.push(gap.m);
+        minutes.push((gap.s + 60) / 60);
       } else {
         expect(status).toBe("failed");
       }
@@ -866,7 +869,52 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     endRun(l);
   });
 
-  it("settles each outcome with the codes it takes, refunding a held, released or unstarted attempt and keeping the create's version", async () => {
+  it("finds a posting settled for a retry late in its run due at the run 15 minutes after that run began", async () => {
+    const l = await lease();
+    const repo = createErpnextSyncRepository(svc, l);
+    await repo.enqueue(F.orgA, [F.bA1]);
+    const [row] = await repo.claim(F.orgA, "customer", 1, 1, 1);
+    if (row?.disposition !== "claimed") throw new Error("not claimed");
+    // The run began 90 seconds ago, so the settle comes 90 seconds into it.
+    ownerExec(`UPDATE public.mgm_worker_runs SET started_at = now() - interval '90 seconds' WHERE id = '${l.runId}'`);
+    await repo.settle(row.postingId, { outcome: "retry", code: "erpnext_unreachable" });
+    const [due] = ownerRows<{ in_this_run: boolean; at_next_run: boolean; gap: number }>(
+      `SELECT p.next_retry_at > r.lease_expires_at AS in_this_run,
+              p.next_retry_at <= r.started_at + interval '15 minutes' AS at_next_run,
+              extract(epoch FROM p.next_retry_at - now())::int AS gap
+         FROM public.erpnext_postings p, public.mgm_worker_runs r
+        WHERE p.id = '${row.postingId}' AND r.id = '${l.runId}'`,
+    );
+    // Not taken again within this run's lease, and due by the next run's start.
+    expect(due).toMatchObject({ in_this_run: true, at_next_run: true });
+    expect(due.gap).toBeLessThan(15 * 60 - 90);
+    endRun(l);
+  });
+
+  it("keeps the attempt of a posting released with an organization-level code, which waits as a retry does and fails after the 8th", async () => {
+    const l = await lease();
+    const repo = createErpnextSyncRepository(svc, l);
+    await repo.enqueue(F.orgA, [F.bA1]);
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      ownerExec(`UPDATE public.erpnext_postings SET next_retry_at = NULL WHERE org_id = '${F.orgA}'`);
+      const [row] = await repo.claim(F.orgA, "customer", 1, 1, 1);
+      if (row?.disposition !== "claimed") throw new Error(`attempt ${attempt} not claimed`);
+      expect(row.attemptCount).toBe(attempt);
+      const status = await repo.settle(row.postingId, { outcome: "release", code: "erpnext_forbidden" });
+      if (attempt === 1) {
+        expect(status).toBe("pending");
+        const p = await posting("customer", F.tA1);
+        expect(p).toMatchObject({ attempt_count: 1, last_error_code: "erpnext_forbidden", run_id: null });
+        // It waits, so the next run does not claim it first.
+        expect(await repo.claim(F.orgA, "customer", 1, 1, 1)).toEqual([]);
+      }
+      if (attempt === 8) expect(status).toBe("failed");
+    }
+    expect(await posting("customer", F.tA1)).toMatchObject({ status: "failed", last_error_code: "erpnext_forbidden", next_retry_at: null, attempt_count: 8 });
+    endRun(l);
+  });
+
+  it("settles each outcome with the codes it takes, refunding a held, plainly released or unstarted attempt and keeping the create's version", async () => {
     const l = await lease();
     const repo = createErpnextSyncRepository(svc, l);
     await customersPosted(repo);
@@ -881,12 +929,15 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     expectRefused((await svc.rpc("fn_erpnext_settle", { ...rpcArgs(l), _posting: id(9, 9), _outcome: "release" })).error, "P0002", "erpnext_posting_not_found");
 
     expect(await repo.settle(a.postingId, { outcome: "held", code: "tier_rate_unknown" })).toBe("held");
-    expect(await repo.settle(b.postingId, { outcome: "release", code: "erpnext_forbidden" })).toBe("pending");
+    expect(await repo.settle(b.postingId, { outcome: "release", code: null })).toBe("pending");
     expect(await repo.releaseUnstarted([c.postingId])).toBe(1);
     for (const r of rows) {
       expect((await postings()).find((p) => p.id === r.postingId)).toMatchObject({ attempt_count: 0, run_id: null, lease_expires_at: null, connection_version: 1 });
     }
-    expect((await postings()).find((p) => p.id === b.postingId)).toMatchObject({ status: "pending", last_error_code: "erpnext_forbidden" });
+    // A plain release is due again at once.
+    const released = (await postings()).find((p) => p.id === b.postingId)!;
+    expect(released).toMatchObject({ status: "pending", last_error_code: null });
+    expect(Date.parse(released.next_retry_at!)).toBeLessThanOrEqual(Date.now() + 5_000);
     // A second settle of a settled posting is refused.
     expectRefused((await svc.rpc("fn_erpnext_settle", { ...rpcArgs(l), _posting: a.postingId, _outcome: "release" })).error, "55000", "erpnext_posting_settled");
 
