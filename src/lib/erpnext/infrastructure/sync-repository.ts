@@ -10,7 +10,7 @@
  * names the leased worker and run, so nothing here is a person's. This
  * module builds no client (import-boundary.test.ts), converts between the
  * database's rows and the job's types, and keeps nothing a database error
- * said but its DETAIL code.
+ * said but its DETAIL, and that only when it has a code's shape (refused).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { WorkerLease } from "@/lib/runtime/worker-lease";
@@ -29,9 +29,19 @@ import { MAPPING_COLUMNS, storedMapping, type MappingRead } from "./supabase-rep
 
 type RpcError = { message: string; details?: string | null } | null;
 
+/**
+ * The shape of the DETAIL codes the job's functions and the lease check
+ * raise (lower case, digits and underscores). Postgres's own DETAIL for
+ * any other error (a foreign key's "Key (org_id)=(…) is not present …", a
+ * check's "Failing row contains (…)") and PostgREST's free text do not
+ * have it, and can quote values.
+ */
+const DETAIL_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+
 function refused(step: string, error: NonNullable<RpcError>): ErpnextSyncError {
-  // Only the DETAIL code is kept: a database message can quote values.
-  return new ErpnextSyncError(`erpnext-sync ${step} failed`, error.details ?? null);
+  // Only a DETAIL that is a code is kept: anything else can quote values.
+  const code = typeof error.details === "string" && DETAIL_CODE.test(error.details) ? error.details : null;
+  return new ErpnextSyncError(`erpnext-sync ${step} failed`, code);
 }
 
 function rows<T>(step: string, answer: { data: unknown; error: RpcError }): T[] {
