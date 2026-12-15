@@ -33,7 +33,7 @@ import {
 } from "./names";
 import { postingReason, sentToOtherBooks, type ReasonContext } from "./posting-copy";
 import { encodeCursor } from "./postings-query";
-import type { BillLabel, TenantLabel } from "./reads";
+import type { BillLabel, TenantLabel } from "./labels";
 
 export const POSTINGS_KEYS = ["record", "status", "reason", "tenant", "document", "updated", "attempts"] as const;
 export const POSTINGS_TITLE = "Postings";
@@ -87,9 +87,9 @@ export function buildPostingsModel({
   page: PostingPage;
   counts: PostingCounts;
   setup: ErpnextSetup;
-  /** The tenants the page names, by id (./reads.ts). */
+  /** The tenants the page names, by id (./labels.ts). */
   tenants: ReadonlyMap<string, TenantLabel>;
-  /** The bills the page's invoices are for, by id (./reads.ts). */
+  /** The bills the page's invoices are for, by id (./labels.ts). */
   bills: ReadonlyMap<string, BillLabel>;
   now: Date;
   fmt: Fmt;

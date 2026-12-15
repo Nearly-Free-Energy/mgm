@@ -10,11 +10,12 @@ import "server-only";
  * ERPNext is off; the host then shows the gate's notice and the actions
  * disabled, as their routes refuse them (409). The connection is read
  * without its secret, which no API role reads. The organization's
- * microgrids are counted with the person's own client (./reads.ts).
+ * microgrids are counted through community management's contract
+ * (./labels.ts).
  */
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { composeErpnextReader } from "../compose";
-import { countMicrogrids } from "./reads";
+import { countMicrogrids } from "./labels";
 import { ERPNEXT_PAGE_REFUSALS, erpnextLoadRefusal } from "./refusals";
 import { buildSetupModel } from "./setup-model";
 
@@ -27,7 +28,7 @@ export async function loadSetup(req: SurfaceRequest): Promise<Loaded<LoadedModel
     if (!counts.ok) return erpnextLoadRefusal(counts);
     let microgridCount: number;
     try {
-      microgridCount = await countMicrogrids(req.supabase, req.organizationId);
+      microgridCount = await countMicrogrids(composed.data.contracts);
     } catch {
       return ERPNEXT_PAGE_REFUSALS.unavailable;
     }

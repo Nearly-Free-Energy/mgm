@@ -10,13 +10,14 @@ import "server-only";
  * gate's notice and the retry disabled. The postings are read with the
  * person's own client under their staff read policy, filtered by the
  * organization. The labels (a tenant's name, a bill's invoice number and
- * issue date) are read for this page's postings only (./reads.ts).
+ * issue date) are read for this page's postings only, through billing's
+ * and community management's contracts (./labels.ts).
  */
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { composeErpnextReader } from "../compose";
 import { POSTINGS_PAGE_SIZE, buildPostingsModel } from "./postings-model";
 import { parseCursor, parseShow } from "./postings-query";
-import { readBillLabels, readTenantLabels } from "./reads";
+import { readBillLabels, readTenantLabels } from "./labels";
 import { ERPNEXT_PAGE_REFUSALS, erpnextLoadRefusal } from "./refusals";
 
 export async function loadPostings(req: SurfaceRequest): Promise<Loaded<LoadedModel<"collection">>> {
@@ -37,11 +38,10 @@ export async function loadPostings(req: SurfaceRequest): Promise<Loaded<LoadedMo
     let bills, tenants;
     try {
       bills = await readBillLabels(
-        req.supabase,
-        req.organizationId,
+        composed.data.contracts,
         page.data.postings.filter((p) => p.kind === "sales_invoice").map((p) => p.source_id)
       );
-      tenants = await readTenantLabels(req.supabase, req.organizationId, [
+      tenants = await readTenantLabels(composed.data.contracts, [
         ...page.data.postings.filter((p) => p.kind === "customer").map((p) => p.source_id),
         ...[...bills.values()].map((b) => b.tenantId),
       ]);

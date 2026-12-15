@@ -240,7 +240,8 @@ describe("GET /api/organizations/[id]/erpnext/postings/[postingId]/document", ()
     expect(response.headers.get("location")).toBe("https://books.example.test/app/sales-invoice/MGM-2026-00012");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(mocks.disposed).not.toHaveBeenCalled();
+    // The reader's scope, which holds billing's and community management's contracts, is disposed.
+    expect(mocks.disposed).toHaveBeenCalledTimes(1);
   });
 
   it("encodes the document's name, and reads while ERPNext is off, asking no gate", async () => {

@@ -1,10 +1,11 @@
 /**
  * The ERPNext pages' loaders, watcher and prepare steps, with the composers
- * and the label reads replaced: which composer each uses (the reader, which
- * asks no gate, except the mapping page's gated one), the refusals mapped
- * to fixed copy, the composition disposed in every outcome, the postings'
- * query passed on, and the mapping page reading the books' lists only once
- * a connection is saved.
+ * replaced, and with them the contracts they hand on: which composer each
+ * uses (the reader, which asks no gate, except the mapping page's gated
+ * one), the labels read through billing's and community management's
+ * contracts alone, the refusals mapped to fixed copy, the composition
+ * disposed in every outcome, the postings' query passed on, and the mapping
+ * page reading the books' lists only once a connection is saved.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFmt } from "@/lib/gui/fmt";
@@ -15,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   gated: vi.fn(),
   disposed: vi.fn(),
   microgrids: vi.fn(),
-  microgridCount: vi.fn(),
   bills: vi.fn(),
   tenants: vi.fn(),
 }));
@@ -24,12 +24,6 @@ vi.mock("server-only", () => ({}));
 vi.mock("../../compose", () => ({
   composeErpnextReader: (...args: unknown[]) => mocks.reader(...args),
   composeErpnext: (...args: unknown[]) => mocks.gated(...args),
-}));
-vi.mock("../reads", () => ({
-  readMicrogrids: (...args: unknown[]) => mocks.microgrids(...args),
-  countMicrogrids: (...args: unknown[]) => mocks.microgridCount(...args),
-  readBillLabels: (...args: unknown[]) => mocks.bills(...args),
-  readTenantLabels: (...args: unknown[]) => mocks.tenants(...args),
 }));
 
 import { loadAttentionSignals } from "../attention-signals";
@@ -100,22 +94,25 @@ beforeEach(() => {
     })),
     listBookOptions: vi.fn(async () => ({ ok: true, data: { error: { code: "erpnext_timeout" } } })),
   };
-  const composed = { ok: true, data: { erpnext, dispose: async () => mocks.disposed() } };
+  const contracts = {
+    issuedInvoices: { get: mocks.bills },
+    customerAccounts: { get: mocks.tenants },
+    organizationMicrogrids: { list: mocks.microgrids },
+  };
+  const composed = { ok: true, data: { erpnext, contracts, dispose: async () => mocks.disposed() } };
   mocks.reader.mockResolvedValue(composed);
   mocks.gated.mockResolvedValue(composed);
-  mocks.microgrids.mockResolvedValue([{ id: "0e740000-0000-4000-8002-000000000001", name: "Hillside" }]);
-  mocks.microgridCount.mockResolvedValue(612);
-  mocks.bills.mockResolvedValue(new Map());
-  mocks.tenants.mockResolvedValue(new Map([["t", { name: "Example Tenant", microgridId: "m" }]]));
+  mocks.microgrids.mockResolvedValue({ microgrids: [{ id: "0e740000-0000-4000-8002-000000000001", name: "Hillside" }], total: 612 });
+  mocks.bills.mockResolvedValue([]);
+  mocks.tenants.mockResolvedValue([{ tenantId: "t", microgridId: "m", name: "Example Tenant", customerType: "residential", taxId: null }]);
 });
 
 describe("the ERPNext pages' loaders", () => {
   it("the setup page reads through the reader, which asks no gate, and disposes it", async () => {
     const loaded = await loadSetup(req());
     expect(loaded.ok).toBe(true);
-    // Every microgrid is counted, not only the first page the mapping lists.
-    expect(mocks.microgridCount).toHaveBeenCalledWith(expect.anything(), ORG);
-    expect(mocks.microgrids).not.toHaveBeenCalled();
+    // Every microgrid is counted, through community management's contract, not only the first page the mapping lists.
+    expect(mocks.microgrids).toHaveBeenCalledWith({ limit: 1 });
     expect(mocks.reader).toHaveBeenCalledTimes(1);
     expect(mocks.gated).not.toHaveBeenCalled();
     expect(mocks.disposed).toHaveBeenCalledTimes(1);
@@ -127,7 +124,7 @@ describe("the ERPNext pages' loaders", () => {
     erpnext.countPostings.mockResolvedValueOnce({ ok: false, status: 503, code: "erpnext_unavailable", message: "x" });
     expect(await loadSetup(req())).toMatchObject({ ok: false, status: 503 });
     expect(mocks.disposed).toHaveBeenCalledTimes(1);
-    mocks.microgridCount.mockRejectedValueOnce(new Error("down"));
+    mocks.microgrids.mockRejectedValueOnce(new Error("down"));
     expect(await loadSetup(req())).toMatchObject({ ok: false, status: 503 });
     expect(mocks.disposed).toHaveBeenCalledTimes(2);
   });
@@ -139,6 +136,8 @@ describe("the ERPNext pages' loaders", () => {
 
     const loaded = await loadMapping(req());
     expect(loaded.ok).toBe(true);
+    // The microgrids through community management's contract: the 500 the mapping takes, and one more to tell there are more.
+    expect(mocks.microgrids).toHaveBeenCalledWith({ limit: 501 });
     expect(erpnext.listBookOptions).toHaveBeenCalledTimes(1);
     expect(loaded.ok && (loaded.model.ext?.data as { read: { state: string } }).read.state).toBe("failed");
     erpnext.readSetup.mockResolvedValueOnce({ ok: true, data: { connection: null, mapping: null, sync: null } });
@@ -165,9 +164,52 @@ describe("the ERPNext pages' loaders", () => {
       after: { updatedAt: "2026-12-15T08:00:00.123456+00:00", id: POSTING },
       limit: 50,
     });
+    // An empty page asks the contracts for nothing.
+    expect(mocks.bills).not.toHaveBeenCalled();
+    expect(mocks.tenants).not.toHaveBeenCalled();
     await loadPostings(req("show=nope&after=junk"));
     expect(erpnext.listPostings).toHaveBeenLastCalledWith({ show: "attention", after: null, limit: 50 });
     expect(mocks.reader).toHaveBeenCalledTimes(2);
+    expect(mocks.disposed).toHaveBeenCalledTimes(2);
+  });
+
+  it("the postings page labels its rows through the contracts: the bills, then their tenants and the customers", async () => {
+    const BILL = "0e740000-0000-4000-8007-000000000001";
+    const posting = (over: Record<string, unknown>) => ({
+      id: POSTING,
+      kind: "customer",
+      source_id: "t",
+      status: "posted",
+      attempt_count: 1,
+      next_retry_at: null,
+      last_error_code: null,
+      remote_doctype: "Customer",
+      remote_name: "CUST-1",
+      connection_version: 1,
+      create_base_url: null,
+      create_company: null,
+      customer_posting_id: null,
+      updated_at: "2026-12-15T08:00:00Z",
+      retried_at: null,
+      ...over,
+    });
+    erpnext.listPostings.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        postings: [posting({}), posting({ id: "0e740000-0000-4000-8008-000000000002", kind: "sales_invoice", source_id: BILL, remote_doctype: "Sales Invoice" })],
+        customers: {},
+        next: null,
+      },
+    });
+    mocks.bills.mockResolvedValueOnce([{ id: BILL, number: "INV-2026-00001", issueDate: "2026-12-10", tenantId: "t2" }]);
+    const loaded = await loadPostings(req());
+    expect(loaded.ok).toBe(true);
+    expect(mocks.bills).toHaveBeenCalledWith([BILL]);
+    expect(mocks.tenants).toHaveBeenCalledWith(["t", "t2"]);
+    // A failed contract read is the page's fixed refusal, and the composition is disposed.
+    mocks.bills.mockRejectedValueOnce(new Error("db words"));
+    erpnext.listPostings.mockResolvedValueOnce({ ok: true, data: { postings: [posting({ kind: "sales_invoice", source_id: BILL })], customers: {}, next: null } });
+    expect(await loadPostings(req())).toMatchObject({ ok: false, status: 503 });
     expect(mocks.disposed).toHaveBeenCalledTimes(2);
   });
 

@@ -4,8 +4,8 @@ import "server-only";
  * erpnext.retry-posting's step (RFC #494 § 6.3; ADR-012 D19): which posting
  * goes back to the job, why it stopped, and what the retry will do, shown
  * before the person confirms. It reads the posting, the setup and the
- * record's label through composeErpnextReader and ./reads.ts, with the
- * person's own client, and writes nothing; fn_erpnext_retry_posting checks
+ * record's label through composeErpnextReader and its contracts
+ * (./labels.ts), with the person's own client, and writes nothing; fn_erpnext_retry_posting checks
  * everything again and is the one that decides.
  *
  * Its warnings, each only when it applies:
@@ -28,7 +28,7 @@ import type { ActionRequest, Loaded } from "@/lib/gui/surface";
 import { composeErpnextReader } from "../compose";
 import { RETRY_WAITS_FOR_MESSAGES } from "../responses";
 import { postingReason, sentToOtherBooks } from "./posting-copy";
-import { readBillLabels, readTenantLabels } from "./reads";
+import { readBillLabels, readTenantLabels } from "./labels";
 import { ERPNEXT_PAGE_REFUSALS, erpnextLoadRefusal } from "./refusals";
 
 type Refusal = Extract<Loaded<never>, { ok: false }>;
@@ -57,7 +57,7 @@ export async function prepareRetryPosting(
     let customer: { status: typeof p.status; named: boolean } | null = null;
     try {
       if (invoice) {
-        const bill = (await readBillLabels(req.supabase, organizationId, [p.source_id])).get(p.source_id);
+        const bill = (await readBillLabels(composed.data.contracts, [p.source_id])).get(p.source_id);
         label = bill ? (bill.invoiceNumber ? `Invoice ${bill.invoiceNumber}` : "Invoice (not numbered yet)") : "Invoice no longer in MGM";
         issueDate = bill?.issueDate ?? null;
         if (p.customer_posting_id) {
@@ -65,7 +65,7 @@ export async function prepareRetryPosting(
           if (linked.ok && linked.data) customer = { status: linked.data.status, named: linked.data.remote_name !== null };
         }
       } else {
-        const tenant = (await readTenantLabels(req.supabase, organizationId, [p.source_id])).get(p.source_id);
+        const tenant = (await readTenantLabels(composed.data.contracts, [p.source_id])).get(p.source_id);
         label = tenant ? `Customer · ${tenant.name}` : "Customer no longer in MGM";
       }
     } catch {

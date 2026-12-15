@@ -32,7 +32,7 @@ import type { StoredMapping } from "../mapping";
 import { MAPPING_COST_CENTERS_MAX } from "../schemas";
 import { MAPPING_EXT_OPTIONS_MAX, MAPPING_EXT_SCHEMA, MAPPING_EXT_TEXT_MAX, type MappingExtData } from "./mapping-ext";
 import { SAVE_MAPPING_ACTION, setupLink } from "./names";
-import type { MicrogridLabel } from "./reads";
+import type { MicrogridLabel } from "./labels";
 
 export const MAPPING_KEYS = [
   "receivable_account",

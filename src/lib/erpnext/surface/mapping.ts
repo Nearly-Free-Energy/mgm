@@ -10,12 +10,13 @@ import "server-only";
  * person is authorized, and the view is `cost: "vendor"`, so the host
  * leaves the tab out while ERPNext is off and this loader answers the
  * gate's 409 then, as saving the mapping would. The organization's
- * microgrids are read with the person's own client (./reads.ts).
+ * microgrids are read through community management's contract, which the
+ * composer hands on (./labels.ts).
  */
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
 import { composeErpnext } from "../compose";
 import { buildMappingModel, type ListsRead } from "./mapping-model";
-import { readMicrogrids } from "./reads";
+import { readMicrogrids } from "./labels";
 import { ERPNEXT_PAGE_REFUSALS, erpnextLoadRefusal } from "./refusals";
 
 export async function loadMapping(req: SurfaceRequest): Promise<Loaded<LoadedModel<"record">>> {
@@ -40,7 +41,7 @@ export async function loadMapping(req: SurfaceRequest): Promise<Loaded<LoadedMod
     }
     let microgrids;
     try {
-      microgrids = await readMicrogrids(req.supabase, req.organizationId);
+      microgrids = await readMicrogrids(composed.data.contracts);
     } catch {
       return ERPNEXT_PAGE_REFUSALS.unavailable;
     }
