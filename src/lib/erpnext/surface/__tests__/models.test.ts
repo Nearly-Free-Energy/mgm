@@ -256,10 +256,7 @@ describe("the postings page", () => {
       ["All", 20, false],
     ]);
     expect(attention.body.next).toBe(
-      `/organizations/${ORG}/erpnext/postings?show=attention&after=${encodeURIComponent("2026-12-15T08:45:00.000001+00:00")}~${attention.body.rows[3].id}`.replace(
-        "~",
-        "%7E"
-      )
+      `/organizations/${ORG}/erpnext/postings?show=attention&after=${encodeURIComponent("2026-12-15T08:45:00.000001+00:00")}%7E${attention.body.rows[3].id}`
     );
     expect(attention.links).toEqual([{ id: "erpnext.back", label: "ERPNext setup", href: `/organizations/${ORG}/erpnext` }]);
     expect(empty.body.filters).toBeUndefined();
