@@ -556,6 +556,36 @@ describe("held, skipped and the organization's stops", () => {
     }
   });
 
+  it("claims nothing when mgm_source_id is no longer a unique Data field on Customer or Sales Invoice, or the check fails (D35)", async () => {
+    const changes: [string, { fieldtype: string; unique: boolean } | null][] = [
+      ["Customer", { fieldtype: "Data", unique: false }],
+      ["Sales Invoice", null],
+      ["Sales Invoice", { fieldtype: "Int", unique: true }],
+    ];
+    for (const [doctype, field] of changes) {
+      const h = harness();
+      h.books.sourceIdField[doctype] = field;
+      const result = await h.run();
+      expect(lastMark(h.repo)?.code, doctype).toBe("source_id_invalid");
+      expect(result.counts).toMatchObject({ organizations_source_id_invalid: 1, claimed: 0 });
+      expect(h.books.calls.every((c) => c.method === "doctypeMeta")).toBe(true);
+      expect(h.repo.postings.every((p) => p.attempts === 0 && p.status === "pending")).toBe(true);
+    }
+
+    const down = harness();
+    down.books.fail("doctypeMeta", "erpnext_unavailable", { doctype: "Customer" });
+    await down.run();
+    expect(lastMark(down.repo)?.code).toBe("erpnext_unavailable");
+    expect(down.books.count("insertDraft")).toBe(0);
+    expect(down.repo.postings.every((p) => p.attempts === 0 && p.status === "pending")).toBe(true);
+
+    // Set up as the connection test wants it, the run checks both doctypes and goes on.
+    const ok = harness();
+    await ok.run();
+    expect(ok.books.calls.filter((c) => c.method === "doctypeMeta").map((c) => c.doctype)).toEqual(["Customer", "Sales Invoice"]);
+    expect(ok.repo.posting("sales_invoice", billId(1))).toMatchObject({ status: "drafted" });
+  });
+
   it("records nothing for an organization whose plugin went off before the secret was read", async () => {
     const h = harness();
     h.repo.secretError = new ErpnextSyncError("off", "erpnext_disabled");

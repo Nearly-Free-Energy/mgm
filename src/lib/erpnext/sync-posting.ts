@@ -60,6 +60,8 @@ export type SyncCounts = {
   organizations_skipped: number;
   organizations_failed: number;
   organizations_mapping_invalid: number;
+  /** Organizations whose books no longer carry `mgm_source_id` as a unique Data field (D35). */
+  organizations_source_id_invalid: number;
   bills_scanned: number;
   bills_before_cutover: number;
   scan_truncated: number;
@@ -94,6 +96,7 @@ export function emptySyncCounts(): SyncCounts {
     organizations_skipped: 0,
     organizations_failed: 0,
     organizations_mapping_invalid: 0,
+    organizations_source_id_invalid: 0,
     bills_scanned: 0,
     bills_before_cutover: 0,
     scan_truncated: 0,

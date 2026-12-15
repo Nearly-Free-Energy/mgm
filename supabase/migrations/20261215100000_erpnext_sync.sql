@@ -430,7 +430,7 @@ CREATE TABLE IF NOT EXISTS public.erpnext_sync_state (
   last_code TEXT NULL,
   scan_after_id UUID NULL,
   CONSTRAINT erpnext_sync_state_last_code_known CHECK (last_code IS NULL OR last_code = ANY (ARRAY[
-    'mapping_required', 'mapping_invalid', 'connection_changed', 'stale', 'incomplete', 'organization_failed',
+    'mapping_required', 'mapping_invalid', 'source_id_invalid', 'connection_changed', 'stale', 'incomplete', 'organization_failed',
     'erpnext_url_refused', 'erpnext_unreachable', 'erpnext_timeout', 'erpnext_redirected', 'erpnext_unauthorized',
     'erpnext_forbidden', 'erpnext_not_found', 'erpnext_duplicate', 'erpnext_rejected', 'erpnext_unavailable',
     'erpnext_bad_response'
@@ -1235,7 +1235,7 @@ SET search_path = public, pg_temp
 AS $$
 BEGIN
   IF _worker IS NULL OR _run IS NULL OR _org IS NULL OR (_code IS NOT NULL AND _code <> ALL (ARRAY[
-    'mapping_required', 'mapping_invalid', 'connection_changed', 'stale', 'incomplete', 'organization_failed',
+    'mapping_required', 'mapping_invalid', 'source_id_invalid', 'connection_changed', 'stale', 'incomplete', 'organization_failed',
     'erpnext_url_refused', 'erpnext_unreachable', 'erpnext_timeout', 'erpnext_redirected', 'erpnext_unauthorized',
     'erpnext_forbidden', 'erpnext_not_found', 'erpnext_duplicate', 'erpnext_rejected', 'erpnext_unavailable',
     'erpnext_bad_response'

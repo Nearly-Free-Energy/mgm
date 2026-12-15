@@ -142,6 +142,9 @@ export type BlockedCode = (typeof BLOCKED_CODES)[number];
  *   - mapping_required: no mapping is saved;
  *   - mapping_invalid: the books cannot use the saved mapping
  *     (checkMapping found something), so no posting was touched;
+ *   - source_id_invalid: Customer or Sales Invoice no longer carries
+ *     `mgm_source_id` as a unique Data field (checkSourceIdFields), which
+ *     no duplicate rests on, so no posting was touched (D35);
  *   - connection_changed: the connection changed since the run read it,
  *     so its secret was not sent;
  *   - stale: the plugin, a mode, the connection or the mapping changed
@@ -155,6 +158,7 @@ export type BlockedCode = (typeof BLOCKED_CODES)[number];
 export const SYNC_STATE_CODES = [
   "mapping_required",
   "mapping_invalid",
+  "source_id_invalid",
   "connection_changed",
   "stale",
   "incomplete",

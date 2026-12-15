@@ -116,6 +116,26 @@ function sourceIdFindings(
   return field.unique ? [] : [notUnique];
 }
 
+/**
+ * Whether Customer and Sales Invoice still carry `mgm_source_id` as a
+ * unique Data field: at most one finding for each, by the test's own rule
+ * (sourceIdFindings). Nothing being created twice rests on that field being
+ * unique in the books (RFC § 5.3), so the erpnext-sync job checks it on
+ * every run before it claims anything (./sync-org.ts, D35), not only when
+ * a person presses Test.
+ */
+export async function checkSourceIdFields(
+  client: Pick<ErpnextClient, "doctypeMeta">,
+  options: CallOptions = {}
+): Promise<ConnectionFinding[]> {
+  const customer = await client.doctypeMeta("Customer", options);
+  const invoice = await client.doctypeMeta("Sales Invoice", options);
+  return [
+    ...sourceIdFindings(customer, "customer_source_id_missing", "customer_source_id_not_unique"),
+    ...sourceIdFindings(invoice, "invoice_source_id_missing", "invoice_source_id_not_unique"),
+  ];
+}
+
 function seriesSetUp(meta: ErpnextDoctypeMeta, series: string): boolean {
   const field = fieldOf(meta, "naming_series");
   if (!field || meta.autoname !== NAMED_BY_SERIES) return false;

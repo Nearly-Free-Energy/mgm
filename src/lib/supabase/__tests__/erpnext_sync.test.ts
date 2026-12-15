@@ -1173,6 +1173,9 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
       `SELECT last_code, last_ok_at FROM public.erpnext_sync_state WHERE org_id = '${F.orgA}'`,
     );
     expect(state).toEqual({ last_code: "mapping_invalid", last_ok_at: null });
+    await repo.mark(F.orgA, "source_id_invalid", null);
+    [state] = ownerRows(`SELECT last_code, last_ok_at FROM public.erpnext_sync_state WHERE org_id = '${F.orgA}'`);
+    expect(state).toEqual({ last_code: "source_id_invalid", last_ok_at: null });
     await repo.mark(F.orgA, null, F.bA2);
     [state] = ownerRows(`SELECT last_code, last_ok_at, scan_after_id FROM public.erpnext_sync_state WHERE org_id = '${F.orgA}'`);
     expect(state).toMatchObject({ last_code: null, scan_after_id: F.bA2 });

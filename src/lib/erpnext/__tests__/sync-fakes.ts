@@ -8,7 +8,7 @@
  */
 import type { IssuedInvoice } from "@/lib/billing/issued-invoices";
 import type { CustomerAccount } from "@/lib/community-management/customer-accounts";
-import type { ErpnextDoc } from "../client";
+import type { ErpnextDoc, ErpnextDoctypeMeta } from "../client";
 import { ErpnextError, type ErpnextErrorCode } from "../errors";
 import type { StoredMapping } from "../mapping";
 import { SOURCE_ID_FIELD, type PostingKind } from "../source-id";
@@ -155,6 +155,26 @@ export class FakeBooks {
     const doc = this.docs.get(doctype)?.get(name);
     if (!doc) throw new ErpnextError("erpnext_not_found");
     return { ...this.put(doctype, { ...doc, ...fields }) };
+  }
+
+  /**
+   * How each doctype carries `mgm_source_id`, as the per-run source id check
+   * reads it (null: no such field). Set by the tests to fake books whose
+   * setup has changed.
+   */
+  readonly sourceIdField: Record<string, { fieldtype: string; unique: boolean } | null> = {
+    Customer: { fieldtype: "Data", unique: true },
+    "Sales Invoice": { fieldtype: "Data", unique: true },
+  };
+
+  async doctypeMeta(doctype: string): Promise<ErpnextDoctypeMeta> {
+    this.calls.push({ method: "doctypeMeta", doctype });
+    this.check("doctypeMeta", doctype);
+    const field = this.sourceIdField[doctype];
+    return {
+      autoname: null,
+      fields: field ? [{ fieldname: SOURCE_ID_FIELD, ...field, options: null, isCustom: true, noCopy: true }] : [],
+    };
   }
 
   /** The mapping check's reads are faked out in the tests; a list here answers nothing. */

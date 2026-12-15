@@ -115,7 +115,8 @@ disagree.
 
 14. **The mapping is checked against the books before each run** (14
     December item 3). An organization whose check fails or finds anything
-    has none of its postings touched in that run.
+    has none of its postings touched in that run. So is `mgm_source_id`,
+    which rule 11 rests on (D35).
 
 15. **Failures** (14 December item 4). A passing failure (unreachable,
     timeout, server error) is retried by the first run at least 15 minutes
@@ -157,6 +158,7 @@ Decided on review (D19 to D31 are the pages' pull request's):
 | D32 | An invoice whose customer posting is `blocked` or `failed` is held `customer_blocked` by the claim, its attempt untouched, and taken again once the customer is posted (after a person's retry), whatever the mapping does; it never waits as an ordinary `pending` posting. The run counts it (`held`, `invoices_customer_blocked`). |
 | D33 | An invoice whose bill is now issued before the cut-over is skipped `before_cutover`: by the claim when nothing of it was ever sent, and otherwise by `fn_erpnext_begin_create`, after the job has looked for the document by its source id and found none (a recorded name is read back as usual). A posting skipped so is taken again if the cut-over moves back to or before the bill's issue date. The run counts it (`skipped`, `invoices_before_cutover`). As first built, such an invoice stayed `pending` and was never due again. |
 | D34 | When MGM's own step fails for one posting (billing's or community management's reader refuses, a job function refuses, a bug), that posting is settled for a retry with `mgm_error`, its attempt counted, waiting as a transient failure does and failed after the 8th, and the organization goes on with its other postings; the run settles `succeeded` and counts it (`posting_errors`). Only a run whose lease has gone (`worker_lease_not_live`), or whose settle is refused too, still fails the organization. As first built, any such error failed the organization, and the posting, claimed first on each later run, failed every run for about two hours. |
+| D35 | Each run, after the mapping check and within the same 20 seconds, also checks that Customer and Sales Invoice still carry `mgm_source_id` as a unique Data field (`checkSourceIdFields`, the connection test's own rule), since nothing being created twice rests on it and only the connection test checked it. A finding stops the organization with `source_id_invalid`, a failed read with the books' code, and no posting is touched. The connection stays verified: the test records a finding, the job does not. |
 
 ## Consequences
 

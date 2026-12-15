@@ -18,9 +18,13 @@
  *     cut-over, at most 2,000 of them).
  *  3. Nothing claimable: done, without calling the books.
  *  4. The stored mapping (none: `mapping_required`, D3), the secret, bound
- *     to the connection `due` read (none: `connection_changed`), and the
- *     mapping checked against the books (decision 3: before each run). A
- *     check that fails or finds anything touches no posting.
+ *     to the connection `due` read (none: `connection_changed`), the
+ *     mapping checked against the books (decision 3: before each run), and
+ *     `mgm_source_id` checked to be still a unique Data field on Customer
+ *     and Sales Invoice, as the connection test checks it
+ *     (checkSourceIdFields; a finding: `source_id_invalid`, D35), since
+ *     nothing being created twice rests on it. A check that fails or finds
+ *     anything touches no posting.
  *  5. Customers, then invoices, CLAIM at a time (the claim itself skips an
  *     invoice now before the cut-over of which nothing was sent, and holds
  *     one whose customer posting needs a person: D32, D33), each posting within its
@@ -38,7 +42,9 @@
  */
 import type { IssuedInvoice, IssuedInvoiceReader } from "@/lib/billing/issued-invoices";
 import type { CustomerAccountReader } from "@/lib/community-management/customer-accounts";
-import type { ErpnextConnection } from "./client";
+import type { ErpnextClient, ErpnextConnection } from "./client";
+import { checkSourceIdFields } from "./connection-test";
+import { ErpnextError } from "./errors";
 import { checkMapping, type MappingCheckClient } from "./mapping-check";
 import { toErpnextMapping } from "./mapping";
 import type { PostingKind } from "./source-id";
@@ -54,8 +60,8 @@ export type OrganizationServices = {
   sync: ErpnextSyncContract;
 };
 
-/** The calls the job makes to the books: a posting's, and the mapping check's list. */
-export type OrganizationClient = SyncClient & MappingCheckClient;
+/** The calls the job makes to the books: a posting's, the mapping check's list and the source id check's doctype meta. */
+export type OrganizationClient = SyncClient & MappingCheckClient & Pick<ErpnextClient, "doctypeMeta">;
 export type MakeSyncClient = (connection: ErpnextConnection, timeoutMs: number) => OrganizationClient;
 
 export type OrganizationDeps = {
@@ -175,15 +181,24 @@ export async function syncOrganization(deps: OrganizationDeps): Promise<Organiza
       { baseUrl: org.baseUrl, apiKey: org.apiKey, apiSecret: secret },
       SYNC_TIMING.CALL_MS
     );
-    const check = await checkMapping(client, {
-      company: org.company,
-      mapping: stored,
-      signal: AbortSignal.timeout(SYNC_TIMING.MAPPING_CHECK_MS),
-    });
+    // One deadline for both checks (SYNC_TIMING.MAPPING_CHECK_MS).
+    const signal = AbortSignal.timeout(SYNC_TIMING.MAPPING_CHECK_MS);
+    const check = await checkMapping(client, { company: org.company, mapping: stored, signal });
     if (check.error) return stop(check.error.code);
     if (check.findings.length > 0 || check.companyCurrency === null) {
       counts.organizations_mapping_invalid += 1;
       return stop("mapping_invalid");
+    }
+    let sourceIdFindings: string[];
+    try {
+      sourceIdFindings = await checkSourceIdFields(client, { signal });
+    } catch (error) {
+      if (error instanceof ErpnextError) return stop(error.code);
+      throw error;
+    }
+    if (sourceIdFindings.length > 0) {
+      counts.organizations_source_id_invalid += 1;
+      return stop("source_id_invalid");
     }
     const mapping = toErpnextMapping(stored, org.company, check.companyCurrency);
 
