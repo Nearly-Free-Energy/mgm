@@ -9,10 +9,41 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ERPNEXT_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import type { StoredMapping } from "../mapping";
-import type { ErpnextConnectionRecord, ErpnextRepository } from "../repository";
+import {
+  POSTING_FILTERS,
+  type ErpnextConnectionRecord,
+  type ErpnextOutcome,
+  type ErpnextRepository,
+  type PostingCounts,
+  type PostingRecord,
+  type RetryAnswer,
+  type SetupConnectionRecord,
+  type SyncStateRecord,
+} from "../repository";
+import type { PostingStatus } from "../sync-repository";
 import { outcome } from "./outcome";
 
 export const CONNECTION_COLUMNS = "org_id, base_url, company, api_key, version, verified_at, verified_version";
+export const SETUP_CONNECTION_COLUMNS = `${CONNECTION_COLUMNS}, customers_mode, invoices_mode, cutover_date`;
+
+/** The columns of a posting the pages read (PostingRecord). */
+export const POSTING_COLUMNS =
+  "id, kind, source_id, status, attempt_count, next_retry_at, last_error_code, remote_doctype, remote_name, " +
+  "connection_version, create_base_url, create_company, customer_posting_id, updated_at, retried_at";
+
+/**
+ * A change time as PostgREST writes it, so a cursor puts it back exactly:
+ * the date, the time with up to six decimals, and the offset.
+ */
+const TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type CountAnswer = { count: number | null; error: { code?: string; details?: string | null; message?: string } | null };
+
+function counted(answer: CountAnswer): ErpnextOutcome<number> {
+  if (answer.error) return outcome<number>({ data: null, error: answer.error });
+  return { data: answer.count ?? 0, error: null };
+}
 
 /** The mapping with its two lists, in one read under the three tables' staff read policies. */
 export const MAPPING_COLUMNS =
@@ -92,6 +123,156 @@ export function createSupabaseErpnextRepository(supabase: SupabaseClient): Erpne
       const read = outcome<MappingRead | null>(answer, { nullable: true });
       if (read.error) return read;
       return { data: read.data ? storedMapping(read.data) : null, error: null };
+    },
+
+    async readSetupConnection(organizationId) {
+      const answer = await supabase
+        .from("erpnext_connections")
+        .select(SETUP_CONNECTION_COLUMNS)
+        .eq("org_id", organizationId)
+        .maybeSingle<SetupConnectionRecord>();
+      return outcome<SetupConnectionRecord | null>(answer, { nullable: true });
+    },
+
+    async readMappingChangedAt(organizationId) {
+      const answer = await supabase
+        .from("erpnext_mappings")
+        .select("updated_at")
+        .eq("org_id", organizationId)
+        .maybeSingle<{ updated_at: string }>();
+      const read = outcome<{ updated_at: string } | null>(answer, { nullable: true });
+      if (read.error) return read;
+      return { data: read.data?.updated_at ?? null, error: null };
+    },
+
+    async readSyncState(organizationId) {
+      const answer = await supabase
+        .from("erpnext_sync_state")
+        .select("last_attempt_at, last_ok_at, last_code")
+        .eq("org_id", organizationId)
+        .maybeSingle<SyncStateRecord>();
+      return outcome<SyncStateRecord | null>(answer, { nullable: true });
+    },
+
+    async listPostings(organizationId, query) {
+      // Filtered by organization here: a super admin's read policy shows every organization's postings.
+      let request = supabase
+        .from("erpnext_postings")
+        .select(POSTING_COLUMNS)
+        .eq("org_id", organizationId)
+        .in("status", [...POSTING_FILTERS[query.show]]);
+      const after = query.after;
+      if (after && TIMESTAMP_RE.test(after.updatedAt) && UUID_RE.test(after.id)) {
+        // Newest first by change time, then id: the rows after the cursor's.
+        request = request.or(
+          `updated_at.lt."${after.updatedAt}",and(updated_at.eq."${after.updatedAt}",id.lt.${after.id})`
+        );
+      }
+      const answer = await request
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(query.limit + 1)
+        .returns<PostingRecord[]>();
+      const read = outcome<PostingRecord[]>(answer);
+      if (read.error) return read;
+      const postings = read.data.slice(0, query.limit);
+      const last = postings[postings.length - 1];
+      const next = read.data.length > query.limit && last ? { updatedAt: last.updated_at, id: last.id } : null;
+
+      const customerIds = [...new Set(postings.map((p) => p.customer_posting_id).filter((v): v is string => v !== null))];
+      const customers: Record<string, { status: PostingStatus; named: boolean }> = {};
+      if (customerIds.length > 0) {
+        const linked = await supabase
+          .from("erpnext_postings")
+          .select("id, status, remote_name")
+          .eq("org_id", organizationId)
+          .in("id", customerIds)
+          .returns<{ id: string; status: PostingStatus; remote_name: string | null }[]>();
+        const rows = outcome(linked);
+        if (rows.error) return rows;
+        for (const row of rows.data) customers[row.id] = { status: row.status, named: row.remote_name !== null };
+      }
+      return { data: { postings, customers, next }, error: null };
+    },
+
+    async countPostings(organizationId, options) {
+      const count = (statuses: readonly string[]) =>
+        supabase
+          .from("erpnext_postings")
+          .select("id", { count: "exact", head: true })
+          .eq("org_id", organizationId)
+          .in("status", [...statuses]);
+      const named = supabase
+        .from("erpnext_postings")
+        .select("id", { count: "exact", head: true })
+        .eq("org_id", organizationId)
+        .not("remote_name", "is", null);
+      const kinds = options.waitingKinds ?? [];
+      const waitingBefore =
+        options.waitingBefore !== undefined && kinds.length > 0
+          ? count(POSTING_FILTERS.waiting).in("kind", [...kinds]).lt("updated_at", options.waitingBefore)
+          : null;
+      const answers = await Promise.all([
+        count(POSTING_FILTERS.attention),
+        count(POSTING_FILTERS.waiting),
+        count(POSTING_FILTERS.recorded),
+        count(["skipped"]),
+        named,
+        ...(waitingBefore ? [waitingBefore] : []),
+      ]);
+      const values: number[] = [];
+      for (const answer of answers) {
+        const n = counted(answer);
+        if (n.error) return n;
+        values.push(n.data);
+      }
+      const [attention, waiting, recorded, skipped, namedCount, before] = values;
+      const counts: PostingCounts = {
+        attention,
+        waiting,
+        recorded,
+        skipped,
+        named: namedCount,
+        waitingBefore: options.waitingBefore === undefined ? null : (before ?? 0),
+      };
+      return { data: counts, error: null };
+    },
+
+    async getPosting(organizationId, postingId) {
+      const answer = await supabase
+        .from("erpnext_postings")
+        .select(POSTING_COLUMNS)
+        .eq("org_id", organizationId)
+        .eq("id", postingId)
+        .maybeSingle<PostingRecord>();
+      return outcome<PostingRecord | null>(answer, { nullable: true });
+    },
+
+    async saveSelection(organizationId, values) {
+      const answer = await supabase.rpc("fn_erpnext_save_selection", {
+        _org_id: organizationId,
+        _customers_mode: values.customersMode,
+        _invoices_mode: values.invoicesMode,
+        // Left out for none: the function's default is no date.
+        ...(values.cutoverDate === null ? {} : { _cutover_date: values.cutoverDate }),
+      });
+      const saved = outcome<SetupConnectionRecord>(answer);
+      if (saved.error) return saved;
+      const { org_id, base_url, company, api_key, version, verified_at, verified_version, customers_mode, invoices_mode, cutover_date } =
+        saved.data;
+      return {
+        data: { org_id, base_url, company, api_key, version, verified_at, verified_version, customers_mode, invoices_mode, cutover_date },
+        error: null,
+      };
+    },
+
+    async retryPosting(organizationId, postingId) {
+      const answer = await supabase.rpc("fn_erpnext_retry_posting", { _org_id: organizationId, _posting_id: postingId });
+      const rows = outcome<RetryAnswer[]>(answer as { data: RetryAnswer[] | null; error: CountAnswer["error"] });
+      if (rows.error) return rows;
+      const [row] = rows.data;
+      if (!row) return { data: null, error: { message: "The database returned no value" } };
+      return { data: row, error: null };
     },
 
     async saveMapping(organizationId, values) {

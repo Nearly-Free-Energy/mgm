@@ -12,17 +12,38 @@
  *
  * Pure: no clock, no database, no server-only import.
  */
-import type { ConnectionSummary, ConnectionTestAnswer, MappingSummary } from "./capability";
+import type { ConnectionSummary, ConnectionTestAnswer, MappingSummary, SelectionSummary } from "./capability";
 import { describeFindings } from "./connection-test";
 import { ERPNEXT_ERROR_MESSAGES } from "./errors";
 import { describeMappingFindings } from "./mapping-check";
 import type { ErpnextFailure } from "./refusals";
+import type { RetryAnswer } from "./repository";
 
 export type RouteAnswer = { status: number; body: Record<string, unknown> };
 
 export const INVALID_ORGANIZATION: RouteAnswer = {
   status: 400,
   body: { error: "Invalid organization id — expected UUID.", code: "erpnext_invalid_org", field: "org_id" },
+};
+
+export const INVALID_POSTING: RouteAnswer = {
+  status: 400,
+  body: { error: "Invalid posting id — expected UUID.", code: "erpnext_invalid_posting", field: "postingId" },
+};
+
+/** The document link of a posting with no document recorded, or one the books no longer hold. */
+export const DOCUMENT_NOT_RECORDED: RouteAnswer = {
+  status: 404,
+  body: { error: "No document in ERPNext is recorded for this posting.", code: "erpnext_document_not_recorded" },
+};
+
+/** The document link when the saved address fails the books' URL check. */
+export const DOCUMENT_URL_REFUSED: RouteAnswer = {
+  status: 409,
+  body: {
+    error: "The saved address of the books is not one MGM opens. Change the connection's address.",
+    code: "erpnext_url_refused",
+  },
 };
 
 export function failureAnswer(failure: ErpnextFailure): RouteAnswer {
@@ -60,6 +81,60 @@ export function mappingSavedAnswer(saved: MappingSummary): RouteAnswer {
       cost_centers: saved.costCenters,
       tier_items: saved.tierItems,
       message: "Saved. Test the connection to check the mapping against the books.",
+    },
+  };
+}
+
+/**
+ * A saved selection. `signals`: what the erpnext.attention watcher reports
+ * depends on the modes, so the host fetches the signals again.
+ */
+export function selectionAnswer(saved: SelectionSummary): RouteAnswer {
+  const on = saved.customersMode !== "off" || saved.invoicesMode !== "off";
+  return {
+    status: 200,
+    body: {
+      customers_mode: saved.customersMode,
+      invoices_mode: saved.invoicesMode,
+      cutover_date: saved.cutoverDate,
+      message: !on
+        ? "Saved. MGM records nothing in ERPNext now."
+        : saved.cutoverDate === null
+          ? "Saved. Nothing is recorded until a cut-over date is set."
+          : "Saved. The next run, within 15 minutes, records what is due.",
+      signals: true,
+    },
+  };
+}
+
+/** What the job will wait for before it takes a retried posting, in words. */
+export const RETRY_WAITS_FOR_MESSAGES: Readonly<Record<NonNullable<RetryAnswer["waits_for"]>, string>> = {
+  connection_test: "Queued, but nothing is recorded until the connection passes its test again.",
+  mapping: "Queued, but nothing is recorded until the account mapping is saved.",
+  customer: "Queued. It waits until its customer is recorded in ERPNext.",
+  cutover: "Queued, but its bill is before the cut-over date, so it is not recorded unless the date moves.",
+};
+
+/**
+ * A retry's answer: the posting is pending, whether this send moved it
+ * (`retried`), and what the job will wait for first. `signals`: the
+ * watcher's count of postings that need attention may have changed.
+ */
+export function retryAnswer(answer: RetryAnswer): RouteAnswer {
+  const message =
+    answer.outcome === "unchanged"
+      ? "Already waiting for the next run."
+      : answer.waits_for
+        ? RETRY_WAITS_FOR_MESSAGES[answer.waits_for]
+        : "Queued: the next run, within 15 minutes, tries it again.";
+  return {
+    status: 200,
+    body: {
+      status: answer.status,
+      retried: answer.outcome === "retried",
+      waits_for: answer.waits_for,
+      message,
+      signals: true,
     },
   };
 }

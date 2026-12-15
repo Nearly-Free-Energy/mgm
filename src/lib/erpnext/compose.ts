@@ -34,7 +34,13 @@ import { isPluginEnabledForOrg } from "@/lib/plugins/state";
 import { authorizeOrganization, openOrganizationScope } from "@/lib/runtime/scope";
 import { requireOrganizationAudience } from "@/lib/runtime/services";
 import { ERPNEXT_SYNC_JOB } from "@/lib/runtime/worker-jobs";
-import { ErpnextCapability, type ErpnextCapabilityContract, type ErpnextClientFactory } from "./capability";
+import {
+  ErpnextCapability,
+  ErpnextReader,
+  type ErpnextCapabilityContract,
+  type ErpnextClientFactory,
+  type ErpnextReaderContract,
+} from "./capability";
 import { createServiceRoleErpnextStore } from "./infrastructure/connection-secret";
 import { createSupabaseErpnextRepository } from "./infrastructure/supabase-repository";
 import {
@@ -54,6 +60,12 @@ export { ERPNEXT_PLUGIN_NAME, ERPNEXT_PLUGIN_VERSION };
 export type ErpnextComposition = {
   scope: ErpnextScope;
   erpnext: ErpnextCapabilityContract;
+  dispose(): Promise<void>;
+};
+
+export type ErpnextReaderComposition = {
+  scope: ErpnextScope;
+  erpnext: ErpnextReaderContract;
   dispose(): Promise<void>;
 };
 
@@ -183,4 +195,55 @@ export async function composeErpnext(options: {
       message: "Could not compose ERPNext.",
     });
   }
+}
+
+/**
+ * The read-only composer (RFC #494 § 6.3; ADR-012 D21): the setup and
+ * postings pages, the erpnext.attention watcher, the document link and the
+ * posting entity's resolver read stored rows through it, so they stay
+ * readable while ERPNext is off, as the tables' `FOR SELECT` policies,
+ * which ask no plugin, let them. It runs `authorizeOrganization` first, so
+ * a tenant-only account, another organization's manager and a missing
+ * session are refused exactly as `composeErpnext` refuses them, but it does
+ * NOT ask the plugin gate.
+ *
+ * What it hands out cannot write, by construction: the type has the four
+ * reads and no other member (`ErpnextReaderContract`), and the object is
+ * built from those methods alone. It loads no scope and no plugin, makes no
+ * service store and reaches neither the books nor the service role; it reads
+ * only through the caller's own client, whose policies decide what is seen.
+ *
+ * It is kept out of `COMPOSERS` in src/lib/runtime/__tests__/route-surface.test.ts
+ * on purpose: that map lists the composers whose call gates a write route,
+ * and this one offers no write and asks no gate. A write route must never
+ * compose it. If a write is ever added to `ErpnextReaderContract`, revisit
+ * that test's comment and every loader that calls it.
+ */
+export async function composeErpnextReader(options: {
+  supabase: SupabaseClient;
+  organizationId: string;
+}): Promise<ErpnextResult<ErpnextReaderComposition>> {
+  const access = await authorizeOrganization(options.supabase, options.organizationId);
+  if (!access.ok) return accessFailure(access.reason);
+
+  const scope: ErpnextScope = { organizationId: options.organizationId, userId: access.user.id, roles: access.roles };
+  let active = true;
+  const reader = new ErpnextReader(createSupabaseErpnextRepository(options.supabase), scope, () => active);
+  // The reads, written out, so a method added to the reader is not handed on by accident.
+  const erpnext: ErpnextReaderContract = {
+    readSetup: () => reader.readSetup(),
+    listPostings: (query) => reader.listPostings(query),
+    countPostings: (countOptions) => reader.countPostings(countOptions),
+    getPosting: (postingId) => reader.getPosting(postingId),
+  };
+  return {
+    ok: true,
+    data: {
+      scope,
+      erpnext,
+      dispose: async () => {
+        active = false;
+      },
+    },
+  };
 }

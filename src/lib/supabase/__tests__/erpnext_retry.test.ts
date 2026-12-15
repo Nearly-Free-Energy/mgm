@@ -37,6 +37,7 @@ import {
 import { leaseWorkerRun, type WorkerLease } from "@/lib/runtime/worker-lease";
 import { ERPNEXT_SYNC_JOB } from "@/lib/runtime/worker-jobs";
 import { createErpnextSyncRepository } from "@/lib/erpnext/infrastructure/sync-repository";
+import { createSupabaseErpnextRepository } from "@/lib/erpnext/infrastructure/supabase-repository";
 
 const skip = shouldSkip();
 const desc = skip ? describe.skip : describe;
@@ -455,6 +456,36 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     const before = await read(F.customer);
     expect(await retried(F.customer)).toEqual({ outcome: "unchanged", status: "pending", waits_for: null });
     expect(await read(F.customer)).toEqual(before);
+  });
+
+  // ── The pages' reads ────────────────────────────────────────────────────
+
+  it("pages the postings newest change first by a cursor that keeps the time's microseconds, and counts them", async () => {
+    seed({ id: F.customer, status: "blocked", code: "erpnext_rejected" });
+    seed({ id: F.customer2, source: F.tA2, status: "failed", code: "attempts_exhausted" });
+    seed({ id: F.invoice, kind: "sales_invoice", source: F.bA1, status: "drafted", remoteName: "INV-1" });
+    seed({ id: F.other, status: "blocked", code: "erpnext_rejected", org: F.orgOff });
+    // Two share a change time to the microsecond; one is a microsecond older.
+    ownerExec(`
+      UPDATE public.erpnext_postings SET updated_at = '2030-01-01 00:00:00.123456+00' WHERE id IN ('${F.customer}', '${F.customer2}');
+      UPDATE public.erpnext_postings SET updated_at = '2030-01-01 00:00:00.123455+00' WHERE id = '${F.invoice}';
+    `);
+    const repo = createSupabaseErpnextRepository(managerA.client);
+    const seen: string[] = [];
+    let after = null as { updatedAt: string; id: string } | null;
+    for (let page = 0; page < 5; page++) {
+      const read = await repo.listPostings(F.orgA, { show: "all", after, limit: 1 });
+      if (read.error) throw new Error(read.error.message);
+      seen.push(...read.data.postings.map((p) => p.id));
+      after = read.data.next;
+      if (!after) break;
+    }
+    // Newest first, then by id descending among equal times; nothing skipped or repeated.
+    expect(seen).toEqual([F.customer2, F.customer, F.invoice]);
+    const attention = await repo.listPostings(F.orgA, { show: "attention", after: null, limit: 50 });
+    expect(attention.data?.postings.map((p) => p.id)).toEqual([F.customer2, F.customer]);
+    const counts = await repo.countPostings(F.orgA, { waitingBefore: "2031-01-01T00:00:00Z", waitingKinds: ["customer"] });
+    expect(counts.data).toEqual({ attention: 2, waiting: 0, recorded: 1, skipped: 0, named: 1, waitingBefore: 0 });
   });
 
   // ── Against the job ─────────────────────────────────────────────────────

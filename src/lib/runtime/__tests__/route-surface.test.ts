@@ -107,6 +107,10 @@ const COMPOSERS: Record<string, MgmPluginName[]> = {
 // is off (RFC #454 § 4.9), and hands out only the reads of stored incidents
 // and of when each microgrid was last checked, none of which asks a plugin
 // (MonitoringReaderContract; #473).
+// `composeErpnextReader` (RFC #494 § 6.3, ADR-012 D21) is left out for the
+// same reason: it asks no gate, so the ERPNext pages still list what was
+// recorded while the plugin is off, and hands out only the four stored-row
+// reads of ErpnextReaderContract.
 // `composeWorker` (src/lib/runtime/worker.ts, RFC #398 § 5) is left out on
 // purpose too: it is generic, and for a job that declares `whileOff: "run"`
 // it opens a scope without asking the plugin's state, so a call to it does

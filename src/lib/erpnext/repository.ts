@@ -16,9 +16,11 @@
  *     The capability calls it only after the composer authorized the person
  *     and the connection was read with the person's own client.
  */
-import type { ErpnextConnectionRow, UserRoleRecord } from "@/lib/types/domain";
+import type { ErpnextConnectionRow, ErpnextPostingRow, ErpnextSyncStateRow, UserRoleRecord } from "@/lib/types/domain";
 import type { LineShape, StoredMapping } from "./mapping";
 import type { ErpnextDatabaseError } from "./refusals";
+import type { PostingKind } from "./source-id";
+import type { PostingStatus } from "./sync-repository";
 
 export type ErpnextScope = {
   organizationId: string;
@@ -59,6 +61,89 @@ export type SaveMappingValues = {
   tierItems: readonly { tier: number; item: string }[];
 };
 
+/** The connection as the setup page shows it: what it reads to call the books, and the selection. Never the secret. */
+export type SetupConnectionRecord = ErpnextConnectionRecord &
+  Pick<ErpnextConnectionRow, "customers_mode" | "invoices_mode" | "cutover_date">;
+
+/** How the erpnext-sync job last went for the organization. */
+export type SyncStateRecord = Pick<ErpnextSyncStateRow, "last_attempt_at" | "last_ok_at" | "last_code">;
+
+/** The columns of a posting the pages read. */
+export type PostingRecord = Pick<
+  ErpnextPostingRow,
+  | "id"
+  | "kind"
+  | "source_id"
+  | "attempt_count"
+  | "next_retry_at"
+  | "last_error_code"
+  | "remote_doctype"
+  | "remote_name"
+  | "connection_version"
+  | "create_base_url"
+  | "create_company"
+  | "customer_posting_id"
+  | "updated_at"
+  | "retried_at"
+> & { kind: PostingKind; status: PostingStatus };
+
+/**
+ * The postings page's filters, each a set of statuses: what needs a
+ * person, what waits for the job, what is in the books, and everything.
+ */
+export const POSTING_FILTERS = {
+  attention: ["blocked", "failed"],
+  waiting: ["pending", "held"],
+  recorded: ["drafted", "posted"],
+  all: ["pending", "held", "drafted", "posted", "blocked", "failed", "skipped"],
+} as const satisfies Record<string, readonly PostingStatus[]>;
+export type PostingFilter = keyof typeof POSTING_FILTERS;
+
+/**
+ * Where a page of postings starts: after the posting with this change time
+ * and id, newest first. `updatedAt` is the database's own text of the time,
+ * kept as it came, since a JavaScript Date drops its microseconds and would
+ * skip or repeat a posting.
+ */
+export type PostingCursor = { updatedAt: string; id: string };
+
+export type PostingPageQuery = { show: PostingFilter; after: PostingCursor | null; limit: number };
+
+export type PostingPage = {
+  postings: PostingRecord[];
+  /** Each listed invoice's customer posting, by its id: its status and whether it names a document. */
+  customers: Record<string, { status: PostingStatus; named: boolean }>;
+  /** Where the next page starts; null on the last. */
+  next: PostingCursor | null;
+};
+
+/** How many of the organization's postings are in each filter, and how many name a document in the books. */
+export type PostingCounts = {
+  attention: number;
+  waiting: number;
+  recorded: number;
+  skipped: number;
+  named: number;
+  /** With `waitingBefore`: the waiting postings of the given kinds last changed before then. */
+  waitingBefore: number | null;
+};
+
+export type PostingCountOptions = { waitingBefore?: string; waitingKinds?: readonly PostingKind[] };
+
+export type SaveSelectionValues = {
+  customersMode: "off" | "on";
+  invoicesMode: "off" | "draft";
+  /** Null for none. */
+  cutoverDate: string | null;
+};
+
+/** What fn_erpnext_retry_posting answers (20261215110000 header item 3f). */
+export type RetryAnswer = {
+  outcome: "retried" | "unchanged";
+  status: "pending";
+  waits_for: "connection_test" | "mapping" | "customer" | "cutover" | null;
+};
+
 export interface ErpnextRepository {
   /** ERPNext's plugin state for the organization; throws when it cannot be read. */
   isPluginEnabled(organizationId: string): Promise<boolean>;
@@ -69,6 +154,18 @@ export interface ErpnextRepository {
   readMapping(organizationId: string): Promise<ErpnextOutcome<StoredMapping | null>>;
   /** Saves the whole mapping; answers the version it now has, unchanged when nothing changed. */
   saveMapping(organizationId: string, values: SaveMappingValues): Promise<ErpnextOutcome<{ version: number }>>;
+  /** The connection with its selection, or null when none is saved or the caller may not read it. */
+  readSetupConnection(organizationId: string): Promise<ErpnextOutcome<SetupConnectionRecord | null>>;
+  /** When the mapping last changed, or null when none is saved. */
+  readMappingChangedAt(organizationId: string): Promise<ErpnextOutcome<string | null>>;
+  /** The job's record of the organization's last run, or null before its first. */
+  readSyncState(organizationId: string): Promise<ErpnextOutcome<SyncStateRecord | null>>;
+  listPostings(organizationId: string, query: PostingPageQuery): Promise<ErpnextOutcome<PostingPage>>;
+  countPostings(organizationId: string, options: PostingCountOptions): Promise<ErpnextOutcome<PostingCounts>>;
+  /** One posting of the organization, or null. */
+  getPosting(organizationId: string, postingId: string): Promise<ErpnextOutcome<PostingRecord | null>>;
+  saveSelection(organizationId: string, values: SaveSelectionValues): Promise<ErpnextOutcome<SetupConnectionRecord>>;
+  retryPosting(organizationId: string, postingId: string): Promise<ErpnextOutcome<RetryAnswer>>;
 }
 
 export interface ErpnextServiceStore {
