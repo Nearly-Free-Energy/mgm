@@ -326,10 +326,41 @@ describe("POST /api/organizations/[id]/erpnext/test", () => {
     }
   });
 
-  it("disposes when the capability throws", async () => {
-    mocks.books.list.mockRejectedValueOnce(new TypeError("a bug"));
-    await expect(runTest()).rejects.toThrow(TypeError);
-    expect(mocks.disposed).toHaveBeenCalledTimes(1);
+  describe("on something unexpected", () => {
+    let logged: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      logged.mockRestore();
+    });
+
+    /** The fixed 503, with only the error's name logged. */
+    async function expectUnavailable(res: Response, name: string) {
+      expect(res.status).toBe(503);
+      expect(await body(res)).toEqual({
+        error: "Could not finish testing the ERPNext connection. Retry the request.",
+        code: "erpnext_test_unavailable",
+      });
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged).toHaveBeenCalledWith("MGM erpnext connection test failed", { name });
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET_TEXT);
+      expect(mocks.disposed).toHaveBeenCalledTimes(1);
+    }
+
+    it("answers a service client that cannot be made with a fixed 503, before calling the books", async () => {
+      mocks.service.mockImplementationOnce(() => {
+        throw new Error(`Missing service role settings ${SECRET_TEXT}`);
+      });
+      await expectUnavailable(await runTest(), "Error");
+      expect(mocks.clientMade).not.toHaveBeenCalled();
+    });
+
+    it("answers a step that throws what is not the books' error with a fixed 503, recording nothing", async () => {
+      mocks.books.list.mockRejectedValueOnce(new TypeError(`a bug ${SECRET_TEXT}`));
+      await expectUnavailable(await runTest(), "TypeError");
+      expect(mocks.serviceRpc.mock.calls.map(([fn]) => fn)).toEqual(["fn_erpnext_connection_secret"]);
+    });
   });
 });
 

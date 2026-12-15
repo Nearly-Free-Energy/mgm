@@ -42,7 +42,9 @@ export const maxDuration = 30;
  * Response: 200 `{ passed: true, findings: [], recorded, message }`; 422
  * `{ passed: false, findings, recorded, error, code:
  * "erpnext_setup_incomplete" }`; 502 `{ passed: false, findings, recorded,
- * error, code: "erpnext_test_failed", reason }`; or `{ error, code, field? }`.
+ * error, code: "erpnext_test_failed", reason }`; 503 `{ error, code:
+ * "erpnext_test_unavailable" }` when the test stopped on something
+ * unexpected (logged by the error's name only); or `{ error, code, field? }`.
  * Nothing the books said in words is in any of them.
  */
 export async function POST(

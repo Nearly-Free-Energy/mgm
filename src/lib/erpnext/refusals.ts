@@ -49,6 +49,20 @@ export function erpnextGateUnavailable(): ErpnextFailure {
   return erpnextFailure({ status: 503, code: "erpnext_gate_unavailable", message: ERPNEXT_GATE_UNAVAILABLE_MESSAGE });
 }
 
+/**
+ * A connection test that stopped on something MGM did not expect: the
+ * service client could not be made, or a step threw something that is not
+ * the books' closed error (ErpnextError) or a database refusal. The
+ * capability logs only the error's name, as composeErpnext does, and
+ * answers this fixed text. It does not say whether anything was recorded:
+ * a record whose answer was lost may have been made.
+ */
+export const ERPNEXT_TEST_UNAVAILABLE_MESSAGE = "Could not finish testing the ERPNext connection. Retry the request.";
+
+export function erpnextTestUnavailable(): ErpnextFailure {
+  return erpnextFailure({ status: 503, code: "erpnext_test_unavailable", message: ERPNEXT_TEST_UNAVAILABLE_MESSAGE });
+}
+
 /** A database error as the capability reads it; `details` is the DETAIL the function raised. */
 export type ErpnextDatabaseError = { code?: string; details?: string | null; message: string };
 

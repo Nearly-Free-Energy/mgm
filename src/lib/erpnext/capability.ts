@@ -15,7 +15,9 @@
  * turned off since composition refuses exactly as the gate would.
  *
  * Nothing the books said in words leaves it: a test answers closed codes
- * (./connection-test.ts, ./errors.ts) and what it recorded.
+ * (./connection-test.ts, ./errors.ts) and what it recorded, and anything
+ * else a test throws is logged by its name alone and answered as the fixed
+ * 503 `erpnext_test_unavailable` (./refusals.ts).
  */
 import { ErpnextClient, type ErpnextConnection } from "./client";
 import {
@@ -30,6 +32,7 @@ import {
   erpnextFailure,
   erpnextGateUnavailable,
   erpnextRefusal,
+  erpnextTestUnavailable,
   type ErpnextFailure,
   type ErpnextResult,
 } from "./refusals";
@@ -153,7 +156,20 @@ export class ErpnextCapability implements ErpnextCapabilityContract {
     if (!this.isActive()) return inactive();
     const gated = await this.requirePlugin();
     if (gated) return gated;
+    try {
+      return await this.runTest();
+    } catch (error) {
+      // Only the error's name, as composeErpnext logs: what threw (the
+      // service client's setup, a bug in a step) can carry text that is
+      // not the caller's to read, the connection's address included.
+      console.error("MGM erpnext connection test failed", {
+        name: error instanceof Error ? error.name : typeof error,
+      });
+      return erpnextTestUnavailable();
+    }
+  }
 
+  private async runTest(): Promise<ErpnextResult<ConnectionTestAnswer>> {
     // 1. The connection, read as the person, under the staff read policy.
     const read = await this.repo.readConnection(this.scope.organizationId);
     if (read.error) return erpnextRefusal(read.error);
