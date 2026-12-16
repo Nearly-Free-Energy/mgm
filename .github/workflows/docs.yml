@@ -22,7 +22,7 @@ name: Docs
 #     release's tag.
 #
 # `Docs` is not yet one of the checks the merge checklist names (`Test`,
-# `Database tests`, `CodeQL` and `Build`; CLAUDE.md, "Required Merge
+# both `Database tests` shards, `CodeQL` and `Build`; CLAUDE.md, "Required Merge
 # Controls"). It runs on
 # every pull request, so it can be added there; until it is, a red `Build
 # docs` is still a reason not to merge, since the next release would fail to
