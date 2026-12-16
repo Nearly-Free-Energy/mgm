@@ -93,6 +93,10 @@ export default defineConfig({
             "src/lib/supabase/__tests__/monitoring_records.test.ts",
             "src/lib/supabase/__tests__/monitoring_evaluate.test.ts",
             "src/lib/supabase/__tests__/erpnext_sync.test.ts",
+            // Leases the one erpnext-sync worker, as erpnext_sync does, so it runs
+            // one file at a time with the other worker suites, not beside the lib
+            // project's files.
+            "src/lib/supabase/__tests__/erpnext_retry.test.ts",
             "src/lib/supabase/__tests__/notifying_deliver.test.ts",
             "src/lib/supabase/__tests__/notifying_test_send.test.ts",
             "src/lib/supabase/__tests__/worker_lease.test.ts",
@@ -203,6 +207,10 @@ export default defineConfig({
             "src/lib/supabase/__tests__/monitoring_records.test.ts",
             "src/lib/supabase/__tests__/monitoring_evaluate.test.ts",
             "src/lib/supabase/__tests__/erpnext_sync.test.ts",
+            // Leases the one erpnext-sync worker, as erpnext_sync does, so it runs
+            // one file at a time with the other worker suites, not beside the lib
+            // project's files.
+            "src/lib/supabase/__tests__/erpnext_retry.test.ts",
             "src/lib/supabase/__tests__/notifying_deliver.test.ts",
             "src/lib/supabase/__tests__/notifying_test_send.test.ts",
             "src/lib/supabase/__tests__/worker_lease.test.ts",
