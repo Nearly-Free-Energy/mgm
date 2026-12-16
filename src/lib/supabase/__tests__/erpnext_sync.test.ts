@@ -827,11 +827,20 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
     await repo.enqueue(F.orgA, [F.bA1, F.bA2]);
     const held = await posting("customer", F.tA1);
     const key = 980_001;
+    const other = await posting("customer", F.tA2);
+    // The holder keeps its row locked until the claim below has claimed the other posting,
+    // not for a fixed time, so a slow runner cannot let the lock go before the claim.
     const holder = runAsDatabaseOwnerInBackground(
-      `DO $h$ BEGIN
+      `DO $h$
+       DECLARE deadline timestamptz := clock_timestamp() + interval '30 seconds';
+       BEGIN
          PERFORM 1 FROM public.erpnext_postings WHERE id = '${held.id}' FOR UPDATE;
          PERFORM pg_advisory_xact_lock(${key});
-         PERFORM pg_sleep(4);
+         LOOP
+           EXIT WHEN EXISTS (SELECT 1 FROM public.erpnext_postings WHERE id = '${other.id}' AND run_id IS NOT NULL);
+           IF clock_timestamp() > deadline THEN RAISE EXCEPTION 'holder: the claim never came'; END IF;
+           PERFORM pg_sleep(0.05);
+         END LOOP;
        END $h$`,
     );
     for (let i = 0; i < 100; i++) {
@@ -839,15 +848,17 @@ desc("20261215100000_erpnext_sync.sql", { timeout: 60_000 }, () => {
         `SELECT count(*)::int AS held FROM pg_locks WHERE locktype = 'advisory' AND objid = ${key} AND granted`,
       );
       if (probe[0]?.held === 1) break;
+      if (holder.finished()) throw new Error(`[erpnext_sync] holder ended before taking its lock: ${(await holder.done).output}`);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     const started = Date.now();
     const rows = await repo.claim(F.orgA, "customer", 1, 1, 10);
     expect(Date.now() - started).toBeLessThan(3_000);
     expect(rows.map((r) => (r.disposition === "claimed" ? r.sourceId : r.disposition))).toEqual([F.tA2]);
-    expect((await holder.done).ok).toBe(true);
+    const done = await holder.done;
+    expect(done.ok, done.output).toBe(true);
     endRun(l);
-  }, 30_000);
+  }, 60_000);
 
   // ── begin_create ────────────────────────────────────────────────────────
 
