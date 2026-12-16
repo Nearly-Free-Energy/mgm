@@ -713,12 +713,21 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     seed({ id: F.customer, status: "blocked", code: "erpnext_rejected" });
     seed({ id: F.customer2, source: F.tA2, status: "pending", attempts: 0 });
     const key = 975_101;
+    // The holder keeps the retried row locked until the claim below has claimed the other
+    // posting, not for a fixed time: a slow runner once took longer than a fixed sleep to
+    // reach the claim, which then found the retry committed and claimed both.
     const held = runAsDatabaseOwnerInBackground(
-      `DO $held$ BEGIN
+      `DO $held$
+       DECLARE deadline timestamptz := clock_timestamp() + interval '30 seconds';
+       BEGIN
          ${asUser(managerA.userId)}
          PERFORM * FROM public.fn_erpnext_retry_posting('${F.orgA}', '${F.customer}');
          PERFORM pg_advisory_xact_lock(${key});
-         PERFORM pg_sleep(3);
+         LOOP
+           EXIT WHEN EXISTS (SELECT 1 FROM public.erpnext_postings WHERE id = '${F.customer2}' AND run_id IS NOT NULL);
+           IF clock_timestamp() > deadline THEN RAISE EXCEPTION 'holder: the claim never came'; END IF;
+           PERFORM pg_sleep(0.05);
+         END LOOP;
        END $held$`,
     );
     for (let tries = 0; ; tries++) {
@@ -736,7 +745,7 @@ desc("20261215110000_erpnext_pages.sql", { timeout: 60_000 }, () => {
     expect(done.ok, done.output).toBe(true);
     expect(await read(F.customer)).toMatchObject({ status: "pending", run_id: null, retried_by: managerA.userId });
     endRun(l);
-  });
+  }, 60_000);
 
   it("a retry and customer_missing on the same customer do not deadlock", async () => {
     seed({ id: F.customer, status: "posted", remoteName: "CUST-1" });
