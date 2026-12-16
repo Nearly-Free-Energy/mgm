@@ -102,7 +102,7 @@ upgrading from the old names, in `docs/setup.md`, "Runtime configuration").
    the database tests that assert it and the regenerated `database.gen.ts`,
    and a decision ships with the doc that records it.
 4. **Pull request.** Signed, signed-off commits (`git commit -s -S`). The
-   `Test`, `Database tests`, `CodeQL`, and `Build` checks must pass; no hosting provider builds
+   `Test`, `Database tests` (both shards), `CodeQL`, and `Build` checks must pass; no hosting provider builds
    or checks pull requests. See "Merge controls" below and `CONTRIBUTING.md`.
 5. **Review.** The author, or a code owner for protected areas, reads the diff
    against the invariants above. Protected areas need approval from a code
@@ -131,7 +131,8 @@ checklist as boxes on each pull request. Keep the four in step.
 merge until it holds:
 
 1. A pull request exists; nothing goes to `main` directly.
-2. `Test`, `Database tests`, `CodeQL` (both CodeQL entries) and `Build` are
+2. `Test`, `Database tests` (both shards, `Database tests 1/2` and
+   `Database tests 2/2`), `CodeQL` (both CodeQL entries) and `Build` are
    green.
 3. Every commit is Verified (signed).
 4. Every commit is signed off (`Signed-off-by:`). No automated DCO check
@@ -149,7 +150,7 @@ merge until it holds:
 | Check | Workflow | Notes |
 |---|---|---|
 | `Test` | `.github/workflows/test.yml` | types, lint, database rehearsals, every vitest project but `rls`, a 360 px browser smoke, the export-and-restore test and the fresh-install key check against a local Supabase; Node.js 24 from `.nvmrc` |
-| `Database tests` | `.github/workflows/test.yml` | the vitest project `rls` (the database-backed suites that run one file at a time) against a local Supabase of its own; Node.js 24 from `.nvmrc` |
+| `Database tests 1/2`, `Database tests 2/2` | `.github/workflows/test.yml` | the vitest project `rls` (the database-backed suites that run one file at a time), split by file into two shards, each against a local Supabase of its own; Node.js 24 from `.nvmrc` |
 | `CodeQL` | `.github/workflows/codeql.yml` | static security analysis |
 | `Build` | `.github/workflows/build.yml` | production build on Node.js 24, no hosting provider, no secrets; then the first-load byte budgets in `scripts/budgets/limits.json` |
 
@@ -223,7 +224,8 @@ by hand.
 
 The `Test` and `Database tests` jobs each start a local Supabase with the CLI
 version pinned in `package-lock.json`. `Database tests` runs the vitest
-project `rls` (`npm run test:rls`) and `Test` every other project
+project `rls` in two shards (`npm run test:rls -- --shard=1/2` and `2/2`), each
+with a Supabase of its own, and `Test` every other project
 (`npm run test:except-rls`), side by side;
 `src/lib/__tests__/ci-test-split.test.ts` fails while a project is run by
 neither job or by both. Each job pulls service images from GHCR by setting
