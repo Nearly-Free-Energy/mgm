@@ -1516,10 +1516,18 @@ this paragraph and the comment in `getReadiness`. The `503` relies on the paymen
 when it cannot read the state, as `isPluginEnabledForOrg` does; a repository
 that reads a failure as `false` answers `409` instead.
 
-The payments composers do not count as gating. Their write routes (the
-stable link, refresh, reconcile, the IPN webhook, the notification worker,
-merchant setup and the community override) reach capability methods that
-only read or keep running while Payments is off. Merchant setup
+The payments composers do not count as gating. One kind of payments write
+route is gated by the capability itself: a Payments or Pesapal route whose
+every capability call is a method `capability-gating.test.ts` classes as
+refusing while the plugin is off (`ensureCheckout` now), and which hands the
+capability and its composition on nowhere, as the payment link's Pay
+(`POST /api/billing-line-items/[id]/pay`, #219) does. route-surface checks
+this with `refusesThroughCapability`, and such a route needs no
+`UNGATED_WRITES` entry. If a method it calls stops refusing while off, the
+route fails the build until it gates itself. The other write routes
+(refresh, reconcile, the IPN webhook, the notification worker, merchant
+setup and the community override) reach capability methods that only read
+or keep running while Payments is off. Merchant setup
 (`saveMerchantAccount`) and the community override (`setCommunityOverride`)
 are configuration, which `docs/payments-rollout.md` does before Payments is
 turned on. Setup tests candidate credentials through the provider registry's

@@ -302,8 +302,8 @@ on an encrypted disk for an immediate restore, never on a schedule.
 |---|---|
 | 0 | Export written |
 | 2 | Usage error, including naming neither or both of `--age-recipients` and `--plaintext` |
-| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program, or `pg_dump` and `pg_dumpall` of another major version than each other or than the server. Nothing was exported: for the server's version, only the first read of the migration history ran, into the staging directory, which is removed. |
-| 4 | `pg_dump` or `pg_dumpall` failed or wrote nothing; its error is shown, with the connection string and password removed. Or the migration history changed while the export ran: a deploy ran, and the export must be run again after it. |
+| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program, or `pg_dump` and `pg_dumpall` of another major version than each other or newer than the server. Nothing was exported: for the server's version, only the first read of the migration history ran, into the staging directory, which is removed. |
+| 4 | `pg_dump` or `pg_dumpall` failed or wrote nothing; its error is shown, with the connection string and password removed. A `pg_dump` older than the server refuses it this way, in the first read of the migration history. Or the migration history changed while the export ran: a deploy ran, and the export must be run again after it. |
 | 5 | Computing a size or SHA-256, packaging, encryption or moving the export into place failed |
 
 The script checks everything it can before the first dump, including that
