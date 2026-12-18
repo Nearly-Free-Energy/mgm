@@ -369,7 +369,8 @@ export async function snapshot(
   const persons = ids(out["auth.users"]);
   // The profiles of the people and of whoever holds those role rows.
   out.user_profiles = await rows(svc, "user_profiles", [["user_id", [...new Set([...ids(out.user_roles, "user_id"), ...persons])]]]);
-  out.staff_access_accounts = await rows(svc, "staff_access_accounts", [["user_id", persons]]);  for (const table of ["billing_periods", "rate_schedules", "grid_tariffs", "microgrid_savings_settings"]) {
+  out.staff_access_accounts = await rows(svc, "staff_access_accounts", [["user_id", persons]]);
+  for (const table of ["billing_periods", "rate_schedules", "grid_tariffs", "microgrid_savings_settings"]) {
     out[table] = await rows(svc, table, [["microgrid_id", mg]]);
   }
   const periods = ids(out.billing_periods);
