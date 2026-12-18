@@ -12,6 +12,7 @@ import { meteringFixturesEnabled } from "@/lib/config/metering-fixtures";
 import "@/lib/runtime/services";
 import { MeteringError } from "../errors";
 import { FixtureMeteringProvider, isSyntheticEdgeId } from "../fixture-provider";
+import { generateDemoReadings } from "./demo-readings";
 import { generateDeviceEnergySeries } from "./meter-energy";
 import { generateSiteSamples } from "./site-samples";
 
@@ -76,6 +77,10 @@ export const FixtureMeteringPlugin = {
             // Today reads as far as the moment it is asked for, as a real
             // meter's: the caller's clock when the request carries one.
             energySeries: (request) => generateDeviceEnergySeries(request, { nowMs: request.nowMs ?? Date.now() }),
+            // Billing readings exist only for the demonstration meters that
+            // supabase/scripts/load-synthetic-demo.sql loads (ADR-005); any
+            // other device is refused, never billed at zero.
+            readings: (request) => generateDemoReadings(request),
           }),
         { supports: syntheticSupports }
       )

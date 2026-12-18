@@ -5,6 +5,8 @@ import { OpenEmsMeteringPlugin } from "../../providers-plugin";
 import type { MeteringProviderFactories } from "@/lib/runtime/services";
 import { MeteringError } from "../../errors";
 import type { DeviceEnergySeriesRequest, SiteSamplesRequest } from "../../types";
+import { DEMO_EDGE_ID, DEMO_METERS, DEMO_PERIOD } from "../demo-dataset";
+import { generateDemoReadings } from "../demo-readings";
 import { generateDeviceEnergySeries } from "../meter-energy";
 import { generateSiteSamples } from "../site-samples";
 import {
@@ -75,10 +77,17 @@ describe("FixtureMeteringPlugin", () => {
       resolutionMinutes: 5,
     };
     expect(await provider.getSiteSamples?.(request)).toEqual(generateSiteSamples(request));
-    // Billing has no generated readings: a missing reading is an error, never zero.
+    // Billing readings exist only for the demonstration meters: any other
+    // meter on a synthetic edge is an error, never zero.
+    const period = { microgridId: MICROGRID, startDate: DEMO_PERIOD.startDate, endDate: DEMO_PERIOD.endDate, timezone: DEMO_PERIOD.timezone };
     await expect(
-      provider.getReadings({ microgridId: MICROGRID, devices: [{ id: "m1" }] as never, startDate: "2026-11-01", endDate: "2026-11-30", timezone: "Africa/Kampala" })
-    ).rejects.toThrow("Fixture reading is missing");
+      provider.getReadings({ ...period, devices: [{ id: "m1", edgeOpenemsId: DEMO_EDGE_ID, componentId: "meter1" }] })
+    ).rejects.toMatchObject({ code: "METERING_INVALID_DATA", statusCode: 400 });
+    const demoRequest = {
+      ...period,
+      devices: DEMO_METERS.map((meter, i) => ({ id: `d${i}`, edgeOpenemsId: DEMO_EDGE_ID, componentId: meter.componentId })),
+    };
+    expect(await provider.getReadings(demoRequest)).toEqual(generateDemoReadings(demoRequest));
   });
 
   it("builds a synthetic provider that generates each meter's energy, today only up to now", async () => {

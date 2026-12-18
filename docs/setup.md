@@ -1112,8 +1112,10 @@ Two keys guard it:
   for a real meter.
 
 The Operations day of such a microgrid shows a "Synthetic data" banner.
-It has no readings for billing, so generating a bill for such a microgrid
-fails rather than billing zero.
+It has billing readings only for the eight demonstration meters that
+[Synthetic billing demonstration](#synthetic-billing-demonstration) loads.
+Generating a bill for any other meter on a synthetic edge fails rather than
+billing zero.
 
 To set one up with the setting on, create a microgrid and register its edge
 and devices through the API:
@@ -1122,6 +1124,85 @@ and devices through the API:
    `{"edges":[{"openems_edge_id":"SYNTHETIC-EDGE-001","name":"Synthetic"}]}`.
 2. `POST /api/devices` for a battery, a grid meter, an inverter and
    consumption meters on that edge, then link the meters to tenants.
+
+### Synthetic billing demonstration
+
+`supabase/scripts/load-synthetic-demo.sql` loads a small dataset you can
+bill without meters or an OpenEMS account (ADR-005): one community, one
+microgrid, one edge `SYNTHETIC-EDGE-DEMO-001`, eight consumption meters
+`SYNTHETIC-METER-001` to `008` and eight tenants, "Synthetic Tenant 001"
+to "008", each with its meter from 1 January 2026. Every name and number
+is invented. The script writes no readings, tariff, billing period or bill.
+With `MGM_METERING_FIXTURES` on, the fixture provider generates each
+meter's reading when a bill is generated
+(`src/lib/metering/fixture/demo-readings.ts`), from the meter, the day and
+a fixed seed.
+
+**Prerequisites.** `psql` 10 or later (the script uses `\if` and `\gset`,
+so it cannot be pasted into the Supabase SQL editor), and the id of the
+organization to load into: the id in the address `/organizations/<id>` when
+you open the organization in MGM. Use an organization for demonstrations.
+The script refuses an organization that has a live (enabled, non-sandbox)
+merchant account, and one that already holds the dataset.
+
+1. Load the dataset. On the dev path, with the database URL from
+   [Local Supabase Services](#local-supabase-services) or
+   `npx supabase status`:
+
+   ```bash
+   psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+     -v ON_ERROR_STOP=1 -v org_id=<organization id> \
+     -v confirm=load-synthetic-demo \
+     -f supabase/scripts/load-synthetic-demo.sql
+   ```
+
+   On the Docker path, which publishes no database port, run it inside the
+   `postgres` service:
+
+   ```bash
+   docker compose exec -T postgres psql -U postgres -d postgres \
+     -v ON_ERROR_STOP=1 -v org_id=<organization id> \
+     -v confirm=load-synthetic-demo < supabase/scripts/load-synthetic-demo.sql
+   ```
+
+2. Turn the fixture provider on and restart the app: on the dev path set
+   `MGM_METERING_FIXTURES=on` in `.env.local`; on the Docker path add
+   `MGM_METERING_FIXTURES: "on"` under `mgm-app`'s `environment` in your
+   copy of `docker-compose.yml` and run `docker compose up -d mgm-app`.
+3. Open "Synthetic Demo Microgrid", add a tariff (for example a flat price
+   per kWh with no fixed charge), and create a billing period from
+   1 to 30 September 2026.
+4. Generate the bills. Under the built-in seed the usage is:
+
+   | Meter | Usage, September 2026 | Why |
+   |---|---|---|
+   | 001 | 23.588 kWh | low usage |
+   | 002 | 74.39 kWh | typical |
+   | 003 | 71.415 kWh | typical |
+   | 004 | 174.773 kWh | high usage |
+   | 005 | 74.598 kWh | typical |
+   | 006 | 76.3 kWh | no reading on 10 to 12 September; the register kept counting, so the month is known |
+   | 007 | no usable reading | no reading on 30 September, the closing day |
+   | 008 | no usable reading | the meter never reported |
+
+   Bills for 001 to 006 multiply that usage by your tariff, with no meter
+   start or end reading. 007 and 008 get no usable reading, never zero.
+   Meter 007 is missing only on 30 September, so a period that ends
+   earlier bills it.
+
+What to expect: the microgrid's overview has no OpenEMS backend, so its
+health banner and OpenEMS wording do not apply to it. A tenant's usage
+views show other generated figures (`meter-energy.ts`), which do not add up
+to the bill. The community has a payment override with no merchant account
+on purpose, so its bills cannot be paid through a real checkout; payments
+show it as a broken override. Changing the seed or the generator in the code
+changes these bills when they are regenerated, closed periods included.
+`POST /api/metering/readings` still reads only OpenEMS, so it answers 503
+for this microgrid.
+
+To remove the dataset, delete the community "Synthetic Demo Community". That
+also deletes its microgrid, edge, meters and tenants, and its billing
+periods, bills and payment records, with anything else you added to it.
 
 ### Investigation cases
 
