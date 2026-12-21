@@ -98,7 +98,7 @@ Only staff of the organization read these, and only through MGM's database funct
 - **Sign-off** by a registered engineer, which locks the run, and the **report PDF** for the customer (slice 3).
 - **A send queue** that keeps changes and photos on the phone while there is no signal and sends them later (slice 4). Today a change made with no signal fails to save and its card offers *Retry*.
 - **The test certificate** (slice 5).
-- Editing a checklist in the app, CSV import, and the assistant reading runs. These are deferred ([design](/site-checks#_12-deferred)).
+- Editing a checklist in the app, CSV import, and the assistant reading runs. These are deferred ([design](/site-checks), § 12).
 
 ## Actions
 
