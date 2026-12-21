@@ -68,7 +68,8 @@ The file is at most 512 KiB. A problem is named with the line it is on, counted 
 - Each line is a card with its reference, title, what to do and what to look for, the six status buttons, the reading with its unit and limit, and a comment.
 - For a line with limits, the card offers what the reading suggests (*The reading suggests Fails: set it*); tap it, or choose a status yourself.
 - A change saves shortly after you stop typing, or at once when you tap a status. A change that did not save says so on its card, with *Retry*.
-- *Add photo* opens the camera or the photo library. The photo is shrunk on the phone to at most 1600 pixels on its longest side and sent as a JPEG, which also drops its location and other metadata. A line takes up to 20 photos.
+- If someone changed the same line on another phone since you opened the run, your change is not saved over theirs: the card says the line was changed on another device, without *Retry*. Reload the run to see their change, then make yours again.
+- *Add photo* opens the camera or the photo library. The photo is shrunk on the phone to at most 1600 pixels on its longest side and sent as a JPEG. Whatever sends a photo (this page, the API or `mgm do checks.add-photo`), the server removes its location and other metadata before storing it, keeping only a JPEG's orientation. A line takes up to 20 photos.
 - *Submit the run* is refused while a line is still *Open*. After it, the run's lines cannot change; record a retest as a new run.
 
 ## Printing
@@ -103,3 +104,5 @@ Only staff of the organization read these, and only through MGM's database funct
 ## Actions
 
 The plugin's writes are in the catalog of the organization's actions, for the `mgm` command line, as `checks.import-checklist`, `checks.start-run`, `checks.record-result`, `checks.add-photo` and `checks.submit-run`. Each is offered to people only, never to an assistant.
+
+`checks.record-result` takes an optional `revision`: the line's revision the change is based on. With it, a change to a line changed since is refused (409 `site_checks_result_changed`); without it, the change is saved over whatever the line holds.

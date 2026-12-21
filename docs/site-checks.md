@@ -1,7 +1,7 @@
-# Site checks: design spec (draft)
+# Site checks: design spec
 
-Status: draft for RFC #525. Decisions are recorded in
-`docs/adr/ADR-013-site-checks-plugin.md` once accepted.
+Status: accepted in RFC #525, with amendments. The decisions are in
+`docs/adr/ADR-013-site-checks-plugin.md`.
 
 ## 1. The outcome
 
@@ -61,14 +61,20 @@ A numeric reading with a limit lets MGM suggest the status (8.3 V against a
 | Field | Values |
 |---|---|
 | `status` | `open`, `meets`, `fails`, `clarify`, `not_applicable`, `monitoring` |
-| `action` | `fix_then_retest`, `next_visit`, `monitoring`, none |
+| `action` | `fix_then_retest`, `next_visit`, none |
 | `reading` | the value and unit, as entered |
 | `comment` | free text |
 | `photos` | zero or more, each with the time taken and who took it |
-| `recorded_by`, `recorded_at` | set by MGM |
+| `recorded_by`, `recorded_at`, `revision` | set by MGM |
 
 Every change to a result is kept (who, when, old and new value), so a
-retest does not erase the first finding.
+retest does not erase the first finding. Each save names the revision it
+was based on; a save over a line someone changed since is refused as a
+conflict (409 `site_checks_result_changed`), which the run page shows
+instead of retrying. A save of the values the line already holds is
+answered whatever revision it names, so sending it again is safe.
+
+"Monitoring" is a status and a way a line is confirmed, never an action.
 
 ## 6. A run's life
 
@@ -80,11 +86,19 @@ draft ──start──▶ in progress ──submit──▶ submitted ──sig
 
 - **Start** freezes the checklist version used.
 - **Submit** needs every line to have a status other than `open`.
-- **Sign** is done by a person marked as a registered engineer for the
-  organization; it records their name, registration number and the time,
-  and locks the run. A correction after signing is a new run.
+- **Sign** is done by a person who holds a valid registration for the
+  organization (section 9); it records their name and the time, copies
+  their registration number into the run, stores a digest of the results
+  and photo records, and locks the run. The report is built from that
+  frozen state, so a later change to the registration or a record cannot
+  alter it. The person who recorded the run may also sign it; the report
+  shows both names. A correction after signing is a new run.
 - **Certificate**: offered only when a signed run has no line in `fails`
-  or `clarify`.
+  or `clarify`. A line in `monitoring` does not block it: the certificate
+  lists each such line, by reference and title, as an open condition. The
+  certificate is a fixed MGM layout with a text block per checklist
+  version (the statement and the standard it refers to), frozen with the
+  version; there are no free-form templates.
 
 ## 7. Screens
 
@@ -109,6 +123,10 @@ in the browser and sends them when the connection returns; the save bar says
 before upload (longest side 1600 px). Full offline use (opening a run with
 no signal at all) is deferred.
 
+Whatever sends a photo (the run page, the API or `mgm do`), the server
+removes its metadata before storing it: EXIF with its GPS position, XMP,
+comments and text chunks; only a JPEG's orientation is kept.
+
 ## 9. Data and access
 
 - New tables, all under Row Level Security through the existing helpers:
@@ -123,12 +141,18 @@ no signal at all) is deferred.
   `microgrid` scope type in the role enum carries no role. So the tables'
   policies and the functions check `user_can_access_org`, deliberately. If a
   role narrower than an organization is ever added, revisit this first.
-  Signing needs the registered-engineer mark on the person's organization
-  role.
+  Signing needs a registration: a qualification table (person,
+  organization, registering body, number, valid until, recorded by),
+  written by organization managers through a definer function and checked
+  at signing, validity date included. It is not a role: `user_roles` is
+  access only. The table comes with slice 3.
 - Data export includes runs, results and photos; deletion follows the
   microgrid.
-- The assistant may read results and comments (counts, statuses) but photos
-  are not sent to a model provider (ADR-007).
+- The assistant reads nothing of Site checks in this RFC. Any reading is a
+  later pull request reviewed against ADR-007; photos are never sent to a
+  model provider.
+- Photos uploaded but never recorded are cleaned up, and photo storage is
+  watched per organization.
 
 ## 10. The plugin
 
@@ -151,20 +175,31 @@ management.
    file (CSV or JSON), the run page with status, reading and comment, the
    print view.
 2. Photos: bucket, upload with shrink, signed links, export.
-3. Sign-off: the registered-engineer mark, submit and sign, the report PDF.
+3. Sign-off: the registration table, signing with its digest and the
+   copied registration number, the report PDF from the frozen state.
 4. Weak signal: the send queue.
 5. Certificate.
 
 ## 12. Deferred
 
-Full offline use; customer signature on the report; linking monitoring
-lines to evidence; editing a checklist in the app (slice 1 imports one).
+Full offline use; linking monitoring lines to evidence; editing a
+checklist in the app (slice 1 imports one). A customer signature is
+outside this RFC: if it is wanted, the signed PDF goes through DocuSeal
+outside MGM and MGM records its digest.
 
-## 13. Open questions
+## 13. Answered questions
 
-1. Is the registered-engineer mark a new role, or an attribute on the
-   existing staff role?
-2. Does the certificate follow a fixed layout, or does each checklist carry
-   its own certificate text?
-3. Is a customer signature on the report wanted (DocuSeal is being
-   evaluated separately)?
+1. **The registered-engineer mark** is a qualification table, neither a
+   new role nor a field on `user_roles` (section 9).
+2. **The certificate** is a fixed MGM layout with a text block per
+   checklist version (section 6).
+3. **A customer signature** is deferred, outside this RFC (section 12).
+
+## 14. The temporary stand-alone app
+
+A small app outside MGM, on the monitoring server, recorded the first
+visit before the plugin existed; its web-server route was added by hand.
+It is retired once slice 2 is live in production and its data is imported
+into MGM, and by 31 January 2027 at the latest. Its data is deleted after
+the import, and the hand-added route is recorded in that server's
+operations notes so it is removed with the app.
