@@ -414,11 +414,12 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // If a view of it that carries none of those is ever to be read, that is
   // its own pull request against decisions 6 and 7.
   erpnext: "refused",
-  // It contributes no views or watchers (RFC #525): its pages are page.tsx
-  // pages outside the contract. Its results may be read by an assistant one
-  // day (counts and statuses, docs/site-checks.md § 9), never its photos
-  // (ADR-013 decision 7); that is its own pull request against ADR-007
-  // decisions 6 and 7, with a view. Until then, refused.
+  // Its pages are page.tsx pages outside the contract, and it contributes
+  // two views at their paths for the command line (#525), `checks.runs` and
+  // `checks.run`, neither marked for an assistant. Its results may be read
+  // by an assistant (counts and statuses, docs/site-checks.md § 9), never
+  // its photos (ADR-013 decision 7); that is its own pull request against
+  // ADR-007 decisions 6 and 7. Until then, refused.
   "site-checks": "refused",
 };
 

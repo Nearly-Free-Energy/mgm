@@ -151,6 +151,8 @@ describe("MGM root runtime", () => {
       "erpnext erpnext.setup",
       "erpnext erpnext.mapping",
       "erpnext erpnext.postings",
+      "site-checks checks.runs",
+      "site-checks checks.run",
     ]);
     expect([...new Set(runtime.mgmSurface.snapshot().nav.map((entry) => entry.plugin))]).toEqual([
       "organization-directory",

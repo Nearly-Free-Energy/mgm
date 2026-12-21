@@ -546,6 +546,14 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
       expect(answer.contract_note).toBeNull();
     });
 
+    it("mgm view reads a microgrid's site check runs, a view at the path of a page.tsx page (#525)", async () => {
+      const answer = await read(["view", `/microgrids/${F.microgrid2}/checks`]);
+      expect(answer.org).toEqual({ id: F.org2, name: SECOND.org });
+      expect(answer.model).toMatchObject({ view: "checks.runs", org: F.org2, body: { rows: [], empty: { title: "No runs yet" } } });
+      // Site checks is off for the organization (no state row): its runs stay readable, under the gate's notice.
+      expect(answer.model.notice.text).toContain("Site checks is turned off");
+    });
+
     it("mgm actions reads GET /api/gui/catalog for an organization (--org) and for a record (--entity)", async () => {
       const inOrg = await read(["actions", "--org", F.org2]);
       expect(inOrg.org).toEqual({ id: F.org2, name: SECOND.org });
