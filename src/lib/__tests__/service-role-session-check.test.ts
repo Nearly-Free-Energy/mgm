@@ -175,6 +175,11 @@ const MODULES: Record<string, Module> = {
     reason:
       "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
   },
+  "src/lib/site-checks/surface-plugin.ts": {
+    privilegedExports: [],
+    reason:
+      "Registers the plugin's GUI contribution on mgmSurface; anything the contribution runs is called only through that registry, which is tracked by name.",
+  },
   "src/lib/erpnext/surface-plugin.ts": {
     privilegedExports: [],
     reason:

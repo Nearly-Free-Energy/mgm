@@ -39,6 +39,7 @@ import { DetectorRegistry } from "@/lib/monitoring/registry";
 import { MonitoringPlatformPlugin } from "@/lib/monitoring/platform-plugin";
 import { MonitoringSurfacePlugin } from "@/lib/monitoring/surface-plugin";
 import { ErpnextSurfacePlugin } from "@/lib/erpnext/surface-plugin";
+import { SiteChecksSurfacePlugin } from "@/lib/site-checks/surface-plugin";
 import { MgmGate } from "./gate";
 import {
   MailTransportRegistry,
@@ -181,6 +182,7 @@ export const PLATFORM_PLUGINS: readonly Plugin.Object<void>[] = [
   NotifyingSurfacePlugin,
   MonitoringSurfacePlugin,
   ErpnextSurfacePlugin,
+  SiteChecksSurfacePlugin,
   MeteringProvidersPlugin,
   OpenEmsMeteringPlugin,
   FixtureMeteringPlugin,

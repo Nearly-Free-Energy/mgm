@@ -356,6 +356,23 @@ export const STATUS_MAPS = {
     saved:     { label: "Saved",     tone: "success" },
     not_saved: { label: "Not saved", tone: "warning" },
   },
+  // A site check result's status (RFC #525, ADR-013 decision 5), as
+  // check_results_status_known lists them (20261221100000). Fails and
+  // clarify carry a dot: each asks a person to act before the run can be
+  // signed. If that CHECK's list changes, revisit.
+  siteCheckResult: {
+    open:           { label: "Open",           tone: "neutral"            },
+    meets:          { label: "Meets",          tone: "success"            },
+    fails:          { label: "Fails",          tone: "danger",  dot: true },
+    clarify:        { label: "Clarify",        tone: "warning", dot: true },
+    not_applicable: { label: "Not applicable", tone: "neutral"            },
+    monitoring:     { label: "Monitoring",     tone: "warning"            },
+  },
+  // A site check run's state (check_runs_status_known, 20261221100000).
+  siteCheckRun: {
+    in_progress: { label: "In progress", tone: "warning" },
+    submitted:   { label: "Submitted",   tone: "success" },
+  },
 } as const satisfies Record<string, Record<string, StatusEntry>>;
 
 export type StatusKind = keyof typeof STATUS_MAPS;

@@ -6,6 +6,7 @@ import { METERING_SURFACE } from "@/lib/metering/surface";
 import { NOTIFYING_SURFACE } from "@/lib/notifying/surface";
 import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
 import { PAYMENTS_SURFACE } from "@/lib/payments/surface";
+import { SITE_CHECKS_SURFACE } from "@/lib/site-checks/surface";
 import { MGM_BUNDLED_PLUGINS, type BundledPlugin } from "@/lib/plugins/bundled";
 import type { Id, Manifest } from "../../../contract";
 import { buildManifestModel, buildTenantManifestModel, type ManifestInput } from "../manifest-model";
@@ -27,6 +28,7 @@ const SURFACES = [
   PAYMENTS_SURFACE,
   NOTIFYING_SURFACE,
   ERPNEXT_SURFACE,
+  SITE_CHECKS_SURFACE,
 ];
 
 function manifest(superAdmin = true): Manifest {
@@ -93,6 +95,9 @@ const CURRENT_APP: Record<string, Id | null> = {
   "/organizations/[id]/payments": "payments.org-accounts",
   "/organizations/[id]/email": "org.organizations",
   "/communities/[id]/payment": "community.communities",
+  "/microgrids/[id]/checks": "checks.runs",
+  "/microgrids/[id]/checks/[runId]": "checks.runs",
+  "/microgrids/[id]/checks/[runId]/print": "checks.runs",
 };
 
 /** The pages whose trail starts with Organizations, the list the organization they name belongs to. */

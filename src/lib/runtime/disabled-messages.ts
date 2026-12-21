@@ -49,4 +49,8 @@ export const DISABLED_MESSAGES: Readonly<Partial<Record<MgmPluginName, string>>>
   // ERPNEXT_DISABLED_MESSAGE in src/lib/erpnext/refusals.ts repeats it.
   erpnext:
     "The ERPNext plugin is turned off for this organization. An organization manager turns it on in Settings → Plugins; the connection and the record of what was posted are preserved.",
+  // Off by default, like the tenant app, so it says who turns it on.
+  // SITE_CHECKS_DISABLED_MESSAGE in src/lib/site-checks/refusals.ts repeats it.
+  "site-checks":
+    "Site checks is turned off for this organization. An organization manager turns it on in Settings → Plugins; checklists, runs and photos are preserved and stay readable.",
 };

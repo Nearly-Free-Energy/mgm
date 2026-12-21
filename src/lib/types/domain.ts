@@ -270,3 +270,16 @@ export type TierBreakdown = {
   kwh: number;
   amount: number;
 };
+
+/**
+ * The site checks plugin's records (20261221100000, 20261221110000, RFC
+ * #525). Read by staff of the organization; written only by the
+ * fn_site_checks_* functions.
+ */
+export type CheckList = Database["public"]["Tables"]["check_lists"]["Row"];
+export type CheckListVersion = Database["public"]["Tables"]["check_list_versions"]["Row"];
+export type CheckLine = Database["public"]["Tables"]["check_lines"]["Row"];
+export type CheckRun = Database["public"]["Tables"]["check_runs"]["Row"];
+export type CheckResult = Database["public"]["Tables"]["check_results"]["Row"];
+export type CheckResultChange = Database["public"]["Tables"]["check_result_changes"]["Row"];
+export type CheckPhoto = Database["public"]["Tables"]["check_photos"]["Row"];

@@ -73,6 +73,11 @@
  * no incident by itself — if Monitoring's defaultEnabled
  * (src/lib/plugins/bundled.ts) or its place in mgm_plugin_enabled_for_org's
  * default-off list changes, revisit.
+ * Site checks (RFC #525, ADR-013): a microgrid's runs of a checklist, one
+ * run line by line and its print view, and the routes that import a
+ * checklist, start a run, record a line, add a photo, submit a run and
+ * export one. The plugin is off for every organization until a manager
+ * turns it on, so releasing these gives nobody a page or a write by itself.
  * Worker routes (RFC #398 § 5): the routes pg_cron calls with the
  * scheduler's header secret, one per application job, each listed in
  * WORKER_ROUTES (src/lib/runtime/worker-routes.ts), which makes it a public
@@ -275,6 +280,23 @@ const ERPNEXT_API_ROUTES = [
   /^\/api\/organizations\/[^/]+\/erpnext\/(?:connection|test|mapping|selection|postings\/[^/]+\/(?:retry|document))$/,
 ];
 
+// Site checks (RFC #525, ADR-013, slices 1 and 2): a microgrid's runs, one
+// run line by line, and its print view, page.tsx pages under
+// microgrids/[id]/.
+const SITE_CHECKS_PAGE_ROUTES = [/^\/microgrids\/[^/]+\/checks(?:\/[^/]+(?:\/print)?)?$/];
+
+// Import a checklist (POST), checks.import-checklist; start a run (POST),
+// checks.start-run; record a line (PUT), checks.record-result; add a photo
+// to it (POST), checks.add-photo; submit a run (POST), checks.submit-run;
+// and a run's JSON export (GET). The plugin is off for every organization
+// until a manager turns it on, so releasing these gives nobody a page or a
+// write by itself — if Site checks' defaultEnabled
+// (src/lib/plugins/bundled.ts) or its place in mgm_plugin_enabled_for_org's
+// default-off list changes, revisit.
+const SITE_CHECKS_API_ROUTES = [
+  /^\/api\/checks\/(?:organizations\/[^/]+\/checklists|microgrids\/[^/]+\/runs|results\/[^/]+(?:\/photos)?|runs\/[^/]+\/(?:submit|export))$/,
+];
+
 // Sign-in for clients that are not a browser (#271, ADR-008): the page
 // Supabase Auth sends a person to for consent, the page that shows the
 // terminal its sign-in code, and Connected apps for everyone, staff and
@@ -315,6 +337,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...NOTIFYING_PAGE_ROUTES,
     ...MONITORING_PAGE_ROUTES,
     ...ERPNEXT_PAGE_ROUTES,
+    ...SITE_CHECKS_PAGE_ROUTES,
     ...CLIENT_SIGN_IN_PAGE_ROUTES,
     ...WORKERS_PAGE_ROUTES,
     ...PUBLIC_METADATA_ROUTES,
@@ -330,6 +353,7 @@ export function isReleasedRoute(pathname: string): boolean {
     ...NOTIFYING_API_ROUTES,
     ...MONITORING_API_ROUTES,
     ...ERPNEXT_API_ROUTES,
+    ...SITE_CHECKS_API_ROUTES,
     ...CLIENT_SIGN_IN_API_ROUTES,
     ...WORKERS_API_ROUTES,
     ...WORKER_JOB_API_ROUTES,

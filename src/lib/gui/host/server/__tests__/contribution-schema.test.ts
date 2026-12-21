@@ -1191,16 +1191,17 @@ describe("assistant reading", () => {
     // mail sent to them, and contributes nothing yet (#468); Monitoring
     // contributes nothing yet, and its incidents wait for their own listing
     // (#471, RFC #454 non-goals); ERPNext contributes nothing yet, and what
-    // it will show are billing records under another name (RFC #494). If a
-    // plugin moves between these, this changes with the decision that moves
-    // it.
+    // it will show are billing records under another name (RFC #494); Site
+    // checks contributes no view, and its photos never reach a model
+    // (RFC #525, ADR-013 decision 7). If a plugin moves between these, this
+    // changes with the decision that moves it.
     expect(ASSISTANT_READING.operations).toBe("per view");
     expect(
       Object.entries(ASSISTANT_READING)
         .filter(([, reading]) => reading === "refused")
         .map(([plugin]) => plugin)
         .sort(),
-    ).toEqual(["assistant", "billing", "erpnext", "monitoring", "notifying", "payments", "pesapal"]);
+    ).toEqual(["assistant", "billing", "erpnext", "monitoring", "notifying", "payments", "pesapal", "site-checks"]);
   });
 });
 
