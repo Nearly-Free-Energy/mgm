@@ -173,6 +173,15 @@ export type CanaryIds = {
    */
   erpnextPostingId: string;
   /**
+   * A site check run on the Basic path's microgrid and one of its results:
+   * Site checks' own `checks.run` and `checks.result` entities, which its
+   * submit and record actions' paths name. seedCanaries inserts them, with
+   * a one-line checklist, as the database owner: no API role writes the
+   * plugin's tables.
+   */
+  checkRunId: string;
+  checkResultId: string;
+  /**
    * A person's access to `tenantId`'s pages: the id of their tenant role
    * row, which is the `community.tenant-access` entity the access removal's
    * path names, so its prepare runs. The test creates the person and the
@@ -478,6 +487,21 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
      END $$`,
   );
   if (!seeded.ok) throw new Error(`[canary] erpnext_connection_secrets: ${seeded.output}`);
+  const checks = runAsDatabaseOwner(
+    `DO $$
+     DECLARE l UUID; v UUID; ln UUID;
+     BEGIN
+       INSERT INTO public.check_lists (org_id, name) VALUES ('${ids.orgId}', 'Canary checks') RETURNING id INTO l;
+       INSERT INTO public.check_list_versions (check_list_id, org_id, version, line_count, frozen_at)
+       VALUES (l, '${ids.orgId}', '1', 1, now()) RETURNING id INTO v;
+       INSERT INTO public.check_lines (version_id, org_id, position, ref, section, title, what, look_for, reading_unit, reading_min, reading_max)
+       VALUES (v, '${ids.orgId}', 1, '1', 'Tests', 'Supply voltage', '', '', 'V', 376, 424) RETURNING id INTO ln;
+       INSERT INTO public.check_runs (id, org_id, microgrid_id, version_id)
+       VALUES ('${ids.checkRunId}', '${ids.orgId}', '${ids.microgridIds.basic}', v);
+       INSERT INTO public.check_results (id, run_id, org_id, line_id) VALUES ('${ids.checkResultId}', '${ids.checkRunId}', '${ids.orgId}', ln);
+     END $$`,
+  );
+  if (!checks.ok) throw new Error(`[canary] site checks: ${checks.output}`);
   return canaries;
 }
 
@@ -550,6 +574,8 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     "operations.operation": [ids.operationId],
     "monitoring.incident": [ids.incidentId],
     "erpnext.posting": [ids.erpnextPostingId],
+    "checks.run": [ids.checkRunId],
+    "checks.result": [ids.checkResultId],
     rateSchedule: [ids.rateScheduleId],
     "billing.grid-tariff": [ids.gridTariffId],
   };
@@ -564,6 +590,8 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     [ids.tenantAccessId]: { kind: "tenant", id: ids.tenantId },
     [ids.operationId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.incidentId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.checkRunId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.checkResultId]: { kind: "checks.run", id: ids.checkRunId },
     [ids.rateScheduleId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.gridTariffId]: { kind: "microgrid", id: ids.microgridIds.basic },
   };
