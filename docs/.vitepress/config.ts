@@ -197,6 +197,11 @@ const reference: DefaultTheme.SidebarItem[] = [
     ],
   },
   {
+    text: "Site checks",
+    collapsed: true,
+    items: [{ text: "Site checks design (draft)", link: "/site-checks" }],
+  },
+  {
     text: "Decision records",
     collapsed: false,
     items: [
@@ -211,6 +216,7 @@ const reference: DefaultTheme.SidebarItem[] = [
       { text: "ADR-010 Unattended work and worker identity", link: "/adr/ADR-010-unattended-work-and-worker-identity" },
       { text: "ADR-011 Monitoring and Notifying", link: "/adr/ADR-011-monitoring-and-notifying" },
       { text: "ADR-012 The ERPNext plugin", link: "/adr/ADR-012-erpnext-plugin" },
+      { text: "ADR-013 Site checks plugin (proposed)", link: "/adr/ADR-013-site-checks-plugin" },
     ],
   },
 ];
@@ -294,6 +300,7 @@ export default defineConfig({
       "/investigation-evidence": reference,
       "/investigation-cases": reference,
       "/agent-evaluation": reference,
+      "/site-checks": reference,
       "/community/": community,
     },
     outline: { level: [2, 3] },
