@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { limitText, suggestStatus } from "@/lib/site-checks/checklist";
 import { addPhotoPath, recordResultPath, RESULT_STATUSES, STATUS_LABELS, submitRunPath, type ResultStatus } from "@/lib/site-checks/names";
+import { LatestOnlySender } from "@/lib/site-checks/line-sender";
 import { shrinkPhoto } from "@/lib/site-checks/shrink";
 import type { LineView, PhotoView } from "@/lib/site-checks/read";
 import { cn } from "@/lib/utils";
@@ -18,7 +19,8 @@ import { cn } from "@/lib/utils";
 // not saved. The status is the engineer's; the suggestion only offers one
 // (ADR-013 decision 4). The send queue for a weak signal (keeping unsent
 // changes in the browser) is slice 4: until then a line that could not be
-// sent says so and is sent again with Retry.
+// sent says so and is sent again with Retry. A line has at most one send in
+// flight, so an older send can never land after a newer one.
 
 type Save = "saved" | "saving" | "error";
 
@@ -34,6 +36,9 @@ interface LineState {
 }
 
 const TYPING_PAUSE_MS = 800;
+
+/** What one PUT of a line carries: the whole result (RecordResultBody). */
+type RecordBody = { status: ResultStatus; reading: number | null; comment: string | null };
 
 /** A reading as typed ("8,3" or "8.3"), as a number; null for an empty field; NaN for anything else. */
 export function readingOf(text: string): number | null {
@@ -79,9 +84,9 @@ export function RunLines({
   const [state, setState] = React.useState<Record<string, LineState>>(() =>
     Object.fromEntries(lines.map((l) => [l.resultId, initial(l)])),
   );
-  // The newest state each line asked to send, and how many sends it has asked for,
-  // so an answer to an older send never marks a newer change saved.
-  const sent = React.useRef<Record<string, number>>({});
+  // One sender per line: at most one PUT in flight, the newest state sent
+  // after it, and only the newest answer shown (src/lib/site-checks/line-sender.ts).
+  const senders = React.useRef<Record<string, LatestOnlySender<RecordBody>>>({});
   const timers = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [submitting, setSubmitting] = React.useState(false);
   const [submitProblem, setSubmitProblem] = React.useState<string | null>(null);
@@ -90,33 +95,38 @@ export function RunLines({
     setState((s) => ({ ...s, [resultId]: { ...s[resultId], ...change } }));
   }, []);
 
+  const senderFor = React.useCallback(
+    (resultId: string) => {
+      senders.current[resultId] ??= new LatestOnlySender<RecordBody>(
+        async (body) => {
+          const response = await fetch(recordResultPath(resultId), {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (response.ok) return { ok: true };
+          const answer = (await response.json().catch(() => ({}))) as { error?: string };
+          return { ok: false, problem: answer.error ?? "Not saved. Try again." };
+        },
+        (outcome) => patch(resultId, outcome.ok ? { save: "saved", problem: null } : { save: "error", problem: outcome.problem }),
+        () => ({ ok: false, problem: "Not saved: no connection. Retry when the signal returns." }),
+      );
+      return senders.current[resultId];
+    },
+    [patch],
+  );
+
   const send = React.useCallback(
-    async (resultId: string, line: Pick<LineState, "status" | "reading" | "comment">) => {
+    (resultId: string, line: Pick<LineState, "status" | "reading" | "comment">) => {
       const reading = readingOf(line.reading);
       if (Number.isNaN(reading)) {
         patch(resultId, { save: "error", problem: "The reading must be a number." });
         return;
       }
-      const n = (sent.current[resultId] ?? 0) + 1;
-      sent.current[resultId] = n;
       patch(resultId, { save: "saving", problem: null });
-      try {
-        const response = await fetch(recordResultPath(resultId), {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: line.status, reading, comment: line.comment.trim() === "" ? null : line.comment }),
-        });
-        if (sent.current[resultId] !== n) return;
-        if (response.ok) patch(resultId, { save: "saved", problem: null });
-        else {
-          const body = (await response.json().catch(() => ({}))) as { error?: string };
-          patch(resultId, { save: "error", problem: body.error ?? "Not saved. Try again." });
-        }
-      } catch {
-        if (sent.current[resultId] === n) patch(resultId, { save: "error", problem: "Not saved: no connection. Retry when the signal returns." });
-      }
+      senderFor(resultId).send({ status: line.status, reading, comment: line.comment.trim() === "" ? null : line.comment });
     },
-    [patch],
+    [patch, senderFor],
   );
 
   function change(resultId: string, next: Partial<Pick<LineState, "status" | "reading" | "comment">>, at: "now" | "pause") {
@@ -124,11 +134,11 @@ export function RunLines({
     patch(resultId, { ...next, save: "saving" });
     clearTimeout(timers.current[resultId]);
     delete timers.current[resultId];
-    if (at === "now") void send(resultId, merged);
+    if (at === "now") send(resultId, merged);
     else
       timers.current[resultId] = setTimeout(() => {
         delete timers.current[resultId];
-        void send(resultId, merged);
+        send(resultId, merged);
       }, TYPING_PAUSE_MS);
   }
 
@@ -136,7 +146,7 @@ export function RunLines({
     if (timers.current[resultId] === undefined) return;
     clearTimeout(timers.current[resultId]);
     delete timers.current[resultId];
-    void send(resultId, state[resultId]);
+    send(resultId, state[resultId]);
   }
 
   async function addPhoto(resultId: string, file: File) {
@@ -357,7 +367,7 @@ export function RunLines({
                   {s.save === "error" && editable && (
                     <button
                       type="button"
-                      onClick={() => void send(l.resultId, s)}
+                      onClick={() => send(l.resultId, s)}
                       className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-dense text-foreground hover:bg-muted"
                     >
                       Retry

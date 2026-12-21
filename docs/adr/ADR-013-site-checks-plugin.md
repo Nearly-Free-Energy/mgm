@@ -64,6 +64,19 @@ a choice open. None of them changes a decision.
   assistant reads nothing of Site checks yet (`ASSISTANT_READING` is
   `refused`); letting it read counts and statuses, as decision 7 allows,
   waits for a view.
+- **Access is organization-wide, deliberately.** Decision 1's "isolation
+  from the existing RLS helpers" is `user_can_access_org` on every table and
+  function. MGM's staff roles (super admin, organization manager) are all
+  organization-wide; `user_can_access_microgrid` is the same check through
+  the microgrid's organization, and no role uses the `microgrid` scope type.
+  A narrower staff role, if one is ever added, must revisit this.
+- **Reads never meet the database API's row limit.** A microgrid's run
+  counts are counted in the database (`fn_site_checks_run_counts`, an
+  invoker function), and a run's results, photos and changes are read
+  through the run, a page at a time.
+- **A line has at most one save in flight.** A change made while one is
+  sent waits and goes next, replacing any change already waiting, so an
+  older save can never land after a newer one.
 - **Every write goes through a database function** (`fn_site_checks_*`,
   granted to `authenticated` only) that checks the caller is staff of the
   organization and the plugin is on, as the routes' gate does first. No API
