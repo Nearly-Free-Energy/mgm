@@ -522,9 +522,11 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
       });
       expect(told.error).toBeNull();
       expect(told.data).toMatchObject({ bytes: 11, content_type: "image/jpeg" });
-      // Stored as PNG under a .jpg name: refused.
+      // Stored as PNG under a .jpg name: refused. (A Blob's own type is the
+      // one Storage keeps, so the body is a PNG-typed Blob.)
       const png = id(9, 7);
-      expect((await bucket.upload(path(png), jpeg(), { contentType: "image/png" })).error).toBeNull();
+      const asPng = new Blob([await jpeg().arrayBuffer()], { type: "image/png" });
+      expect((await bucket.upload(path(png), asPng, { contentType: "image/png" })).error).toBeNull();
       expectRefused((await add(manager.client, path(png), png)).error, "22023", "site_checks_invalid_photo");
     });
 
