@@ -66,6 +66,16 @@ export const RecordResultBody = z.strictObject(
       .max(4000, { error: "comment is at most 4,000 characters." })
       .nullable()
       .meta({ title: "Comment" }),
+    revision: z
+      .number({ error: "revision must be a whole number." })
+      .int({ error: "revision must be a whole number." })
+      .min(0, { error: "revision must be a whole number." })
+      .optional()
+      .meta({
+        title: "Revision",
+        description:
+          "The line's revision this change is based on. When given, a change to a line changed since is refused (409 site_checks_result_changed); sending values the line already holds is never refused.",
+      }),
   },
   { error: bodyError },
 );

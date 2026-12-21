@@ -10,7 +10,9 @@
  * the first send records the line, adds one to its revision and writes one
  * change row, and the second finds the result as it is and changes nothing,
  * not its revision, its time or who recorded it, and writes no change row
- * (fn_site_checks_record, 20261221100000).
+ * (fn_site_checks_record, 20261221100000). Both carry the revision the line
+ * was read at (0), as the run page sends it: the second names a revision
+ * the first has passed, and is still answered, because it changes nothing.
  *
  * `checks.submit-run` is "safe": the first send submits the run, and the
  * second finds it submitted and changes nothing, not the time or who
@@ -46,7 +48,7 @@ export const SITE_CHECKS_CASES: CaseModule = {
         label: "an open line",
         as: "manager",
         params: RECORD,
-        body: () => ({ status: "meets", reading: 401.5, comment: "Measured at the isolator." }),
+        body: () => ({ status: "meets", reading: 401.5, comment: "Measured at the isolator.", revision: 0 }),
         first: 200,
         firstAnswer: { status: "meets", reading_value: 401.5, revision: 1 },
         second: 200,

@@ -29,7 +29,7 @@ describe("site checks' action bodies", () => {
     expect([START_RUN_BODY_VERSION, shape(StartRunBody)]).toEqual([1, { properties: ["title", "version_id"], required: ["version_id"] }]);
     expect([RECORD_RESULT_BODY_VERSION, shape(RecordResultBody)]).toEqual([
       1,
-      { properties: ["comment", "reading", "status"], required: ["comment", "reading", "status"] },
+      { properties: ["comment", "reading", "revision", "status"], required: ["comment", "reading", "status"] },
     ]);
     expect([ADD_PHOTO_BODY_VERSION, shape(AddPhotoBody)]).toEqual([1, none]);
     expect([SUBMIT_RUN_BODY_VERSION, shape(SubmitRunBody)]).toEqual([1, none]);
@@ -41,6 +41,9 @@ describe("site checks' action bodies", () => {
     expect(RecordResultBody.safeParse({ status: "meets", reading: Number.POSITIVE_INFINITY, comment: null }).success).toBe(false);
     expect(RecordResultBody.safeParse({ status: "meets", reading: null, comment: "x".repeat(4001) }).success).toBe(false);
     expect(RecordResultBody.safeParse({ status: "meets", reading: null, comment: null, extra: 1 }).success).toBe(false);
+    expect(RecordResultBody.safeParse({ status: "meets", reading: null, comment: null, revision: 3 }).success).toBe(true);
+    expect(RecordResultBody.safeParse({ status: "meets", reading: null, comment: null, revision: -1 }).success).toBe(false);
+    expect(RecordResultBody.safeParse({ status: "meets", reading: null, comment: null, revision: 1.5 }).success).toBe(false);
   });
 
   it("takes a run's checklist version and an optional title", () => {

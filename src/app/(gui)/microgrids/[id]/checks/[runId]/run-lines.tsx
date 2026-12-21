@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { limitText, suggestStatus } from "@/lib/site-checks/checklist";
 import { addPhotoPath, recordResultPath, RESULT_STATUSES, STATUS_LABELS, submitRunPath, type ResultStatus } from "@/lib/site-checks/names";
 import { LatestOnlySender } from "@/lib/site-checks/line-sender";
-import { INVALID_READING, saveView, settledChange, type Save } from "@/lib/site-checks/line-save";
+import { canRetry, INVALID_READING, saveView, settledChange, type Save } from "@/lib/site-checks/line-save";
 import { shrinkPhoto } from "@/lib/site-checks/shrink";
 import type { LineView, PhotoView } from "@/lib/site-checks/read";
 import { cn } from "@/lib/utils";
@@ -24,7 +24,9 @@ import { cn } from "@/lib/utils";
 // flight, so an older send can never land after a newer one. A reading
 // that is not a number is never sent, and its own flag keeps the line
 // "not saved" until the reading is fixed, whatever a send in flight answers
-// (src/lib/site-checks/line-save.ts).
+// (src/lib/site-checks/line-save.ts). Each send names the line's revision
+// as the page last saw it; a line changed on another device since is
+// refused, and its card says so without Retry until the page is reloaded.
 
 interface LineState {
   status: ResultStatus;
@@ -33,6 +35,7 @@ interface LineState {
   save: Save;
   problem: string | null;
   invalid: string | null;
+  conflict: boolean;
   photos: PhotoView[];
   photoBusy: boolean;
   photoProblem: string | null;
@@ -67,6 +70,7 @@ function initial(line: LineView): LineState {
     save: "saved",
     problem: null,
     invalid: null,
+    conflict: false,
     photos: line.photos,
     photoBusy: false,
     photoProblem: null,
@@ -99,25 +103,31 @@ export function RunLines({
     setState((s) => ({ ...s, [resultId]: { ...s[resultId], ...change } }));
   }, []);
 
+  // The revision each line opened with; its sender then keeps the newest it saw.
+  const openedAt = React.useMemo(() => Object.fromEntries(lines.map((l) => [l.resultId, l.result.revision])), [lines]);
+
   const senderFor = React.useCallback(
     (resultId: string) => {
       senders.current[resultId] ??= new LatestOnlySender<RecordBody>(
-        async (body) => {
+        async (body, revision) => {
           const response = await fetch(recordResultPath(resultId), {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
+            body: JSON.stringify({ ...body, revision }),
           });
-          if (response.ok) return { ok: true };
-          const answer = (await response.json().catch(() => ({}))) as { error?: string };
+          const answer = (await response.json().catch(() => ({}))) as { error?: string; code?: string; revision?: number };
+          if (response.ok) return { ok: true, revision: answer.revision };
+          if (answer.code === "site_checks_result_changed")
+            return { ok: false, conflict: true, problem: answer.error ?? "Changed on another device. Reload the run." };
           return { ok: false, problem: answer.error ?? "Not saved. Try again." };
         },
         (outcome) => patch(resultId, settledChange(outcome)),
         () => ({ ok: false, problem: "Not saved: no connection. Retry when the signal returns." }),
+        openedAt[resultId] ?? 0,
       );
       return senders.current[resultId];
     },
-    [patch],
+    [patch, openedAt],
   );
 
   const send = React.useCallback(
@@ -370,7 +380,7 @@ export function RunLines({
                   <span className={cn("text-caption", view.kind === "error" ? "text-destructive-fg" : "text-muted-foreground")}>
                     {view.text}
                   </span>
-                  {view.kind === "error" && s.invalid === null && editable && (
+                  {canRetry(s) && editable && (
                     <button
                       type="button"
                       onClick={() => send(l.resultId, s)}

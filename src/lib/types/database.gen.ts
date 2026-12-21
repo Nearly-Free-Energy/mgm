@@ -4735,6 +4735,7 @@ export type Database = {
       fn_site_checks_record: {
         Args: {
           _comment?: string
+          _expected_revision?: number
           _reading?: number
           _result_id: string
           _status: string

@@ -39,6 +39,11 @@ const KNOWN: Readonly<Record<string, Omit<Refusal, "message"> & { message?: stri
   site_checks_no_reading: { status: 400, code: "site_checks_no_reading", field: "reading", message: "This line takes no reading." },
   site_checks_invalid_reading: { status: 400, code: "site_checks_invalid_reading", field: "reading", message: "The reading must be a number." },
   site_checks_invalid_comment: { status: 400, code: "site_checks_invalid_comment", field: "comment" },
+  site_checks_result_changed: {
+    status: 409,
+    code: "site_checks_result_changed",
+    message: "This line was changed on another device since you opened it. Reload the run to see the change.",
+  },
   site_checks_lines_open: { status: 409, code: "site_checks_lines_open" },
   site_checks_invalid_photo: { status: 400, code: "site_checks_invalid_photo", field: "file" },
   site_checks_photo_missing: { status: 400, code: "site_checks_photo_missing", field: "file", message: "The photo was not stored; send it again." },

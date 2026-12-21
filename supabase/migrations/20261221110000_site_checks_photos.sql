@@ -12,9 +12,12 @@
 --     `{org_id}/{run_id}/{result_id}/{photo id}.{ext}`.
 --
 --  2. storage.objects policies for it. SELECT for staff of the organization
---     the first folder names; INSERT for the same, and only while the plugin
---     is on for that organization, so a direct upload with a person's token
---     is held to the same gate as the route. No UPDATE policy, and DELETE
+--     the first folder names; INSERT for the same, only while the plugin is
+--     on for that organization, and only at the shape a photo is recorded
+--     at (`{org}/{run}/{result}/{uuid}.{jpg|png|webp}`, the run that
+--     organization's and in progress, the result that run's), so a direct
+--     upload with a person's token is held to the same gate and the same
+--     place as the route. No UPDATE policy, and DELETE
 --     only of an object its uploader stored that no photo row names (after
 --     the table, below): nobody replaces or removes a recorded photo through
 --     the API. A photo's row goes with its result when the run or microgrid
@@ -24,7 +27,9 @@
 --  3. check_photos: one row per stored photo of a result. Read by staff;
 --     written only by fn_site_checks_add_photo, which checks the caller,
 --     the organization, the plugin, that the run is in progress and that
---     the object is stored in the result's own folder.
+--     the object is stored in the result's own folder. The type and size it
+--     records are the stored object's, as Storage measured them, never the
+--     caller's word.
 --
 -- Rules a later migration must keep, or revisit here:
 --   * The first folder of every object is its organization's id, so the
@@ -62,13 +67,25 @@ CREATE POLICY "site_check_photos_select" ON storage.objects
     )
   );
 
+-- The shape is checked on text before any lookup, so a name that is not
+-- four parts of uuids ending in a known extension matches nothing. The run
+-- and result are read under the uploader's own row-level security.
 DROP POLICY IF EXISTS "site_check_photos_insert" ON storage.objects;
 CREATE POLICY "site_check_photos_insert" ON storage.objects
   FOR INSERT TO authenticated
   WITH CHECK (
     bucket_id = 'site-check-photos'
+    AND storage.objects.name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|png|webp)$'
     AND EXISTS (
-      SELECT 1 FROM public.organizations AS org
+      SELECT 1
+      FROM public.organizations AS org
+      JOIN public.check_runs AS run
+        ON run.org_id = org.id
+       AND run.id::text = (storage.foldername(storage.objects.name))[2]
+       AND run.status = 'in_progress'
+      JOIN public.check_results AS res
+        ON res.run_id = run.id
+       AND res.id::text = (storage.foldername(storage.objects.name))[3]
       WHERE org.id::text = (storage.foldername(storage.objects.name))[1]
         AND public.user_can_access_org(org.id)
         AND public.mgm_plugin_enabled_for_org(org.id, 'site-checks')
@@ -148,8 +165,14 @@ CREATE POLICY "site_check_photos_delete_unrecorded" ON storage.objects
 -- the common checks of 20261221100000:
 --   site_checks_run_closed       55000  the run is no longer in progress
 --   site_checks_invalid_photo    22023  the path is not the result's folder
---                                       and the photo's id, or the type,
---                                       size or dimensions are out of bounds
+--                                       and the photo's id, or the stored
+--                                       object's type or size, or the
+--                                       dimensions, are out of bounds
+--
+-- _content_type and _bytes are what the caller says it stored; the row
+-- takes the stored object's own type and size from storage.objects
+-- (metadata mimetype and size, set by Storage on upload), and refuses an
+-- object whose type does not match the path's extension.
 --   site_checks_photo_missing    22023  no such object is stored
 --   site_checks_photo_limit      54000  the result has 20 photos already
 CREATE FUNCTION public.fn_site_checks_add_photo(
@@ -171,6 +194,8 @@ DECLARE
   v_result public.check_results%ROWTYPE;
   v_status TEXT;
   v_ext    TEXT;
+  v_type   TEXT;
+  v_bytes  BIGINT;
   v_row    public.check_photos%ROWTYPE;
 BEGIN
   SELECT * INTO v_result FROM check_results WHERE id = _result_id;
@@ -191,16 +216,26 @@ BEGIN
   IF v_ext IS NULL
      OR _photo_id IS NULL
      OR _storage_path IS DISTINCT FROM format('%s/%s/%s/%s.%s', v_result.org_id, v_result.run_id, v_result.id, _photo_id, v_ext)
-     OR _bytes IS NULL OR _bytes NOT BETWEEN 1 AND 3145728
      OR (_width IS NOT NULL AND _width NOT BETWEEN 1 AND 10000)
      OR (_height IS NOT NULL AND _height NOT BETWEEN 1 AND 10000) THEN
     RAISE EXCEPTION 'site_checks_invalid_photo: the photo is not in its result''s folder, or its type, size or dimensions are out of bounds'
       USING ERRCODE = '22023', DETAIL = 'site_checks_invalid_photo';
   END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM storage.objects WHERE bucket_id = 'site-check-photos' AND name = _storage_path) THEN
+  SELECT o.metadata ->> 'mimetype',
+         CASE WHEN (o.metadata ->> 'size') ~ '^[0-9]{1,12}$' THEN (o.metadata ->> 'size')::BIGINT END
+    INTO v_type, v_bytes
+    FROM storage.objects AS o
+   WHERE o.bucket_id = 'site-check-photos' AND o.name = _storage_path;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'site_checks_photo_missing: the photo is not stored'
       USING ERRCODE = '22023', DETAIL = 'site_checks_photo_missing';
+  END IF;
+  -- The stored object's own type and size: they must be the path's type
+  -- and within the bucket's cap.
+  IF v_type IS DISTINCT FROM _content_type OR v_bytes IS NULL OR v_bytes NOT BETWEEN 1 AND 3145728 THEN
+    RAISE EXCEPTION 'site_checks_invalid_photo: the stored photo''s type or size is not one a photo may have'
+      USING ERRCODE = '22023', DETAIL = 'site_checks_invalid_photo';
   END IF;
 
   -- The result is locked, so two photos added at once are counted in turn.
@@ -214,7 +249,7 @@ BEGIN
   -- row. A photo id already used by another result is refused.
   BEGIN
     INSERT INTO check_photos (id, result_id, org_id, storage_path, content_type, bytes, width, height, taken_at, added_by)
-    VALUES (_photo_id, _result_id, v_result.org_id, _storage_path, _content_type, _bytes, _width, _height, _taken_at, auth.uid())
+    VALUES (_photo_id, _result_id, v_result.org_id, _storage_path, v_type, v_bytes::INTEGER, _width, _height, _taken_at, auth.uid())
     RETURNING * INTO v_row;
   EXCEPTION WHEN unique_violation THEN
     SELECT * INTO v_row FROM check_photos WHERE id = _photo_id AND result_id = _result_id AND storage_path = _storage_path;

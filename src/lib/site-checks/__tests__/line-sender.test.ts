@@ -62,3 +62,41 @@ describe("LatestOnlySender", () => {
     expect(calls).toHaveLength(2);
   });
 });
+
+describe("LatestOnlySender and the line's revision", () => {
+  it("sends the revision it last saw, taking each saved answer's", async () => {
+    const sent: number[] = [];
+    let next = 4;
+    const sender = new LatestOnlySender<string>(
+      async (_value, revision) => {
+        sent.push(revision);
+        return { ok: true, revision: ++next };
+      },
+      () => {},
+      undefined,
+      4,
+    );
+    sender.send("a");
+    await tick();
+    sender.send("b");
+    await tick();
+    expect(sent).toEqual([4, 5]);
+    expect(sender.revision).toBe(6);
+  });
+
+  it("shows a conflict instead of retrying, drops the waiting change, and sends nothing more", async () => {
+    const { calls, post } = manualPost();
+    const settled: SendOutcome[] = [];
+    const sender = new LatestOnlySender(post, (o) => settled.push(o));
+    sender.send("meets");
+    sender.send("meets + comment");
+    const conflict = { ok: false as const, problem: "Changed on another device.", conflict: true };
+    calls[0].answer(conflict);
+    await tick();
+    expect(calls).toHaveLength(1);
+    expect(settled).toEqual([conflict]);
+    sender.send("fails");
+    expect(calls).toHaveLength(1);
+    expect(settled).toEqual([conflict, conflict]);
+  });
+});

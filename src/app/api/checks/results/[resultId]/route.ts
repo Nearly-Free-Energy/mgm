@@ -12,7 +12,11 @@ import { resultContext, SiteChecksReadError, UUID_RE } from "@/lib/site-checks/r
  * `checks.record-result` (RFC #525, slice 1; ADR-013 decision 3). The run
  * page sends it each time a line changes.
  *
- * Body: RecordResultBody, the whole result `{ status, reading, comment }`.
+ * Body: RecordResultBody, the whole result `{ status, reading, comment }`
+ * and, from the run page always, `revision`: the line's revision the change
+ * is based on. A change to a line someone changed since is refused (409
+ * `site_checks_result_changed`), so two devices on one run never overwrite
+ * each other unseen.
  * The result is read with the caller's own client (404 for one they cannot
  * see), then the plugin gate answers for its microgrid (409
  * `site_checks_disabled`, 503). fn_site_checks_record checks access and
@@ -21,7 +25,7 @@ import { resultContext, SiteChecksReadError, UUID_RE } from "@/lib/site-checks/r
  * appends the change to check_result_changes.
  *
  * Repeat "safe": a second identical send finds the result as it is and
- * writes nothing, not even a change row (20261221100000), as
+ * writes nothing, whatever revision it names, not even a change row (20261221100000), as
  * src/lib/gui/__tests__/repeat/site-checks.ts sends it to show.
  *
  * Answer: 200 `{ status, reading_value, reading_unit, comment, revision, recorded_at }`.
@@ -62,6 +66,7 @@ export async function PUT(
     _status: parsed.data.status,
     _reading: parsed.data.reading,
     _comment: parsed.data.comment,
+    _expected_revision: parsed.data.revision,
   });
   if (recorded.error) return replyToDatabase(recorded.error);
 

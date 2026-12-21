@@ -672,9 +672,18 @@ GRANT  EXECUTE ON FUNCTION public.fn_site_checks_start_run(UUID, UUID, TEXT) TO 
 -- revision. The status is the engineer's: nothing here derives it from the
 -- reading (ADR-013 decision 4). Answers the result as it now stands.
 --
+-- _expected_revision is the revision the sender last saw (ADR-013 decision
+-- 3 as accepted). A save that would change a result someone else has
+-- changed since is refused, so two phones on one run never overwrite each
+-- other unseen. A send that carries the values the result already holds
+-- answers the result whatever revision it names, so sending a save again
+-- after it landed stays "safe". Left NULL, no revision is checked: the
+-- command line, which cannot read a revision yet, sends none.
+--
 -- Refusals: site_checks_forbidden for a result the caller cannot read; after
 -- the common checks:
 --   site_checks_run_closed        55000  the run is no longer in progress
+--   site_checks_result_changed    55000  changed since _expected_revision
 --   site_checks_invalid_status    22023  not one of the six statuses
 --   site_checks_no_reading        22023  a reading for a line that takes none
 --   site_checks_invalid_reading   22023  NaN or an infinity
@@ -683,7 +692,8 @@ CREATE FUNCTION public.fn_site_checks_record(
   _result_id UUID,
   _status TEXT,
   _reading NUMERIC DEFAULT NULL,
-  _comment TEXT DEFAULT NULL
+  _comment TEXT DEFAULT NULL,
+  _expected_revision INTEGER DEFAULT NULL
 )
 RETURNS public.check_results
 LANGUAGE plpgsql
@@ -731,6 +741,10 @@ BEGIN
      AND v_old.comment IS NOT DISTINCT FROM v_comment THEN
     RETURN v_old;
   END IF;
+  IF _expected_revision IS NOT NULL AND _expected_revision <> v_old.revision THEN
+    RAISE EXCEPTION 'site_checks_result_changed: this line was changed elsewhere since it was read (now revision %)', v_old.revision
+      USING ERRCODE = '55000', DETAIL = 'site_checks_result_changed';
+  END IF;
 
   UPDATE check_results
      SET status = _status,
@@ -756,8 +770,8 @@ BEGIN
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.fn_site_checks_record(UUID, TEXT, NUMERIC, TEXT) FROM PUBLIC, anon, service_role;
-GRANT  EXECUTE ON FUNCTION public.fn_site_checks_record(UUID, TEXT, NUMERIC, TEXT) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.fn_site_checks_record(UUID, TEXT, NUMERIC, TEXT, INTEGER) FROM PUBLIC, anon, service_role;
+GRANT  EXECUTE ON FUNCTION public.fn_site_checks_record(UUID, TEXT, NUMERIC, TEXT, INTEGER) TO authenticated;
 
 -- Submits a run: every line must have a status other than open. A run
 -- already submitted answers as it is and writes nothing (repeat "safe").

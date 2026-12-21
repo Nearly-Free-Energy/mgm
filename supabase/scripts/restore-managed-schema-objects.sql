@@ -104,8 +104,17 @@ CREATE POLICY "site_check_photos_insert" ON storage.objects
   FOR INSERT TO authenticated
   WITH CHECK (
     bucket_id = 'site-check-photos'
+    AND storage.objects.name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|png|webp)$'
     AND EXISTS (
-      SELECT 1 FROM public.organizations AS org
+      SELECT 1
+      FROM public.organizations AS org
+      JOIN public.check_runs AS run
+        ON run.org_id = org.id
+       AND run.id::text = (storage.foldername(storage.objects.name))[2]
+       AND run.status = 'in_progress'
+      JOIN public.check_results AS res
+        ON res.run_id = run.id
+       AND res.id::text = (storage.foldername(storage.objects.name))[3]
       WHERE org.id::text = (storage.foldername(storage.objects.name))[1]
         AND public.user_can_access_org(org.id)
         AND public.mgm_plugin_enabled_for_org(org.id, 'site-checks')

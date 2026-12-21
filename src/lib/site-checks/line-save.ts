@@ -22,6 +22,8 @@ export interface SaveState {
   problem: string | null;
   /** Why the reading as typed cannot be sent, or null when it can. */
   invalid: string | null;
+  /** The line was changed on another device: shown until reload, never retried. */
+  conflict?: boolean;
 }
 
 export interface SaveView {
@@ -38,8 +40,15 @@ export function saveView(state: SaveState): SaveView {
 }
 
 /** The change a send's answer makes: it never touches `invalid`. */
-export function settledChange(outcome: { ok: true } | { ok: false; problem: string }): Pick<SaveState, "save" | "problem"> {
-  return outcome.ok ? { save: "saved", problem: null } : { save: "error", problem: outcome.problem };
+export function settledChange(
+  outcome: { ok: true } | { ok: false; problem: string; conflict?: boolean },
+): Pick<SaveState, "save" | "problem" | "conflict"> {
+  return outcome.ok ? { save: "saved", problem: null, conflict: false } : { save: "error", problem: outcome.problem, conflict: outcome.conflict === true };
+}
+
+/** Whether the line offers Retry: a send that failed, never a conflict or an invalid reading. */
+export function canRetry(state: SaveState): boolean {
+  return saveView(state).kind === "error" && state.invalid === null && state.conflict !== true;
 }
 
 export const INVALID_READING = "The reading must be a number.";

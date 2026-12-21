@@ -14,20 +14,39 @@
  * Every send carries the whole result (status, reading and comment), so
  * the waiting change alone is enough to bring the server up to date.
  *
+ * Each send also carries the line's revision as this page last saw it
+ * (ADR-013 decision 3 as accepted): the revision the page opened with, then
+ * the one each saved answer gives. A change made on another device since
+ * is refused by the server as a conflict. A conflict is not a failure to
+ * retry: the waiting change is dropped, and every later change is reported
+ * as the same conflict without being sent, until the page is reloaded.
+ *
  * Client-safe and pure: the network call is passed in.
  */
 
-export type SendOutcome = { ok: true } | { ok: false; problem: string };
+export type SendOutcome =
+  | { ok: true; /** The line's revision after the save. */ revision?: number }
+  | { ok: false; problem: string; /** Changed elsewhere since: shown, never retried. */ conflict?: boolean };
 
 export class LatestOnlySender<T> {
   private inFlight = false;
   private waiting: { value: T } | null = null;
+  private conflict: SendOutcome | null = null;
+  private seen: number;
 
   constructor(
-    private readonly post: (value: T) => Promise<SendOutcome>,
+    private readonly post: (value: T, revision: number) => Promise<SendOutcome>,
     private readonly settled: (outcome: SendOutcome) => void,
     private readonly failed: (error: unknown) => SendOutcome = () => ({ ok: false, problem: "Not saved. Try again." }),
-  ) {}
+    revision = 0,
+  ) {
+    this.seen = revision;
+  }
+
+  /** The line's revision as the page last saw it, which the next send carries. */
+  get revision(): number {
+    return this.seen;
+  }
 
   /** Whether a send is in flight. */
   get busy(): boolean {
@@ -36,6 +55,10 @@ export class LatestOnlySender<T> {
 
   /** Sends `value` now, or after the send in flight answers, in place of any value already waiting. */
   send(value: T): void {
+    if (this.conflict) {
+      this.settled(this.conflict);
+      return;
+    }
     if (this.inFlight) {
       this.waiting = { value };
       return;
@@ -47,11 +70,18 @@ export class LatestOnlySender<T> {
     this.inFlight = true;
     let outcome: SendOutcome;
     try {
-      outcome = await this.post(value);
+      outcome = await this.post(value, this.seen);
     } catch (error) {
       outcome = this.failed(error);
     }
     this.inFlight = false;
+    if (outcome.ok && outcome.revision !== undefined) this.seen = outcome.revision;
+    if (!outcome.ok && outcome.conflict) {
+      this.conflict = outcome;
+      this.waiting = null;
+      this.settled(outcome);
+      return;
+    }
     const next = this.waiting;
     this.waiting = null;
     if (next) {

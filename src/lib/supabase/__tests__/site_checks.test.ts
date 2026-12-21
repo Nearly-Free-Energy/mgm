@@ -246,7 +246,7 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
     const fns = [
       "fn_site_checks_import(uuid,jsonb)",
       "fn_site_checks_start_run(uuid,uuid,text)",
-      "fn_site_checks_record(uuid,text,numeric,text)",
+      "fn_site_checks_record(uuid,text,numeric,text,integer)",
       "fn_site_checks_submit_run(uuid)",
       "fn_site_checks_add_photo(uuid,uuid,text,text,integer,integer,integer,timestamptz)",
       "fn_site_checks_run_counts(uuid)",
@@ -339,6 +339,15 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
       const odd = await manager.client.rpc("fn_site_checks_record", { _result_id: resultOf("1.01"), _status: "meets", _reading: reading as unknown as number });
       expectRefused(odd.error, "22023", "site_checks_invalid_reading");
     }
+    // The revision the sender saw (ADR-013 decision 3): a change over a
+    // newer revision is refused; the values the line already holds are not.
+    const at = (revision: number, comment: string | null) =>
+      manager.client.rpc("fn_site_checks_record", { _result_id: resultOf("1.01"), _status: "fails", _reading: 430, _comment: comment, _expected_revision: revision });
+    expectRefused((await at(1, "Seen at revision 1.")).error, "55000", "site_checks_result_changed");
+    expect((await at(1, null)).data).toMatchObject({ revision: 2, comment: null });
+    const current = await at(2, "Retest booked.");
+    expect(current.error).toBeNull();
+    expect(current.data).toMatchObject({ revision: 3, comment: "Retest booked." });
     expectRefused((await recordAs(manager.client, resultOf("1.02"), "passed")).error, "22023", "site_checks_invalid_status");
     expectRefused((await recordAs(otherManager.client, resultOf("1.02"), "meets")).error, "42501", "site_checks_forbidden");
   });
@@ -378,8 +387,8 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
     );
     expect(seeded.ok, seeded.output).toBe(true);
     const changes = await runChanges(manager.client, runId);
-    // 1.01 has two changes; 1.02 its one recording and the seeded rows.
-    expect(changes).toHaveLength(2 + 1 + extra);
+    // 1.01 has three changes; 1.02 its one recording and the seeded rows.
+    expect(changes).toHaveLength(3 + 1 + extra);
     expect(new Set(changes.map((c) => `${c.result_id}:${c.revision}`)).size).toBe(changes.length);
     expect(await runChanges(otherManager.client, runId)).toEqual([]);
   });
@@ -484,9 +493,44 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
       expectRefused(refused.error, "22023", "site_checks_invalid_photo");
     });
 
+    it("refuses an upload anywhere but a photo's place: another name, another run's folder, a submitted run", async () => {
+      const bucket = manager.client.storage.from("site-check-photos");
+      for (const at of [
+        `${F.org}/loose.jpg`,
+        `${F.org}/${openRun}/${openResult}/not-a-uuid.jpg`,
+        `${F.org}/${openRun}/${openResult}/${id(9, 5)}.gif`,
+        `${F.org}/${openRun}/${resultOf("1.02")}/${id(9, 5)}.jpg`,
+        photoPath(resultOf("1.02"), id(9, 5)),
+      ]) {
+        expect((await bucket.upload(at, jpeg(), { contentType: "image/jpeg" })).error, at).not.toBeNull();
+      }
+    });
+
+    it("records the stored object's own type and size, not the ones the caller names", async () => {
+      const photo = id(9, 6);
+      const bucket = manager.client.storage.from("site-check-photos");
+      expect((await bucket.upload(path(photo), jpeg(), { contentType: "image/jpeg" })).error).toBeNull();
+      const told = await manager.client.rpc("fn_site_checks_add_photo", {
+        _result_id: openResult,
+        _photo_id: photo,
+        _storage_path: path(photo),
+        _content_type: "image/jpeg",
+        _bytes: 999,
+        _width: null,
+        _height: null,
+        _taken_at: null,
+      });
+      expect(told.error).toBeNull();
+      expect(told.data).toMatchObject({ bytes: 11, content_type: "image/jpeg" });
+      // Stored as PNG under a .jpg name: refused.
+      const png = id(9, 7);
+      expect((await bucket.upload(path(png), jpeg(), { contentType: "image/png" })).error).toBeNull();
+      expectRefused((await add(manager.client, path(png), png)).error, "22023", "site_checks_invalid_photo");
+    });
+
     it("refuses a photo on a submitted run", async () => {
+      // The bucket refuses the upload itself (above); the function refuses the record.
       const at = photoPath(resultOf("1.02"), id(9, 4));
-      expect((await manager.client.storage.from("site-check-photos").upload(at, jpeg(), { contentType: "image/jpeg" })).error).toBeNull();
       const refused = await manager.client.rpc("fn_site_checks_add_photo", {
         _result_id: resultOf("1.02"),
         _photo_id: id(9, 4),
