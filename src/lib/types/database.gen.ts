@@ -4759,6 +4759,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      fn_site_checks_require_staff: {
+        Args: { _org_id: string }
+        Returns: undefined
+      }
       fn_site_checks_start_run: {
         Args: { _microgrid_id: string; _title?: string; _version_id: string }
         Returns: string
