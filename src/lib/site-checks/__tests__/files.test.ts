@@ -1,4 +1,6 @@
 /** Photos: the type a photo's bytes begin as, where it is stored, and the size it is shrunk to. */
+import { readFileSync } from "node:fs";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PHOTO_BUCKET, photoPath, photoTypeOf } from "../files";
 import { PHOTO_LONGEST_SIDE, fitWithin } from "../shrink";
@@ -21,6 +23,14 @@ describe("photoPath", () => {
   it("puts the organization first, as the bucket's policies read it", () => {
     expect(photoPath({ orgId: "o", runId: "r", resultId: "s", photoId: "p", type: "image/jpeg" })).toBe("o/r/s/p.jpg");
     expect(PHOTO_BUCKET).toBe("site-check-photos");
+  });
+  it("is the bucket every storage call names", () => {
+    const root = path.resolve(__dirname, "../../../..");
+    for (const file of ["src/lib/site-checks/read.ts", "src/app/api/checks/results/[resultId]/photos/route.ts"]) {
+      const calls = [...readFileSync(path.join(root, file), "utf8").matchAll(/storage\.from\(([^)]*)\)/g)].map((m) => m[1]);
+      expect(calls.length, file).toBeGreaterThan(0);
+      for (const call of calls) expect(call, file).toBe(JSON.stringify(PHOTO_BUCKET));
+    }
   });
 });
 

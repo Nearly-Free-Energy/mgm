@@ -11,7 +11,7 @@ import "server-only";
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CheckLine, CheckPhoto, CheckResult, CheckRun } from "@/lib/types/domain";
-import { PHOTO_BUCKET, PHOTO_LINK_SECONDS } from "./files";
+import { PHOTO_LINK_SECONDS } from "./files";
 import { RESULT_STATUSES, type ResultStatus, type RunStatus } from "./names";
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -192,7 +192,7 @@ export async function resultContext(
 export async function photoLinks(supabase: SupabaseClient, paths: string[]): Promise<Map<string, string | null>> {
   const links = new Map<string, string | null>(paths.map((p) => [p, null]));
   if (paths.length === 0) return links;
-  const { data, error } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(paths, PHOTO_LINK_SECONDS);
+  const { data, error } = await supabase.storage.from("site-check-photos").createSignedUrls(paths, PHOTO_LINK_SECONDS);
   if (error) return links;
   for (const item of data ?? []) if (item.path && !item.error) links.set(item.path, item.signedUrl);
   return links;

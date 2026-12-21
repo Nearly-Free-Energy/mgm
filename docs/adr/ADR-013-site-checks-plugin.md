@@ -49,3 +49,33 @@ customer report and the certificate.
 - Watch: photo storage growth per organization; whether engineers use the
   phone or fall back to paper; the registered-engineer mark (open question 1
   in the spec).
+
+## Implementation notes (slices 1 and 2, #525)
+
+How the first two slices carry out the decisions above, where the design left
+a choice open. None of them changes a decision.
+
+- **Pages are plain pages, not GUI views.** The Site checks tab, the run page
+  and the print view are served outside the GUI contract (`legacy: true`
+  navigation), like the other microgrid tabs, because the run page saves
+  each line as it changes, which a view's request-and-answer model does not
+  fit. The writes are still described actions (`checks.*`), so the command
+  line and the action catalog reach them. Since no view exists, the
+  assistant reads nothing of Site checks yet (`ASSISTANT_READING` is
+  `refused`); letting it read counts and statuses, as decision 7 allows,
+  waits for a view.
+- **Every write goes through a database function** (`fn_site_checks_*`,
+  granted to `authenticated` only) that checks the caller is staff of the
+  organization and the plugin is on, as the routes' gate does first. No API
+  role writes a `check_` table.
+- **Submit is in slice 1.** Decision 5's rule (no line open) is enforced by
+  `fn_site_checks_submit_run`; signing (decision 6) stays in slice 3.
+- **The import takes JSON only.** CSV import is deferred with in-app editing.
+- **Photos are uploaded with the person's own session.** The bucket's
+  insert policy holds an upload to the organization's own folder while the
+  plugin is on; `fn_site_checks_add_photo` records it only at its result's
+  path and only once the object is stored. The uploader may remove an
+  object no photo row records, so a failed recording leaves no file behind;
+  a recorded photo cannot be removed through the API.
+- **Weak signal before slice 4:** a change that fails to send stays on its
+  card with Retry; nothing is queued across a page reload.

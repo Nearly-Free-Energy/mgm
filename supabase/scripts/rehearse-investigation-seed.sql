@@ -75,6 +75,7 @@ BEGIN
       (org_a, 'notifying', false),
       (org_a, 'monitoring', false),
       (org_a, 'erpnext', false),
+      (org_a, 'site-checks', false),
       (org_b, 'organization-directory', true),
       (org_b, 'community-management', true),
       (org_b, 'metering', false),
@@ -86,7 +87,8 @@ BEGIN
       (org_b, 'assistant', false),
       (org_b, 'notifying', false),
       (org_b, 'monitoring', false),
-      (org_b, 'erpnext', false)
+      (org_b, 'erpnext', false),
+      (org_b, 'site-checks', false)
     ) AS t(org_id, plugin_name, enabled)
   LOOP
     IF mgm_plugin_enabled_for_org(expected.org_id, expected.plugin_name) IS DISTINCT FROM expected.enabled THEN

@@ -131,7 +131,7 @@ no signal at all) is deferred.
 | `displayName` | Site checks |
 | `dependencies` | Community management |
 | `defaultEnabled` | `false` |
-| `pages` | `/microgrids/[id]/checks`, `/microgrids/[id]/checks/[runId]` |
+| `pages` | `/microgrids/[id]/checks`, `/microgrids/[id]/checks/[runId]`, `/microgrids/[id]/checks/[runId]/print` |
 | `routes` | `/api/checks` |
 
 Lines confirmed by `monitoring` can later link to Monitoring's evidence for

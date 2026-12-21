@@ -62,7 +62,11 @@ export function photoPath(p: { orgId: string; runId: string; resultId: string; p
   return `${p.orgId}/${p.runId}/${p.resultId}/${p.photoId}.${PHOTO_EXTENSIONS[p.type]}`;
 }
 
-/** The bucket the photos are in (20261221110000). */
+/**
+ * The bucket the photos are in (20261221110000). The routes name it as a
+ * literal in each `storage.from(...)` call, which payments-route-boundary.test.ts
+ * reads; files.test.ts holds the two the same.
+ */
 export const PHOTO_BUCKET = "site-check-photos";
 
 /** How long a signed link to a photo lasts, in seconds: long enough to look, short enough not to be passed on. */

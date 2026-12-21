@@ -28,6 +28,7 @@ import { CASE_VARIANTS } from "../../__tests__/investigation-cases.pins";
 import {
   ASSISTANT_PLUGIN_NAME,
   ERPNEXT_PLUGIN_NAME,
+  SITE_CHECKS_PLUGIN_NAME,
   MONITORING_PLUGIN_NAME,
   NOTIFYING_PLUGIN_NAME,
   METERING_PLUGIN_NAME,
@@ -426,11 +427,13 @@ describe("the investigation seed's plugin states", () => {
       name !== ASSISTANT_PLUGIN_NAME &&
       name !== NOTIFYING_PLUGIN_NAME &&
       name !== MONITORING_PLUGIN_NAME &&
-      name !== ERPNEXT_PLUGIN_NAME,
+      name !== ERPNEXT_PLUGIN_NAME &&
+      name !== SITE_CHECKS_PLUGIN_NAME,
     [CASE_ORG_B]: (name) =>
       name !== ASSISTANT_PLUGIN_NAME &&
       name !== NOTIFYING_PLUGIN_NAME &&
       name !== ERPNEXT_PLUGIN_NAME &&
+      name !== SITE_CHECKS_PLUGIN_NAME &&
       !meteringAndDependents().has(name),
   };
 

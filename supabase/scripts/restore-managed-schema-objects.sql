@@ -86,6 +86,44 @@ CREATE POLICY "invoice_logos_delete" ON storage.objects
     )
   );
 
+-- From supabase/migrations/20261221110000_site_checks_photos.sql
+DROP POLICY IF EXISTS "site_check_photos_select" ON storage.objects;
+CREATE POLICY "site_check_photos_select" ON storage.objects
+  FOR SELECT TO authenticated
+  USING (
+    bucket_id = 'site-check-photos'
+    AND EXISTS (
+      SELECT 1 FROM public.organizations AS org
+      WHERE org.id::text = (storage.foldername(storage.objects.name))[1]
+        AND public.user_can_access_org(org.id)
+    )
+  );
+
+DROP POLICY IF EXISTS "site_check_photos_insert" ON storage.objects;
+CREATE POLICY "site_check_photos_insert" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    bucket_id = 'site-check-photos'
+    AND EXISTS (
+      SELECT 1 FROM public.organizations AS org
+      WHERE org.id::text = (storage.foldername(storage.objects.name))[1]
+        AND public.user_can_access_org(org.id)
+        AND public.mgm_plugin_enabled_for_org(org.id, 'site-checks')
+    )
+  );
+
+DROP POLICY IF EXISTS "site_check_photos_delete_unrecorded" ON storage.objects;
+CREATE POLICY "site_check_photos_delete_unrecorded" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (
+    bucket_id = 'site-check-photos'
+    AND owner = auth.uid()
+    AND NOT EXISTS (
+      SELECT 1 FROM public.check_photos AS photo
+      WHERE photo.storage_path = storage.objects.name
+    )
+  );
+
 -- From supabase/migrations/20261126160000_mgm_agent_role.sql. roles.sql
 -- creates mgm_agent, and schema.sql its grants and policy, but without this
 -- PostgREST cannot switch an agent client's token to it. A grant that is

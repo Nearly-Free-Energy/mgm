@@ -30,7 +30,7 @@ in your private operations records, not in this repository.
 | Notifying's delivery job URL, which its scheduled job calls (RFC #454 § 5.2) | Vault secret `mgm_notifying_deliver_url`: the application's `https://…/api/workers/notifying-deliver` | No | In your records; it is the application's public URL and the route's path |
 | Monitoring's scheduled check's URL (RFC #454 § 5.1) | Vault secret `mgm_monitoring_evaluate_url`, the deployment's `/api/workers/monitoring-evaluate` | No | In your records with the deployment's other addresses ([setup](../setup.md#heartbeats-for-monitoring-and-notifying)) |
 | The ERPNext job's URL (RFC #494 § 4.4) | Vault secret `mgm_erpnext_sync_url`, the deployment's `/api/workers/erpnext-sync` | No | In your records with the deployment's other addresses ([setup](../setup.md#the-erpnext-job)) |
-| Uploaded files (invoice logos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
+| Uploaded files (invoice logos, site check photos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
 | Auth settings: site URL, redirect URLs, SMTP, email templates, providers, including any custom OAuth provider | Supabase project settings, and Auth's `custom_oauth_providers` table | No | A private record, with the SMTP password and provider client secrets kept as secrets |
 | Extensions MGM needs: Vault, pg_cron, pg_net | Supabase project | Do not rely on it | Enable them in the target before restoring |
 | Application configuration | Your hosting environment | No | A private record, with secrets kept offline |
@@ -372,9 +372,11 @@ yours has since taken, until a run finds that ID no longer running. So:
 
 Database backups and exports hold only Storage metadata, so copy the files
 separately. MGM keeps uploaded invoice logos in the private `invoice-logos`
-bucket. They change rarely: a copy after each logo change, or weekly, is
-usually enough, and the copy can run on a different host and schedule from the
-database export.
+bucket, and site check photos in the private `site-check-photos` bucket.
+Logos change rarely: a copy after each logo change, or weekly, is usually
+enough. Photos arrive whenever an organization with Site checks on records a
+run, so copy that bucket on the same schedule as the database export. The copy
+can run on a different host from the export.
 
 Supabase documents two ways to read a bucket:
 
@@ -402,9 +404,11 @@ endpoint, for example:
 # disk; the plaintext copy is removed after encryption.
 set -euo pipefail
 copy="storage-copy-$(date -u +%Y%m%dT%H%M%SZ)"
-aws s3 sync s3://invoice-logos "$copy/invoice-logos" \
-  --endpoint-url "https://<project-ref>.storage.supabase.co/storage/v1/s3" \
-  --region "<project-region>"
+for bucket in invoice-logos site-check-photos; do
+  aws s3 sync "s3://$bucket" "$copy/$bucket" \
+    --endpoint-url "https://<project-ref>.storage.supabase.co/storage/v1/s3" \
+    --region "<project-region>"
+done
 tar -czf - "$copy" | age -R /etc/mgm/export-recipients.txt -o "$copy.tar.gz.age"
 rm -rf "$copy"
 ```
@@ -535,8 +539,8 @@ export holds no Vault secrets for the key to unlock.
      MGM's migrations put on `auth` and `storage` tables, which the export
      cannot carry, and grants `mgm_agent` to `authenticator`, which
      `roles.sql` leaves out (skipped when the export has no such role).
-     Without it, new users get no profile, the `invoice-logos` bucket has
-     no access policies, and the database API refuses every assistant
+     Without it, new users get no profile, the `invoice-logos` and
+     `site-check-photos` buckets have no access policies, and the database API refuses every assistant
      token.
    - The final `--command` disables merchant accounts. Include it on every
      target, a production replacement too: the target then never commits
@@ -680,7 +684,8 @@ export holds no Vault secrets for the key to unlock.
    trusted machine. The data restore already created the bucket definitions
    and object metadata, so copy the objects only. Keep each object's bucket
    and path, and overwrite objects that already exist. With the AWS CLI, for
-   example, `aws s3 sync <copy>/invoice-logos s3://invoice-logos` with the
+   example, `aws s3 sync <copy>/invoice-logos s3://invoice-logos` and
+   `aws s3 sync <copy>/site-check-photos s3://site-check-photos` with the
    target's endpoint and S3 access keys.
 
 9. **Apply Auth settings** from your record, with the target's own site URL

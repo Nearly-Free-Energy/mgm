@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { gateRoute } from "@/lib/runtime/gate";
 import { reply, replyToDatabase } from "@/lib/site-checks/answers";
-import { PHOTO_BUCKET, PHOTO_FILE, PHOTO_LINK_SECONDS, photoPath, photoTypeOf } from "@/lib/site-checks/files";
+import { PHOTO_FILE, PHOTO_LINK_SECONDS, photoPath, photoTypeOf } from "@/lib/site-checks/files";
 import { INVALID_ID, NOT_FOUND, UNAUTHENTICATED, UNAVAILABLE } from "@/lib/site-checks/refusals";
 import { resultContext, SiteChecksReadError, UUID_RE } from "@/lib/site-checks/read";
 
@@ -85,7 +85,7 @@ export async function POST(
 
   const photoId = randomUUID();
   const path = photoPath({ orgId: result.orgId, runId: result.runId, resultId, photoId, type });
-  const stored = await supabase.storage.from(PHOTO_BUCKET).upload(path, bytes, { contentType: type, upsert: false });
+  const stored = await supabase.storage.from("site-check-photos").upload(path, bytes, { contentType: type, upsert: false });
   if (stored.error) {
     // The bucket's upload policy refused (the plugin was turned off, or the
     // caller lost access, since the gate answered) or Storage failed.
@@ -100,11 +100,11 @@ export async function POST(
     _bytes: bytes.byteLength,
   });
   if (recorded.error) {
-    await supabase.storage.from(PHOTO_BUCKET).remove([path]);
+    await supabase.storage.from("site-check-photos").remove([path]);
     return replyToDatabase(recorded.error);
   }
 
-  const link = await supabase.storage.from(PHOTO_BUCKET).createSignedUrl(path, PHOTO_LINK_SECONDS);
+  const link = await supabase.storage.from("site-check-photos").createSignedUrl(path, PHOTO_LINK_SECONDS);
   const row = recorded.data as { id: string; added_at: string };
   return NextResponse.json(
     { id: row.id, url: link.data?.signedUrl ?? null, added_at: row.added_at, message: "Photo added." },
