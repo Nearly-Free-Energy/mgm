@@ -6,6 +6,7 @@ import { reply, replyToDatabase } from "@/lib/site-checks/answers";
 import { PHOTO_FILE, PHOTO_LINK_SECONDS, photoPath, photoTypeOf } from "@/lib/site-checks/files";
 import { INVALID_ID, NOT_FOUND, UNAUTHENTICATED, UNAVAILABLE } from "@/lib/site-checks/refusals";
 import { resultContext, SiteChecksReadError, UUID_RE } from "@/lib/site-checks/read";
+import { stripMetadata } from "@/lib/site-checks/strip-metadata";
 
 /** A refusal of the file, at the file's field, as parseJsonBody refuses a JSON action's body. */
 function fileRefused(error: string): NextResponse {
@@ -21,6 +22,11 @@ function fileRefused(error: string): NextResponse {
  * bytes, never from the type it is declared as. The run page shrinks a
  * photo to a longest side of 1600 px before it sends it
  * (src/lib/site-checks/shrink.ts), so a phone's photo is well below that.
+ * Whatever sent it (the page, the API or `mgm do`), the route removes the
+ * image's metadata before it stores it: EXIF with its GPS position, XMP,
+ * comments and text chunks, keeping only a JPEG's orientation
+ * (src/lib/site-checks/strip-metadata.ts, ADR-013 decision 7). An image
+ * whose structure cannot be read is refused rather than stored as it came.
  *
  * Order: the id, the session (401), the result under the caller's own
  * row-level security (404), the plugin gate for its microgrid (409
@@ -68,6 +74,10 @@ export async function POST(
   });
   if (gate) return gate;
 
+  // A declared length over the cap is refused before the body is read.
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > PHOTO_FILE.maxBytes + 64 * 1024) return fileRefused("The photo is larger than 3 MiB.");
+
   let form: FormData;
   try {
     form = await request.formData();
@@ -79,9 +89,11 @@ export async function POST(
   if (!file || typeof file === "string") return fileRefused("Choose a photo to add.");
   if (file.size === 0) return fileRefused("The photo is empty.");
   if (file.size > PHOTO_FILE.maxBytes) return fileRefused("The photo is larger than 3 MiB.");
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const type = photoTypeOf(bytes);
+  const sent = new Uint8Array(await file.arrayBuffer());
+  const type = photoTypeOf(sent);
   if (!type) return fileRefused("The photo must be a JPEG, PNG or WebP image.");
+  const bytes = stripMetadata(sent, type);
+  if (!bytes) return fileRefused("The photo could not be read. Send it again, or take it with the run page.");
 
   const photoId = randomUUID();
   const path = photoPath({ orgId: result.orgId, runId: result.runId, resultId, photoId, type });
