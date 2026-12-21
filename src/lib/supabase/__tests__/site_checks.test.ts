@@ -19,6 +19,9 @@
  *     unit, and refuses any change once the run is submitted;
  *   - fn_site_checks_submit_run refuses while a line is open and answers the
  *     submitted run again on a second call;
+ *   - fn_site_checks_run_counts counts by status in the database, for the
+ *     caller's own runs only, and the run's changes are read past the
+ *     database API's 1000-row limit (review of #527, must-fix 1);
  *   - the site-check-photos bucket is private, an upload is kept to the
  *     caller's organization's folder, fn_site_checks_add_photo records only
  *     an object that is stored at its result's path, and staff of another
@@ -42,6 +45,7 @@ import {
   type TestUser,
 } from "./rls.helpers";
 import { SITE_CHECKS_PLUGIN_NAME, SITE_CHECKS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
+import { listRuns, PAGE_ROWS, runChanges } from "@/lib/site-checks/read";
 
 const skip = shouldSkip();
 const desc = skip ? describe.skip : describe;
@@ -245,6 +249,7 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
       "fn_site_checks_record(uuid,text,numeric,text)",
       "fn_site_checks_submit_run(uuid)",
       "fn_site_checks_add_photo(uuid,uuid,text,text,integer,integer,integer,timestamptz)",
+      "fn_site_checks_run_counts(uuid)",
       "fn_site_checks_require_staff(uuid)",
     ];
     const rows = ownerRows<Record<string, boolean | string>>(
@@ -344,6 +349,36 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
     expectRefused((await recordAs(manager.client, resultOf("1.02"), "meets")).error, "55000", "site_checks_run_closed");
   });
 
+  it("counts each run's results by status in the database, for staff of the organization only", async () => {
+    const counted = await manager.client.rpc("fn_site_checks_run_counts", { _microgrid_id: F.mg });
+    expect(counted.error).toBeNull();
+    expect(counted.data).toEqual([
+      { run_id: runId, counts: { open: 0, meets: 0, fails: 1, clarify: 0, not_applicable: 1, monitoring: 0 } },
+    ]);
+    const runs = await listRuns(manager.client, F.mg);
+    expect(runs.map((r) => [r.id, r.counts.fails, r.counts.not_applicable, r.counts.open])).toEqual([[runId, 1, 1, 0]]);
+    for (const client of [otherManager.client, tenantUser.client]) {
+      const { data } = await client.rpc("fn_site_checks_run_counts", { _microgrid_id: F.mg });
+      expect(data ?? []).toEqual([]);
+    }
+  });
+
+  it("reads every change of a run, past the database API's row limit", async () => {
+    // Written as the owner: no API role writes changes, and 1,000 real
+    // recordings would take minutes. Revisions after the two recorded above.
+    const extra = PAGE_ROWS + 5;
+    const seeded = runAsDatabaseOwner(
+      `INSERT INTO public.check_result_changes (result_id, org_id, revision, old_status, new_status)
+       SELECT '${resultOf("1.02")}', '${F.org}', 1 + g, 'not_applicable', 'not_applicable' FROM generate_series(1, ${extra}) AS g`,
+    );
+    expect(seeded.ok, seeded.output).toBe(true);
+    const changes = await runChanges(manager.client, runId);
+    // 1.01 has two changes; 1.02 its one recording and the seeded rows.
+    expect(changes).toHaveLength(2 + 1 + extra);
+    expect(new Set(changes.map((c) => `${c.result_id}:${c.revision}`)).size).toBe(changes.length);
+    expect(await runChanges(otherManager.client, runId)).toEqual([]);
+  });
+
   it("lets a tenant, anon and staff of another organization read none of it", async () => {
     for (const client of [tenantUser.client, otherManager.client, clientAs(testAnonKey()!)]) {
       for (const table of TABLES) {
@@ -419,6 +454,24 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
       await manager.client.storage.from("site-check-photos").remove([loose]);
       const [gone] = ownerRows<{ n: number }>(`SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id = 'site-check-photos' AND name = '${loose}'`);
       expect(gone.n).toBe(0);
+    });
+
+    it("refuses a photo id another result already uses", async () => {
+      const rows = await manager.client.from("check_results").select("id").eq("run_id", openRun).neq("id", openResult).limit(1).single();
+      const other = rows.data!.id as string;
+      const at = `${F.org}/${openRun}/${other}/${F.photo}.jpg`;
+      expect((await manager.client.storage.from("site-check-photos").upload(at, jpeg(), { contentType: "image/jpeg" })).error).toBeNull();
+      const refused = await manager.client.rpc("fn_site_checks_add_photo", {
+        _result_id: other,
+        _photo_id: F.photo,
+        _storage_path: at,
+        _content_type: "image/jpeg",
+        _bytes: 11,
+        _width: null,
+        _height: null,
+        _taken_at: null,
+      });
+      expectRefused(refused.error, "22023", "site_checks_invalid_photo");
     });
 
     it("refuses a photo on a submitted run", async () => {

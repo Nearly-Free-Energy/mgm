@@ -116,8 +116,15 @@ no signal at all) is deferred.
   `check_results`, `check_result_changes`, `check_photos`.
 - Photos live in a private storage bucket, one folder per organization, read
   through short-lived signed links. Size limit per photo.
-- Staff with access to the microgrid can record. Signing needs the
-  registered-engineer mark on the person's organization role.
+- Staff with access to the microgrid can record. In MGM that is access to
+  the microgrid's organization: the only staff roles, super admin and
+  organization manager, are organization-wide, `user_can_access_microgrid`
+  is `user_can_access_org` on the microgrid's organization, and the
+  `microgrid` scope type in the role enum carries no role. So the tables'
+  policies and the functions check `user_can_access_org`, deliberately. If a
+  role narrower than an organization is ever added, revisit this first.
+  Signing needs the registered-engineer mark on the person's organization
+  role.
 - Data export includes runs, results and photos; deletion follows the
   microgrid.
 - The assistant may read results and comments (counts, statuses) but photos

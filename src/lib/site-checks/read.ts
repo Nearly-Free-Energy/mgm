@@ -8,6 +8,12 @@ import "server-only";
  * photos stay readable while the plugin is off (ADR-013, the plugin's docs
  * page). Photos are read through signed links made with the same client,
  * under the bucket's read policy, and last PHOTO_LINK_SECONDS.
+ *
+ * The database API answers at most 1000 rows to one request and says
+ * nothing when it stops there, so a read that can pass that limit is paged
+ * (readPages) or counted in the database (fn_site_checks_run_counts), and a
+ * run's photos and changes are found through the run, never through a list
+ * of ids in the URL.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CheckLine, CheckPhoto, CheckResult, CheckRun } from "@/lib/types/domain";
@@ -20,6 +26,28 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export class SiteChecksReadError extends Error {
   constructor(what: string) {
     super(`site checks: ${what} could not be read`);
+  }
+}
+
+/** Rows per request: the database API's default limit, so a short page means the last one. */
+export const PAGE_ROWS = 1000;
+
+/**
+ * Every row a paged read gives, asking for `PAGE_ROWS` at a time until a
+ * page comes back short. `page(from, to)` must order its rows by a unique
+ * key, or a row can be read twice or not at all.
+ */
+export async function readPages<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  what: string,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE_ROWS) {
+    const { data, error } = await page(from, from + PAGE_ROWS - 1);
+    if (error) throw new SiteChecksReadError(what);
+    const rows = data ?? [];
+    out.push(...rows);
+    if (rows.length < PAGE_ROWS) return out;
   }
 }
 
@@ -89,21 +117,12 @@ export async function listRuns(supabase: SupabaseClient, microgridId: string): P
   if (error) throw new SiteChecksReadError("the runs");
   const runs = data ?? [];
   if (runs.length === 0) return [];
-  const { data: results, error: resultsError } = await supabase
-    .from("check_results")
-    .select("run_id, status")
-    .in(
-      "run_id",
-      runs.map((r) => r.id),
-    )
-    .returns<{ run_id: string; status: ResultStatus }[]>();
-  if (resultsError) throw new SiteChecksReadError("the results");
-  const counts = new Map<string, StatusCounts>();
-  for (const r of results ?? []) {
-    const c = counts.get(r.run_id) ?? emptyCounts();
-    c[r.status] += 1;
-    counts.set(r.run_id, c);
-  }
+  // Counted in the database: one row per run, however many results.
+  const counted = await readPages<{ run_id: string; counts: Partial<StatusCounts> }>(
+    (from, to) => supabase.rpc("fn_site_checks_run_counts", { _microgrid_id: microgridId }).order("run_id").range(from, to),
+    "the counts",
+  );
+  const counts = new Map(counted.map((c) => [c.run_id, { ...emptyCounts(), ...c.counts }]));
   return runs.map((r) => summaryOf(r, counts.get(r.id) ?? emptyCounts()));
 }
 
@@ -188,14 +207,72 @@ export async function resultContext(
   return data ? { resultId: data.id, runId: data.run_id, orgId: data.org_id, microgridId: data.check_runs.microgrid_id } : null;
 }
 
+/** How many links one signing request asks for. */
+const LINKS_PER_REQUEST = 500;
+
 /** Signed links for stored photos, by path; a path whose link fails maps to null. */
 export async function photoLinks(supabase: SupabaseClient, paths: string[]): Promise<Map<string, string | null>> {
   const links = new Map<string, string | null>(paths.map((p) => [p, null]));
-  if (paths.length === 0) return links;
-  const { data, error } = await supabase.storage.from("site-check-photos").createSignedUrls(paths, PHOTO_LINK_SECONDS);
-  if (error) return links;
-  for (const item of data ?? []) if (item.path && !item.error) links.set(item.path, item.signedUrl);
+  for (let at = 0; at < paths.length; at += LINKS_PER_REQUEST) {
+    const batch = paths.slice(at, at + LINKS_PER_REQUEST);
+    const { data, error } = await supabase.storage.from("site-check-photos").createSignedUrls(batch, PHOTO_LINK_SECONDS);
+    if (error) continue;
+    for (const item of data ?? []) if (item.path && !item.error) links.set(item.path, item.signedUrl);
+  }
   return links;
+}
+
+type PhotoRow = Pick<CheckPhoto, "id" | "result_id" | "storage_path" | "added_at" | "taken_at">;
+
+/** A run's photos, oldest first, found through their results' run and read a page at a time. */
+export async function runPhotos(supabase: SupabaseClient, runId: string): Promise<PhotoRow[]> {
+  return readPages<PhotoRow>(
+    (from, to) =>
+      supabase
+        .from("check_photos")
+        .select("id, result_id, storage_path, added_at, taken_at, check_results!inner(run_id)")
+        .eq("check_results.run_id", runId)
+        .order("added_at")
+        .order("id")
+        .range(from, to)
+        .returns<(PhotoRow & { check_results: unknown })[]>(),
+    "the photos",
+  ).then((rows) => rows.map(({ id, result_id, storage_path, added_at, taken_at }) => ({ id, result_id, storage_path, added_at, taken_at })));
+}
+
+export type ChangeRow = {
+  result_id: string;
+  revision: number;
+  changed_at: string;
+  changed_by: string | null;
+  old_status: string;
+  new_status: string;
+  old_reading_value: number | string | null;
+  new_reading_value: number | string | null;
+  old_comment: string | null;
+  new_comment: string | null;
+};
+
+/** Every change to a run's results, by result and revision, found through the run and read a page at a time. */
+export async function runChanges(supabase: SupabaseClient, runId: string): Promise<ChangeRow[]> {
+  const rows = await readPages<ChangeRow & { check_results: unknown }>(
+    (from, to) =>
+      supabase
+        .from("check_result_changes")
+        .select(
+          "result_id, revision, changed_at, changed_by, old_status, new_status, old_reading_value, new_reading_value, old_comment, new_comment, check_results!inner(run_id)",
+        )
+        .eq("check_results.run_id", runId)
+        .order("result_id")
+        .order("revision")
+        .range(from, to)
+        .returns<(ChangeRow & { check_results: unknown })[]>(),
+    "the changes",
+  );
+  return rows.map(({ check_results: _run, ...change }) => {
+    void _run;
+    return change;
+  });
 }
 
 /**
@@ -212,34 +289,29 @@ export async function loadRun(supabase: SupabaseClient, runId: string, options: 
   if (error) throw new SiteChecksReadError("the run");
   if (!run) return null;
 
-  const { data: rows, error: rowsError } = await supabase
-    .from("check_results")
-    .select(
-      "id, status, reading_value, reading_unit, comment, revision, recorded_at, recorded_by, check_lines!inner(id, position, ref, section, title, what, look_for, reading_unit, reading_min, reading_max)",
-    )
-    .eq("run_id", runId)
-    .returns<
-      (LineView["result"] & { id: string; check_lines: LineView["line"] })[]
-    >();
-  if (rowsError) throw new SiteChecksReadError("the results");
+  // At most 500 (a version's line limit), read a page at a time all the same.
+  const rows = await readPages<LineView["result"] & { id: string; check_lines: LineView["line"] }>(
+    (from, to) =>
+      supabase
+        .from("check_results")
+        .select(
+          "id, status, reading_value, reading_unit, comment, revision, recorded_at, recorded_by, check_lines!inner(id, position, ref, section, title, what, look_for, reading_unit, reading_min, reading_max)",
+        )
+        .eq("run_id", runId)
+        .order("id")
+        .range(from, to)
+        .returns<(LineView["result"] & { id: string; check_lines: LineView["line"] })[]>(),
+    "the results",
+  );
 
   const photosByResult = new Map<string, PhotoView[]>();
-  if (options.photos && (rows ?? []).length > 0) {
-    const { data: photos, error: photosError } = await supabase
-      .from("check_photos")
-      .select("id, result_id, storage_path, added_at, taken_at")
-      .in(
-        "result_id",
-        (rows ?? []).map((r) => r.id),
-      )
-      .order("added_at")
-      .returns<Pick<CheckPhoto, "id" | "result_id" | "storage_path" | "added_at" | "taken_at">[]>();
-    if (photosError) throw new SiteChecksReadError("the photos");
+  if (options.photos && rows.length > 0) {
+    const photos = await runPhotos(supabase, runId);
     const links = await photoLinks(
       supabase,
-      (photos ?? []).map((p) => p.storage_path),
+      photos.map((p) => p.storage_path),
     );
-    for (const p of photos ?? []) {
+    for (const p of photos) {
       const list = photosByResult.get(p.result_id) ?? [];
       list.push({ id: p.id, url: links.get(p.storage_path) ?? null, addedAt: p.added_at, takenAt: p.taken_at });
       photosByResult.set(p.result_id, list);
@@ -247,7 +319,7 @@ export async function loadRun(supabase: SupabaseClient, runId: string, options: 
   }
 
   const counts = emptyCounts();
-  const lines: LineView[] = (rows ?? [])
+  const lines: LineView[] = rows
     .map((r) => {
       counts[r.status as ResultStatus] += 1;
       return {

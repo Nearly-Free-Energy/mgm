@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { reply } from "@/lib/site-checks/answers";
 import { INVALID_ID, NOT_FOUND, UNAUTHENTICATED, UNAVAILABLE } from "@/lib/site-checks/refusals";
-import { loadRun, SiteChecksReadError, UUID_RE } from "@/lib/site-checks/read";
+import { loadRun, runChanges, SiteChecksReadError, UUID_RE } from "@/lib/site-checks/read";
 
 /**
  * GET /api/checks/runs/[runId]/export — one run as a JSON file: the
@@ -36,17 +36,10 @@ export async function GET(
   try {
     const view = await loadRun(supabase, runId);
     if (!view) return reply(NOT_FOUND("Run"));
-    const { data: changes, error } = await supabase
-      .from("check_result_changes")
-      .select("result_id, revision, changed_at, changed_by, old_status, new_status, old_reading_value, new_reading_value, old_comment, new_comment")
-      .in(
-        "result_id",
-        view.lines.map((l) => l.resultId),
-      )
-      .order("revision");
-    if (error) return reply(UNAVAILABLE);
+    // Every change, however many: read through the run, a page at a time.
+    const changes = await runChanges(supabase, runId);
     const byResult = new Map<string, unknown[]>();
-    for (const c of changes ?? []) {
+    for (const c of changes) {
       const list = byResult.get(c.result_id) ?? [];
       const { result_id: _resultId, ...change } = c;
       void _resultId;

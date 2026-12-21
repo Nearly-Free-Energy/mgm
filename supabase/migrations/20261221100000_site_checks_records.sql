@@ -44,6 +44,16 @@
 --       fn_site_checks_record       records one line's result
 --       fn_site_checks_submit_run   submits a run with no line open
 --
+--  6. Counts. fn_site_checks_run_counts (SECURITY INVOKER, a read) counts a
+--     microgrid's runs' results by status in the database, so the runs list
+--     never reads the results row by row past the database API's row limit.
+--
+--  Access is the organization's: user_can_access_org. MGM ships no staff
+--  role narrower than an organization (the microgrid scope type exists in
+--  the enum but no role uses it, CLAUDE.md "Role constants"), and
+--  user_can_access_microgrid is that same check through the microgrid's
+--  community, so a microgrid-level check would grant exactly the same.
+--
 -- Rules a later migration must keep, or revisit here:
 --   * The engineer sets the status; MGM only suggests it (decision 4). No
 --     function here derives a status from a reading.
@@ -521,9 +531,16 @@ BEGIN
       USING ERRCODE = '23505', DETAIL = 'site_checks_version_exists';
   END IF;
 
-  INSERT INTO check_list_versions (check_list_id, org_id, version, line_count, imported_by)
-  VALUES (v_list_id, _org_id, v_version, jsonb_array_length(v_lines), auth.uid())
-  RETURNING id INTO v_version_id;
+  -- Two imports of the same version at once both pass the check above; the
+  -- unique constraint stops the second, which gets the same answer.
+  BEGIN
+    INSERT INTO check_list_versions (check_list_id, org_id, version, line_count, imported_by)
+    VALUES (v_list_id, _org_id, v_version, jsonb_array_length(v_lines), auth.uid())
+    RETURNING id INTO v_version_id;
+  EXCEPTION WHEN unique_violation THEN
+    RAISE EXCEPTION 'site_checks_version_exists: % already has a version %', v_name, v_version
+      USING ERRCODE = '23505', DETAIL = 'site_checks_version_exists';
+  END;
 
   FOR v_line IN SELECT value FROM jsonb_array_elements(v_lines) LOOP
     v_position := v_position + 1;
@@ -772,3 +789,36 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.fn_site_checks_submit_run(UUID) FROM PUBLIC, anon, service_role;
 GRANT  EXECUTE ON FUNCTION public.fn_site_checks_submit_run(UUID) TO authenticated;
+
+-- ── 6. Counts by status, for the list of a microgrid's runs ──────────────
+--
+-- One row per run of the microgrid the caller can read, with how many of
+-- its results are in each status, counted here so no read of the results
+-- meets the database API's row limit. SECURITY INVOKER: the caller's own
+-- row-level security on check_runs and check_results decides what is
+-- counted, so it answers nothing the tables would not.
+
+CREATE FUNCTION public.fn_site_checks_run_counts(_microgrid_id UUID)
+RETURNS TABLE (run_id UUID, counts JSONB)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+  SELECT r.id,
+         jsonb_build_object(
+           'open',           count(*) FILTER (WHERE res.status = 'open'),
+           'meets',          count(*) FILTER (WHERE res.status = 'meets'),
+           'fails',          count(*) FILTER (WHERE res.status = 'fails'),
+           'clarify',        count(*) FILTER (WHERE res.status = 'clarify'),
+           'not_applicable', count(*) FILTER (WHERE res.status = 'not_applicable'),
+           'monitoring',     count(*) FILTER (WHERE res.status = 'monitoring')
+         )
+    FROM check_runs AS r
+    LEFT JOIN check_results AS res ON res.run_id = r.id
+   WHERE r.microgrid_id = _microgrid_id
+   GROUP BY r.id;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.fn_site_checks_run_counts(UUID) FROM PUBLIC, anon, service_role;
+GRANT  EXECUTE ON FUNCTION public.fn_site_checks_run_counts(UUID) TO authenticated;

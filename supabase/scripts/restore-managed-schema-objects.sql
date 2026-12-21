@@ -118,6 +118,11 @@ CREATE POLICY "site_check_photos_delete_unrecorded" ON storage.objects
   USING (
     bucket_id = 'site-check-photos'
     AND owner = auth.uid()
+    AND EXISTS (
+      SELECT 1 FROM public.organizations AS org
+      WHERE org.id::text = (storage.foldername(storage.objects.name))[1]
+        AND public.user_can_access_org(org.id)
+    )
     AND NOT EXISTS (
       SELECT 1 FROM public.check_photos AS photo
       WHERE photo.storage_path = storage.objects.name

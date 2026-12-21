@@ -117,15 +117,23 @@ GRANT SELECT ON public.check_photos TO authenticated, service_role;
 -- stores an object and then records it, and when the record is refused
 -- (the run was submitted, the line has 20 photos) it removes what it
 -- stored. So a person may remove an object they uploaded themselves
--- (owner) while no check_photos row names it, read under their own
--- row-level security on check_photos, which shows them every photo of
--- their organization. A recorded photo is never removed through the API.
+-- (owner) while no check_photos row names it, and only in a folder of an
+-- organization they still have access to: the NOT EXISTS reads under their
+-- own row-level security on check_photos, which shows them every photo of
+-- that organization and none of another's, so the folder condition keeps a
+-- former member from passing it on a recorded photo. A recorded photo is
+-- never removed through the API.
 DROP POLICY IF EXISTS "site_check_photos_delete_unrecorded" ON storage.objects;
 CREATE POLICY "site_check_photos_delete_unrecorded" ON storage.objects
   FOR DELETE TO authenticated
   USING (
     bucket_id = 'site-check-photos'
     AND owner = auth.uid()
+    AND EXISTS (
+      SELECT 1 FROM public.organizations AS org
+      WHERE org.id::text = (storage.foldername(storage.objects.name))[1]
+        AND public.user_can_access_org(org.id)
+    )
     AND NOT EXISTS (
       SELECT 1 FROM public.check_photos AS photo
       WHERE photo.storage_path = storage.objects.name
@@ -202,9 +210,19 @@ BEGIN
       USING ERRCODE = '54000', DETAIL = 'site_checks_photo_limit';
   END IF;
 
-  INSERT INTO check_photos (id, result_id, org_id, storage_path, content_type, bytes, width, height, taken_at, added_by)
-  VALUES (_photo_id, _result_id, v_result.org_id, _storage_path, _content_type, _bytes, _width, _height, _taken_at, auth.uid())
-  RETURNING * INTO v_row;
+  -- The same photo recorded twice at once: the second answers the first's
+  -- row. A photo id already used by another result is refused.
+  BEGIN
+    INSERT INTO check_photos (id, result_id, org_id, storage_path, content_type, bytes, width, height, taken_at, added_by)
+    VALUES (_photo_id, _result_id, v_result.org_id, _storage_path, _content_type, _bytes, _width, _height, _taken_at, auth.uid())
+    RETURNING * INTO v_row;
+  EXCEPTION WHEN unique_violation THEN
+    SELECT * INTO v_row FROM check_photos WHERE id = _photo_id AND result_id = _result_id AND storage_path = _storage_path;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'site_checks_invalid_photo: that photo id is already used'
+        USING ERRCODE = '22023', DETAIL = 'site_checks_invalid_photo';
+    END IF;
+  END;
   RETURN v_row;
 END;
 $$;

@@ -4763,6 +4763,13 @@ export type Database = {
         Args: { _org_id: string }
         Returns: undefined
       }
+      fn_site_checks_run_counts: {
+        Args: { _microgrid_id: string }
+        Returns: {
+          counts: Json
+          run_id: string
+        }[]
+      }
       fn_site_checks_start_run: {
         Args: { _microgrid_id: string; _title?: string; _version_id: string }
         Returns: string
