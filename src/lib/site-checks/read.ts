@@ -29,25 +29,28 @@ export class SiteChecksReadError extends Error {
   }
 }
 
-/** Rows per request: the database API's default limit, so a short page means the last one. */
+/** Rows asked for per request. The server may answer fewer (its own limit). */
 export const PAGE_ROWS = 1000;
 
 /**
- * Every row a paged read gives, asking for `PAGE_ROWS` at a time until a
- * page comes back short. `page(from, to)` must order its rows by a unique
- * key, or a row can be read twice or not at all.
+ * Every row a paged read gives. It asks for `PAGE_ROWS` at a time, starts
+ * the next page after the rows it actually got, and stops only on an empty
+ * page, so a server whose limit is lower than `PAGE_ROWS` still gives every
+ * row. `page(from, to)` must order its rows by a unique key, or a row can
+ * be read twice or not at all.
  */
 export async function readPages<T>(
   page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
   what: string,
 ): Promise<T[]> {
   const out: T[] = [];
-  for (let from = 0; ; from += PAGE_ROWS) {
+  for (;;) {
+    const from = out.length;
     const { data, error } = await page(from, from + PAGE_ROWS - 1);
     if (error) throw new SiteChecksReadError(what);
     const rows = data ?? [];
+    if (rows.length === 0) return out;
     out.push(...rows);
-    if (rows.length < PAGE_ROWS) return out;
   }
 }
 
@@ -107,15 +110,18 @@ function summaryOf(row: RunRow, counts: StatusCounts): RunSummary {
 
 /** A microgrid's runs, newest first, each with how many of its lines are in each status. */
 export async function listRuns(supabase: SupabaseClient, microgridId: string): Promise<RunSummary[]> {
-  const { data, error } = await supabase
-    .from("check_runs")
-    .select(RUN_COLUMNS)
-    .eq("microgrid_id", microgridId)
-    .order("started_at", { ascending: false })
-    .limit(200)
-    .returns<RunRow[]>();
-  if (error) throw new SiteChecksReadError("the runs");
-  const runs = data ?? [];
+  const runs = await readPages<RunRow>(
+    (from, to) =>
+      supabase
+        .from("check_runs")
+        .select(RUN_COLUMNS)
+        .eq("microgrid_id", microgridId)
+        .order("started_at", { ascending: false })
+        .order("id")
+        .range(from, to)
+        .returns<RunRow[]>(),
+    "the runs",
+  );
   if (runs.length === 0) return [];
   // Counted in the database: one row per run, however many results.
   const counted = await readPages<{ run_id: string; counts: Partial<StatusCounts> }>(
@@ -137,17 +143,20 @@ export interface VersionChoice {
 
 /** The organization's checklist versions, newest first, for Start a run. */
 export async function listVersions(supabase: SupabaseClient, orgId: string): Promise<VersionChoice[]> {
-  const { data, error } = await supabase
-    .from("check_list_versions")
-    .select("id, version, line_count, imported_at, frozen_at, check_lists!inner(name)")
-    .eq("org_id", orgId)
-    .order("imported_at", { ascending: false })
-    .limit(200)
-    .returns<
-      { id: string; version: string; line_count: number; imported_at: string; frozen_at: string | null; check_lists: { name: string } }[]
-    >();
-  if (error) throw new SiteChecksReadError("the checklists");
-  return (data ?? []).map((v) => ({
+  type VersionRow = { id: string; version: string; line_count: number; imported_at: string; frozen_at: string | null; check_lists: { name: string } };
+  const rows = await readPages<VersionRow>(
+    (from, to) =>
+      supabase
+        .from("check_list_versions")
+        .select("id, version, line_count, imported_at, frozen_at, check_lists!inner(name)")
+        .eq("org_id", orgId)
+        .order("imported_at", { ascending: false })
+        .order("id")
+        .range(from, to)
+        .returns<VersionRow[]>(),
+    "the checklists",
+  );
+  return rows.map((v) => ({
     id: v.id,
     checklist: v.check_lists.name,
     version: v.version,

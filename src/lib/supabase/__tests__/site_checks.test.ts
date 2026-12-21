@@ -334,6 +334,11 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
       { revision: 2, old_status: "meets", new_status: "fails", old_reading_value: 401.5, new_reading_value: 430, changed_by: manager.userId },
     ]);
     expectRefused((await recordAs(manager.client, resultOf("1.02"), "meets", 1)).error, "22023", "site_checks_no_reading");
+    // JSON carries no NaN or infinity, but a direct call can send them as text.
+    for (const reading of ["NaN", "Infinity", "-Infinity"]) {
+      const odd = await manager.client.rpc("fn_site_checks_record", { _result_id: resultOf("1.01"), _status: "meets", _reading: reading as unknown as number });
+      expectRefused(odd.error, "22023", "site_checks_invalid_reading");
+    }
     expectRefused((await recordAs(manager.client, resultOf("1.02"), "passed")).error, "22023", "site_checks_invalid_status");
     expectRefused((await recordAs(otherManager.client, resultOf("1.02"), "meets")).error, "42501", "site_checks_forbidden");
   });
@@ -440,6 +445,11 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
       expect(linked.error).toBeNull();
       const stranger = await otherManager.client.storage.from("site-check-photos").createSignedUrl(path(), 60);
       expect(stranger.data).toBeNull();
+      // Photos never reach a model (ADR-013 decision 7): an agent token, even
+      // one minted for this organization's manager, can neither link nor read one.
+      const agent = clientAs(await mintAgentJwt(manager.userId));
+      expect((await agent.storage.from("site-check-photos").createSignedUrl(path(), 60)).data).toBeNull();
+      expect((await agent.storage.from("site-check-photos").download(path())).data).toBeNull();
       const rows = await otherManager.client.from("check_photos").select("id").eq("org_id", F.org);
       expect(rows.data ?? []).toEqual([]);
       // A recorded photo stays: its uploader cannot remove the object under it.

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { limitText, suggestStatus } from "@/lib/site-checks/checklist";
 import { addPhotoPath, recordResultPath, RESULT_STATUSES, STATUS_LABELS, submitRunPath, type ResultStatus } from "@/lib/site-checks/names";
 import { LatestOnlySender } from "@/lib/site-checks/line-sender";
+import { INVALID_READING, saveView, settledChange, type Save } from "@/lib/site-checks/line-save";
 import { shrinkPhoto } from "@/lib/site-checks/shrink";
 import type { LineView, PhotoView } from "@/lib/site-checks/read";
 import { cn } from "@/lib/utils";
@@ -20,9 +21,10 @@ import { cn } from "@/lib/utils";
 // (ADR-013 decision 4). The send queue for a weak signal (keeping unsent
 // changes in the browser) is slice 4: until then a line that could not be
 // sent says so and is sent again with Retry. A line has at most one send in
-// flight, so an older send can never land after a newer one.
-
-type Save = "saved" | "saving" | "error";
+// flight, so an older send can never land after a newer one. A reading
+// that is not a number is never sent, and its own flag keeps the line
+// "not saved" until the reading is fixed, whatever a send in flight answers
+// (src/lib/site-checks/line-save.ts).
 
 interface LineState {
   status: ResultStatus;
@@ -30,6 +32,7 @@ interface LineState {
   comment: string;
   save: Save;
   problem: string | null;
+  invalid: string | null;
   photos: PhotoView[];
   photoBusy: boolean;
   photoProblem: string | null;
@@ -63,6 +66,7 @@ function initial(line: LineView): LineState {
     comment: line.result.comment ?? "",
     save: "saved",
     problem: null,
+    invalid: null,
     photos: line.photos,
     photoBusy: false,
     photoProblem: null,
@@ -108,7 +112,7 @@ export function RunLines({
           const answer = (await response.json().catch(() => ({}))) as { error?: string };
           return { ok: false, problem: answer.error ?? "Not saved. Try again." };
         },
-        (outcome) => patch(resultId, outcome.ok ? { save: "saved", problem: null } : { save: "error", problem: outcome.problem }),
+        (outcome) => patch(resultId, settledChange(outcome)),
         () => ({ ok: false, problem: "Not saved: no connection. Retry when the signal returns." }),
       );
       return senders.current[resultId];
@@ -120,10 +124,10 @@ export function RunLines({
     (resultId: string, line: Pick<LineState, "status" | "reading" | "comment">) => {
       const reading = readingOf(line.reading);
       if (Number.isNaN(reading)) {
-        patch(resultId, { save: "error", problem: "The reading must be a number." });
+        patch(resultId, { invalid: INVALID_READING });
         return;
       }
-      patch(resultId, { save: "saving", problem: null });
+      patch(resultId, { save: "saving", problem: null, invalid: null });
       senderFor(resultId).send({ status: line.status, reading, comment: line.comment.trim() === "" ? null : line.comment });
     },
     [patch, senderFor],
@@ -195,8 +199,9 @@ export function RunLines({
 
   const values = Object.values(state);
   const open = values.filter((l) => l.status === "open").length;
-  const saving = values.filter((l) => l.save === "saving").length;
-  const failed = values.filter((l) => l.save === "error").length;
+  const views = values.map(saveView);
+  const saving = views.filter((v) => v.kind === "saving").length;
+  const failed = views.filter((v) => v.kind === "error").length;
 
   const sections: { name: string; lines: LineView[] }[] = [];
   for (const line of lines) {
@@ -225,6 +230,7 @@ export function RunLines({
           <h3 className="text-body font-semibold text-foreground">{section.name}</h3>
           {section.lines.map((l) => {
             const s = state[l.resultId];
+            const view = saveView(s);
             const reading = readingOf(s.reading);
             const suggestion =
               l.line.reading_unit !== null && typeof reading === "number" && !Number.isNaN(reading)
@@ -361,10 +367,10 @@ export function RunLines({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className={cn("text-caption", s.save === "error" ? "text-destructive-fg" : "text-muted-foreground")}>
-                    {s.save === "saving" ? "Saving…" : s.save === "error" ? (s.problem ?? "Not saved.") : "Saved"}
+                  <span className={cn("text-caption", view.kind === "error" ? "text-destructive-fg" : "text-muted-foreground")}>
+                    {view.text}
                   </span>
-                  {s.save === "error" && editable && (
+                  {view.kind === "error" && s.invalid === null && editable && (
                     <button
                       type="button"
                       onClick={() => send(l.resultId, s)}

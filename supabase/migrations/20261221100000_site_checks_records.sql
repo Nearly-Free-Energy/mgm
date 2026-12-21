@@ -297,7 +297,12 @@ CREATE TABLE public.check_lines (
   CONSTRAINT check_lines_look_for_shape CHECK (char_length(look_for) <= 2000),
   CONSTRAINT check_lines_unit_shape CHECK (reading_unit IS NULL OR (reading_unit = btrim(reading_unit) AND char_length(reading_unit) BETWEEN 1 AND 16)),
   CONSTRAINT check_lines_limits_need_unit CHECK (reading_unit IS NOT NULL OR (reading_min IS NULL AND reading_max IS NULL)),
-  CONSTRAINT check_lines_limits_ordered CHECK (reading_min IS NULL OR reading_max IS NULL OR reading_min <= reading_max)
+  CONSTRAINT check_lines_limits_ordered CHECK (reading_min IS NULL OR reading_max IS NULL OR reading_min <= reading_max),
+  -- NUMERIC also holds NaN and the infinities; a limit is a real number.
+  CONSTRAINT check_lines_limits_finite CHECK (
+    (reading_min IS NULL OR reading_min NOT IN ('NaN', 'Infinity', '-Infinity'))
+    AND (reading_max IS NULL OR reading_max NOT IN ('NaN', 'Infinity', '-Infinity'))
+  )
 );
 
 COMMENT ON TABLE public.check_lines IS
@@ -350,6 +355,7 @@ CREATE TABLE public.check_results (
   CONSTRAINT check_results_id_org UNIQUE (id, org_id),
   CONSTRAINT check_results_status_known CHECK (status IN ('open', 'meets', 'fails', 'clarify', 'not_applicable', 'monitoring')),
   CONSTRAINT check_results_reading_with_unit CHECK ((reading_value IS NULL) = (reading_unit IS NULL)),
+  CONSTRAINT check_results_reading_finite CHECK (reading_value IS NULL OR reading_value NOT IN ('NaN', 'Infinity', '-Infinity')),
   CONSTRAINT check_results_comment_shape CHECK (comment IS NULL OR char_length(comment) BETWEEN 1 AND 4000),
   CONSTRAINT check_results_revision_bounded CHECK (revision >= 0),
   CONSTRAINT check_results_recorded_together CHECK ((revision = 0) = (recorded_at IS NULL))
@@ -671,6 +677,7 @@ GRANT  EXECUTE ON FUNCTION public.fn_site_checks_start_run(UUID, UUID, TEXT) TO 
 --   site_checks_run_closed        55000  the run is no longer in progress
 --   site_checks_invalid_status    22023  not one of the six statuses
 --   site_checks_no_reading        22023  a reading for a line that takes none
+--   site_checks_invalid_reading   22023  NaN or an infinity
 --   site_checks_invalid_comment   22023  a comment over 4,000 characters
 CREATE FUNCTION public.fn_site_checks_record(
   _result_id UUID,
@@ -709,6 +716,10 @@ BEGIN
   IF _reading IS NOT NULL AND v_unit IS NULL THEN
     RAISE EXCEPTION 'site_checks_no_reading: this line takes no reading'
       USING ERRCODE = '22023', DETAIL = 'site_checks_no_reading';
+  END IF;
+  IF _reading IN ('NaN', 'Infinity', '-Infinity') THEN
+    RAISE EXCEPTION 'site_checks_invalid_reading: the reading must be a number'
+      USING ERRCODE = '22023', DETAIL = 'site_checks_invalid_reading';
   END IF;
   IF v_comment IS NOT NULL AND char_length(v_comment) > 4000 THEN
     RAISE EXCEPTION 'site_checks_invalid_comment: a comment is at most 4,000 characters'

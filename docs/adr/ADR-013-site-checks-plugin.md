@@ -72,11 +72,21 @@ a choice open. None of them changes a decision.
   A narrower staff role, if one is ever added, must revisit this.
 - **Reads never meet the database API's row limit.** A microgrid's run
   counts are counted in the database (`fn_site_checks_run_counts`, an
-  invoker function), and a run's results, photos and changes are read
-  through the run, a page at a time.
+  invoker function), and every list (runs, checklist versions, a run's
+  results, photos and changes) is read through its owner a page at a time,
+  until an empty page, so a server with a lower row limit still gives
+  every row.
 - **A line has at most one save in flight.** A change made while one is
   sent waits and goes next, replacing any change already waiting, so an
-  older save can never land after a newer one.
+  older save can never land after a newer one. A reading that is not a
+  number is never sent and keeps the line "not saved" until it is fixed,
+  whatever a send in flight answers.
+- **Readings and limits are real numbers.** `NUMERIC` also holds NaN and
+  the infinities: CHECKs on `check_results.reading_value` and the
+  `check_lines` limits refuse them, and `fn_site_checks_record` answers
+  `site_checks_invalid_reading` for one.
+- **No agent token reaches a photo** (decision 7): the bucket's policies
+  are for `authenticated`, which `mgm_agent` is not a member of.
 - **Every write goes through a database function** (`fn_site_checks_*`,
   granted to `authenticated` only) that checks the caller is staff of the
   organization and the plugin is on, as the routes' gate does first. No API

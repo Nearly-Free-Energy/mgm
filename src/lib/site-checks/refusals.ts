@@ -37,6 +37,7 @@ const KNOWN: Readonly<Record<string, Omit<Refusal, "message"> & { message?: stri
   site_checks_run_closed: { status: 409, code: "site_checks_run_closed", message: "This run has been submitted; its lines can no longer change." },
   site_checks_invalid_status: { status: 400, code: "site_checks_invalid_status", field: "status" },
   site_checks_no_reading: { status: 400, code: "site_checks_no_reading", field: "reading", message: "This line takes no reading." },
+  site_checks_invalid_reading: { status: 400, code: "site_checks_invalid_reading", field: "reading", message: "The reading must be a number." },
   site_checks_invalid_comment: { status: 400, code: "site_checks_invalid_comment", field: "comment" },
   site_checks_lines_open: { status: 409, code: "site_checks_lines_open" },
   site_checks_invalid_photo: { status: 400, code: "site_checks_invalid_photo", field: "file" },
