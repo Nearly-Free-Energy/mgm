@@ -522,7 +522,8 @@ for a day, for inspection.
   script installs them with `npm ci --ignore-scripts`, so nothing is resolved
   at build time and no install script runs. On Linux, macOS and Windows npm
   installs only Vercel's compiled program for the host
-  (`@vercel/vc-native-<os>-<arch>`), which carries its own copies of the
+  (`@vercel/vc-native-<os>-<arch>`, with `-musl` added on musl Linux),
+  which carries its own copies of the
   `@vercel/next` builder and of every library it uses. The rest of the tree
   belongs to `@vercel/cli-support`, the JavaScript version of the CLI for
   other systems; it is locked but not installed. The release notes record the
@@ -534,12 +535,16 @@ for a day, for inspection.
 - An advisory against a library the CLI uses is fixed for the release build
   only by a CLI version that ships the patched library: the compiled program's
   own copies are not in the lockfile, so `npm audit` and Dependabot do not see
-  them and `overrides` does not change them. Read the version a CLI release
-  uses from its `@vercel/cli-support` package, for example
-  `npm view @vercel/cli-support@<version> dependencies.undici`.
-- `overrides` in that `package.json` keeps the locked JavaScript tree on
-  patched releases in the same major version, keyed by major
-  (`"tar@7": "7.5.24"`) so it never crosses one. After a CLI upgrade, run
+  them and `overrides` does not change them. The CLI's `@vercel/cli-support`
+  package shows the version the CLI's own code asks for, for example
+  `npm view @vercel/cli-support@<version> dependencies.undici`. It does not
+  show every copy: the program can also bundle older ones that its other
+  libraries ask for, so a patched version there does not by itself close an
+  alert.
+- `overrides` in that `package.json` moves packages in the locked JavaScript
+  tree to newer releases in the same major version, keyed by major
+  (`"tar@7": "7.5.24"`) so it never crosses one. An override can fix some of a
+  package's advisories and leave others open. After a CLI upgrade, run
   `npm audit` in that directory: drop an override the new CLI already
   satisfies, and add one only where the patched release keeps the major
   version. A fix that needs a new major version waits for the CLI to adopt
