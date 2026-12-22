@@ -31,6 +31,7 @@ const run = (over: Partial<RunShown> = {}): RunShown => ({
 
 const line = (n: number, over: Partial<LineShown> = {}): LineShown => ({
   resultId: `00000000-0000-4000-8000-0000000000c${n}`,
+  revision: 0,
   position: n,
   ref: `1.0${n}`,
   section: "Inverter",
@@ -84,7 +85,7 @@ describe("the runs model", () => {
 
 describe("the run model", () => {
   const lines = [
-    line(1, { unit: "V", min: 220, max: 240, status: "meets", readingValue: 231.5, readingUnit: "V", recordedAt: "2026-12-18T08:00:00Z" }),
+    line(1, { unit: "V", min: 220, max: 240, status: "meets", readingValue: 231.5, readingUnit: "V", revision: 3, recordedAt: "2026-12-18T08:00:00Z" }),
     line(2, { title: "Wall", status: "fails", comment: "Mounted on timber.", photos: 2, what: "", lookFor: "" }),
   ];
 
@@ -102,12 +103,12 @@ describe("the run model", () => {
     expect(second.cells.photos).toMatchObject({ t: "number", v: 2 });
     expect(keysOf(model.body.rows)).toEqual([...RUN_KEYS].sort());
     expect(JSON.stringify(model.body)).not.toContain("timber");
-    expect(model.ext?.schema).toBe("checks.run@1");
+    expect(model.ext?.schema).toBe("checks.run@2");
     expect(RunExt.parse(model.ext?.data)).toEqual({
       title: "First visit",
       lines: [
-        { ref: "1.01", result: lines[0].resultId, comment: null },
-        { ref: "1.02", result: lines[1].resultId, comment: "Mounted on timber." },
+        { ref: "1.01", result: lines[0].resultId, revision: 3, comment: null },
+        { ref: "1.02", result: lines[1].resultId, revision: 0, comment: "Mounted on timber." },
       ],
     });
   });
@@ -115,7 +116,11 @@ describe("the run model", () => {
   it("offers Submit and Record while the run is open, and nothing once it is submitted", () => {
     const open = buildRunModel({ timezone: null, run: run(), lines, fmt });
     expect(open.actions).toEqual([{ action: "checks.submit-run", params: { runId: run().id } }]);
-    expect(open.body.rows[0].actions).toEqual([{ action: "checks.record-result", params: { resultId: lines[0].resultId } }]);
+    // Record starts with the line's revision, a line never recorded included (0).
+    expect(open.body.rows.map((r) => r.actions)).toEqual([
+      [{ action: "checks.record-result", params: { resultId: lines[0].resultId }, prefill: { revision: 3 } }],
+      [{ action: "checks.record-result", params: { resultId: lines[1].resultId }, prefill: { revision: 0 } }],
+    ]);
     const done = buildRunModel({
       timezone: null,
       run: run({ status: "submitted", submittedAt: "2026-12-18T12:00:00Z" }),
@@ -125,6 +130,12 @@ describe("the run model", () => {
     expect(done.actions).toEqual([]);
     expect(done.body.rows.every((r) => r.actions.length === 0)).toBe(true);
     expect(done.subtitle).toContain("submitted");
+  });
+
+  it("carries a revision the caller may not read as null in the ext, and gives Record no prefill", () => {
+    const model = buildRunModel({ timezone: null, run: run(), lines: [line(1, { revision: null })], fmt });
+    expect(RunExt.parse(model.ext?.data).lines[0].revision).toBeNull();
+    expect(model.body.rows[0].actions).toEqual([{ action: "checks.record-result", params: { resultId: line(1).resultId } }]);
   });
 });
 

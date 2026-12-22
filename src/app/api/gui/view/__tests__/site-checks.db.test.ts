@@ -8,7 +8,8 @@
  *
  * It holds that the organization's manager reads the runs with their counts
  * by status and one run's lines with readings, limits, photo counts, and the
- * run's title and the comment only in the exts; that another organization's
+ * run's title, the comment and each line's revision only in the exts, the
+ * revision also as Record a line's prefill; that another organization's
  * manager and a tenant get a plain 404 for both; that a run under another microgrid's path is a
  * 404; and that while Site checks is off the runs stay readable, as on the
  * pages (ADR-013), under the gate's notice with the actions disabled.
@@ -17,12 +18,12 @@
  * 20261221120000). An agent client of the manager, its token minted as
  * mgm_agent and recorded as an agent client as createClient records one,
  * reads both through the assistant read interface with statuses, readings,
- * limits, counts and the checklist's text, and no run title, comment, photo
+ * limits, counts and the checklist's text, and no run title, comment, revision, photo
  * path or person; is refused while the assistant or Site checks is off;
  * and gets a 404 in another organization. Under the role, the database
- * refuses the title, the comment, the people, the storage path and the
+ * refuses the title, the comment, the revision, the people, the storage path and the
  * result history outright. The operator's own assistant (in-process, as `authenticated`)
- * gets the title and the comment withheld by the entries.
+ * gets the title, the comment and the revision withheld by the entries.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -102,8 +103,8 @@ type Model = {
   notice?: { tone: string; text: string };
   entity?: { kind: string; id: string };
   actions: { action: string; enabled: boolean; reason?: string; params: Record<string, string> }[];
-  body: { rows: { id: string; href?: string; cells: Record<string, Value>; actions: { action: string; enabled: boolean }[] }[] };
-  ext?: { schema: string; data: { title?: string | null; runs?: { run: string; title: string | null }[]; lines: { ref: string; result: string; comment: string | null }[] } };
+  body: { rows: { id: string; href?: string; cells: Record<string, Value>; actions: { action: string; enabled: boolean; prefill?: unknown }[] }[] };
+  ext?: { schema: string; data: { title?: string | null; runs?: { run: string; title: string | null }[]; lines: { ref: string; result: string; revision: number | null; comment: string | null }[] } };
 };
 
 const view = (href: string) => GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}`));
@@ -283,20 +284,21 @@ desc("the run view through the host", () => {
     expect(JSON.stringify({ ...model, ext: undefined })).not.toContain("Mounted on timber");
     expect(JSON.stringify({ ...model, ext: undefined })).not.toContain("Before commissioning");
     expect(model.ext).toEqual({
-      schema: "checks.run@1",
+      schema: "checks.run@2",
       data: {
         title: "Before commissioning",
         lines: [
-          { ref: "1.01", result: results["1.01"], comment: null },
-          { ref: "1.02", result: results["1.02"], comment: "Mounted on timber." },
-          { ref: "1.03", result: results["1.03"], comment: null },
+          { ref: "1.01", result: results["1.01"], revision: 1, comment: null },
+          { ref: "1.02", result: results["1.02"], revision: 1, comment: "Mounted on timber." },
+          { ref: "1.03", result: results["1.03"], revision: 0, comment: null },
         ],
       },
     });
     // No storage path or photo link anywhere in it.
     expect(JSON.stringify(model)).not.toContain(".jpg");
     expect(model.actions).toEqual([expect.objectContaining({ action: "checks.submit-run", enabled: true, params: { runId } })]);
-    expect(first.actions).toEqual([expect.objectContaining({ action: "checks.record-result", enabled: true })]);
+    expect(first.actions).toEqual([expect.objectContaining({ action: "checks.record-result", enabled: true, prefill: { revision: 1 } })]);
+    expect(third.actions).toEqual([expect.objectContaining({ action: "checks.record-result", enabled: true, prefill: { revision: 0 } })]);
   });
 
   it.each([
@@ -364,7 +366,7 @@ desc("an assistant reading the views (agent: \"read\", 20261221120000)", () => {
     expectNothingPrivate(body);
   });
 
-  it("serves an agent client the run's lines with readings, limits and photo counts, the title and comment withheld", async () => {
+  it("serves an agent client the run's lines with readings, limits and photo counts, the title, comment and revision withheld", async () => {
     const res = await asAgent(manager, runHref());
     const body = (await res.json()) as AssistantAnswer;
     expect(res.status, JSON.stringify(body)).toBe(200);
@@ -376,19 +378,20 @@ desc("an assistant reading the views (agent: \"read\", 20261221120000)", () => {
     expect(second.cells.status.text).toBe("Fails");
     expect(second.cells.photos.v).toBe(2);
     expect([...body.model.actions, ...body.model.body.rows.flatMap((r) => r.actions)]).toEqual([]);
-    expect(body.ext).toBe("checks.run@1");
-    expect(body.model.ext?.data.lines.map((l) => [l.ref, l.comment])).toEqual([
-      ["1.01", null],
-      ["1.02", null],
-      ["1.03", null],
+    expect(body.ext).toBe("checks.run@2");
+    expect(body.model.ext?.data.lines.map((l) => [l.ref, l.revision, l.comment])).toEqual([
+      ["1.01", null, null],
+      ["1.02", null, null],
+      ["1.03", null, null],
     ]);
     expect(body.model.ext?.data.title).toBeNull();
     expect(body.withheld.map((w) => w.path)).toContainEqual(expect.stringContaining("lines.comment"));
+    expect(body.withheld.map((w) => w.path)).toContainEqual(expect.stringContaining("lines.revision"));
     expect(body.withheld.map((w) => w.path)).toContainEqual(expect.stringMatching(/ext\.data\.title$/));
     expectNothingPrivate(body);
   });
 
-  it("withholds the run's title and the comment from the operator's own assistant too, which reads as the person", async () => {
+  it("withholds the run's title, the comment and the revisions from the operator's own assistant too, which reads as the person", async () => {
     const client = manager.client;
     const host = hostContext(await getCurrentUserAccess(client), new Headers({ "accept-language": "en-GB" }), {
       newClient: async () => client,
@@ -400,6 +403,10 @@ desc("an assistant reading the views (agent: \"read\", 20261221120000)", () => {
     expect(out.ok, JSON.stringify(out)).toBe(true);
     expectNothingPrivate(out);
     expect(JSON.stringify(out)).toContain("lines.comment");
+    // This read selects the revisions (it runs as the person), so the entry alone withholds them.
+    const { model } = (out as unknown as { value: AssistantAnswer }).value;
+    expect(model.ext?.data.lines.map((l) => l.revision)).toEqual([null, null, null]);
+    expect(JSON.stringify(model)).not.toContain("prefill");
   });
 
   // The assistant's gate is asked first (agentView), so both views get its

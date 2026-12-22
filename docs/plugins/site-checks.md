@@ -105,7 +105,14 @@ Only staff of the organization read these, and only through MGM's database funct
 
 The plugin's writes are in the catalog of the organization's actions, for the `mgm` command line, as `checks.import-checklist`, `checks.start-run`, `checks.record-result`, `checks.add-photo` and `checks.submit-run`. Each is offered to people only, never to an assistant.
 
-`checks.record-result` takes an optional `revision`: the line's revision the change is based on. With it, a change to a line changed since is refused (409 `site_checks_result_changed`); without it, the change is saved over whatever the line holds.
+`checks.record-result` takes an optional `revision`: the line's revision the change is based on. With it, a change to a line changed since is refused (409 `site_checks_result_changed`); without it, the change is saved over whatever the line holds. *Record a line* started from a run's view sends it for you:
+
+```sh
+mgm do checks.record-result --from /microgrids/<microgrid id>/checks/<run id> --param resultId=<result id> \
+  --input '{"status": "meets", "reading": 231, "comment": null}'
+```
+
+`mgm do` reads the view again when it starts, so this refuses a change made between that read and the save. To hold the save to what you saw earlier, add the `revision` that `mgm view --json` showed for the line to `--input`; it is sent instead. Started by id (`--entity checks.result:<id>`), the action sends no revision unless you give one.
 
 ## Reading runs from the command line
 
@@ -118,7 +125,7 @@ mgm view /microgrids/<microgrid id>/checks/<run id>   # one run, line by line
 
 The first, `checks.runs`, lists each run, named by its checklist and version, with its state, when it was started and submitted, and how many of its lines meet, fail, need clarifying, do not apply, are left to monitoring and are still open. It offers *Start a run*.
 
-The second, `checks.run`, lists each line with its reference, section, title, what to check and what to look for, its status, its reading and unit, its limits, how many photos it has and when it was recorded. It offers *Submit the run* and, on each line, *Record a line*, while the run is in progress. The run is named by its checklist and version. A run's title and a line's comment are not in any row: they are in the views' extra data (`checks.runs@1` and `checks.run@1`, with `--json`), by the run's id and the line's reference. Neither view carries the photos, a link to one or who recorded a line; a run's export gives those.
+The second, `checks.run`, lists each line with its reference, section, title, what to check and what to look for, its status, its reading and unit, its limits, how many photos it has and when it was recorded. It offers *Submit the run* and, on each line, *Record a line*, while the run is in progress. The run is named by its checklist and version. A run's title and a line's comment and revision are not in any row: they are in the views' extra data (`checks.runs@1` and `checks.run@2`, with `--json`), by the run's id and the line's reference. Neither view carries the photos, a link to one or who recorded a line; a run's export gives those.
 
 Both stay readable while Site checks is off, as the pages do, with the actions disabled.
 
@@ -128,6 +135,7 @@ An assistant reads the same two views, and nothing else of Site checks. It never
 
 - **It reads** each run's checklist and version, state, dates and counts by status, and each line's reference, section, title, what to check, what to look for, status, reading, limits, how many photos it has and when it was recorded. The checklist's text is what was imported, so it may reach the assistant's model provider.
 - **It never reads a run's title or a line's comment**, the text people type about a site. Both are withheld from every assistant's read, which says so, and an assistant connected from outside MGM cannot read either column at all.
+- **It is not given a line's revision**, which only a save uses. It is withheld in the same way.
 - **It never sees a photo**: no photo, link to one or storage path, only how many a line has (ADR-013, decision 7).
 - **It never learns who** started, recorded, changed or submitted anything.
 

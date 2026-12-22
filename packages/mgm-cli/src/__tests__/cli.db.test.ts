@@ -31,7 +31,10 @@
  * `mgm do` (#299) runs billing.delete-period, a human-only typed action, with
  * the operator client's token through the bearer resolver, the catalog,
  * prepare and the route, with a scripted terminal typing the name, while
- * the route refuses the same token's write without the confirmation.
+ * the route refuses the same token's write without the confirmation; and
+ * `mgm do checks.record-result --from` a run's view sends the line's revision
+ * the view gave it (#531), so a fresh save is stored and a stale one is
+ * refused with the route's 409.
  *
  * The read commands (#298, #352) run against the real GUI host routes too,
  * one case per route, signed in as a manager of two organizations and each
@@ -185,6 +188,11 @@ async function installation(input: string, init: RequestInit = {}): Promise<Resp
     const { DELETE } = await import("@/app/api/billing-periods/[periodId]/route");
     return DELETE(passed, { params: Promise.resolve({ periodId: period[1] }) });
   }
+  const result = route.match(/^PUT \/api\/checks\/results\/([^/]+)$/);
+  if (result) {
+    const { PUT } = await import("@/app/api/checks/results/[resultId]/route");
+    return PUT(passed, { params: Promise.resolve({ resultId: result[1] }) });
+  }
   if (route === "POST /api/auth/logout") return (await import("@/app/api/auth/logout/route")).POST(passed);
   return new Response("Not found", { status: 404 });
 }
@@ -192,10 +200,11 @@ async function installation(input: string, init: RequestInit = {}): Promise<Resp
 type Counts = { refreshes: number };
 
 /** The CLI's fetch: the installation in this process, Supabase for real. */
-function cliFetch(counts: Counts, o: { mgmDown?: boolean } = {}): Fetch {
+function cliFetch(counts: Counts, o: { mgmDown?: boolean; beforePut?: () => Promise<void> } = {}): Fetch {
   return async (input, init = {}) => {
     if (input.startsWith(`${APP}/`)) {
       if (o.mgmDown) throw new TypeError("fetch failed");
+      if (init.method === "PUT") await o.beforePut?.();
       return installation(input, init);
     }
     if (input.endsWith("/auth/v1/oauth/token") && new URLSearchParams(String(init.body)).get("grant_type") === "refresh_token") {
@@ -238,7 +247,7 @@ async function approveInBrowser(person: Person, address: string): Promise<string
 }
 
 /** `mgm` as `person` would run it, at this installation, with `store`. */
-async function mgm(argv: string[], person: Person, store: Store, o: { counts?: Counts; mgmDown?: boolean; terminal?: Terminal } = {}) {
+async function mgm(argv: string[], person: Person, store: Store, o: { counts?: Counts; mgmDown?: boolean; beforePut?: () => Promise<void>; terminal?: Terminal } = {}) {
   let opened = "";
   const deps: Deps = {
     fetch: cliFetch(o.counts ?? { refreshes: 0 }, o),
@@ -461,6 +470,56 @@ describe.skipIf(skip)("mgm login, whoami and logout against the job's own Supaba
       expect(await periodExists()).toBe(false);
     } finally {
       await svc.from("billing_periods").delete().eq("id", F.period);
+      await cleanup();
+    }
+  });
+
+  it("records a site check line from the run's view with the line's revision: a fresh save is stored, a stale one refused (#531)", async () => {
+    const { store, cleanup } = await temporaryStore();
+    try {
+      const { error } = await svc.from("mgm_plugins").insert({ org_id: F.org, plugin_name: "site-checks", version: "0.1.0", enabled: true });
+      expect(error).toBeNull();
+      const rpc = async (name: string, args: Record<string, unknown>) => {
+        const { data, error } = await staff.browser.rpc(name, args);
+        expect(error, name).toBeNull();
+        return data;
+      };
+      const version = await rpc("fn_site_checks_import", {
+        _org_id: F.org,
+        _checklist: { name: "CLI checks", version: "1", lines: [{ ref: "1.01", section: "Labels", title: "Labels", what: "Look.", look_for: "Fitted." }] },
+      });
+      const run = await rpc("fn_site_checks_start_run", { _microgrid_id: F.microgrid, _version_id: version, _title: null });
+      expect((await mgm(["login", "--url", APP], staff, store)).code).toBe(0);
+
+      const link = `/microgrids/${F.microgrid}/checks/${run}`;
+      const seen = JSON.parse((await mgm(["view", link, "--json"], staff, store)).out);
+      const [line] = seen.model.ext.data.lines;
+      expect(line).toMatchObject({ ref: "1.01", revision: 0 });
+      const stored = async () => (await svc.from("check_results").select("status, comment, revision").eq("id", line.result).single()).data;
+      const record = (input: object, o: { beforePut?: () => Promise<void> } = {}) =>
+        mgm(["do", "checks.record-result", "--from", link, "--input", JSON.stringify(input), "--json"], staff, store, o);
+
+      // Fresh: the view's revision is the line's.
+      const fresh = await record({ status: "meets", reading: null, comment: "From the terminal." });
+      expect(fresh.err).toBe("");
+      expect(fresh.code).toBe(0);
+      expect(await stored()).toEqual({ status: "meets", comment: "From the terminal.", revision: 1 });
+
+      // Someone else saves the line after mgm do read the view and before its write.
+      const stale = await record(
+        { status: "not_applicable", reading: null, comment: null },
+        { beforePut: async () => void (await rpc("fn_site_checks_record", { _result_id: line.result, _status: "fails", _reading: null, _comment: "From the page." })) },
+      );
+      expect(stale.code).not.toBe(0);
+      expect(JSON.parse(stale.out)).toMatchObject({ code: "site_checks_result_changed" });
+      expect(await stored()).toEqual({ status: "fails", comment: "From the page.", revision: 2 });
+
+      // A revision given in the values, from an earlier mgm view --json, is the one sent.
+      const earlier = await record({ status: "not_applicable", reading: null, comment: null, revision: line.revision });
+      expect(JSON.parse(earlier.out)).toMatchObject({ code: "site_checks_result_changed" });
+      expect(await stored()).toEqual({ status: "fails", comment: "From the page.", revision: 2 });
+    } finally {
+      await svc.from("mgm_plugins").delete().eq("org_id", F.org).eq("plugin_name", "site-checks");
       await cleanup();
     }
   });

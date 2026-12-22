@@ -19,9 +19,9 @@ import "server-only";
  * still gets the pages and the views are reached by their paths. Neither is
  * attached to the microgrid, whose tab is the page's. They carry no photo,
  * photo link or storage path (ADR-013 decision 7) and no person, and a
- * run's title and a line's comment only in their exts. Both are marked
+ * run's title and a line's comment and revision only in their exts. Both are marked
  * `agent: "read"` with their entries in src/lib/gui/assistant-reads.ts,
- * which withhold the titles and the comment and set `agentClient`: an assistant reads
+ * which withhold those three and set `agentClient`: an assistant reads
  * them, an agent client only while the assistant and Site checks are both
  * on for the organization (20261221120000's RESTRICTIVE policies, and
  * dispatchView refuses an agent client a view whose plugin is off).
@@ -31,7 +31,9 @@ import "server-only";
  * plugin's own pages. The catalog serves them to other clients, such as the
  * CLI, which may start each by id (`startsFrom: "any"`): none needs a
  * view's prefill (recording a line sends the whole result, and a file
- * action's file is its only input).
+ * action's file is its only input). Record a line started from the run's
+ * view does get one: the line's revision, so a save over a newer change is
+ * refused (#531). Started by id it has none, and `revision` is optional.
  *
  * `repeat`: recording a line and submitting a run are "safe": a second
  * identical send finds the result or the run as it is and writes nothing
@@ -131,7 +133,7 @@ export const SITE_CHECKS_SURFACE: Contribution = {
       cost: "db",
       agent: "read",
       declares: { keys: RUN_KEYS },
-      // The run's title and each line's comment, by its ref: kept out of the cells (./views-model.ts).
+      // The run's title and each line's comment and revision, by its ref: kept out of the cells (./views-model.ts).
       ext: { schema: RUN_EXT_SCHEMA, zod: RunExt },
       examples: RUN_EXAMPLES,
       load: loadRunView,

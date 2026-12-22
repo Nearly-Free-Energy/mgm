@@ -584,9 +584,9 @@ describe("assistant reading", () => {
       expect(entry("checks.run").declares.ext).toEqual({ schema: RUN_EXT_SCHEMA, paths: extKeyPaths(RunExt) });
     });
 
-    it("withhold every run title and line comment, hand an assistant no link, and serve an agent client", () => {
+    it("withhold every run title, line comment and line revision, hand an assistant no link, and serve an agent client", () => {
       expect(entry("checks.runs").withhold).toEqual({ ext: ["runs.title"] });
-      expect(entry("checks.run").withhold).toEqual({ ext: ["lines.comment", "title"] });
+      expect(entry("checks.run").withhold).toEqual({ ext: ["lines.comment", "lines.revision", "title"] });
       for (const id of ["checks.runs", "checks.run"]) {
         expect(entry(id).links, id).toEqual([]);
         expect(entry(id).agentClient, id).toBe(true);
