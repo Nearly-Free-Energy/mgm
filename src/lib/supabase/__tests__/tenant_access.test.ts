@@ -97,6 +97,7 @@ import {
   ASSISTANT_PLUGIN_NAME,
   MONITORING_PLUGIN_NAME,
   ERPNEXT_PLUGIN_NAME,
+  SITE_CHECKS_PLUGIN_NAME,
   NOTIFYING_PLUGIN_NAME,
   BILLING_PLUGIN_NAME,
   BILLING_PLUGIN_VERSION,
@@ -446,6 +447,30 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
      END $$`,
   );
   if (!erpnext.ok) throw new Error(`[fixture] erpnext: ${erpnext.output}`);
+  // No API role writes Site checks' tables either (20261221100000,
+  // 20261221110000), so the owner does: a checklist with one version and
+  // one line, a run of it at the tenant's own microgrid, its result, one
+  // change of the result and one photo's record. They go with the
+  // organization and the microgrid by cascade.
+  const checks = runAsDatabaseOwner(
+    `DO $$
+     DECLARE l UUID; v UUID; ln UUID; r UUID; res UUID;
+     BEGIN
+       INSERT INTO public.check_lists (org_id, name) VALUES ('${F.org}', 'Fixture checks') RETURNING id INTO l;
+       INSERT INTO public.check_list_versions (check_list_id, org_id, version, line_count, frozen_at)
+       VALUES (l, '${F.org}', '1', 1, now()) RETURNING id INTO v;
+       INSERT INTO public.check_lines (version_id, org_id, position, ref, section, title, what, look_for, reading_unit, reading_max)
+       VALUES (v, '${F.org}', 1, '1', 'Tests', 'Neutral-earth voltage', '', '', 'V', 3) RETURNING id INTO ln;
+       INSERT INTO public.check_runs (org_id, microgrid_id, version_id) VALUES ('${F.org}', '${F.microgrid}', v) RETURNING id INTO r;
+       INSERT INTO public.check_results (run_id, org_id, line_id, status, reading_value, reading_unit, revision, recorded_at)
+       VALUES (r, '${F.org}', ln, 'meets', 1.2, 'V', 1, now()) RETURNING id INTO res;
+       INSERT INTO public.check_result_changes (result_id, org_id, revision, old_status, new_status, new_reading_value)
+       VALUES (res, '${F.org}', 1, 'open', 'meets', 1.2);
+       INSERT INTO public.check_photos (id, result_id, org_id, storage_path, content_type, bytes)
+       VALUES (gen_random_uuid(), res, '${F.org}', '${F.org}/' || r || '/' || res || '/fixture.jpg', 'image/jpeg', 1);
+     END $$`,
+  );
+  if (!checks.ok) throw new Error(`[fixture] site checks: ${checks.output}`);
 }
 
 beforeAll(async () => {
@@ -645,6 +670,13 @@ desc("a tenant reads nothing staff-only", () => {
     billing_audit_log: `billing_period_id = '${F.period}'`,
     billing_line_items: `tenant_id = '${F.tenantA}'`,
     billing_periods: `id = '${F.period}'`,
+    check_lines: `org_id = '${F.org}'`,
+    check_list_versions: `org_id = '${F.org}'`,
+    check_lists: `org_id = '${F.org}'`,
+    check_photos: `org_id = '${F.org}'`,
+    check_result_changes: `org_id = '${F.org}'`,
+    check_results: `org_id = '${F.org}'`,
+    check_runs: `org_id = '${F.org}'`,
     communities: `org_id = '${F.org}'`,
     community_payment_overrides: `community_id = '${F.community}'`,
     devices: `id = '${F.deviceShared}'`,
@@ -1244,7 +1276,7 @@ desc("the tenant-app plugin's state", () => {
 
   // default-off-plugins.test.ts compares the migration text with the
   // catalog; this asks the database itself.
-  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant, notifying, monitoring and erpnext off, the rest on", async () => {
+  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant, notifying, monitoring, erpnext and site-checks off, the rest on", async () => {
     const svc = await serviceClient();
     const rows = await svc.from("mgm_plugins").select("plugin_name").eq("org_id", F.otherOrg);
     expect(rows.data).toEqual([]);
@@ -1259,7 +1291,8 @@ desc("the tenant-app plugin's state", () => {
     expect(answers[NOTIFYING_PLUGIN_NAME]).toBe(false);
     expect(answers[MONITORING_PLUGIN_NAME]).toBe(false);
     expect(answers[ERPNEXT_PLUGIN_NAME]).toBe(false);
-    expect(Object.values(answers).filter((on) => !on)).toHaveLength(6);
+    expect(answers[SITE_CHECKS_PLUGIN_NAME]).toBe(false);
+    expect(Object.values(answers).filter((on) => !on)).toHaveLength(7);
   });
 
   it("is off for the tenant's organization until its manager turns it on; the tenant cannot", async () => {

@@ -48,6 +48,8 @@ const EXPECTED: Record<StatusKind, string> = {
   erpnextConnection: "verified=success* unverified=warn not_saved=neutral",
   erpnextMode: "off=neutral on=success* draft=success*",
   erpnextMapping: "saved=success not_saved=warn",
+  siteCheckResult: "open=neutral meets=success fails=alert* clarify=warn* not_applicable=neutral monitoring=warn",
+  siteCheckRun: "in_progress=warn submitted=success",
 };
 
 const CHIP_BG: Record<string, string> = {

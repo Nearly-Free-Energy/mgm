@@ -5,6 +5,7 @@ import {
   ASSISTANT_PLUGIN_NAME,
   MONITORING_PLUGIN_NAME,
   ERPNEXT_PLUGIN_NAME,
+  SITE_CHECKS_PLUGIN_NAME,
   NOTIFYING_PLUGIN_NAME,
   OPERATIONS_PLUGIN_NAME,
   TENANT_APP_PLUGIN_NAME,
@@ -81,6 +82,13 @@ function offNote(name: string): string {
     // and its enqueue, claim and create steps ask again (20261215100000;
     // RFC #494 § 6.6). If any of that stops holding, revisit this note.
     return "While it is off, nothing is sent to this organization's books and its connection cannot be changed. The connection and the record of what was posted are kept.";
+  }
+  if (name === SITE_CHECKS_PLUGIN_NAME) {
+    // Every site checks function and the photo bucket's upload policy refuse
+    // while it is off (20261221100000, 20261221110000), and the tables' and
+    // the bucket's read policies ask no plugin. If any of that stops
+    // holding, revisit this note.
+    return "While it is off, no checklist can be imported, no run started and no line recorded. Checklists, runs, results and photos are kept and stay readable.";
   }
   return "Disabled plugins keep existing records; community, microgrid, and tenant writes fail closed until the plugin is re-enabled.";
 }

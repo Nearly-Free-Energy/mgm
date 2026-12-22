@@ -12,6 +12,7 @@ import {
   CORE_ENTITY_KINDS,
   MGM_BUNDLED_PLUGINS,
   MONITORING_INCIDENT_ENTITY_KIND,
+  SITE_CHECKS_RUN_ENTITY_KIND,
   OPERATION_ENTITY_KIND,
   getRouteOwner,
   matchCatalogPage,
@@ -68,6 +69,7 @@ const SEGMENT_KINDS: Record<string, CatalogEntityKind> = {
   "[periodId]": "billingPeriod",
   "[operationId]": OPERATION_ENTITY_KIND,
   "[incidentId]": MONITORING_INCIDENT_ENTITY_KIND,
+  "[runId]": SITE_CHECKS_RUN_ENTITY_KIND,
 };
 
 /**
@@ -82,6 +84,7 @@ const SEGMENT_KINDS: Record<string, CatalogEntityKind> = {
 const OWN_KINDS: Record<string, MgmPluginName> = {
   [OPERATION_ENTITY_KIND]: "operations",
   [MONITORING_INCIDENT_ENTITY_KIND]: "monitoring",
+  [SITE_CHECKS_RUN_ENTITY_KIND]: "site-checks",
 };
 
 /**
@@ -154,6 +157,9 @@ const PAGE_OWNERS: Record<string, MgmPluginName> = {
   "/organizations/[id]/erpnext": "erpnext",
   "/organizations/[id]/erpnext/mapping": "erpnext",
   "/organizations/[id]/erpnext/postings": "erpnext",
+  "/microgrids/[id]/checks": "site-checks",
+  "/microgrids/[id]/checks/[runId]": "site-checks",
+  "/microgrids/[id]/checks/[runId]/print": "site-checks",
 };
 
 /** URL paths of every page file under src/app, outside api and tests. */

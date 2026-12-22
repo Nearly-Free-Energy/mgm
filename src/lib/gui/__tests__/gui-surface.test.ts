@@ -92,6 +92,7 @@ const SCHEMA_MODULES: Partial<Record<MgmPluginName, string>> = {
   notifying: "@/lib/notifying/schemas",
   monitoring: "@/lib/monitoring/schemas",
   erpnext: "@/lib/erpnext/schemas",
+  "site-checks": "@/lib/site-checks/schemas",
 };
 /** The helper routes parse bodies with. It arrives with the first schemas module; if it moves, change this. */
 const PARSE_BODY = { module: "@/lib/validation/parse-body", name: "parseJsonBody" };
@@ -112,6 +113,7 @@ const SURFACE_MODULES: Partial<Record<MgmPluginName, string>> = {
   notifying: "@/lib/notifying/surface",
   monitoring: "@/lib/monitoring/surface",
   erpnext: "@/lib/erpnext/surface",
+  "site-checks": "@/lib/site-checks/surface",
 };
 
 /** Words that make a declared name look like a secret, alone or with an "s". */

@@ -111,6 +111,8 @@ const IDS: CanaryIds = {
   operationId: "e7400000-0000-4000-800e-000000000001",
   incidentId: "e7400000-0000-4000-800f-000000000001",
   erpnextPostingId: "e7400000-0000-4000-8010-000000000001",
+  checkRunId: "e7400000-0000-4000-8011-000000000001",
+  checkResultId: "e7400000-0000-4000-8012-000000000001",
   unitIds: [1, 2, 3, 4, 5, 6].map((n) => `e7400000-0000-4000-8003-00000000000${n}`),
 };
 const MICROGRIDS = canaryMicrogrids(IDS);

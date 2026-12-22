@@ -43,6 +43,15 @@ import { microgridSetupHref } from "@/lib/microgrid-links";
 // keeps its own literal rather than microgridHref, so the tab named
 // Operations stays on that page if where a microgrid opens changes.
 //
+// Site checks (RFC #525) is a fourth tab, after Setup, drawn only when the
+// layout says the plugin is on for the microgrid's organization
+// (`siteChecks`): its pages are page.tsx pages under this layout, so this
+// nav is the way between them and Setup. The shell's window bar on
+// Operations and Billing does not draw it (sectionTabs keeps the three);
+// there the dock's "Site checks" entry (checks.runs, a legacy nav entry of
+// the plugin's contribution) leads to it. If sectionTabs gains it, change
+// the two lists together.
+//
 // Active-tab match: every tab uses `startsWith` on its segment, so nested
 // routes stay highlighted. The microgrid index highlights nothing;
 // middleware redirects it to Operations.
@@ -53,17 +62,20 @@ const tabs = [
   { label: "Setup",      segment: "setup",      href: microgridSetupHref },
 ] as const;
 
-export function TabNav({ microgridId }: { microgridId: string }) {
+const siteChecksTab = { label: "Site checks", segment: "checks", href: (id: string) => `/microgrids/${id}/checks` } as const;
+
+export function TabNav({ microgridId, siteChecks = false }: { microgridId: string; siteChecks?: boolean }) {
   const pathname = usePathname();
   const base = `/microgrids/${microgridId}`;
+  const shown = siteChecks ? [...tabs, siteChecksTab] : tabs;
 
   return (
     <nav
-      className="flex space-x-1 overflow-x-auto border-b border-border"
+      className="flex space-x-1 overflow-x-auto border-b border-border print:hidden"
       role="tablist"
       aria-label="Microgrid sections"
     >
-      {tabs.map((tab) => {
+      {shown.map((tab) => {
         const href = tab.href(microgridId);
         const isActive = pathname.startsWith(`${base}/${tab.segment}`);
 

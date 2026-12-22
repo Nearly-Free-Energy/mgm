@@ -255,6 +255,16 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   erpnext_mapping_history: ["id"],
   // Its postings: no API role writes them; the retry moves one back to the job (20261215110000).
   erpnext_postings: ["id"],
+  // Site checks' checklists, runs, results, their changes and photos: the
+  // plugin's routes write them, only through database functions
+  // (20261221100000, 20261221110000).
+  check_lists: ["id"],
+  check_list_versions: ["id"],
+  check_lines: ["id"],
+  check_runs: ["id"],
+  check_results: ["id"],
+  check_result_changes: ["id"],
+  check_photos: ["id"],
   // Not served by the database API: read as the database owner for a
   // fixture's appUsers (appRows in ./connected-apps.ts).
   "auth.oauth_consents": ["id"],
@@ -414,6 +424,10 @@ export async function snapshot(
     "erpnext_mapping_history",
     "erpnext_postings",
   ]) {
+    out[table] = await rows(svc, table, [["org_id", orgIds]]);
+  }
+  // Site checks' rows: its routes write them, only through database functions (the service role reads all seven).
+  for (const table of ["check_lists", "check_list_versions", "check_lines", "check_runs", "check_results", "check_result_changes", "check_photos"]) {
     out[table] = await rows(svc, table, [["org_id", orgIds]]);
   }
   Object.assign(out, appRows(appUsers));

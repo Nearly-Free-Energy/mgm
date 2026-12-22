@@ -82,6 +82,11 @@ const ACTION_IDS = [
   "billing.save-invoice-settings",
   "billing.savings-settings",
   "billing.upload-invoice-logo",
+  "checks.add-photo",
+  "checks.import-checklist",
+  "checks.record-result",
+  "checks.start-run",
+  "checks.submit-run",
   "community.create-community",
   "community.create-microgrid",
   "community.create-tenant",
@@ -163,7 +168,7 @@ async function answer(query = ""): Promise<{ body: ActionCatalog; text: string }
 }
 const byId = (body: ActionCatalog) => new Map<string, CatalogEntry>(body.actions.map((a) => [a.id, a]));
 
-async function setPlugin(plugin: "billing" | "payments" | "operations" | "notifying" | "monitoring" | "erpnext", enabled: boolean | null) {
+async function setPlugin(plugin: "billing" | "payments" | "operations" | "notifying" | "monitoring" | "erpnext" | "site-checks", enabled: boolean | null) {
   const svc = await serviceClient();
   const { error } =
     enabled === null
@@ -274,6 +279,7 @@ describe.skipIf(shouldSkip())("GET /api/gui/catalog against the database", () =>
     await setPlugin("notifying", true);
     await setPlugin("monitoring", true);
     await setPlugin("erpnext", true);
+    await setPlugin("site-checks", true);
     const { body } = await answer(`?org=${ORG}`);
     expect(body).toMatchObject({ type: "catalog", scope: "organization", org: ORG, entities: [] });
     expect(body.actions.map((a) => a.id).sort()).toEqual(ACTION_IDS);

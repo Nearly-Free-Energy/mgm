@@ -81,7 +81,7 @@ What it leaves out, which you keep separately ([Recovery inputs](/runbooks/backu
 
 - **The credential encryption key.** The export holds stored credentials only as ciphertext. Without the key they cannot be read ([Credential encryption key](/runbooks/dek)).
 - **The payment worker's secret and address** in Vault.
-- **Uploaded files.** Invoice logos live in Supabase Storage; the export has only their metadata ([Copy Storage files](/runbooks/backup-and-restore#copy-storage-files)).
+- **Uploaded files.** Invoice logos and site check photos live in Supabase Storage; the export has only their metadata ([Copy Storage files](/runbooks/backup-and-restore#copy-storage-files)).
 - **Scheduled jobs and queued outbound requests.**
 - **Supabase Auth's settings**, and the application's configuration in your hosting environment.
 - **Sign-in sessions and similar short-lived Auth records**, so an export cannot be used to resume anyone's session.
@@ -103,6 +103,7 @@ The plugin catalogue names the tables each bundled plugin owns ([`bundled.ts`](h
 | [Tenant app](/plugins/tenant-app) | None | Not applicable |
 | [Investigations](/plugins/operations) | `operations`, `operation_evidence`, `operation_agent_runs` | None. Investigations are deleted 90 days after they end ([Turn plugins on and off](/operate/plugins#what-happens-while-a-plugin-is-off)) |
 | [Assistant](/plugins/assistant) | None | Not applicable |
+| [Site checks](/plugins/site-checks) | `check_lists`, `check_list_versions`, `check_lines`, `check_runs`, `check_results`, `check_result_changes`, `check_photos` | A run's JSON export, with its lines, results, changes and links to its photos ([Site checks](/plugins/site-checks#photos-and-data)). The photo files are in the `site-check-photos` Storage bucket |
 
 Stored credentials (a payment account's secret, a microgrid's OpenEMS credentials, an organization's mail password) are encrypted in these tables and belong in no business export.
 

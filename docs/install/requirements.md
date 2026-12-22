@@ -63,7 +63,7 @@ The `mgm` command line and the assistant bridge are optional. They sign in throu
 
 ### Storage
 
-MGM keeps uploaded invoice logos in the private `invoice-logos` bucket. A database export holds only the metadata of those files, so they need a copy of their own ([Copy Storage files](/runbooks/backup-and-restore#copy-storage-files)).
+MGM keeps uploaded invoice logos in the private `invoice-logos` bucket, and site check photos in the private `site-check-photos` bucket. A database export holds only the metadata of those files, so they need a copy of their own ([Copy Storage files](/runbooks/backup-and-restore#copy-storage-files)).
 
 ### Self-hosted Supabase
 

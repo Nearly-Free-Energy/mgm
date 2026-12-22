@@ -88,6 +88,7 @@ describe("MGM root runtime", () => {
       "notifying-surface",
       "monitoring-surface",
       "erpnext-surface",
+      "site-checks-surface",
       "metering-providers",
       "openems-metering",
       "fixture-metering",
@@ -160,6 +161,7 @@ describe("MGM root runtime", () => {
       "tenant-app",
       "notifying",
       "erpnext",
+      "site-checks",
     ]);
     expect(runtime.mgmSurface.snapshot().guis).toEqual([GRIDTOP_META]);
   });

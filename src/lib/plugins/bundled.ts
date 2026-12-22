@@ -5,7 +5,8 @@
  * so Settings, navigation, and mutation gates cannot drift from each other.
  * Database state lives in `mgm_plugins`. A missing row means the plugin's
  * `defaultEnabled`, which is "enabled" for every plugin but the tenant app,
- * the operations plugin, the assistant, Notifying and Monitoring, so
+ * the operations plugin, the assistant, Notifying, Monitoring, ERPNext and
+ * Site checks, so
  * existing deployments keep working without a backfill.
  */
 
@@ -23,6 +24,7 @@ export const ASSISTANT_PLUGIN_NAME = "assistant" as const;
 export const NOTIFYING_PLUGIN_NAME = "notifying" as const;
 export const MONITORING_PLUGIN_NAME = "monitoring" as const;
 export const ERPNEXT_PLUGIN_NAME = "erpnext" as const;
+export const SITE_CHECKS_PLUGIN_NAME = "site-checks" as const;
 
 export type MgmPluginName =
   | typeof ORGANIZATION_DIRECTORY_PLUGIN_NAME
@@ -36,7 +38,8 @@ export type MgmPluginName =
   | typeof ASSISTANT_PLUGIN_NAME
   | typeof NOTIFYING_PLUGIN_NAME
   | typeof MONITORING_PLUGIN_NAME
-  | typeof ERPNEXT_PLUGIN_NAME;
+  | typeof ERPNEXT_PLUGIN_NAME
+  | typeof SITE_CHECKS_PLUGIN_NAME;
 
 export const ORGANIZATION_DIRECTORY_PLUGIN_VERSION = "0.1.0";
 export const COMMUNITY_MANAGEMENT_PLUGIN_VERSION = "0.1.0";
@@ -50,6 +53,7 @@ export const ASSISTANT_PLUGIN_VERSION = "0.1.0";
 export const NOTIFYING_PLUGIN_VERSION = "0.1.0";
 export const MONITORING_PLUGIN_VERSION = "0.1.0";
 export const ERPNEXT_PLUGIN_VERSION = "0.1.0";
+export const SITE_CHECKS_PLUGIN_VERSION = "0.1.0";
 
 /**
  * The capabilities a catalog entry may list in `provides`. Each is named as a
@@ -158,6 +162,15 @@ export const OPERATION_ENTITY_KIND = "operations.operation" as const;
  * Written here for the same reason: the catalog's pages name it.
  */
 export const MONITORING_INCIDENT_ENTITY_KIND = "monitoring.incident" as const;
+
+/**
+ * The entity kind the site checks plugin declares for its pages: one run of
+ * a checklist at a microgrid, by its id (RFC #525, ADR-013). Its own kind,
+ * resolved through the `organizationOf` the plugin contributes
+ * (src/lib/site-checks/surface.ts). Written here because the catalog's
+ * pages name it.
+ */
+export const SITE_CHECKS_RUN_ENTITY_KIND = "checks.run" as const;
 
 /**
  * A plugin's own entity kind, namespaced by its alias ("operations.operation").
@@ -821,6 +834,55 @@ export const ERPNEXT_PLUGIN: BundledPlugin = {
   ],
 };
 
+export const SITE_CHECKS_PLUGIN: BundledPlugin = {
+  name: SITE_CHECKS_PLUGIN_NAME,
+  // Its gate code is site_checks_disabled (RFC #525, ADR-013 decision 1).
+  alias: "checks",
+  version: SITE_CHECKS_PLUGIN_VERSION,
+  displayName: "Site checks",
+  description:
+    "Checklists worked through at a site: an engineer records each line's status, reading, comment and photos on a phone, line by line, and the office sees the results as they arrive. The same checklist prints on paper. Off until an organization manager turns it on.",
+  // Community management only: a run belongs to a microgrid. Lines confirmed
+  // by monitoring may later link to Monitoring's evidence; that link is
+  // deferred (docs/site-checks.md § 10), so it needs nothing else yet. If
+  // that link is built, decide the dependency then.
+  dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME],
+  core: false,
+  // Off without a state row (ADR-013 decision 1): a run is an organization's
+  // field record and its photos take storage, which a missing row must not
+  // start for every organization.
+  defaultEnabled: false,
+  // The nearest name on the map: a checklist checks that a site and its
+  // equipment are ready and correctly installed, before and after
+  // commissioning. If the map gains a name for site inspection, use that.
+  provides: ["Commission Devices"],
+  // Importing a checklist, starting a run, recording a line, adding a photo,
+  // submitting a run and a run's export, all under this prefix.
+  routes: ["/api/checks"],
+  // Pages served by page.tsx under microgrids/[id]/, inside its layout and
+  // tab nav: the run page is a phone form that saves each line as it
+  // changes and shrinks photos in the browser, which the GUI contract's
+  // kit form does not draw. The run's own kind is checks.run.
+  pages: [
+    // The microgrid's runs, with their counts, Start a run and Import a checklist.
+    { path: "/microgrids/[id]/checks", params: { id: "microgrid" } },
+    // One run, line by line.
+    { path: "/microgrids/[id]/checks/[runId]", params: { id: "microgrid", runId: SITE_CHECKS_RUN_ENTITY_KIND } },
+    // The run as a printable page, blank or filled.
+    { path: "/microgrids/[id]/checks/[runId]/print", params: { id: "microgrid", runId: SITE_CHECKS_RUN_ENTITY_KIND } },
+  ],
+  // check_photos from 20261221110000.
+  tables: [
+    "check_lists",
+    "check_list_versions",
+    "check_lines",
+    "check_runs",
+    "check_results",
+    "check_result_changes",
+    "check_photos",
+  ],
+};
+
 export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   ORGANIZATION_DIRECTORY_PLUGIN,
   COMMUNITY_MANAGEMENT_PLUGIN,
@@ -834,6 +896,7 @@ export const MGM_BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   NOTIFYING_PLUGIN,
   MONITORING_PLUGIN,
   ERPNEXT_PLUGIN,
+  SITE_CHECKS_PLUGIN,
 ] as const;
 
 /** Whether `plugin` is on for an organization with no `mgm_plugins` row for it. */

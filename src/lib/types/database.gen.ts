@@ -305,6 +305,360 @@ export type Database = {
           },
         ]
       }
+      check_lines: {
+        Row: {
+          id: string
+          look_for: string
+          org_id: string
+          position: number
+          reading_max: number | null
+          reading_min: number | null
+          reading_unit: string | null
+          ref: string
+          section: string
+          title: string
+          version_id: string
+          what: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          look_for: string
+          org_id: string
+          position: number
+          reading_max?: number | null
+          reading_min?: number | null
+          reading_unit?: string | null
+          ref: string
+          section: string
+          title: string
+          version_id: string
+          what: string
+        }
+        Update: {
+          id?: string
+          look_for?: string
+          org_id?: string
+          position?: number
+          reading_max?: number | null
+          reading_min?: number | null
+          reading_unit?: string | null
+          ref?: string
+          section?: string
+          title?: string
+          version_id?: string
+          what?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_lines_version"
+            columns: ["version_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_list_versions"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_list_versions: {
+        Row: {
+          check_list_id: string
+          frozen_at: string | null
+          id: string
+          imported_at: string
+          imported_by: string | null
+          line_count: number
+          org_id: string
+          version: string
+        }
+        ComputedFields: never
+        Insert: {
+          check_list_id: string
+          frozen_at?: string | null
+          id?: string
+          imported_at?: string
+          imported_by?: string | null
+          line_count: number
+          org_id: string
+          version: string
+        }
+        Update: {
+          check_list_id?: string
+          frozen_at?: string | null
+          id?: string
+          imported_at?: string
+          imported_by?: string | null
+          line_count?: number
+          org_id?: string
+          version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_list_versions_list"
+            columns: ["check_list_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_lists"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_lists: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          name: string
+          org_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name: string
+          org_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name?: string
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_lists_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      check_photos: {
+        Row: {
+          added_at: string
+          added_by: string | null
+          bytes: number
+          content_type: string
+          height: number | null
+          id: string
+          org_id: string
+          result_id: string
+          storage_path: string
+          taken_at: string | null
+          width: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          added_at?: string
+          added_by?: string | null
+          bytes: number
+          content_type: string
+          height?: number | null
+          id: string
+          org_id: string
+          result_id: string
+          storage_path: string
+          taken_at?: string | null
+          width?: number | null
+        }
+        Update: {
+          added_at?: string
+          added_by?: string | null
+          bytes?: number
+          content_type?: string
+          height?: number | null
+          id?: string
+          org_id?: string
+          result_id?: string
+          storage_path?: string
+          taken_at?: string | null
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_photos_result"
+            columns: ["result_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_results"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_result_changes: {
+        Row: {
+          changed_at: string
+          changed_by: string | null
+          id: string
+          new_comment: string | null
+          new_reading_value: number | null
+          new_status: string
+          old_comment: string | null
+          old_reading_value: number | null
+          old_status: string
+          org_id: string
+          result_id: string
+          revision: number
+        }
+        ComputedFields: never
+        Insert: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          new_comment?: string | null
+          new_reading_value?: number | null
+          new_status: string
+          old_comment?: string | null
+          old_reading_value?: number | null
+          old_status: string
+          org_id: string
+          result_id: string
+          revision: number
+        }
+        Update: {
+          changed_at?: string
+          changed_by?: string | null
+          id?: string
+          new_comment?: string | null
+          new_reading_value?: number | null
+          new_status?: string
+          old_comment?: string | null
+          old_reading_value?: number | null
+          old_status?: string
+          org_id?: string
+          result_id?: string
+          revision?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_result_changes_result"
+            columns: ["result_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_results"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_results: {
+        Row: {
+          comment: string | null
+          id: string
+          line_id: string
+          org_id: string
+          reading_unit: string | null
+          reading_value: number | null
+          recorded_at: string | null
+          recorded_by: string | null
+          revision: number
+          run_id: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          comment?: string | null
+          id?: string
+          line_id: string
+          org_id: string
+          reading_unit?: string | null
+          reading_value?: number | null
+          recorded_at?: string | null
+          recorded_by?: string | null
+          revision?: number
+          run_id: string
+          status?: string
+        }
+        Update: {
+          comment?: string | null
+          id?: string
+          line_id?: string
+          org_id?: string
+          reading_unit?: string | null
+          reading_value?: number | null
+          recorded_at?: string | null
+          recorded_by?: string | null
+          revision?: number
+          run_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_results_line_id_fkey"
+            columns: ["line_id"]
+            isOneToOne: false
+            referencedRelation: "check_lines"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "check_results_run"
+            columns: ["run_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_runs"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
+      check_runs: {
+        Row: {
+          id: string
+          microgrid_id: string
+          org_id: string
+          started_at: string
+          started_by: string | null
+          status: string
+          submitted_at: string | null
+          submitted_by: string | null
+          title: string | null
+          version_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          microgrid_id: string
+          org_id: string
+          started_at?: string
+          started_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          submitted_by?: string | null
+          title?: string | null
+          version_id: string
+        }
+        Update: {
+          id?: string
+          microgrid_id?: string
+          org_id?: string
+          started_at?: string
+          started_by?: string | null
+          status?: string
+          submitted_at?: string | null
+          submitted_by?: string | null
+          title?: string | null
+          version_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "check_runs_microgrid_id_fkey"
+            columns: ["microgrid_id"]
+            isOneToOne: false
+            referencedRelation: "microgrids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "check_runs_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "check_runs_version"
+            columns: ["version_id", "org_id"]
+            isOneToOne: false
+            referencedRelation: "check_list_versions"
+            referencedColumns: ["id", "org_id"]
+          },
+        ]
+      }
       communities: {
         Row: {
           address_city: string | null
@@ -4342,6 +4696,105 @@ export type Database = {
       fn_set_invoice_logo: {
         Args: { _community_id: string; _path: string }
         Returns: boolean
+      }
+      fn_site_checks_add_photo: {
+        Args: {
+          _bytes: number
+          _content_type: string
+          _height?: number
+          _photo_id: string
+          _result_id: string
+          _storage_path: string
+          _taken_at?: string
+          _width?: number
+        }
+        Returns: {
+          added_at: string
+          added_by: string | null
+          bytes: number
+          content_type: string
+          height: number | null
+          id: string
+          org_id: string
+          result_id: string
+          storage_path: string
+          taken_at: string | null
+          width: number | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "check_photos"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_site_checks_import: {
+        Args: { _checklist: Json; _org_id: string }
+        Returns: string
+      }
+      fn_site_checks_record: {
+        Args: {
+          _comment?: string
+          _expected_revision?: number
+          _reading?: number
+          _result_id: string
+          _status: string
+        }
+        Returns: {
+          comment: string | null
+          id: string
+          line_id: string
+          org_id: string
+          reading_unit: string | null
+          reading_value: number | null
+          recorded_at: string | null
+          recorded_by: string | null
+          revision: number
+          run_id: string
+          status: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "check_results"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      fn_site_checks_require_staff: {
+        Args: { _org_id: string }
+        Returns: undefined
+      }
+      fn_site_checks_run_counts: {
+        Args: { _microgrid_id: string }
+        Returns: {
+          counts: Json
+          run_id: string
+        }[]
+      }
+      fn_site_checks_start_run: {
+        Args: { _microgrid_id: string; _title?: string; _version_id: string }
+        Returns: string
+      }
+      fn_site_checks_submit_run: {
+        Args: { _run_id: string }
+        Returns: {
+          id: string
+          microgrid_id: string
+          org_id: string
+          started_at: string
+          started_by: string | null
+          status: string
+          submitted_at: string | null
+          submitted_by: string | null
+          title: string | null
+          version_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "check_runs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       fn_tenant_access_count: {
         Args: { _tenant_ids: string[] }
