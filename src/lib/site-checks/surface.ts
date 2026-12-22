@@ -7,14 +7,21 @@ import "server-only";
  * an action can name a run (`checks.run`) or a result (`checks.result`) and
  * the host resolves it to its organization.
  *
- * Its pages are page.tsx pages under microgrids/[id]/, not views: the run
- * page is a phone form that saves each line as it changes and shrinks
- * photos in the browser before it sends them, which the kit's form does not
- * draw. So the navigation entry is `legacy: true`, and no view or watcher is
- * contributed; an assistant reads nothing of this plugin (ASSISTANT_READING
- * "refused", contribution-schema.ts). If a view of runs is contributed
- * later, it goes through that list's review against ADR-007, and its photos
- * stay out of every model (ADR-013 decision 7).
+ * Its pages are page.tsx pages under microgrids/[id]/: the run page is a
+ * phone form that saves each line as it changes and shrinks photos in the
+ * browser before it sends them, which the kit's form does not draw. So the
+ * navigation entry is `legacy: true`, and a browser is served those pages.
+ *
+ * It also contributes two views at the same paths (#525, ./views-model.ts),
+ * which the host serves to GET /api/gui/view and so to `mgm view`: a
+ * microgrid's runs (`checks.runs`) and one run, line by line (`checks.run`).
+ * Their catalog pages keep their page.tsx (no `servedBy`), so a browser
+ * still gets the pages and the views are reached by their paths. Neither is
+ * attached to the microgrid, whose tab is the page's. They carry no photo,
+ * photo link or storage path (ADR-013 decision 7) and no person, and a
+ * line's comment only in the run view's ext. Neither is marked for an
+ * assistant (ASSISTANT_READING "refused", contribution-schema.ts): that is
+ * its own pull request against ADR-007 decisions 6 and 7.
  *
  * Every action is `humanOnly` and `targeted: false`: no other plugin's view
  * is the place to record a site's checks, and each starts from this
@@ -34,6 +41,9 @@ import "server-only";
 import type { Contribution, InstallationRequest } from "@/lib/gui/surface";
 import { SITE_CHECKS_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { CHECKLIST_FILE, PHOTO_FILE } from "./files";
+import { RUN_EXAMPLES, RUNS_EXAMPLES } from "./views-examples";
+import { loadRunsView, loadRunView } from "./views";
+import { RUN_EXT_SCHEMA, RUN_KEYS, RUN_VIEW, RunExt, RUNS_KEYS, RUNS_VIEW } from "./views-model";
 import {
   ADD_PHOTO_ACTION,
   IMPORT_CHECKLIST_ACTION,
@@ -91,6 +101,33 @@ export const SITE_CHECKS_SURFACE: Contribution = {
       href: "/microgrids/[id]/checks",
       needs: ["microgrid"],
       legacy: true,
+    },
+  ],
+  views: [
+    {
+      // The page.tsx page at this path is what a browser gets; GET /api/gui/view serves this.
+      id: RUNS_VIEW,
+      kind: "collection",
+      path: "/microgrids/[id]/checks",
+      params: { id: "microgrid" },
+      entity: "id",
+      cost: "db",
+      declares: { keys: RUNS_KEYS },
+      examples: RUNS_EXAMPLES,
+      load: loadRunsView,
+    },
+    {
+      id: RUN_VIEW,
+      kind: "collection",
+      path: "/microgrids/[id]/checks/[runId]",
+      params: { id: "microgrid", runId: RUN_ENTITY_KIND },
+      entity: "runId",
+      cost: "db",
+      declares: { keys: RUN_KEYS },
+      // Each line's comment, by its ref: kept out of the cells (./views-model.ts).
+      ext: { schema: RUN_EXT_SCHEMA, zod: RunExt },
+      examples: RUN_EXAMPLES,
+      load: loadRunView,
     },
   ],
   actions: [

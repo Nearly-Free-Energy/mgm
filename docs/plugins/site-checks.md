@@ -106,3 +106,18 @@ Only staff of the organization read these, and only through MGM's database funct
 The plugin's writes are in the catalog of the organization's actions, for the `mgm` command line, as `checks.import-checklist`, `checks.start-run`, `checks.record-result`, `checks.add-photo` and `checks.submit-run`. Each is offered to people only, never to an assistant.
 
 `checks.record-result` takes an optional `revision`: the line's revision the change is based on. With it, a change to a line changed since is refused (409 `site_checks_result_changed`); without it, the change is saved over whatever the line holds.
+
+## Reading runs from the command line
+
+The runs page and a run's page are also served as views, at the same addresses, so the `mgm` command line reads them:
+
+```sh
+mgm view /microgrids/<microgrid id>/checks            # the microgrid's runs, with their counts by status
+mgm view /microgrids/<microgrid id>/checks/<run id>   # one run, line by line
+```
+
+The first, `checks.runs`, lists each run with its title (or checklist), checklist and version, state, when it was started and submitted, and how many of its lines meet, fail, need clarifying, do not apply, are left to monitoring and are still open. It offers *Start a run*.
+
+The second, `checks.run`, lists each line with its reference, section, title, what to check and what to look for, its status, its reading and unit, its limits, how many photos it has and when it was recorded. It offers *Submit the run* and, on each line, *Record a line*, while the run is in progress. A line's comment is not in its row: it is in the view's extra data (`checks.run@1`, with `--json`), by the line's reference. Neither view carries the photos, a link to one or who recorded a line; a run's export gives those.
+
+Both stay readable while Site checks is off, as the pages do, with the actions disabled.

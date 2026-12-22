@@ -109,10 +109,15 @@ a choice open. None of them changes a decision.
   navigation), like the other microgrid tabs, because the run page saves
   each line as it changes, which a view's request-and-answer model does not
   fit. The writes are still described actions (`checks.*`), so the command
-  line and the action catalog reach them. Since no view exists, the
-  assistant reads nothing of Site checks yet (`ASSISTANT_READING` is
-  `refused`); letting it read counts and statuses, as decision 7 allows,
-  waits for a view.
+  line and the action catalog reach them. A microgrid's runs and one run
+  are now also contributed as views at the pages' own paths (`checks.runs`,
+  `checks.run`, #528), so the command line reads them with `mgm view`; the
+  pages stay as they are and are still what a browser gets. Neither view is
+  marked for an assistant, so the assistant still reads nothing of Site
+  checks (`ASSISTANT_READING` is `refused`); letting it read counts and
+  statuses, as decision 7 allows, is its own pull request.
+  The views carry no photo, photo link, storage path or person, and a
+  line's comment only in the run view's ext, never in a cell.
 - **Access is organization-wide, deliberately.** Decision 1's "isolation
   from the existing RLS helpers" is `user_can_access_org` on every table and
   function. MGM's staff roles (super admin, organization manager) are all

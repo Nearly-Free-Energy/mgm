@@ -148,6 +148,11 @@ comments and text chunks; only a JPEG's orientation is kept.
   access only. The table comes with slice 3.
 - Data export includes runs, results and photos; deletion follows the
   microgrid.
+- The runs list and a run are also served as views at the pages' own
+  paths (`checks.runs`, `checks.run`), for the command line's `mgm view`
+  (#525). They carry statuses, readings, limits, counts and dates, a
+  line's comment only in the run view's ext (`checks.run@1`), and no photo,
+  photo link, storage path or person.
 - The assistant reads nothing of Site checks in this RFC. Any reading is a
   later pull request reviewed against ADR-007; photos are never sent to a
   model provider.
