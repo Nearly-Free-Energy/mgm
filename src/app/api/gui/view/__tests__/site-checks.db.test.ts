@@ -11,7 +11,10 @@
  * comment only in the ext; that another organization's manager and a tenant
  * get a plain 404 for both; that a run under another microgrid's path is a
  * 404; and that while Site checks is off the runs stay readable, as on the
- * pages (ADR-013), under the gate's notice with the actions disabled.
+ * pages (ADR-013), under the gate's notice with the actions disabled. Neither
+ * view is marked for an assistant, so an agent client of the manager gets
+ * a 404 for both while the assistant is on (and the assistant gate's 409
+ * while it is off).
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -20,16 +23,23 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assertEnvironmentReady,
   cleanupTestData,
+  clientAs,
   createTestUser,
+  mintAgentJwt,
   runAsDatabaseOwner,
   serviceClient,
   shouldSkip,
+  TEST_AGENT_CLIENT_ID,
   type TestUser,
 } from "@/lib/supabase/__tests__/rls.helpers";
+import { recordCaller } from "@/lib/runtime/caller";
 
 let caller: TestUser | null = null;
+/** An agent client's, when the request is an assistant's: built on the person's agent token (mgm_agent). */
+let agentClient: ReturnType<typeof clientAs> | null = null;
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => {
+    if (agentClient) return agentClient;
     if (!caller) throw new Error("[site-checks.db] no caller");
     return caller.client;
   },
@@ -88,6 +98,18 @@ const view = (href: string) => GET(new NextRequest(`http://localhost/api/gui/vie
 const as = async (user: TestUser, href: string) => {
   caller = user;
   return view(href);
+};
+/** The same request as an agent client of `user`, the way createClient builds one from a client's token. */
+const asAgent = async (user: TestUser, href: string) => {
+  caller = user;
+  agentClient = clientAs(await mintAgentJwt(user.userId));
+  recordCaller(agentClient, { kind: "agent", clientId: TEST_AGENT_CLIENT_ID });
+  try {
+    // An assistant names the organization it reads in (`org`).
+    return await GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}&org=${ORG}`));
+  } finally {
+    agentClient = null;
+  }
 };
 const runsHref = (mg = MG) => `/microgrids/${mg}/checks`;
 const runHref = (run = runId, mg = MG) => `/microgrids/${mg}/checks/${run}`;
@@ -267,6 +289,27 @@ desc("the run view through the host", () => {
       expect([...model.actions, ...model.body.rows.flatMap((r) => r.actions)].every((a) => !a.enabled)).toBe(true);
     } finally {
       await setSiteChecks(true);
+    }
+  });
+});
+
+desc("an agent client", () => {
+  // Neither view is marked agent: "read" (ASSISTANT_READING "refused"), so
+  // dispatchView answers an agent client NOT_FOUND before any read once the
+  // assistant's gate lets it through; with the assistant off, that gate
+  // refuses first (agentView).
+  it.each([false, true])("is never served either view: a 404 with the assistant on, the assistant gate's 409 with it off (on: %s)", async (on) => {
+    const svc = await serviceClient();
+    const { error } = await svc
+      .from("mgm_plugins")
+      .upsert({ org_id: ORG, plugin_name: "assistant", version: "1", enabled: on }, { onConflict: "org_id,plugin_name" });
+    if (error) throw new Error(`[site-checks.db] mgm_plugins assistant: ${error.message}`);
+    for (const href of [runsHref(), runHref()]) {
+      const res = await asAgent(manager, href);
+      const text = await res.text();
+      expect(res.status, `${href} ${text}`).toBe(on ? 404 : 409);
+      expect(text).not.toContain("Before commissioning");
+      expect(text).not.toContain("Mounted on timber");
     }
   });
 });
