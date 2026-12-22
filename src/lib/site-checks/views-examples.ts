@@ -67,6 +67,7 @@ const SUBMITTED: RunShown = {
 
 const line = (n: number, over: Partial<LineShown>): LineShown => ({
   resultId: result(n),
+  revision: 0,
   position: n,
   ref: `A.${n}`,
   section: "Earthing",
@@ -86,13 +87,14 @@ const line = (n: number, over: Partial<LineShown>): LineShown => ({
 });
 
 const LINES: LineShown[] = [
-  line(1, { unit: "Ω", max: 10, status: "meets", readingValue: 4.2, readingUnit: "Ω", photos: 1, recordedAt: "2026-12-18T08:05:00Z" }),
+  line(1, { unit: "Ω", max: 10, status: "meets", readingValue: 4.2, readingUnit: "Ω", photos: 1, revision: 1, recordedAt: "2026-12-18T08:05:00Z" }),
   line(2, {
     section: "Inverter",
     title: "Inverter mounted on a non-combustible wall",
     status: "fails",
     comment: "Mounted on timber; a fire board is needed.",
     photos: 2,
+    revision: 2,
     recordedAt: "2026-12-18T08:20:00Z",
   }),
   line(3, {
@@ -104,6 +106,7 @@ const LINES: LineShown[] = [
     status: "meets",
     readingValue: 231,
     readingUnit: "V",
+    revision: 1,
     recordedAt: "2026-12-18T08:31:00Z",
   }),
   line(4, { section: "Labels", title: "Isolator labels fitted", what: "", lookFor: "" }),
@@ -167,7 +170,7 @@ export const RUN_EXAMPLES: readonly ModelOf<"collection">[] = [
     RUN_VIEW,
     runModel(
       SUBMITTED,
-      LINES.map((l) => (l.status === "open" ? { ...l, status: "not_applicable" as const, recordedAt: "2026-12-01T11:50:00Z" } : l.status === "fails" ? { ...l, status: "meets" as const, comment: null } : l)),
+      LINES.map((l) => (l.status === "open" ? { ...l, status: "not_applicable" as const, revision: 1, recordedAt: "2026-12-01T11:50:00Z" } : l.status === "fails" ? { ...l, status: "meets" as const, revision: 3, comment: null } : l)),
     ),
     false,
   ),

@@ -577,6 +577,12 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
    * result id so a reader sees which lines had a comment withheld, never
    * what it said.
    *
+   * Withheld too: each line's revision (`lines.revision`, #531). It names
+   * nobody, but only a save uses it and an assistant records nothing, so
+   * mgm_agent is not granted it and the loader does not select it for an
+   * agent client. If an assistant comes to need it, that is a grant to
+   * review against ADR-007.
+   *
    * Never photos (ADR-013 decision 7): no photo, photo link or storage path
    * is in the view; the count is read from `check_photos` by id and result
    * id only, and mgm_agent is granted no `storage_path`, no storage object
@@ -595,10 +601,10 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
         "ref", "section", "line", "requirement", "look_for", "status", "reading", "limits", "photos",
         "recorded",
       ],
-      ext: { schema: "checks.run@1", paths: ["lines", "lines.comment", "lines.ref", "lines.result", "title"] },
+      ext: { schema: "checks.run@2", paths: ["lines", "lines.comment", "lines.ref", "lines.result", "lines.revision", "title"] },
     },
     links: [],
-    withhold: { ext: ["lines.comment", "title"] },
+    withhold: { ext: ["lines.comment", "lines.revision", "title"] },
     agentClient: true,
   },
 ];

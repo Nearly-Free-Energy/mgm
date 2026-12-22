@@ -100,9 +100,10 @@ How the first two slices carry out the decisions above, where the design left
 a choice open. None of them changes a decision.
 
 - **The revision a save names is optional in the API.** The run page always
-  sends it. The command line cannot read a line's revision yet, so a save
-  without one is not checked until a read of the revision reaches the
-  command line.
+  sends it. The `checks.run` view carries each line's revision in its ext
+  (`checks.run@2`) and in the starting values of *Record a line* (#531), so
+  `mgm do` from that view sends it too. A save that names none, such as one
+  started by id, is not checked.
 
 - **Pages are plain pages, not GUI views.** The Site checks tab, the run page
   and the print view are served outside the GUI contract (`legacy: true`
@@ -117,12 +118,12 @@ a choice open. None of them changes a decision.
   7; `ASSISTANT_READING` is `per view`), as decision 7 allows: it reads
   each run's checklist and version, state, dates and counts per status, and
   each line's checklist text, status, reading, limits, photo count and
-  recorded time. It never reads a run's title or a line's comment, which
+  recorded time. It never reads a run's title or a line's comment or revision, which
   the views carry only in their exts and the entries withhold, nor a photo,
   photo link, storage path or person, which neither view carries. An agent
   client reads them only while the assistant and Site checks are both on
   for the organization, under column grants that leave the title, comment,
-  people and photo paths out (20261221120000). It writes nothing.
+  revision, people and photo paths out (20261221120000). It writes nothing.
 - **Access is organization-wide, deliberately.** Decision 1's "isolation
   from the existing RLS helpers" is `user_can_access_org` on every table and
   function. MGM's staff roles (super admin, organization manager) are all

@@ -72,7 +72,9 @@ retest does not erase the first finding. Each save names the revision it
 was based on; a save over a line someone changed since is refused as a
 conflict (409 `site_checks_result_changed`), which the run page shows
 instead of retrying. A save of the values the line already holds is
-answered whatever revision it names, so sending it again is safe.
+answered whatever revision it names, so sending it again is safe. The
+command line sends the revision too when it records a line from the run's
+view.
 
 "Monitoring" is a status and a way a line is confirmed, never an action.
 
@@ -151,16 +153,15 @@ comments and text chunks; only a JPEG's orientation is kept.
 - The runs list and a run are also served as views at the pages' own
   paths (`checks.runs`, `checks.run`), for the command line's `mgm view`
   (#525). They carry statuses, readings, limits, counts and dates, a
-  run's title and a line's comment only in their exts (`checks.runs@1`,
-  `checks.run@1`), and no photo, photo link, storage path or person. Their
+  run's title and a line's comment and revision only in their exts
+  (`checks.runs@1`, `checks.run@2`), and no photo, photo link, storage path or person. Their
   follow-up marks both for an assistant, reviewed against ADR-007 decisions
-  6 and 7: run titles and comments are withheld, the checklist's text is
+  6 and 7: run titles, comments and revisions are withheld, the checklist's text is
   read, an agent client reads them only while the assistant and Site
   checks are both on, and its role is granted only the columns they read
   (20261221120000).
-- The assistant reads nothing of Site checks in this RFC. Any reading is a
-  later pull request reviewed against ADR-007; photos are never sent to a
-  model provider.
+- Photos are never sent to a model provider, and an assistant writes nothing
+  of Site checks. It reads the two views above and nothing else.
 - Photos uploaded but never recorded are cleaned up, and photo storage is
   watched per organization.
 

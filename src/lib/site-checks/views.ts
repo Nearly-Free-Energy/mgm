@@ -20,7 +20,7 @@ import "server-only";
  *
  * For an agent client (mgm_agent) the same reads run under the role's
  * column grants and policies (20261221120000), without a run's title or a
- * line's comment.
+ * line's comment or revision.
  * Its RESTRICTIVE policies read nothing while the assistant or Site checks
  * is off, and the host refuses an agent client before the loader runs then.
  */
@@ -96,6 +96,7 @@ type ResultRow = {
   reading_value: number | string | null;
   reading_unit: string | null;
   comment?: string | null;
+  revision?: number;
   recorded_at: string | null;
   check_lines: {
     position: number;
@@ -111,9 +112,9 @@ type ResultRow = {
 };
 
 const LINE_COLUMNS = "check_lines!inner(position, ref, section, title, what, look_for, reading_unit, reading_min, reading_max)";
-const RESULT_COLUMNS = `id, status, reading_value, reading_unit, comment, recorded_at, ${LINE_COLUMNS}`;
-// An agent client's token runs as mgm_agent, which is granted no comment and
-// no run title (20261221120000): its entries withhold both from the exts
+const RESULT_COLUMNS = `id, status, reading_value, reading_unit, comment, revision, recorded_at, ${LINE_COLUMNS}`;
+// An agent client's token runs as mgm_agent, which is granted no comment,
+// no revision and no run title (20261221120000): its entries withhold them from the exts
 // anyway (src/lib/gui/assistant-reads.ts), so the loaders do not read them.
 const AGENT_RESULT_COLUMNS = `id, status, reading_value, reading_unit, recorded_at, ${LINE_COLUMNS}`;
 
@@ -173,6 +174,7 @@ export async function loadRunView(req: SurfaceRequest): Promise<Loaded<LoadedMod
         counts[r.status] += 1;
         return {
           resultId: r.id,
+          revision: r.revision ?? null,
           position: r.check_lines.position,
           ref: r.check_lines.ref,
           section: r.check_lines.section,

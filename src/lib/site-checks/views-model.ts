@@ -20,7 +20,7 @@
  * title, what to check and what to look for, from the imported checklist),
  * as well as a line's comment (written on site). A run's title and a line's
  * comment are carried only in the views' exts (`checks.runs@1`'s
- * `runs[].title`; `checks.run@1`'s `title` and `lines[].comment`, keyed by
+ * `runs[].title`; `checks.run@2`'s `title` and `lines[].comment`, keyed by
  * the run's id and the line's ref), never in a cell, the view's title or an
  * entity's label, which name a run by its checklist and version. So a reader
  * that must not see them can be given the model with those ext paths set to
@@ -28,6 +28,12 @@
  * decision 8, withheld ext paths; src/lib/gui/assistant-reads.ts withholds
  * all three). The checklist's text stays in the cells. If a title or a
  * comment moves into a cell, that stops being possible.
+ *
+ * A line's revision is in the ext too (`lines[].revision`) and, while the run
+ * is open, in the prefill of its Record a line, so a save started from the
+ * view names the revision it is based on and is refused if the line has
+ * changed since (#531). It is null for an agent client, whose role is not
+ * granted it, and withheld from every assistant, which records nothing.
  */
 import { z } from "zod";
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
@@ -70,14 +76,15 @@ export const RunsExt = z.strictObject({
 });
 export type RunsExt = z.infer<typeof RunsExt>;
 
-/** The run view's ext: the run's title, and each line's comment by its ref and result, in the lines' order. */
-export const RUN_EXT_SCHEMA = "checks.run@1" as const;
+/** The run view's ext: the run's title, and each line's revision and comment by its ref and result, in the lines' order. */
+export const RUN_EXT_SCHEMA = "checks.run@2" as const;
 export const RunExt = z.strictObject({
   title: z.string().nullable(),
   lines: z.array(
     z.strictObject({
       ref: z.string(),
       result: z.string(),
+      revision: z.number().int().min(0).nullable(),
       comment: z.string().nullable(),
     }),
   ),
@@ -102,6 +109,8 @@ export interface RunShown {
 /** A line of a run with its result, as the run view shows it. */
 export interface LineShown {
   resultId: string;
+  /** How many times the line has changed; null when the caller may not read it (an agent client). */
+  revision: number | null;
   position: number;
   ref: string;
   section: string;
@@ -246,10 +255,19 @@ export function buildRunModel({
         recorded: line.recordedAt === null ? fmt.empty() : fmt.datetime(line.recordedAt, tz),
       },
       // Recording a line sends its whole result (RecordResultBody); offered while the run is open.
-      actions: open ? [{ action: RECORD_RESULT_ACTION.id, params: { resultId: line.resultId } }] : [],
+      // It starts with the line's revision alone, never its values: the person gives those.
+      actions: open
+        ? [
+            {
+              action: RECORD_RESULT_ACTION.id,
+              params: { resultId: line.resultId },
+              ...(line.revision === null ? {} : { prefill: { revision: line.revision } }),
+            },
+          ]
+        : [],
     };
   });
-  const ext: RunExt = { title: run.title, lines: lines.map((l) => ({ ref: l.ref, result: l.resultId, comment: l.comment })) };
+  const ext: RunExt = { title: run.title, lines: lines.map((l) => ({ ref: l.ref, result: l.resultId, revision: l.revision, comment: l.comment })) };
   return {
     title: runName(run),
     subtitle: [
