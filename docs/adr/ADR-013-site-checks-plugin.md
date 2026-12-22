@@ -112,12 +112,17 @@ a choice open. None of them changes a decision.
   line and the action catalog reach them. A microgrid's runs and one run
   are now also contributed as views at the pages' own paths (`checks.runs`,
   `checks.run`, #528), so the command line reads them with `mgm view`; the
-  pages stay as they are and are still what a browser gets. Neither view is
-  marked for an assistant, so the assistant still reads nothing of Site
-  checks (`ASSISTANT_READING` is `refused`); letting it read counts and
-  statuses, as decision 7 allows, is its own pull request.
-  The views carry no photo, photo link, storage path or person, and a
-  line's comment only in the run view's ext, never in a cell.
+  pages stay as they are and are still what a browser gets. Both views are
+  marked for an assistant (#530, reviewed against ADR-007 decisions 6 and
+  7; `ASSISTANT_READING` is `per view`), as decision 7 allows: it reads
+  each run's checklist and version, state, dates and counts per status, and
+  each line's checklist text, status, reading, limits, photo count and
+  recorded time. It never reads a run's title or a line's comment, which
+  the views carry only in their exts and the entries withhold, nor a photo,
+  photo link, storage path or person, which neither view carries. An agent
+  client reads them only while the assistant and Site checks are both on
+  for the organization, under column grants that leave the title, comment,
+  people and photo paths out (20261221120000). It writes nothing.
 - **Access is organization-wide, deliberately.** Decision 1's "isolation
   from the existing RLS helpers" is `user_can_access_org` on every table and
   function. MGM's staff roles (super admin, organization manager) are all

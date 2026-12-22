@@ -414,13 +414,15 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // If a view of it that carries none of those is ever to be read, that is
   // its own pull request against decisions 6 and 7.
   erpnext: "refused",
-  // Its pages are page.tsx pages outside the contract, and it contributes
-  // two views at their paths for the command line (#525), `checks.runs` and
-  // `checks.run`, neither marked for an assistant. Its results may be read
-  // by an assistant (counts and statuses, docs/site-checks.md § 9), never
-  // its photos (ADR-013 decision 7); that is its own pull request against
-  // ADR-007 decisions 6 and 7. Until then, refused.
-  "site-checks": "refused",
+  // "per view" since the pull request that lists its two views (#525):
+  // `checks.runs` and `checks.run`, at the page.tsx pages' paths, carry a
+  // run's statuses, readings, limits, counts and dates, and the checklist's
+  // text. A run's title and a line's comment are only in the exts, and the
+  // entries withhold them; no photo, photo link or storage path (ADR-013
+  // decision 7) and no person is in either view. If a view of this plugin
+  // comes to carry a photo, a person, or a title or comment outside an ext,
+  // revisit this with its entries.
+  "site-checks": "per view",
 };
 
 /**

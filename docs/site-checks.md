@@ -151,8 +151,13 @@ comments and text chunks; only a JPEG's orientation is kept.
 - The runs list and a run are also served as views at the pages' own
   paths (`checks.runs`, `checks.run`), for the command line's `mgm view`
   (#525). They carry statuses, readings, limits, counts and dates, a
-  line's comment only in the run view's ext (`checks.run@1`), and no photo,
-  photo link, storage path or person.
+  run's title and a line's comment only in their exts (`checks.runs@1`,
+  `checks.run@1`), and no photo, photo link, storage path or person. Their
+  follow-up marks both for an assistant, reviewed against ADR-007 decisions
+  6 and 7: run titles and comments are withheld, the checklist's text is
+  read, an agent client reads them only while the assistant and Site
+  checks are both on, and its role is granted only the columns they read
+  (20261221120000).
 - The assistant reads nothing of Site checks in this RFC. Any reading is a
   later pull request reviewed against ADR-007; photos are never sent to a
   model provider.

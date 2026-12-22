@@ -18,12 +18,16 @@
  * Free text is in several places: a run's title (typed when it is
  * started), and the checklist's own text (its name and each line's section,
  * title, what to check and what to look for, from the imported checklist),
- * as well as a line's comment (written on site). A line's comment is
- * carried in the run view's ext (`checks.run@1`, `lines[].comment`, keyed by
- * the line's ref), never in a cell, so that a reader that must not see it
- * can be given the model with that ext path set to null, which is the only
- * kind of withholding the GUI contract has (ADR-007 decision 8, withheld ext
- * paths). If comments move into a cell, that stops being possible.
+ * as well as a line's comment (written on site). A run's title and a line's
+ * comment are carried only in the views' exts (`checks.runs@1`'s
+ * `runs[].title`; `checks.run@1`'s `title` and `lines[].comment`, keyed by
+ * the run's id and the line's ref), never in a cell, the view's title or an
+ * entity's label, which name a run by its checklist and version. So a reader
+ * that must not see them can be given the model with those ext paths set to
+ * null, which is the only kind of withholding the GUI contract has (ADR-007
+ * decision 8, withheld ext paths; src/lib/gui/assistant-reads.ts withholds
+ * all three). The checklist's text stays in the cells. If a title or a
+ * comment moves into a cell, that stops being possible.
  */
 import { z } from "zod";
 import type { Fmt, LoadedModel } from "@/lib/gui/surface";
@@ -59,9 +63,17 @@ export const RUNS_LIMIT = 200;
 
 export const RUNS_TITLE = "Site checks";
 
-/** The run view's ext: each line's comment, by its ref and result, in the lines' order. */
+/** The runs view's ext: each run's title, by its id, in the rows' order. */
+export const RUNS_EXT_SCHEMA = "checks.runs@1" as const;
+export const RunsExt = z.strictObject({
+  runs: z.array(z.strictObject({ run: z.string(), title: z.string().nullable() })),
+});
+export type RunsExt = z.infer<typeof RunsExt>;
+
+/** The run view's ext: the run's title, and each line's comment by its ref and result, in the lines' order. */
 export const RUN_EXT_SCHEMA = "checks.run@1" as const;
 export const RunExt = z.strictObject({
+  title: z.string().nullable(),
   lines: z.array(
     z.strictObject({
       ref: z.string(),
@@ -113,8 +125,11 @@ type Row = LoadedModel<"collection">["body"]["rows"][number];
 const zoneOf = (tz: string | null) => (tz !== null && isSupportedTimezone(tz) ? tz : "UTC");
 const textOr = (fmt: Fmt, s: string | null) => (s === null || s === "" ? fmt.empty() : fmt.text(s));
 
-/** A run's name: its title, or its checklist's. */
-export const runName = (run: Pick<RunShown, "title" | "checklist">) => run.title ?? run.checklist;
+/**
+ * A run's name in a view: its checklist and version. Never its title, which
+ * is free text carried only in the ext (see the header).
+ */
+export const runName = (run: Pick<RunShown, "checklist" | "version">) => `${run.checklist}, version ${run.version}`;
 
 /** "3 meets · 1 fails · 0 clarify · 2 not applicable · 0 monitoring · 4 open". */
 export function countsText(counts: StatusCounts): string {
@@ -167,6 +182,7 @@ export function buildRunsModel({
       actions: [],
     };
   });
+  const ext: RunsExt = { runs: runs.map((run) => ({ run: run.id, title: run.title })) };
   return {
     title: RUNS_TITLE,
     ...(total > runs.length ? { subtitle: `The newest ${runs.length} of ${total} runs.` } : {}),
@@ -193,6 +209,7 @@ export function buildRunsModel({
         action: start,
       },
     },
+    ext: { schema: RUNS_EXT_SCHEMA, data: ext },
   };
 }
 
@@ -232,11 +249,10 @@ export function buildRunModel({
       actions: open ? [{ action: RECORD_RESULT_ACTION.id, params: { resultId: line.resultId } }] : [],
     };
   });
-  const ext: RunExt = { lines: lines.map((l) => ({ ref: l.ref, result: l.resultId, comment: l.comment })) };
+  const ext: RunExt = { title: run.title, lines: lines.map((l) => ({ ref: l.ref, result: l.resultId, comment: l.comment })) };
   return {
     title: runName(run),
     subtitle: [
-      `${run.checklist}, version ${run.version}`,
       `started ${started}`,
       ...(submitted ? [`submitted ${submitted}`] : []),
       countsText(run.counts),

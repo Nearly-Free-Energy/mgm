@@ -87,17 +87,22 @@ export interface RunSummary {
   lines: number;
 }
 
-type RunRow = Pick<CheckRun, "id" | "title" | "status" | "started_at" | "submitted_at" | "version_id"> & {
+type RunRow = Pick<CheckRun, "id" | "status" | "started_at" | "submitted_at" | "version_id"> & {
+  title?: CheckRun["title"];
   check_list_versions: { version: string; line_count: number; check_lists: { name: string } };
 };
 
 const RUN_COLUMNS =
   "id, title, status, started_at, submitted_at, version_id, check_list_versions!inner(version, line_count, check_lists!inner(name))";
+// Without the title, for a reader granted no title: an agent client's token
+// (mgm_agent, 20261221120000), which the runs view reads with (./views.ts).
+const RUN_COLUMNS_UNTITLED =
+  "id, status, started_at, submitted_at, version_id, check_list_versions!inner(version, line_count, check_lists!inner(name))";
 
 function summaryOf(row: RunRow, counts: StatusCounts): RunSummary {
   return {
     id: row.id,
-    title: row.title,
+    title: row.title ?? null,
     status: row.status as RunStatus,
     startedAt: row.started_at,
     submittedAt: row.submitted_at,
@@ -108,13 +113,16 @@ function summaryOf(row: RunRow, counts: StatusCounts): RunSummary {
   };
 }
 
-/** A microgrid's runs, newest first, each with how many of its lines are in each status. */
-export async function listRuns(supabase: SupabaseClient, microgridId: string): Promise<RunSummary[]> {
+/**
+ * A microgrid's runs, newest first, each with how many of its lines are in
+ * each status. With `untitled`, no title is read and each is null.
+ */
+export async function listRuns(supabase: SupabaseClient, microgridId: string, { untitled = false } = {}): Promise<RunSummary[]> {
   const runs = await readPages<RunRow>(
     (from, to) =>
       supabase
         .from("check_runs")
-        .select(RUN_COLUMNS)
+        .select(untitled ? RUN_COLUMNS_UNTITLED : RUN_COLUMNS)
         .eq("microgrid_id", microgridId)
         .order("started_at", { ascending: false })
         .order("id")

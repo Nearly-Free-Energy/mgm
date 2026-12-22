@@ -99,7 +99,7 @@ Only staff of the organization read these, and only through MGM's database funct
 - **Sign-off** by a registered engineer, which locks the run, and the **report PDF** for the customer (slice 3).
 - **A send queue** that keeps changes and photos on the phone while there is no signal and sends them later (slice 4). Today a change made with no signal fails to save and its card offers *Retry*.
 - **The test certificate** (slice 5).
-- Editing a checklist in the app, CSV import, and the assistant reading runs. These are deferred ([design](/site-checks), § 12).
+- Editing a checklist in the app and CSV import. These are deferred ([design](/site-checks), § 12).
 
 ## Actions
 
@@ -116,8 +116,19 @@ mgm view /microgrids/<microgrid id>/checks            # the microgrid's runs, wi
 mgm view /microgrids/<microgrid id>/checks/<run id>   # one run, line by line
 ```
 
-The first, `checks.runs`, lists each run with its title (or checklist), checklist and version, state, when it was started and submitted, and how many of its lines meet, fail, need clarifying, do not apply, are left to monitoring and are still open. It offers *Start a run*.
+The first, `checks.runs`, lists each run, named by its checklist and version, with its state, when it was started and submitted, and how many of its lines meet, fail, need clarifying, do not apply, are left to monitoring and are still open. It offers *Start a run*.
 
-The second, `checks.run`, lists each line with its reference, section, title, what to check and what to look for, its status, its reading and unit, its limits, how many photos it has and when it was recorded. It offers *Submit the run* and, on each line, *Record a line*, while the run is in progress. A line's comment is not in its row: it is in the view's extra data (`checks.run@1`, with `--json`), by the line's reference. Neither view carries the photos, a link to one or who recorded a line; a run's export gives those.
+The second, `checks.run`, lists each line with its reference, section, title, what to check and what to look for, its status, its reading and unit, its limits, how many photos it has and when it was recorded. It offers *Submit the run* and, on each line, *Record a line*, while the run is in progress. The run is named by its checklist and version. A run's title and a line's comment are not in any row: they are in the views' extra data (`checks.runs@1` and `checks.run@1`, with `--json`), by the run's id and the line's reference. Neither view carries the photos, a link to one or who recorded a line; a run's export gives those.
 
 Both stay readable while Site checks is off, as the pages do, with the actions disabled.
+
+## What an assistant reads
+
+An assistant reads the same two views, and nothing else of Site checks. It never records, starts or submits anything: every action is for people only, and an assistant is shown none.
+
+- **It reads** each run's checklist and version, state, dates and counts by status, and each line's reference, section, title, what to check, what to look for, status, reading, limits, how many photos it has and when it was recorded. The checklist's text is what was imported, so it may reach the assistant's model provider.
+- **It never reads a run's title or a line's comment**, the text people type about a site. Both are withheld from every assistant's read, which says so, and an assistant connected from outside MGM cannot read either column at all.
+- **It never sees a photo**: no photo, link to one or storage path, only how many a line has (ADR-013, decision 7).
+- **It never learns who** started, recorded, changed or submitted anything.
+
+An assistant connected from outside MGM (an agent client, such as one over MCP) reads them only while the organization has both the assistant and Site checks turned on; while either is off it is refused. Its token reads exactly the columns listed above, and none of the history of a line's changes.

@@ -8,6 +8,7 @@ import {
   RUN_KEYS,
   RUNS_KEYS,
   RunExt,
+  RunsExt,
   type LineShown,
   type RunShown,
 } from "../views-model";
@@ -55,7 +56,12 @@ describe("the runs model", () => {
     const model = buildRunsModel({ microgridId: MG, timezone: "Africa/Kampala", runs: [run()], total: 1, fmt });
     const [row] = model.body.rows;
     expect(row.href).toBe(`/microgrids/${MG}/checks/${run().id}`);
-    expect(row.entity).toEqual({ kind: "checks.run", id: run().id, label: "First visit" });
+    // Named by its checklist and version; its title is only in the ext.
+    expect(row.entity).toEqual({ kind: "checks.run", id: run().id, label: "Site preparation, version 2" });
+    expect(row.cells.run.text).toBe("Site preparation, version 2");
+    expect(JSON.stringify(model.body)).not.toContain("First visit");
+    expect(model.ext?.schema).toBe("checks.runs@1");
+    expect(RunsExt.parse(model.ext?.data)).toEqual({ runs: [{ run: run().id, title: "First visit" }] });
     expect(row.cells.meets).toMatchObject({ t: "number", v: 1 });
     expect(row.cells.open).toMatchObject({ t: "number", v: 1 });
     expect(row.cells.status).toMatchObject({ t: "status", v: "in_progress", text: "In progress" });
@@ -67,9 +73,10 @@ describe("the runs model", () => {
     expect(model.subtitle).toBeUndefined();
   });
 
-  it("names a run without a title by its checklist, says when it shows only the newest, and reads an unknown zone as UTC", () => {
+  it("carries a run without a title as null in the ext, says when it shows only the newest, and reads an unknown zone as UTC", () => {
     const model = buildRunsModel({ microgridId: MG, timezone: "Not/AZone", runs: [run({ title: null })], total: 250, fmt });
-    expect(model.body.rows[0].cells.run.text).toBe("Site preparation");
+    expect(model.body.rows[0].cells.run.text).toBe("Site preparation, version 2");
+    expect(RunsExt.parse(model.ext?.data)).toEqual({ runs: [{ run: run().id, title: null }] });
     expect(model.subtitle).toBe("The newest 1 of 250 runs.");
     expect(model.body.rows[0].cells.started).toMatchObject({ tz: "UTC" });
   });
@@ -81,11 +88,11 @@ describe("the run model", () => {
     line(2, { title: "Wall", status: "fails", comment: "Mounted on timber.", photos: 2, what: "", lookFor: "" }),
   ];
 
-  it("shows each line's reading, limits, status and photo count, and keeps the comment out of the cells, in the ext", () => {
+  it("shows each line's reading, limits, status and photo count, and keeps the run's title and the comment out of the cells, in the ext", () => {
     const model = buildRunModel({ timezone: "Africa/Kampala", run: run(), lines, fmt });
-    expect(model.title).toBe("First visit");
-    expect(model.entity).toEqual({ kind: "checks.run", id: run().id, label: "First visit" });
-    expect(model.subtitle).toContain("Site preparation, version 2");
+    expect(model.title).toBe("Site preparation, version 2");
+    expect(model.entity).toEqual({ kind: "checks.run", id: run().id, label: "Site preparation, version 2" });
+    expect(JSON.stringify({ ...model, ext: undefined })).not.toContain("First visit");
     expect(model.subtitle).toContain(countsText(run().counts));
     const [first, second] = model.body.rows;
     expect(first.cells.reading).toMatchObject({ t: "number", v: 231.5, unit: "V" });
@@ -97,6 +104,7 @@ describe("the run model", () => {
     expect(JSON.stringify(model.body)).not.toContain("timber");
     expect(model.ext?.schema).toBe("checks.run@1");
     expect(RunExt.parse(model.ext?.data)).toEqual({
+      title: "First visit",
       lines: [
         { ref: "1.01", result: lines[0].resultId, comment: null },
         { ref: "1.02", result: lines[1].resultId, comment: "Mounted on timber." },
