@@ -520,20 +520,36 @@ for a day, for inspection.
   `scripts/release/vercel-cli/`: `package.json` pins `vercel` to an exact
   version and `package-lock.json` pins every package it depends on. The
   script installs them with `npm ci --ignore-scripts`, so nothing is resolved
-  at build time and no install script runs. The CLI loads the `@vercel/next`
-  builder from that tree, and the release notes record both versions. Change
+  at build time and no install script runs. On Linux, macOS and Windows npm
+  installs only Vercel's compiled program for the host
+  (`@vercel/vc-native-<os>-<arch>`, with `-musl` added on musl Linux),
+  which carries its own copies of the
+  `@vercel/next` builder and of every library it uses. The rest of the tree
+  belongs to `@vercel/cli-support`, the JavaScript version of the CLI for
+  other systems; it is locked but not installed. The release notes record the
+  CLI's and the builder's versions. Change
   the pin deliberately, in its own pull request, so the dry run shows its
   effect: in that directory, with Node.js from `.nvmrc`, run
   `npm install --package-lock-only --ignore-scripts --save-exact vercel@<version>`
   and commit both files.
-- The CLI pins some of its dependencies to exact versions that have security
-  advisories against them. `overrides` in that `package.json` moves each one
-  to a patched release in the same major version, keyed by major
-  (`"tar@7": "7.5.24"`) so it never crosses one. After a CLI upgrade, run
+- An advisory against a library the CLI uses is fixed for the release build
+  only by a CLI version that ships the patched library: the compiled program's
+  own copies are not in the lockfile, so `npm audit` and Dependabot do not see
+  them and `overrides` does not change them. The CLI's `@vercel/cli-support`
+  package shows the version the CLI's own code asks for, for example
+  `npm view @vercel/cli-support@<version> dependencies.undici`. It does not
+  show every copy: the program can also bundle older ones that its other
+  libraries ask for, so a patched version there does not by itself close an
+  alert.
+- `overrides` in that `package.json` moves packages in the locked JavaScript
+  tree to newer releases in the same major version, keyed by major
+  (`"tar@7": "7.5.24"`) so it never crosses one. An override can fix some of a
+  package's advisories and leave others open. After a CLI upgrade, run
   `npm audit` in that directory: drop an override the new CLI already
   satisfies, and add one only where the patched release keeps the major
   version. A fix that needs a new major version waits for the CLI to adopt
-  it, because the CLI was not built or tested against it.
+  it, because the CLI was not built or tested against it. Alerts that remain
+  after that are about packages the release build does not install.
 - Every action in `.github/workflows/release.yml` is pinned to a full commit
   SHA, with its version in a comment. Dependabot (`.github/dependabot.yml`)
   proposes updates weekly, and the dry run runs on each. Pin a new action the
