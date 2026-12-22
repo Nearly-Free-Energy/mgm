@@ -15,11 +15,14 @@
  * path (ADR-013 decision 7; the run's export gives links to a person), and no
  * person: who started, recorded or submitted is not read.
  *
- * A line's comment, the one thing in it a person writes freely, is carried in
- * the run view's ext (`checks.run@1`, `lines[].comment`, keyed by the line's
- * ref), never in a cell, so that a reader that must not see free text can be
- * given the model with that one ext path set to null, which is the only kind
- * of withholding the GUI contract has (ADR-007 decision 8, withheld ext
+ * Free text is in several places: a run's title (typed when it is
+ * started), and the checklist's own text (its name and each line's section,
+ * title, what to check and what to look for, from the imported checklist),
+ * as well as a line's comment (written on site). A line's comment is
+ * carried in the run view's ext (`checks.run@1`, `lines[].comment`, keyed by
+ * the line's ref), never in a cell, so that a reader that must not see it
+ * can be given the model with that ext path set to null, which is the only
+ * kind of withholding the GUI contract has (ADR-007 decision 8, withheld ext
  * paths). If comments move into a cell, that stops being possible.
  */
 import { z } from "zod";
