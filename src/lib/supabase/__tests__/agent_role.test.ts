@@ -77,9 +77,51 @@ const TABLE_GRANTS = [{ relation: "public.user_roles", privilege: "SELECT" }];
  * assignments and the devices' ids, edges, types and component ids, never
  * devices.name or devices.config; tenants is granted only the two columns
  * the staff policy on tenant_devices reads as the caller, never a tenant's
- * name, unit label, phone or notes (ADR-008 decision 7).
+ * name, unit label, phone or notes (ADR-008 decision 7). Site checks'
+ * views (20261221120000, #525) read the runs, results, checklist lines,
+ * versions and names and the photos' ids by column, and microgrids.timezone;
+ * never a run's title, a comment, a person, a photo's storage path or a
+ * result's history.
  */
 const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] = [
+  { relation: "public.check_lines", column: "id", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "look_for", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "org_id", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "position", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "reading_max", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "reading_min", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "reading_unit", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "ref", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "section", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "title", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "version_id", privilege: "SELECT" },
+  { relation: "public.check_lines", column: "what", privilege: "SELECT" },
+  { relation: "public.check_list_versions", column: "check_list_id", privilege: "SELECT" },
+  { relation: "public.check_list_versions", column: "id", privilege: "SELECT" },
+  { relation: "public.check_list_versions", column: "line_count", privilege: "SELECT" },
+  { relation: "public.check_list_versions", column: "org_id", privilege: "SELECT" },
+  { relation: "public.check_list_versions", column: "version", privilege: "SELECT" },
+  { relation: "public.check_lists", column: "id", privilege: "SELECT" },
+  { relation: "public.check_lists", column: "name", privilege: "SELECT" },
+  { relation: "public.check_lists", column: "org_id", privilege: "SELECT" },
+  { relation: "public.check_photos", column: "id", privilege: "SELECT" },
+  { relation: "public.check_photos", column: "org_id", privilege: "SELECT" },
+  { relation: "public.check_photos", column: "result_id", privilege: "SELECT" },
+  { relation: "public.check_results", column: "id", privilege: "SELECT" },
+  { relation: "public.check_results", column: "line_id", privilege: "SELECT" },
+  { relation: "public.check_results", column: "org_id", privilege: "SELECT" },
+  { relation: "public.check_results", column: "reading_unit", privilege: "SELECT" },
+  { relation: "public.check_results", column: "reading_value", privilege: "SELECT" },
+  { relation: "public.check_results", column: "recorded_at", privilege: "SELECT" },
+  { relation: "public.check_results", column: "run_id", privilege: "SELECT" },
+  { relation: "public.check_results", column: "status", privilege: "SELECT" },
+  { relation: "public.check_runs", column: "id", privilege: "SELECT" },
+  { relation: "public.check_runs", column: "microgrid_id", privilege: "SELECT" },
+  { relation: "public.check_runs", column: "org_id", privilege: "SELECT" },
+  { relation: "public.check_runs", column: "started_at", privilege: "SELECT" },
+  { relation: "public.check_runs", column: "status", privilege: "SELECT" },
+  { relation: "public.check_runs", column: "submitted_at", privilege: "SELECT" },
+  { relation: "public.check_runs", column: "version_id", privilege: "SELECT" },
   { relation: "public.communities", column: "id", privilege: "SELECT" },
   { relation: "public.communities", column: "name", privilege: "SELECT" },
   { relation: "public.communities", column: "org_id", privilege: "SELECT" },
@@ -93,6 +135,7 @@ const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] =
   { relation: "public.microgrids", column: "community_id", privilege: "SELECT" },
   { relation: "public.microgrids", column: "id", privilege: "SELECT" },
   { relation: "public.microgrids", column: "name", privilege: "SELECT" },
+  { relation: "public.microgrids", column: "timezone", privilege: "SELECT" },
   { relation: "public.organizations", column: "id", privilege: "SELECT" },
   { relation: "public.organizations", column: "name", privilege: "SELECT" },
   { relation: "public.tenant_devices", column: "device_id", privilege: "SELECT" },
@@ -122,6 +165,14 @@ const COLUMN_GRANTS: { relation: string; column: string; privilege: string }[] =
  * agent_can_read_device: the RESTRICTIVE policy on devices (20261130110000),
  * granted to this role alone.
  */
+/**
+ * The invoker functions granted to mgm_agent by name: each runs as the
+ * role, under its grants and policies. fn_site_checks_run_counts: the
+ * Site checks runs view's counts (20261221120000), reading check_runs and
+ * check_results by granted columns.
+ */
+const INVOKER_FUNCTIONS = ["public.fn_site_checks_run_counts(uuid)"];
+
 const DEFINER_FUNCTIONS = [
   "public.agent_can_read_device(uuid)",
   "public.fn_tenant_home(uuid)",
@@ -153,9 +204,111 @@ const DEFINER_FUNCTIONS = [
  * CLAUDE.md asks for one (tenants and tenant_devices, checked through
  * RESTRICTED_ON_FIRST_GRANT, and the assistant's switch on place tables);
  * otherwise it gets twins TO mgm_agent of its TO authenticated policies. If
- * CLAUDE.md's grant rule changes, revisit.
+ * CLAUDE.md's grant rule changes, revisit. Site checks' six tables
+ * (20261221120000, #525) have twins of their staff read policies and a
+ * RESTRICTIVE read policy each requiring the assistant and Site checks on
+ * for the row's organization, as the place tables require the assistant.
  */
+const SITE_CHECKS_ON =
+  "(mgm_plugin_enabled_for_org(org_id, 'assistant'::text) AND mgm_plugin_enabled_for_org(org_id, 'site-checks'::text))";
+
 const POLICIES = [
+  {
+    table: "check_lines",
+    name: "Agent tokens read checklist lines only while both are on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: SITE_CHECKS_ON,
+    with_check: null,
+  },
+  {
+    table: "check_lines",
+    name: "Agent tokens read their organization's checklist lines",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_can_access_org(org_id)",
+    with_check: null,
+  },
+  {
+    table: "check_list_versions",
+    name: "Agent tokens read checklist versions only while both are on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: SITE_CHECKS_ON,
+    with_check: null,
+  },
+  {
+    table: "check_list_versions",
+    name: "Agent tokens read their organization's checklist versions",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_can_access_org(org_id)",
+    with_check: null,
+  },
+  {
+    table: "check_lists",
+    name: "Agent tokens read checklists only while both are on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: SITE_CHECKS_ON,
+    with_check: null,
+  },
+  {
+    table: "check_lists",
+    name: "Agent tokens read their organization's checklists",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_can_access_org(org_id)",
+    with_check: null,
+  },
+  {
+    table: "check_photos",
+    name: "Agent tokens read check photos only while both are on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: SITE_CHECKS_ON,
+    with_check: null,
+  },
+  {
+    table: "check_photos",
+    name: "Agent tokens read their organization's check photos",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_can_access_org(org_id)",
+    with_check: null,
+  },
+  {
+    table: "check_results",
+    name: "Agent tokens read check results only while both are on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: SITE_CHECKS_ON,
+    with_check: null,
+  },
+  {
+    table: "check_results",
+    name: "Agent tokens read their organization's check results",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_can_access_org(org_id)",
+    with_check: null,
+  },
+  {
+    table: "check_runs",
+    name: "Agent tokens read check runs only while both are on",
+    permissive: "RESTRICTIVE",
+    cmd: "SELECT",
+    qual: SITE_CHECKS_ON,
+    with_check: null,
+  },
+  {
+    table: "check_runs",
+    name: "Agent tokens read their organization's check runs",
+    permissive: "PERMISSIVE",
+    cmd: "SELECT",
+    qual: "user_can_access_org(org_id)",
+    with_check: null,
+  },
   {
     table: "communities",
     name: "Agent tokens read only communities where the assistant is on",
@@ -632,7 +785,7 @@ describe.skipIf(skip)("mgm_agent, the assistant's database role (#274)", { timeo
           WHERE a.grantee = '${ROLE}'::regrole
           ORDER BY 1`
       );
-      expect(granted.map((r) => r.fn)).toEqual([...DEFINER_FUNCTIONS].sort());
+      expect(granted.map((r) => r.fn)).toEqual([...DEFINER_FUNCTIONS, ...INVOKER_FUNCTIONS].sort());
     });
 
     it("has no usage on storage, graphql_public or realtime, and no schema grant of its own", () => {

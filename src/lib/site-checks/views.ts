@@ -17,9 +17,16 @@ import "server-only";
  * who recorded each line and makes signed links to the photos: a view needs
  * neither, only how many photos a line has, counted from check_photos
  * without its storage path.
+ *
+ * For an agent client (mgm_agent) the same reads run under the role's
+ * column grants and policies (20261221120000), without a run's title or a
+ * line's comment.
+ * Its RESTRICTIVE policies read nothing while the assistant or Site checks
+ * is off, and the host refuses an agent client before the loader runs then.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Loaded, LoadedModel, SurfaceRequest } from "@/lib/gui/surface";
+import { callerOf } from "@/lib/runtime/caller";
 import type { RunStatus, ResultStatus } from "./names";
 import { emptyCounts, listRuns, readPages, SiteChecksReadError, UUID_RE } from "./read";
 import { buildRunModel, buildRunsModel, RUNS_LIMIT, type LineShown, type RunShown } from "./views-model";
@@ -50,7 +57,8 @@ export async function loadRunsView(req: SurfaceRequest): Promise<Loaded<LoadedMo
   try {
     const microgrid = await readMicrogrid(req.supabase, req.params.id);
     if (!microgrid) return VIEW_REFUSALS.microgridNotFound;
-    const runs = await listRuns(req.supabase, microgrid.id);
+    // An agent client's role is granted no title (20261221120000).
+    const runs = await listRuns(req.supabase, microgrid.id, { untitled: callerOf(req.supabase).kind === "agent" });
     const shown: RunShown[] = runs.slice(0, RUNS_LIMIT).map((r) => ({
       id: r.id,
       title: r.title,
@@ -75,7 +83,7 @@ export async function loadRunsView(req: SurfaceRequest): Promise<Loaded<LoadedMo
 type RunRow = {
   id: string;
   microgrid_id: string;
-  title: string | null;
+  title?: string | null;
   status: RunStatus;
   started_at: string;
   submitted_at: string | null;
@@ -87,7 +95,7 @@ type ResultRow = {
   status: ResultStatus;
   reading_value: number | string | null;
   reading_unit: string | null;
-  comment: string | null;
+  comment?: string | null;
   recorded_at: string | null;
   check_lines: {
     position: number;
@@ -102,8 +110,12 @@ type ResultRow = {
   };
 };
 
-const RESULT_COLUMNS =
-  "id, status, reading_value, reading_unit, comment, recorded_at, check_lines!inner(position, ref, section, title, what, look_for, reading_unit, reading_min, reading_max)";
+const LINE_COLUMNS = "check_lines!inner(position, ref, section, title, what, look_for, reading_unit, reading_min, reading_max)";
+const RESULT_COLUMNS = `id, status, reading_value, reading_unit, comment, recorded_at, ${LINE_COLUMNS}`;
+// An agent client's token runs as mgm_agent, which is granted no comment and
+// no run title (20261221120000): its entries withhold both from the exts
+// anyway (src/lib/gui/assistant-reads.ts), so the loaders do not read them.
+const AGENT_RESULT_COLUMNS = `id, status, reading_value, reading_unit, recorded_at, ${LINE_COLUMNS}`;
 
 const num = (v: number | string | null) => (v === null ? null : Number(v));
 
@@ -128,12 +140,13 @@ async function photoCounts(supabase: SupabaseClient, runId: string): Promise<Map
 export async function loadRunView(req: SurfaceRequest): Promise<Loaded<LoadedModel<"collection">>> {
   const runId = req.params.runId;
   if (!UUID_RE.test(runId)) return VIEW_REFUSALS.runNotFound;
+  const agent = callerOf(req.supabase).kind === "agent";
   try {
     const microgrid = await readMicrogrid(req.supabase, req.params.id);
     if (!microgrid) return VIEW_REFUSALS.microgridNotFound;
     const { data: run, error } = await req.supabase
       .from("check_runs")
-      .select("id, microgrid_id, title, status, started_at, submitted_at, check_list_versions!inner(version, line_count, check_lists!inner(name))")
+      .select(`id, microgrid_id, ${agent ? "" : "title, "}status, started_at, submitted_at, check_list_versions!inner(version, line_count, check_lists!inner(name))`)
       .eq("id", runId)
       .maybeSingle<RunRow>();
     if (error) throw new SiteChecksReadError("the run");
@@ -142,7 +155,14 @@ export async function loadRunView(req: SurfaceRequest): Promise<Loaded<LoadedMod
 
     const [results, photos] = await Promise.all([
       readPages<ResultRow>(
-        (from, to) => req.supabase.from("check_results").select(RESULT_COLUMNS).eq("run_id", runId).order("id").range(from, to).returns<ResultRow[]>(),
+        (from, to) =>
+          req.supabase
+            .from("check_results")
+            .select(agent ? AGENT_RESULT_COLUMNS : RESULT_COLUMNS)
+            .eq("run_id", runId)
+            .order("id")
+            .range(from, to)
+            .returns<ResultRow[]>(),
         "the results",
       ),
       photoCounts(req.supabase, runId),
@@ -165,7 +185,7 @@ export async function loadRunView(req: SurfaceRequest): Promise<Loaded<LoadedMod
           status: r.status,
           readingValue: num(r.reading_value),
           readingUnit: r.reading_unit,
-          comment: r.comment,
+          comment: r.comment ?? null,
           photos: photos.get(r.id) ?? 0,
           recordedAt: r.recorded_at,
         };
@@ -173,7 +193,7 @@ export async function loadRunView(req: SurfaceRequest): Promise<Loaded<LoadedMod
       .sort((a, b) => a.position - b.position);
     const shown: RunShown = {
       id: run.id,
-      title: run.title,
+      title: run.title ?? null,
       status: run.status,
       startedAt: run.started_at,
       submittedAt: run.submitted_at,

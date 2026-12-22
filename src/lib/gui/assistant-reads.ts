@@ -50,6 +50,8 @@ import "server-only";
  * A3-5), and the tenant views `tenant.home`, `tenant.usage-month` and
  * `tenant.usage-day` (decision 10, read only by the tenant's own agent
  * client); A1's, A3's and #259 D2's pull requests add them, one entry each.
+ * Site checks' `checks.runs` and `checks.run` (#525) were added after it,
+ * in their own pull request, against decisions 6 and 7.
  */
 
 /**
@@ -508,6 +510,95 @@ export const ASSISTANT_READS: readonly AssistantRead[] = [
       },
     },
     links: [],
+    agentClient: true,
+  },
+  /*
+   * A microgrid's site check runs (#525), at the runs page's path,
+   * `/microgrids/[id]/checks`. Reviewed against ADR-007 decisions 6 and 7.
+   * What its cells carry (src/lib/site-checks/views-model.ts, buildRunsModel,
+   * which CODEOWNERS covers): each run named by its checklist and version,
+   * the checklist's name and version, its state, MGM's own start and submit
+   * times in the microgrid's zone, and its lines' counts per status from
+   * fn_site_checks_run_counts. The checklist's name is the imported
+   * checklist's text, which may reach a model.
+   *
+   * Withheld: a run's title, free text a staff member typed when starting
+   * it, which may name a person or a place. It is never in a cell or a
+   * row's entity label, only in the ext as `runs.title`, which this entry
+   * withholds on every read; the loader does not select it for an agent
+   * client, and mgm_agent is not granted it. If a title moves into a cell,
+   * revisit this entry.
+   *
+   * No person: the loader reads no `started_by`, `submitted_by`,
+   * `recorded_by` or `changed_by` (src/lib/site-checks/views.ts and listRuns
+   * in read.ts), and mgm_agent is granted none of them. No photo. No links
+   * (a row's href is the run's page, a page of this plugin), and the view's
+   * one action, Start a run, is stripped by the read interface as every
+   * action is.
+   *
+   * `agentClient` is set: 20261221120000 grants mgm_agent by column only
+   * what this view's and `checks.run`'s loaders read for an agent client,
+   * adds twins of the staff read policies, a RESTRICTIVE policy on each
+   * table requiring both the assistant and Site checks on for the row's
+   * organization, and EXECUTE on fn_site_checks_run_counts; an agent token
+   * loads both views in src/app/api/gui/view/__tests__/site-checks.db.test.ts.
+   */
+  {
+    kind: "view",
+    id: "checks.runs",
+    declares: {
+      keys: [
+        "run", "checklist", "version", "status", "started", "submitted",
+        "open", "meets", "fails", "clarify", "not_applicable", "monitoring",
+      ],
+      ext: { schema: "checks.runs@1", paths: ["runs", "runs.run", "runs.title"] },
+    },
+    links: [],
+    withhold: { ext: ["runs.title"] },
+    agentClient: true,
+  },
+  /*
+   * One site check run (#525), at the run page's path,
+   * `/microgrids/[id]/checks/[runId]`. Reviewed against ADR-007 decisions
+   * 6 and 7. What its cells carry (buildRunModel in
+   * src/lib/site-checks/views-model.ts): each line's reference, section,
+   * title, what to check and what to look for, from the imported checklist,
+   * which may reach a model; its status, its reading with unit and its
+   * limits; how many photos it has, a count only; and when it was recorded.
+   * The view's title and entity label are the checklist and version, and the
+   * subtitle the run's dates and counts.
+   *
+   * Withheld: the run's title (`title`) and each line's comment
+   * (`lines.comment`), free text a staff member typed, which may name or
+   * describe a person. Neither is ever in a cell, the view's title or an
+   * entity label, only in the ext, and this entry withholds both on every
+   * read. The loader does not select either for an agent client, and
+   * mgm_agent is granted neither. The ext keeps each line's reference and
+   * result id so a reader sees which lines had a comment withheld, never
+   * what it said.
+   *
+   * Never photos (ADR-013 decision 7): no photo, photo link or storage path
+   * is in the view; the count is read from `check_photos` by id and result
+   * id only, and mgm_agent is granted no `storage_path`, no storage object
+   * and no route that signs a photo's address. No person: no
+   * `recorded_by`, `started_by`, `submitted_by`, `changed_by` or `added_by`
+   * is read or granted.
+   *
+   * No links; Submit the run and Record a line are stripped as every action
+   * is. `agentClient` is set with `checks.runs`'s grants and test.
+   */
+  {
+    kind: "view",
+    id: "checks.run",
+    declares: {
+      keys: [
+        "ref", "section", "line", "requirement", "look_for", "status", "reading", "limits", "photos",
+        "recorded",
+      ],
+      ext: { schema: "checks.run@1", paths: ["lines", "lines.comment", "lines.ref", "lines.result", "title"] },
+    },
+    links: [],
+    withhold: { ext: ["lines.comment", "title"] },
     agentClient: true,
   },
 ];

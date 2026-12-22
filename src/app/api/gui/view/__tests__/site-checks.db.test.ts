@@ -7,14 +7,22 @@
  * tables' staff read policies.
  *
  * It holds that the organization's manager reads the runs with their counts
- * by status and one run's lines with readings, limits, photo counts and the
- * comment only in the ext; that another organization's manager and a tenant
- * get a plain 404 for both; that a run under another microgrid's path is a
+ * by status and one run's lines with readings, limits, photo counts, and the
+ * run's title and the comment only in the exts; that another organization's
+ * manager and a tenant get a plain 404 for both; that a run under another microgrid's path is a
  * 404; and that while Site checks is off the runs stay readable, as on the
- * pages (ADR-013), under the gate's notice with the actions disabled. Neither
- * view is marked for an assistant, so an agent client of the manager gets
- * a 404 for both while the assistant is on (and the assistant gate's 409
- * while it is off).
+ * pages (ADR-013), under the gate's notice with the actions disabled.
+ *
+ * Both views are marked for an assistant (src/lib/gui/assistant-reads.ts,
+ * 20261221120000). An agent client of the manager, its token minted as
+ * mgm_agent and recorded as an agent client as createClient records one,
+ * reads both through the assistant read interface with statuses, readings,
+ * limits, counts and the checklist's text, and no run title, comment, photo
+ * path or person; is refused while the assistant or Site checks is off;
+ * and gets a 404 in another organization. Under the role, the database
+ * refuses the title, the comment, the people, the storage path and the
+ * result history outright. The operator's own assistant (in-process, as `authenticated`)
+ * gets the title and the comment withheld by the entries.
  *
  * Requires a running local Supabase (same harness as rls.test.ts).
  */
@@ -32,7 +40,7 @@ import {
   TEST_AGENT_CLIENT_ID,
   type TestUser,
 } from "@/lib/supabase/__tests__/rls.helpers";
-import { recordCaller } from "@/lib/runtime/caller";
+import { BROWSER, recordCaller } from "@/lib/runtime/caller";
 
 let caller: TestUser | null = null;
 /** An agent client's, when the request is an assistant's: built on the person's agent token (mgm_agent). */
@@ -45,6 +53,10 @@ vi.mock("@/lib/supabase/server", () => ({
   },
 }));
 
+import { getCurrentUserAccess } from "@/lib/auth/access";
+import { createFmt } from "@/lib/gui/fmt";
+import { hostContext } from "@/lib/gui/host/server/access";
+import { readForAssistant } from "@/lib/gui/host/server/assistant-read";
 import { SITE_CHECKS_PLUGIN_NAME, SITE_CHECKS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
 import { SITE_CHECKS_DISABLED_MESSAGE } from "@/lib/site-checks/refusals";
 import { GET } from "../route";
@@ -91,25 +103,13 @@ type Model = {
   entity?: { kind: string; id: string };
   actions: { action: string; enabled: boolean; reason?: string; params: Record<string, string> }[];
   body: { rows: { id: string; href?: string; cells: Record<string, Value>; actions: { action: string; enabled: boolean }[] }[] };
-  ext?: { schema: string; data: { lines: { ref: string; result: string; comment: string | null }[] } };
+  ext?: { schema: string; data: { title?: string | null; runs?: { run: string; title: string | null }[]; lines: { ref: string; result: string; comment: string | null }[] } };
 };
 
 const view = (href: string) => GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}`));
 const as = async (user: TestUser, href: string) => {
   caller = user;
   return view(href);
-};
-/** The same request as an agent client of `user`, the way createClient builds one from a client's token. */
-const asAgent = async (user: TestUser, href: string) => {
-  caller = user;
-  agentClient = clientAs(await mintAgentJwt(user.userId));
-  recordCaller(agentClient, { kind: "agent", clientId: TEST_AGENT_CLIENT_ID });
-  try {
-    // An assistant names the organization it reads in (`org`).
-    return await GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}&org=${ORG}`));
-  } finally {
-    agentClient = null;
-  }
 };
 const runsHref = (mg = MG) => `/microgrids/${mg}/checks`;
 const runHref = (run = runId, mg = MG) => `/microgrids/${mg}/checks/${run}`;
@@ -121,6 +121,32 @@ async function setSiteChecks(enabled: boolean) {
     .upsert({ org_id: ORG, plugin_name: SITE_CHECKS_PLUGIN_NAME, version: SITE_CHECKS_PLUGIN_VERSION, enabled }, { onConflict: "org_id,plugin_name" });
   if (error) throw new Error(`[site-checks.db] mgm_plugins: ${error.message}`);
 }
+
+async function setAssistant(org: string, enabled: boolean) {
+  const svc = await serviceClient();
+  const { error } = await svc
+    .from("mgm_plugins")
+    .upsert({ org_id: org, plugin_name: "assistant", version: "1", enabled }, { onConflict: "org_id,plugin_name" });
+  if (error) throw new Error(`[site-checks.db] mgm_plugins assistant: ${error.message}`);
+}
+
+/** The agent token of `user`, recorded as an agent client, as createClient builds one from a client's token. */
+async function agentOf(user: TestUser) {
+  const client = clientAs(await mintAgentJwt(user.userId));
+  recordCaller(client, { kind: "agent", clientId: TEST_AGENT_CLIENT_ID });
+  return client;
+}
+
+/** The same request as an agent client of `user`, reading in `org`, as an assistant names it. */
+const asAgent = async (user: TestUser, href: string, org = ORG) => {
+  caller = user;
+  agentClient = await agentOf(user);
+  try {
+    return await GET(new NextRequest(`http://localhost/api/gui/view?href=${encodeURIComponent(href)}&org=${org}`));
+  } finally {
+    agentClient = null;
+  }
+};
 
 async function cleanup() {
   const svc = await serviceClient();
@@ -205,13 +231,16 @@ desc("the runs view through the host", () => {
     expect(row.href).toBe(runHref());
     const count = (key: string) => row.cells[key].v;
     expect([count("meets"), count("fails"), count("clarify"), count("not_applicable"), count("monitoring"), count("open")]).toEqual([1, 1, 0, 0, 0, 1]);
-    expect(row.cells.run.text).toBe("Before commissioning");
+    // Named by its checklist and version; the title only in the ext.
+    expect(row.cells.run.text).toBe("Site preparation, version 1");
     expect(row.cells.checklist.text).toBe("Site preparation");
     expect(row.cells.status.text).toBe("In progress");
+    expect(model.ext).toEqual({ schema: "checks.runs@1", data: { runs: [{ run: runId, title: "Before commissioning" }] } });
     expect(model.actions).toEqual([expect.objectContaining({ action: "checks.start-run", enabled: true, params: { id: MG } })]);
-    // The other microgrid's run is on its own list, named by its checklist.
+    // The other microgrid's run is on its own list.
     const second = (await (await as(manager, runsHref(MG_SECOND))).json()) as Model;
-    expect(second.body.rows.map((r) => [r.id, r.cells.run.text])).toEqual([[secondRun, "Site preparation"]]);
+    expect(second.body.rows.map((r) => r.id)).toEqual([secondRun]);
+    expect(second.ext?.data).toEqual({ runs: [{ run: secondRun, title: null }] });
   });
 
   it("is a 404 for another organization's manager and a tenant", async () => {
@@ -239,7 +268,7 @@ desc("the run view through the host", () => {
     const res = await as(manager, runHref());
     expect(res.status).toBe(200);
     const model = (await res.json()) as Model;
-    expect(model).toMatchObject({ view: "checks.run", org: ORG, entity: { kind: "checks.run", id: runId }, title: "Before commissioning" });
+    expect(model).toMatchObject({ view: "checks.run", org: ORG, entity: { kind: "checks.run", id: runId }, title: "Site preparation, version 1" });
     expect(model.subtitle).toContain("1 meets · 1 fails · 0 clarify · 0 not applicable · 0 monitoring · 1 open");
     expect(model.body.rows.map((r) => r.cells.ref.text)).toEqual(["1.01", "1.02", "1.03"]);
     const [first, second, third] = model.body.rows;
@@ -250,11 +279,13 @@ desc("the run view through the host", () => {
     expect(second.cells.photos.v).toBe(2);
     expect(third.cells.status.text).toBe("Open");
     expect(third.cells.recorded.t).toBe("empty");
-    // No cell holds the comment; the ext does, by the line's ref.
-    expect(JSON.stringify(model.body)).not.toContain("Mounted on timber");
+    // No cell holds the run's title or the comment; the ext does.
+    expect(JSON.stringify({ ...model, ext: undefined })).not.toContain("Mounted on timber");
+    expect(JSON.stringify({ ...model, ext: undefined })).not.toContain("Before commissioning");
     expect(model.ext).toEqual({
       schema: "checks.run@1",
       data: {
+        title: "Before commissioning",
         lines: [
           { ref: "1.01", result: results["1.01"], comment: null },
           { ref: "1.02", result: results["1.02"], comment: "Mounted on timber." },
@@ -293,23 +324,154 @@ desc("the run view through the host", () => {
   });
 });
 
-desc("an agent client", () => {
-  // Neither view is marked agent: "read" (ASSISTANT_READING "refused"), so
-  // dispatchView answers an agent client NOT_FOUND before any read once the
-  // assistant's gate lets it through; with the assistant off, that gate
-  // refuses first (agentView).
-  it.each([false, true])("is never served either view: a 404 with the assistant on, the assistant gate's 409 with it off (on: %s)", async (on) => {
-    const svc = await serviceClient();
-    const { error } = await svc
-      .from("mgm_plugins")
-      .upsert({ org_id: ORG, plugin_name: "assistant", version: "1", enabled: on }, { onConflict: "org_id,plugin_name" });
-    if (error) throw new Error(`[site-checks.db] mgm_plugins assistant: ${error.message}`);
-    for (const href of [runsHref(), runHref()]) {
-      const res = await asAgent(manager, href);
-      const text = await res.text();
-      expect(res.status, `${href} ${text}`).toBe(on ? 404 : 409);
-      expect(text).not.toContain("Before commissioning");
-      expect(text).not.toContain("Mounted on timber");
+type AssistantAnswer = {
+  type: string;
+  view: string;
+  org: string;
+  ext: string | null;
+  withheld: { what: string; path: string }[];
+  model: Model;
+};
+
+desc("an assistant reading the views (agent: \"read\", 20261221120000)", () => {
+  beforeAll(async () => {
+    if (shouldSkip()) return;
+    await setAssistant(ORG, true);
+    await setAssistant(OTHER_ORG, true);
+  });
+
+  /** What no answer to an assistant may hold: the run's title, the comment, a photo's path or id, or who did anything. */
+  const expectNothingPrivate = (answer: unknown) => {
+    const text = JSON.stringify(answer);
+    for (const absent of ["Before commissioning", "Mounted on timber", ".jpg", ...PHOTOS, manager.userId, EMAIL]) {
+      expect(text, absent).not.toContain(absent);
     }
+  };
+
+  it("serves an agent client the runs with their counts, and no action, person or photo", async () => {
+    const res = await asAgent(manager, runsHref());
+    const body = (await res.json()) as AssistantAnswer;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body).toMatchObject({ type: "assistant-view", view: "checks.runs", org: ORG });
+    expect(body.model.body.rows.map((r) => r.id)).toEqual([runId]);
+    const [row] = body.model.body.rows;
+    const count = (key: string) => row.cells[key].v;
+    expect([count("meets"), count("fails"), count("clarify"), count("not_applicable"), count("monitoring"), count("open")]).toEqual([1, 1, 0, 0, 0, 1]);
+    expect(row.cells.run.text).toBe("Site preparation, version 1");
+    expect(body.model.ext?.data.runs).toEqual([{ run: runId, title: null }]);
+    expect(body.withheld.map((w) => w.path)).toContainEqual(expect.stringContaining("runs.title"));
+    expect(body.model.actions).toEqual([]);
+    expectNothingPrivate(body);
+  });
+
+  it("serves an agent client the run's lines with readings, limits and photo counts, the title and comment withheld", async () => {
+    const res = await asAgent(manager, runHref());
+    const body = (await res.json()) as AssistantAnswer;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body).toMatchObject({ type: "assistant-view", view: "checks.run", org: ORG });
+    const [first, second] = body.model.body.rows;
+    expect(body.model.body.rows.map((r) => r.cells.ref.text)).toEqual(["1.01", "1.02", "1.03"]);
+    expect(first.cells.reading).toMatchObject({ t: "number", v: 231.5 });
+    expect(first.cells.limits.text).toBe("220–240 V");
+    expect(second.cells.status.text).toBe("Fails");
+    expect(second.cells.photos.v).toBe(2);
+    expect([...body.model.actions, ...body.model.body.rows.flatMap((r) => r.actions)]).toEqual([]);
+    expect(body.ext).toBe("checks.run@1");
+    expect(body.model.ext?.data.lines.map((l) => [l.ref, l.comment])).toEqual([
+      ["1.01", null],
+      ["1.02", null],
+      ["1.03", null],
+    ]);
+    expect(body.model.ext?.data.title).toBeNull();
+    expect(body.withheld.map((w) => w.path)).toContainEqual(expect.stringContaining("lines.comment"));
+    expect(body.withheld.map((w) => w.path)).toContainEqual(expect.stringMatching(/ext\.data\.title$/));
+    expectNothingPrivate(body);
+  });
+
+  it("withholds the run's title and the comment from the operator's own assistant too, which reads as the person", async () => {
+    const client = manager.client;
+    const host = hostContext(await getCurrentUserAccess(client), new Headers({ "accept-language": "en-GB" }), {
+      newClient: async () => client,
+      makeFmt: (locale) => createFmt({ locale }),
+      caller: BROWSER,
+    });
+    if (!host.ok) throw new Error(`[site-checks.db] context refused: ${host.code}`);
+    const out = await readForAssistant(host.ctx, { type: "view", href: runHref(), org: ORG });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expectNothingPrivate(out);
+    expect(JSON.stringify(out)).toContain("lines.comment");
+  });
+
+  // The assistant's gate is asked first (agentView), so both views get its
+  // answer. With Site checks off, the runs view gets the plugin gate's
+  // answer before its loader runs (dispatchView); the run view is a 404
+  // before that, because the host resolves the run's organization through
+  // check_runs, which the role reads only while both plugins are on.
+  it.each([
+    ["the assistant", (on: boolean) => setAssistant(ORG, on), [409, "assistant_disabled"], [409, "assistant_disabled"]],
+    ["Site checks", (on: boolean) => setSiteChecks(on), [409, "site_checks_disabled"], [404, "gui_not_found"]],
+  ] as const)("refuses an agent client both views while %s is off", async (_name, set, runs, run) => {
+    await set(false);
+    try {
+      for (const [href, [status, code]] of [
+        [runsHref(), runs],
+        [runHref(), run],
+      ] as const) {
+        const res = await asAgent(manager, href);
+        const body = await res.json();
+        expect(res.status, href).toBe(status);
+        expect(body, href).toMatchObject({ ok: false, code });
+        expectNothingPrivate(body);
+      }
+    } finally {
+      await set(true);
+    }
+  });
+
+  it("is a 404 for another organization's agent client, in its own organization or in this one", async () => {
+    for (const org of [OTHER_ORG, ORG]) {
+      for (const href of [runsHref(), runHref()]) {
+        const res = await asAgent(other, href, org);
+        expect([403, 404], `${org} ${href}`).toContain(res.status);
+        expectNothingPrivate(await res.json());
+      }
+    }
+  });
+
+  it("gives an agent token no run title, comment, person, photo path or result history, and nothing while either plugin is off", async () => {
+    const agent = await agentOf(manager);
+    for (const [table, columns] of [
+      ["check_results", "comment"],
+      ["check_results", "recorded_by"],
+      ["check_results", "revision"],
+      ["check_results", "*"],
+      ["check_runs", "title"],
+      ["check_runs", "started_by"],
+      ["check_runs", "submitted_by"],
+      ["check_photos", "storage_path"],
+      ["check_photos", "added_by"],
+      ["check_list_versions", "imported_by"],
+      ["check_lists", "created_by"],
+      ["check_result_changes", "id"],
+    ] as const) {
+      const { error } = await agent.from(table).select(columns).limit(1);
+      expect(error?.code, `${table} ${columns}`).toBe("42501");
+    }
+    const runs = async () => (await agent.from("check_runs").select("id").eq("org_id", ORG)).data ?? [];
+    expect(await runs()).toHaveLength(2);
+    for (const set of [(on: boolean) => setAssistant(ORG, on), (on: boolean) => setSiteChecks(on)]) {
+      await set(false);
+      try {
+        expect(await runs()).toEqual([]);
+        expect((await agent.from("check_results").select("id").eq("org_id", ORG)).data ?? []).toEqual([]);
+        expect((await agent.from("check_photos").select("id").eq("org_id", ORG)).data ?? []).toEqual([]);
+        expect((await agent.rpc("fn_site_checks_run_counts", { _microgrid_id: MG })).data ?? []).toEqual([]);
+      } finally {
+        await set(true);
+      }
+    }
+    // Another organization's agent token reads none of them.
+    const stranger = await agentOf(other);
+    expect((await stranger.from("check_runs").select("id").eq("org_id", ORG)).data ?? []).toEqual([]);
   });
 });

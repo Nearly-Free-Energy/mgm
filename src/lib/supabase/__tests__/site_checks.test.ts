@@ -5,8 +5,11 @@
  * Verifies, against a live local Supabase through PostgREST, the site checks
  * plugin's records:
  *   - the seven tables' columns, privileges and policies: staff of the
- *     organization read them; no API role writes any of them; a tenant,
- *     anon and an agent token read nothing;
+ *     organization read them; no API role writes any of them; a tenant
+ *     and anon read nothing. An agent token (mgm_agent) holds column grants
+ *     and twin policies on six of them (20261221120000), which
+ *     agent_role.test.ts pins and site-checks.db.test.ts reads;
+ *     table-level, it holds nothing, and nothing of check_result_changes;
  *   - the five write functions are granted to `authenticated` alone, and
  *     each checks the caller, the organization and then the plugin, in that
  *     order, before anything else;
@@ -213,7 +216,7 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
     });
   });
 
-  it("grants only SELECT, to authenticated and the service role, and has one staff read policy on each table", () => {
+  it("grants only SELECT, to authenticated and the service role, and has one staff read policy on each table, with mgm_agent's twin and RESTRICTIVE policy on six", () => {
     const grants = ownerRows<{ table_name: string; grantee: string; privileges: string }>(
       `SELECT c.relname AS table_name, r.rolname AS grantee,
               string_agg(p.privilege, ',' ORDER BY p.privilege) AS privileges
@@ -235,14 +238,26 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
         WHERE relnamespace = 'public'::regnamespace AND relname LIKE 'check\\_%' AND relkind = 'r' ORDER BY 1`,
     );
     expect(rls).toEqual(TABLES.map((relname) => ({ relname, relrowsecurity: true })));
-    const policies = ownerRows<{ tablename: string; cmd: string; roles: string }>(
-      `SELECT tablename, cmd, array_to_string(roles, ',') AS roles FROM pg_policies
-        WHERE schemaname = 'public' AND tablename LIKE 'check\\_%' ORDER BY 1`,
+    const policies = ownerRows<{ tablename: string; cmd: string; roles: string; permissive: string }>(
+      `SELECT tablename, cmd, array_to_string(roles, ',') AS roles, permissive FROM pg_policies
+        WHERE schemaname = 'public' AND tablename LIKE 'check\\_%' ORDER BY 1, 3, 4`,
     );
-    expect(policies).toEqual(TABLES.map((tablename) => ({ tablename, cmd: "SELECT", roles: "authenticated" })));
+    // check_result_changes holds old and new comments and who changed them,
+    // so the assistant's role reads none of it (20261221120000).
+    expect(policies).toEqual(
+      TABLES.flatMap((tablename) => [
+        { tablename, cmd: "SELECT", roles: "authenticated", permissive: "PERMISSIVE" },
+        ...(tablename === "check_result_changes"
+          ? []
+          : [
+              { tablename, cmd: "SELECT", roles: "mgm_agent", permissive: "PERMISSIVE" },
+              { tablename, cmd: "SELECT", roles: "mgm_agent", permissive: "RESTRICTIVE" },
+            ]),
+      ]),
+    );
   });
 
-  it("grants the five write functions to authenticated alone, and the staff check to no API role", () => {
+  it("grants the five write functions to authenticated alone, the counts to mgm_agent too, and the staff check to no API role", () => {
     const fns = [
       "fn_site_checks_import(uuid,jsonb)",
       "fn_site_checks_start_run(uuid,uuid,text)",
@@ -264,7 +279,9 @@ desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_phot
     );
     for (const row of rows) {
       const isCheck = String(row.fn).startsWith("fn_site_checks_require_staff");
-      expect(row, String(row.fn)).toEqual({ fn: row.fn, anon: false, authenticated: !isCheck, service_role: false, mgm_agent: false });
+      // The runs view's counts, for an agent client too (20261221120000).
+      const isCounts = String(row.fn).startsWith("fn_site_checks_run_counts");
+      expect(row, String(row.fn)).toEqual({ fn: row.fn, anon: false, authenticated: !isCheck, service_role: false, mgm_agent: isCounts });
     }
     expect(rows).toHaveLength(fns.length);
   });

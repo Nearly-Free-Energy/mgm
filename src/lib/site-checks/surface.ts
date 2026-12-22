@@ -19,9 +19,12 @@ import "server-only";
  * still gets the pages and the views are reached by their paths. Neither is
  * attached to the microgrid, whose tab is the page's. They carry no photo,
  * photo link or storage path (ADR-013 decision 7) and no person, and a
- * line's comment only in the run view's ext. Neither is marked for an
- * assistant (ASSISTANT_READING "refused", contribution-schema.ts): that is
- * its own pull request against ADR-007 decisions 6 and 7.
+ * run's title and a line's comment only in their exts. Both are marked
+ * `agent: "read"` with their entries in src/lib/gui/assistant-reads.ts,
+ * which withhold the titles and the comment and set `agentClient`: an assistant reads
+ * them, an agent client only while the assistant and Site checks are both
+ * on for the organization (20261221120000's RESTRICTIVE policies, and
+ * dispatchView refuses an agent client a view whose plugin is off).
  *
  * Every action is `humanOnly` and `targeted: false`: no other plugin's view
  * is the place to record a site's checks, and each starts from this
@@ -43,7 +46,7 @@ import { SITE_CHECKS_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import { CHECKLIST_FILE, PHOTO_FILE } from "./files";
 import { RUN_EXAMPLES, RUNS_EXAMPLES } from "./views-examples";
 import { loadRunsView, loadRunView } from "./views";
-import { RUN_EXT_SCHEMA, RUN_KEYS, RUN_VIEW, RunExt, RUNS_KEYS, RUNS_VIEW } from "./views-model";
+import { RUN_EXT_SCHEMA, RUN_KEYS, RUN_VIEW, RunExt, RUNS_EXT_SCHEMA, RUNS_KEYS, RUNS_VIEW, RunsExt } from "./views-model";
 import {
   ADD_PHOTO_ACTION,
   IMPORT_CHECKLIST_ACTION,
@@ -112,7 +115,10 @@ export const SITE_CHECKS_SURFACE: Contribution = {
       params: { id: "microgrid" },
       entity: "id",
       cost: "db",
+      agent: "read",
       declares: { keys: RUNS_KEYS },
+      // Each run's title, by its id: kept out of the cells (./views-model.ts).
+      ext: { schema: RUNS_EXT_SCHEMA, zod: RunsExt },
       examples: RUNS_EXAMPLES,
       load: loadRunsView,
     },
@@ -123,8 +129,9 @@ export const SITE_CHECKS_SURFACE: Contribution = {
       params: { id: "microgrid", runId: RUN_ENTITY_KIND },
       entity: "runId",
       cost: "db",
+      agent: "read",
       declares: { keys: RUN_KEYS },
-      // Each line's comment, by its ref: kept out of the cells (./views-model.ts).
+      // The run's title and each line's comment, by its ref: kept out of the cells (./views-model.ts).
       ext: { schema: RUN_EXT_SCHEMA, zod: RunExt },
       examples: RUN_EXAMPLES,
       load: loadRunView,

@@ -4,6 +4,8 @@ import { MGM_BUNDLED_PLUGINS, type BundledPlugin, type MgmPluginName } from "@/l
 import type { Contribution } from "../../../surface";
 import { BILLING_SURFACE } from "../../../__tests__/fixtures/billing-surface";
 import { TENANT_APP_SURFACE } from "@/lib/tenant-app/surface";
+import { SITE_CHECKS_SURFACE } from "@/lib/site-checks/surface";
+import { RUN_EXT_SCHEMA, RUN_KEYS, RunExt, RUNS_EXT_SCHEMA, RUNS_KEYS, RunsExt } from "@/lib/site-checks/views-model";
 import { METERING_SURFACE } from "@/lib/metering/surface";
 import { PAYMENTS_SURFACE } from "@/lib/payments/surface";
 import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
@@ -554,7 +556,7 @@ describe("assistant reading", () => {
 
   // ADR-007 decision 8: A1's and A3's pull requests add the first entries, one each,
   // with the mark. Each of them changes this.
-  it("lists metering.site-day, metering.connection, operations.investigation and the three tenant views and nothing else", () => {
+  it("lists metering.site-day, metering.connection, operations.investigation, the three tenant views and Site checks' two views and nothing else", () => {
     expect(ASSISTANT_READS.map((r) => `${r.kind} ${r.id}`)).toEqual([
       "view metering.site-day",
       "watcher metering.connection",
@@ -562,7 +564,42 @@ describe("assistant reading", () => {
       "view tenant.home",
       "view tenant.usage-month",
       "view tenant.usage-day",
+      "view checks.runs",
+      "view checks.run",
     ]);
+  });
+
+  describe("Site checks' entries (#525)", () => {
+    const entry = (id: string) => ASSISTANT_READS.find((r) => r.id === id) as Extract<AssistantRead, { kind: "view" }>;
+
+    it("are the real contribution's, which registers with the real list", () => {
+      expect(SITE_CHECKS_SURFACE.views?.map((v) => [v.id, v.agent])).toEqual([
+        ["checks.runs", "read"],
+        ["checks.run", "read"],
+      ]);
+      expect(() => parseContribution(SITE_CHECKS_SURFACE, CATALOG)).not.toThrow();
+      expect([...entry("checks.runs").declares.keys].sort()).toEqual([...RUNS_KEYS].sort());
+      expect(entry("checks.runs").declares.ext).toEqual({ schema: RUNS_EXT_SCHEMA, paths: extKeyPaths(RunsExt) });
+      expect([...entry("checks.run").declares.keys].sort()).toEqual([...RUN_KEYS].sort());
+      expect(entry("checks.run").declares.ext).toEqual({ schema: RUN_EXT_SCHEMA, paths: extKeyPaths(RunExt) });
+    });
+
+    it("withhold every run title and line comment, hand an assistant no link, and serve an agent client", () => {
+      expect(entry("checks.runs").withhold).toEqual({ ext: ["runs.title"] });
+      expect(entry("checks.run").withhold).toEqual({ ext: ["lines.comment", "title"] });
+      for (const id of ["checks.runs", "checks.run"]) {
+        expect(entry(id).links, id).toEqual([]);
+        expect(entry(id).agentClient, id).toBe(true);
+      }
+    });
+
+    it("refuses the real contribution with a field added to the run view's ext", () => {
+      const wider = RunExt.extend({ startedBy: z.string().max(64).optional() });
+      const error = refusal((c) => (c.views[1].ext = { ...c.views[1].ext, zod: wider }), CATALOG, SITE_CHECKS_SURFACE, ASSISTANT_READS);
+      expect(error.issues).toHaveLength(1);
+      expect(error.issues[0].message).toContain(`"checks.run"'s declaration differs from its entry in src/lib/gui/assistant-reads.ts`);
+      expect(error.issues[0].message).toContain("startedBy");
+    });
   });
 
   describe("tenant.usage-day's entry (#302)", () => {
@@ -1191,17 +1228,19 @@ describe("assistant reading", () => {
     // mail sent to them, and contributes nothing yet (#468); Monitoring
     // contributes nothing yet, and its incidents wait for their own listing
     // (#471, RFC #454 non-goals); ERPNext contributes nothing yet, and what
-    // it will show are billing records under another name (RFC #494); Site
-    // checks contributes no view, and its photos never reach a model
-    // (RFC #525, ADR-013 decision 7). If a plugin moves between these, this
-    // changes with the decision that moves it.
+    // it will show are billing records under another name (RFC #494). Site
+    // checks is "per view" since its two views were listed (#525), with run
+    // titles and comments withheld and no photo in either (ADR-013 decision
+    // 7). If a plugin moves between these, this changes with the decision
+    // that moves it.
     expect(ASSISTANT_READING.operations).toBe("per view");
+    expect(ASSISTANT_READING["site-checks"]).toBe("per view");
     expect(
       Object.entries(ASSISTANT_READING)
         .filter(([, reading]) => reading === "refused")
         .map(([plugin]) => plugin)
         .sort(),
-    ).toEqual(["assistant", "billing", "erpnext", "monitoring", "notifying", "payments", "pesapal", "site-checks"]);
+    ).toEqual(["assistant", "billing", "erpnext", "monitoring", "notifying", "payments", "pesapal"]);
   });
 });
 
