@@ -155,7 +155,9 @@ async function cleanupFixtures(): Promise<void> {
   await cleanupTestData({ orgIds: [F.org, F.otherOrg, F.orgOff], userEmails: Object.values(EMAIL) });
 }
 
-desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_photos.sql", () => {
+// Every ownerRows() call starts the Supabase CLI, about 1.5 s on a CI runner, so
+// a test that asks three questions passes the default limit of 5 s on a slow one.
+desc("20261221100000_site_checks_records.sql and 20261221110000_site_checks_photos.sql", { timeout: 120_000 }, () => {
   beforeAll(async () => {
     if (skip) return;
     await assertEnvironmentReady();
