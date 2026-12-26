@@ -234,6 +234,21 @@ describe("mgm login", () => {
     expect(quiet.join("\n")).not.toMatch(/is in no file/);
   });
 
+  it("keeps the new sign-in when something fails after its file was written", async () => {
+    // The file is written, and then the lock's step fails.
+    const failing = Object.assign(Object.create(store) as Store, {
+      withLock: async (path: string, fn: () => Promise<unknown>) => {
+        await store.withLock(path, fn);
+        throw new Error("failed after the write");
+      },
+    });
+    const notes: string[] = [];
+    await expect(login({ ...depsFor(site, store, { notes }), store: failing }, { url: ORIGIN })).rejects.toThrow(/failed after the write/);
+    expect(site.state.logoutCalls).toEqual([]);
+    expect(notes.join("\n")).not.toMatch(/is in no file/);
+    expect((await store.readToken(tokenPath()))?.refresh_token).toBe("refresh-1");
+  });
+
   it("says the replaced session may still be live when the token endpoint gives no definite answer", async () => {
     await login(depsFor(site, store), { url: ORIGIN });
     const stored = (await store.readToken(tokenPath()))!;

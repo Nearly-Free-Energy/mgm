@@ -515,8 +515,8 @@ whose access token has less than a minute left takes the file's lock, reads
 the file again, and refreshes only if no other command did so meanwhile.
 `mgm logout` holds the lock only while it reads and deletes the file. If a
 refresh works but the new file cannot be saved, the file still holds the
-refresh token before it, which Supabase Auth accepts again, so the next
-command usually gets the sign-in back; run `mgm login` only if it says the
+refresh token before it, which Supabase Auth is expected to accept again,
+so the next command may get the sign-in back; run `mgm login` if it says the
 sign-in has ended.
 
 A lock records the host name and boot id of the computer that took it (on

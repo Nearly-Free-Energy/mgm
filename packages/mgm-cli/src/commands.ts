@@ -216,8 +216,11 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
   // The file this replaces, read and replaced under its lock, so no other
   // command refreshes with its refresh token from here on. A file the store
   // came to refuse meanwhile is left as it is, and the new session, whose
-  // tokens are then in no file, is ended.
+  // tokens are then in no file, is ended. Only then: an error after the
+  // file was written leaves the new sign-in in its file, where the next
+  // command uses it and mgm logout ends it, so it is not ended here.
   let previous: TokenFile | null;
+  let saved = false;
   try {
     previous = await deps.store.withLock(
       path,
@@ -225,11 +228,13 @@ export async function login(deps: Deps, o: { url?: string; kind?: ClientKind }):
         // Said once, before the browser step, not again here.
         const old = await replaceable(deps, path, kind, { note: false });
         await deps.store.writeToken(path, file);
+        saved = true;
         return old;
       },
       deps.lock,
     );
   } catch (error) {
+    if (saved) throw error;
     const ending = await endSession(deps, file).catch((e: unknown): Ending => ({ session: "not_confirmed", why: messageOf(e) }));
     if (ending.session === "not_confirmed") {
       deps.note(

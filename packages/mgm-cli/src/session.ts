@@ -85,8 +85,9 @@ function fresh(file: TokenFile, now: number): boolean {
  * file still holds the parent of the new refresh token. Supabase Auth
  * accepts the parent of the active refresh token again (v1 answers it with
  * the active one; v2 allows reuse one rotation behind), so the next command
- * usually gets the sign-in back, and the error says so; if Auth comes to
- * refuse that, `mgm login` is the way back.
+ * may get the sign-in back, and the error says no more than that: no test
+ * here asks a real Supabase Auth. If Auth refuses it, `mgm login` is the
+ * way back, which the error names.
  */
 export async function refreshedUnderLock(deps: SessionDeps, path: string, current: TokenFile): Promise<TokenFile> {
   if (fresh(current, deps.now())) return current;
@@ -114,7 +115,7 @@ export async function refreshedUnderLock(deps: SessionDeps, path: string, curren
   } catch (error) {
     throw new CliError(
       "refresh_not_saved",
-      `mgm refreshed ${current.kind === "agent" ? "the assistant bridge's" : "your"} sign-in but could not save it (${messageOf(error)}). The next mgm command will usually get the sign-in back; if it says the sign-in has ended, run: ${loginCommand(current.installation, current.kind)}`,
+      `mgm refreshed ${current.kind === "agent" ? "the assistant bridge's" : "your"} sign-in but could not save it (${messageOf(error)}). The next mgm command may get the sign-in back; if it says the sign-in has ended, run: ${loginCommand(current.installation, current.kind)}`,
     );
   }
   return next;
