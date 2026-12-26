@@ -17,6 +17,7 @@ This page is for an operator or a developer looking up a symptom. It collects th
 | `.env.local already exists` | The setup script does not overwrite it | `./setup.sh --force`. On the developer path that also resets the local database and drops the mail settings | [Quick start](/start/quickstart#developer-path) |
 | `[mgm] NEXT_PUBLIC_… is set but no longer read` at `npm run dev` | A variable name from v0.0.1 or v0.0.2 | Rename it in `.env.local` | [Upgrading from v0.0.1 or v0.0.2](/setup#upgrading-from-v001-or-v002) |
 | `Failed to reach OpenEMS at localhost:8075` | No OpenEMS stack is running | Start one first | [Full-stack setup](/setup#full-stack-setup-with-openems) |
+| `backendUrl points at localhost … accepted only in development` | The OpenEMS backend URL names `localhost` and `MGM_OPENEMS_ALLOW_LOCALHOST=1` is not set | On your own machine, add `MGM_OPENEMS_ALLOW_LOCALHOST=1` to `.env.local` and restart `npm run dev`. Never set it in production: there, store the backend's public `https://` address | [Runtime configuration](/setup#runtime-configuration) |
 | Billing generation shows "No meter reading data" | No meter data for the period | Check that the OpenEMS edge simulations run and that meters are assigned to tenants | [Setup](/setup#troubleshooting) |
 
 ## Signing in
@@ -65,6 +66,18 @@ The plugin gate answers with two codes. The prefix is the plugin's name with hyp
 | Today says a payments source could not be checked | More than 500 attempts in the window, so the source reports nothing rather than undercounting | Reconcile from each period's Payments tab until the backlog is under 500 | [Payments rollout](/payments-rollout) |
 | The reconciliation job's runs report a configuration error | `payments_worker_secret` or `payments_worker_url` is missing from Supabase Vault | Store both, and set the same secret as `PAYMENTS_WORKER_SECRET` in the server environment | [Payments rollout](/payments-rollout) |
 | Payment notifications end as `dead_letter` | Repeated failures to process a notification | Investigate the record. Do not start another checkout blindly | [Payments rollout](/payments-rollout) |
+
+## Monitoring
+
+| Symptom | Likely cause | What to do | Source |
+|---|---|---|---|
+| The monitoring job's runs report a configuration error | `mgm_scheduler_secret` or `mgm_monitoring_evaluate_url` is missing from Supabase Vault | Store both, and set the same secret as `MGM_SCHEDULER_SECRET` in the server environment | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
+| The check's route answers `503` (`scheduler_not_configured`) or `403` (`scheduler_refused`) | `MGM_SCHEDULER_SECRET` is unset in the server environment, or differs from the Vault value | Make the two the same, then redeploy or restart | [Heartbeats for Monitoring and Notifying](/setup#heartbeats-for-monitoring-and-notifying) |
+| The Workers page shows the monitoring job paused, or flagged after failed runs | A super admin paused it (at most 24 hours), or five runs in a row failed | Resume it once the release or restore is done; for failed runs read the run's error code | [Releasing and deploying](/releasing) |
+| The monitoring job's runs fail with `microgrid_failed` | MGM could not check a microgrid it was due to check: its saved OpenEMS backend address or Keycloak token endpoint is one MGM refuses, its stored connection could not be read, or MGM's own reads failed. A microgrid with no backend set up is skipped instead, and does not fail a run | Open the microgrid's OpenEMS Backend setup, save a valid address and test the connection. A Keycloak token endpoint MGM has not approved goes, as its exact HTTPS address, into `OPENEMS_KEYCLOAK_TOKEN_URLS`, and the deployment is redeployed. If the connection tests well, read the server log for the step that failed | [Monitoring](/plugins/monitoring) |
+| A battery rule is on, but its rules page says the microgrid has no battery device MGM can read | No device of type battery with an OpenEMS component id, on a gateway with its OpenEMS id, is registered for the microgrid | Add the battery device, or fill in its component id, in the microgrid's Setup › Edges | [Monitoring](/plugins/monitoring) |
+| A battery rule's page warns that it has had no usable reading for 30 minutes | The check reads the site but gets no charge, or no pack voltage and battery power, from the battery device; for the voltage rule, a pack voltage outside half the cut-off to twice the warn level counts as no reading. It also shows while a gateway is offline or the metering backend cannot be read | If a gateway or backend incident is open, start there. Otherwise check the battery device's component in Setup › Edges, and for the voltage rule that its levels are the pack's own (a 48 V pack's, not a cell's) | [Monitoring](/plugins/monitoring) |
+| Runs are killed at the function's limit, and the next run records them as failed (`lease_expired`) | The hosting plan's function duration limit is under the route's `maxDuration`: 60 seconds for the monitoring job, 90 for Notifying's delivery job | Raise the limit, or lower the route's `maxDuration` and the job's time bound together | [Releasing and deploying](/releasing) |
 
 ## Related
 

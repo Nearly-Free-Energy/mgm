@@ -95,6 +95,10 @@ import { countEntityDescendants } from "@/lib/entity-descendants";
 import {
   MGM_BUNDLED_PLUGINS,
   ASSISTANT_PLUGIN_NAME,
+  MONITORING_PLUGIN_NAME,
+  ERPNEXT_PLUGIN_NAME,
+  SITE_CHECKS_PLUGIN_NAME,
+  NOTIFYING_PLUGIN_NAME,
   BILLING_PLUGIN_NAME,
   BILLING_PLUGIN_VERSION,
   OPERATIONS_PLUGIN_NAME,
@@ -130,6 +134,10 @@ const F = {
   operation: "7e4a0000-0000-4000-800b-000000000001",
   unknown: "7e4a0000-0000-4000-80ff-000000000001",
   client: "7e4a0000-0000-4000-800a-000000000001",
+  subscription: "7e4a0000-0000-4000-800c-000000000001",
+  notice: "7e4a0000-0000-4000-800c-000000000002",
+  delivery: "7e4a0000-0000-4000-800c-000000000003",
+  workerRun: "7e4a0000-0000-4000-800d-000000000001",
 };
 /** The fixture's own keys in the staff tables that have no organization column. */
 const SIGN_IN_HASH = "7e4a".repeat(16);
@@ -295,6 +303,9 @@ async function removeFixture(): Promise<void> {
     const { error } = await run();
     if (error) throw new Error(`[cleanup] ${table}: ${error.message}`);
   }
+  // The duty's run the fixture wrote; the duty itself stays (its migration's).
+  const run = runAsDatabaseOwner(`DELETE FROM public.mgm_worker_runs WHERE id = '${F.workerRun}'`);
+  if (!run.ok) throw new Error(`[cleanup] mgm_worker_runs: ${run.output}`);
   await cleanupTestData({ orgIds: ORG_IDS, userEmails: ALL_EMAILS });
 }
 
@@ -391,6 +402,75 @@ async function insertStaffRows(svc: SupabaseClient): Promise<void> {
      END $$`,
   );
   if (!operation.ok) throw new Error(`[fixture] operations: ${operation.output}`);
+  // No API role writes Monitoring's tables (20261209110000), so the owner
+  // does: a rule, a state row, an attempt and an incident on the tenant's own microgrid,
+  // the incident about the tenant's own meter. They go with the microgrid by
+  // cascade.
+  const monitoring = runAsDatabaseOwner(
+    `DO $$ BEGIN
+       INSERT INTO public.monitoring_rules (microgrid_id, detector, enabled, params)
+       VALUES ('${F.microgrid}', 'grid-outage', true, '{"floorV": 50, "restoreV": 100, "confirmations": 3, "quietMinutes": 30}');
+       INSERT INTO public.monitoring_detector_state (microgrid_id, detector, subject_edge_id, last_evaluated_at, last_attempt_at)
+       VALUES ('${F.microgrid}', 'gateway-offline', '${F.edge}', now(), now());
+       INSERT INTO public.monitoring_microgrid_attempts (microgrid_id, last_attempt_at)
+       VALUES ('${F.microgrid}', now());
+       INSERT INTO public.monitoring_incidents
+         (org_id, microgrid_id, detector, subject_device_id, severity, started_at, opened_at, facts)
+       VALUES ('${F.org}', '${F.microgrid}', 'gateway-offline', '${F.deviceA}', 'critical', now(), now(), '{"readings": 3}');
+     END $$`,
+  );
+  if (!monitoring.ok) throw new Error(`[fixture] monitoring: ${monitoring.output}`);
+  // No API role writes the ERPNext plugin's tables (20261214100000,
+  // 20261214120000, 20261215100000), so the owner does: the organization's
+  // connection, its secret, a posting for the tenant's own bill, the account
+  // mapping, with the cost centre of the tenant's own microgrid, a tier's
+  // item and the mapping's first history row, and the job's sync state.
+  // They go with the organization by cascade.
+  const erpnext = runAsDatabaseOwner(
+    `DO $$ BEGIN
+       INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
+       VALUES ('${F.org}', 'https://books.example.test', 'Example Company', 'fixturekey');
+       INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
+       VALUES ('${F.org}', public.fn_ems_encrypt_secret('fixture-secret'));
+       INSERT INTO public.erpnext_postings (org_id, kind, source_id)
+       VALUES ('${F.org}', 'sales_invoice', '${F.lineItem}');
+       INSERT INTO public.erpnext_mappings (org_id, receivable_account, income_account, energy_item, line_shape)
+       VALUES ('${F.org}', 'Debtors - EC', 'Sales - EC', 'ELEC', 'quantity');
+       INSERT INTO public.erpnext_mapping_cost_centers (org_id, microgrid_id, cost_center)
+       VALUES ('${F.org}', '${F.microgrid}', 'Site - EC');
+       INSERT INTO public.erpnext_mapping_tier_items (org_id, tier, item)
+       VALUES ('${F.org}', 1, 'ELEC-T1');
+       INSERT INTO public.erpnext_mapping_history (org_id, version, reason, snapshot)
+       VALUES ('${F.org}', 1, 'saved', public.fn_erpnext_mapping_snapshot('${F.org}'));
+       INSERT INTO public.erpnext_sync_state (org_id, last_attempt_at, last_code)
+       VALUES ('${F.org}', now(), 'incomplete');
+     END $$`,
+  );
+  if (!erpnext.ok) throw new Error(`[fixture] erpnext: ${erpnext.output}`);
+  // No API role writes Site checks' tables either (20261221100000,
+  // 20261221110000), so the owner does: a checklist with one version and
+  // one line, a run of it at the tenant's own microgrid, its result, one
+  // change of the result and one photo's record. They go with the
+  // organization and the microgrid by cascade.
+  const checks = runAsDatabaseOwner(
+    `DO $$
+     DECLARE l UUID; v UUID; ln UUID; r UUID; res UUID;
+     BEGIN
+       INSERT INTO public.check_lists (org_id, name) VALUES ('${F.org}', 'Fixture checks') RETURNING id INTO l;
+       INSERT INTO public.check_list_versions (check_list_id, org_id, version, line_count, frozen_at)
+       VALUES (l, '${F.org}', '1', 1, now()) RETURNING id INTO v;
+       INSERT INTO public.check_lines (version_id, org_id, position, ref, section, title, what, look_for, reading_unit, reading_max)
+       VALUES (v, '${F.org}', 1, '1', 'Tests', 'Neutral-earth voltage', '', '', 'V', 3) RETURNING id INTO ln;
+       INSERT INTO public.check_runs (org_id, microgrid_id, version_id) VALUES ('${F.org}', '${F.microgrid}', v) RETURNING id INTO r;
+       INSERT INTO public.check_results (run_id, org_id, line_id, status, reading_value, reading_unit, revision, recorded_at)
+       VALUES (r, '${F.org}', ln, 'meets', 1.2, 'V', 1, now()) RETURNING id INTO res;
+       INSERT INTO public.check_result_changes (result_id, org_id, revision, old_status, new_status, new_reading_value)
+       VALUES (res, '${F.org}', 1, 'open', 'meets', 1.2);
+       INSERT INTO public.check_photos (id, result_id, org_id, storage_path, content_type, bytes)
+       VALUES (gen_random_uuid(), res, '${F.org}', '${F.org}/' || r || '/' || res || '/fixture.jpg', 'image/jpeg', 1);
+     END $$`,
+  );
+  if (!checks.ok) throw new Error(`[fixture] site checks: ${checks.output}`);
 }
 
 beforeAll(async () => {
@@ -472,6 +552,33 @@ beforeAll(async () => {
   // A client and the tenant's own approval of it: neither is theirs to read.
   await insert(svc, "mgm_clients", [{ client_id: F.client, kind: "operator", label: "Tenant access client" }]);
   await insert(svc, "mgm_client_approvals", [{ user_id: tenantOnly.userId, client_id: F.client }]);
+  // A count of test notices (20261209120000): no API role writes or reads the
+  // table, so the owner writes it, and the tenant's own count is not theirs
+  // to read either. It goes with the account by cascade.
+  const testSends = runAsDatabaseOwner(
+    `INSERT INTO public.notifying_test_sends (user_id, day, sends)
+     VALUES ('${tenantOnly.userId}', (now() AT TIME ZONE 'UTC')::date, 1) ON CONFLICT DO NOTHING`,
+  );
+  if (!testSends.ok) throw new Error(`[fixture] notifying_test_sends: ${testSends.output}`);
+  // The manager's subscription to monitoring.incident, a notice and its
+  // delivery (Notifying's tables, which no API role writes, so the owner
+  // does; they go with the organization by cascade), and a run of the
+  // monitoring-evaluate duty its migration created (20261209140000), removed
+  // in removeFixture.
+  const notifying = runAsDatabaseOwner(
+    `DO $fixture$ BEGIN
+     INSERT INTO public.notifying_subscriptions (id, user_id, org_id, topic, channel, minimum_severity)
+       VALUES ('${F.subscription}', '${manager.userId}', '${F.org}', 'monitoring.incident', 'email', 'warn');
+     INSERT INTO public.notifying_notices (id, org_id, topic, event, severity, source_id, dedupe_key, facts, labels)
+       VALUES ('${F.notice}', '${F.org}', 'monitoring.incident', 'opened', 'critical', '${F.unknown}', 'tenant-access:opened', '{}', '{}');
+     INSERT INTO public.notifying_deliveries (id, notice_id, org_id, subscription_id, channel)
+       VALUES ('${F.delivery}', '${F.notice}', '${F.org}', '${F.subscription}', 'email');
+     INSERT INTO public.mgm_worker_runs (id, worker_id, started_at, ended_at, outcome, counts)
+       SELECT '${F.workerRun}', w.id, now() - interval '1 minute', now(), 'succeeded', '{"microgrids_checked": 0}'::jsonb
+         FROM public.mgm_workers w WHERE w.job = 'monitoring-evaluate' AND w.org_id IS NULL;
+     END $fixture$`,
+  );
+  if (!notifying.ok) throw new Error(`[fixture] notifying and worker rows: ${notifying.output}`);
 }, 90_000);
 
 afterAll(async () => {
@@ -563,10 +670,25 @@ desc("a tenant reads nothing staff-only", () => {
     billing_audit_log: `billing_period_id = '${F.period}'`,
     billing_line_items: `tenant_id = '${F.tenantA}'`,
     billing_periods: `id = '${F.period}'`,
+    check_lines: `org_id = '${F.org}'`,
+    check_list_versions: `org_id = '${F.org}'`,
+    check_lists: `org_id = '${F.org}'`,
+    check_photos: `org_id = '${F.org}'`,
+    check_result_changes: `org_id = '${F.org}'`,
+    check_results: `org_id = '${F.org}'`,
+    check_runs: `org_id = '${F.org}'`,
     communities: `org_id = '${F.org}'`,
     community_payment_overrides: `community_id = '${F.community}'`,
     devices: `id = '${F.deviceShared}'`,
     edges: `microgrid_id = '${F.microgrid}'`,
+    erpnext_connection_secrets: `org_id = '${F.org}'`,
+    erpnext_connections: `org_id = '${F.org}'`,
+    erpnext_mapping_cost_centers: `org_id = '${F.org}'`,
+    erpnext_mapping_history: `org_id = '${F.org}'`,
+    erpnext_mapping_tier_items: `org_id = '${F.org}'`,
+    erpnext_mappings: `org_id = '${F.org}'`,
+    erpnext_postings: `org_id = '${F.org}'`,
+    erpnext_sync_state: `org_id = '${F.org}'`,
     grid_tariffs: `microgrid_id = '${F.microgrid}'`,
     invoice_counters: `community_id = '${F.community}'`,
     meter_readings: `device_id = '${F.deviceA}'`,
@@ -578,6 +700,10 @@ desc("a tenant reads nothing staff-only", () => {
     microgrid_savings_settings: `microgrid_id = '${F.microgrid}'`,
     microgrid_shared_devices: `microgrid_id = '${F.microgrid}'`,
     microgrids: `id = '${F.microgrid}'`,
+    monitoring_detector_state: `microgrid_id = '${F.microgrid}'`,
+    monitoring_incidents: `microgrid_id = '${F.microgrid}'`,
+    monitoring_microgrid_attempts: `microgrid_id = '${F.microgrid}'`,
+    monitoring_rules: `microgrid_id = '${F.microgrid}'`,
     operation_agent_runs: `operation_id = '${F.operation}'`,
     operation_evidence: `operation_id = '${F.operation}'`,
     operations: `id = '${F.operation}'`,
@@ -594,13 +720,23 @@ desc("a tenant reads nothing staff-only", () => {
     staff_access_accounts: `user_id = '${manager.userId}'`,
     tenant_access_accounts: `user_id = '${tenantOfC.userId}'`,
     tenant_access_notices: `org_id = '${F.org}'`,
+    // The monitoring-evaluate duty (20261209140000), its events and the run beforeAll records;
+    // notifying-deliver's worker (20261209130000) is a second duty the sweep reads none of too.
+    mgm_workers: `job = 'monitoring-evaluate'`,
+    mgm_worker_events: `worker_id IN (SELECT id FROM public.mgm_workers WHERE job = 'monitoring-evaluate')`,
+    mgm_worker_runs: `id = '${F.workerRun}'`,
+    notifying_subscriptions: `id = '${F.subscription}'`,
+    notifying_notices: `id = '${F.notice}'`,
+    notifying_deliveries: `id = '${F.delivery}'`,
+    notifying_test_sends: `user_id = '${tenantOnly.userId}'`,
     tenant_devices: `tenant_id = '${F.tenantB}'`,
     tenants: `id = '${F.tenantB}'`,
     user_profiles: `user_id = '${manager.userId}'`,
     user_roles: `user_id = '${manager.userId}'`,
   });
-  // Relations that cannot hold a fixture row, each with its reason. Empty
-  // today; keep it short.
+  // Relations that cannot hold a fixture row, each with its reason. Keep it
+  // short. None today: the worker tables hold the monitoring-evaluate duty
+  // and Notifying's tables accept monitoring.incident (20261209140000).
   const EMPTY_OK: Record<string, string> = {};
 
   it("every other table and view in public returns no rows", async () => {
@@ -789,7 +925,8 @@ desc("columns readable by a tenant", () => {
       "account_number", "address_city", "address_country", "address_line1", "address_line2",
       "address_postal_code", "address_region", "created_at", "customer_type", "display_name",
       "geography_notes", "id", "meter_serial", "meter_type", "microgrid_id", "primary_email",
-      "primary_phone", "unit_label",
+      // tax_id (20261212200000): a tenant may read their own tax number.
+      "primary_phone", "tax_id", "unit_label",
     ],
     tenant_devices: ["created_at", "device_id", "effective_from", "effective_to", "id", "role", "tenant_id"],
     devices: ["config", "created_at", "device_type", "edge_id", "id", "name", "openems_component_id"],
@@ -1139,7 +1276,7 @@ desc("the tenant-app plugin's state", () => {
 
   // default-off-plugins.test.ts compares the migration text with the
   // catalog; this asks the database itself.
-  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations and assistant off, the rest on", async () => {
+  it("answers each bundled plugin's catalog default when the organization has no row: tenant-app, operations, assistant, notifying, monitoring, erpnext and site-checks off, the rest on", async () => {
     const svc = await serviceClient();
     const rows = await svc.from("mgm_plugins").select("plugin_name").eq("org_id", F.otherOrg);
     expect(rows.data).toEqual([]);
@@ -1151,7 +1288,11 @@ desc("the tenant-app plugin's state", () => {
     expect(answers[TENANT_APP_PLUGIN_NAME]).toBe(false);
     expect(answers[OPERATIONS_PLUGIN_NAME]).toBe(false);
     expect(answers[ASSISTANT_PLUGIN_NAME]).toBe(false);
-    expect(Object.values(answers).filter((on) => !on)).toHaveLength(3);
+    expect(answers[NOTIFYING_PLUGIN_NAME]).toBe(false);
+    expect(answers[MONITORING_PLUGIN_NAME]).toBe(false);
+    expect(answers[ERPNEXT_PLUGIN_NAME]).toBe(false);
+    expect(answers[SITE_CHECKS_PLUGIN_NAME]).toBe(false);
+    expect(Object.values(answers).filter((on) => !on)).toHaveLength(7);
   });
 
   it("is off for the tenant's organization until its manager turns it on; the tenant cannot", async () => {

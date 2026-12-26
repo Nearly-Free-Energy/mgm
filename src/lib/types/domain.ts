@@ -65,6 +65,98 @@ export type OperationEvidence =
 /** The closed-column record of one assisted run of an operation (migration 20261130120000). */
 export type OperationAgentRun =
   Database["public"]["Tables"]["operation_agent_runs"]["Row"];
+/**
+ * An organization's connection to its books in ERPNext (migration
+ * 20261214100000; RFC #494 § 3.1). Read by staff of the organization;
+ * written only by fn_erpnext_save_connection, fn_erpnext_save_selection and
+ * fn_erpnext_connection_verified. The API secret is not in it.
+ */
+export type ErpnextConnectionRow =
+  Database["public"]["Tables"]["erpnext_connections"]["Row"];
+/**
+ * An organization's ERPNext account mapping (migration 20261214120000; RFC
+ * #494 § 7): the names, in its own books, of the accounts and items a
+ * bill's parts go to. Read by staff of the organization; written only by
+ * fn_erpnext_save_mapping. Its cost centres and tier items are the two rows
+ * below.
+ */
+export type ErpnextMappingRow =
+  Database["public"]["Tables"]["erpnext_mappings"]["Row"];
+/** The cost centre of one microgrid in an organization's ERPNext mapping. */
+export type ErpnextMappingCostCenterRow =
+  Database["public"]["Tables"]["erpnext_mapping_cost_centers"]["Row"];
+/** The item of one tier, by its position in the tariff, in an organization's ERPNext mapping. */
+export type ErpnextMappingTierItemRow =
+  Database["public"]["Tables"]["erpnext_mapping_tier_items"]["Row"];
+/**
+ * One document MGM owes an organization's books (migrations 20261214100000
+ * and 20261215100000; RFC #494 § 5.3): a customer for a tenant or a sales
+ * invoice for a bill, with its status and closed code. Read by staff of the
+ * organization; written only by the erpnext-sync job's functions.
+ */
+export type ErpnextPostingRow =
+  Database["public"]["Tables"]["erpnext_postings"]["Row"];
+/**
+ * How the erpnext-sync job last went for an organization (migration
+ * 20261215100000). Read by staff of the organization; written only by the
+ * job's functions.
+ */
+export type ErpnextSyncStateRow =
+  Database["public"]["Tables"]["erpnext_sync_state"]["Row"];
+/**
+ * One version of an organization's ERPNext mapping, append-only, with the
+ * whole mapping as it then read (fn_erpnext_mapping_snapshot). Written only
+ * by fn_erpnext_save_mapping and the trigger on a microgrid's deletion.
+ */
+export type ErpnextMappingHistoryRow =
+  Database["public"]["Tables"]["erpnext_mapping_history"]["Row"];
+/**
+ * A person's own subscription to one notice topic of an organization
+ * (migration 20261208150000; RFC #454 § 4.5). Written only by
+ * fn_notifying_subscribe and fn_notifying_unsubscribe.
+ */
+export type NotifyingSubscription =
+  Database["public"]["Tables"]["notifying_subscriptions"]["Row"];
+/** A row of fn_notifying_health: one topic's subscriber, pending and failed counts and times; `oldest_pending_at` is set only for a delivery due for more than ten minutes (20261209130000 header item 12). */
+export type NotifyingHealthRow =
+  Database["public"]["Functions"]["fn_notifying_health"]["Returns"][number];
+/** A row of fn_notifying_source_counts: one event's notices and their deliveries by status. */
+export type NotifyingSourceCountsRow =
+  Database["public"]["Functions"]["fn_notifying_source_counts"]["Returns"][number];
+/**
+ * A row of fn_notifying_test_send (migration 20261209120000): one channel the
+ * caller is reached on, their own address there, and today's test sends.
+ */
+export type NotifyingTestSendRow =
+  Database["public"]["Functions"]["fn_notifying_test_send"]["Returns"][number];
+/**
+ * One detector's rule for one microgrid (migration 20261209110000; RFC #454
+ * § 4.4). Written only by fn_monitoring_set_rule.
+ */
+export type MonitoringRule =
+  Database["public"]["Tables"]["monitoring_rules"]["Row"];
+/**
+ * One condition a detector confirmed on a microgrid (migration
+ * 20261209110000; RFC #454 § 4.3). Written only by Monitoring's worker
+ * functions (MON 5).
+ */
+export type MonitoringIncident =
+  Database["public"]["Tables"]["monitoring_incidents"]["Row"];
+/** A row of fn_monitoring_health: one microgrid's last evaluation and attempt, times only. */
+export type MonitoringHealthRow =
+  Database["public"]["Functions"]["fn_monitoring_health"]["Returns"][number];
+/**
+ * A row of fn_monitoring_coverage (migration 20261213100000): what one
+ * detector has read on a microgrid since Monitoring was last turned on,
+ * counts and times only. Codegen types a function's returned columns as
+ * never null, but both times are NULL when nothing qualifies (no reading
+ * since, or none usable), so they are typed nullable here; if codegen
+ * comes to type them so, this override is a no-op.
+ */
+export type MonitoringCoverageRow = Omit<
+  Database["public"]["Functions"]["fn_monitoring_coverage"]["Returns"][number],
+  "last_reading_at" | "last_usable_at"
+> & { last_reading_at: string | null; last_usable_at: string | null };
 
 /**
  * A row from the `fn_list_visible_users` RPC — the joined return shape over
@@ -178,3 +270,16 @@ export type TierBreakdown = {
   kwh: number;
   amount: number;
 };
+
+/**
+ * The site checks plugin's records (20261221100000, 20261221110000, RFC
+ * #525). Read by staff of the organization; written only by the
+ * fn_site_checks_* functions.
+ */
+export type CheckList = Database["public"]["Tables"]["check_lists"]["Row"];
+export type CheckListVersion = Database["public"]["Tables"]["check_list_versions"]["Row"];
+export type CheckLine = Database["public"]["Tables"]["check_lines"]["Row"];
+export type CheckRun = Database["public"]["Tables"]["check_runs"]["Row"];
+export type CheckResult = Database["public"]["Tables"]["check_results"]["Row"];
+export type CheckResultChange = Database["public"]["Tables"]["check_result_changes"]["Row"];
+export type CheckPhoto = Database["public"]["Tables"]["check_photos"]["Row"];

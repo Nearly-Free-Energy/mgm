@@ -15,6 +15,7 @@ export const TENANT_EDIT_FIELDS = [
   "address_postal_code",
   "geography_notes",
   "account_number",
+  "tax_id",
   "meter_serial",
   "meter_type",
   "customer_type",

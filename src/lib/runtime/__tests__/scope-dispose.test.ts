@@ -50,6 +50,10 @@ const COMPOSER_MODULES = new Map<string, readonly string[]>([
   [inSrc("lib/cordis/billing-review.ts"), ["composeBillingReview"]],
   [inSrc("lib/tenant-app/compose.ts"), ["composeTenantApp"]],
   [inSrc("lib/operations/compose.ts"), ["composeOperations", "composeOperationsReader"]],
+  [inSrc("lib/notifying/compose.ts"), ["composeNotifying", "composeNotifyingReader"]],
+  [inSrc("lib/monitoring/compose.ts"), ["composeMonitoring", "composeMonitoringReader"]],
+  [inSrc("lib/erpnext/compose.ts"), ["composeErpnext", "composeErpnextReader"]],
+  [inSrc("lib/runtime/worker.ts"), ["composeWorker"]],
 ]);
 
 const OPENER = "openOrganizationScope";

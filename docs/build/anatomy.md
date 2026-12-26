@@ -32,7 +32,7 @@ export const METERING_PLUGIN: BundledPlugin = {
   version: METERING_PLUGIN_VERSION,
   displayName: "Metering",
   description:
-    "OpenEMS connection testing, meter discovery and registration, meter-to-tenant assignments, and consumption reads for one organization.",
+    "Connects each microgrid to its metering source (OpenEMS today): connection testing, meter discovery and registration, meter-to-tenant assignments, consumption reads and the site's day, for one organization.",
   dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME],
   core: false,
 ```
@@ -49,7 +49,7 @@ The fields of a catalog entry:
 | `dependencies` | Plugins that must be on before this one can be turned on | Community management |
 | `core` | A core plugin cannot be turned off and is never gated | `false` |
 | `defaultEnabled` | Absent means on for an organization with no stored state. `false` means off until turned on | Absent |
-| `provides` | A short list of what the plugin offers | Connection testing, meter discovery and registration, meter assignments, consumption reads |
+| `provides` | The capabilities the plugin provides, from `MGM_CAPABILITIES`, each named as a behaviour | Measure Energy Use, Observe Energy Flows, Monitor Device Connectivity, Register Devices |
 | `routes` | The API route prefixes the plugin owns | `/api/edges`, `/api/devices`, `/api/metering`, `/api/openems` and four more |
 | `pages` | The signed-in pages the plugin owns, with the entity kind of each bracketed segment | Five pages under `/microgrids/[id]/` |
 | `tables` | The tables the plugin owns | `devices`, `edges`, `tenant_devices`, `meter_readings` |

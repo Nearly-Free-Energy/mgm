@@ -88,6 +88,27 @@ export function parseCaseExpectations(markdown: string): Record<string, CaseExpe
   return out;
 }
 
+/** Where a case runs: § 2's "Microgrid, date" cell, the microgrid's two hexadecimal digits and the pinned date. */
+export type CaseDay = { microgrid: string; date: string };
+
+/**
+ * § 2's rows: case id to the microgrid and date its second cell names
+ * (`01, 2026-09-04`). Throws when a case row's cell has another shape, so a
+ * reworded table fails here rather than running a case on the wrong day.
+ */
+export function parseCaseDays(markdown: string): Record<string, CaseDay> {
+  const out: Record<string, CaseDay> = {};
+  for (const line of markdown.split("\n")) {
+    if (!/^\|\s*C\d\d\b/.test(line)) continue;
+    const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+    if (cells.length < 5) continue;
+    const day = /^([0-9a-f]{2}), (\d{4}-\d{2}-\d{2})$/.exec(cells[1]);
+    if (!day) throw new Error(`${cells[0]}'s microgrid and date are not "nn, YYYY-MM-DD"`);
+    out[/^(C\d\d)/.exec(cells[0])![1]] = { microgrid: day[1], date: day[2] };
+  }
+  return out;
+}
+
 /**
  * § 4's JSON blocks, in order: examples 1 to 3 (C04, C08, C17). `<e1>` and
  * `<meter>` are left for the caller to fill. If the document renames its

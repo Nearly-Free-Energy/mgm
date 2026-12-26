@@ -20,13 +20,17 @@ in your private operations records, not in this repository.
 | Input | Where it lives | In the database export | How to keep it |
 |---|---|---|---|
 | Schema and data, including Auth users and Storage object metadata | Postgres | Yes: `schema.sql`, `data.sql`. Auth sessions and refresh tokens, MFA factors and recovery codes, pending sign-in and OAuth authorization state, WebAuthn challenges, custom OAuth providers and SCIM tokens are left out ([Run an export](#run-an-export)). | Scheduled, encrypted exports |
-| Scheduled jobs (pg_cron) and queued outbound requests (pg_net) | Postgres, in schemas Supabase manages | No | MGM's payment reconciliation job is re-created at the [cutover](#keep-restore-targets-away-from-live-payments). Record any job you add yourself. |
+| Scheduled jobs (pg_cron) and queued outbound requests (pg_net) | Postgres, in schemas Supabase manages | No | MGM's payment reconciliation job, Notifying's delivery job and Monitoring's scheduled check are re-created at the [cutover](#keep-restore-targets-away-from-live-payments). Record any job you add yourself. |
 | MGM's triggers and policies on tables in `auth` and `storage` | Postgres, in schemas Supabase manages | No | Re-created from the release by [`supabase/scripts/restore-managed-schema-objects.sql`](../../supabase/scripts/restore-managed-schema-objects.sql) |
 | Database roles | Postgres cluster | Yes, without passwords: `roles.sql`. Grants to roles Supabase manages are left out; MGM's one, `mgm_agent` to `authenticator`, is re-made by [`supabase/scripts/restore-managed-schema-objects.sql`](../../supabase/scripts/restore-managed-schema-objects.sql) | Keep custom login role passwords offline |
 | Migration history | `supabase_migrations` schema | Yes: `history_schema.sql`, `history_data.sql` | Part of the export |
 | Credential encryption key | Vault secret `mgm_ems_dek` | No | An offline copy, required in addition to any password-manager entry ([dek.md](dek.md)) |
 | Payment worker URL and secret | Vault secrets `payments_worker_url`, `payments_worker_secret`; the application's `PAYMENTS_WORKER_SECRET` | No | An offline copy of the secret, in addition to any password-manager entry; the URL in your records ([payments rollout](../payments-rollout.md)) |
-| Uploaded files (invoice logos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
+| Scheduler secret, which the scheduled jobs send to MGM's worker routes (RFC #398 § 5) | Vault secret `mgm_scheduler_secret`; the application's `MGM_SCHEDULER_SECRET` | No | An offline copy, in addition to any password-manager entry ([setup](../setup.md#runtime-configuration)). Notifying's delivery job (migration `20261209130000`) reads it every minute; keep the copy from when you first set it |
+| Notifying's delivery job URL, which its scheduled job calls (RFC #454 § 5.2) | Vault secret `mgm_notifying_deliver_url`: the application's `https://…/api/workers/notifying-deliver` | No | In your records; it is the application's public URL and the route's path |
+| Monitoring's scheduled check's URL (RFC #454 § 5.1) | Vault secret `mgm_monitoring_evaluate_url`, the deployment's `/api/workers/monitoring-evaluate` | No | In your records with the deployment's other addresses ([setup](../setup.md#heartbeats-for-monitoring-and-notifying)) |
+| The ERPNext job's URL (RFC #494 § 4.4) | Vault secret `mgm_erpnext_sync_url`, the deployment's `/api/workers/erpnext-sync` | No | In your records with the deployment's other addresses ([setup](../setup.md#the-erpnext-job)) |
+| Uploaded files (invoice logos, site check photos) | Supabase Storage | Metadata only | An encrypted file copy ([Copy Storage files](#copy-storage-files)) |
 | Auth settings: site URL, redirect URLs, SMTP, email templates, providers, including any custom OAuth provider | Supabase project settings, and Auth's `custom_oauth_providers` table | No | A private record, with the SMTP password and provider client secrets kept as secrets |
 | Extensions MGM needs: Vault, pg_cron, pg_net | Supabase project | Do not rely on it | Enable them in the target before restoring |
 | Application configuration | Your hosting environment | No | A private record, with secrets kept offline |
@@ -298,8 +302,8 @@ on an encrypted disk for an immediate restore, never on a schedule.
 |---|---|
 | 0 | Export written |
 | 2 | Usage error, including naming neither or both of `--age-recipients` and `--plaintext` |
-| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program, or `pg_dump` and `pg_dumpall` of another major version than each other or than the server. Nothing was exported: for the server's version, only the first read of the migration history ran, into the staging directory, which is removed. |
-| 4 | `pg_dump` or `pg_dumpall` failed or wrote nothing; its error is shown, with the connection string and password removed. Or the migration history changed while the export ran: a deploy ran, and the export must be run again after it. |
+| 3 | Missing or unusable input: the environment variable, output directory, staging directory, recipients file or a required program, or `pg_dump` and `pg_dumpall` of another major version than each other or newer than the server. Nothing was exported: for the server's version, only the first read of the migration history ran, into the staging directory, which is removed. |
+| 4 | `pg_dump` or `pg_dumpall` failed or wrote nothing; its error is shown, with the connection string and password removed. A `pg_dump` older than the server refuses it this way, in the first read of the migration history. Or the migration history changed while the export ran: a deploy ran, and the export must be run again after it. |
 | 5 | Computing a size or SHA-256, packaging, encryption or moving the export into place failed |
 
 The script checks everything it can before the first dump, including that
@@ -368,9 +372,11 @@ yours has since taken, until a run finds that ID no longer running. So:
 
 Database backups and exports hold only Storage metadata, so copy the files
 separately. MGM keeps uploaded invoice logos in the private `invoice-logos`
-bucket. They change rarely: a copy after each logo change, or weekly, is
-usually enough, and the copy can run on a different host and schedule from the
-database export.
+bucket, and site check photos in the private `site-check-photos` bucket.
+Logos change rarely: a copy after each logo change, or weekly, is usually
+enough. Photos arrive whenever an organization with Site checks on records a
+run, so copy that bucket on the same schedule as the database export. The copy
+can run on a different host from the export.
 
 Supabase documents two ways to read a bucket:
 
@@ -398,9 +404,11 @@ endpoint, for example:
 # disk; the plaintext copy is removed after encryption.
 set -euo pipefail
 copy="storage-copy-$(date -u +%Y%m%dT%H%M%SZ)"
-aws s3 sync s3://invoice-logos "$copy/invoice-logos" \
-  --endpoint-url "https://<project-ref>.storage.supabase.co/storage/v1/s3" \
-  --region "<project-region>"
+for bucket in invoice-logos site-check-photos; do
+  aws s3 sync "s3://$bucket" "$copy/$bucket" \
+    --endpoint-url "https://<project-ref>.storage.supabase.co/storage/v1/s3" \
+    --region "<project-region>"
+done
 tar -czf - "$copy" | age -R /etc/mgm/export-recipients.txt -o "$copy.tar.gz.age"
 rm -rf "$copy"
 ```
@@ -531,8 +539,8 @@ export holds no Vault secrets for the key to unlock.
      MGM's migrations put on `auth` and `storage` tables, which the export
      cannot carry, and grants `mgm_agent` to `authenticator`, which
      `roles.sql` leaves out (skipped when the export has no such role).
-     Without it, new users get no profile, the `invoice-logos` bucket has
-     no access policies, and the database API refuses every assistant
+     Without it, new users get no profile, the `invoice-logos` and
+     `site-check-photos` buckets have no access policies, and the database API refuses every assistant
      token.
    - The final `--command` disables merchant accounts. Include it on every
      target, a production replacement too: the target then never commits
@@ -542,6 +550,14 @@ export holds no Vault secrets for the key to unlock.
      record, because a cutover re-enables exactly those. The payment
      reconciliation job needs no command: the export carries no pg_cron
      jobs, so the target has none until the cutover schedules it.
+   - The last `--command` marks every ERPNext connection untested (RFC #494
+     § 14 amendment 7). The connection's secret is restored with the data,
+     so a restored copy could otherwise record customers and invoices in an
+     organization's live books once its scheduler runs: the ERPNext job
+     takes no organization whose connection is untested. It prints the
+     organizations; on a production replacement, a manager of each tests
+     the connection again after the cutover (Settings, ERPNext), which is
+     what lets the job run for it again.
 
    ```bash
    PGSERVICE=mgm-restore-target psql --single-transaction --variable ON_ERROR_STOP=1 \
@@ -552,7 +568,8 @@ export holds no Vault secrets for the key to unlock.
      --command 'SET session_replication_role = replica' \
      --file data.sql \
      --file "$MGM_CHECKOUT/supabase/scripts/restore-managed-schema-objects.sql" \
-     --command 'UPDATE public.payment_merchant_accounts SET disabled = true WHERE NOT disabled RETURNING id'
+     --command 'UPDATE public.payment_merchant_accounts SET disabled = true WHERE NOT disabled RETURNING id' \
+     --command 'UPDATE public.erpnext_connections SET verified_at = NULL, verified_version = NULL WHERE verified_version IS NOT NULL RETURNING org_id'
    ```
 
 5. **Restore the migration history**, so later upgrades apply only the
@@ -617,7 +634,9 @@ export holds no Vault secrets for the key to unlock.
 
    ```sql
    SELECT name FROM vault.secrets
-   WHERE name IN ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret');
+   WHERE name IN ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
+                  'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+                  'mgm_erpnext_sync_url');
    ```
 
    The export carries no Vault entries, so this lists none unless someone
@@ -626,7 +645,9 @@ export holds no Vault secrets for the key to unlock.
 
    ```sql
    DELETE FROM vault.secrets WHERE name IN
-     ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret');
+     ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
+      'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+      'mgm_erpnext_sync_url');
    ```
 
    Then create the key from its offline copy, as in step 2 of dek.md's
@@ -645,9 +666,12 @@ export holds no Vault secrets for the key to unlock.
    Two things differ from dek.md, to keep the target away from live
    payments:
 
-   - Leave `payments_worker_url` and `payments_worker_secret` unset. A
+   - Leave `payments_worker_url`, `payments_worker_secret`,
+     `mgm_scheduler_secret`, `mgm_notifying_deliver_url`,
+     `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url` unset. A
      production replacement creates them at the cutover, once it is
-     verified.
+     verified, so no scheduled job of the target reaches an application
+     before then.
    - Check the key with the checklist's decryption checks, not with
      **Test connection**: **Save and test changes** on a payment account
      with anything changed registers a notification with the payment
@@ -660,7 +684,8 @@ export holds no Vault secrets for the key to unlock.
    trusted machine. The data restore already created the bucket definitions
    and object metadata, so copy the objects only. Keep each object's bucket
    and path, and overwrite objects that already exist. With the AWS CLI, for
-   example, `aws s3 sync <copy>/invoice-logos s3://invoice-logos` with the
+   example, `aws s3 sync <copy>/invoice-logos s3://invoice-logos` and
+   `aws s3 sync <copy>/site-check-photos s3://site-check-photos` with the
    target's endpoint and S3 access keys.
 
 9. **Apply Auth settings** from your record, with the target's own site URL
@@ -700,10 +725,15 @@ restore to a new project also starts the reconciliation job straight away
 with the source's worker settings, which is why it is kept for production
 replacements. Until a target deliberately takes over production:
 
-- **Leave the reconciliation job unscheduled.** A logical restore has none,
-  because the export carries no pg_cron jobs. Check that
-  `SELECT jobname, active FROM cron.job;` does not list
-  `mgm-payments-reconcile`.
+- **Leave the reconciliation job, Notifying's delivery job, Monitoring's
+  scheduled check and the ERPNext job unscheduled.** A logical restore has
+  none of them, because the export carries no pg_cron jobs. Check that
+  `SELECT jobname, active FROM cron.job;` lists none of
+  `mgm-payments-reconcile`, `mgm-notifying-deliver`,
+  `mgm-monitoring-evaluate` and `mgm-erpnext-sync`: the delivery job would
+  email the people subscribed to notices in the restored data, and the
+  ERPNext job would write into organizations' live books (the restore
+  marks their connections untested as well, step 4).
 - **Disable merchant accounts** so the target cannot start checkouts with live
   credentials. The logical restore does this inside the restore transaction
   and prints the IDs; keep them.
@@ -717,9 +747,10 @@ replacements. Until a target deliberately takes over production:
 - **On a rehearsal target, consider replacing the stored provider
   credentials with placeholders** once the decryption checks have passed, so
   that nothing in the target can authenticate to a provider.
-- **Give the target application its own public URL** and no
-  `PAYMENTS_WORKER_SECRET`. Never give it the production domain or production
-  secrets.
+- **Give the target application its own public URL**, and neither
+  `PAYMENTS_WORKER_SECRET` nor `MGM_SCHEDULER_SECRET`, so its worker routes
+  answer `503` and run nothing. Never give it the production domain or
+  production secrets.
 - **Leave SMTP unconfigured** on rehearsal targets.
 - **Delete the target when the rehearsal ends.** It holds production personal
   data.
@@ -732,16 +763,56 @@ before workers and payment callbacks start:
 1. Set `payments_worker_url` and `payments_worker_secret` in Vault from your
    copies, with the two `vault.create_secret` statements that end the
    logical-restore recovery in [dek.md](dek.md#recover), and the new
-   application's worker URL. This completes the Vault recovery that step 7
-   of the logical restore began.
-2. Schedule the reconciliation job, with the statement from the release's
-   migrations:
+   application's worker URL. Set `mgm_scheduler_secret` from your copy in
+   the same way, with the statement that follows them there, and give the
+   new application the same value as `MGM_SCHEDULER_SECRET`. Set
+   `mgm_notifying_deliver_url` to the new application's
+   `https://…/api/workers/notifying-deliver`, with the last statement there,
+   and `mgm_monitoring_evaluate_url` to its
+   `/api/workers/monitoring-evaluate` with the statement in
+   [setup](../setup.md#heartbeats-for-monitoring-and-notifying), and
+   `mgm_erpnext_sync_url` to its `/api/workers/erpnext-sync` with the
+   statement in [setup](../setup.md#the-erpnext-job). This completes the
+   Vault recovery that step 7 of the logical restore began.
+2. Schedule the reconciliation job and Notifying's delivery job, with the
+   statements from the release's migrations:
 
    ```sql
    SELECT cron.schedule('mgm-payments-reconcile', '*/5 * * * *', 'SELECT public.fn_payment_run_worker()');
+   SELECT cron.schedule('mgm-notifying-deliver', '* * * * *', 'SELECT public.fn_notifying_deliver_post()');
    ```
 
-   Check that `SELECT jobname, active FROM cron.job;` lists it as active.
+   Check that `SELECT jobname, active FROM cron.job;` lists both as active.
+   Notices still waiting in the export are sent on the delivery job's first
+   run. If they should not be (an export days old), have each organization
+   with Notifying on turn it off and on again in Settings → Plugins before
+   this step: the job drops, unsent, every delivery created before Notifying
+   was last turned on (RFC #454 § 4.9).
+
+   Schedule Monitoring's check the same way, with the statement from its
+   migration (`20261209140000`):
+
+   ```sql
+   SELECT cron.schedule('mgm-monitoring-evaluate', '*/2 * * * *', 'SELECT public.fn_monitoring_evaluate_tick()');
+   ```
+
+   Schedule the ERPNext job the same way, with the statement from its
+   migration (`20261215100000`):
+
+   ```sql
+   SELECT cron.schedule('mgm-erpnext-sync', '*/15 * * * *', 'SELECT public.fn_erpnext_sync_tick()');
+   ```
+
+   It records nothing for an organization until a manager of it tests its
+   ERPNext connection again (the restore marked every connection untested,
+   step 4): have each organization with ERPNext on do so once the target
+   is verified.
+
+   Its worker row, `monitoring-evaluate`, and the ERPNext job's,
+   `erpnext-sync`, come with the data, as the delivery job's does. If either was paused when the export was taken and
+   the pause has not lapsed, resume it from the Workers page (`/workers`, as
+   a super admin); a lapsed pause ends at its first run by itself. Within a
+   few minutes the Workers page shows a recent run of each.
 3. Re-enable the merchant accounts whose IDs you recorded.
 4. If the public URL changed, update each merchant account's provider
    notification registration and Supabase Auth's site and redirect URLs,
@@ -795,8 +866,9 @@ Never close a period with SQL, and never as part of the cutover.
 ## Invoice numbers issued after the export
 
 Each community numbers its bills per year, `<prefix>-<year>-<number>`, from a
-counter in `public.invoice_counters`. A bill gets its number the first time it
-is rendered, and the counter then records the highest number issued. Numbers
+counter in `public.invoice_counters`. A bill gets its number when its period
+is closed (before `20261212100000`, the first time it was rendered), and the
+counter then records the highest number issued. Numbers
 the source issued after the export started are missing from the restored
 copy, so its counters are behind the numbers already sent, and the
 application would issue those numbers again. A bill that existed at the
@@ -875,7 +947,10 @@ and before anyone renders a bill in the target (logical restore, step 11):
      --command 'UPDATE public.billing_line_items li SET invoice_number = s.invoice_number FROM source_invoice_numbers s WHERE li.id = s.id AND li.invoice_number IS NULL RETURNING li.id, li.invoice_number'
    ```
 
-   It prints the bills it numbered; check they are the ones listed. A listed
+   It prints the bills it numbered; check they are the ones listed. A bill
+   numbered here that had no issue date gets today's (from `20261212100000`);
+   if you know the day the source issued it, set `issue_date` in the same
+   statement. A listed
    bill holds what it held at the export. If the source changed it after
    that, bring it up to date in the application before anyone renders it,
    as for [billing periods closed after the export](#billing-periods-closed-after-the-export).
@@ -884,7 +959,7 @@ and before anyone renders a bill in the target (logical restore, step 11):
    the invoices you sent after the export started, from your invoicing
    records. To give a matched bill its number, put its ID and number on a
    line of `source-invoice-numbers.csv` (`<bill id>,<invoice number>`) and run
-   the second command. A bill you cannot match gets a new number when it is
+   the second command. A bill you cannot match gets a new number when its period is closed, or when it is
    rendered.
 4. **Record** each counter before and after, where the highest numbers came
    from, the bills given the source's numbers, who reviewed the SQL, and any
@@ -1235,10 +1310,14 @@ starts only when every other item has passed.
   `history_data.sql` stops before it); the restore script then skips the
   grant.
 
-- [ ] **Payments inactive.** `cron.job` does not list
-  `mgm-payments-reconcile`, every merchant account is disabled, and the
-  target's Vault holds no worker URL or secret. On a production replacement
-  this holds until the cutover.
+- [ ] **Payments inactive.** `cron.job` lists none of
+  `mgm-payments-reconcile`, `mgm-notifying-deliver`, `mgm-monitoring-evaluate`
+  and `mgm-erpnext-sync`, every merchant account is disabled, no ERPNext
+  connection is tested (`SELECT count(*) FROM erpnext_connections WHERE
+  verified_version IS NOT NULL` is 0), and the target's Vault holds no worker
+  URL or secret, no `mgm_scheduler_secret`, no `mgm_notifying_deliver_url`,
+  no `mgm_monitoring_evaluate_url` and no `mgm_erpnext_sync_url`. On a
+  production replacement this holds until the cutover.
 - [ ] **Dummy credential decrypts.** Keep a canary: a dummy credential with a
   known value, stored on a test microgrid, whose SHA-256 you recorded when
   you saved it. After restore, its hash matches:
@@ -1265,6 +1344,7 @@ starts only when every other item has passed.
     PERFORM fn_ems_decrypt_secret(payment_provider_secret_encrypted) FROM communities;
     PERFORM fn_ems_decrypt_secret((configuration->>'secret_encrypted')::bytea) FROM payment_merchant_versions;
     PERFORM fn_ems_decrypt_secret(password_encrypted) FROM organization_email_senders;
+    PERFORM fn_ems_decrypt_secret(secret_encrypted) FROM erpnext_connection_secrets;
     RAISE NOTICE 'every stored credential decrypts';
   END $$;
   ```

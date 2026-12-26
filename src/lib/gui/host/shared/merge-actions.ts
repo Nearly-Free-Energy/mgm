@@ -40,6 +40,15 @@ export interface MergeInput {
   gate: ReadonlyMap<MgmPluginName, GateState>;
   /** Whether a filled route path is released (isReleasedRoute on the server). */
   isReleased(path: string): boolean;
+  /**
+   * Set only for an installation view (`scope: "installation"`) shown to a
+   * super admin, the one person the host offers the installation scope's
+   * actions (#324): the view's loader may then link its own plugin's
+   * `installation: "only"` actions, as the workers view links pausing and
+   * resuming a duty (#462). Absent for every other view, whose actions are
+   * an organization's.
+   */
+  installation?: true;
 }
 
 export type DropReason = "unknown" | "params" | "unbound" | "unreleased" | "disabled" | "label" | "prefill";
@@ -103,9 +112,12 @@ export function actionTone(def: Pick<ActionDef, "risk" | "method">): "neutral" |
  * An ActionRef for one action with its params, or why it is left out. Checks,
  * in order: an organization may hold it; the filled path is released; the
  * plugin is enabled. An action no organization holds (`installation:
- * "only"`, #324) is left out as unbound: every view's actions are an
- * organization's or have none, and only prepare and the catalog serve the
- * installation scope. If a view comes to serve it, revisit. A disabled
+ * "only"`, #324) is left out as unbound, unless the view is an
+ * installation view shown to a super admin (`installation` on the input)
+ * and the action is the view's own plugin's: prepare then offers it in the
+ * installation scope to that person alone (rolesIncludeSuperAdmin in
+ * ../server/prepare.ts), as the catalog does. If prepare stops refusing
+ * anyone else, revisit. A disabled
  * plugin's action is left out when it is another plugin's, and shown disabled
  * with the gate's copy when it is the view's own, unless it declares
  * `whilePluginOff: "enabled"`: its route accepts it while the plugin is off
@@ -119,7 +131,7 @@ export function actionRef(
   input: MergeInput,
   label?: string,
 ): { ok: true; ref: ActionRef } | { ok: false; reason: DropReason } {
-  if (a.def.installation === "only") return { ok: false, reason: "unbound" };
+  if (a.def.installation === "only" && !(input.installation && a.plugin === input.plugin)) return { ok: false, reason: "unbound" };
   const path = fillPath(a.def.path, params);
   if (path === null) return { ok: false, reason: "unbound" };
   if (!input.isReleased(path)) return { ok: false, reason: "unreleased" };

@@ -48,6 +48,16 @@ export type EvaluationArm = (typeof EVALUATION_ARMS)[number];
  * Why a run ended. `completed` is a proposed result; the others are the
  * runner's stops and refusals, none of which has a result to score. A new
  * stop is a new value here and a new schema name once a record holds it.
+ *
+ * The assisted step's own reasons are here under their own names
+ * (`StopReason` in src/lib/assistant/harness/ports.ts, and
+ * `proposal_refused`, the database refusing the proposal, from
+ * src/lib/operations/assisted-step.ts), so the packet counts a cancel, a
+ * switched-off assistant and a refused proposal apart (docs/agent-evaluation.md
+ * § 4). This library cannot import them; the evaluation runner's test fails
+ * while one of them has no value here. `unexpected_answer` is the runner's: a
+ * run whose route answered something it could not read as one of these, such
+ * as a 500 or a dropped connection.
  */
 export const STOP_REASONS = [
   "completed",
@@ -59,6 +69,12 @@ export const STOP_REASONS = [
   "aborted",
   "provider_error",
   "proposal_invalid",
+  "proposal_refused",
+  "gate_denied",
+  "tool_refused",
+  "read_refused",
+  "adapter_failed",
+  "unexpected_answer",
 ] as const;
 export type StopReason = (typeof STOP_REASONS)[number];
 
@@ -149,7 +165,10 @@ export const runRecordSchema = z
       }
     } else {
       if (record.minutes !== null) problem("minutes", "only the manual arm records minutes");
-      if (record.latencyMs === null) problem("latencyMs", "a machine arm records its latency");
+      // An agent run that stopped may have lost its answer before it was timed (below).
+      if (record.latencyMs === null && !(record.arm === "agent" && record.stopReason !== "completed")) {
+        problem("latencyMs", "a machine arm records its latency");
+      }
     }
 
     if (record.arm === "deterministic") {
@@ -163,8 +182,15 @@ export const runRecordSchema = z
 
     if (record.arm === "agent") {
       if (record.model === null) problem("model", "the agent arm records its model and configuration");
-      for (const [name, value] of Object.entries(machine)) {
-        if (value === null) problem(name, "the agent arm records every machine measure");
+      // A completed run's figures are always in its run record. A run that
+      // stopped can end without its record being finished (a refused finish
+      // leaves the reservation to expire with no figures), and the runner can
+      // lose the assist's answer before timing it: its figures are then
+      // unknown, not zero.
+      if (record.stopReason === "completed") {
+        for (const [name, value] of Object.entries(machine)) {
+          if (value === null) problem(name, "the agent arm records every machine measure of a completed run");
+        }
       }
     }
   });

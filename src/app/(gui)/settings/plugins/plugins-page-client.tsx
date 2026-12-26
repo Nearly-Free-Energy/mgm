@@ -1,7 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { ASSISTANT_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
+import {
+  ASSISTANT_PLUGIN_NAME,
+  MONITORING_PLUGIN_NAME,
+  ERPNEXT_PLUGIN_NAME,
+  SITE_CHECKS_PLUGIN_NAME,
+  NOTIFYING_PLUGIN_NAME,
+  OPERATIONS_PLUGIN_NAME,
+  TENANT_APP_PLUGIN_NAME,
+} from "@/lib/plugins/bundled";
 
 type PluginView = {
   name: string;
@@ -49,6 +57,38 @@ function offNote(name: string): string {
     // src/lib/gui/host/server/agent.ts). The switch holds at MGM's routes,
     // not at the database (ADR-007 decision 5), so this says "through MGM".
     return "While it is off, no assistant can read this organization through MGM.";
+  }
+  if (name === NOTIFYING_PLUGIN_NAME) {
+    // fn_notifying_enqueue answers 'skipped' while it is off, so no notice
+    // is stored (20261208150000), and NTF 2's notifying-deliver job takes no
+    // delivery of an organization with it off and drops what was queued
+    // before it was turned on again (RFC #454 § 4.9). If either stops
+    // holding, revisit this note.
+    return "While it is off, no notice is stored or sent for this organization, and notices waiting to be sent are not sent later. Subscriptions are kept.";
+  }
+  if (name === MONITORING_PLUGIN_NAME) {
+    // fn_monitoring_set_rule refuses while it is off (20261209110000), the
+    // incidents' read policy asks no plugin, and MON 5's monitoring-evaluate
+    // job takes no microgrid of an organization with it off and resolves
+    // incidents left open as unchecked when it is turned on again (RFC #454
+    // § 4.9). If any of that stops holding, revisit this note.
+    return "While it is off, this organization's sites are not checked and no incident is opened. Rules and past incidents are kept, and incidents stay readable.";
+  }
+  if (name === ERPNEXT_PLUGIN_NAME) {
+    // fn_erpnext_save_connection and fn_erpnext_save_selection refuse while
+    // it is off (20261214100000), and the connection's and the postings'
+    // read policies ask no plugin. The erpnext-sync job takes no
+    // organization with the plugin off (fn_erpnext_sync_due, composeWorker)
+    // and its enqueue, claim and create steps ask again (20261215100000;
+    // RFC #494 § 6.6). If any of that stops holding, revisit this note.
+    return "While it is off, nothing is sent to this organization's books and its connection cannot be changed. The connection and the record of what was posted are kept.";
+  }
+  if (name === SITE_CHECKS_PLUGIN_NAME) {
+    // Every site checks function and the photo bucket's upload policy refuse
+    // while it is off (20261221100000, 20261221110000), and the tables' and
+    // the bucket's read policies ask no plugin. If any of that stops
+    // holding, revisit this note.
+    return "While it is off, no checklist can be imported, no run started and no line recorded. Checklists, runs, results and photos are kept and stay readable.";
   }
   return "Disabled plugins keep existing records; community, microgrid, and tenant writes fail closed until the plugin is re-enabled.";
 }

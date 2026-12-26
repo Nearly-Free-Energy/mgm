@@ -34,3 +34,25 @@ export class MeteringError extends Error {
     this.name = "MeteringError";
   }
 }
+
+/**
+ * `details.reason` on a METERING_CONFIGURATION refusal, where its source
+ * tells the refusal apart (MeteringErrorReason). A refusal without one is
+ * some other configuration error: a connection that is set up and cannot be
+ * used, or providers that cannot be chosen between.
+ *   - "no_connection": the microgrid has no metering connection set up at
+ *     all (no provider claims it, or the OpenEMS provider finds no stored
+ *     connection for it).
+ *   - "no_present_values": the source gives no present values (the fixture
+ *     provider registered without them).
+ * Monitoring's site reader (./site-reader.ts) skips a microgrid for these two
+ * and counts every other configuration error as MGM's own failure.
+ */
+export type MeteringErrorReason = "no_connection" | "no_present_values";
+
+/** The reason a MeteringError's details carry, if it carries one of MeteringErrorReason. */
+export function meteringErrorReason(error: unknown): MeteringErrorReason | null {
+  if (!(error instanceof MeteringError)) return null;
+  const reason = (error.details as { reason?: unknown } | null | undefined)?.reason;
+  return reason === "no_connection" || reason === "no_present_values" ? reason : null;
+}

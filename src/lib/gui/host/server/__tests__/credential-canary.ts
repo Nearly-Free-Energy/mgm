@@ -13,7 +13,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { vi } from "vitest";
 import { runAsDatabaseOwner } from "@/lib/supabase/__tests__/rls.helpers";
 import { SYNTHETIC_EDGE_ID_PREFIX } from "@/lib/metering/fixture-provider";
-import { OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSION, TENANT_APP_PLUGIN_NAME, TENANT_APP_PLUGIN_VERSION } from "@/lib/plugins/bundled";
+import {
+  MONITORING_PLUGIN_NAME,
+  MONITORING_PLUGIN_VERSION,
+  NOTIFYING_PLUGIN_NAME,
+  NOTIFYING_PLUGIN_VERSION,
+  OPERATIONS_PLUGIN_NAME,
+  OPERATIONS_PLUGIN_VERSION,
+  TENANT_APP_PLUGIN_NAME,
+  TENANT_APP_PLUGIN_VERSION,
+} from "@/lib/plugins/bundled";
 import type { EntityKind } from "../../../contract";
 import { fillPath } from "../../shared/merge-actions";
 import type { HostContext } from "../access";
@@ -25,8 +34,9 @@ import type { SurfaceSnapshot } from "../surface-registry";
 import { dispatchView } from "../view";
 
 // Port 9 answers nothing. The backend URL check (src/lib/openems/backend-url.ts)
-// accepts localhost over http://, so the OpenEMS client is built and contacted
-// with each decrypted credential; if that check changes, revisit.
+// accepts localhost over http:// while MGM_OPENEMS_ALLOW_LOCALHOST=1, which
+// credential-canary.db.test.ts sets, so the OpenEMS client is built and
+// contacted with each decrypted credential; if that check changes, revisit.
 export const NOWHERE = "http://localhost:9";
 
 /**
@@ -55,10 +65,24 @@ export const CREDENTIAL_COLUMNS = {
   communities: ["payment_provider_secret_encrypted"],
   payment_merchant_accounts: ["secret_encrypted"],
   organization_email_senders: ["password_encrypted"],
+  // The ERPNext plugin's API secret (20261214100000). No API role reads or
+  // writes this table, the service role included, so the seed and the
+  // self-test reach it as the database owner (OWNER_ONLY_TABLES).
+  erpnext_connection_secrets: ["secret_encrypted"],
 } as const;
 
 /** The key column of a credential table whose key is not `id`. */
-export const ROW_KEY: Readonly<Record<string, string>> = { organization_email_senders: "org_id" };
+export const ROW_KEY: Readonly<Record<string, string>> = {
+  organization_email_senders: "org_id",
+  erpnext_connection_secrets: "org_id",
+};
+
+/**
+ * Credential tables no API role holds a privilege on, so the service client
+ * can neither seed nor read them back: both go through the database owner.
+ * If one of them is ever granted to the service role, take it off this list.
+ */
+export const OWNER_ONLY_TABLES: ReadonlySet<string> = new Set(["erpnext_connection_secrets"]);
 
 /** `table.column` for every `*_encrypted` column of a public table in database.gen.ts. */
 export function encryptedColumnsInSchema(): string[] {
@@ -134,6 +158,29 @@ export type CanaryIds = {
    * a write on the operations tables, so seedCanaries cannot.
    */
   operationId: string;
+  /**
+   * An open gateway-offline incident on the Basic path's microgrid's edge,
+   * which is Monitoring's own `monitoring.incident` entity the incident
+   * view's path names (#473). seedCanaryIncident inserts it as the database
+   * owner: no API role writes Monitoring's incidents.
+   */
+  incidentId: string;
+  /**
+   * A customer posting the ERPNext job blocked, for the canary tenant: the
+   * plugin's own `erpnext.posting` entity the retry action's path names.
+   * seedCanaries inserts it as the database owner with the connection: no
+   * API role writes postings.
+   */
+  erpnextPostingId: string;
+  /**
+   * A site check run on the Basic path's microgrid and one of its results:
+   * Site checks' own `checks.run` and `checks.result` entities, which its
+   * submit and record actions' paths name. seedCanaries inserts them, with
+   * a one-line checklist, as the database owner: no API role writes the
+   * plugin's tables.
+   */
+  checkRunId: string;
+  checkResultId: string;
   /**
    * A person's access to `tenantId`'s pages: the id of their tenant role
    * row, which is the `community.tenant-access` entity the access removal's
@@ -214,6 +261,21 @@ export function seedCanaryOperation(ids: CanaryIds): void {
      VALUES ('${ids.operationId}', '${ids.microgridIds.basic}', '${ids.orgId}', '2026-10-15', 'Africa/Kampala', 'microgrid')`,
   );
   if (!result.ok) throw new Error(`[canary] could not seed the investigation: ${result.output}`);
+}
+
+/**
+ * Inserts the open incident `ids.incidentId` on the Basic path's microgrid's
+ * edge, as the database owner. Call it after seedCanaries. Deleting the
+ * organization removes it with the microgrid. If an API role is ever given a
+ * write on Monitoring's incidents, seed it in seedCanaries instead.
+ */
+export function seedCanaryIncident(ids: CanaryIds): void {
+  const result = runAsDatabaseOwner(
+    `INSERT INTO public.monitoring_incidents (id, org_id, microgrid_id, detector, subject_edge_id, severity, started_at, opened_at, facts)
+     VALUES ('${ids.incidentId}', '${ids.orgId}', '${ids.microgridIds.basic}', 'gateway-offline', '${ids.edgeId}', 'critical',
+             '2026-10-15T08:00:00Z', '2026-10-15T08:06:00Z', '{"readings": 3}')`,
+  );
+  if (!result.ok) throw new Error(`[canary] could not seed the incident: ${result.output}`);
 }
 
 /**
@@ -401,10 +463,45 @@ export async function seedCanaries(svc: SupabaseClient, ids: CanaryIds): Promise
   site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: TENANT_APP_PLUGIN_NAME, version: TENANT_APP_PLUGIN_VERSION, enabled: true }]);
   // Investigations is off without a row too, and its assist action has an available() the canary must reach (#133 A3-8).
   site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: OPERATIONS_PLUGIN_NAME, version: OPERATIONS_PLUGIN_VERSION, enabled: true }]);
+  // Notifying is off without a row too: its watcher runs, and its test send's prepare is reached, only while it is on (#470).
+  site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: NOTIFYING_PLUGIN_NAME, version: NOTIFYING_PLUGIN_VERSION, enabled: true }]);
+  // Monitoring is off without a row too: its watchers run, and its rules view loads, only while it is on (#473).
+  site.push(["mgm_plugins", { org_id: ids.orgId, plugin_name: MONITORING_PLUGIN_NAME, version: MONITORING_PLUGIN_VERSION, enabled: true }]);
   for (const [table, row] of [...rows, ...site]) {
     const { error } = await svc.from(table).insert(row);
     if (error) throw new Error(`[canary] ${table}: ${error.message}`);
   }
+  // The organization's ERPNext connection and its secret, as the owner: no
+  // API role writes either table. The ciphertext is the bytea's own text
+  // form (\x followed by hex), which the cast below reads.
+  const erpnext = await secret("erpnext_connection_secrets", "secret_encrypted", ids.orgId);
+  const seeded = runAsDatabaseOwner(
+    // One DO block: the CLI sends a prepared statement, which takes one command.
+    `DO $$ BEGIN
+       INSERT INTO public.erpnext_connections (org_id, base_url, company, api_key)
+       VALUES ('${ids.orgId}', 'https://books.canary.invalid', 'Canary Company', 'canarykey');
+       INSERT INTO public.erpnext_connection_secrets (org_id, secret_encrypted)
+       VALUES ('${ids.orgId}', '${String(erpnext.secret_encrypted).replace(/'/g, "''")}'::bytea);
+       INSERT INTO public.erpnext_postings (id, org_id, kind, source_id, status, last_error_code, attempt_count)
+       VALUES ('${ids.erpnextPostingId}', '${ids.orgId}', 'customer', '${ids.tenantId}', 'blocked', 'erpnext_rejected', 1);
+     END $$`,
+  );
+  if (!seeded.ok) throw new Error(`[canary] erpnext_connection_secrets: ${seeded.output}`);
+  const checks = runAsDatabaseOwner(
+    `DO $$
+     DECLARE l UUID; v UUID; ln UUID;
+     BEGIN
+       INSERT INTO public.check_lists (org_id, name) VALUES ('${ids.orgId}', 'Canary checks') RETURNING id INTO l;
+       INSERT INTO public.check_list_versions (check_list_id, org_id, version, line_count, frozen_at)
+       VALUES (l, '${ids.orgId}', '1', 1, now()) RETURNING id INTO v;
+       INSERT INTO public.check_lines (version_id, org_id, position, ref, section, title, what, look_for, reading_unit, reading_min, reading_max)
+       VALUES (v, '${ids.orgId}', 1, '1', 'Tests', 'Supply voltage', '', '', 'V', 376, 424) RETURNING id INTO ln;
+       INSERT INTO public.check_runs (id, org_id, microgrid_id, version_id)
+       VALUES ('${ids.checkRunId}', '${ids.orgId}', '${ids.microgridIds.basic}', v);
+       INSERT INTO public.check_results (id, run_id, org_id, line_id) VALUES ('${ids.checkResultId}', '${ids.checkRunId}', '${ids.orgId}', ln);
+     END $$`,
+  );
+  if (!checks.ok) throw new Error(`[canary] site checks: ${checks.output}`);
   return canaries;
 }
 
@@ -475,6 +572,10 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     "community.tenant-access": [ids.tenantAccessId],
     "org.user": [ids.staffUserId, ids.installationUserId],
     "operations.operation": [ids.operationId],
+    "monitoring.incident": [ids.incidentId],
+    "erpnext.posting": [ids.erpnextPostingId],
+    "checks.run": [ids.checkRunId],
+    "checks.result": [ids.checkResultId],
     rateSchedule: [ids.rateScheduleId],
     "billing.grid-tariff": [ids.gridTariffId],
   };
@@ -488,6 +589,9 @@ function seededParams(ids: CanaryIds, kinds: Record<string, EntityKind>, what: s
     [ids.deviceId]: { kind: "edge", id: ids.edgeId },
     [ids.tenantAccessId]: { kind: "tenant", id: ids.tenantId },
     [ids.operationId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.incidentId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.checkRunId]: { kind: "microgrid", id: ids.microgridIds.basic },
+    [ids.checkResultId]: { kind: "checks.run", id: ids.checkRunId },
     [ids.rateScheduleId]: { kind: "microgrid", id: ids.microgridIds.basic },
     [ids.gridTariffId]: { kind: "microgrid", id: ids.microgridIds.basic },
   };
@@ -520,6 +624,9 @@ const QUERY_KINDS: Readonly<Record<string, EntityKind | null>> = {
   tenant_id: "tenant",
   date: null,
   before: null,
+  // The ERPNext postings' filter and page cursor (erpnext.postings).
+  show: null,
+  after: null,
 };
 
 /**

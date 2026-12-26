@@ -17,6 +17,7 @@ This runbook covers creating, backing up, recovering, and rotating it.
 | `payment_merchant_versions` | `configuration.secret_encrypted` | Historical credentials used by existing payment attempts |
 | `communities` | `payment_provider_secret_encrypted` | Legacy per-community payment secret |
 | `organization_email_senders` | `password_encrypted` | Organization mail server (SMTP) password, for notices |
+| `erpnext_connection_secrets` | `secret_encrypted` | API secret of an organization's ERPNext integration user |
 
 Values are encrypted with `pgp_sym_encrypt` through `fn_ems_encrypt_secret`
 and decrypted by `fn_ems_decrypt_secret`, which only `service_role` may
@@ -148,7 +149,8 @@ build a shadow database from the migrations, such as `supabase db diff`:
 MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset
 ```
 
-`./setup.sh` (local mode) and the CI `Test` job set it for you. The Supabase
+`./setup.sh` (local mode) and the CI `Test` and `Database tests` jobs set it
+for you. The Supabase
 CLI then adds the `mgm_allow_dev_credential_key` entry from
 `supabase/config.toml` to Vault before running the migrations, and migration
 `00018` generates a key and raises a warning (not every CLI version prints
@@ -178,9 +180,17 @@ SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'mgm_ems_dek';
 ```
 
 Keep copies of MGM's other Vault entries as well: `payments_worker_url`
-(the deployment's `/api/payments/reconcile-worker` URL) and
+(the deployment's `/api/payments/reconcile-worker` URL),
 `payments_worker_secret` (the application's `PAYMENTS_WORKER_SECRET`; see
-`docs/payments-rollout.md`).
+`docs/payments-rollout.md`) and, once you have set it,
+`mgm_scheduler_secret` (the application's `MGM_SCHEDULER_SECRET`, which
+the scheduled jobs send to MGM's worker routes; see `docs/setup.md`) and
+`mgm_notifying_deliver_url` (the deployment's
+`/api/workers/notifying-deliver` URL, which Notifying's delivery job calls)
+and `mgm_monitoring_evaluate_url` (the deployment's
+`/api/workers/monitoring-evaluate` URL, which Monitoring's scheduled check
+posts to) and `mgm_erpnext_sync_url` (the deployment's
+`/api/workers/erpnext-sync` URL, which the ERPNext job posts to).
 
 Never paste the key into an issue, PR, chat, or log.
 
@@ -194,7 +204,8 @@ comes back:
   recovery): Vault is restored with it; nothing to do.
 - **Supabase's "Restore to a new project":** Supabase copies the root key,
   so Vault stays readable. If the new project will serve a different
-  deployment, update `payments_worker_url`.
+  deployment, update `payments_worker_url`, `mgm_notifying_deliver_url`,
+  `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url`.
 - **Logical restore into a new project** (`supabase db dump` or `pg_dump`
   files restored with psql): the new project has its own root key, so the
   restored Vault entries cannot be decrypted, and neither can any stored
@@ -212,12 +223,18 @@ comes back:
 
     ```sql
     DELETE FROM vault.secrets WHERE name IN
-      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret');
+      ('mgm_ems_dek', 'mbe_ems_dek', 'payments_worker_url', 'payments_worker_secret',
+       'mgm_scheduler_secret', 'mgm_notifying_deliver_url', 'mgm_monitoring_evaluate_url',
+       'mgm_erpnext_sync_url');
     \prompt 'Credential key: ' dek
     SELECT vault.create_secret(:'dek', 'mgm_ems_dek', 'MGM credential encryption key');
     \unset dek
     SELECT vault.create_secret('<https://…/api/payments/reconcile-worker>', 'payments_worker_url');
     SELECT vault.create_secret('<PAYMENTS_WORKER_SECRET>', 'payments_worker_secret');
+    SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+    SELECT vault.create_secret('<https://…/api/workers/notifying-deliver>', 'mgm_notifying_deliver_url');
+    SELECT vault.create_secret('<https://…/api/workers/monitoring-evaluate>', 'mgm_monitoring_evaluate_url');
+    SELECT vault.create_secret('<https://…/api/workers/erpnext-sync>', 'mgm_erpnext_sync_url');
     ```
 
   Then run **Test connection** on one microgrid, and **Save and test

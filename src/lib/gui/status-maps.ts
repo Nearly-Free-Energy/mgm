@@ -248,12 +248,130 @@ export const STATUS_MAPS = {
     read:    { label: "Read",    tone: "success" },
     refused: { label: "Refused", tone: "warning" },
   },
+  // A person's own subscription to one notice topic on one channel
+  // (notifying.subscriptions, #470): held, not held, or held for a topic
+  // whose producing plugin is off for the organization, so nothing is sent
+  // on it now (RFC #454 § 4.9).
+  noticeSubscription: {
+    subscribed:     { label: "Subscribed",     tone: "success", dot: true },
+    not_subscribed: { label: "Not subscribed", tone: "neutral"            },
+    paused:         { label: "Paused",         tone: "warning"            },
+  },
+  // A subscription's minimum severity, on the one ladder signals and notices
+  // share (RFC #454 § 4.6; NOTICE_SEVERITIES in src/lib/notifying/topics.ts
+  // and the CHECK on notifying_subscriptions.minimum_severity).
+  noticeSeverity: {
+    info:     { label: "Everything",            tone: "neutral" },
+    warn:     { label: "Warnings and critical", tone: "warning" },
+    critical: { label: "Critical only",         tone: "danger"  },
+  },
+  // A Monitoring incident's state (monitoring.incidents, monitoring.incident;
+  // #473, RFC #454 § 4.3, § 4.9): open, ended because the site recovered,
+  // or ended unchecked, when checking stopped (Monitoring turned off and on
+  // again), so nobody saw it recover.
+  monitoringIncident: {
+    open:      { label: "Open",      tone: "danger",  dot: true },
+    recovered: { label: "Recovered", tone: "success"            },
+    unchecked: { label: "Unchecked", tone: "neutral"            },
+  },
+  // Whether Monitoring checks a condition on a microgrid (monitoring.rules,
+  // #473, RFC #454 § 4.4): a stored rule on or off, or no rule stored, which
+  // the scheduled check reads as on with the detector's defaults.
+  monitoringRule: {
+    on:      { label: "On",               tone: "success", dot: true },
+    off:     { label: "Off",              tone: "neutral"            },
+    default: { label: "On, with defaults", tone: "success"            },
+    // A detector with no defaults and no rule (the battery detectors): off
+    // until a site's levels are entered (RFC #454 § 4.4, MON 7 #474).
+    unset:   { label: "Off: no levels entered", tone: "neutral"       },
+  },
   // Operations day tile statuses: a grid cut, the battery at its discharge
   // floor, houses without power.
   siteDay: {
     cut:   { label: "Grid cuts",    tone: "warning" },
     floor: { label: "At the floor", tone: "warning" },
     dark:  { label: "Houses dark",  tone: "danger"  },
+  },
+  // A worker's pause on the workers view (org.workers, #462; RFC #398
+  // § 4.8): a pause counts only while its end is ahead (`paused_until >
+  // now()`); one whose end has passed shows as "Pause ended" until the
+  // worker's next run, or a pause or resume, clears it (fn_worker_run_settle,
+  // fn_worker_pause, fn_worker_resume; if another path comes to clear it,
+  // revisit). A paused worker asks a person to resume it, so it carries a
+  // dot. An organization job's worker may also end. "Active" says only that
+  // no pause holds the worker; whether it is actually running is the
+  // workerCheck below ("Not running").
+  workerState: {
+    active:       { label: "Active",      tone: "success"            },
+    paused:       { label: "Paused",      tone: "warning", dot: true },
+    pause_lapsed: { label: "Pause ended", tone: "neutral"            },
+    ended:        { label: "Ended",       tone: "neutral"            },
+  },
+  // How a worker's newest recorded run ended (`mgm_worker_runs.outcome`).
+  workerRun: {
+    succeeded: { label: "Succeeded", tone: "success"            },
+    failed:    { label: "Failed",    tone: "danger",  dot: true },
+    skipped:   { label: "Skipped",   tone: "neutral"            },
+  },
+  // The most urgent of the workers view's flags on a worker (RFC #398
+  // § 4.8, § 4.11): failed runs in a row at its job's limit, no recorded
+  // run within three times its schedule's interval, or its oldest eligible
+  // row more than a day old. Each asks a person to look.
+  workerCheck: {
+    ok:      { label: "OK",          tone: "success"            },
+    failing: { label: "Failing",     tone: "danger",  dot: true },
+    stopped: { label: "Not running", tone: "danger",  dot: true },
+    behind:  { label: "Behind",      tone: "warning", dot: true },
+  },
+  // An ERPNext posting's status (erpnext.postings, RFC #494 § 6.3) — mirrors
+  // PostingStatus in src/lib/erpnext/sync-repository.ts and the CHECK on
+  // erpnext_postings.status (20261215100000). Needs attention and failed
+  // carry a dot: each asks a person to look, and each offers Retry now.
+  erpnextPosting: {
+    pending: { label: "Waiting",          tone: "neutral"            },
+    held:    { label: "Held",             tone: "warning"            },
+    drafted: { label: "Draft in ERPNext", tone: "success"            },
+    posted:  { label: "Recorded",         tone: "success", dot: true },
+    blocked: { label: "Needs attention",  tone: "danger",  dot: true },
+    failed:  { label: "Failed",           tone: "danger",  dot: true },
+    skipped: { label: "Skipped",          tone: "neutral"            },
+  },
+  // Whether the organization's ERPNext connection, as it stands, passed its
+  // test (erpnext.setup): only a verified connection is sent anything.
+  erpnextConnection: {
+    verified:   { label: "Tested",     tone: "success", dot: true },
+    unverified: { label: "Test not passed", tone: "warning"       },
+    not_saved:  { label: "Not saved",  tone: "neutral"            },
+  },
+  // What MGM records in the books, per kind (erpnext.setup): customers off
+  // or on, invoices off or as drafts.
+  erpnextMode: {
+    off:   { label: "Off",    tone: "neutral"            },
+    on:    { label: "On",     tone: "success", dot: true },
+    draft: { label: "Drafts", tone: "success", dot: true },
+  },
+  // Whether the account mapping is saved (erpnext.setup); nothing is
+  // recorded without one (ADR-012 D3).
+  erpnextMapping: {
+    saved:     { label: "Saved",     tone: "success" },
+    not_saved: { label: "Not saved", tone: "warning" },
+  },
+  // A site check result's status (RFC #525, ADR-013 decision 5), as
+  // check_results_status_known lists them (20261221100000). Fails and
+  // clarify carry a dot: each asks a person to act before the run can be
+  // signed. If that CHECK's list changes, revisit.
+  siteCheckResult: {
+    open:           { label: "Open",           tone: "neutral"            },
+    meets:          { label: "Meets",          tone: "success"            },
+    fails:          { label: "Fails",          tone: "danger",  dot: true },
+    clarify:        { label: "Clarify",        tone: "warning", dot: true },
+    not_applicable: { label: "Not applicable", tone: "neutral"            },
+    monitoring:     { label: "Monitoring",     tone: "warning"            },
+  },
+  // A site check run's state (check_runs_status_known, 20261221100000).
+  siteCheckRun: {
+    in_progress: { label: "In progress", tone: "warning" },
+    submitted:   { label: "Submitted",   tone: "success" },
   },
 } as const satisfies Record<string, Record<string, StatusEntry>>;
 

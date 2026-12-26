@@ -445,8 +445,12 @@ read a stored credential, or to send data to another origin.
    organization's, the one its bound entities resolve to, unless it
    declares `installation`:
    - `"only"`: no organization holds it, as when creating one. It binds
-     nothing, is `targeted: false` and is left out of every view and every
-     organization's catalog.
+     nothing, is `targeted: false` and is left out of every organization's
+     catalog and of every view but one: an installation view
+     (`scope: "installation"`) of its own plugin, shown to a super admin,
+     whose loader may link it with a prefill (#462, the workers view,
+     which offers pausing and resuming a duty on the duty's row, with the
+     job's name as its starting value; RFC #398 open question 5).
    - `"also"`: its entities' organization holds it, and the installation
      scope does when they resolve to no organization and their kind's
      `heldByInstallation` says so. A super admin, who has no organization

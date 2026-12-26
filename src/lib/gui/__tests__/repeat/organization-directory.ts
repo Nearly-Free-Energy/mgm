@@ -28,6 +28,11 @@
  * organization with an operator client connected (./connected-apps.ts),
  * whose consents, sessions and approval records the snapshot reads
  * (`appUsers`).
+ *
+ * Pausing and resuming a worker (org.pause-worker, org.resume-worker, #462)
+ * need a duty each, of a test job the database is made to know for the
+ * test (./workers.ts says how and why); the snapshot reads the duties and
+ * their events (`workers`).
  */
 import { TENANT_APP_PLUGIN_NAME } from "@/lib/plugins/bundled";
 import {
@@ -39,6 +44,7 @@ import {
 } from "@/lib/supabase/__tests__/rls.helpers";
 import { connectApp, removeApp } from "./connected-apps";
 import type { CaseModule, Fixture } from "./harness";
+import { PAUSE_JOB, RESUME_JOB, WORKERS, removeWorkers, seedWorkers } from "./workers";
 
 const ORG = "e2810000-0000-4000-8000-000000000001";
 const DOOMED_ORG = "e2810000-0000-4000-8000-000000000002";
@@ -204,9 +210,33 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
         second: 200,
       },
     ],
+    // The duty is paused already: 200 already_paused, with the same end and
+    // no second event.
+    "org.pause-worker": [
+      {
+        as: "superAdmin",
+        params: {},
+        body: () => ({ job: PAUSE_JOB, hours: 2 }),
+        first: 200,
+        firstAnswer: { outcome: "paused" },
+        second: 200,
+      },
+    ],
+    // The duty is not paused any more: 200 not_paused, and no second event.
+    "org.resume-worker": [
+      {
+        as: "superAdmin",
+        params: {},
+        body: () => ({ job: RESUME_JOB }),
+        first: 200,
+        firstAnswer: { outcome: "resumed" },
+        second: 200,
+      },
+    ],
   },
 
   async cleanup() {
+    removeWorkers();
     await removeApp(APP);
     const svc = await serviceClient();
     const orgs = [ORG, DOOMED_ORG, SENDER_ORG, MAIL_ORG];
@@ -243,12 +273,14 @@ export const ORGANIZATION_DIRECTORY_CASES: CaseModule = {
     await person(PEOPLE.appUser, "org_manager", ORG);
     appClient = await connectApp(APP, PEOPLE.appUser.id);
     const superAdmin = await person(PEOPLE.superAdmin, "super_admin", null);
+    seedWorkers();
     return {
       orgId: ORG,
       otherOrgIds: [DOOMED_ORG, SENDER_ORG, MAIL_ORG],
       users: { manager, superAdmin },
       appUsers: [PEOPLE.appUser.id],
       people: EMAILS,
+      workers: [WORKERS.pause, WORKERS.resume],
     };
   },
 };

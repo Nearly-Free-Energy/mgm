@@ -32,7 +32,13 @@ export function Value({ value, live }: { value: ValueOf; live?: Pick<LiveState, 
   if (value.t === "status") {
     shown = <Chip tone={CHIP_TONE[value.tone] ?? "neutral"}>{value.text}</Chip>;
   } else if (value.t === "ref" && linksItself(value)) {
-    shown = <Link href={value.ref.href!}>{value.text}</Link>;
+    // inline-flex brings it under globals.css's 44px touch rule; the colour
+    // says it is a link, as the kit's other text links do.
+    shown = (
+      <Link href={value.ref.href!} className="inline-flex items-center text-primary hover:underline">
+        {value.text}
+      </Link>
+    );
   } else {
     // Every other type, and one this kit does not know yet, prints its text.
     shown = <span className={value.t === "empty" ? "text-muted-foreground" : undefined}>{value.text}</span>;
