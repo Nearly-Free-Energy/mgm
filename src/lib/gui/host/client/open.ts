@@ -41,12 +41,23 @@ async function share(link: LinkRef & { href: Href }): Promise<boolean> {
   }
 }
 
-/** `navigate` performs a soft navigation for a plain page link. */
+/**
+ * Whether a same-site href is an API route rather than a page. A soft
+ * navigation fetches a page's server components; for a route that answers
+ * with a redirect off this site, such as a posting's "Open in ERPNext"
+ * (GET /api/organizations/[id]/erpnext/postings/[postingId]/document), the
+ * router follows the redirect with a cross-origin fetch that fails, so the
+ * browser loads it itself instead. If pages ever live under /api, revisit.
+ */
+const isApiRoute = (href: Href) => href === "/api" || href.startsWith("/api/") || href.startsWith("/api?");
+
+/** `navigate` performs a soft navigation for a plain page link; an API route is loaded by the browser. */
 export async function openLink(link: LinkRef, navigate: (href: Href) => void): Promise<void> {
   const { href } = link;
   if (isHref(href)) {
     if (await share({ ...link, href })) return;
     if (link.download) clickDownload(href, link.download.filename);
+    else if (isApiRoute(href)) window.location.assign(href);
     else navigate(href);
     return;
   }

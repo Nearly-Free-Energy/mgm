@@ -7,10 +7,21 @@ import {
   METERING_PLUGIN,
   METERING_PLUGIN_NAME,
   MGM_BUNDLED_PLUGINS,
+  MGM_CAPABILITIES,
   OPERATIONS_PLUGIN,
   OPERATIONS_PLUGIN_NAME,
   ASSISTANT_PLUGIN,
   ASSISTANT_PLUGIN_NAME,
+  NOTIFYING_PLUGIN,
+  NOTIFYING_PLUGIN_NAME,
+  MONITORING_INCIDENT_ENTITY_KIND,
+  MONITORING_PLUGIN,
+  MONITORING_PLUGIN_NAME,
+  ERPNEXT_PLUGIN,
+  ERPNEXT_PLUGIN_NAME,
+  SITE_CHECKS_PLUGIN,
+  SITE_CHECKS_PLUGIN_NAME,
+  SITE_CHECKS_RUN_ENTITY_KIND,
   ORGANIZATION_DIRECTORY_PLUGIN_NAME,
   PAYMENTS_PLUGIN_NAME,
   PESAPAL_PLUGIN_NAME,
@@ -25,7 +36,52 @@ import {
 } from "../bundled";
 
 describe("MGM bundled plugins", () => {
-  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's and the assistant's", () => {
+  it("lists the capabilities each plugin provides, named as behaviours", () => {
+    // Each plugin's provides, pinned: a change here is a change to which
+    // capabilities MGM says it implements, so it is made on purpose.
+    expect(Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, plugin.provides]))).toEqual({
+      [ORGANIZATION_DIRECTORY_PLUGIN_NAME]: ["Manage Identity & Access", "Manage Configuration"],
+      [COMMUNITY_MANAGEMENT_PLUGIN_NAME]: ["Manage Sites", "Manage Customer Accounts"],
+      [METERING_PLUGIN_NAME]: [
+        "Measure Energy Use",
+        "Observe Energy Flows",
+        "Monitor Device Connectivity",
+        "Register Devices",
+      ],
+      [BILLING_PLUGIN_NAME]: [
+        "Configure Tariffs",
+        "Calculate Charges",
+        "Issue Invoices",
+        "Collect Payments",
+        "Value Energy Savings",
+      ],
+      [PAYMENTS_PLUGIN_NAME]: ["Collect Payments"],
+      [PESAPAL_PLUGIN_NAME]: ["Collect Payments"],
+      [TENANT_APP_PLUGIN_NAME]: [],
+      [OPERATIONS_PLUGIN_NAME]: ["Diagnose Device Faults"],
+      [ASSISTANT_PLUGIN_NAME]: [],
+      [NOTIFYING_PLUGIN_NAME]: ["Notify Customers & Operators"],
+      [MONITORING_PLUGIN_NAME]: ["Detect Grid Outages", "Monitor Equipment Health"],
+      [ERPNEXT_PLUGIN_NAME]: ["Manage Customer Accounts", "Issue Invoices"],
+      [SITE_CHECKS_PLUGIN_NAME]: ["Commission Devices"],
+    });
+  });
+
+  it("names each capability once, in title case, and each plugin lists one at most once", () => {
+    expect(new Set(MGM_CAPABILITIES).size).toBe(MGM_CAPABILITIES.length);
+    for (const capability of MGM_CAPABILITIES) {
+      // Two or more words, each starting with a capital, or a joining "&" or
+      // "/". That each is a behaviour and not a noun is for review.
+      expect(capability).toMatch(/^[A-Z][a-z]+( ([A-Z][A-Za-z]*|&|\/))+$/);
+    }
+    // The type keeps provides inside MGM_CAPABILITIES; it does not stop a
+    // plugin listing one twice.
+    for (const plugin of MGM_BUNDLED_PLUGINS) {
+      expect(new Set(plugin.provides).size, plugin.name).toBe(plugin.provides.length);
+    }
+  });
+
+  it("defaults missing state rows to enabled, except the tenant app's, the operations plugin's, the assistant's, Notifying's, Monitoring's, ERPNext's and Site checks'", () => {
     const statuses = resolvePluginStatuses();
     expect(
       statuses.map((status) => [status.plugin.name, status.enabled, status.ready])
@@ -39,11 +95,171 @@ describe("MGM bundled plugins", () => {
       [TENANT_APP_PLUGIN_NAME, false, true],
       [OPERATIONS_PLUGIN_NAME, false, true],
       [ASSISTANT_PLUGIN_NAME, false, true],
+      [NOTIFYING_PLUGIN_NAME, false, true],
+      [MONITORING_PLUGIN_NAME, false, true],
+      [ERPNEXT_PLUGIN_NAME, false, true],
+      [SITE_CHECKS_PLUGIN_NAME, false, true],
     ]);
   });
 
-  it("lists the tenant app, the operations plugin and the assistant as the plugins off by default", () => {
-    expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([TENANT_APP_PLUGIN_NAME, OPERATIONS_PLUGIN_NAME, ASSISTANT_PLUGIN_NAME]);
+  it("lists the tenant app, the operations plugin, the assistant, Notifying, Monitoring, ERPNext and Site checks as the plugins off by default", () => {
+    expect(DEFAULT_OFF_PLUGIN_NAMES).toEqual([
+      TENANT_APP_PLUGIN_NAME,
+      OPERATIONS_PLUGIN_NAME,
+      ASSISTANT_PLUGIN_NAME,
+      NOTIFYING_PLUGIN_NAME,
+      MONITORING_PLUGIN_NAME,
+      ERPNEXT_PLUGIN_NAME,
+      SITE_CHECKS_PLUGIN_NAME,
+    ]);
+  });
+
+  it("registers Site checks as a non-core plugin on community management, off by default, with its tables, its routes' prefix and its three pages", () => {
+    expect(SITE_CHECKS_PLUGIN).toMatchObject({
+      alias: "checks",
+      core: false,
+      defaultEnabled: false,
+      displayName: "Site checks",
+      dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME],
+      routes: ["/api/checks"],
+      pages: [
+        { path: "/microgrids/[id]/checks", params: { id: "microgrid" } },
+        { path: "/microgrids/[id]/checks/[runId]", params: { id: "microgrid", runId: SITE_CHECKS_RUN_ENTITY_KIND } },
+        { path: "/microgrids/[id]/checks/[runId]/print", params: { id: "microgrid", runId: SITE_CHECKS_RUN_ENTITY_KIND } },
+      ],
+      tables: [
+        "check_lists",
+        "check_list_versions",
+        "check_lines",
+        "check_runs",
+        "check_results",
+        "check_result_changes",
+        "check_photos",
+      ],
+    });
+    // Community management cannot be turned off while Site checks is on; metering can.
+    const states = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: plugin.core || plugin.name === SITE_CHECKS_PLUGIN_NAME || plugin.name === COMMUNITY_MANAGEMENT_PLUGIN_NAME }]));
+    expect(validatePluginToggle({ pluginName: COMMUNITY_MANAGEMENT_PLUGIN_NAME, enabled: false, states })).toMatchObject({ ok: false });
+    expect(validatePluginToggle({ pluginName: SITE_CHECKS_PLUGIN_NAME, enabled: false, states })).toEqual({ ok: true });
+  });
+
+  it("registers ERPNext as a non-core plugin on billing, off by default, with its tables, its routes' prefix, its job's route and its three pages", () => {
+    expect(ERPNEXT_PLUGIN).toMatchObject({
+      alias: "erpnext",
+      core: false,
+      defaultEnabled: false,
+      displayName: "ERPNext",
+      dependencies: [BILLING_PLUGIN_NAME],
+      routes: ["/api/organizations/[id]/erpnext", "/api/workers/erpnext-sync"],
+      pages: [
+        { path: "/organizations/[id]/erpnext", params: { id: "organization" }, servedBy: "view" },
+        { path: "/organizations/[id]/erpnext/mapping", params: { id: "organization" }, servedBy: "view" },
+        { path: "/organizations/[id]/erpnext/postings", params: { id: "organization" }, servedBy: "view" },
+      ],
+      tables: [
+        "erpnext_connections",
+        "erpnext_connection_secrets",
+        "erpnext_postings",
+        "erpnext_mappings",
+        "erpnext_mapping_cost_centers",
+        "erpnext_mapping_tier_items",
+        "erpnext_mapping_history",
+        "erpnext_sync_state",
+      ],
+    });
+    // Billing cannot be turned off while ERPNext is on; Payments can.
+    const states = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));
+    expect(validatePluginToggle({ pluginName: BILLING_PLUGIN_NAME, enabled: false, states })).toMatchObject({ ok: false });
+    const onlyErpnextNeedsBilling = Object.fromEntries(
+      MGM_BUNDLED_PLUGINS.map((plugin) => [
+        plugin.name,
+        { enabled: plugin.core || plugin.name === ERPNEXT_PLUGIN_NAME || plugin.name === BILLING_PLUGIN_NAME || plugin.name === METERING_PLUGIN_NAME || plugin.name === COMMUNITY_MANAGEMENT_PLUGIN_NAME },
+      ]),
+    );
+    expect(validatePluginToggle({ pluginName: BILLING_PLUGIN_NAME, enabled: false, states: onlyErpnextNeedsBilling })).toMatchObject({ ok: false });
+    expect(validatePluginToggle({ pluginName: PAYMENTS_PLUGIN_NAME, enabled: false, states: { ...states, [PESAPAL_PLUGIN_NAME]: { enabled: false } } })).toEqual({ ok: true });
+  });
+
+  it("registers Monitoring as a non-core plugin on community management and metering, not Notifying, with its tables, its action and job routes and its pages", () => {
+    expect(MONITORING_PLUGIN).toMatchObject({
+      alias: "monitoring",
+      core: false,
+      defaultEnabled: false,
+      displayName: "Monitoring",
+      dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME, METERING_PLUGIN_NAME],
+      provides: ["Detect Grid Outages", "Monitor Equipment Health"],
+      // MON 6 (#473): the rule's action route and the three pages; MON 5 (#472): the worker route.
+      routes: ["/api/microgrids/[id]/monitoring", "/api/workers/monitoring-evaluate"],
+      pages: [
+        { path: "/microgrids/[id]/incidents", params: { id: "microgrid" }, servedBy: "view" },
+        {
+          path: "/microgrids/[id]/incidents/[incidentId]",
+          params: { id: "microgrid", incidentId: MONITORING_INCIDENT_ENTITY_KIND },
+          servedBy: "view",
+        },
+        { path: "/microgrids/[id]/setup/monitoring", params: { id: "microgrid" }, servedBy: "view" },
+      ],
+      tables: ["monitoring_rules", "monitoring_detector_state", "monitoring_incidents", "monitoring_microgrid_attempts"],
+    });
+    const allOn = Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }]));
+    // Notifying turns off while Monitoring is on (RFC #454 § 3.3).
+    expect(validatePluginToggle({ pluginName: NOTIFYING_PLUGIN_NAME, enabled: false, states: allOn })).toEqual({ ok: true });
+    // Metering and community management do not, while Monitoring is on.
+    for (const needed of [METERING_PLUGIN_NAME, COMMUNITY_MANAGEMENT_PLUGIN_NAME]) {
+      const onlyMonitoringDependsOn = Object.fromEntries(
+        MGM_BUNDLED_PLUGINS.map((plugin) => [
+          plugin.name,
+          { enabled: plugin.core || plugin.name === MONITORING_PLUGIN_NAME || MONITORING_PLUGIN.dependencies.includes(plugin.name) },
+        ])
+      );
+      expect(validatePluginToggle({ pluginName: needed, enabled: false, states: onlyMonitoringDependsOn }), needed).toMatchObject({
+        ok: false,
+      });
+    }
+    // It turns on with Notifying off, and not with metering off.
+    const withoutNotifying = { ...allOn, [NOTIFYING_PLUGIN_NAME]: { enabled: false } };
+    expect(validatePluginToggle({ pluginName: MONITORING_PLUGIN_NAME, enabled: true, states: withoutNotifying })).toEqual({ ok: true });
+    expect(
+      validatePluginToggle({
+        pluginName: MONITORING_PLUGIN_NAME,
+        enabled: true,
+        states: { ...allOn, [METERING_PLUGIN_NAME]: { enabled: false } },
+      })
+    ).toMatchObject({ ok: false });
+  });
+
+  it("registers Notifying as a non-core plugin on the organization directory, with its tables, its routes and its page", () => {
+    expect(NOTIFYING_PLUGIN).toMatchObject({
+      alias: "notifying",
+      core: false,
+      defaultEnabled: false,
+      displayName: "Notifying",
+      dependencies: [ORGANIZATION_DIRECTORY_PLUGIN_NAME],
+      provides: ["Notify Customers & Operators"],
+      // NTF 3 (#470): the action routes and the subscriptions page. NTF 2 (#469): the worker route.
+      routes: ["/api/organizations/[id]/notifying", "/api/workers/notifying-deliver"],
+      pages: [{ path: "/organizations/[id]/notifications", params: { id: "organization" }, servedBy: "view" }],
+      tables: ["notifying_subscriptions", "notifying_notices", "notifying_deliveries", "notifying_test_sends"],
+    });
+    // No plugin depends on it, so it turns off with every other non-core
+    // plugin on (RFC #454 § 3.3: Monitoring does not depend on Notifying).
+    expect(
+      validatePluginToggle({
+        pluginName: NOTIFYING_PLUGIN_NAME,
+        enabled: false,
+        states: Object.fromEntries(MGM_BUNDLED_PLUGINS.map((plugin) => [plugin.name, { enabled: true }])),
+      })
+    ).toEqual({ ok: true });
+    // And it turns on with every other non-core plugin off.
+    expect(
+      validatePluginToggle({
+        pluginName: NOTIFYING_PLUGIN_NAME,
+        enabled: true,
+        states: Object.fromEntries(
+          MGM_BUNDLED_PLUGINS.filter((plugin) => !plugin.core).map((plugin) => [plugin.name, { enabled: false }])
+        ),
+      })
+    ).toEqual({ ok: true });
   });
 
   it("registers the assistant as a non-core plugin that depends on nothing and owns nothing", () => {
@@ -251,7 +467,7 @@ describe("MGM bundled plugins", () => {
       // that stored investigations outlive turning it off (evidence § 10).
       description: expect.stringContaining("stored investigations stay readable while it is off"),
       dependencies: [COMMUNITY_MANAGEMENT_PLUGIN_NAME],
-      provides: ["investigations"],
+      provides: ["Diagnose Device Faults"],
       routes: ["/api/microgrids/[id]/investigations"],
       pages: [
         { path: "/microgrids/[id]/investigations", params: { id: "microgrid" }, servedBy: "view" },
@@ -504,6 +720,10 @@ describe("plugin aliases", () => {
       [TENANT_APP_PLUGIN_NAME, "tenant"],
       [OPERATIONS_PLUGIN_NAME, "operations"],
       [ASSISTANT_PLUGIN_NAME, "assistant"],
+      [NOTIFYING_PLUGIN_NAME, "notifying"],
+      [MONITORING_PLUGIN_NAME, "monitoring"],
+      [ERPNEXT_PLUGIN_NAME, "erpnext"],
+      [SITE_CHECKS_PLUGIN_NAME, "checks"],
     ]);
   });
 

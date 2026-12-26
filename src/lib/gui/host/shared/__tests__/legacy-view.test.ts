@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { BILLING_SURFACE } from "@/lib/billing/surface";
 import { COMMUNITY_MANAGEMENT_SURFACE } from "@/lib/community-management/surface";
+import { ERPNEXT_SURFACE } from "@/lib/erpnext/surface";
 import { METERING_SURFACE } from "@/lib/metering/surface";
+import { NOTIFYING_SURFACE } from "@/lib/notifying/surface";
 import { ORGANIZATION_DIRECTORY_SURFACE } from "@/lib/organization-directory/surface";
 import { PAYMENTS_SURFACE } from "@/lib/payments/surface";
+import { SITE_CHECKS_SURFACE } from "@/lib/site-checks/surface";
 import { MGM_BUNDLED_PLUGINS, type BundledPlugin } from "@/lib/plugins/bundled";
 import type { Id, Manifest } from "../../../contract";
 import { buildManifestModel, buildTenantManifestModel, type ManifestInput } from "../manifest-model";
@@ -23,6 +26,9 @@ const SURFACES = [
   METERING_SURFACE,
   BILLING_SURFACE,
   PAYMENTS_SURFACE,
+  NOTIFYING_SURFACE,
+  ERPNEXT_SURFACE,
+  SITE_CHECKS_SURFACE,
 ];
 
 function manifest(superAdmin = true): Manifest {
@@ -89,6 +95,9 @@ const CURRENT_APP: Record<string, Id | null> = {
   "/organizations/[id]/payments": "payments.org-accounts",
   "/organizations/[id]/email": "org.organizations",
   "/communities/[id]/payment": "community.communities",
+  "/microgrids/[id]/checks": "checks.runs",
+  "/microgrids/[id]/checks/[runId]": "checks.runs",
+  "/microgrids/[id]/checks/[runId]/print": "checks.runs",
 };
 
 /** The pages whose trail starts with Organizations, the list the organization they name belongs to. */
@@ -163,11 +172,23 @@ describe("legacyView on every catalog page", () => {
       "/my/usage": ["tenant.usage-month", null],
       "/my/usage/day": ["tenant.usage-day", null],
       "/my/apps": ["tenant.connected-apps", null],
+      // The installation's workers, a super admin's entry of its own (#462).
+      "/workers": ["org.workers", "org.workers"],
       // Investigations: reached from the microgrid's tab and the links between the two, with no entry of
       // their own, so they sit under the microgrid's.
       "/microgrids/[id]/investigations": ["operations.investigations", "community.microgrids"],
       "/microgrids/[id]/investigations/[operationId]": ["operations.investigation", "community.microgrids"],
       "/microgrids/[id]/investigations/[operationId]/run": ["operations.investigation-run", "community.microgrids"],
+      // A person's own notice subscriptions, under its own entry in the system group (#470).
+      "/organizations/[id]/notifications": ["notifying.subscriptions", "notifying.notifications"],
+      // A microgrid's incidents, one incident and its rules (#473), under the microgrids entry as investigations are.
+      "/microgrids/[id]/incidents": ["monitoring.incidents", "community.microgrids"],
+      "/microgrids/[id]/incidents/[incidentId]": ["monitoring.incident", "community.microgrids"],
+      "/microgrids/[id]/setup/monitoring": ["monitoring.rules", "community.microgrids"],
+      // The ERPNext setup page and its mapping tab and postings (RFC #494 § 6.3), under its own entry in the configure group.
+      "/organizations/[id]/erpnext": ["erpnext.setup", "erpnext.books"],
+      "/organizations/[id]/erpnext/mapping": ["erpnext.mapping", "erpnext.books"],
+      "/organizations/[id]/erpnext/postings": ["erpnext.postings", "erpnext.books"],
     };
     const served = ALL_PAGES.filter((p) => p.servedBy === "view");
     expect(served.map((p) => p.path).sort()).toEqual(Object.keys(SERVED).sort());

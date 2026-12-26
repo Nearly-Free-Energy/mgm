@@ -18,7 +18,7 @@ A bundled plugin is described by one `BundledPlugin` object in [`src/lib/plugins
 | `dependencies` | `MgmPluginName[]` | The plugins that must be on before this one can be turned on. This one cannot be turned off while a plugin that depends on it is on. |
 | `core` | `boolean` | A core plugin cannot be turned off and is never gated. The organization directory is the only one. |
 | `defaultEnabled` | `false`, or absent | Absent means the plugin is on for an organization that has no stored state for it. `false` means it is off until someone turns it on for that organization. The database keeps the same list; see below. |
-| `provides` | `string[]` | A short list of what the plugin offers. |
+| `provides` | `MgmCapability[]` | The capabilities the plugin provides, from `MGM_CAPABILITIES` in the same file. Each is named as a behaviour, a verb phrase such as "Measure Energy Use", never a noun such as "Metering", so it keeps its name when its implementation changes. A plugin may provide several, and several plugins may provide one, as Payments and its provider Pesapal both provide "Collect Payments". An application on top of other plugins, such as the tenant app, provides none. A capability MGM needs that the list lacks is added there first. These are what the plugin lets people do, not the request-scoped service a capability plugin provides (`metering`, `billing`) described below. |
 | `routes` | `string[]` | The route prefixes the plugin owns. Every API route must have an owner. |
 | `pages` | `CatalogPage[]` | The signed-in pages the plugin owns. Each has its `path`, the entity kind of every bracketed segment in `params`, and `servedBy: "view"` when a contributed view serves it and no `page.tsx` exists. |
 | `tables` | `string[]` | The tables the plugin owns. |
@@ -76,8 +76,12 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `meteringScope` | Metering |
 | `meteringRegistry` | Metering, and billing review |
 | `metering` | Metering |
+| `meteringSiteReader` | Metering, in the `monitoring-evaluate` job's worker scope only |
 | `billingScope` | Billing |
 | `billing` | Billing |
+| `issuedInvoices` | Billing's contract, in an organization's request and the `erpnext-sync` job's worker scope |
+| `customerAccounts` | Community management's contract, in an organization's request and the `erpnext-sync` job's worker scope |
+| `organizationMicrogrids` | Community management's contract, in an organization's request only |
 | `billingReview` | Billing review |
 | `paymentsScope` | Payments |
 | `paymentProviders` | Payments |
@@ -86,6 +90,15 @@ Their types are declared in [`src/lib/runtime/services.ts`](https://github.com/N
 | `tenantApp` | Tenant app |
 | `operationsScope` | Investigations |
 | `operations` | Investigations |
+| `notifyingScope` | Notifying |
+| `notifying` | Notifying |
+| `notifyingDelivery` | Notifying, in a worker scope of the `notifying-deliver` job only |
+| `monitoringScope` | Monitoring |
+| `monitoring` | Monitoring |
+| `monitoringWorker` | Monitoring, in the `monitoring-evaluate` job's worker scope only |
+| `erpnextScope` | ERPNext |
+| `erpnext` | ERPNext |
+| `erpnextSync` | ERPNext, in the `erpnext-sync` job's worker scope only |
 
 `mgmSurface` and the provider registries are root services and stay out of this list: a request scope that isolated one of them would see it empty.
 
@@ -97,13 +110,13 @@ These are in [`src/lib/runtime/scope.ts`](https://github.com/Nearly-Free-Energy/
 |---|---|
 | `authorizeOrganization(supabase, organizationId)` | The access step of an organization's request: the id is a UUID, a person is signed in, and they are a super admin or a manager of that organization. It answers the user and their roles, or one of `invalid_org`, `unauthenticated`, `forbidden`. |
 | `authorizeTenant(supabase, tenantId)` | The access step of a tenant's request about one unit they rent. Staff rows do not count. |
-| `openOrganizationScope(request, options)` | Creates the isolated child of the root and provides `mgmRequest` in it. It does not authenticate or authorize: the caller has done that. `options.isolate` adds service names to isolate, for tests and new plugins. `options.audience` is `"organization"` unless the composer says `"tenant"`. |
+| `openOrganizationScope(request, options)` | Creates the isolated child of the root and provides `mgmRequest` in it. It does not authenticate or authorize: the caller has done that. `options.isolate` adds service names to isolate, for tests and new plugins. `options.audience` is `"organization"` unless the composer says `"tenant"` or, with `options.worker`, `"worker"`. |
 | `scope.load(plugin, config)` | Loads a capability plugin into the request and waits until it is active. |
 | `scope.dispose()` | Unloads everything loaded for the request, newest first. Calling it again does nothing. |
 
-What `mgmRequest` carries: `organizationId`, `userId`, `roles`, the caller's `supabase` client, the `audience`, and the `caller` (a browser session, or a client acting for the person).
+What `mgmRequest` carries: `organizationId`, `userId`, `roles`, the caller's `supabase` client, the `audience`, the `caller` (a browser session, or a client acting for the person) and, for a worker's request only, the `worker` (the worker, its job and the leased run).
 
-A capability plugin that trusts `organizationId` or `roles` calls `requireOrganizationAudience(request, name)` first in `apply`. It throws unless the request's audience is `"organization"`, so the plugin never loads into a tenant's request.
+A capability plugin that trusts `organizationId` or `roles` calls `requireOrganizationAudience(request, name)` first in `apply`. It throws unless the request's audience is `"organization"`, so the plugin never loads into a tenant's request, or a worker's unless it passes the job's name in `{ workerJobs }`.
 
 Only a composer may call `openOrganizationScope`, and only from a module listed in `COMPOSER_MODULES` in [`scope-dispose.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/runtime/__tests__/scope-dispose.test.ts). See [Lifetime notes](/cordis-runtime#lifetime-notes).
 
@@ -118,10 +131,16 @@ A composer is the function a route calls. It checks access, decides on the plugi
 | `composeBilling` | Yes | Yes: `409` or `503` |
 | `composeOperations` | Yes | Yes, reads included: `409` or `503` |
 | `composeOperationsReader` | Yes | No. It hands out the capability's two reads only, so stored investigations stay readable while the plugin is off |
+| `composeNotifying` | Yes | Yes, reads included: `409` or `503` |
+| `composeNotifyingReader` | Yes | No. It hands out a person's own subscriptions and the delivery health only, so the subscriptions page stays readable while the plugin is off |
+| `composeMonitoring` | Yes | Yes, reads included: `409` or `503` |
+| `composeMonitoringReader` | Yes | No. It hands out the reads of stored incidents and of when each microgrid was last checked only, so the incident pages stay readable while the plugin is off |
+| `composeErpnext` | Yes | Yes: `409` or `503` |
 | `composeTenantApp` | Yes, as the unit's tenant, not as staff | Yes, reads included: `409` or `503` |
 | `composePayments` | Yes | New checkouts only, inside the capability |
 | `composePaymentsPublic` | No: the caller has no user session | New checkouts only, inside the capability |
 | `composeBillingReview` | No | No |
+| `composeWorker` | No: one leased run of an application job, called by a worker route after the scheduler's secret | For a job that skips while its plugin is off: `plugin_off`, so the run takes no work from that organization. Not for a job that runs while it is off |
 
 A composer that refuses a disabled plugin checks access first, so a caller without access gets `401` or `403` and learns nothing about the plugin. A call to a composer counts as gating a write route only when the composer is in the `COMPOSERS` map of [`route-surface.test.ts`](https://github.com/Nearly-Free-Energy/mgm/blob/main/src/lib/runtime/__tests__/route-surface.test.ts). The table in [Two lifetimes](/cordis-runtime#two-lifetimes) is the source of this one.
 

@@ -239,6 +239,11 @@ OPENEMS_B2B_USERNAME=admin
 OPENEMS_B2B_PASSWORD=Icui4cyou
 ```
 
+Local mode also writes `MGM_OPENEMS_ALLOW_LOCALHOST=1`, so the seeded
+microgrid's OpenEMS backend URL (`http://localhost:8075`) is accepted; cloud
+mode does not, and docker mode sets it in `docker-compose.yml` instead
+("Runtime configuration" below).
+
 ## Runtime configuration
 
 MGM reads its deployment settings from the server environment **at request
@@ -257,6 +262,7 @@ browser bundle or the image. The decision is recorded in
 | `MGM_SMTP_URL` | for sign-in by email | no | The deployment's own mail server (RFC #186): the only sender of sign-in links and of the notice that an app was connected (ADR-008 decision 3), and the fallback for organizations' notices. `smtps://user:password@smtp.example.com:465` (TLS) or `smtp://user:password@smtp.example.com:587` (STARTTLS required); percent-encode `@`, `/` and `:` in the user or password. Plaintext `smtp://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`, for the local mail catcher: `smtp://127.0.0.1:54325`, then read the mail at http://127.0.0.1:54324; or for a container-network name with no dot when `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL=1`. Errors name the variable, never its value. Without it the "Email me a sign-in link" button sends nothing and the server logs why |
 | `MGM_MAIL_FROM` | with `MGM_SMTP_URL` | no | The From of the deployment's emails: `MGM <no-reply@example.org>` or a bare address |
 | `MGM_SMTP_ALLOW_PLAINTEXT_LOCAL` | no | no | `1` allows `MGM_SMTP_URL` to be plaintext `smtp://` to a name with no dot, such as docker compose's `smtp://mailpit:1025`. Set it only where that name is a mail catcher in the same container network, never in production: sign-in links are credentials, and a dotless name may resolve to another machine |
+| `MGM_OPENEMS_ALLOW_LOCALHOST` | no | no | Development only, never in production. `1` (exactly) lets a microgrid's OpenEMS backend URL and Keycloak token URL name `localhost` or a `*.localhost` name, over `http://` too, for a local OpenEMS such as the docker-openems stack on `http://localhost:8075` ([Full-Stack Setup](#full-stack-setup-with-openems)). Unset or any other value refuses those names like any other loopback address, both when the URL is saved and every time a stored one is called, because on a real deployment they name MGM's own host. Read on every check, so a change takes effect without a restart. `./setup.sh` writes it in local mode and `docker-compose.yml` sets it |
 | `MGM_GUI` | no | no | Which compiled-in interface (`src/gui/meta.ts`) serves this installation's pages. Unset or blank means `gridtop`, the default. The interface pages read it and link that interface's stylesheet; payment and sign-in pages do not |
 | `MGM_METERING_FIXTURES` | no | no | `on` (or `1`, `true`) lets the fixture metering provider generate synthetic site data and meter energy for edges whose id starts with `SYNTHETIC-EDGE-` ([Synthetic site data](#synthetic-site-data)). Unset, blank, `off`, `0` or `false` means off. Read when the server's runtime starts, so a change needs a restart |
 | `MGM_ANTHROPIC_API_KEY` | no | no | The installation's key for the Claude API, which MGM's own assistant calls with ([The assistant's model](#the-assistants-model)). Unset or blank means no model is configured and MGM works as it did; a value that cannot be a key (spaces, control or non-ASCII characters, over 512 characters) counts as unset and is logged at server start, naming the variable and never the value. Read when the server's runtime starts, so a change needs a restart. Never `NEXT_PUBLIC_`, never sent to the browser, never logged. The vendor's own `ANTHROPIC_API_KEY` is not read |
@@ -265,7 +271,10 @@ browser bundle or the image. The decision is recorded in
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | no | Privileged server key; never serialized. It also keys the mark middleware puts on a client's accepted bearer token, so without it every bearer token is refused with `503 client_tokens_unavailable` |
 | `MGM_BOOTSTRAP_TOKEN` | to create the first organization | no | A secret you choose. `POST /api/mgm/bootstrap`, which the first-run page `/setup` sends, creates the installation's first organization only when the token typed on that page matches it, the person is signed in and no organization exists yet. No default: while it is unset or empty the route answers `503 bootstrap_not_configured`. Once an organization exists the route creates nothing more (`409` for a matching token), so remove the variable then ([First sign-in and first organization](install/first-run.md)) |
 | `PAYMENTS_WORKER_SECRET` | for online payments | no | A strong random secret for the payment reconcile worker, `POST /api/payments/reconcile-worker`, which the database's scheduled job calls every five minutes. The route compares it with the request's `x-payments-worker-secret` header and answers 403 when they differ. No default: while it is unset or blank the route answers `503` and reconciles nothing. The same value is stored in Supabase Vault as `payments_worker_secret` ([Payments rollout](payments-rollout.md)) |
+| `MGM_SCHEDULER_SECRET` | for Monitoring's check, Notifying's delivery and the ERPNext job | no | A strong random secret for the scheduler: the database's scheduled jobs (pg_cron) send it to MGM's worker routes, `POST /api/workers/<job>`, in the `x-mgm-scheduler-secret` header, never as a bearer token, which middleware would read as an app's token and refuse (RFC #398 § 5). Each worker route compares it with the header in constant time before it does anything else, and answers `403 scheduler_refused` when they differ. No default: while it is unset or blank every worker route answers `503 scheduler_not_configured` and runs nothing. The same value is stored in Supabase Vault as `mgm_scheduler_secret`, which the jobs' cron entries read; keep an offline copy, as for the payment worker's secret ([backup and restore](runbooks/backup-and-restore.md)). It identifies the installation's scheduler, not a worker: each run is leased and recorded in the database. It is not `PAYMENTS_WORKER_SECRET`, which stays the payment worker's own. The worker jobs are Notifying's `notifying-deliver` ([Notifying's delivery job](#notifyings-delivery-job)), Monitoring's `monitoring-evaluate` ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)) and the ERPNext plugin's `erpnext-sync` ([The ERPNext job](#the-erpnext-job)); their cron entries also read their routes' addresses from Vault as `mgm_notifying_deliver_url`, `mgm_monitoring_evaluate_url` and `mgm_erpnext_sync_url` |
 | `OPENEMS_KEYCLOAK_TOKEN_URLS` | for OpenEMS with Keycloak client credentials | no | The Keycloak token endpoints this installation approves: a comma-separated list of exact `https` URLs ([OpenEMS Keycloak token endpoints](#openems-keycloak-token-endpoints)). No default: while it is unset or empty no endpoint is approved and every Keycloak token request is refused. Read each time a token is needed (`src/lib/openems/keycloak.ts`) |
+| `MGM_MONITORING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, an `https` address with no credentials before the host (`http` only for a local host), requested after each completed run of Monitoring's scheduled check ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
+| `MGM_NOTIFYING_HEARTBEAT_URL` | no | no | An outside uptime check's URL, requested after each completed run of Notifying's delivery job while deliveries are not stuck ([Heartbeats for Monitoring and Notifying](#heartbeats-for-monitoring-and-notifying)). Unset or blank means no heartbeat. Server-side only |
 
 How it works: the root layout renders per request (it is never prerendered or
 served from a shared cache), validates the three `MGM_PUBLIC_*` values, and
@@ -321,6 +330,119 @@ made, an entry that is not `https` is refused, and a redirect from the
 endpoint is never followed. The setting holds URLs only, never client
 secrets: each microgrid's client id and encrypted client secret stay in its
 own configuration in MGM.
+
+### Notifying's delivery job
+
+Notifying (RFC #454, ADR-011) sends its notices through a scheduled job,
+`notifying-deliver`. Its migration (`20261209130000`) creates the job's
+worker and schedules `mgm-notifying-deliver` every minute; each run calls
+`POST /api/workers/notifying-deliver` with the scheduler's secret. It needs
+three settings, all of them once, whether or not any organization has
+turned Notifying on:
+
+- `MGM_SCHEDULER_SECRET` in the application's environment (above);
+- the same value in Supabase Vault as `mgm_scheduler_secret`;
+- the route's address in Vault as `mgm_notifying_deliver_url`, the
+  application's public URL followed by `/api/workers/notifying-deliver`.
+
+From a `psql` session connected as `postgres`:
+
+```sql
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+SELECT vault.create_secret('<https://…/api/workers/notifying-deliver>', 'mgm_notifying_deliver_url');
+```
+
+Until both Vault entries exist, each minute's run fails in the database
+with `notifying_deliver_not_configured` (`cron.job_run_details`) and sends
+no request, and the **Workers** page shows the job with no recorded run.
+Once they do, the Workers page shows a run each minute. A run takes
+deliveries only from organizations where Notifying is on, and it still
+prunes old notices whatever an organization's state. Monitoring's incidents
+are the notices it sends.
+
+A failed send is tried again after 2, 4, 8, 16, 32, 60 and 60 minutes, and
+recorded as failed for good after its 8th attempt. Settled notices and
+their deliveries are deleted after 400 days.
+
+### Heartbeats for Monitoring and Notifying
+
+The Monitoring and Notifying plugins (RFC #454, ADR-011) each run a
+scheduled job, and each job's route requests its own heartbeat URL: Notifying's
+delivery job (NTF 2, #469) reads `MGM_NOTIFYING_HEARTBEAT_URL` and Monitoring's
+scheduled check (MON 5, #472) reads `MGM_MONITORING_HEARTBEAT_URL`.
+
+Monitoring checks each site on a schedule (`monitoring-evaluate`, every two
+minutes) and Notifying sends its notices on a schedule (`notifying-deliver`,
+every minute). Inside MGM, a job that stops or falls behind shows on the
+workers view and in each plugin's own signal, but only to someone who has
+MGM open. A heartbeat is the sign that still works when the scheduler, the
+application or the database is down.
+
+- `MGM_MONITORING_HEARTBEAT_URL`: the `monitoring-evaluate` route requests
+  this URL (one `GET`, a five-second limit, no redirect followed) after each
+  run that completed: one that read what was due and was recorded, even if
+  some of its microgrids failed. A paused job, a run that could not read
+  what was due and a run that could not be recorded send none.
+- `MGM_NOTIFYING_HEARTBEAT_URL`: the `notifying-deliver` route requests this
+  URL after each run that completed, except while deliveries are stuck: a
+  due delivery more than ten minutes old, a delivery whose last attempt
+  failed (waiting for its next retry) more than ten minutes after it was
+  created while nothing was sent for that organization in the last ten
+  minutes, or a run that attempted sends and sent none. So a check that
+  alerts when the heartbeat stops also alerts when every send fails, however
+  few notices there are.
+
+Point each at an outside uptime check of the "expect a request every N
+minutes" kind, set to alert after a few missed intervals, and check that
+each alerts while its job is paused. Both are optional, because MGM cannot
+require an outside service. Treat each URL as a secret if the check's
+service puts its token in the URL: MGM never logs it. A heartbeat is a plain `GET` with no
+credential of MGM's, and a value that is not an `http` or `https` URL is
+not requested. The scheduler's own header secret, which both jobs' routes
+check, is `MGM_SCHEDULER_SECRET` ([Runtime configuration](#runtime-configuration)).
+
+Monitoring's job runs only when the database can call the application:
+Supabase Vault holds the route's address as `mgm_monitoring_evaluate_url`
+(the deployment's `https://…/api/workers/monitoring-evaluate`) and the
+scheduler's secret as `mgm_scheduler_secret` (one entry, which Notifying's
+delivery job above reads too: leave out its statement if you set it there),
+and the application has the same secret as `MGM_SCHEDULER_SECRET`. Set them
+in a `psql` session connected as `postgres`, as dek.md does for its entries:
+
+```sql
+SELECT vault.create_secret('<https://…/api/workers/monitoring-evaluate>', 'mgm_monitoring_evaluate_url');
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+```
+
+Without them the cron entry `mgm-monitoring-evaluate` records each tick as a
+failed run in `cron.job_run_details` and calls nothing.
+
+### The ERPNext job
+
+The ERPNext plugin records each organization's customers and issued
+invoices in its books every 15 minutes (`erpnext-sync`, migration
+`20261215100000`; [ERPNext](plugins/erpnext.md)). Its route,
+`POST /api/workers/erpnext-sync`, runs for at most 100 seconds, so the
+installation's function duration limit must be at least that
+([Releasing and deploying](releasing.md)). It requests no heartbeat.
+
+It runs only when the database can call the application: Supabase Vault
+holds the route's address as `mgm_erpnext_sync_url` (the deployment's
+`https://…/api/workers/erpnext-sync`) and the scheduler's secret as
+`mgm_scheduler_secret` (the one entry the other jobs read: leave out its
+statement if you set it above), and the application has the same secret as
+`MGM_SCHEDULER_SECRET`. Set them in a `psql` session connected as
+`postgres`:
+
+```sql
+SELECT vault.create_secret('<https://…/api/workers/erpnext-sync>', 'mgm_erpnext_sync_url');
+SELECT vault.create_secret('<MGM_SCHEDULER_SECRET>', 'mgm_scheduler_secret');
+```
+
+Without either the cron entry `mgm-erpnext-sync` records each tick as a
+failed run (`erpnext_sync_not_configured`) and calls nothing. No
+organization has ERPNext on until a manager turns it on, so an
+installation that never does can leave `mgm_erpnext_sync_url` unset.
 
 ### Supabase Auth settings
 
@@ -1057,6 +1179,16 @@ for the one statement and enabled again, and the script checks afterwards
 that it is enabled. Nothing in the set is real; reset the database when you
 are done with it.
 
+A3's evaluation runner (`npm run evaluation`, `docs/agent-evaluation.md`
+§ 10) runs on this installation, with the app started as in step 3. Like the
+seed script, it takes Supabase's address and keys only from `supabase
+status`, and refuses an app or Supabase address that is not loopback. It
+does not repeat the seed script's Docker check, so run it against the stack
+that check accepted, with the same `SUPABASE_WORKDIR`. If the app reads its
+session from another cookie than the one `supabase status`'s address
+gives (`MGM_PUBLIC_SUPABASE_COOKIE_NAME`, or another host name for the same
+address), pass the app's cookie name with `--cookie-name`.
+
 ## Local Supabase Services
 
 After `./setup.sh` in local mode, these services are running:
@@ -1149,7 +1281,7 @@ reports the suite as skipped unless you ask for it:
 RUN_DEK_BOOTSTRAP_TEST=1 npm test -- dek-bootstrap.test.ts
 ```
 
-CI runs it in its own step after `npm test`.
+CI runs it in the `Test` job's last step, after `npm run test:except-rls`.
 
 ### How JWT impersonation works
 
@@ -1159,7 +1291,7 @@ policies. No password round-trips to GoTrue — the impersonation is purely loca
 
 ## Browser smoke test (local Supabase only)
 
-`e2e/` holds a Playwright smoke test that `Test` runs after `npm test`. In
+`e2e/` holds a Playwright smoke test that `Test` runs after its unit and database tests (`npm run test:except-rls`). In
 Chromium at 360 × 800 with touch as the pointer, it signs in by email link
 (RFC #186), reading the link from the local Supabase's mail catcher, opens the home
 page, a microgrid's tenants list and a tenant record with its App access
@@ -1263,6 +1395,11 @@ cd path/to/mgm
 
 If using `--docker` mode, OpenEMS on the host is reachable via `host.docker.internal:8075` (configured automatically).
 
+A microgrid whose OpenEMS backend URL is `http://localhost:8075`, as the seed's
+is, works only while `MGM_OPENEMS_ALLOW_LOCALHOST=1` is set (`./setup.sh`
+writes it in local mode, `docker-compose.yml` sets it in docker mode). Without
+it MGM refuses the URL and says so ([Runtime configuration](#runtime-configuration)).
+
 If using local/dev mode, run `npm run dev` after setup.
 
 ## Troubleshooting
@@ -1279,6 +1416,7 @@ If using local/dev mode, run `npm run dev` after setup.
 | `No credential encryption key` from `supabase start` or `supabase db reset` | Local database: rerun with `MGM_ALLOW_DEV_CREDENTIAL_KEY=1`. Shared database: follow [docs/runbooks/dek.md](runbooks/dek.md) |
 | No sign-in email arrives | Check the server log for `auth.sign_in_link`: `no_access` means the address has no MGM role (run `MGM_ALLOW_DEV_CREDENTIAL_KEY=1 supabase db reset`, or `./setup.sh --docker --force` in docker mode, to re-seed the admin user); `send_failed` with a setting name means `MGM_SMTP_URL` or `MGM_MAIL_FROM` is missing (in local mode `./setup.sh` writes both, but only when it creates `.env.local`: copy them from `.env.local.example` into a file it left alone); `limited` means wait a minute (1 a minute, 5 an hour per address). In production, if a super admin must get in before the mail server is fixed, follow `docs/runbooks/emergency-sign-in.md` |
 | `Failed to reach OpenEMS at localhost:8075` | Start the docker-openems stack first (see Full-Stack Setup) |
+| `backendUrl points at localhost … accepted only in development` | Set `MGM_OPENEMS_ALLOW_LOCALHOST=1` in `.env.local` (development only, never in production) |
 | Billing generation shows "No meter reading data" | Ensure OpenEMS edge simulations are running and meters are assigned to tenants |
 | Docker mode: app not starting | Check `docker compose logs mgm-app` for errors |
 | Docker mode: port `3000`, `54321` or `8025` is already in use | Another program listens on it (`lsof -iTCP:54321 -sTCP:LISTEN` shows which). Stop it; `docker-compose.yml` has no setting for other ports. How `./setup.sh --docker` reports the conflict was not seen in the [dry run](install/dry-run.md#docker-path), which moved the port first |

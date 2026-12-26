@@ -30,6 +30,19 @@ describe("openLink", () => {
     expect(navigate).toHaveBeenCalledWith("/microgrids");
   });
 
+  it("has the browser load an API route, which may answer with a redirect off this site, rather than navigating softly", async () => {
+    const assign = vi.fn();
+    Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, assign } });
+    const navigate = vi.fn();
+    await openLink(link("/api/organizations/o/erpnext/postings/p/document"), navigate);
+    expect(assign).toHaveBeenCalledWith("/api/organizations/o/erpnext/postings/p/document");
+    expect(navigate).not.toHaveBeenCalled();
+    // A page whose path only starts with "api" is still a page.
+    await openLink(link("/apiary"), navigate);
+    expect(navigate).toHaveBeenCalledWith("/apiary");
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["//evil.example/x", "/\\evil.example", "javascript:alert(1)", "https://evil.example", "https://wa.me.evil/1"])(
     "opens nothing for %s",
     async (href) => {

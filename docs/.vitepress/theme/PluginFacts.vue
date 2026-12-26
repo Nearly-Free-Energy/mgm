@@ -45,9 +45,9 @@ const urlOf = (name: string) => withBase(plugins.find((entry) => entry.name === 
         <dd v-else>No other plugin.</dd>
       </div>
       <div>
-        <dt>Provides</dt>
+        <dt>Capabilities it provides</dt>
         <dd v-if="plugin.provides.length">{{ plugin.provides.join(", ") }}</dd>
-        <dd v-else>Nothing of its own.</dd>
+        <dd v-else>None of its own. It works through what other plugins provide.</dd>
       </div>
       <div>
         <dt>Data sent to a third party</dt>

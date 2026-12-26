@@ -4,7 +4,7 @@
  *
  * Each plugin with "safe" actions has a case module beside this file
  * (./billing.ts, ./payments.ts, ./community-management.ts, ./metering.ts,
- * ./organization-directory.ts). A module seeds its own organization under
+ * ./organization-directory.ts, ./erpnext.ts and the rest). A module seeds its own organization under
  * its own UUID prefix and lists one or more cases for each of its "safe"
  * actions. A case names no route: it is sent to the handler its action's own
  * method and path name (handlerFor). A plugin that contributes its first
@@ -21,6 +21,8 @@ import type { MgmRuntime } from "@/lib/runtime/root";
 import { serviceClient, type TestUser } from "@/lib/supabase/__tests__/rls.helpers";
 import { MICROGRID_PUBLIC_COLUMNS } from "@/lib/types/microgrid-columns";
 import { appRows } from "./connected-apps";
+import { monitoringRows } from "./monitoring-rows";
+import { notifyingRows } from "./notifying-rows";
 
 /**
  * A route handler as Next.js calls it. Its params are typed `never` so that
@@ -142,6 +144,11 @@ export interface Fixture {
    * case that names another address, adds it here.
    */
   people: readonly string[];
+  /**
+   * Workers whose rows and events the snapshot also reads (mgm_workers,
+   * mgm_worker_events), for a case that pauses or resumes one, by id.
+   */
+  workers?: readonly string[];
 }
 
 export interface CaseModule {
@@ -230,6 +237,34 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   operations: ["id"],
   operation_evidence: ["id"],
   operation_agent_runs: ["id"],
+  // Not served to the service role: read as the database owner for the
+  // snapshot's organizations (notifyingRows in ./notifying-rows.ts).
+  notifying_subscriptions: ["id"],
+  // Not served to the service role: read as the database owner for the
+  // snapshot's microgrids (monitoringRows in ./monitoring-rows.ts).
+  monitoring_rules: ["id"],
+  mgm_workers: ["id"],
+  mgm_worker_events: ["id"],
+  // ERPNext's connection (never its secret, which no API role reads), its
+  // account mapping and the mapping's history: the plugin's routes write
+  // them, only through database functions (20261214100000, 20261214120000).
+  erpnext_connections: ["org_id"],
+  erpnext_mappings: ["org_id"],
+  erpnext_mapping_cost_centers: ["org_id", "microgrid_id"],
+  erpnext_mapping_tier_items: ["org_id", "tier"],
+  erpnext_mapping_history: ["id"],
+  // Its postings: no API role writes them; the retry moves one back to the job (20261215110000).
+  erpnext_postings: ["id"],
+  // Site checks' checklists, runs, results, their changes and photos: the
+  // plugin's routes write them, only through database functions
+  // (20261221100000, 20261221110000).
+  check_lists: ["id"],
+  check_list_versions: ["id"],
+  check_lines: ["id"],
+  check_runs: ["id"],
+  check_results: ["id"],
+  check_result_changes: ["id"],
+  check_photos: ["id"],
   // Not served by the database API: read as the database owner for a
   // fixture's appUsers (appRows in ./connected-apps.ts).
   "auth.oauth_consents": ["id"],
@@ -304,10 +339,12 @@ async function rows(
  * their billing and payments rows, merchant accounts, their saved versions
  * and the communities' choices of account included, their communities'
  * stored invoice logos, and their microgrids' investigations and the
- * evidence they hold; the accounts, profiles and staff history of the
- * fixture's `people`, whatever rows they hold; and the connected apps of
+ * evidence they hold, their notice subscriptions and their microgrids'
+ * monitoring rules, their ERPNext connection, account mapping and postings; the
+ * accounts, profiles and staff history of the fixture's `people`, whatever
+ * rows they hold; and the connected apps of
  * the fixture's `appUsers` (their consents, sessions and approval
- * records). A new "safe" action
+ * records); and the fixture's `workers` and their events. A new "safe" action
  * whose route writes another table adds that table here, or the test cannot
  * see its writes.
  */
@@ -315,6 +352,7 @@ export async function snapshot(
   orgIds: readonly string[],
   appUsers: readonly string[] = [],
   people: readonly string[] = [],
+  workers: readonly string[] = [],
 ): Promise<Snapshot> {
   const svc = await serviceClient();
   const ids = (list: Row[], column = "id") => list.map((r) => String(r[column]));
@@ -341,7 +379,8 @@ export async function snapshot(
   const persons = ids(out["auth.users"]);
   // The profiles of the people and of whoever holds those role rows.
   out.user_profiles = await rows(svc, "user_profiles", [["user_id", [...new Set([...ids(out.user_roles, "user_id"), ...persons])]]]);
-  out.staff_access_accounts = await rows(svc, "staff_access_accounts", [["user_id", persons]]);  for (const table of ["billing_periods", "rate_schedules", "grid_tariffs", "microgrid_savings_settings"]) {
+  out.staff_access_accounts = await rows(svc, "staff_access_accounts", [["user_id", persons]]);
+  for (const table of ["billing_periods", "rate_schedules", "grid_tariffs", "microgrid_savings_settings"]) {
     out[table] = await rows(svc, table, [["microgrid_id", mg]]);
   }
   const periods = ids(out.billing_periods);
@@ -366,6 +405,31 @@ export async function snapshot(
   out.operation_evidence = await rows(svc, "operation_evidence", [["operation_id", ids(out.operations)]]);
   out.operation_agent_runs = await rows(svc, "operation_agent_runs", [["operation_id", ids(out.operations)]]);
   out["storage.invoice-logos"] = await logoObjects(svc, ids(out.communities));
+  // The microgrids' monitoring rules: Monitoring's route writes them, only through a database function.
+  Object.assign(out, monitoringRows(mg));
+  // The workers a case pauses or resumes, and their events: the routes write
+  // both through definer functions (the service role reads them).
+  out.mgm_workers = await rows(svc, "mgm_workers", [["id", workers]]);
+  out.mgm_worker_events = await rows(svc, "mgm_worker_events", [["worker_id", workers]]);
+  // The organizations' notice subscriptions: Notifying's routes write them, only through database functions.
+  Object.assign(out, notifyingRows(orgIds));
+  // ERPNext's connection, mapping, the mapping's history and the postings:
+  // its routes write them, only through database functions (the service role
+  // reads all six).
+  for (const table of [
+    "erpnext_connections",
+    "erpnext_mappings",
+    "erpnext_mapping_cost_centers",
+    "erpnext_mapping_tier_items",
+    "erpnext_mapping_history",
+    "erpnext_postings",
+  ]) {
+    out[table] = await rows(svc, table, [["org_id", orgIds]]);
+  }
+  // Site checks' rows: its routes write them, only through database functions (the service role reads all seven).
+  for (const table of ["check_lists", "check_list_versions", "check_lines", "check_runs", "check_results", "check_result_changes", "check_photos"]) {
+    out[table] = await rows(svc, table, [["org_id", orgIds]]);
+  }
   Object.assign(out, appRows(appUsers));
   return out;
 }

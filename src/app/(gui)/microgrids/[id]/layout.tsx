@@ -8,6 +8,8 @@ import { LocaleProvider } from "@/components/format/locale-context";
 import { EditEntityButton } from "@/components/forms/EditEntityButton";
 import { TimezoneNudge } from "@/components/forms/TimezoneNudge";
 import { Timezone } from "@/components/format/timezone";
+import { isPluginEnabledForOrg } from "@/lib/plugins/state";
+import { SITE_CHECKS_PLUGIN_NAME } from "@/lib/plugins/bundled";
 
 // HierarchyNav is NOT placed here — a leaf page that wants an in-page path
 // calls getHierarchyLevels() with its own scope depth, so at most ONE
@@ -42,6 +44,11 @@ export default async function MicrogridLayout({
 
   const microgrid = data as MicrogridPublic;
 
+  // The Site checks tab shows while the plugin is on for the microgrid's
+  // organization (RFC #525). A state that cannot be read hides the tab; the
+  // pages themselves still load, since reads ask no gate.
+  const siteChecks = await siteChecksOn(supabase, microgrid.community_id);
+
   // Build location label from structured columns (location TEXT was dropped in AB)
   const locationParts = [microgrid.address_city, microgrid.address_country].filter(Boolean);
   const locationLabel = locationParts.length > 0 ? locationParts.join(", ") : null;
@@ -66,9 +73,21 @@ export default async function MicrogridLayout({
           </div>
         </div>
         <TimezoneNudge microgrid={microgrid} />
-        <TabNav microgridId={id} />
+        <TabNav microgridId={id} siteChecks={siteChecks} />
         <div className="mt-6">{children}</div>
       </div>
     </LocaleProvider>
   );
+}
+
+async function siteChecksOn(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  communityId: string,
+): Promise<boolean> {
+  try {
+    const { data } = await supabase.from("communities").select("org_id").eq("id", communityId).maybeSingle<{ org_id: string }>();
+    return data ? await isPluginEnabledForOrg(supabase, data.org_id, SITE_CHECKS_PLUGIN_NAME) : false;
+  } catch {
+    return false;
+  }
 }

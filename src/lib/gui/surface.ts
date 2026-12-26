@@ -324,7 +324,9 @@ type ActionBase = Targeting & {
    * (`GET /api/gui/catalog?scope=installation`):
    * - "only": no organization holds it, as when creating one. It binds
    *   nothing, is `targeted: false`, is left out of every organization's
-   *   catalog and of every view (actionRef in host/shared/merge-actions.ts).
+   *   catalog and of every view but an installation view of its own
+   *   plugin shown to a super admin, whose loader may link it with a
+   *   prefill (actionRef in host/shared/merge-actions.ts).
    * - "also": the organization its bound entities resolve to holds it, and
    *   the installation does when they resolve to no organization and their
    *   kind's `heldByInstallation` answers true (Contribution.entities). Each

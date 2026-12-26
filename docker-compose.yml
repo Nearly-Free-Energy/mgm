@@ -156,6 +156,9 @@ services:
       OPENEMS_B2B_URL: http://host.docker.internal:8075
       OPENEMS_B2B_USERNAME: admin
       OPENEMS_B2B_PASSWORD: Icui4cyou
+      # Lets a microgrid's OpenEMS backend URL name localhost, as the seed's
+      # http://localhost:8075 does. Development only, never in production.
+      MGM_OPENEMS_ALLOW_LOCALHOST: "1"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

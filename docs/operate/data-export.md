@@ -57,7 +57,7 @@ The export is built by [`csv-export.ts`](https://github.com/Nearly-Free-Energy/m
 Each bill on a period's review has a PDF download: one page for one bill.
 
 - **Address.** `GET /api/billing-line-items/<bill id>/pdf`, for a signed-in person who can open the bill's microgrid.
-- **Invoice number.** The first download gives the bill its invoice number, and later downloads show the same number. The file is named after it.
+- **Invoice number.** Closing a period gives each of its bills an issue date and an invoice number, numbered in the year of the issue date. A bill of an open period is not issued: its PDF is a draft, with no number, named `draft-<bill id>.pdf`. A bill closed while its community had no invoice prefix gets its number on its first download after a prefix is set. Later downloads show the same number, and the file is named after it.
 - **Payment link.** The PDF carries the bill's payment link only while the community's payment readiness is ready or sandbox. Rendering a PDF never starts a checkout.
 - **Branding.** The community's invoice settings supply the names and the logo.
 
@@ -81,7 +81,7 @@ What it leaves out, which you keep separately ([Recovery inputs](/runbooks/backu
 
 - **The credential encryption key.** The export holds stored credentials only as ciphertext. Without the key they cannot be read ([Credential encryption key](/runbooks/dek)).
 - **The payment worker's secret and address** in Vault.
-- **Uploaded files.** Invoice logos live in Supabase Storage; the export has only their metadata ([Copy Storage files](/runbooks/backup-and-restore#copy-storage-files)).
+- **Uploaded files.** Invoice logos and site check photos live in Supabase Storage; the export has only their metadata ([Copy Storage files](/runbooks/backup-and-restore#copy-storage-files)).
 - **Scheduled jobs and queued outbound requests.**
 - **Supabase Auth's settings**, and the application's configuration in your hosting environment.
 - **Sign-in sessions and similar short-lived Auth records**, so an export cannot be used to resume anyone's session.
@@ -103,6 +103,7 @@ The plugin catalogue names the tables each bundled plugin owns ([`bundled.ts`](h
 | [Tenant app](/plugins/tenant-app) | None | Not applicable |
 | [Investigations](/plugins/operations) | `operations`, `operation_evidence`, `operation_agent_runs` | None. Investigations are deleted 90 days after they end ([Turn plugins on and off](/operate/plugins#what-happens-while-a-plugin-is-off)) |
 | [Assistant](/plugins/assistant) | None | Not applicable |
+| [Site checks](/plugins/site-checks) | `check_lists`, `check_list_versions`, `check_lines`, `check_runs`, `check_results`, `check_result_changes`, `check_photos` | A run's JSON export, with its lines, results, changes and links to its photos ([Site checks](/plugins/site-checks#photos-and-data)). The photo files are in the `site-check-photos` Storage bucket |
 
 Stored credentials (a payment account's secret, a microgrid's OpenEMS credentials, an organization's mail password) are encrypted in these tables and belong in no business export.
 

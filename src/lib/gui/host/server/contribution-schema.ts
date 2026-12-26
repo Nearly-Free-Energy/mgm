@@ -394,6 +394,35 @@ export const ASSISTANT_READING: Readonly<Record<MgmPluginName, "per view" | "ref
   // It contributes no views or watchers: it is the switch every agent
   // client's step asks (assistantGate in ./agent.ts), not a source of data.
   assistant: "refused",
+  // It contributes no views or watchers yet (NTF 3, #470, adds the
+  // subscriptions view and the notifying.delivery watcher, neither marked
+  // for an assistant; RFC #454 § 7.2). Its records are people's own
+  // subscriptions and the outbox of mail sent to them, so refused until a
+  // pull request decides otherwise against ADR-007 decisions 6 and 7.
+  notifying: "refused",
+  // Its incidents, incident and rules views and its monitoring.incidents
+  // and monitoring.checking watchers (MON 6, #473; RFC #454 § 7.1) are none
+  // marked for an assistant. An incident is not read by an assistant until
+  // its view and watcher are listed in assistant-reads.ts by their own pull
+  // request (RFC #454 non-goals), which moves this to "per view" against
+  // ADR-007 decisions 6 and 7; until then, refused.
+  monitoring: "refused",
+  // It contributes no views or watchers yet (RFC #494; ERP 7 adds its
+  // records only). What it will show is an organization's customers,
+  // invoices and their postings to its books, which are billing records
+  // under another name, so it is refused as billing is (ADR-007 decision 6).
+  // If a view of it that carries none of those is ever to be read, that is
+  // its own pull request against decisions 6 and 7.
+  erpnext: "refused",
+  // "per view" since the pull request that lists its two views (#525):
+  // `checks.runs` and `checks.run`, at the page.tsx pages' paths, carry a
+  // run's statuses, readings, limits, counts and dates, and the checklist's
+  // text. A run's title and a line's comment are only in the exts, and the
+  // entries withhold them; no photo, photo link or storage path (ADR-013
+  // decision 7) and no person is in either view. If a view of this plugin
+  // comes to carry a photo, a person, or a title or comment outside an ext,
+  // revisit this with its entries.
+  "site-checks": "per view",
 };
 
 /**

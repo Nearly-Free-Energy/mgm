@@ -37,6 +37,8 @@ const ROWS: Record<string, [title: string, group: NavGroup, icon: Icon, order: n
   "community.communities": ["Communities", "operate", "communities", 30],
   "community.tenants": ["Tenants", "operate", "tenants", 50],
   "metering.devices": ["Edges & devices", "operate", "devices", 60],
+  // A microgrid's site check runs (#525), shown when Site checks is on.
+  "checks.runs": ["Site checks", "operate", "readings", 70],
   "billing.tariff": ["Rate schedule", "configure", "tariff", 10],
   "metering.data-source": ["OpenEMS Backend", "configure", "data-source", 20],
   "billing.invoice-branding": ["Invoice branding", "configure", "branding", 30],
@@ -60,6 +62,11 @@ const VIEW_ROWS: Record<string, [title: string, group: NavGroup, icon: Icon, ord
   "tenant.home": ["My home", "operate", "tenants", 80, "tenant.home"],
   "tenant.usage": ["My usage", "operate", "readings", 81, "tenant.usage-month"],
   "tenant.apps": ["Connected apps", "operate", "accounts", 82, "tenant.connected-apps"],
+  // A person's own notice subscriptions in the organization (#470), beside Profile and Connected apps.
+  "notifying.notifications": ["Notifications", "system", "alert", 32, "notifying.subscriptions"],
+  "erpnext.books": ["ERPNext", "configure", "accounts", 50, "erpnext.setup"],
+  // The installation's workers, for super admins (#462).
+  "org.workers": ["Workers", "system", "live", 50, "org.workers"],
 };
 
 /**
@@ -120,6 +127,17 @@ const REACHED_IN_PAGE: Record<string, Reach> = {
   "/microgrids/[id]/setup/edges/shared": {
     from: "/microgrids/[id]/setup/edges",
     link: "href={`/microgrids/${id}/setup/edges/shared`}",
+  },
+  // A run opens from its microgrid's list of runs, and prints from the run.
+  "/microgrids/[id]/checks/[runId]": {
+    from: "/microgrids/[id]/checks",
+    via: ["src/lib/site-checks/names.ts"],
+    link: "`/microgrids/${microgridId}/checks/${runId}`",
+  },
+  "/microgrids/[id]/checks/[runId]/print": {
+    from: "/microgrids/[id]/checks/[runId]",
+    via: ["src/lib/site-checks/names.ts"],
+    link: "`/microgrids/${microgridId}/checks/${runId}/print${",
   },
   // Offered to super admins on the payment setup section of a period's send
   // queue, since the period's review moved to a view.

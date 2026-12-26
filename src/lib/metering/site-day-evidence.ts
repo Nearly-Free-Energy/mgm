@@ -459,7 +459,7 @@ export const SITE_DAY_DEFECT_EVIDENCE = {
 // ---------------------------------------------------------------------------
 
 /** Item keys whose other keys are device ids. */
-const DEVICE_KEYED: ReadonlySet<string> = new Set(["meter_readings", "meter_outcomes"]);
+export const DEVICE_KEYED: ReadonlySet<string> = new Set(["meter_readings", "meter_outcomes"]);
 
 /**
  * A key path with nothing from the content in it: an index is `[]`, a key

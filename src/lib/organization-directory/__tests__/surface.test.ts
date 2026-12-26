@@ -13,6 +13,8 @@ import type { UserRoleRecord } from "@/lib/types/domain";
 import { ORGANIZATION_DIRECTORY_SURFACE, USER_KIND } from "../surface";
 import { prepareSaveEmailSender } from "../surface/organizations";
 import { prepareChangeRole, prepareEndUserApp, prepareRemoveUser, userInInstallation, userOrganization } from "../surface/users";
+import { workerInInstallation, workerOrganization } from "../surface/workers";
+import { WORKER_KIND } from "../workers-model";
 
 const ACTIONS = ORGANIZATION_DIRECTORY_SURFACE.actions as ActionDef[];
 const action = (id: string) => ACTIONS.find((a) => a.id === id)!;
@@ -35,6 +37,8 @@ describe("the organization directory's actions", () => {
       ["org.update-profile", "PATCH", "/api/users/[id]/profile", USER_KIND, user, "also", "write", "none", "safe", false, true],
       ["org.remove-user", "DELETE", "/api/users/[id]", USER_KIND, user, "also", "destructive", "typed", "safe", true, false],
       ["org.end-user-app", "POST", "/api/users/[id]/apps/end", USER_KIND, user, "also", "destructive", "ceremony", "safe", true, false],
+      ["org.pause-worker", "POST", "/api/mgm/workers/pause", WORKER_KIND, {}, "only", "write", "confirm", "safe", false, false],
+      ["org.resume-worker", "POST", "/api/mgm/workers/resume", WORKER_KIND, {}, "only", "write", "confirm", "safe", false, false],
     ]);
   });
 
@@ -47,9 +51,10 @@ describe("the organization directory's actions", () => {
     expect(ACTIONS.filter((a) => a.prepareAgainOn?.length).map((a) => a.id)).toEqual(["org.remove-email-sender"]);
   });
 
-  it("declare the person kind the user routes' paths name, which the installation scope may hold", () => {
+  it("declare the person kind the user routes' paths name and the worker kind, each of which the installation scope may hold", () => {
     expect(ORGANIZATION_DIRECTORY_SURFACE.entities?.map((e) => [e.kind, e.organizationOf, e.heldByInstallation])).toEqual([
       ["org.user", userOrganization, userInInstallation],
+      ["org.worker", workerOrganization, workerInInstallation],
     ]);
   });
 });

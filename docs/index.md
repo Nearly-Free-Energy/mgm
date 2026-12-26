@@ -81,7 +81,7 @@ MGM is pre-0.1. Releases are `v0.0.N` pre-releases. [What is supported](/start/s
 <CardGrid :columns="3">
 <DocCard title="Organizations and people" href="/plugins/organization-directory">Organizations, membership roles, user invitations and organization settings.</DocCard>
 <DocCard title="Communities and sites" href="/plugins/community-management">Communities, microgrids and tenants for one organization.</DocCard>
-<DocCard title="Metering" href="/plugins/metering">OpenEMS connection testing, meter discovery and registration, meter assignments and consumption reads.</DocCard>
+<DocCard title="Metering" href="/plugins/metering">Connects each microgrid to its metering source (OpenEMS today): meter discovery and registration, meter assignments, consumption reads and the site's day.</DocCard>
 <DocCard title="Billing" href="/plugins/billing">Tariffs, billing periods, tenant bills, invoices and manual payments.</DocCard>
 <DocCard title="Payments" href="/plugins/payments">Online checkout attempts, verification, receipts and reconciliation.</DocCard>
 <DocCard title="Pesapal" href="/plugins/pesapal">The Pesapal provider for the Payments capability.</DocCard>

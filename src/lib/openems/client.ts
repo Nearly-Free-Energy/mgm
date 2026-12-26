@@ -317,18 +317,20 @@ export class OpenEmsClient implements DeviceDataAdapter {
   }
 
   /**
-   * Get current channel values across multiple edges.
+   * Get current channel values across multiple edges. `options` as for
+   * getEdgesStatus.
    */
   async getEdgesChannelsValues(
     edgeIds: string[],
-    channels: string[]
+    channels: string[],
+    options: RpcOptions = {}
   ): Promise<ChannelValue[]> {
     const result = await this.rpc<
       Record<string, Record<string, number | null>>
     >("getEdgesChannelsValues", {
       ids: edgeIds,
       channels,
-    });
+    }, options);
 
     const values: ChannelValue[] = [];
     for (const [edgeId, channelData] of Object.entries(result)) {

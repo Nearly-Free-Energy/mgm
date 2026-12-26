@@ -64,7 +64,7 @@ describe("pickTenantEditFields", () => {
     const row = {
       id: "t1", display_name: "Akello", primary_email: null, primary_phone: "+256", address_line1: null,
       address_line2: null, unit_label: "3", address_city: null, address_region: null, address_country: null,
-      address_postal_code: null, geography_notes: null, account_number: null, meter_serial: null,
+      address_postal_code: null, geography_notes: null, account_number: null, tax_id: null, meter_serial: null,
       meter_type: "Smart Submeter", customer_type: "residential",
       microgrid_id: "mg1", created_at: "2026-01-01", some_new_column: "secret",
     };
