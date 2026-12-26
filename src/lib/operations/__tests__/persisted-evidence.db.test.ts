@@ -18,9 +18,19 @@
  *   - the first investigation's evidence rows, operations row, detail and
  *     page are what they were, and its stored result is still the
  *     investigator's answer over its stored snapshots alone;
- *   - loading its page and detail asks no metering source: neither
- *     captureSiteDay nor any of the synthetic provider's reads
- *     (getSiteSamples, getReadings, getDeviceEnergySeries) runs.
+ *   - loading its page and detail asks no metering source: metering's
+ *     capability picks no provider (MeteringRegistry.resolve), and neither
+ *     captureSiteDay nor the provider's getSiteSamples runs.
+ *
+ * Each of those three spies is first seen to fire during the second
+ * investigation, so its silence afterwards means something. The first
+ * investigation's detail is compared with a copy taken before the changes,
+ * and the later read must be a different object from the first.
+ * captureSiteDay reads the provider through getSiteSamples alone, and every
+ * provider read the capability makes resolves its provider first
+ * (src/lib/metering/capability.ts); if a capture comes to make another
+ * provider read, or the capability to reach a provider without the
+ * registry, spy on that too, with the same check that it fires.
  *
  * The microgrid's name is left as it is: the page's trail shows the live
  * name (resolveSegments, src/lib/gui/host/server/view.ts), so renaming it
@@ -47,6 +57,7 @@ import { GET as viewRoute } from "@/app/api/gui/view/route";
 import { POST as startRoute } from "@/app/api/microgrids/[id]/investigations/route";
 import { MeteringCapability } from "@/lib/metering/capability";
 import { FixtureMeteringProvider } from "@/lib/metering/fixture-provider";
+import { MeteringRegistry } from "@/lib/metering/registry";
 import { CASE_DEVICES } from "@/lib/metering/fixture/case-ids";
 import { meterEntries, type SiteDayEvidenceRead } from "@/lib/metering/site-day-evidence";
 import { OPERATIONS_PLUGIN_NAME, OPERATIONS_PLUGIN_VERSION } from "@/lib/plugins/bundled";
@@ -251,7 +262,10 @@ desc("a completed investigation's stored evidence (A2 exit 4)", () => {
     const first = await startInvestigation(manager);
     const storedEvidence = await evidenceRows(first);
     const storedOperation = await operationRow(first);
-    const detailBefore = await readDetail(manager, first);
+    const served = await readDetail(manager, first);
+    // A copy that shares nothing with what the reader handed out, so a later
+    // read that returned the same objects could not equal it by identity.
+    const detailBefore = structuredClone(served);
     const pageBefore = await page(manager, first);
 
     const before = snapshotOf(detailBefore);
@@ -281,6 +295,10 @@ desc("a completed investigation's stored evidence (A2 exit 4)", () => {
       const real = await originalSamples.call(this, request);
       return { ...real, gridVoltageV: real.gridVoltageV.map((v) => (v === null ? null : 0)) };
     });
+    // Watched from here, so the second investigation shows each one fires on
+    // a live read before step 5 relies on its silence.
+    const capture = vi.spyOn(MeteringCapability.prototype, "captureSiteDay");
+    const resolve = vi.spyOn(MeteringRegistry.prototype, "resolve");
 
     // ── 3. Forget everything in memory: a new runtime and a new client for the same person.
     await resetMgmRuntimeForTests();
@@ -288,6 +306,8 @@ desc("a completed investigation's stored evidence (A2 exit 4)", () => {
 
     // ── 4. A live read of the same day sees every change.
     const second = await startInvestigation(fresh);
+    expect(capture).toHaveBeenCalled();
+    expect(resolve).toHaveBeenCalled();
     expect(samples).toHaveBeenCalled();
     const after = snapshotOf(await readDetail(fresh, second));
     expect(after.window.tz).toBe(LONDON);
@@ -297,23 +317,24 @@ desc("a completed investigation's stored evidence (A2 exit 4)", () => {
     expect(after.items.series.gridV).not.toEqual(before.items.series.gridV);
 
     // ── 5. The first investigation is what it was, and reading it reads nothing live.
+    capture.mockClear();
+    resolve.mockClear();
     samples.mockClear();
-    const capture = vi.spyOn(MeteringCapability.prototype, "captureSiteDay");
-    const readings = vi.spyOn(FixtureMeteringProvider.prototype, "getReadings");
-    const energySeries = vi.spyOn(FixtureMeteringProvider.prototype, "getDeviceEnergySeries");
 
     expect(await evidenceRows(first)).toEqual(storedEvidence);
     expect(await operationRow(first)).toEqual(storedOperation);
     const detailAfter = await readDetail(fresh, first);
+    // A new read, not the first read's objects handed back.
+    expect(detailAfter).not.toBe(served);
+    expect(detailAfter.evidence[0].snapshot).not.toBe(served.evidence[0].snapshot);
     expect(detailAfter).toEqual(detailBefore);
     // The stored result still follows from the stored snapshots alone.
     expect(investigate(detailAfter.evidence.map((e) => ({ id: e.id, snapshot: e.snapshot! })))).toEqual(storedOperation.result);
 
     const pageAfter = await page(fresh, first);
     expect(capture).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
     expect(samples).not.toHaveBeenCalled();
-    expect(readings).not.toHaveBeenCalled();
-    expect(energySeries).not.toHaveBeenCalled();
 
     // A few named facts first, so a failure says which one moved.
     const zone = pageAfter.body.sections?.flatMap((s) => s.fields).find((f) => f.key === "zone");
